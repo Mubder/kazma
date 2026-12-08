@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a swarm cancel is not reported done while the run goes on (2026-12-08)
+
+- Cancelling a swarm task returns false when the run is still going after the grace wait. The unknown ending is still recorded. Before, the cancel returned true, so the task was reported cancelled while the work continued.
+
 ## Long tasks: the linux check's gates (2026-12-08)
 
 - A swarm cancel uses a bounded wait. An answer to an unknown outcome is a phrase, so it does not grow with the answer. The restart pass is split so the new function stays under the complexity line. A database error while reading a chat's stop generation is caught as a store error, logged, and the turn goes on. The child-run wait is one request's poll. The Arabic park and end notes no longer place a word after a name. `wait_for_child_run` is in the tool catalog in both languages. The agents piece no longer names a setting the module does not define. The space check plants a runtime task first, then refuses the other space's research.
