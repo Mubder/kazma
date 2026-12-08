@@ -89,8 +89,10 @@ def test_long_task_and_zero_mean_no_limit_and_an_unreadable_store_the_default(mo
     assert ttb.resolve_turn_token_budget("t-zero") is None
     store.set(ttb.TURN_TOKEN_BUDGET_KEY, 90000, category="agent")
     assert ttb.resolve_turn_token_budget("t-set") == 90000
-    monkeypatch.setattr("kazma_core.agent.long_task.long_task_status",
-                        lambda thread_id: {"active": thread_id == "t-long"})
+    monkeypatch.setattr(
+        "kazma_core.agent.task_ledger.turn_uses_task_budget",
+        lambda thread_id: thread_id == "t-long",
+    )
     assert ttb.resolve_turn_token_budget("t-long") is None
     assert ttb.resolve_turn_token_budget("t-other") == 90000
 

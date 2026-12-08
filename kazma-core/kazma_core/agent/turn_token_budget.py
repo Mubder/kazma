@@ -176,9 +176,9 @@ def resolve_turn_token_budget(thread_id: str | None = None) -> int | None:
     """
     try:
         if thread_id:
-            from kazma_core.agent.long_task import long_task_status
+            from kazma_core.agent.task_ledger import turn_uses_task_budget
 
-            if long_task_status(str(thread_id)).get("active"):
+            if turn_uses_task_budget(str(thread_id)):
                 return None
         tokens = int(turn_token_budget_setting().get("tokens") or 0)
     except store_errors():  # an unreadable store must not stop a turn

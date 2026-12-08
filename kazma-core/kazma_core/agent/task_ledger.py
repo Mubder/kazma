@@ -976,6 +976,26 @@ def get_ledger_store() -> TaskLedgerStore:
         return _store
 
 
+def turn_uses_task_budget(thread_id: str | None) -> bool:
+    """A running or waiting runtime task owns this turn's time and tokens.
+
+    A ``/long`` preset does not. The Settings turn limits apply to every
+    other turn.
+    """
+    if not thread_id:
+        return False
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+    if not task_runtime_enabled():
+        return False
+    led = get_ledger_store().active_for(thread_id)
+    return bool(
+        led is not None
+        and led.task_id
+        and led.task_state in ("running", "waiting")
+    )
+
+
 def reset_ledger_store(db_path: str | Path | None = None) -> TaskLedgerStore:
     """(Re)create the singleton — test isolation helper. A *db_path* pins
     the store to that file; with none it follows the data folder."""

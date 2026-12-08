@@ -403,18 +403,6 @@ async def _async_system_messages(
             system_msgs.append({"role": "system", "content": lock})
     except Exception:
         logger.debug("[voice] language lock skipped", exc_info=True)
-    # Long-task budget consumption notice.
-    try:
-        from kazma_core.agent.long_task import consume_long_task_turn
-
-        notice = await asyncio.to_thread(consume_long_task_turn, thread_id)  # audit 2026-10-26 AUD-111
-        if notice:
-            system_msgs.append({
-                "role": "system",
-                "content": notice + " Begin your reply with this notice verbatim.",
-            })
-    except Exception:
-        logger.debug("[voice] long-task notice skipped", exc_info=True)
     return system_msgs
 
 

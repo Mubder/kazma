@@ -8,7 +8,6 @@ from kazma_core.agent.capacity_commands import (
     snapshot_capacity,
 )
 from kazma_core.agent.long_task import (
-    consume_long_task_turn,
     disable_long_task,
     enable_long_task,
     is_long_task_active,
@@ -108,19 +107,16 @@ def test_unrestricted_off_clears_both() -> None:
     assert is_yolo_active(tid) is False
 
 
-def test_consume_does_not_kill_the_first_task_turn() -> None:
-    """Regression: remaining_turns=1 + expire-on-0 in status killed /long
-    on the first real prompt (the turn that should benefit)."""
+def test_an_old_long_record_does_not_raise_the_turn_rounds() -> None:
+    """The turn counter is gone. An enabled record does not raise tool rounds.
+
+    Negative control: the baseline with no thread is the same number.
+    """
     tid = _tid("consume")
     enable_long_task(tid, actor="t", preset="research", remaining_turns=1)
     assert is_long_task_active(tid) is True
-    consume_long_task_turn(tid)
-    # Still active for this turn
-    assert is_long_task_active(tid) is True
-    assert resolve_turn_budgets(tid)["max_iterations"] >= 15
-    # Next user message expires it
-    consume_long_task_turn(tid)
-    assert is_long_task_active(tid) is False
+    assert resolve_turn_budgets(tid)["max_iterations"] == resolve_turn_budgets(None)["max_iterations"]
+    disable_long_task(tid)
 
 
 def test_unknown_sub_returns_help() -> None:

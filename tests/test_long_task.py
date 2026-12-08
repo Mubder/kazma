@@ -50,8 +50,9 @@ def test_enable_disable_thread(tmp_path, monkeypatch) -> None:
     assert is_long_task_active(tid) is True
 
     budgets = resolve_turn_budgets(tid)
-    assert budgets["max_iterations"] == PRESETS["research"]
-    assert budgets["recursion_limit"] == st["recursion_limit"]
+    # The record does not raise this turn's tool rounds.
+    assert budgets["max_iterations"] == resolve_turn_budgets(None)["max_iterations"]
+    assert budgets["mode"] == "budget"
 
     disable_long_task(tid, actor="tester")
     assert is_long_task_active(tid) is False
@@ -102,9 +103,8 @@ def test_mission_mode_hard_wall_not_soft_40() -> None:
     assert st["recursion_limit"] >= 500
     assert st["recursion_limit"] >= mission_recursion_limit() // 2
     budgets = resolve_turn_budgets(tid)
-    assert budgets["mode"] == "mission"
-    assert budgets["max_iterations"] == st["max_iterations"]
-    assert budgets["recursion_limit"] == st["recursion_limit"]
+    assert budgets["mode"] == "budget"
+    assert budgets["max_iterations"] != st["max_iterations"]
     msg = format_status_message(tid)
     assert "MISSION" in msg or "mission" in msg.lower()
     disable_long_task(tid)
@@ -191,7 +191,6 @@ def test_continue_context_injected_for_proceed() -> None:
 def test_partial_pauses_long_task(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
     from kazma_core.agent.long_task import (
-        consume_long_task_turn,
         enable_long_task,
         is_long_task_active,
         is_mission_mode,
@@ -213,9 +212,6 @@ def test_partial_pauses_long_task(tmp_path, monkeypatch) -> None:
     # Baseline budgets while paused — no mission framing or ceilings.
     assert st["max_iterations"] <= 100
     assert is_mission_mode(tid) is False
-    # Paused tasks do not consume follow-up turns while idle.
-    consume_long_task_turn(tid)
-    consume_long_task_turn(tid)
     assert long_task_status(tid).get("paused") is True
 
 

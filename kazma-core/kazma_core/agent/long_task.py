@@ -34,7 +34,6 @@ __all__ = [
     "PRESETS",
     "clamp_iterations",
     "consume_continue_context",
-    "consume_long_task_turn",
     "derive_recursion_limit",
     "detect_tool_loop",
     "disable_long_task",
@@ -367,101 +366,6 @@ def disable_long_task(thread_id: str, *, actor: str = "unknown") -> None:
     logger.info("[long_task] DISABLED thread=%s actor=%s", thread_id, actor)
 
 
-def consume_long_task_turn(thread_id: str | None) -> str | None:
-    """Account one real user turn against the long_task budget.
-
-    Returns a user-facing notice string when a **unified /unrestricted**
-    record JUST expired (loud-once); None otherwise.
-
-    Non-unified (budget/mission): decrements ``remaining_turns`` at the START
-    of a new user turn — the structural fix for stale-budget runaway. After
-    the turn resolves, the NEXT user message decrements remaining_turns; when
-    it hits 0, the long_task auto-expires and max_iterations resets to
-    baseline.
-
-    Unified (/unrestricted): NO turn metering — instead the single sliding
-    TTL is refreshed (both this record and the paired YOLO grant move to
-    ``now + ttl``), so an active chat never hits the wall. Expiry fires only
-    after N minutes of inactivity, and the discovering turn returns the
-    notice so the transport can tell the user once.
-
-    Call this from EVERY entry point (ws_chat, sse_chat, gateway) before
-    initial_supervisor_state resolves the budget — all call sites are past
-    the slash intercepts, so parser-eaten command replies never consume.
-    """
-    if not thread_id:
-        return None
-    try:
-        from kazma_core.config_store import get_config_store
-
-        key = _record_key(thread_id)
-        if not key:
-            return None
-        cs = get_config_store()
-        raw = cs.get(key)
-        if not raw or not isinstance(raw, dict) or not raw.get("enabled"):
-            return None
-        # Paused after a Partial — no turns are eaten while idle; a later
-        # /long re-enable or TTL expiry resolves the record.
-        if raw.get("paused"):
-            return None
-
-        if raw.get("unified"):
-            expires = raw.get("expires_at")
-            if expires is not None:
-                try:
-                    if time.time() > float(expires):
-                        cs.delete(key)
-                        logger.info(
-                            "[long_task] UNRESTRICTED EXPIRED thread=%s (inactivity TTL)",
-                            thread_id[:12],
-                        )
-                        return (
-                            "⚠️ **Unrestricted expired** (idle timeout) — this turn ran "
-                            "as a normal one. Send `/unrestricted` to re-arm full power."
-                        )
-                except (TypeError, ValueError):
-                    pass
-            # Slide the single clock: both records to now + ttl.
-            ttl = int(raw.get("ttl_seconds") or unrestricted_ttl_seconds())
-            if ttl > 0:
-                new_expiry = time.time() + ttl
-                raw["expires_at"] = new_expiry
-                cs.set(key, raw, category="agent")
-                try:
-                    from kazma_core.safety.yolo import slide_yolo_expiry
-
-                    slide_yolo_expiry(thread_id, new_expiry)
-                except Exception:
-                    logger.debug("[long_task] yolo slide skipped", exc_info=True)
-                logger.debug(
-                    "[long_task] unrestricted clock refreshed thread=%s (+%ss)",
-                    thread_id[:12], ttl,
-                )
-            return None
-
-        remaining = int(raw.get("remaining_turns", 1))
-        # Enabling /long is intercepted (no consume). The first real prompt
-        # after enable must still receive the raised budget. Expire only when
-        # a *new* turn arrives and no slots remain.
-        if remaining <= 0:
-            cs.delete(key)
-            logger.info(
-                "[long_task] EXPIRED thread=%s (turn-count exhausted at consume)",
-                thread_id[:12],
-            )
-            return None
-        raw["remaining_turns"] = remaining - 1
-        cs.set(key, raw, category="agent")
-        logger.info(
-            "[long_task] turn consumed thread=%s remaining_turns=%d",
-            thread_id[:12], remaining - 1,
-        )
-        return None
-    except Exception:
-        logger.debug("[long_task] consume_long_task_turn failed", exc_info=True)
-        return None
-
 
 def is_long_task_active(thread_id: str | None) -> bool:
     if not thread_id:
@@ -585,24 +489,11 @@ def is_mission_mode(thread_id: str | None) -> bool:
 
 
 def resolve_turn_budgets(thread_id: str | None = None) -> dict[str, Any]:
-    """Return effective budgets for a turn.
+    """Return the Settings baseline budgets for a turn.
 
-    Keys: ``max_iterations``, ``recursion_limit``, ``mode`` (budget|mission),
-    ``mission_hard_rounds``. Prefer active per-thread long-task; else Settings
-    baseline (and optional global long-task default).
+    A per-chat ``/long`` record does not raise them. Keys:
+    ``max_iterations``, ``recursion_limit``, ``mode``, ``mission_hard_rounds``.
     """
-    if thread_id:
-        st = long_task_status(thread_id)
-        if st.get("active"):
-            return {
-                "max_iterations": int(st["max_iterations"]),
-                "recursion_limit": int(st["recursion_limit"]),
-                "mode": str(st.get("mode") or "budget"),
-                "mission_hard_rounds": int(
-                    st.get("mission_hard_rounds") or st["max_iterations"]
-                ),
-            }
-
     mi = _baseline_iterations()
     try:
         from kazma_core.config_store import get_config_store

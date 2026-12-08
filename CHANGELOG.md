@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks, stage 6: a turn is no longer metered by /long (2026-12-08)
+
+- A chat's preset does not raise the turn's tool rounds, wall clock or token budget, and nothing counts down a turn or an idle clock. A running task still replaces those turn limits with its own budget. The old "unrestricted expired" notice is no longer sent.
+
 ## Long tasks, stage 6: /long and /unrestricted choose a task preset (2026-12-08)
 
 - `/long`, the composer's Long button and `mission` store Long for the chat's next task. `/unrestricted` stores Unrestricted and still arms YOLO on YOLO's own expiry. `/long off` returns to Standard. The record is the same per-chat key and holds only the preset, who set it, and when. `/long status` shows that preset and the budget numbers, in English and Arabic. A turn's tool-round budget is not raised.

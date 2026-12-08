@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 
 from kazma_core.agent.capacity_commands import apply_capacity_command
-from kazma_core.agent.long_task import consume_long_task_turn, disable_long_task
+from kazma_core.agent.long_task import disable_long_task
 from kazma_core.agent.task_preset import chat_preset, preset_record
 from kazma_core.config_store import get_config_store, reset_config_store
 from kazma_core.safety.yolo import disable_yolo, slide_yolo_expiry, yolo_status
@@ -54,8 +54,6 @@ def test_the_preset_stays_armed_across_turns() -> None:
     """2026-09-09: a few follow-up turns must not drop unrestricted."""
     tid = _tid("many-turns")
     apply_capacity_command(tid, "/unrestricted", actor="t")
-    for _ in range(10):
-        assert consume_long_task_turn(tid) is None
     assert chat_preset(tid) == "unrestricted"
     assert yolo_status(tid)["active"] is True
     _cleanup(tid)
@@ -67,7 +65,6 @@ def test_the_preset_has_no_clock_to_slide_yolo() -> None:
     apply_capacity_command(tid, "/unrestricted", actor="t")
     y_before = float(yolo_status(tid)["expires_at"])
     time.sleep(0.05)
-    assert consume_long_task_turn(tid) is None
     assert float(yolo_status(tid)["expires_at"]) == y_before
     assert "expires_at" not in (preset_record(tid) or {})
     _cleanup(tid)
@@ -81,7 +78,6 @@ def test_a_forged_expiry_does_not_clear_the_preset() -> None:
     raw = dict(get_config_store().get(key))
     raw["expires_at"] = time.time() - 5
     get_config_store().set(key, raw, category="agent")
-    assert consume_long_task_turn(tid) is None
     assert chat_preset(tid) == "unrestricted"
     _cleanup(tid)
 
