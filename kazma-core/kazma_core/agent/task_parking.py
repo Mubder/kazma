@@ -71,29 +71,27 @@ def _step_progress(ledger: TaskLedger) -> tuple[int, int]:
     return min(done_cnt + 1, total), total
 
 
+def _catalog_pair(key: str, **kwargs: object) -> tuple[str, str]:
+    """The catalog sentence in English and Arabic. The goal still picks which one."""
+    from kazma_ui.i18n import t
+
+    return t(key, "en", **kwargs), t(key, "ar", **kwargs)
+
+
 def _format_approval_paused_note(ledger: TaskLedger) -> str:
     """One-line EN/AR notice when a task parks waiting for approval."""
     k, n = _step_progress(ledger)
     if n > 0:
-        en = f"Paused at step {k} of {n}: waiting for your approval."
-        ar = f"توقفت المهمة عند الخطوة {k} من {n}: بانتظار موافقتك."
+        en, ar = _catalog_pair("task.approval_paused_step", step=k, total=n)
     else:
-        en = "Paused: waiting for your approval."
-        ar = "توقفت المهمة: بانتظار موافقتك."
+        en, ar = _catalog_pair("task.approval_paused")
     return language_lock.in_their_language(ledger.goal or "", en, ar)
 
 
 def _format_effect_uncertain_question(ledger: TaskLedger, *, tool_name: str = "", effect_id: str = "") -> str:
     """EN/AR question when a side-effecting call has an unknown outcome (§30 G)."""
     label = tool_name or effect_id or "the previous action"
-    en = (
-        f"The outcome of {label} is unknown (interrupted before confirmation), "
-        "so I did not retry it automatically. Reply: retry, mark done, or skip."
-    )
-    ar = (
-        f"نتيجة {label} غير مؤكدة (توقفت قبل التأكيد)، لذلك لم أعد تنفيذها تلقائياً. "
-        "أجب بـ: أعد المحاولة، أو تم، أو تخطى."
-    )
+    en, ar = _catalog_pair("task.effect_uncertain", label=label)
     return language_lock.in_their_language(ledger.goal or "", en, ar)
 
 
@@ -219,17 +217,16 @@ async def notify_approval_parked(ledger: TaskLedger) -> bool:
     if not ledger.task_id:
         return False
     sent = await notify_origin(ledger, _format_approval_paused_note(ledger))
+    if sent:
+        def _mark() -> None:
+            store = get_ledger_store()
+            cur = store.active_for(ledger.thread_id)
+            if cur is not None and isinstance(cur.waiting_on, dict) and cur.waiting_on.get("kind") == "approval":
+                cur.waiting_on["notified"] = True
+                cur.touch()
+                store.save(cur)
 
-    # Mark notified even if web-only so we never spam on every watchdog tick.
-    def _mark() -> None:
-        store = get_ledger_store()
-        cur = store.active_for(ledger.thread_id)
-        if cur is not None and isinstance(cur.waiting_on, dict) and cur.waiting_on.get("kind") == "approval":
-            cur.waiting_on["notified"] = True
-            cur.touch()
-            store.save(cur)
-
-    await asyncio.to_thread(_mark)
+        await asyncio.to_thread(_mark)
     return sent
 
 

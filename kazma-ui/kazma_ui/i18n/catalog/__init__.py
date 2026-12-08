@@ -30,6 +30,7 @@ from kazma_ui.i18n.catalog import web_app as _web_app
 from kazma_ui.i18n.catalog import history_import as _history_import
 from kazma_ui.i18n.catalog import automations as _automations
 from kazma_ui.i18n.catalog import swarm as _swarm
+from kazma_ui.i18n.catalog import task as _task
 from kazma_ui.i18n.catalog import tool as _tool
 from kazma_ui.i18n.catalog import workspace as _workspace
 from kazma_ui.i18n.catalog import x_studio as _x_studio
@@ -66,6 +67,7 @@ CATALOG_MODULES = (
     _history_import,
     _automations,
     _swarm,
+    _task,
     _tool,
     _workspace,
     _x_studio,

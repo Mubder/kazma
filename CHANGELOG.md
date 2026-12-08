@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: park and end notes come from the catalog (2026-12-08)
+
+- The paused-approval notice, the unknown-outcome question, and the child-run ending note are catalog sentences in English and Arabic. The goal still picks which language is sent. A notice is marked sent only after the chat takes it. Before, the sentences were fixed in the code, and a failed or web-only send was marked sent, so it was never tried again.
+
 ## Long tasks: the supervisor applies the parked answers (2026-12-08)
 
 - The supervisor node itself is tested: "mark done" finishes the step of a task waiting on an unknown outcome and clears the wait, and "no" clears a read-only wait. Before, only the helper functions were tested.

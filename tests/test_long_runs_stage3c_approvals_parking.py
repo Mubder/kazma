@@ -569,3 +569,341 @@ def test_the_supervisor_drain_applies_both_answers():
     assert drain_answers_missing(ast.parse(_PLANTED_DRAIN)) == ["apply_read_only_answer"]
     tree = ast.parse(_SUPERVISOR.read_text(encoding="utf-8"), filename=str(_SUPERVISOR))
     assert drain_answers_missing(tree) == []
+
+
+_PARKING = (
+    Path(__file__).resolve().parents[1]
+    / "kazma-core" / "kazma_core" / "agent" / "task_parking.py"
+)
+_CHILD_RUN = (
+    Path(__file__).resolve().parents[1]
+    / "kazma-core" / "kazma_core" / "agent" / "child_run_tool.py"
+)
+_CATALOG_INIT = (
+    Path(__file__).resolve().parents[1]
+    / "kazma-ui" / "kazma_ui" / "i18n" / "catalog" / "__init__.py"
+)
+_TASK_CATALOG = (
+    Path(__file__).resolve().parents[1]
+    / "kazma-ui" / "kazma_ui" / "i18n" / "catalog" / "task.py"
+)
+_NOTE_FORMATTERS = (
+    "_format_approval_paused_note",
+    "_format_child_end_note",
+    "_format_effect_uncertain_question",
+)
+_TASK_NOTICE_KEYS = (
+    "task.approval_paused",
+    "task.approval_paused_step",
+    "task.child_end",
+    "task.effect_uncertain",
+)
+_HARDCODED_NOTE = ("Paused", "Background ", "The outcome", "توقفت", "انتهت مهمة", "نتيجة ")
+
+_PLANTED_HARDCODED_NOTE = '''
+def _format_approval_paused_note(ledger):
+    return "Paused at step 2 of 3: waiting for your approval."
+'''
+
+_PLANTED_UNGUARDED_NOTIFY = '''
+async def notify_approval_parked(ledger):
+    sent = False
+    waiting_on["notified"] = True
+    return sent
+'''
+
+_PLANTED_CATALOG_INIT = '''
+CATALOG_MODULES = (_swarm, _tool)
+'''
+
+
+def _call_names(fn: ast.AST) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(fn):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name):
+            names.add(func.id)
+        elif isinstance(func, ast.Attribute):
+            names.add(func.attr)
+    return names
+
+
+def note_formatter_names(tree: ast.AST) -> list[str]:
+    """Every park or end-note formatter in one module, from the source."""
+    names: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if node.name.startswith("_format_") and ("note" in node.name or "question" in node.name):
+            names.append(node.name)
+    return sorted(names)
+
+
+def formatters_missing_catalog(tree: ast.AST) -> list[str]:
+    """Formatters that still carry their own sentence, or a pair helper that skips ``t``."""
+    missing: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if node.name == "_catalog_pair":
+            if "t" not in _call_names(node):
+                missing.append("_catalog_pair")
+            continue
+        if node.name not in note_formatter_names(tree):
+            continue
+        calls = _call_names(node)
+        if "t" not in calls and "_catalog_pair" not in calls:
+            missing.append(node.name)
+        for child in ast.walk(node):
+            if isinstance(child, ast.Constant) and isinstance(child.value, str):
+                text = child.value.strip()
+                if text.startswith(_HARDCODED_NOTE):
+                    missing.append(f"{node.name}:literal")
+    return sorted(set(missing))
+
+
+def _notified_subscript(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Subscript)
+        and isinstance(node.slice, ast.Constant)
+        and node.slice.value == "notified"
+    )
+
+
+def unguarded_notified_marks(tree: ast.AST) -> list[str]:
+    """A ``notified = True`` inside ``notify_approval_parked`` that is not under ``if sent``."""
+    fn = next(
+        (
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "notify_approval_parked"
+        ),
+        None,
+    )
+    if fn is None:
+        return ["notify_approval_parked"]
+    parents: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(fn):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+    bad: list[str] = []
+    found = False
+    for node in ast.walk(fn):
+        targets: list[ast.AST] = []
+        if isinstance(node, ast.Assign):
+            targets = list(node.targets)
+        elif isinstance(node, ast.AnnAssign) and node.target is not None:
+            targets = [node.target]
+        else:
+            continue
+        if not any(_notified_subscript(target) for target in targets):
+            continue
+        found = True
+        cur: ast.AST | None = node
+        guarded = False
+        while cur in parents:
+            cur = parents[cur]
+            if isinstance(cur, ast.If) and any(
+                isinstance(name, ast.Name) and name.id == "sent" for name in ast.walk(cur.test)
+            ):
+                guarded = True
+                break
+        if not guarded:
+            bad.append(str(getattr(node, "lineno", 0)))
+    if not found:
+        bad.append("no-mark")
+    return bad
+
+
+def task_slice_registered(tree: ast.AST) -> bool:
+    imported = False
+    listed = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "kazma_ui.i18n.catalog":
+            for alias in node.names:
+                if alias.name == "task" and alias.asname == "_task":
+                    imported = True
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "CATALOG_MODULES":
+                    elts = getattr(node.value, "elts", ())
+                    listed = any(isinstance(elt, ast.Name) and elt.id == "_task" for elt in elts)
+    return imported and listed
+
+
+def task_notice_key_gaps(tree: ast.AST) -> list[str]:
+    """Catalog keys for the park and end notes that lack an English or Arabic sentence."""
+    table: dict[str, dict[str, str]] = {}
+    for node in ast.walk(tree):
+        value_node = None
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "TRANSLATIONS" for target in node.targets
+        ):
+            value_node = node.value
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "TRANSLATIONS"
+        ):
+            value_node = node.value
+        if not isinstance(value_node, ast.Dict):
+            continue
+        for key, value in zip(value_node.keys, value_node.values):
+            if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+                continue
+            if not isinstance(value, ast.Dict):
+                continue
+            pair: dict[str, str] = {}
+            for lang, text in zip(value.keys, value.values):
+                if isinstance(lang, ast.Constant) and isinstance(text, ast.Constant):
+                    if isinstance(lang.value, str) and isinstance(text.value, str):
+                        pair[lang.value] = text.value.strip()
+            table[key.value] = pair
+    gaps: list[str] = []
+    for key in _TASK_NOTICE_KEYS:
+        pair = table.get(key)
+        if not pair or not pair.get("en") or not pair.get("ar"):
+            gaps.append(key)
+    return gaps
+
+
+def test_park_and_end_notes_come_from_the_catalog_in_both_languages():
+    """The goal still picks the language. The words live in the catalog."""
+    from kazma_core.agent.child_run_tool import _format_child_end_note
+    from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+    from kazma_core.agent.task_parking import (
+        _format_approval_paused_note,
+        _format_effect_uncertain_question,
+    )
+    from kazma_ui.i18n import t
+
+    steps = [
+        LedgerStep(text="Prepare", status="done", id="s1"),
+        LedgerStep(text="Send", status="running", id="s2"),
+        LedgerStep(text="Report", status="pending", id="s3"),
+    ]
+    english = TaskLedger(thread_id="t-en", goal="Deploy the release", steps=steps)
+    arabic = TaskLedger(thread_id="t-ar", goal="انشر الإصدار على التجارب", steps=steps)
+    assert _format_approval_paused_note(english) == t(
+        "task.approval_paused_step", "en", step=2, total=3,
+    )
+    assert _format_approval_paused_note(english).startswith("Paused at step 2 of 3")
+    assert _format_approval_paused_note(arabic) == t(
+        "task.approval_paused_step", "ar", step=2, total=3,
+    )
+    assert "توقفت المهمة عند الخطوة 2 من 3" in _format_approval_paused_note(arabic)
+
+    bare = TaskLedger(thread_id="t-bare", goal="Deploy the release")
+    assert _format_approval_paused_note(bare) == t("task.approval_paused", "en")
+
+    assert _format_effect_uncertain_question(english, tool_name="email_send") == t(
+        "task.effect_uncertain", "en", label="email_send",
+    )
+    assert _format_effect_uncertain_question(arabic, tool_name="email_send") == t(
+        "task.effect_uncertain", "ar", label="email_send",
+    )
+
+    ended = _format_child_end_note("Ship it", "research", "c1", "error", summary="disk full")
+    head = t("task.child_end", "en", kind="research", child_id="c1", state="error")
+    assert ended == f"{head} disk full"
+    ended_ar = _format_child_end_note("أوقف البحث", "research", "c1", "cancelled", summary="توقف")
+    head_ar = t("task.child_end", "ar", kind="research", child_id="c1", state="cancelled")
+    assert ended_ar == f"{head_ar} توقف"
+
+
+def test_every_park_and_end_note_uses_the_catalog_and_notified_follows_the_send():
+    """The class is every park or end-note formatter, plus the notified mark.
+    A hardcoded sentence and an unguarded mark are the controls."""
+    parking = ast.parse(_PARKING.read_text(encoding="utf-8"), filename=str(_PARKING))
+    child = ast.parse(_CHILD_RUN.read_text(encoding="utf-8"), filename=str(_CHILD_RUN))
+    found = sorted(note_formatter_names(parking) + note_formatter_names(child))
+    assert found == list(_NOTE_FORMATTERS)
+    assert formatters_missing_catalog(parking) == []
+    assert formatters_missing_catalog(child) == []
+    assert "literal" in "".join(formatters_missing_catalog(ast.parse(_PLANTED_HARDCODED_NOTE)))
+
+    assert unguarded_notified_marks(parking) == []
+    planted_marks = unguarded_notified_marks(ast.parse(_PLANTED_UNGUARDED_NOTIFY))
+    assert planted_marks and planted_marks != ["no-mark"]
+
+    init = ast.parse(_CATALOG_INIT.read_text(encoding="utf-8"), filename=str(_CATALOG_INIT))
+    assert task_slice_registered(init) is True
+    assert task_slice_registered(ast.parse(_PLANTED_CATALOG_INIT)) is False
+    catalog = ast.parse(_TASK_CATALOG.read_text(encoding="utf-8"), filename=str(_TASK_CATALOG))
+    assert task_notice_key_gaps(catalog) == []
+    assert task_notice_key_gaps(ast.parse("TRANSLATIONS = {}")) == list(_TASK_NOTICE_KEYS)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_or_web_notice_is_not_marked_sent(tmp_path, monkeypatch):
+    """``notified`` is set only after a delivered send. A refusal is retried.
+    A web origin has no send, so it stays unmarked."""
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.agent import task_parking as tp
+    from kazma_ui import hitl_timeout as ht
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+    cs_mod.get_config_store().set("agent.task_runtime.approval_wait_hours", 24, "agent")
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+    calls: list[tuple[str, str, bool]] = []
+    deliver = {"ok": False}
+
+    def _notify(platform: str, chat: str, _text: str) -> bool:
+        calls.append((platform, chat, deliver["ok"]))
+        return deliver["ok"]
+
+    tp._register_parking_notifier(_notify)
+    try:
+        led = store.get_or_create("t-retry")
+        led.task_id = "task-retry"
+        led.task_state = "running"
+        led.goal = "Deploy the release"
+        led.origin = {"platform": "telegram", "chat": "chat-retry"}
+        store.save(led)
+        for _ in range(2):
+            act = await ht._handle_task_approval_window(
+                "t-retry", {"gate_id": "gate-retry"}, age_s=400.0,
+            )
+            assert act == "parked"
+        cur = store.active_for("t-retry")
+        assert cur is not None
+        assert [row[2] for row in calls] == [False, False]
+        assert cur.waiting_on.get("notified") is not True
+        stamp = cur.waiting_on.get("parked_at")
+        assert isinstance(stamp, float) and stamp > 0
+
+        deliver["ok"] = True
+        act = await ht._handle_task_approval_window(
+            "t-retry", {"gate_id": "gate-retry"}, age_s=400.0,
+        )
+        assert act == "parked"
+        cur = store.active_for("t-retry")
+        assert cur is not None
+        assert [row[2] for row in calls] == [False, False, True]
+        assert cur.waiting_on.get("notified") is True
+        assert cur.waiting_on.get("parked_at") == stamp
+
+        web = store.get_or_create("t-web")
+        web.task_id = "task-web"
+        web.task_state = "running"
+        web.goal = "Deploy the release"
+        web.origin = {"platform": "web", "chat": ""}
+        store.save(web)
+        before = len(calls)
+        for _ in range(2):
+            act = await ht._handle_task_approval_window(
+                "t-web", {"gate_id": "gate-web"}, age_s=400.0,
+            )
+            assert act == "parked"
+        assert len(calls) == before
+        web_row = store.active_for("t-web")
+        assert web_row is not None
+        assert web_row.waiting_on.get("notified") is not True
+    finally:
+        tp._register_parking_notifier(None)
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()

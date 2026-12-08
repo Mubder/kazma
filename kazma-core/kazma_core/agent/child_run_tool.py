@@ -350,10 +350,11 @@ def _format_child_end_note(
     summary: str = "",
 ) -> str:
     from kazma_core.language_lock import in_their_language
+    from kazma_ui.i18n import t
 
     brief = (summary or "").strip()[:240]
-    en_msg = f"Background {kind} job ({child_id}) finished ({state})."
-    ar_msg = f"انتهت مهمة {kind} الخلفية ({child_id}) بالحالة ({state})."
+    en_msg = t("task.child_end", "en", kind=kind, child_id=child_id, state=state)
+    ar_msg = t("task.child_end", "ar", kind=kind, child_id=child_id, state=state)
     if brief:
         en_msg += f" {brief}"
         ar_msg += f" {brief}"
