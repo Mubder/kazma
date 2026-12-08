@@ -98,6 +98,35 @@ def test_activity_is_durable_immediately(session) -> None:
     assert tools[0]["state"] == "running"
 
 
+def test_a_running_tool_keeps_later_text_out_of_the_answer(session, monkeypatch) -> None:
+    """After the first tool, a checkpoint's text is the live stretch.
+
+    The narration folds into thoughts. A reload mid-answer was painting
+    the whole stream in the answer region and again in the live row.
+    """
+    from kazma_ui.sse_chat import _streaming
+    from kazma_ui.turn_document import text_of
+
+    monkeypatch.setattr(_streaming, "DURABLE_TEXT_CHARS", 10_000)
+    monkeypatch.setattr(_streaming, "DURABLE_TEXT_INTERVAL_S", 999.0)
+
+    sid, turn = session
+    dp = _streaming.DurablePresentation(sid, turn, sid)
+    narr = "Let me look at the workspace first."
+    dp.note({"type": "tool", "name": "file_list", "call_id": "c1",
+             "result": "", "state": "running"})
+    assert asyncio.run(dp.commit(narr, force=True))
+    parts = _row(sid, turn).get("parts") or []
+    assert any(p.get("type") == "reasoning" and p.get("text") == narr for p in parts)
+
+    stretch = "sentence1 of the final answer."
+    assert asyncio.run(dp.commit(narr + "\n\n" + stretch, force=True))
+    parts = _row(sid, turn).get("parts") or []
+    assert text_of(parts) == stretch
+    thoughts = [p.get("text") for p in parts if p.get("type") == "reasoning"]
+    assert thoughts == [narr]
+
+
 def test_a_tool_row_advances_rather_than_duplicating(session) -> None:
     """running -> done is one row, because the call id is the key."""
     from kazma_ui.sse_chat._streaming import DurablePresentation

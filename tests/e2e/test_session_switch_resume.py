@@ -74,6 +74,29 @@ def _click_session(pg, sid: str) -> None:
     )
 
 
+# After the switch back, while the turn is still running: the answer region
+# stays empty (the stretch is the live row), and that visible text never
+# shrinks. On bdaaedf0c the answer region held a second copy that grew in
+# jumps, or the live row vanished and the visible text stopped.
+RUNNING_JS = """() => {
+  var bs = Array.from(document.querySelectorAll('.message-assistant'))
+    .filter(n => !n.parentElement.closest('.message-assistant'));
+  var b = bs[bs.length - 1];
+  if (!b) return null;
+  var t = b.querySelector('.message-text');
+  var line = b.querySelector('.agent-progress-live');
+  var ans = t ? (t.textContent || '').trim() : '';
+  var live = line ? (line.textContent || '').trim() : '';
+  if (!live) {
+    var steps = b.querySelectorAll('.agent-progress-step.step-thought.state-running');
+    if (steps.length) live = (steps[steps.length - 1].textContent || '').trim();
+  }
+  return {ans: ans.length, live: live.length,
+          vis: (b.innerText || '').trim().length,
+          done: !!b.querySelector('.turn-header.is-completed')};
+}"""
+
+
 def test_switching_sessions_mid_stream_keeps_the_fold_and_the_stream(slow_task_server):
     from playwright.sync_api import sync_playwright
 
@@ -113,6 +136,22 @@ def test_switching_sessions_mid_stream_keeps_the_fold_and_the_stream(slow_task_s
             _click_session(pg, other)
             pg.wait_for_timeout(2500)
             _click_session(pg, mine)
+
+            pg.wait_for_timeout(800)
+            running = []
+            for _ in range(8):
+                running.append(pg.evaluate(RUNNING_JS))
+                pg.wait_for_timeout(350)
+            live = [s for s in running if s and not s["done"]]
+            assert live, running
+            for s in live:
+                assert s["ans"] == 0, running
+            grew = False
+            for prev, nxt in zip(live, live[1:]):
+                assert nxt["vis"] >= prev["vis"], running
+                if nxt["vis"] > prev["vis"]:
+                    grew = True
+            assert grew, running
 
             pg.wait_for_timeout(1500)
             first = pg.evaluate(BUBBLE_JS)

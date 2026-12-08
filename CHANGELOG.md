@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Long tasks: a stepped turn stays one text after a session switch (2026-12-08)
+
+- Switching away and back while a turn is still streaming, after its first tool call, put the checkpoint text in the answer region and kept streaming into the live row, so the same words showed twice and grew in jumps. Sometimes the live row vanished instead. An open checkpoint is the live stretch, not the answer: the narration stays in the thoughts, the stretch stays in the live row, and the answer region fills once when the turn ends.
+- A replayed journal chunk that the checkpoint already holds is not appended again.
+
 ## Long tasks: a stepped turn's live text shows under a folded panel; the plan card says a refused send (2026-12-08)
 
 - After a turn's first tool call its streamed text lives in the progress panel, and a new turn's panel is folded (the fold follows the reader), so the person saw nothing stream until the answer. The live text now also shows under the folded panel's header; an open panel shows it as its last row instead. When the turn ends the answer region takes it.

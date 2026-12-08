@@ -720,6 +720,10 @@
       // live last row of the progress panel, never a text part, until the
       // next tool settles it or the turn's end makes it the answer.
       narrationLive: '',
+      // How much of narrationLive the journal replay has already matched.
+      // 0 appends. -1 means a snapshot seeded the stretch and the next
+      // chunk must be aligned before anything is appended.
+      liveAck: 0,
       parts: [],
     };
   }
@@ -822,6 +826,7 @@
       narration = narration ? narration.replace(/\s+$/, '') + '\n\n' + live : live;
     }
     doc.narrationLive = '';
+    doc.liveAck = 0;
     if (!narration) return doc;
     doc.parts = mergeParts(kept, [{ type: 'reasoning', text: narration }]);
     doc.stream = '';
@@ -887,6 +892,104 @@
     });
   }
 
+  /** Keep the longer of two copies of one stretch. Never shrink. */
+  function mergeLiveStretch(current, ack, incoming) {
+    current = String(current || '');
+    incoming = String(incoming || '');
+    if (!incoming) return { live: current, ack: ack };
+    if (!current || incoming.indexOf(current) === 0) {
+      if (current.length >= incoming.length) return { live: current, ack: ack };
+      return { live: incoming, ack: -1 };
+    }
+    if (current.indexOf(incoming) === 0 || current.slice(-incoming.length) === incoming) {
+      return { live: current, ack: ack };
+    }
+    if (incoming.slice(-current.length) === current || incoming.length > current.length) {
+      return { live: incoming, ack: -1 };
+    }
+    return { live: current, ack: ack };
+  }
+
+  /**
+   * Apply one journal delta to the live stretch.
+   *
+   * A snapshot seeds the stretch, then the journal replays from an older
+   * cursor. Those chunks are already in the seed. Appending them showed
+   * the stretch twice. Chunks after the seed append, as a live token does.
+   */
+  function absorbLive(live, ack, chunk) {
+    live = String(live || '');
+    chunk = String(chunk || '');
+    ack = Number(ack);
+    if (!isFinite(ack)) ack = 0;
+    if (!chunk) return { live: live, ack: ack };
+    if (ack >= live.length) {
+      var grown = live + chunk;
+      return { live: grown, ack: grown.length };
+    }
+    if (ack < 0) {
+      var at = live.lastIndexOf(chunk);
+      if (at >= 0) return { live: live, ack: at + chunk.length };
+      var added = live + chunk;
+      return { live: added, ack: added.length };
+    }
+    if (live.slice(ack, ack + chunk.length) === chunk) {
+      return { live: live, ack: ack + chunk.length };
+    }
+    var later = live.indexOf(chunk, ack);
+    if (later >= 0) return { live: live, ack: later + chunk.length };
+    var tail = live + chunk;
+    return { live: tail, ack: tail.length };
+  }
+
+  function reasoningText(parts) {
+    var text = '';
+    for (var i = 0; i < (parts || []).length; i++) {
+      var p = parts[i];
+      if (p && p.type === 'reasoning' && String(p.text || '').trim()) {
+        text = String(p.text).trim();
+      }
+    }
+    return text;
+  }
+
+  /**
+   * An open stepped turn's checkpoint text is the stream, not the answer.
+   *
+   * The answer region stays empty. The stretch (the text after the folded
+   * narration) is the live row. A pending gate is a real pause and keeps
+   * the text where the gate fold put it.
+   */
+  function liftOpenStretch(next, ev) {
+    if (!(ev.open || ev.pending) || !turnIsStepped(next)) return next;
+    var hitl = hitlPartOf(next.parts);
+    if (hitl && String(hitl.state || 'pending') === 'pending') return next;
+    var reasoning = reasoningText(next.parts);
+    var text = '';
+    var kept = [];
+    for (var i = 0; i < next.parts.length; i++) {
+      var p = next.parts[i];
+      if (!p) continue;
+      if (p.type === 'text') {
+        var t = String(p.text || '').trim();
+        if (t) text = t;
+        continue;
+      }
+      kept.push(p);
+    }
+    var stretch = text;
+    if (reasoning && stretch.indexOf(reasoning) === 0) {
+      stretch = stretch.slice(reasoning.length).trim();
+    }
+    var merged = mergeLiveStretch(String(next.narrationLive || ''), next.liveAck, stretch);
+    next.parts = kept;
+    next.stream = '';
+    next.narrationLive = merged.live;
+    next.liveAck = merged.ack;
+    next.status = 'streaming';
+    return next;
+  }
+
   function applyEvent(doc, ev) {
     if (!doc) doc = empty('');
     ev = ev || {};
@@ -904,6 +1007,7 @@
       model: doc.model || '',
       stream: doc.stream || '',
       narrationLive: String(doc.narrationLive || ''),
+      liveAck: (doc.liveAck == null ? 0 : Number(doc.liveAck)),
       parts: (doc.parts || []).slice(),
     };
     var sk;
@@ -1018,7 +1122,7 @@
       else if ((hState === 'approved' || hState === 'denied' || hState === 'inflight')
           && (ev.open || ev.pending)) next.status = 'streaming';
       else next.status = (ev.open || ev.pending) ? 'paused' : 'done';
-      return next;
+      return liftOpenStretch(next, ev);
     }
     if (type === 'token' || type === 'llm_delta') {
       var chunk = String(ev.content || '');
@@ -1026,8 +1130,11 @@
       // is. After it, the stretch is the live last row of the panel: it
       // must not pass through the answer region again.
       if (turnIsStepped(next)) {
-        if (ev.full) next.narrationLive = chunk;
-        else next.narrationLive = String(next.narrationLive || '') + chunk;
+        var absorbed = ev.full
+          ? mergeLiveStretch(next.narrationLive, next.liveAck, chunk)
+          : absorbLive(next.narrationLive, next.liveAck, chunk);
+        next.narrationLive = absorbed.live;
+        next.liveAck = absorbed.ack;
         next.status = 'streaming';
         return next;
       }
@@ -1101,7 +1208,10 @@
       // with the text part. A finished turn's live stretch is the answer,
       // so it leaves the panel and does not also stay there.
       var liveNow = String(next.narrationLive || '');
-      if (!ev.interrupted) next.narrationLive = '';
+      if (!ev.interrupted) {
+        next.narrationLive = '';
+        next.liveAck = 0;
+      }
       var finalText = String(ev.content || next.stream || liveNow || '');
       next.parts = mergeParts(next.parts, partsFromStream(next.stream, finalText));
       next.stream = finalText || next.stream;
@@ -1123,6 +1233,7 @@
         next.stream = reply;
       }
       next.narrationLive = '';
+      next.liveAck = 0;
       next.status = 'done';
       return next;
     }

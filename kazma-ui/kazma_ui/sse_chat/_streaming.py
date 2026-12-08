@@ -352,6 +352,10 @@ class DurablePresentation:
         self._thinking: dict[str, Any] | None = None
         self._thinking_at = time.monotonic()
         self._thinking_len = 0
+        # Text streamed before the latest tool start. Later text is the live
+        # stretch, not the answer, until the turn ends.
+        self._folded = ""
+        self._arm_fold = False
 
     @property
     def enabled(self) -> bool:
@@ -361,6 +365,28 @@ class DurablePresentation:
         """Queue one presentation part for the next commit."""
         if isinstance(part, dict) and part.get("type"):
             self._parts.append(part)
+            if part.get("type") == "tool" and str(part.get("state") or "") == "running":
+                self._arm_fold = True
+
+    def _folded_parts(self, body: str, *, write_text: bool) -> list[dict[str, Any]]:
+        """Narration before the tool, and the live stretch after it.
+
+        A body that does not start with the folded narration is the terminal
+        answer (the pump replaces the accumulator before the last commit).
+        It is stored whole.
+        """
+        out: list[dict[str, Any]] = []
+        folded = self._folded
+        if folded.strip():
+            out.append({"type": "reasoning", "text": folded.strip()})
+        if write_text and body:
+            if body.startswith(folded):
+                stretch = body[len(folded):]
+                if stretch.strip():
+                    out.append({"type": "text", "text": stretch})
+            else:
+                out.append({"type": "text", "text": body})
+        return out
 
     def note_thinking(self, segment: str, text: str, now: float) -> bool:
         """Record this stretch's thinking text so far; True when it is due a
@@ -399,7 +425,13 @@ class DurablePresentation:
             self._thinking_at = now
             self._thinking_len = len(str(thinking.get("text") or ""))
         body = str(text or "")
-        if body and wants_text:
+        if self._arm_fold:
+            self._folded = body
+            self._arm_fold = False
+        activity = list(parts)
+        if self._folded:
+            parts.extend(self._folded_parts(body, write_text=bool(body) and wants_text))
+        elif body and wants_text:
             parts.append({"type": "text", "text": body})
         if not parts:
             return False
@@ -442,10 +474,10 @@ class DurablePresentation:
             # carries them. Dropping them here would lose exactly the
             # activity this class exists to keep.
             if thinking is not None:
-                parts = [p for p in parts if p is not thinking]
+                activity = [p for p in activity if p is not thinking]
                 if self._thinking is None:
                     self._thinking = thinking
-            self._parts = parts + self._parts
+            self._parts = activity + self._parts
             return False
 
 
