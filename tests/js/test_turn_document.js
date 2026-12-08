@@ -538,13 +538,14 @@ assert("a tool start folds the narration too",
 
 // ...but a tool RESULT must not: by then the next leg may already be
 // streaming, and folding would hide text the reader is watching appear.
+// After the first tool the leg is the live panel row, not the answer.
 var midNext = TD.applyEvent(atTool, { type: "token", content: "Found it." });
 var afterResult = TD.applyEvent(midNext, {
   type: "tool_result", tool_name: "web_search", tool_call_id: "c1",
   result: "ok",
 });
 assert("a tool result does not fold the next leg's text",
-  TD.textOf(afterResult.parts) === "Found it.");
+  afterResult.narrationLive === "Found it." && TD.textOf(afterResult.parts) === "");
 
 // Across legs the thoughts ACCUMULATE — leg one's narration is not lost
 // when leg two narrates something else.
@@ -597,7 +598,7 @@ for (const type of ['tool_start', 'tool_call', 'tool_lifecycle']) {
     type, tool_name: 'web_search', tool_call_id: 'c1', seq: 104,
   });
   assert('repeated ' + type + ' does not fold the next leg',
-    TD.textOf(live.parts) === 'Found it.');
+    live.narrationLive === 'Found it.' && TD.textOf(live.parts) === '');
 }
 for (const status of ['tool_completed', 'tool_failed']) {
   const live = TD.applyEvent(narrated('late-tool', 'Response in progress'), {
@@ -618,6 +619,47 @@ for (const event of [
   assert('unidentified ' + event.type + ' cannot establish a destructive boundary',
     TD.textOf(live.parts) === 'Keep this visible');
 }
+
+// ── A stepped turn keeps later narration out of the answer ───────────
+// Before the first tool, streamed text is the answer. From that tool on,
+// each stretch is the live row until the next tool settles it, and the
+// turn's end is what puts the final stretch in the answer.
+var stepped = TD.applyEvent(narrated("t-step", "First I check the date."), {
+  type: "tool_call", tool_name: "current_datetime", tool_call_id: "s1", seq: 1,
+});
+assert("the first fold still moves the answer into thoughts",
+  TD.textOf(stepped.parts) === "" &&
+  stepped.parts.some(function (p) {
+    return p.type === "reasoning" && p.text === "First I check the date.";
+  }));
+stepped = TD.applyEvent(stepped, {
+  type: "token", content: "Now I check the time again.", seq: 2,
+});
+assert("the next narration is the live row, not the answer",
+  stepped.narrationLive === "Now I check the time again." &&
+  TD.textOf(stepped.parts) === "");
+stepped = TD.applyEvent(stepped, {
+  type: "tool_call", tool_name: "current_datetime", tool_call_id: "s2", seq: 3,
+});
+assert("the next tool settles that narration and keeps the first",
+  stepped.narrationLive === "" && TD.textOf(stepped.parts) === "" &&
+  stepped.parts.filter(function (p) { return p.type === "reasoning"; })
+    .some(function (p) {
+      return p.text.indexOf("First I check the date.") >= 0 &&
+        p.text.indexOf("Now I check the time again.") >= 0;
+    }));
+stepped = TD.applyEvent(stepped, { type: "token", content: "It is Tuesday.", seq: 4 });
+assert("the final stretch stays out of the answer while the turn runs",
+  stepped.narrationLive === "It is Tuesday." && TD.textOf(stepped.parts) === "");
+var steppedDone = TD.applyEvent(stepped, {
+  type: "turn_complete", content: "It is Tuesday.", seq: 5,
+});
+assert("the end puts the final stretch in the answer once",
+  TD.textOf(steppedDone.parts) === "It is Tuesday." &&
+  steppedDone.narrationLive === "");
+assert("...and does not copy it into the thoughts",
+  steppedDone.parts.filter(function (p) { return p.type === "reasoning"; })
+    .every(function (p) { return p.text.indexOf("It is Tuesday.") < 0; }));
 
 if (fail) process.exit(1);
 console.log("all ok");

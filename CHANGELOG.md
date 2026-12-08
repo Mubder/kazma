@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a turn's narration stays in one place (2026-12-08)
+
+- After a turn calls its first tool, each later stretch of streamed text is the last row of the progress panel and stays there. The final stretch becomes the answer when the turn ends, and the panel closes to its one-line summary unless the reader opened it. Before, each stretch appeared in the answer, then vanished into the panel when the next tool started. A reply that calls no tool still streams in the answer. The Thinking block is unchanged: its frames do not say which step a paragraph belongs to.
+
 ## Long tasks: Stop ends a crawl, and a wait on one sees it (2026-12-08)
 
 - Stop ends a long task's background crawl within its time limit. The crawl is recorded as stopped by its owner, so it never resumes on its own at the next start. Before, Stop looked for crawl functions that did not exist, and the crawl kept running.

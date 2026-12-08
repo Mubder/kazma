@@ -240,6 +240,11 @@
       // even when the accumulated stream starts with it and is longer.
       return { reasoning: '', text: finalS };
     }
+    // The stream is the narrations and then the answer. The answer is the
+    // suffix, not a second copy inside the thoughts.
+    if (finalS && streamedS.slice(streamedS.length - finalS.length) === finalS) {
+      return { reasoning: streamedS.slice(0, streamedS.length - finalS.length).trim(), text: finalS };
+    }
     return { reasoning: streamedS, text: finalS };
   }
 
@@ -636,7 +641,18 @@
       oldText && newText && oldText.trim() !== newText.trim() &&
       newText.indexOf(oldText.length > 80 ? oldText.slice(0, 80) : oldText) !== 0
     ) {
-      var displaced = { type: 'reasoning', text: oldText };
+      var displacedText = oldText;
+      var oldS = oldText.trim();
+      var newS = newText.trim();
+      if (newS && oldS.slice(oldS.length - newS.length) === newS && oldS !== newS) {
+        displacedText = oldS.slice(0, oldS.length - newS.length).trim();
+      }
+      var displaced = displacedText ? { type: 'reasoning', text: displacedText } : null;
+      if (!displaced) {
+        var chosenEarly = newText || oldText;
+        if (chosenEarly) out.push({ type: 'text', text: chosenEarly });
+        return out;
+      }
       var rkey = partKey(displaced);
       if (seen[rkey]) {
         for (var di = 0; di < out.length; di++) {
@@ -693,6 +709,10 @@
       status: 'streaming',
       model: '',
       stream: '',
+      // The stretch streaming after the turn's first tool call. It is the
+      // live last row of the progress panel, never a text part, until the
+      // next tool settles it or the turn's end makes it the answer.
+      narrationLive: '',
       parts: [],
     };
   }
@@ -787,10 +807,28 @@
       }
       kept.push(p);
     }
+    // A stretch that streamed straight into the panel (the turn is already
+    // stepped) settles here too, so it stays in the panel and leaves the
+    // live row. Skip it when the text part already holds the same words.
+    var live = String(doc.narrationLive || '').trim();
+    if (live && narration.indexOf(live) === -1) {
+      narration = narration ? narration.replace(/\s+$/, '') + '\n\n' + live : live;
+    }
+    doc.narrationLive = '';
     if (!narration) return doc;
     doc.parts = mergeParts(kept, [{ type: 'reasoning', text: narration }]);
     doc.stream = '';
     return doc;
+  }
+
+  /** True once this turn has called a tool. Later streamed text is a step,
+   *  not the answer, until the turn ends. */
+  function turnIsStepped(doc) {
+    var parts = (doc && doc.parts) || [];
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i] && parts[i].type === 'tool') return true;
+    }
+    return false;
   }
 
   function eventToParts(ev) {
@@ -858,6 +896,7 @@
       status: doc.status || 'streaming',
       model: doc.model || '',
       stream: doc.stream || '',
+      narrationLive: String(doc.narrationLive || ''),
       parts: (doc.parts || []).slice(),
     };
     var sk;
@@ -976,6 +1015,15 @@
     }
     if (type === 'token' || type === 'llm_delta') {
       var chunk = String(ev.content || '');
+      // Before the first tool, the stretch is the answer, as a plain reply
+      // is. After it, the stretch is the live last row of the panel: it
+      // must not pass through the answer region again.
+      if (turnIsStepped(next)) {
+        if (ev.full) next.narrationLive = chunk;
+        else next.narrationLive = String(next.narrationLive || '') + chunk;
+        next.status = 'streaming';
+        return next;
+      }
       if (ev.full) next.stream = chunk;
       else next.stream += chunk;
       next.parts = mergeParts(next.parts, partsFromStream(next.stream, next.stream));
@@ -1015,7 +1063,12 @@
         if (doneS >= next.elapsedS) next.elapsedS = doneS;
         next.elapsedAtMs = nowMs();
       }
-      var finalText = String(ev.content || next.stream || '');
+      // A pause has not answered: the live stretch is narration and folds
+      // with the text part. A finished turn's live stretch is the answer,
+      // so it leaves the panel and does not also stay there.
+      var liveNow = String(next.narrationLive || '');
+      if (!ev.interrupted) next.narrationLive = '';
+      var finalText = String(ev.content || next.stream || liveNow || '');
       next.parts = mergeParts(next.parts, partsFromStream(next.stream, finalText));
       next.stream = finalText || next.stream;
       next.status = ev.interrupted ? 'paused' : 'done';
@@ -1035,6 +1088,7 @@
         next.parts = mergeParts(next.parts, partsFromStream(next.stream, reply));
         next.stream = reply;
       }
+      next.narrationLive = '';
       next.status = 'done';
       return next;
     }

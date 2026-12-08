@@ -4879,6 +4879,42 @@
   // per-row timestamps (row.ts, persisted server-side), file-diff chips,
   // source chips, clamped details with show-more, localized titles, and
   // heartbeat coalescing for servers that persisted repeated status rows.
+  /** A stored thought can still end with the answer: the checkpoint glued
+   *  every hop, then the final text replaced it. The answer has its own
+   *  region, so that copy does not stay in the panel. */
+  function _withoutAnswerCopy(activity, answer) {
+    var a = String(answer || '').trim();
+    if (!a || !Array.isArray(activity)) return activity || [];
+    var out = [];
+    for (var i = 0; i < activity.length; i++) {
+      var row = activity[i];
+      if (!row || row.kind !== 'thought') { out.push(row); continue; }
+      var detail = String(row.detail || '').trim();
+      var rest = '';
+      if (detail === a) rest = '';
+      else if (detail.length > a.length && detail.slice(detail.length - a.length) === a) {
+        rest = detail.slice(0, detail.length - a.length).trim();
+      } else {
+        var paras = detail.split(/\n\n+/);
+        if (paras.length > 1 && paras[paras.length - 1].trim() === a) {
+          rest = paras.slice(0, -1).join('\n\n').trim();
+        } else {
+          out.push(row);
+          continue;
+        }
+      }
+      if (!rest) continue;
+      var copy = {};
+      var k;
+      for (k in row) {
+        if (Object.prototype.hasOwnProperty.call(row, k)) copy[k] = row[k];
+      }
+      copy.detail = rest;
+      out.push(copy);
+    }
+    return out;
+  }
+
   function _activityRowsHtml(activity) {
     if (!Array.isArray(activity)) return '';
     var html = '';
@@ -5344,6 +5380,7 @@
       restoredActivity = KazmaTurnDocument.activityOf(opts.parts);
     }
     if (role === 'assistant' && restoredActivity && restoredActivity.length) {
+      restoredActivity = _withoutAnswerCopy(restoredActivity, content);
       // Same turn id the renderer will bind this bubble under, so a fold
       // the reader opened before a refresh comes back open rather than
       // being a different turn as far as the preference store is
@@ -5351,6 +5388,7 @@
       var cotPanel = _buildRestoredWorkbench(
         restoredActivity, String((opts && (opts.turnId || opts.turn_id)) || '')
       );
+
       if (cotPanel) {
         var textWrap = wrapper.querySelector('.message-text');
         if (textWrap) textWrap.parentNode.insertBefore(cotPanel, textWrap);
@@ -8645,7 +8683,50 @@
     // turn, live and after every reload (2026-09-26). Nor is it done: its
     // record never said it ended, and "Kazma is thinking…" with a check read
     // as a step that finished (resilience plan I). It is drawn plain.
-    return _endedRows(rows, doc);
+    rows = _endedRows(rows, doc);
+    // The stretch streaming after the first tool call: the live last row,
+    // under the steps already settled. It is not a text part, so the answer
+    // region stays empty until the turn ends and this row is cleared.
+    var live = String((doc && doc.narrationLive) || '').trim();
+    var st = String((doc && doc.status) || '');
+    if (live && st !== 'done' && st !== 'error' && st !== 'paused') {
+      rows = rows.concat([{
+        id: 'narration-live',
+        kind: 'thought',
+        title: 'Thoughts',
+        detail: live,
+        state: 'running',
+      }]);
+    }
+    // A stored turn's reasoning can still end with the answer (the checkpoint
+    // glued every hop, then the final text replaced it). The answer has its
+    // own region: drop that copy so a reload does not show it twice.
+    if ((st === 'done' || st === 'error') && TD && typeof TD.textOf === 'function') {
+      var answer = String(TD.textOf((doc && doc.parts) || []) || '').trim();
+      if (answer) {
+        var kept = [];
+        for (var ri = 0; ri < rows.length; ri++) {
+          var row = rows[ri];
+          if (!row || row.kind !== 'thought') { kept.push(row); continue; }
+          var detail = String(row.detail || '').trim();
+          if (detail === answer) continue;
+          if (detail.length > answer.length && detail.slice(detail.length - answer.length) === answer) {
+            var copy = {};
+            var rk;
+            for (rk in row) {
+              if (Object.prototype.hasOwnProperty.call(row, rk)) copy[rk] = row[rk];
+            }
+            copy.detail = detail.slice(0, detail.length - answer.length).trim();
+            if (!copy.detail) continue;
+            kept.push(copy);
+            continue;
+          }
+          kept.push(row);
+        }
+        rows = kept;
+      }
+    }
+    return rows;
   }
 
   /** On a finished turn, a row still "running" is plain (`info`): no spinner,
