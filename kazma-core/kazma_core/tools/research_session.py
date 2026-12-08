@@ -789,6 +789,33 @@ def unsubscribe_progress(session_id: str, q: asyncio.Queue) -> None:
             _SUBS.pop(session_id, None)
 
 
+async def _note_research_ended(sess: ResearchSession, status: str, summary: str = "") -> None:
+    """Tell a parent long task that this research child ended.
+
+    The session's own space finds the task: a session that ends after a
+    restart runs with no space bound.
+
+    ``stop_gen`` stays unset, so the note uses the generation stored on the
+    child entry, not the ledger's current one. A failure here is the note
+    only: the session's own ending is already stored.
+    """
+    try:
+        from kazma_core.agent.child_run_tool import deliver_child_run_end_note
+
+        await deliver_child_run_end_note(
+            "research",
+            sess.id,
+            status,
+            summary=(summary or "")[:240],
+            child_space=sess.tenant_id,
+        )
+    except (RuntimeError, ValueError, OSError, LookupError):
+        logger.warning(
+            "[research_session] child-run end note failed for %s",
+            sess.id, exc_info=True,
+        )
+
+
 def cancel_session(session_id: str) -> ResearchSession | None:
     """Request cancellation; terminal cancellation acknowledges joined cleanup."""
     with _RUNNING_LOCK:
@@ -985,17 +1012,26 @@ async def start_deep_research(
             if final and final.status == "cancelling":
                 # Even a pipeline that suppresses CancelledError cannot turn a
                 # previously accepted cancellation into a success.
-                await call(_complete_cancellation, sess.id)
+                done = await call(_complete_cancellation, sess.id)
+                await _note_research_ended(
+                    sess, "cancelled", done.summary if done else "",
+                )
             else:
                 _publish(sess.id, {
                     "type": "done", "session_id": sess.id,
                     "status": final.status if final else "error",
                     "session": final.to_dict() if final else None,
                 })
+                await _note_research_ended(
+                    sess,
+                    final.status if final else "error",
+                    final.summary if final else "",
+                )
         except asyncio.CancelledError:
             # Pipeline/native workers have joined before control reaches here.
             # call() also joins this terminal commit under repeated cancellation.
             await call(_complete_cancellation, sess.id)
+            await _note_research_ended(sess, "cancelled")
             raise
         except Exception as exc:
             logger.exception("[research_session] pipeline failed")
@@ -1013,6 +1049,7 @@ async def start_deep_research(
             err_sess = await call(get_session, sess.id)
             if err_sess and err_sess.status == "cancelling":
                 await call(_complete_cancellation, sess.id)
+                await _note_research_ended(sess, "cancelled")
                 return
             _publish(
                 sess.id,
@@ -1022,6 +1059,9 @@ async def start_deep_research(
                     "error": str(exc)[:500],
                     "session": err_sess.to_dict() if err_sess else None,
                 },
+            )
+            await _note_research_ended(
+                sess, "error", err_sess.message if err_sess else "",
             )
         finally:
             pipeline_observer.reset(observer_token)
@@ -1042,6 +1082,7 @@ async def start_deep_research(
     async def settle_unstarted():
         try:
             await call(_complete_cancellation, sess.id)
+            await _note_research_ended(sess, "cancelled")
         finally:
             with _RUNNING_LOCK:
                 _RUNNING.pop(sess.id, None)

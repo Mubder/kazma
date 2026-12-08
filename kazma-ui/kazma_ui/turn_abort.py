@@ -86,6 +86,12 @@ async def abort_turn(thread_id: str, graph_inst: Any, *, session_id: str = "") -
     cancelled = cancel_turn(thread_id) is not None
 
     try:
+        # Stop the long task before the rewind. The rewind scrubs the ledger
+        # (memory forget, a turn taken back), and Stop only cancels children
+        # of a row that is still active. Gateway /stop already stops first.
+        from kazma_core.agent.task_stop import stop_task_and_children
+
+        await stop_task_and_children(thread_id, reason="cancelled", settle_gates=False)
         # The marker and the memory rewind, under the thread's lock.
         await _write_abandoned(graph_inst, thread_id)
         from kazma_ui.turn_runtime import close_aborted_turn

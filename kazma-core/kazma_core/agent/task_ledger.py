@@ -231,6 +231,11 @@ class TaskLedger:
     constraints: dict[str, Any] = field(default_factory=_default_constraints)
     steer_inbox: list[str] = field(default_factory=list)
     task_created_at: float = 0.0
+    #: The row as this copy read it (``None`` for a ledger made in code):
+    #: :meth:`TaskLedgerStore.save` writes the copy back only while the row
+    #: still has this ``stop_gen`` and was not stopped since.
+    _read_stop_gen: int | None = field(default=None, repr=False, compare=False)
+    _read_task_state: str = field(default="", repr=False, compare=False)
 
     # ── mutation helpers (the ONLY sanctioned writers) ────────────────
 
@@ -328,6 +333,33 @@ class TaskLedger:
     def complete(self) -> None:
         self.status = "done"
         self.next_action = ""
+        self.touch()
+
+    def upsert_child_run(
+        self,
+        kind: str,
+        child_id: str,
+        state: str,
+        *,
+        stop_gen: int | None = None,
+    ) -> None:
+        """Record or update a child run entry on ``self.child_runs``."""
+        k = str(kind or "").strip().lower()
+        cid = str(child_id or "").strip()
+        st = str(state or "").strip().lower()
+        if not k or not cid:
+            return
+        for entry in self.child_runs:
+            if isinstance(entry, dict) and entry.get("kind") == k and entry.get("id") == cid:
+                entry["state"] = st
+                if stop_gen is not None:
+                    entry["stop_gen"] = int(stop_gen)
+                self.touch()
+                return
+        item: dict[str, Any] = {"kind": k, "id": cid, "state": st}
+        if stop_gen is not None:
+            item["stop_gen"] = int(stop_gen)
+        self.child_runs.append(item)
         self.touch()
 
     def touch(self) -> None:
@@ -431,7 +463,22 @@ class TaskLedger:
             constraints=constraints,
             steer_inbox=[str(x) for x in _loads_list(row.get("steer_inbox", "[]"))],
             task_created_at=float(row.get("task_created_at", 0) or 0),
+            _read_stop_gen=int(row.get("stop_gen", 0) or 0),
+            _read_task_state=str(row.get("task_state", "") or ""),
         )
+
+
+def _moved_since_read(ledger: TaskLedger, stored: Any) -> bool:
+    """True when the row *ledger* was read from is gone, forgotten, has a
+    newer ``stop_gen`` (a forget, an abort or a Stop) or was stopped since
+    (``set_stopped`` keeps the generation)."""
+    if stored is None:
+        return True
+    if int(stored[0] or 0) != int(ledger._read_stop_gen or 0):
+        return True
+    if str(stored[1] or "") == "forgotten":
+        return True
+    return str(stored[2] or "") == "stopped" and ledger._read_task_state != "stopped"
 
 
 # ── Store ─────────────────────────────────────────────────────────────
@@ -467,11 +514,39 @@ class TaskLedgerStore:
             finally:
                 conn.close()
 
-    def save(self, ledger: TaskLedger) -> None:
+    def save(self, ledger: TaskLedger) -> bool:
+        """Write *ledger*'s whole row; False when nothing was written.
+
+        A copy read from the store is written back only while its row is as
+        it was read: the same ``stop_gen``, not forgotten, and not stopped
+        since. A forget, an abort or a Stop between the read and this write
+        wins and the stale copy is dropped: written back, it returned the
+        forgotten goal, steps and steers and set the task running again (the
+        2026-12-08 review: Stop and the supervisor's step answers did). The
+        check and the write are one transaction. ``stop_gen`` never goes down:
+        a new ledger on a thread whose old row was scrubbed keeps the old
+        generation, so a later forget still strips the checkpoint.
+        """
+        tid = str(ledger.thread_id)
         with self._lock:
             conn = self._connect()
             try:
+                conn.execute("BEGIN IMMEDIATE")
+                stored = conn.execute(
+                    "SELECT stop_gen, status, task_state FROM task_ledgers WHERE thread_id = ?",
+                    (tid,),
+                ).fetchone()
+                if ledger._read_stop_gen is not None and _moved_since_read(ledger, stored):
+                    conn.rollback()
+                    logger.info(
+                        "[task-ledger] a stale copy of thread %s was not written: "
+                        "it was forgotten or stopped after this copy was read",
+                        tid,
+                    )
+                    return False
                 row = ledger.to_row()
+                if stored is not None:
+                    row["stop_gen"] = max(int(row["stop_gen"]), int(stored[0] or 0))
                 conn.execute(
                     "INSERT OR REPLACE INTO task_ledgers "
                     "(thread_id, tenant_id, status, goal, next_action, steps, "
@@ -488,8 +563,17 @@ class TaskLedgerStore:
                     row,
                 )
                 conn.commit()
+            except (sqlite3.Error, TypeError, ValueError):
+                # The write failed: end the transaction, then say so.
+                conn.rollback()
+                raise
             finally:
                 conn.close()
+        # The copy now matches its row, so it may be written again.
+        ledger.stop_gen = int(row["stop_gen"])
+        ledger._read_stop_gen = ledger.stop_gen
+        ledger._read_task_state = str(ledger.task_state or "")
+        return True
 
     def scrub_thread(
         self,
@@ -523,6 +607,62 @@ class TaskLedgerStore:
                         (reason, time.time(), tid),
                     )
                     return int(cur.rowcount or 0)
+            finally:
+                conn.close()
+
+    def set_child_run_state(self, thread_id: str, kind: str, child_id: str, state: str, *, stop_gen: int) -> bool:
+        """Set one child run's state, reading the row inside the write.
+
+        Only ``child_runs`` is written, and nothing when the row's ``stop_gen``
+        is no longer *stop_gen* (a forget or a Stop since the caller read it):
+        a whole-row save of a stale copy wrote forgotten text back (the 3a-3f
+        review). True when the state was written."""
+        tid = str(thread_id or "").strip()
+        k, cid = str(kind or "").strip().lower(), str(child_id or "").strip()
+        if not tid or not k or not cid or thread_refusal(tid):
+            return False
+        with self._lock:
+            conn = self._connect()
+            try:
+                with conn:
+                    row = conn.execute(
+                        "SELECT child_runs, stop_gen FROM task_ledgers WHERE thread_id = ? AND status = 'active'",
+                        (tid,),
+                    ).fetchone()
+                    if row is None or int(row[1] or 0) != int(stop_gen):
+                        return False
+                    loaded = json.loads(row[0] or "[]")
+                    runs = [x for x in loaded if isinstance(x, dict)] if isinstance(loaded, list) else []
+                    entry = next((x for x in runs if x.get("kind") == k and x.get("id") == cid), None)
+                    if entry is None:
+                        return False
+                    entry["state"] = str(state or "").strip().lower()
+                    conn.execute(
+                        "UPDATE task_ledgers SET child_runs = ?, updated_at = ? "
+                        "WHERE thread_id = ? AND status = 'active' AND stop_gen = ?",
+                        (json.dumps(runs, ensure_ascii=False), time.time(), tid, int(stop_gen)),
+                    )
+                return True
+            finally:
+                conn.close()
+
+    def set_stopped(self, thread_id: str, reason: str, *, stop_gen: int) -> bool:
+        """Mark the active row stopped with *reason*, writing only the stop
+        fields, and nothing when ``stop_gen`` moved since *stop_gen* (a stale
+        whole-row save brought forgotten text back: the 3a-3f review)."""
+        tid = str(thread_id or "").strip()
+        if not tid or thread_refusal(tid):
+            return False
+        with self._lock:
+            conn = self._connect()
+            try:
+                with conn:
+                    cur = conn.execute(
+                        "UPDATE task_ledgers SET task_state = 'stopped', stop_reason = ?, waiting_on = '{}', "
+                        "updated_at = ? WHERE thread_id = ? AND status = 'active' AND stop_gen = ?",
+                        (str(reason or "stopped"), time.time(), tid, int(stop_gen)),
+                    )
+                return cur.rowcount == 1
             finally:
                 conn.close()
 
@@ -645,6 +785,73 @@ class TaskLedgerStore:
         self.save(led)
         return led
 
+    def list_runtime_tasks(
+        self,
+        *,
+        states: tuple[str, ...] = ("running", "waiting"),
+        tenant_id: str | None = None,
+        limit: int = 200,
+    ) -> list[TaskLedger]:
+        """List runtime task rows (``task_id != ''``) in the given *states*."""
+        if not states:
+            return []
+        placeholders = ",".join("?" for _ in states)
+        params: list[Any] = list(states)
+        sql = f"SELECT * FROM task_ledgers WHERE task_id != '' AND task_state IN ({placeholders})"
+        if tenant_id is not None:
+            sql += " AND tenant_id = ?"
+            params.append(tenant_id)
+        sql += " ORDER BY updated_at DESC LIMIT ?"
+        params.append(int(limit))
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(sql, params).fetchall()
+            finally:
+                conn.close()
+        return [TaskLedger.from_row(r) for r in rows]
+
+    def find_by_child_run(self, kind: str, child_id: str, *, child_space: str = "") -> list[TaskLedger]:
+        """Runtime ledgers whose ``child_runs`` has this exact *(kind, child_id)*.
+
+        With Spaces enforced, only one space's ledger: *child_space*, the
+        space the child job itself records (a job that ends after a restart
+        runs with nothing bound), else the bound space. The same child id in
+        another space is not this task's; with neither, nothing is returned.
+        With Spaces off, every matching ledger is returned, as before.
+        """
+        k = str(kind or "").strip().lower()
+        cid = str(child_id or "").strip()
+        if not k or not cid:
+            return []
+        from kazma_core.spaces.scope import current_scope, spaces_enforced
+
+        space_id: str | None = None
+        if spaces_enforced():
+            bound = current_scope()
+            space_id = str(child_space or "").strip() or (bound.space_id if bound is not None else "")
+            if not space_id:
+                return []
+        sql = "SELECT * FROM task_ledgers WHERE task_id != ''"
+        params: list[Any] = []
+        if space_id is not None:
+            sql += " AND tenant_id = ?"
+            params.append(space_id)
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(sql, params).fetchall()
+            finally:
+                conn.close()
+        matched: list[TaskLedger] = []
+        for r in rows:
+            led = TaskLedger.from_row(r)
+            for item in led.child_runs:
+                if isinstance(item, dict) and str(item.get("kind") or "") == k and str(item.get("id") or "") == cid:
+                    matched.append(led)
+                    break
+        return matched
+
     def history(self, thread_id: str, limit: int = 10) -> list[TaskLedger]:
         try:
             if thread_refusal(str(thread_id)):
@@ -731,8 +938,7 @@ def steer_running_task(thread_id: str, text: str) -> bool:
         return False
     led.steer_inbox.append(msg[:2000])
     led.touch()
-    store.save(led)
-    return True
+    return store.save(led)
 
 
 def _default_path() -> Path:

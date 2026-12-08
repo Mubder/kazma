@@ -656,6 +656,18 @@ function registerAgentStore() {
           break;
         }
 
+        case 'task_plan': {
+          // The same plan card as the stream. One part; a later frame replaces it.
+          const chat = this._chat();
+          if (chat && typeof chat.applyJournalFrame === 'function') {
+            const plan = Object.assign({}, data || {});
+            if (plan.seq == null && frame && frame.seq != null) plan.seq = frame.seq;
+            if (!plan.turn_id && frame && frame.turn_id) plan.turn_id = frame.turn_id;
+            try { chat.applyJournalFrame('task_plan', plan); } catch (e) { /* never break the socket */ }
+          }
+          break;
+        }
+
         case 'thinking': {
           // The model's thinking text: the same painter as the stream
           // (chat.applyJournalFrame -> the turn's `thinking` block), never

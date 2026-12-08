@@ -118,7 +118,11 @@ compatibility. **All public API methods and constructors are unchanged.**
   Active tab, the `kazma_active_tasks` gauge and the run list do too.
   `cancel_task` returns false and the watchdog does not reap it: those
   callers wrote "cancelled" or "timeout" over a success and told the user
-  the success was cancelled. The cap still counts the slot.
+  the success was cancelled. A run that is still going after the stop
+  grace is the same lie the other way: `cancel_task` records that unknown
+  ending and returns false, so a caller does not say the run was cancelled
+  (`tests/test_swarm_cancel_unstoppable.py`; the old `return True` is the
+  control). The cap still counts the slot.
   An exception while the ending is recorded releases the slot in
   `_finalize_task`'s `finally` (the id is recorded in `_endings_recorded`
   before the checkpoint close, the history, the chat delivery and the

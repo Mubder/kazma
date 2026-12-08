@@ -1032,6 +1032,43 @@ def tool_task_plan(matrix: Matrix) -> None:
         cs.set("agent.task_runtime.enabled", prev, "agent")
 
 
+@case("tool:wait_for_child_run", ITEM)
+def tool_wait_for_child_run(matrix: Matrix) -> None:
+    from kazma_core.agent.task_ledger import get_ledger_store
+    from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+    from kazma_core.config_store import get_config_store
+    from kazma_core.tools import research_session as rs
+
+    marks = matrix.plant("wait_for_child_run")
+    cs = get_config_store()
+    prev = cs.get("agent.task_runtime.enabled", False)
+    cs.set("agent.task_runtime.enabled", True, "agent")
+    try:
+        with _enforced():
+            thread_a, thread_b = _thread_of(matrix, "a"), _thread_of(matrix, "b")
+            with matrix.as_b(), _turn(thread_b):
+                sess_b = rs.create_session(f"topic {marks.b}")
+                rs.update_session(sess_b.id, status="done", summary=f"summary {marks.b}")
+            with matrix.as_a(), _turn(thread_a):
+                # A wait refuses until a runtime task is active. Plant one so
+                # the space check below is the refusal, not the missing task.
+                led = get_ledger_store().get_or_create(thread_a)
+                led.task_id = f"task-{marks.a}"
+                led.task_state = "running"
+                get_ledger_store().save(led)
+                # Space A cannot read Space B's research session.
+                with pytest.raises(RefusedBeforeEffect):
+                    _call("wait_for_child_run", kind="research", id=sess_b.id, timeout_s=0)
+                sess_a = rs.create_session(f"topic {marks.a}")
+                rs.update_session(sess_a.id, status="done", summary=f"summary {marks.a}")
+                out_a = _call("wait_for_child_run", kind="research", id=sess_a.id, timeout_s=0)
+                assert marks.a in out_a and marks.b not in out_a
+                led_a = get_ledger_store().active_for(thread_a)
+                assert led_a is not None and any(c.get("id") == sess_a.id for c in led_a.child_runs)
+    finally:
+        cs.set("agent.task_runtime.enabled", prev, "agent")
+
+
 def _session_messages_case(tool: str, **arguments: Any) -> Callable[[Matrix], None]:
     """A tool that reads the running turn's own messages: each turn sees its
     own, and a turn of another space, in a context of its own, sees none."""

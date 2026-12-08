@@ -768,7 +768,64 @@ def _task_check_bounce_matches_lang(text: str) -> bool:
     return detect_user_language(body) == detect_user_language(text)
 
 
+def _child_end_note_matches_lang(text: str) -> bool:
+    from kazma_core.agent.child_run_tool import _format_child_end_note
+
+    note = _format_child_end_note(text, "research", "rs-1", "done", "")
+    is_ar = any("\u0600" <= ch <= "\u06ff" for ch in text)
+    return ("انتهت" in note) if is_ar else ("finished" in note)
+
+
+def _parking_effect_answer(text: str) -> str:
+    from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+    from kazma_core.agent.task_parking import _apply_effect_uncertain_answer
+
+    led = TaskLedger(
+        thread_id="t-pair-eff",
+        task_id="task-eff",
+        task_state="waiting",
+        waiting_on={"kind": "effect_uncertain", "ref": "eff-1", "tool": "email_send", "step_id": "s1"},
+        steps=[LedgerStep(text="Send email", status="running", id="s1", kind="external")],
+    )
+    return _apply_effect_uncertain_answer(led, text) or "none"
+
+
+def _locks_read_only(text: str) -> bool:
+    from kazma_core.agent.turn_input import parse_hard_constraints
+
+    return "read_only" in parse_hard_constraints(text)
+
+
+def _plan_status_in_its_language(text: str) -> bool:
+    from kazma_core.agent.plan_card import _format_lines
+    from kazma_ui.i18n import t
+
+    lang = "ar" if detect_user_language(text) == "ar" else "en"
+    line = _format_lines(
+        [{"n": 1, "id": "s1", "title": "Read", "status": "running", "kind": "read"}],
+        lang=lang,
+    )
+    return t("chat.plan_running", lang) in line
+
+
 PAIRS: list[Pair] = [
+    Pair("audit_only_review", (M + "agent/turn_input.py",),
+         "review only, don't change anything", "مراجعة فقط، لا تغيّر أي شيء",
+         _locks_read_only, True),
+    Pair("audit_only_outside", (M + "agent/turn_input.py",),
+         "don't change anything outside this folder", "لا تغيّر أي شيء خارج هذا المجلد",
+         _locks_read_only, False),
+    Pair("plan_card_status", (M + "agent/plan_card.py",),
+         "Check the date.", "تحقق من التاريخ.", _plan_status_in_its_language, True),
+    Pair("task_parking_effect_retry", (M + "agent/task_parking.py",),
+         "retry", "أعد المحاولة", _parking_effect_answer, "retry"),
+    Pair("task_parking_effect_done", (M + "agent/task_parking.py",),
+         "mark done", "تم", _parking_effect_answer, "done"),
+    Pair("task_parking_effect_skip", (M + "agent/task_parking.py",),
+         "skip", "تخطى", _parking_effect_answer, "skip"),
+    Pair("child_run_end_note_lang", (M + "agent/child_run_tool.py",),
+         "Research climate policy", "ابحث في سياسات المناخ",
+         _child_end_note_matches_lang, True),
     Pair("task_check_read_only_yes", (M + "agent/task_check.py",),
          "yes", "نعم", _task_check_ro, "keep_read_only"),
     Pair("task_check_read_only_no", (M + "agent/task_check.py",),
@@ -1735,8 +1792,6 @@ DECLARED: dict[str, str] = {
                                 "(\"الآن\", \"سأقوم ب\"), beside the English forms",
     M + "agent/tool_loop_breaker.py": "a word list naming the assistant's own earlier output in both "
                                       "languages (\"draft\"/\"مسودة\"); tests/test_context_integrity.py",
-    M + "agent/turn_input.py": "the short follow-up words of both languages (\"continue\"/\"أكمل\"), "
-                               "one list; the continuation pairs above hold the same words",
     M + "agent_runner.py": "the product's Arabic name in the system prompt (كاظمه, never كازما)",
     M + "arabic/kuwaiti_lexicon.py": "an Arabic-only lexicon (Kuwaiti to MSA): no English counterpart exists",
     M + "config_defaults.py": "the product's Arabic name in a retired default prompt",

@@ -1,5 +1,172 @@
 # CHANGELOG
 
+## Long tasks: the whole check's gates on the merged stages 3-5 (2026-12-08)
+
+- The plan card's chat-app sends and edits, its listener and the gateway's card updates catch the errors they expect, not every exception (the debt ratchet). The last card update that fails is a warning now.
+- Five long-task modules read the runtime switch through its module, so a test that turns the switch reaches them. Three helpers used only inside their module are private.
+- The task record's one whole-row write ends its transaction when the write fails (the explicit-BEGIN gate).
+
+## Long tasks: Stop marks a swarm child cancelled only when its run ended (2026-12-08)
+
+- The swarm engine now answers whether a cancelled run ended. A long task's Stop reads that answer: a run that ignored the cancel is still going and its child stays running, not "cancelled". Stop waits past the engine's own grace for the answer.
+## Long tasks: a stepped turn stays one text after a session switch (2026-12-08)
+
+- Switching away and back while a turn is still streaming, after its first tool call, put the checkpoint text in the answer region and kept streaming into the live row, so the same words showed twice and grew in jumps. Sometimes the live row vanished instead. An open checkpoint is the live stretch, not the answer: the narration stays in the thoughts, the stretch stays in the live row, and the answer region fills once when the turn ends.
+- A replayed journal chunk that the checkpoint already holds is not appended again.
+
+## Long tasks: a stepped turn's live text shows under a folded panel; the plan card says a refused send (2026-12-08)
+
+- After a turn's first tool call its streamed text lives in the progress panel, and a new turn's panel is folded (the fold follows the reader), so the person saw nothing stream until the answer. The live text now also shows under the folded panel's header; an open panel shows it as its last row instead. When the turn ends the answer region takes it.
+- A chat app's plan card that the platform refused is logged as not delivered, not dropped. The Arabic read-only phrases have their pair, so the turn-input file is no longer listed as needing none.
+- Two browser tests follow the streamed text where it now lives: the continuity test reads the turn's visible text while an action's card changes state, and the session-switch test counts the visible text of the bubble.
+
+## Long tasks: a forget or a Stop is never undone by a stale copy; end notes find their task (2026-12-08)
+
+- A task's record is written whole only while it is as it was read. Stop and the supervisor's answers to a parked step read the record, changed it and wrote it back, so a forget in between brought the forgotten goal, steps and messages back and set the task running again. The one writer now checks, in the same write, that no forget, abort or Stop came between; a stale copy is dropped. A new task on a forgotten chat keeps the forget's count, so a later forget still clears the chat's saved steps. Stop marks its cancelled children one column at a time.
+- An end note reaches its task when the job ends after a restart. Research, swarm and crawl jobs pass their own space, so with Spaces on a job that ends with no one signed in still tells the chat that started it, and never a task in another space. A Knowledge crawl now sends an end note too, and a wait on a crawl that ended partial ends.
+- Tests: `tests/test_long_runs_write_fence.py` (the forget and Stop races, the generation, research, swarm and crawl notes with nothing bound, a crawl child stopped through Stop, and the gate that only the fenced writer writes a whole record).
+## Long tasks: the Runs page lists no chat task when no space is bound (2026-12-08)
+
+- With Spaces enforced and nothing bound, the chat-task list on the Runs page is empty. Bound to one space, it shows only that space. With Spaces off, it shows every task, as before. Before, an unbound request listed every space's tasks, and the titles included their goals.
+
+## Long tasks: plan step words come from the catalog (2026-12-08)
+
+- The CLI and the chat apps take each plan step's word from the `chat.plan_*` catalog keys, in the asker's language, English and Arabic. Before, those words were a second copy that could drift from the card the web shows.
+
+## Long tasks: the CLI plan card is read off the event loop (2026-12-08)
+
+- The CLI plan listener reads the plan in a worker thread before it prints. Before, that read of settings and the task ledger ran on the event loop.
+
+## Long tasks: a swarm cancel is not reported done while the run goes on (2026-12-08)
+
+- Cancelling a swarm task returns false when the run is still going after the grace wait. The unknown ending is still recorded. Before, the cancel returned true, so the task was reported cancelled while the work continued.
+
+## Long tasks: the linux check's gates (2026-12-08)
+
+- A swarm cancel uses a bounded wait. An answer to an unknown outcome is a phrase, so it does not grow with the answer. The restart pass is split so the new function stays under the complexity line. A database error while reading a chat's stop generation is caught as a store error, logged, and the turn goes on. The child-run wait is one request's poll. The Arabic park and end notes no longer place a word after a name. `wait_for_child_run` is in the tool catalog in both languages. The agents piece no longer names a setting the module does not define. The space check plants a runtime task first, then refuses the other space's research.
+
+## Long tasks: stage 3 and 4 cases run on every mouth that can reach them (2026-12-08)
+
+- Stop at step 3, an approval answered on another mouth, the approval window, a restart during a send, a restart during research, and a research child that is waited on now run in English and Arabic through each mouth whose code actually starts that case. A mouth with no such call is named and not pretended. Web abort stops the long task before the memory rewind. Before, the rewind scrubbed the ledger first, Stop found no active row, and the child research run kept going.
+
+## Long tasks: park and end notes come from the catalog (2026-12-08)
+
+- The paused-approval notice, the unknown-outcome question, and the child-run ending note are catalog sentences in English and Arabic. The goal still picks which language is sent. A notice is marked sent only after the chat takes it. Before, the sentences were fixed in the code, and a failed or web-only send was marked sent, so it was never tried again.
+
+## Long tasks: the supervisor applies the parked answers (2026-12-08)
+
+- The supervisor node itself is tested: "mark done" finishes the step of a task waiting on an unknown outcome and clears the wait, and "no" clears a read-only wait. Before, only the helper functions were tested.
+
+## Long tasks: a ledger error does not fail the turn (2026-12-08)
+
+- The supervisor's opening read of a chat's stop generation is caught. A database error is logged and the turn goes on. Before, that read sat outside the ledger's try, so a database error failed the turn even with the long-task switch off.
+
+## Long tasks: the Runs page hides chat tasks when the switch is off (2026-12-08)
+
+- Chat tasks appear on the Runs page only while `agent.task_runtime.enabled` is on. A bound space sees only its own rows. Before, the page listed them with the switch off.
+
+## Long tasks: a restart does not start the approval wait again (2026-12-08)
+
+- The hours a parked task waits for approval are counted from the time stored on the task when it was parked, or from the approval's own time when that stamp is missing. Before, the wait was an in-memory clock cleared at every start, so a restart gave the card another full day.
+
+## Long tasks: a child run's ending is noted when it fails or is cancelled (2026-12-08)
+
+- The note to the chat that started a long task is sent when research ends in an error or a cancel, and when a swarm task reaches a real ending, using the stop generation stored on that child. Before, only a research success or partial sent it, so a failure or a cancel left the chat waiting. A paused swarm is not an ending. A crawl still has no terminal hook (`_CrawlJob.finish`), so a crawl ending is not noted.
+## Long tasks: a Read-only switch (2026-12-08)
+
+- A Read-only switch under the message box sets that turn's read-only lock, and does not ask a question about it. "Review only, don't change anything" now locks a turn in Arabic as well as English, with the same exemption when the change names what is outside.
+
+## Long tasks: the plan card (2026-12-08)
+
+- While the long-task runtime is on, a turn that records a plan shows that plan as one card: each step with its status, and each title in its own direction. Chat apps edit one message, at most every 12 seconds, and only when a step changes or the task waits. WhatsApp, which cannot edit, sends at a wait and at the end. The CLI prints the step lines. A2A includes the steps in the task status. With the runtime off, none of this is sent.
+
+## Long tasks: a turn's narration stays in one place (2026-12-08)
+
+- After a turn calls its first tool, each later stretch of streamed text is the last row of the progress panel and stays there. The final stretch becomes the answer when the turn ends, and the panel closes to its one-line summary unless the reader opened it. Before, each stretch appeared in the answer, then vanished into the panel when the next tool started. A reply that calls no tool still streams in the answer. The Thinking block is unchanged: its frames do not say which step a paragraph belongs to.
+
+## Long tasks: Stop ends a crawl, and a wait on one sees it (2026-12-08)
+
+- Stop ends a long task's background crawl within its time limit. The crawl is recorded as stopped by its owner, so it never resumes on its own at the next start. Before, Stop looked for crawl functions that did not exist, and the crawl kept running.
+- `wait_for_child_run` finds a crawl and its state. Before, it read the crawl's row the wrong way, so every crawl read "not found" and a wait on one ended at once.
+
+## Long tasks: a child-run note stays in its own space (2026-12-08)
+
+- Finding the task that owns a child run matches the exact child id, and, once Spaces is enforced, only a ledger in the bound space. With nothing bound it matches nothing. Before, a substring match with no space filter could hand the note to another space's task.
+
+## Long tasks: a restart writes a task as the person who asked (2026-12-08)
+
+- After a restart, the budget stop, the asker-left stop and the unknown-outcome park run as that person, in their space. An asker who cannot be read is not written with nothing bound. Before, those writes ran unbound, so with Spaces enforced they could touch another space's task. The boot listing of every space's running tasks is unchanged.
+
+## Long tasks: a restart keeps waiting while a child still runs (2026-12-08)
+
+- After a restart, re-attach waits again, each wait still bounded at 600 seconds, until every child run is finished or the task's `stop_gen` moves. Before, one 600-second wait that was still running fell through and the graph continued while the child kept running.
+
+## Long tasks: a refused research cancel is not reported as done (2026-12-08)
+
+- Stop marks a research child cancelled only when `cancel_session` was accepted, or when this process's task was awaited until it ended. Before, a busy session owned by another process was marked cancelled while it kept running.
+
+## Long tasks: a wait attaches a child only to a running task (2026-12-08)
+
+- `wait_for_child_run` refuses, before it looks up or records a child, unless the chat has an active long task (`task_id` set). Before, it recorded the child on a plan row with an empty `task_id`, and Stop returned without cancelling that child.
+
+## Long tasks: your answer to an unknown outcome is read (2026-12-08)
+
+- When a task waits on a send of unknown outcome, your next message is read as the answer (retry, mark done or skip, in English or Arabic); anything else stays steering and the wait stays. An approval answer no longer resumes such a task. Before, the answer was never read.
+
+## Long tasks: after a restart, an unknown send is asked about (2026-12-08)
+
+- When a restart finds a send of unknown outcome, the task's origin chat now gets the question once (retry, mark done or skip). Before, the question was built and dropped, so nobody was asked.
+
+## Long tasks: an end note or a restart stop never writes forgotten text back (2026-12-08)
+
+- The end-of-job note and the restart's budget and asker-left stops write only their own fields, read inside the write, and nothing when a forget or a Stop moved the task since. Before, they saved a whole stale copy, which could put a forgotten goal back; the note is also skipped then, so it never quotes forgotten text.
+
+## Long tasks: a quick restart still parks an unknown send (2026-12-08)
+
+- At start, running long tasks are resumed before the older cut-turn pass, and that pass leaves their threads alone. Before, a restart within 30 minutes let the older pass offer Continue first, and a send of unknown outcome was never parked.
+
+## Long tasks: A2A cancel and an expired approval stop the task (2026-12-08)
+
+- An A2A `tasks/cancel` now stops the thread the task runs on (`a2a-<id>`), with its child runs. Before, it stopped `a2a:<id>`, where no task runs.
+- A task approval that waited past `approval_wait_hours` stops the task: `stop_gen` moves, child runs are cancelled, gates are settled. It no longer resumes with a denial, which gave the model one more turn with tools after the task was marked stopped.
+
+## Long tasks: a restart re-attaches as the asker (2026-12-08)
+
+- After a restart, a running task waits on its child runs as the person who asked, in their space. Before, the wait ran with no space bound, so with Spaces enforced it saw nothing. A task whose asker left the space is not re-attached.
+
+## Long tasks, stage 3f: Durable progress and Runs page `chat_task` kind (2026-12-08)
+
+- **Read-only `chat_task` runs adapter (`kazma-core/kazma_core/runs/adapters/chat_task.py`)**: registered `chat_task` in `kazma_core.runs.kinds.KINDS` (moving `task_ledgers` out of `NOT_RUNS`), reporting step `k of N`, what the task is waiting on (`approval`, `answer`, `effect_uncertain`, `child_run`), and durable budget spend (`active_s`, `tokens`, `cost_usd`) directly from SQLite so Runs page progress survives restarts.
+
+## Long tasks, stage 3e: Restarts and child-run re-attach (2026-12-08)
+
+- **Boot resume for runtime tasks (`kazma-ui/kazma_ui/turn_resume.py`)**: `turn_resume.py` remains the sole owner of boot resume; when `agent.task_runtime.enabled` is on, `_resume_runtime_tasks` resumes `running` ledger tasks with a checkpoint (governed by the task's `budget.max_active_s`, no 30-minute window), checks `tool_effects.db` first (`started` receipt parks as `effect_uncertain` and never re-runs), verifies the asker is still in the space (`asker_left` stops the task), and re-attaches active `child_runs` through `wait_for_child_run_impl`.
+
+## Long tasks, stage 3d: Stop with child runs and stop_gen fencing (2026-12-08)
+
+- **Unified task stop (`kazma-core/kazma_core/agent/task_stop.py`)**: `stop_task_and_children` bumps `stop_gen`, sets `task_state = stopped`, cancels every tracked child run (`research`, `swarm`, `crawl`) with `bounded_cancel` / bounded wait, and settles open gates. Late completions carrying an older `stop_gen` are dropped.
+- **Wired across every Stop mouth**: web `/api/chat/stop`, `turn_abort.abort_turn` (Web Abort, `/abort`, Runs Cancel), chat-app `/stop` and `/abort`, and A2A `tasks/cancel`. Safe no-op when `agent.task_runtime.enabled` is off.
+
+## Long tasks, stage 3c: Approvals, unknown outcomes, and parking (2026-12-08)
+
+- **Task approval wait TTL (`agent.task_runtime.approval_wait_hours`, default 24h)**: declared setting in `task_runtime_config.py`, `settings_restore.py`, and `settings_validation.py`; `hitl_gates.register_gate` applies it to active runtime task threads (§30 J rule added to `docs/agents/30-gate-registry.md`).
+- **Approval window parks instead of auto-denying**: `hitl_timeout.py` keeps the gate pending for active runtime tasks past `approval_timeout_seconds`, parks the task (`waiting_on = {kind: approval, ref: gate_id}`), and sends one EN/AR paused notice to the origin chat; after `approval_wait_hours`, normal expiry stops the task with `approval_expired`.
+- **Parking and `active_s` clock (`task_parking.py`, `task_driver.py`)**: `drive_turn` records elapsed `active_s` on exit and parks on interrupt so waiting time does not burn active budget; `park_task_effect_uncertain` / `apply_effect_uncertain_answer` park unknown outcomes (§30 G) without retrying and accept EN/AR `retry` / `mark done` / `skip` answers.
+
+## Long tasks, stage 3b: Child runs and wait_for_child_run (2026-12-08)
+
+- **New read-tier tool `wait_for_child_run(kind, id, timeout_s)`** (`kazma-core/kazma_core/agent/child_run_tool.py`): waits for `research`, `crawl`, or `swarm` child runs without `interrupt()`, stamps the supervisor heartbeat (`waiting:<kind>`), returns early when `stop_gen` advances, records children in `task_ledgers.child_runs`, and fences untrusted outputs.
+- **Registers and loop breaker**: declared `wait_for_child_run` in `TOOL_TIERS`, `side_effects.py`, `store_registry.py` (`TOOL_WRITES`), `spaces/features.py`, `spaces/tools.py`, `tool_loop_breaker.WAITING_TOOLS`, and `tests/_chat_space_cases.py`.
+- **End-of-job note to origin chat**: `deliver_child_run_end_note` notifies the task's origin chat (EN/AR) when a tracked child run finishes and no active waiter holds it, dropping stale completions whose `stop_gen` is behind the task.
+
+## Long tasks, stage 3a: Stage 2 merge review fixes (2026-12-08)
+
+- **Checkpoint strip runs with switch off**: `graph_supervisor.py` strips forgotten `[KAZMA:TASK-LEDGER]` notes and `[KAZMA STEER]` messages whenever `latest_stop_gen` advances past `ledger_stop_gen`, even if `agent.task_runtime.enabled` was turned off after the forget.
+- **Same-turn keep-out scrub**: when `chat_remembered` is `False`, `graph_supervisor.py` drops restored ledger and steer notes from `messages` before the same turn's model call and persists `ledger_stop_gen`.
+- **Switch-off initial state parity**: `initial_supervisor_state` omits `exit_cause`, `no_plan_bounce`, and `task_check_nudge` when `agent.task_runtime.enabled` is off.
+- **Mid-node switch refresh**: `graph_builder.py` refreshes `cached_task_runtime_enabled` at the end of `_supervisor` and `_tool_worker` so turning the switch off mid-node skips `TASK_CHECK`.
+- **Real forget calls in parity test**: `tests/test_long_runs_stage2_switch_off_parity.py` now calls `forget_episode` and `forget_mentions` directly (keeping the `runtime_only=False` negative control).
+
 ## Prepush once per branch, a light check per commit (2026-12-08)
 
 - **`prepush.py --commit`** is the check of a commit in the middle of a branch: the near tests here (5 measured minutes of them), ruff and the readme part, a few minutes. The whole prepush runs once, on the branch's last commit. A branch of six commits no longer waits for six whole runs.

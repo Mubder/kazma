@@ -109,6 +109,7 @@ description: Complete catalog of built-in agent tools and native skill tools
 | `discard_proposal` | memory | safe/read | Retire saved drafts that should not be posted (superseded copies, tests, rejected versions) so they stop appearing as unused in list_proposals. Posted/scheduled drafts are never touched. Reversible: restore=True brings discarded drafts back. Args: proposal_id (a set id or one item id), restore=Fals… |
 | `task_ledger_update` | memory | safe/read | Update the DURABLE TASK LEDGER — the structured task state (goal, plan steps, declared next action, findings) that the user's short continuation replies ('proceed', 'next', 'continue') resolve against. Maintaining it is how you make 'next' unambiguous. Set goal when the mission is defined, next_act… |
 | `task_plan` | memory | safe/read | Manage the active chat task's durable plan (one action per call): create (steps=&#91;&#123;title, kind&#125;&#93;), add (after=step_id, steps=&#91;...&#93;), split (step_id, into=&#91;...&#93;), done (step_id, call_id or output for synthesis — recorded as a claim verified by TASK_CHECK), block (step_id, reason), or read_goal (offse… |
+| `wait_for_child_run` | system | safe/read | Wait for a background child run (research session, crawl job, or swarm task) to finish and return its status and summary. Stamps the task heartbeat while waiting, returns early if the task is stopped, and records the child run on the active task. |
 
 ## Swarm worker tools
 

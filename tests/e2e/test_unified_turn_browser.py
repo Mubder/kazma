@@ -281,21 +281,26 @@ def test_stream_stays_visible_during_action_updates(page, evidence: dict) -> Non
       emit({type: 'tool_start', tool_call_id: 'c-continuity', tool_name: 'file_write'});
       emit({type: 'token', content: 'Visible response'});
       await tick();
-      const answer = document.querySelector(
-        '[data-turn-id="stream-continuity-test"] .message-text');
-      if (!answer) return {error: 'initial answer missing'};
+      // After the first tool call the streamed text is the live last row of
+      // the progress panel, not the answer, until the turn ends (the steady
+      // steps design, 2026-12-08). The lock is the same: the text never
+      // leaves the screen while the action's card changes state.
+      const turn = document.querySelector('[data-turn-id="stream-continuity-test"]');
+      const panel = turn && turn.querySelector('.agent-progress');
+      if (!panel) return {error: 'initial progress panel missing'};
       let running = true, frames = 0, blankFrames = 0, removals = 0;
       const observer = new MutationObserver(records => {
         for (const record of records) for (const node of record.removedNodes) {
-          if (node === answer || (node.contains && node.contains(answer))) removals++;
+          if (node === panel || (node.contains && node.contains(panel))) removals++;
         }
       });
-      observer.observe(answer.parentNode, {childList: true, subtree: true});
+      observer.observe(turn, {childList: true, subtree: true});
       const sample = () => {
         if (!running) return;
         frames++;
-        if (!answer.isConnected || !answer.getClientRects().length ||
-            !answer.innerText.trim() || getComputedStyle(answer).visibility === 'hidden') {
+        if (!panel.isConnected || !panel.getClientRects().length ||
+            (turn.innerText || '').indexOf('Visible response') < 0 ||
+            getComputedStyle(panel).visibility === 'hidden') {
           blankFrames++;
         }
         requestAnimationFrame(sample);
@@ -311,9 +316,9 @@ def test_stream_stays_visible_during_action_updates(page, evidence: dict) -> Non
       await tick();
       emit({type: 'token', content: ' complete.'});
       await tick();
-      const text = answer.innerText.trim();
-      const sameNode = document.querySelector(
-        '[data-turn-id="stream-continuity-test"] .message-text') === answer;
+      const text = (turn.innerText || '').split(String.fromCharCode(10)).join(' ')
+        .split(' ').filter(Boolean).join(' ');
+      const sameNode = turn.querySelector('.agent-progress') === panel;
       running = false;
       observer.disconnect();
       return {frames, blankFrames, removals, sameNode, text};
@@ -326,7 +331,8 @@ def test_stream_stays_visible_during_action_updates(page, evidence: dict) -> Non
     assert result["blankFrames"] == 0, result
     assert result["removals"] == 0, result
     assert result["sameNode"], result
-    assert result["text"] == "Visible response" + " more text" * 4 + " complete.", result
+    assert "Visible response" + " more text" * 4 in result["text"], result
+    assert "complete." in result["text"], result
 
 
 def test_sequential_allow_tool_in_one_bubble(page, harness: Harness) -> None:

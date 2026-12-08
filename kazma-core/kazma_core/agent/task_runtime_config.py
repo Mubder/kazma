@@ -20,15 +20,22 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "APPROVAL_WAIT_HOURS_KEY",
     "BUDGET_KEYS",
+    "DEFAULT_APPROVAL_WAIT_HOURS",
     "TASK_RUNTIME_ENABLED_KEY",
+    "approval_wait_hours",
     "cached_task_runtime_enabled",
     "get_task_budget",
+    "parse_approval_wait_hours",
     "parse_budget_value",
     "task_runtime_enabled",
 ]
 
 TASK_RUNTIME_ENABLED_KEY = "agent.task_runtime.enabled"
+APPROVAL_WAIT_HOURS_KEY = "agent.task_runtime.approval_wait_hours"
+DEFAULT_APPROVAL_WAIT_HOURS = 24.0
+_APPROVAL_WAIT_HOURS_BOUNDS = (0.1, 168.0)
 _last_known_enabled: bool = False
 
 _BUDGET_PRESETS: tuple[str, ...] = ("standard", "long", "unrestricted")
@@ -147,6 +154,31 @@ def task_runtime_enabled() -> bool:
         return False
     _last_known_enabled = parsed
     return parsed
+
+
+def parse_approval_wait_hours(raw: Any) -> float:
+    """Validate and coerce *raw* for ``agent.task_runtime.approval_wait_hours``."""
+    if isinstance(raw, bool):
+        raise ValueError(f"{APPROVAL_WAIT_HOURS_KEY} must be a number, not bool")
+    lo, hi = _APPROVAL_WAIT_HOURS_BOUNDS
+    try:
+        val = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{APPROVAL_WAIT_HOURS_KEY} must be a number between {lo} and {hi}") from exc
+    if val < lo or val > hi:
+        raise ValueError(f"{APPROVAL_WAIT_HOURS_KEY} must be between {lo} and {hi}")
+    return val
+
+
+def approval_wait_hours() -> float:
+    """Hours a parked long task waits for approval before expiring (off the loop)."""
+    from kazma_core.config_store import get_config_store
+
+    raw = get_config_store().get(APPROVAL_WAIT_HOURS_KEY, DEFAULT_APPROVAL_WAIT_HOURS)
+    try:
+        return parse_approval_wait_hours(raw)
+    except ValueError:
+        return DEFAULT_APPROVAL_WAIT_HOURS
 
 
 def get_task_budget(preset: str = "standard") -> dict[str, Any]:

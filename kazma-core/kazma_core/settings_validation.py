@@ -616,7 +616,12 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     package for every settings read."""
     from kazma_core.agent.chat_reasoning import CHAT_REASONING_KEY
     from kazma_core.agent.show_thinking import SHOW_THINKING_KEY
-    from kazma_core.agent.task_runtime_config import BUDGET_KEYS, TASK_RUNTIME_ENABLED_KEY
+    from kazma_core.agent.task_runtime_config import (
+        APPROVAL_WAIT_HOURS_KEY,
+        BUDGET_KEYS,
+        TASK_RUNTIME_ENABLED_KEY,
+        parse_approval_wait_hours,
+    )
     from kazma_core.agent.turn_budget import TURN_TIMEOUT_KEY
     from kazma_core.agent.turn_token_budget import DAILY_COST_LIMIT_KEY, TURN_TOKEN_BUDGET_KEY
     from kazma_core.backup.encrypted_cloud import ENABLED_KEY as ENCRYPTED_CLOUD_KEY
@@ -670,6 +675,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         CHAT_REASONING_KEY: (_chat_reasoning, "agent"),
         SHOW_THINKING_KEY: (_show_thinking, "agent"),
         TASK_RUNTIME_ENABLED_KEY: (_strict_bool, "agent"),
+        APPROVAL_WAIT_HOURS_KEY: (parse_approval_wait_hours, "agent"),
         **{key: (_task_budget_validator(key), "agent") for key in BUDGET_KEYS},
         ENGINE_KEY: (_container_engine, "containers"),
         EVENTS_KEY: (_lifecycle_events, "notifications"),

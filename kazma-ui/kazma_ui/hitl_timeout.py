@@ -15,10 +15,15 @@ When auto-deny is disabled the watchdog only logs, preserving the manual
 "wait forever" behaviour for operators who want it.
 
 Design notes:
-  * Age is tracked in-memory (first-seen monotonic). On process restart the
-    timer restarts for still-pending approvals — a pending approval never
-    survives *two* watchdog windows unnoticed, which is acceptable and keeps
-    the implementation free of checkpoint-schema coupling.
+  * The short approval timeout (``approval_timeout_seconds``) is tracked
+    in-memory (first-seen monotonic). On process restart that short timer
+    starts again.
+  * A runtime task's ``approval_wait_hours`` is not that timer. It is the
+    wall time stored on the ledger when the task was parked
+    (``waiting_on['parked_at']``), or, for a row parked before that stamp,
+    the gate's ``created_at``. A restart does not start those hours again.
+    With neither time, the task stays parked: the in-memory clock is not
+    used.
   * Config is re-read live via ``get_hitl_config()`` so Settings changes take
     effect without a restart (mirrors get_proxy_provider).
   * The watchdog never raises; a scan failure is logged and retried next tick.
@@ -28,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import time
 from typing import Any, Callable
 
@@ -85,6 +91,20 @@ async def _chat_app_route(graph: Any, config: dict[str, Any]) -> tuple[str, str]
         )
         return None
     return platform, target
+
+
+async def _time_out(graph: Any, thread_id: str, timeout_s: float, task_action: str | None) -> None:
+    """End an approval that waited too long. A runtime task whose wait expired
+    stops (``approval_expired``: ``stop_gen`` bumped, child runs cancelled,
+    gates settled) and gets NO deny resume: the deny resume gave the model one
+    more turn, with tools, after the task was marked stopped (3a-3f review).
+    Anything else is denied as before."""
+    if task_action == "expired":
+        from kazma_core.agent.task_stop import stop_task_and_children
+
+        await stop_task_and_children(thread_id, reason="approval_expired")
+        return
+    await _auto_deny(graph, thread_id, timeout_s)
 
 
 async def _auto_deny(graph: Any, thread_id: str, timeout_s: float) -> None:
@@ -453,6 +473,98 @@ async def _close_the_turn(graph: Any, config: dict[str, Any], thread_id: str, wh
     })
 
 
+def _finite_stamp(value: object) -> float | None:
+    """A positive wall-clock time, or None when *value* is not one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        stamp = float(value)
+    except (TypeError, ValueError):
+        return None
+    if stamp != stamp or stamp <= 0:
+        return None
+    return stamp
+
+
+async def _gate_created_at(gate_id: str) -> float | None:
+    """The gate row's ``created_at``, off the loop. None when it cannot be read."""
+
+    def _read() -> float | None:
+        from kazma_core.safety.hitl_gates import gate_for
+
+        row = gate_for(gate_id)
+        return None if row is None else _finite_stamp(getattr(row, "created_at", None))
+
+    try:
+        return await asyncio.to_thread(_read)
+    except (OSError, sqlite3.Error, RuntimeError, LookupError):
+        logger.warning("[HITL-WD] could not read the gate clock for %s", gate_id, exc_info=True)
+        return None
+
+
+async def _approval_age_s(ledger: Any, item: dict[str, Any]) -> float | None:
+    """Seconds since the task was parked, from a stored wall time.
+
+    The ledger's ``parked_at`` wins. A row parked before that stamp uses the
+    item's ``created_at`` or the gate row's own. None when no wall time exists:
+    the watchdog's in-memory age is not a substitute.
+    """
+    from kazma_core.agent.task_parking import remember_parked_at
+
+    waiting = ledger.waiting_on if isinstance(getattr(ledger, "waiting_on", None), dict) else {}
+    stamp = _finite_stamp(waiting.get("parked_at"))
+    if stamp is None:
+        stamp = _finite_stamp(item.get("created_at"))
+    if stamp is None:
+        gate_id = str(item.get("gate_id") or item.get("interrupt_id") or "").strip()
+        if gate_id:
+            stamp = await _gate_created_at(gate_id)
+    if stamp is None:
+        return None
+    if _finite_stamp(waiting.get("parked_at")) is None:
+        await asyncio.to_thread(remember_parked_at, str(getattr(ledger, "thread_id", "") or ""), stamp)
+    return max(0.0, time.time() - stamp)
+
+
+async def _handle_task_approval_window(
+    thread_id: str,
+    item: dict[str, Any],
+    *,
+    age_s: float,
+) -> str:
+    """Decide whether *thread_id*'s approval timeout should park, expire, or fall through.
+
+    Returns:
+    - ``"legacy"``: runtime off or not an active runtime task (use today's auto-deny).
+    - ``"parked"``: active runtime task still inside ``approval_wait_hours`` (do NOT deny).
+    - ``"expired"``: active runtime task exceeded ``approval_wait_hours`` (auto-deny + stop).
+
+    *age_s* is the watchdog's in-memory age since this process first saw the
+    card. A restart clears it, so it does not decide ``approval_wait_hours``.
+    """
+    from kazma_core.agent.task_runtime_config import approval_wait_hours, task_runtime_enabled
+
+    if not await asyncio.to_thread(task_runtime_enabled):
+        return "legacy"
+    wait_hours = await asyncio.to_thread(approval_wait_hours)
+    task_ttl_s = float(wait_hours) * 3600.0
+    gate_id = str(item.get("gate_id") or item.get("interrupt_id") or "")
+
+    from kazma_core.agent.task_parking import notify_approval_parked, park_task_for_approval
+
+    is_task, ledger, newly_parked = await asyncio.to_thread(
+        park_task_for_approval, thread_id, gate_id
+    )
+    if not is_task or ledger is None:
+        return "legacy"
+    age = await _approval_age_s(ledger, item)
+    if age is None or age < task_ttl_s:
+        if newly_parked:
+            await notify_approval_parked(ledger)
+        return "parked"
+    return "expired"
+
+
 async def _watchdog_loop(
     graph_getter: Callable[[], Any],
     checkpointer_getter: Callable[[], Any],
@@ -532,6 +644,12 @@ async def _watchdog_loop(
                 age = now - first
                 if age < timeout_s:
                     continue
+                # Spec §6: for an active runtime task, passing approval_timeout_seconds
+                # parks the task (gate stays pending, one notice to origin chat) rather
+                # than auto-denying, until agent.task_runtime.approval_wait_hours elapses.
+                _task_action = await _handle_task_approval_window(tid, item, age_s=age)
+                if _task_action == "parked":
+                    continue
                 # Expired
                 _first_seen.pop(tid, None)
                 if auto_deny:
@@ -593,7 +711,7 @@ async def _watchdog_loop(
                                 "[HITL-WD] orphan sweep skipped", exc_info=True
                             )
                         continue
-                    await _auto_deny(graph, tid, timeout_s)
+                    await _time_out(graph, tid, timeout_s, _task_action)
                 else:
                     logger.warning(
                         "[HITL-WD] Approval for thread=%s is %.0fs past the %.0fs "

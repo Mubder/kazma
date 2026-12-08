@@ -598,12 +598,13 @@ def register_external_tools(registry: Any) -> None:
             ),
             category="memory",
         )
+        from kazma_core.agent.child_run_tool import register_child_run_tool
         from kazma_core.agent.task_plan_tool import register_task_plan_tool
 
-        # Registered so static tool-register gates see it; graph_supervisor strips
-        # it from offered tools and _execute_task_plan_sync refuses when the
-        # agent.task_runtime.enabled switch is off.
+        # Registered so static tool-register gates see them; graph_supervisor strips
+        # them from offered tools and they refuse when agent.task_runtime.enabled is off.
         register_task_plan_tool(registry)
+        register_child_run_tool(registry)
     except Exception as e:
         logger.error("Failed to register task_ledger_update: %s", e, exc_info=True)
     # Load and register Top 10 Native Skills

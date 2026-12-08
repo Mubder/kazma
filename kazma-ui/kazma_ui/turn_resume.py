@@ -240,10 +240,12 @@ async def _end_archived_cut_turn(graph: Any, turn: CutTurn) -> bool:
 
 
 async def _whose_turn_goes_on(thread_id: str) -> tuple[Any, str]:
-    """``(whose, "")`` for a cut turn that may go on as its asker, or
-    ``(None, words)`` when it may not: its asker left its space, or who it is
-    cannot be read now. ``(None, "")`` while the install does not enforce
-    Spaces (nothing is read or bound)."""
+    """``(whose, "")`` for a cut turn that may go on as its asker.
+
+    ``(whose, words)`` when the asker left the space: the caller stops the
+    task, still bound to that space. ``(None, words)`` when who it is cannot
+    be read: the caller writes nothing unbound. ``(None, "")`` while the
+    install does not enforce Spaces (nothing is read or bound)."""
     from kazma_core.spaces.scope import spaces_enforced
 
     if not spaces_enforced():
@@ -265,7 +267,7 @@ async def _whose_turn_goes_on(thread_id: str) -> tuple[Any, str]:
                        thread_id[:12], exc_info=True)
         return None, "Whose turn this is cannot be read right now; try again."
     if left:
-        return None, "The person who started this turn is no longer in its space, so it does not go on."
+        return whose, "The person who started this turn is no longer in its space, so it does not go on."
     return whose, ""
 
 
@@ -320,6 +322,231 @@ async def continue_turn(graph: Any, turn: CutTurn, *, drive: Any = None) -> tupl
     return True, "The turn continues."
 
 
+async def _reattach_and_continue(
+    graph: Any,
+    turn: CutTurn,
+    children: list[dict[str, Any]],
+    *,
+    drive: Any = None,
+) -> None:
+    """Wait on active child runs via ``wait_for_child_run_impl``, then continue *turn*.
+
+    The waits and the ledger read run as the turn's asker in the asker's
+    space (Spaces S2-05, the 3a-3f takeover review): at a start nothing is
+    bound, and with Spaces enforced an unbound read sees nothing. A turn
+    whose asker left its space is not re-attached."""
+    from kazma_core.agent.child_run_tool import wait_for_child_run_impl
+    from kazma_core.agent.task_ledger import get_ledger_store
+    from kazma_core.safety.hitl import _current_thread_id
+    from kazma_ui.hitl_answerers import as_the_asker
+
+    whose, refusal = await _whose_turn_goes_on(turn.thread_id)
+    if refusal:
+        logger.warning("[turn_resume] not re-attached thread=%s: %s", turn.thread_id[:12], refusal)
+        return
+    from kazma_core.agent.tool_loop_breaker import STILL_RUNNING_PREFIX
+
+    tok = _current_thread_id.set(turn.thread_id)
+    try:
+        with as_the_asker(whose):
+            store = get_ledger_store()
+            opened = await asyncio.to_thread(store.active_for, turn.thread_id)
+            recorded_sg = None if opened is None else int(opened.stop_gen or 0)
+            for child in children:
+                kind = str(child.get("kind") or "").strip().lower()
+                cid = str(child.get("id") or "").strip()
+                if not kind or not cid:
+                    continue
+                # Each wait is bounded (600 s). A still-running result is not
+                # the end: keep waiting until the child is terminal or stop_gen
+                # moves. One timeout used to fall through into the graph while
+                # the child kept running (the 3a-3f review).
+                while True:
+                    try:
+                        result = await wait_for_child_run_impl(kind, cid, timeout_s=600.0)
+                    except (RuntimeError, ValueError, OSError, LookupError):
+                        logger.warning(
+                            "[turn_resume] re-attach wait failed for %s:%s on thread=%s",
+                            kind,
+                            cid,
+                            turn.thread_id[:12],
+                            exc_info=True,
+                        )
+                        return
+                    if not (isinstance(result, str) and result.startswith(STILL_RUNNING_PREFIX)):
+                        break
+                    led = await asyncio.to_thread(store.active_for, turn.thread_id)
+                    if led is None or int(led.stop_gen or 0) != recorded_sg:
+                        return
+            led = await asyncio.to_thread(store.active_for, turn.thread_id)
+        if led is None or led.task_state != "running" or int(led.stop_gen or 0) != recorded_sg:
+            return
+        await continue_turn(graph, turn, drive=drive)
+    finally:
+        _current_thread_id.reset(tok)
+
+
+async def _continue_running_task(
+    graph: Any,
+    store: Any,
+    led: Any,
+    tid: str,
+    whose: Any,
+    refusal: str,
+    identity_unread: bool,
+    values: dict[str, Any],
+    snapshot: Any,
+    drive: Any,
+) -> int:
+    """Park an uncertain effect, stop an asker who left, or continue the task.
+
+    Returns 1 when the task was continued. An unknown effect is parked and
+    not continued.
+    """
+    from kazma_core.agent.task_parking import _park_task_effect_uncertain
+    from kazma_core.background import spawn_background
+    from kazma_ui.hitl_answerers import as_the_asker
+
+    # Check effect journal FIRST: any 'started' receipt -> park effect_uncertain, never re-run.
+    since = float(led.task_created_at or 0.0) or _created_epoch(values.get("created_at"))
+    unknown = await asyncio.to_thread(_open_effects, tid, since)
+    origin = led.origin if isinstance(led.origin, dict) else {}
+    routing = values.get("_gateway") or {}
+    platform = str(origin.get("platform") or routing.get("platform") or "web").lower()
+    target = str(routing.get("delivery_target") or "")
+    if not target and platform in _CHAT_APPS and origin.get("chat"):
+        chat_val = str(origin.get("chat"))
+        target = chat_val if chat_val.startswith(f"{platform}:") else f"{platform}:{chat_val}"
+
+    turn = CutTurn(
+        thread_id=tid,
+        at=float(led.updated_at or time.time()),
+        next=tuple(getattr(snapshot, "next", ()) or ()),
+        platform=platform,
+        target=target,
+        user_text=_last_user_text(values.get("messages") or []) or (led.goal or "")[:200],
+        unknown=unknown,
+    )
+    if unknown:
+        parked, question = None, ""
+        if not identity_unread:
+            with as_the_asker(whose):
+                parked, question = await asyncio.to_thread(
+                    _park_task_effect_uncertain,
+                    tid,
+                    unknown[0],
+                    tool_name=unknown[0],
+                )
+        # The question goes to the origin chat once (the 3a-3f review: it
+        # was built and dropped, so nobody was ever asked).
+        if parked is not None and question:
+            from kazma_core.agent.task_parking import notify_origin
+
+            await notify_origin(parked, question)
+        _left[tid] = turn
+        logger.warning(
+            "[turn_resume] runtime task thread=%s has uncertain effect (%s); parked without retry",
+            tid[:12],
+            ", ".join(unknown),
+        )
+        return 0
+
+    # The asker was resolved above. One who left is stopped in their
+    # space; one who cannot be read is left untouched.
+    if refusal:
+        if "no longer in its space" in refusal:
+            with as_the_asker(whose):
+                await asyncio.to_thread(store.set_stopped, tid, "asker_left", stop_gen=int(led.stop_gen or 0))
+        return 0
+
+    active_children = [
+        c for c in (led.child_runs or [])
+        if isinstance(c, dict)
+        and str(c.get("state") or "").lower() in ("pending", "running", "queued", "resuming")
+    ]
+    if active_children:
+        spawn_background(
+            _reattach_and_continue(graph, turn, active_children, drive=drive),
+            name=f"reattach-{tid[:12]}",
+        )
+        return 1
+    started, _ = await continue_turn(graph, turn, drive=drive)
+    return int(bool(started))
+
+
+async def _resume_runtime_tasks(
+    graph: Any,
+    *,
+    already_seen: set[str],
+    drive: Any = None,
+    handled: set[str] | None = None,
+) -> int:
+    """Resume ``running`` runtime ledger tasks after a restart (Spec §12).
+
+    - No 30-minute window: the task's own ``budget.max_active_s`` applies.
+    - Any ``started`` receipt in ``tool_effects.db`` parks the task with
+      ``effect_uncertain`` and NEVER re-runs it (§30 G).
+    - Runs as the asker in the asker's space; if the asker left, stops the task
+      with ``asker_left`` (no fallback to owner).
+    - Active ``child_runs`` re-attach through ``wait_for_child_run_impl``.
+    - Every thread this pass acts on is added to *handled*, so the legacy
+      cut-turn pass never offers Continue for it (the 3a-3f review: a restart
+      inside 30 minutes made the legacy pass take the thread first, and a
+      ``started`` receipt was never parked).
+    """
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+    if not await asyncio.to_thread(task_runtime_enabled):
+        return 0
+
+    from kazma_core.agent.task_ledger import get_ledger_store
+    from kazma_ui.hitl_answerers import as_the_asker
+
+    store = get_ledger_store()
+    with install_statements("every space's running long tasks, listed at a start"):
+        running_tasks = await asyncio.to_thread(store.list_runtime_tasks, states=("running",))
+
+    continued = 0
+    for led in running_tasks:
+        tid = led.thread_id
+        if not tid or tid in already_seen:
+            continue
+        # Every ledger read and write below is the asker's. The boot listing
+        # above stays cross-space on purpose. An asker who cannot be read is
+        # not written with nothing bound.
+        whose, refusal = await _whose_turn_goes_on(tid)
+        # A left asker is still named (bound below). An asker who cannot be
+        # read is not written with nothing bound.
+        identity_unread = whose is None and bool(refusal) and "no longer in its space" not in refusal
+        # Check active-time budget (no 30-minute window for runtime tasks).
+        max_active_s = float((led.budget or {}).get("max_active_s") or 0)
+        spent_active_s = float((led.spend or {}).get("active_s") or 0)
+        if max_active_s > 0 and spent_active_s >= max_active_s:
+            if handled is not None:
+                handled.add(tid)
+            if not identity_unread:
+                with as_the_asker(whose):
+                    await asyncio.to_thread(store.set_stopped, tid, "budget", stop_gen=int(led.stop_gen or 0))
+            continue
+
+        cfg = {"configurable": {"thread_id": tid, "checkpoint_ns": ""}}
+        snapshot = await graph.aget_state(cfg)
+        values = getattr(snapshot, "values", None) or {}
+        if not snapshot or not values:
+            continue
+        if any(getattr(task, "interrupts", None) for task in getattr(snapshot, "tasks", ()) or ()):
+            continue
+        if str(values.get("task_status") or "") == "abandoned":
+            continue
+        if handled is not None:
+            handled.add(tid)
+
+        continued += await _continue_running_task(
+            graph, store, led, tid, whose, refusal, identity_unread, values, snapshot, drive,
+        )
+    return continued
+
+
 async def resume_cut_turns(graph_getter: Any, checkpointer_getter: Any, *, delay_s: float = START_DELAY_S) -> int:
     """At start: continue the safe cut turns, leave the rest to the owner.
     Returns how many were continued."""
@@ -332,7 +559,13 @@ async def resume_cut_turns(graph_getter: Any, checkpointer_getter: Any, *, delay
         return 0
     continued = 0
     archived: list[CutTurn] = []
+    # Runtime tasks first: their pass parks a started receipt and never offers
+    # Continue; the legacy pass below leaves every thread it took alone.
+    runtime_handled: set[str] = set()
+    continued += await _resume_runtime_tasks(graph, already_seen=set(), handled=runtime_handled)
     for turn in await _find_cut_turns(checkpointer, graph, archived=archived):
+        if turn.thread_id in runtime_handled:
+            continue
         if turn.safe:
             started, _ = await continue_turn(graph, turn)
             continued += started
@@ -342,5 +575,7 @@ async def resume_cut_turns(graph_getter: Any, checkpointer_getter: Any, *, delay
                            "unknown, so it waits for the owner (Continue or Close)",
                            turn.thread_id[:12], ", ".join(turn.unknown))
     for turn in archived:
+        if turn.thread_id in runtime_handled:
+            continue
         await _end_archived_cut_turn(graph, turn)
     return continued

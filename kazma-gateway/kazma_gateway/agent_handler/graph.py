@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
@@ -1841,6 +1842,12 @@ def create_graph_handler(
             except Exception:
                 pass
             try:
+                from kazma_core.agent.task_stop import stop_task_and_children
+
+                await stop_task_and_children(thread_id, reason="cancelled")
+            except (RuntimeError, ValueError, OSError, LookupError):
+                logger.debug("[AgentHandler] stop_task_and_children skipped", exc_info=True)
+            try:
                 async with cmd_lock:
                     _snap = await graph.aget_state(config)
                     _msgs = list(
@@ -2246,6 +2253,7 @@ def create_graph_handler(
             # Long-task progress heartbeats: supervisor can send mid-turn
             # status via this sender (ContextVar).
             _lt_progress_token = None
+            _plan_tokens = None
             try:
                 from kazma_core.agent.long_task import (
                     reset_progress_sender,
@@ -2272,6 +2280,73 @@ def create_graph_handler(
                 _lt_progress_token = set_progress_sender(_long_progress)
             except Exception:
                 _lt_progress_token = None
+
+            try:
+                from kazma_core.agent.plan_card import (
+                    PlanMouth,
+                    apply_plan,
+                    frame_for,
+                    reset_plan_listener,
+                    set_plan_listener,
+                )
+                from kazma_core.background import spawn_background
+                from kazma_core.language_lock import detect_user_language
+
+                _plan_mouth = PlanMouth(edits=msg.platform != "whatsapp")
+                _plan_lang = "ar" if detect_user_language(getattr(msg, "text", "") or "") == "ar" else "en"
+                _plan_ctx = msg.context_metadata or {}
+                _plan_target = str(_plan_ctx.get("chat_id") or _plan_ctx.get("channel_id") or "")
+                _plan_lock = asyncio.Lock()
+
+                async def _push_plan(finished: bool = False) -> None:
+                    async with _plan_lock:
+                        frame = await asyncio.to_thread(frame_for, thread_id)
+                        if not frame:
+                            return
+                        adapter = manager.adapter_named(msg.platform)
+
+                        class _Carry:
+                            async def send(self, text: str) -> str:
+                                if (
+                                    msg.platform != "whatsapp"
+                                    and adapter is not None
+                                    and hasattr(adapter, "plan_send")
+                                ):
+                                    sent = str(await adapter.plan_send(_plan_target, text) or "")
+                                    if sent:
+                                        return sent
+                                delivered = await manager.send(OutboundMessage(
+                                    target_id=_build_target_id(msg.platform, _plan_ctx),
+                                    text=text,
+                                    context_metadata=dict(_plan_ctx),
+                                ))
+                                if not delivered:
+                                    # The card is the person's view of the plan:
+                                    # a refused send is said, not dropped.
+                                    logger.warning(
+                                        "[agent-handler] the plan card was not delivered on %s",
+                                        msg.platform,
+                                    )
+                                return ""
+
+                            async def edit(self, message_id: str, text: str) -> bool:
+                                if adapter is None or not hasattr(adapter, "plan_edit"):
+                                    return False
+                                return bool(await adapter.plan_edit(_plan_target, message_id, text))
+
+                        await apply_plan(
+                            _plan_mouth, _Carry(), list(frame["steps"]),
+                            waiting=bool(frame["waiting"]), now=time.monotonic(),
+                            lang=_plan_lang, finished=finished,
+                        )
+
+                def _on_plan(_tid: str) -> None:
+                    spawn_background(_push_plan(), name=f"plan-card:{thread_id[:12]}")
+
+                _plan_tokens = set_plan_listener(_on_plan)
+            except (ImportError, RuntimeError, ValueError, LookupError):
+                logger.debug("[agent-handler] plan card listener skipped", exc_info=True)
+                _plan_tokens = None
 
             start = time.monotonic()
             # Register the running turn in the shared active_turns registry so
@@ -2497,6 +2572,11 @@ def create_graph_handler(
                 # Convert Markdown → Telegram HTML so bold/code/etc. render
                 # instead of showing literal ** markers (which legacy Markdown
                 # parse_mode would 400-reject and strip to plain text).
+                if _plan_tokens is not None:
+                    try:
+                        await _push_plan(True)
+                    except (RuntimeError, ValueError, LookupError, TypeError, OSError, sqlite3.Error):
+                        logger.warning("[agent-handler] the plan card's last update failed", exc_info=True)
                 tg_text, tg_ctx = _prepare_tg_outbound(msg, assistant_text, ctx)
                 delivered = await manager.send(
                     OutboundMessage(
@@ -2652,6 +2732,11 @@ def create_graph_handler(
                     )
                 )
             finally:
+                if _plan_tokens is not None:
+                    try:
+                        reset_plan_listener(_plan_tokens)
+                    except (ValueError, RuntimeError):
+                        logger.debug("[agent-handler] plan listener reset skipped", exc_info=True)
                 if _lt_progress_token is not None:
                     try:
                         from kazma_core.agent.long_task import reset_progress_sender

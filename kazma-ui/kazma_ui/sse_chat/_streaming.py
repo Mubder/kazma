@@ -21,6 +21,18 @@ from kazma_core.shutdown import SHUTDOWN_WAKE, is_shutting_down
 
 logger = logging.getLogger(__name__)
 
+
+async def _task_plan_frame(thread_id: str) -> dict[str, Any] | None:
+    """The plan card's frame, or None when the runtime is off or there is no plan.
+
+    The ledger read stays off the event loop.
+    """
+    if not thread_id:
+        return None
+    from kazma_core.agent.plan_card import frame_for
+
+    return await asyncio.to_thread(frame_for, thread_id)
+
 # ══════════════════════════════════════════════════════════════════════════
 # Turn Delivery V2 — SSE cursor attach (replay + live reattach)
 # ══════════════════════════════════════════════════════════════════════════
@@ -340,6 +352,10 @@ class DurablePresentation:
         self._thinking: dict[str, Any] | None = None
         self._thinking_at = time.monotonic()
         self._thinking_len = 0
+        # Text streamed before the latest tool start. Later text is the live
+        # stretch, not the answer, until the turn ends.
+        self._folded = ""
+        self._arm_fold = False
 
     @property
     def enabled(self) -> bool:
@@ -349,6 +365,28 @@ class DurablePresentation:
         """Queue one presentation part for the next commit."""
         if isinstance(part, dict) and part.get("type"):
             self._parts.append(part)
+            if part.get("type") == "tool" and str(part.get("state") or "") == "running":
+                self._arm_fold = True
+
+    def _folded_parts(self, body: str, *, write_text: bool) -> list[dict[str, Any]]:
+        """Narration before the tool, and the live stretch after it.
+
+        A body that does not start with the folded narration is the terminal
+        answer (the pump replaces the accumulator before the last commit).
+        It is stored whole.
+        """
+        out: list[dict[str, Any]] = []
+        folded = self._folded
+        if folded.strip():
+            out.append({"type": "reasoning", "text": folded.strip()})
+        if write_text and body:
+            if body.startswith(folded):
+                stretch = body[len(folded):]
+                if stretch.strip():
+                    out.append({"type": "text", "text": stretch})
+            else:
+                out.append({"type": "text", "text": body})
+        return out
 
     def note_thinking(self, segment: str, text: str, now: float) -> bool:
         """Record this stretch's thinking text so far; True when it is due a
@@ -387,7 +425,13 @@ class DurablePresentation:
             self._thinking_at = now
             self._thinking_len = len(str(thinking.get("text") or ""))
         body = str(text or "")
-        if body and wants_text:
+        if self._arm_fold:
+            self._folded = body
+            self._arm_fold = False
+        activity = list(parts)
+        if self._folded:
+            parts.extend(self._folded_parts(body, write_text=bool(body) and wants_text))
+        elif body and wants_text:
             parts.append({"type": "text", "text": body})
         if not parts:
             return False
@@ -430,10 +474,10 @@ class DurablePresentation:
             # carries them. Dropping them here would lose exactly the
             # activity this class exists to keep.
             if thinking is not None:
-                parts = [p for p in parts if p is not thinking]
+                activity = [p for p in activity if p is not thinking]
                 if self._thinking is None:
                     self._thinking = thinking
-            self._parts = parts + self._parts
+            self._parts = activity + self._parts
             return False
 
 
@@ -983,6 +1027,19 @@ async def _stream_langgraph_events(
                                     "result": _out,
                                     "state": _end_state,
                                 })
+                                if str(_ev.get("name") or "") == "task_plan":
+                                    _pp = await _task_plan_frame(thread_id)
+                                    if _pp:
+                                        _durable.note({
+                                            "type": "plan",
+                                            "steps": list(_pp["steps"]),
+                                            "waiting": bool(_pp["waiting"]),
+                                        })
+                                        await _durable.commit(content_acc)
+                                        yield await emit_j("task_plan", {
+                                            "steps": _pp["steps"],
+                                            "waiting": _pp["waiting"],
+                                        })
                         if _resume_task.done():
                             break
                         try:
@@ -1348,6 +1405,19 @@ async def _stream_langgraph_events(
                                     "state": _tool_state,
                                 },
                             )
+                            if str(name or "") == "task_plan":
+                                _pp = await _task_plan_frame(thread_id)
+                                if _pp:
+                                    _durable.note({
+                                        "type": "plan",
+                                        "steps": list(_pp["steps"]),
+                                        "waiting": bool(_pp["waiting"]),
+                                    })
+                                    await _durable.commit(content_acc)
+                                    yield await emit_j("task_plan", {
+                                        "steps": _pp["steps"],
+                                        "waiting": _pp["waiting"],
+                                    })
 
                         # ── supervisor node end: memory explain panel ──────────
                         elif kind == "on_chain_end" and (
@@ -1613,6 +1683,20 @@ async def _stream_langgraph_events(
                                     "approval_required",
                                     _hitl_payload_saved,
                                 )
+                                _pp = await _task_plan_frame(thread_id)
+                                if _pp:
+                                    _pp = dict(_pp)
+                                    _pp["waiting"] = True
+                                    _durable.note({
+                                        "type": "plan",
+                                        "steps": list(_pp["steps"]),
+                                        "waiting": True,
+                                    })
+                                    await _durable.commit(content_acc)
+                                    yield await emit_j("task_plan", {
+                                        "steps": _pp["steps"],
+                                        "waiting": True,
+                                    })
                                 logger.info(
                                     "[SSE] HITL interrupt: thread=%s tool=%s — awaiting approval",
                                     thread_id,
@@ -1835,6 +1919,18 @@ async def _stream_langgraph_events(
                 await settle_thread_gates(thread_id)
             except Exception:
                 logger.debug("[SSE] gate settle skipped", exc_info=True)
+            _pp = await _task_plan_frame(thread_id)
+            if _pp:
+                _durable.note({
+                    "type": "plan",
+                    "steps": list(_pp["steps"]),
+                    "waiting": bool(_pp["waiting"]),
+                })
+                await _durable.commit(content_acc)
+                yield await emit_j("task_plan", {
+                    "steps": _pp["steps"],
+                    "waiting": _pp["waiting"],
+                })
             yield await emit_j("done", _done_payload)
             yield await emit_j("turn_complete", _done_payload)
             logger.info(

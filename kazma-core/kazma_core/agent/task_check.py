@@ -21,7 +21,7 @@ from kazma_core.agent.task_ledger import (
     format_ledger_block,
     get_ledger_store,
 )
-from kazma_core.agent.task_runtime_config import task_runtime_enabled
+from kazma_core.agent import task_runtime_config
 from kazma_core.turn_notes import note_kind
 
 logger = logging.getLogger(__name__)
@@ -332,6 +332,25 @@ def _accrue_active_time(
     ledger.spend["running_since"] = 0.0 if freeze else t
 
 
+def _read_only_question_due(state: dict[str, Any], ledger: TaskLedger) -> bool:
+    """True when TASK_CHECK should ask about write steps under a read-only lock.
+
+    The Read-only switch sets ``read_only_pinned`` and does not ask.
+    """
+    constraints = ledger.constraints or {}
+    read_only = bool(
+        constraints.get("read_only")
+        or state.get("read_only")
+        or "read_only" in (state.get("hard_constraints") or [])
+    )
+    if not read_only or constraints.get("asked") or state.get("read_only_pinned"):
+        return False
+    return any(
+        s.kind in ("write", "external") and s.status not in ("done", "blocked")
+        for s in ledger.steps
+    )
+
+
 def apply_read_only_answer(ledger: TaskLedger, user_text: str) -> str:
     """Apply the user's answer when ``waiting_on.ref == 'read_only'``.
 
@@ -430,7 +449,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     from kazma_core.spaces.daily_limits import hold_to_own_keys
 
     hold_to_own_keys(state)
-    if not (await asyncio.to_thread(task_runtime_enabled)):
+    if not (await asyncio.to_thread(task_runtime_config.task_runtime_enabled)):
         return {"next_node": NodeName.RESPOND}
 
     thread_id = str(state.get("thread_id") or "").strip()
@@ -521,13 +540,17 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
     # Read-only conflict question (Spec section 4.2 & 13).
+    # The switch pins the lock and does not ask.
     constraints = ledger.constraints or {}
     read_only = bool(
         constraints.get("read_only")
         or state.get("read_only")
         or "read_only" in (state.get("hard_constraints") or [])
     )
-    if read_only and not constraints.get("asked"):
+    if state.get("read_only_pinned") and read_only and not constraints.get("asked"):
+        ledger.constraints["read_only"] = True
+        ledger.constraints["asked"] = True
+    elif _read_only_question_due(state, ledger):
         write_steps = [s for s in ledger.steps if s.kind in ("write", "external") and s.status not in ("done", "blocked")]
         if write_steps:
             ledger.constraints["read_only"] = True
@@ -537,6 +560,9 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
             ledger.waiting_on = {"kind": "answer", "ref": "read_only"}
             ledger.touch()
             await asyncio.to_thread(get_ledger_store().save, ledger)
+            from kazma_core.agent.plan_card import notify_plan
+
+            notify_plan(ledger.thread_id)
             q_text = _read_only_question(user_text, write_steps)
             return {
                 "messages": messages + [{"role": "assistant", "content": q_text}],

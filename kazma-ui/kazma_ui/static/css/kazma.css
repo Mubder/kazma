@@ -3500,6 +3500,47 @@ textarea {
   .hitl-approval-card.is-flash { animation: none; outline: 2px solid var(--warning); }
 }
 
+/* ── The runtime task's plan card ──────────────────────────────── */
+.task-plan-card {
+  width: 100%;
+  flex: 1 1 100%;
+  margin: 0 0 var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elevated, var(--bg-panel));
+  font-size: 0.85rem;
+}
+.task-plan-title {
+  margin: 0 0 var(--sp-1);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.task-plan-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.task-plan-step {
+  margin: 0.15rem 0;
+}
+.task-plan-status {
+  opacity: 0.8;
+}
+.task-plan-wait {
+  margin: var(--sp-1) 0 0;
+  font-size: 0.75rem;
+}
+
+.read-only-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 var(--sp-2) var(--sp-1) 0;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
 /* ── Agent turn workbench (Plan + Activity) ─────────────────────── */
 .agent-progress {
   /* Same pinning as .hitl-approval-card: never a flex item sharing a line. */
@@ -3692,6 +3733,20 @@ details.kazma-working > summary {
   border-top: 1px solid var(--border-subtle);
 }
 .agent-progress.is-collapsed .agent-progress-body {
+  display: none;
+}
+/* A stepped turn's live stretch under a folded panel's header (chat.js
+   _paintLiveLine). An open panel shows the same text as its last row. */
+.agent-progress-live {
+  border-top: 1px solid var(--border-subtle);
+  padding: var(--sp-2) var(--sp-4);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  color: var(--text-primary);
+  unicode-bidi: plaintext;
+}
+.agent-progress:not(.is-collapsed) > .agent-progress-live {
   display: none;
 }
 /* The answer is a sibling of the workbench, never a child of the

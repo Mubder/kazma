@@ -795,7 +795,12 @@ _AUDIT_ONLY_RE = re.compile(
     r"no\s+code\s+changes?|without\s+changing\s+code|"
     r"don'?t\s+(edit|modify|write|regenerate)|"
     r"do\s+not\s+(edit|modify|write|regenerate)|"
-    r"no\s+writes?|inspect\s+only|diagnose\s+only"
+    r"no\s+writes?|inspect\s+only|diagnose\s+only|"
+    # Arabic for "review only, don't change anything". The thing-scoped
+    # exemption (a change that names what is outside) is the same as English.
+    r"مراجعة\s+فقط|للمراجعة\s+فقط|"
+    r"لا\s+تغيّ?ر\s+أي\s+شيء|لا\s+تغير\s+أي\s+شيء|"
+    r"لا\s+تغيّ?ر\s+شيئاً?|لا\s+تغير\s+شيئاً?"
     r")\b"
 )
 _NO_SEND_RE = re.compile(
@@ -812,8 +817,10 @@ def _has_global_audit_instruction(text: str) -> bool:
     for match in _AUDIT_ONLY_RE.finditer(text):
         phrase = match.group(0).lower()
         suffix = text[match.end():]
-        if re.search(r"(?:write|edit|modify|regenerate|change|changing)", phrase):
+        if re.search(r"(?:write|edit|modify|regenerate|change|changing|تغي|تغير)", phrase):
             if re.match(r"\s+(?:(?:files?|code|anything)\s+)?(?:outside|beyond)\b", suffix, re.I):
+                continue
+            if re.match(r"\s+خارج(?:\s|$)", suffix):
                 continue
         if re.fullmatch(r"read[\s-]?only", phrase):
             prefix = text[max(0, match.start() - 40):match.start()]
@@ -858,6 +865,20 @@ def extract_latest_user_text(
             return "\n".join(parts).strip()
         return str(content or "").strip()
     return ""
+
+
+def pin_read_only(state: dict[str, Any]) -> None:
+    """The Read-only switch: the same lock as the phrase, with no question.
+
+    ``read_only_pinned`` tells TASK_CHECK the person already decided, so it
+    does not ask about the write steps.
+    """
+    found = [str(c) for c in (state.get("hard_constraints") or [])]
+    for name in ("audit_only", "read_only", "no_code_change", "no_writes"):
+        if name not in found:
+            found.append(name)
+    state["hard_constraints"] = found
+    state["read_only_pinned"] = True
 
 
 def parse_hard_constraints(text: str) -> list[str]:

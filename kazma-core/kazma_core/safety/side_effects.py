@@ -288,6 +288,7 @@ _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] =
     # rejected mid-turn).
     "task_ledger_update": (EffectKind.NONE, SemanticTier.NONE, None, ()),
     "task_plan": (EffectKind.NONE, SemanticTier.NONE, None, ()),
+    "wait_for_child_run": (EffectKind.READ, SemanticTier.NONE, None, ()),
     "mcp_test_server": (EffectKind.READ, SemanticTier.NONE, None, ()),
     # knowledge library
     "knowledge_list_libraries": (EffectKind.READ, SemanticTier.NONE, None, ()),

@@ -1694,6 +1694,61 @@ class TelegramAdapter(SenderGate, BaseAdapter):
 
         return _build(provider_name, models, marked)
 
+    async def plan_send(self, target: str, text: str) -> str:
+        """Send the plan card. The platform message id, or "" when it was not taken."""
+        if not target or not text:
+            return ""
+        try:
+            chat_id = int(target)
+        except (TypeError, ValueError):
+            return ""
+        self._http = self._ensure_http()
+        from kazma_gateway import outbound_flags
+
+        try:
+            resp = await self._http.post(
+                "/sendMessage",
+                json=outbound_flags.telegram({"chat_id": chat_id, "text": text[:4000]}),
+            )
+        except (httpx.HTTPError, OSError, ValueError):
+            logger.warning("[telegram] plan send failed", exc_info=True)
+            return ""
+        if resp.status_code >= 400:
+            logger.warning("[telegram] plan send %s", resp.status_code)
+            return ""
+        try:
+            data = resp.json()
+        except (httpx.HTTPError, OSError, ValueError):
+            return ""
+        return str((data.get("result") or {}).get("message_id") or "")
+
+    async def plan_edit(self, target: str, message_id: str, text: str) -> bool:
+        """Edit the one plan message. False when Telegram did not take it."""
+        if not target or not message_id or not text:
+            return False
+        try:
+            chat_id = int(target)
+            mid = int(message_id)
+        except (TypeError, ValueError):
+            return False
+        self._http = self._ensure_http()
+        from kazma_gateway import outbound_flags
+
+        try:
+            resp = await self._http.post(
+                "/editMessageText",
+                json=outbound_flags.telegram({
+                    "chat_id": chat_id, "message_id": mid, "text": text[:4000],
+                }, "editMessageText"),
+            )
+        except (httpx.HTTPError, OSError, ValueError):
+            logger.warning("[telegram] plan edit failed", exc_info=True)
+            return False
+        if resp.status_code >= 400:
+            logger.warning("[telegram] plan edit %s", resp.status_code)
+            return False
+        return True
+
     async def send(self, outbound: OutboundMessage) -> bool:
         """Send a message back to Telegram with 429 retry.
 

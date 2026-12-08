@@ -857,6 +857,58 @@ class DiscordAdapter(SenderGate, BaseAdapter):
             # fire-and-forget
             logger.debug("[Discord] typing indicator failed", exc_info=True)
 
+    def _plan_client(self) -> Any:
+        if not self._http:
+            self._http = httpx.AsyncClient(
+                base_url=_DISCORD_API,
+                timeout=httpx.Timeout(30.0, connect=5.0),
+                limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
+                headers={"Authorization": f"Bot {self._token}"},
+                verify=shared_ssl_context(),
+            )
+        return self._http
+
+    async def plan_send(self, target: str, text: str) -> str:
+        """Send the plan card. Discord's message id, or ""."""
+        if not target or not text:
+            return ""
+        from kazma_gateway import outbound_flags
+
+        try:
+            resp = await self._plan_client().post(
+                f"/channels/{target}/messages",
+                json=outbound_flags.discord({"content": text[:2000]}),
+            )
+        except (httpx.HTTPError, OSError, ValueError):
+            logger.warning("[discord] plan send failed", exc_info=True)
+            return ""
+        if resp.status_code >= 400:
+            logger.warning("[discord] plan send %s", resp.status_code)
+            return ""
+        try:
+            return str((resp.json() or {}).get("id") or "")
+        except (httpx.HTTPError, OSError, ValueError):
+            return ""
+
+    async def plan_edit(self, target: str, message_id: str, text: str) -> bool:
+        """Edit the one plan message."""
+        if not target or not message_id or not text:
+            return False
+        from kazma_gateway import outbound_flags
+
+        try:
+            resp = await self._plan_client().patch(
+                f"/channels/{target}/messages/{message_id}",
+                json=outbound_flags.discord({"content": text[:2000]}),
+            )
+        except (httpx.HTTPError, OSError, ValueError):
+            logger.warning("[discord] plan edit failed", exc_info=True)
+            return False
+        if resp.status_code >= 400:
+            logger.warning("[discord] plan edit %s", resp.status_code)
+            return False
+        return True
+
     async def send(self, outbound: OutboundMessage) -> bool:
         """Send a message to a Discord channel via REST API.
 

@@ -162,6 +162,14 @@
    * and the resolved state rides on the entry — the painter is handed the
    * answer rather than invited to compute its own.
    */
+  function planPart(parts) {
+    for (var i = parts.length - 1; i >= 0; i--) {
+      var p = parts[i];
+      if (p && p.type === 'plan' && Array.isArray(p.steps) && p.steps.length) return p;
+    }
+    return null;
+  }
+
   function slotPlan(doc, has, TD, gateState) {
     has = has || {};
     var parts = (doc && doc.parts) || [];
@@ -214,6 +222,9 @@
     // first token." A header that only appears once there is content is
     // the gap the separate bottom bar was invented to fill.
     if (has.header) plan.push({ key: 'header', kind: 'header' });
+    // The runtime task's plan, above the tool rows. One card; later frames
+    // replace its part, so the slot stays put.
+    if (has.plan && planPart(parts)) plan.push({ key: 'plan', kind: 'plan', part: planPart(parts) });
     if (has.workbench) plan.push({ key: 'workbench', kind: 'workbench' });
     // ── ONE approval region, above the answer ──────────────────────────
     //
@@ -462,7 +473,7 @@
 
       var plan = slotPlan(
         doc,
-        { header: can('header'), workbench: can('workbench'), text: can('text'),
+        { header: can('header'), plan: can('plan'), workbench: can('workbench'), text: can('text'),
           thinking: can('thinking') },
         TD, renderers.gateState
       );
@@ -696,7 +707,7 @@
       // present, the gate has a row, nothing is missing. It just says
       // everything twice. Counting is the only way to see it, and the
       // count is cheap because these are direct children.
-      var UNIQUE = ['turn-header', 'turn-approvals', 'agent-progress', 'turn-thinking', 'message-text'];
+      var UNIQUE = ['turn-header', 'turn-approvals', 'task-plan-card', 'agent-progress', 'turn-thinking', 'message-text'];
       for (var u = 0; u < UNIQUE.length; u++) {
         var seen = 0;
         var kids2 = content.children;

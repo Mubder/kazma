@@ -475,9 +475,17 @@ def initial_supervisor_state(
         max_iterations = max(5, min(_cap, int(max_iterations)))
     except (TypeError, ValueError):
         max_iterations = 15
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled
     from kazma_core.spaces.scope import require_space_id
 
     now = datetime.now(UTC).isoformat()
+    _runtime_fields: dict[str, Any] = {}
+    if task_runtime_enabled():
+        _runtime_fields = {
+            "exit_cause": "",
+            "no_plan_bounce": 0,
+            "task_check_nudge": False,
+        }
     return SupervisorState(
         messages=[],
         next_node=NodeName.SUPERVISOR,
@@ -493,9 +501,7 @@ def initial_supervisor_state(
         turn_tokens=0,
         turn_budget_stopped=False,
         turn_token_budget_granted=0,
-        exit_cause="",
-        no_plan_bounce=0,
-        task_check_nudge=False,
+        **_runtime_fields,
         own_keys_only=False,
         thread_id=thread_id or str(uuid.uuid4()),
         # A state made with no tenant is in the space of the work bound now

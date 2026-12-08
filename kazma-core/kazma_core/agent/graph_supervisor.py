@@ -309,25 +309,38 @@ async def supervisor_node(
     def _ec(cause: str) -> dict[str, Any]:
         return {"exit_cause": cause} if _task_runtime_on else {}
 
-    # Spec section 8 (High 6): when a forget/abort/rewind scrubbed this thread's
-    # ledger (bumping stop_gen), strip any previously injected ledger blocks and
-    # drained steer notes from the checkpoint-restored messages before the LLM
-    # sees them, and record the new generation so the cleaned list persists.
+    # Spec section 8 (High 6 / stage 2 review 3): when a forget/abort/rewind
+    # scrubbed this thread's ledger (bumping stop_gen), strip any previously
+    # injected ledger blocks and drained steer notes from the checkpoint-restored
+    # messages before the LLM sees them — whether the switch is on or off — and
+    # record the new generation so the cleaned list persists.
     _stop_gen_patch: dict[str, Any] = {}
-    if _task_runtime_on:
-        _sg_tid = str(state.get("thread_id") or "").strip()
-        if _sg_tid:
-            _cur_sg = await asyncio.to_thread(_get_ledger_store().latest_stop_gen, _sg_tid)
-            if _cur_sg > int(state.get("ledger_stop_gen") or 0):
-                from kazma_core.agent.steer import is_steer_note
-                from kazma_core.turn_notes import note_kind as _note_kind
+    _sg_tid = str(state.get("thread_id") or "").strip()
+    if _sg_tid:
+        import sqlite3
 
-                messages = [
-                    m
-                    for m in messages
-                    if _note_kind(m) != "task_ledger" and not is_steer_note(m.get("content"))
-                ]
-                _stop_gen_patch = {"ledger_stop_gen": _cur_sg}
+        from kazma_core.db.pg_helpers import store_errors
+
+        try:
+            _cur_sg = await asyncio.to_thread(_get_ledger_store().latest_stop_gen, _sg_tid)
+        except (OSError, sqlite3.Error, *store_errors()):
+            # Main does not read this with the switch off, so a database error
+            # there is not fatal. The turn goes on without a scrub.
+            logger.warning(
+                "[Supervisor] stop generation could not be read; the turn goes on",
+                exc_info=True,
+            )
+            _cur_sg = 0
+        if _cur_sg > int(state.get("ledger_stop_gen") or 0):
+            from kazma_core.agent.steer import is_steer_note
+            from kazma_core.turn_notes import note_kind as _note_kind
+
+            messages = [
+                m
+                for m in messages
+                if _note_kind(m) != "task_ledger" and not is_steer_note(m.get("content"))
+            ]
+            _stop_gen_patch = {"ledger_stop_gen": _cur_sg}
 
     # ── Iteration-efficiency nudges (audit 2026-08-15) ──────────────
     # Long tasks burn iterations on one-tool-per-turn patterns (71 of 117
@@ -1056,7 +1069,7 @@ async def supervisor_node(
                 _thread_id = str(state.get("thread_id", "") or "")
                 _led_tenant = space_of_state(state)
                 if _thread_id:
-                    def _prepare_ledger_block() -> tuple[str, bool]:
+                    def _prepare_ledger_block() -> tuple[str, bool, bool, int]:
                         from kazma_core.agent.task_ledger import (
                             MAX_GOAL_STORAGE_CHARS,
                             scrub_ledger_for_forget,
@@ -1069,7 +1082,8 @@ async def supervisor_node(
                                 reason="forgotten",
                                 runtime_only=not _task_runtime_on,
                             )
-                            return "", False
+                            _sg_after = _get_ledger_store().latest_stop_gen(_thread_id)
+                            return "", False, True, _sg_after
                         _led_store = _get_ledger_store()
                         _ledger = _led_store.active_for(_thread_id)
                         if _is_shift and _ledger is not None:
@@ -1097,7 +1111,7 @@ async def supervisor_node(
                                 (last_user_content or "")[:40],
                                 str(_led_res.get("next_action", ""))[:80],
                             )
-                            return _format_ledger_block(_ledger, binding=str(_led_res["binding"])), False
+                            return _format_ledger_block(_ledger, binding=str(_led_res["binding"])), False, False, 0
                         if _led_res["mode"] == "post_clarify":
                             if _ledger is not None:
                                 _ledger.clarify_pending = False
@@ -1109,7 +1123,7 @@ async def supervisor_node(
                                 "KAZMA TASK CONTINUATION: "
                                 + str(_led_res["directive"])
                                 + ("\n" + _format_ledger_block(_ledger) if _ledger else "")
-                            ), False
+                            ), False, False, 0
                         if _led_res["mode"] == "clarify":
                             if _ledger is not None and not _ledger.clarify_pending:
                                 _ledger.clarify_pending = True
@@ -1118,10 +1132,23 @@ async def supervisor_node(
                                 "[Supervisor] ledger clarify-lock "
                                 "(continuation with no declared next step)"
                             )
-                            return "KAZMA CLARIFY-ONLY TURN: " + str(_led_res["question"]), True
-                        return (_format_ledger_block(_ledger) if _ledger else ""), False
+                            return "KAZMA CLARIFY-ONLY TURN: " + str(_led_res["question"]), True, False, 0
+                        return (_format_ledger_block(_ledger) if _ledger else ""), False, False, 0
 
-                    _led_block, _ledger_clarify = await asyncio.to_thread(_prepare_ledger_block)
+                    _led_block, _ledger_clarify, _scrubbed_keep_out, _keep_out_sg = await asyncio.to_thread(
+                        _prepare_ledger_block
+                    )
+                    if _scrubbed_keep_out:
+                        from kazma_core.agent.steer import is_steer_note
+                        from kazma_core.turn_notes import note_kind as _note_kind
+
+                        messages = [
+                            m
+                            for m in messages
+                            if _note_kind(m) != "task_ledger" and not is_steer_note(m.get("content"))
+                        ]
+                        if _keep_out_sg > int(state.get("ledger_stop_gen") or 0):
+                            breaker_reset = {**breaker_reset, "ledger_stop_gen": _keep_out_sg}
                     if _led_block:
                         _ins2 = (
                             1 if messages and messages[0].get("role") == "system" else 0
@@ -1363,7 +1390,8 @@ async def supervisor_node(
             for _td in effective_tool_definitions
             if not (
                 isinstance(_td, dict)
-                and str((_td.get("function") or {}).get("name") or _td.get("name") or "") == "task_plan"
+                and str((_td.get("function") or {}).get("name") or _td.get("name") or "")
+                in ("task_plan", "wait_for_child_run")
             )
         ]
     # The graph holds the list it was built with: a tool or skill switched
@@ -1904,6 +1932,14 @@ async def supervisor_node(
                 if led is None or not led.task_id or led.task_state in ("done", "stopped", "failed"):
                     return None, []
                 drained: list[str] = []
+                if led.waiting_on and led.waiting_on.get("kind") == "effect_uncertain":
+                    # The person's message may answer the unknown-outcome question
+                    # (retry / mark done / skip, EN and AR); anything else leaves the
+                    # wait and is steering. It was never read (the 3a-3f review).
+                    from kazma_core.agent.task_parking import _apply_effect_uncertain_answer
+
+                    if _apply_effect_uncertain_answer(led, last_user_content) is not None:
+                        _get_ledger_store().save(led)
                 if led.waiting_on and led.waiting_on.get("kind") == "answer" and led.waiting_on.get("ref") == "read_only":
                     from kazma_core.agent.task_check import apply_read_only_answer
 

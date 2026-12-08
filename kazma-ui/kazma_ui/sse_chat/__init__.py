@@ -18,6 +18,8 @@ code to one another).
   token              content (a piece of the answer, appended)
   thinking           content, segment (a piece of the model's thinking text,
                      appended; only with agent.show_thinking on)
+  task_plan          steps, waiting (the runtime task's plan; only while
+                     agent.task_runtime.enabled is on)
   tool_call          tool_name, tool_call_id, inputs
   tool_result        tool_name, tool_call_id, result, state
   memory_explain     query, empty, detail, beliefs, episodes,
@@ -1444,6 +1446,11 @@ def create_sse_chat_router(
                 )
         except Exception:
             logger.debug("[SSE] working-memory pin skipped", exc_info=True)
+        # The Read-only switch sets the lock with no question.
+        if body.get("read_only") is True:
+            from kazma_core.agent.turn_input import pin_read_only
+
+            pin_read_only(input_state)
 
         # ── Trace the request ──────────────────────────────────────
         if tracer:
@@ -2534,6 +2541,10 @@ def create_sse_chat_router(
         if _stop_refused is not None:
             return {"cancelled": False, "refused": True, **_stop_refused}
         task = cancel_turn(thread_id) if thread_id else None
+        if thread_id:
+            from kazma_core.agent.task_stop import stop_task_and_children
+
+            await stop_task_and_children(thread_id, reason="cancelled")
         logger.info(
             "[SSE] Stop requested for thread=%s -> %s",
             thread_id[:12] if thread_id else "?", "cancelled" if task else "no active turn",

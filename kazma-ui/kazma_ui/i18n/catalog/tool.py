@@ -40,6 +40,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "tool.desc.discard_proposal": {"en": "Discard a saved draft proposal.", "ar": "تجاهل مسودة مقترح محفوظة."},
     "tool.desc.task_ledger_update": {"en": "Update the current task progress ledger.", "ar": "تحديث سجل تقدم المهمة الحالية."},
     "tool.desc.task_plan": {"en": "Manage the active chat task's durable plan (create, add, split, done, block, read_goal).", "ar": "إدارة خطة المهمة الدائمة للمحادثة الحالية (إنشاء، إضافة، تقسيم، إتمام، تعليق، قراءة الهدف)."},
+    "tool.desc.wait_for_child_run": {
+        "en": "Wait for a background child run (research, crawl, or swarm) of the active long task and return its status and summary.",
+        "ar": "انتظار مهمة فرعية (بحث أو جلب أو سرب) للمهمة الطويلة النشطة وإرجاع حالتها وملخصها.",
+    },
 
     "tool.desc.document_import": {"en": "Ingest a workspace-safe local file into the durable document platform (quarantine, validate, parse out-of-process) and return its opaque document_id/job_id and final state. Only files inside the active workspace are accepted; arbitrary server paths are refused.", "ar": "استيراد ملف من مساحة العمل إلى منصة المستندات الدائمة وإرجاع معرّف المستند والمهمة."},
     "tool.desc.document_status": {"en": "With no ids: tenant document-platform overview (enabled, workers, queue, catalog count, recent titles). With document_id or job_id: that job's stage, attempt count, and any safe error diagnostics.", "ar": "عرض حالة منصة المستندات أو مراحل مهمة مستند محدد."},

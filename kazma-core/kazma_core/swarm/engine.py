@@ -1519,11 +1519,13 @@ class SwarmEngine:
         """Cancel a running task by task_id.
 
         Cancels the asyncio task handle if one is stored, then finalizes
-        the SwarmTask with CANCELLED status.
+        the SwarmTask with CANCELLED status once that run has ended.
 
-        Returns True if the task was found and cancelled, False if not
-        found or already terminal. A paused pipeline restored after a
-        restart is in history only, and cancels too.
+        Returns True only when the run has ended. False when the task is
+        missing, already terminal, or still running after the grace wait.
+        A run that does not end is recorded as an unknown ending, and the
+        caller must not say it was cancelled. A paused pipeline restored
+        after a restart is in history only, and cancels too.
         """
         task = self._active_tasks.get(task_id)
         if task is not None and self._task_has_ended(task):
@@ -1538,7 +1540,11 @@ class SwarmEngine:
             run.cancel()
             await asyncio.wait({run}, timeout=_STOP_GRACE_S)
             if not run.done():
+                # The run ignored the cancel. Returning true here told Stop
+                # the child was cancelled while the work went on (2026-12-08).
                 self._record_unstoppable(task_id)
+                await self._flush_writes(task_id)
+                return False
             await self._flush_writes(task_id)
             logger.info("[SwarmEngine] task '%s' cancelled", task_id)
             return True
@@ -2146,10 +2152,61 @@ class SwarmEngine:
             elif ending:
                 self._release_admission_slot(task.id)
                 release_unless_the_write_owns_it = False
+            if ending:
+                self._schedule_child_end_note(
+                    task.id,
+                    status,
+                    error or synthesized_output or aggregated_output or "",
+                    child_space=space_of_task(task),
+                )
             return result
         finally:
             if release_unless_the_write_owns_it:
                 self._release_admission_slot(task.id)
+
+    def _schedule_child_end_note(self, child_id: str, status: str, summary: str, *, child_space: str = "") -> None:
+        """Tell a parent long task this swarm child ended.
+
+        *child_space* is the task's own space: an ending after a restart runs
+        with no space bound, and the parent task is found only through it.
+
+        Only a real ending calls this (a pause stays open). ``stop_gen`` stays
+        unset, so the note uses the generation stored on the child entry.
+        With no running loop the note is not sent; the ending is already stored.
+        """
+        cid = str(child_id or "").strip()
+        if not cid:
+            return
+        state = str(status or "")
+        text = str(summary or "")[:240]
+
+        async def _send() -> None:
+            try:
+                from kazma_core.agent.child_run_tool import deliver_child_run_end_note
+
+                await deliver_child_run_end_note("swarm", cid, state, summary=text, child_space=child_space)
+            except (RuntimeError, ValueError, OSError, LookupError):
+                logger.warning(
+                    "[SwarmEngine] child-run end note failed for %s", cid, exc_info=True,
+                )
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            logger.warning(
+                "[SwarmEngine] child-run end note for %s was not sent: no running loop",
+                cid,
+            )
+            return
+        try:
+            from kazma_core.background import spawn_background
+
+            spawn_background(_send(), name=f"swarm-child-end:{cid}")
+        except (RuntimeError, ValueError, OSError):
+            logger.warning(
+                "[SwarmEngine] child-run end note for %s was not started",
+                cid, exc_info=True,
+            )
 
     def _release_admission_slot(self, task_id: str) -> None:
         """Drop *task_id*'s admission slot now that its ending is stored.

@@ -169,6 +169,21 @@ def test_reasoning_merges_into_one_fold() -> None:
     assert grown["text"] == "Let me look. Found it."
 
 
+def test_a_stream_that_ends_with_the_answer_keeps_the_answer_out_of_thoughts() -> None:
+    """The checkpoint glues every hop, then the final text is the ending."""
+    from kazma_ui.turn_document import merge_parts, parts_from_stream, text_of
+
+    full = "First I check the date.\n\nNow I check the time again.\n\nIt is Tuesday."
+    final = "It is Tuesday."
+    parts = parts_from_stream(streamed=full, final=final)
+    assert text_of(parts) == final
+    thoughts = [p["text"] for p in parts if p.get("type") == "reasoning"]
+    assert thoughts == ["First I check the date.\n\nNow I check the time again."]
+    merged = merge_parts([{"type": "text", "text": full}], parts)
+    assert text_of(merged) == final
+    assert all(final not in p["text"] for p in merged if p.get("type") == "reasoning")
+
+
 def test_merge_displaced_text_becomes_reasoning() -> None:
     existing = [{"type": "text", "text": "let me pull the texts…"}]
     incoming = [{"type": "text", "text": "Posted all 4 Arabic tweets."}]
