@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 from pathlib import Path
@@ -250,3 +251,143 @@ async def test_an_end_note_after_a_forget_writes_nothing_back(tmp_path, monkeypa
         assert [c.get("state") for c in kept.child_runs] == ["done"]
     finally:
         tl.reset_ledger_store()
+
+
+def _upsert_sites(source: str) -> list[ast.Call]:
+    tree = ast.parse(source)
+    return [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "upsert_child_run"
+    ]
+
+
+def _enclosing_function(source: str, lineno: int) -> ast.AST | None:
+    best = None
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.lineno <= lineno <= (node.end_lineno or lineno):
+            if best is None or node.lineno >= best.lineno:
+                best = node
+    return best
+
+
+def _calls(fn: ast.AST) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Call):
+            func = node.func
+            names.add(func.id if isinstance(func, ast.Name) else getattr(func, "attr", ""))
+    return names
+
+
+def test_child_attach_sites_require_a_runtime_task():
+    """Every production ``upsert_child_run`` is behind a runtime-task guard.
+
+    The class is attaching a child. The plant is a function that does it
+    through ``get_or_create`` with no task check: the same scan must name it.
+    """
+    root = Path(__file__).resolve().parents[1] / "kazma-core"
+    sites: list[tuple[str, int, set[str]]] = []
+    for path in root.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if "upsert_child_run" not in text:
+            continue
+        rel = path.relative_to(root.parent).as_posix()
+        for call in _upsert_sites(text):
+            fn = _enclosing_function(text, call.lineno)
+            assert fn is not None
+            sites.append((rel, call.lineno, _calls(fn)))
+    files = sorted({rel for rel, _, _ in sites})
+    assert files == [
+        "kazma-core/kazma_core/agent/child_run_tool.py",
+        "kazma-core/kazma_core/agent/task_stop.py",
+    ]
+    for rel, _lineno, calls in sites:
+        if rel.endswith("child_run_tool.py"):
+            assert "_require_runtime_task" in calls
+            assert "get_or_create" not in calls
+        else:
+            assert "task_id" in Path(root.parent, rel).read_text(encoding="utf-8")
+
+    def _unprotected(source: str) -> list[str]:
+        named: list[str] = []
+        for call in _upsert_sites(source):
+            fn = _enclosing_function(source, call.lineno)
+            calls = _calls(fn) if fn is not None else set()
+            if "get_or_create" in calls and "_require_runtime_task" not in calls:
+                named.append(getattr(fn, "name", "?"))
+        return named
+
+    for rel, _lineno, _calls_here in sites:
+        if rel.endswith("child_run_tool.py"):
+            assert _unprotected(Path(root.parent, rel).read_text(encoding="utf-8")) == []
+    planted = "def bad(store, led):\n    store.get_or_create('t')\n    led.upsert_child_run('research', 'c', 'running')\n"
+    assert _unprotected(planted) == ["bad"]
+
+
+@pytest.mark.asyncio
+async def test_wait_refuses_unless_a_runtime_task_is_active(tmp_path, monkeypatch):
+    """Stop skips ``child_runs`` when the active row has an empty ``task_id``.
+
+    ``wait_for_child_run`` used to record a child on that row through
+    ``get_or_create``. It now refuses before any write. The same refuse covers
+    every kind in ``CHILD_RUN_KINDS`` and a thread with no ledger at all. The
+    control is a row whose ``task_id`` is set: the wait records the child.
+    """
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import child_run_tool as crt
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.agent import task_stop
+    from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+    from kazma_core.safety.hitl import _current_thread_id
+    from kazma_core.tools import research_session as rs
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+    sess = rs.create_session("Batteries")
+    rs.update_session(sess.id, status="done", stage="done", summary="400 Wh/kg")
+    try:
+        empty = store.get_or_create("t-empty-task")
+        empty.task_state = "running"
+        empty.goal = "a plan, not a runtime task"
+        store.save(empty)
+        assert empty.task_id == ""
+
+        tok = _current_thread_id.set("t-empty-task")
+        try:
+            for kind in crt.CHILD_RUN_KINDS:
+                with pytest.raises(RefusedBeforeEffect, match="active long task"):
+                    await crt.wait_for_child_run_impl(kind, sess.id, timeout_s=5.0)
+        finally:
+            _current_thread_id.reset(tok)
+        still = store.active_for("t-empty-task")
+        assert still is not None and still.child_runs == []
+        stopped = await task_stop.stop_task_and_children("t-empty-task")
+        assert stopped["stopped"] is False
+        assert stopped["children_cancelled"] == []
+
+        tok = _current_thread_id.set("t-no-ledger")
+        try:
+            with pytest.raises(RefusedBeforeEffect, match="active long task"):
+                await crt.wait_for_child_run_impl("research", sess.id, timeout_s=5.0)
+        finally:
+            _current_thread_id.reset(tok)
+        assert store.active_for("t-no-ledger") is None
+
+        live = store.get_or_create("t-live-task")
+        live.task_id = "task-live"
+        live.task_state = "running"
+        store.save(live)
+        tok = _current_thread_id.set("t-live-task")
+        try:
+            raw = await crt.wait_for_child_run_impl("research", sess.id, timeout_s=5.0)
+        finally:
+            _current_thread_id.reset(tok)
+        data = json.loads(raw)
+        assert data["state"] == "done"
+        recorded = store.active_for("t-live-task")
+        assert any(c.get("id") == sess.id and c.get("kind") == "research" for c in recorded.child_runs)
+    finally:
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()

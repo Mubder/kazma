@@ -171,6 +171,32 @@ def _query_child(kind: str, child_id: str) -> tuple[bool, str, bool, dict[str, A
     raise RefusedBeforeEffect(f"Error: unknown child run kind {kind!r}")
 
 
+def _require_runtime_task(thread_id: str) -> TaskLedger:
+    """The active runtime task for *thread_id*, or a refusal before any child is attached.
+
+    ``wait_for_child_run`` used to call ``get_or_create``, which writes a child
+    onto a plan row whose ``task_id`` is empty. Stop then returns before
+    cancelling ``child_runs`` (the 3a-3f review). A wait needs a runtime task.
+    """
+    from kazma_core.spaces.threads import thread_refusal
+
+    if not thread_id:
+        raise RefusedBeforeEffect("Error: wait_for_child_run needs an active long task.")
+    if thread_refusal(thread_id):
+        raise RefusedBeforeEffect(
+            "Error: this chat belongs to another space; child run was not attached."
+        )
+    try:
+        led = get_ledger_store().active_for(thread_id)
+    except ThreadInAnotherSpace:
+        raise RefusedBeforeEffect(
+            "Error: this chat belongs to another space; child run was not attached."
+        ) from None
+    if led is None or not str(led.task_id or "").strip():
+        raise RefusedBeforeEffect("Error: wait_for_child_run needs an active long task.")
+    return led
+
+
 def _record_child_in_ledger(
     thread_id: str,
     kind: str,
@@ -181,16 +207,10 @@ def _record_child_in_ledger(
 ) -> int:
     """Record or update *child_id* in *thread_id*'s ledger and return its stop_gen."""
     if not thread_id:
-        return 0
-    store = get_ledger_store()
-    try:
-        led = store.get_or_create(thread_id)
-    except ThreadInAnotherSpace:
-        raise RefusedBeforeEffect(
-            "Error: this chat belongs to another space; child run was not attached."
-        ) from None
+        raise RefusedBeforeEffect("Error: wait_for_child_run needs an active long task.")
+    led = _require_runtime_task(thread_id)
     led.upsert_child_run(kind, child_id, state, stop_gen=stop_gen)
-    store.save(led)
+    get_ledger_store().save(led)
     return int(led.stop_gen or 0)
 
 
@@ -220,20 +240,12 @@ async def wait_for_child_run_impl(
     tid = _current_thread_id()
     store = get_ledger_store()
 
-    # Check space ownership of the thread first (before touching child state).
-    if tid:
-        def _check_thread_space() -> int:
-            try:
-                led = store.active_for(tid)
-                return int(led.stop_gen or 0) if led is not None else store.latest_stop_gen(tid)
-            except ThreadInAnotherSpace:
-                raise RefusedBeforeEffect(
-                    "Error: this chat belongs to another space; child run was not attached."
-                ) from None
+    # Refuse before any child lookup or ledger write unless a runtime task is active.
+    def _active_stop_gen() -> int:
+        led = _require_runtime_task(tid)
+        return int(led.stop_gen or 0)
 
-        initial_stop_gen = await asyncio.to_thread(_check_thread_space)
-    else:
-        initial_stop_gen = 0
+    initial_stop_gen = await asyncio.to_thread(_active_stop_gen)
 
     found, state, is_term, details = await asyncio.to_thread(_query_child, norm_kind, child_id)
     if not found:

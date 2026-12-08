@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a wait attaches a child only to a running task (2026-12-08)
+
+- `wait_for_child_run` refuses, before it looks up or records a child, unless the chat has an active long task (`task_id` set). Before, it recorded the child on a plan row with an empty `task_id`, and Stop returned without cancelling that child.
+
 ## Long tasks: your answer to an unknown outcome is read (2026-12-08)
 
 - When a task waits on a send of unknown outcome, your next message is read as the answer (retry, mark done or skip, in English or Arabic); anything else stays steering and the wait stays. An approval answer no longer resumes such a task. Before, the answer was never read.
