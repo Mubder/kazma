@@ -1,0 +1,115 @@
+"""Stage 3d: Stop with child runs, bounded_cancel, and stale stop_gen drop (Spec §7, §16)."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+
+@pytest.mark.asyncio
+async def test_stop_at_step_3_cancels_child_research_and_drops_late_result(tmp_path, monkeypatch):
+    """Spec §7 & §16 (stage 3): Stop at step 3 ends the task, cancels its child
+    research run with bounded_cancel, and drops a late completion with older stop_gen."""
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import child_run_tool as crt
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.agent import task_stop as ts
+    from kazma_core.tools import research_session as rs
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+
+    sent: list[tuple[str, str, str]] = []
+    crt._register_end_note_sender(lambda p, c, t: (sent.append((p, c, t)), True)[1])
+
+    tid = "t-stop-step3"
+    sess = rs.create_session("Deep market analysis")
+    rs.update_session(sess.id, status="running", stage="searching")
+
+    # Attach a live fake asyncio task in research_session._RUNNING to verify bounded_cancel awaits it.
+    cancelled_flag = {"hit": False}
+
+    async def _fake_research_worker() -> None:
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            cancelled_flag["hit"] = True
+            raise
+
+    live_task = asyncio.create_task(_fake_research_worker())
+    with rs._RUNNING_LOCK:
+        rs._RUNNING[sess.id] = live_task
+
+    try:
+        led = store.get_or_create(tid)
+        led.task_id = "task-stop-3"
+        led.task_state = "running"
+        led.stop_gen = 1
+        led.goal = "7-step market analysis"
+        led.origin = {"platform": "telegram", "chat": "chat-stop-3"}
+        led.steps = [
+            tl.LedgerStep(text="Step 1", status="done", id="s1", kind="read"),
+            tl.LedgerStep(text="Step 2", status="done", id="s2", kind="read"),
+            tl.LedgerStep(text="Step 3 research", status="running", id="s3", kind="read"),
+        ]
+        led.upsert_child_run("research", sess.id, "running", stop_gen=1)
+        store.save(led)
+
+        # Negative control check BEFORE Stop: stop_gen 1 is NOT stale.
+        assert ts._is_stale_stop_gen(tid, 1) is False
+
+        res = await ts.stop_task_and_children(tid, reason="cancelled", wait_timeout_s=2.0)
+        assert res["stopped"] is True
+        assert res["stop_gen"] == 2
+        assert {"kind": "research", "id": sess.id} in res["children_cancelled"]
+        assert cancelled_flag["hit"] is True
+        assert live_task.cancelled() or live_task.done()
+        assert ts._is_stale_stop_gen(tid, 1) is True
+
+        cur = store.active_for(tid)
+        assert cur is not None
+        assert cur.task_state == "stopped"
+        assert cur.stop_gen == 2
+
+        # Late completion carrying older stop_gen=1 must be dropped (no end-of-job note sent).
+        delivered = await crt.deliver_child_run_end_note(
+            "research", sess.id, "done", summary="Late result", stop_gen=1
+        )
+        assert delivered == 0
+        assert sent == []
+    finally:
+        with rs._RUNNING_LOCK:
+            rs._RUNNING.pop(sess.id, None)
+        if not live_task.done():
+            live_task.cancel()
+        crt._register_end_note_sender(None)
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()
+
+
+@pytest.mark.asyncio
+async def test_stop_task_and_children_noop_when_switch_off(tmp_path, monkeypatch):
+    """Switch off -> stop_task_and_children is a complete no-op."""
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.agent import task_stop as ts
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+
+    try:
+        led = store.get_or_create("t-stop-off")
+        led.goal = "Legacy goal"
+        store.save(led)
+
+        res = await ts.stop_task_and_children("t-stop-off")
+        assert res == {"stopped": False, "stop_gen": 0, "children_cancelled": []}
+        assert store.active_for("t-stop-off").goal == "Legacy goal"
+    finally:
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()

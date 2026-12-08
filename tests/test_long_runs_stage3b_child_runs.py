@@ -95,8 +95,21 @@ async def test_wait_for_child_run_returns_early_on_stop_gen_advance(tmp_path, mo
     sess = rs.create_session("Long topic")
     rs.update_session(sess.id, status="running", stage="searching")
 
+    loop = asyncio.get_running_loop()
+    first_poll = asyncio.Event()
+    orig_query = crt._query_research
+    poll_count = {"n": 0}
+
+    def _signalling_query(cid: str):
+        poll_count["n"] += 1
+        if poll_count["n"] == 2:
+            loop.call_soon_threadsafe(first_poll.set)
+        return orig_query(cid)
+
+    monkeypatch.setattr(crt, "_query_research", _signalling_query)
+
     async def _bump_stop_gen() -> None:
-        await asyncio.sleep(0.05)
+        await first_poll.wait()
         cur = store.active_for(tid)
         assert cur is not None
         cur.stop_gen = 2
@@ -136,7 +149,7 @@ async def test_deliver_child_run_end_note_en_ar_and_drops_stale_stop_gen(tmp_pat
     store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
 
     sent_msgs: list[tuple[str, str, str]] = []
-    crt.register_end_note_sender(lambda p, c, t: (sent_msgs.append((p, c, t)), True)[1])
+    crt._register_end_note_sender(lambda p, c, t: (sent_msgs.append((p, c, t)), True)[1])
     try:
         # English origin
         led_en = store.get_or_create("t-note-en")
@@ -174,7 +187,7 @@ async def test_deliver_child_run_end_note_en_ar_and_drops_stale_stop_gen(tmp_pat
         assert sent_msgs[0][0] == "telegram" and "finished" in sent_msgs[0][2]
         assert sent_msgs[1][0] == "discord" and "انتهت" in sent_msgs[1][2]
     finally:
-        crt.register_end_note_sender(None)
+        crt._register_end_note_sender(None)
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 

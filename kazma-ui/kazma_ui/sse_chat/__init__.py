@@ -2534,6 +2534,10 @@ def create_sse_chat_router(
         if _stop_refused is not None:
             return {"cancelled": False, "refused": True, **_stop_refused}
         task = cancel_turn(thread_id) if thread_id else None
+        if thread_id:
+            from kazma_core.agent.task_stop import stop_task_and_children
+
+            await stop_task_and_children(thread_id, reason="cancelled")
         logger.info(
             "[SSE] Stop requested for thread=%s -> %s",
             thread_id[:12] if thread_id else "?", "cancelled" if task else "no active turn",

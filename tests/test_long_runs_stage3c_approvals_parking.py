@@ -78,7 +78,7 @@ async def test_approval_past_window_parks_sends_one_notice_and_expires_after_wai
     store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
 
     notices: list[tuple[str, str, str]] = []
-    tp.register_parking_notifier(lambda p, c, t: (notices.append((p, c, t)), True)[1])
+    tp._register_parking_notifier(lambda p, c, t: (notices.append((p, c, t)), True)[1])
     try:
         for tid, goal, expected_word in (
             ("t-park-en", "Deploy release to staging", "Paused at step 2 of 3"),
@@ -123,7 +123,7 @@ async def test_approval_past_window_parks_sends_one_notice_and_expires_after_wai
         assert "Paused at step 2 of 3" in notices[0][2]
         assert "توقفت المهمة عند الخطوة 2 من 3" in notices[1][2]
     finally:
-        tp.register_parking_notifier(None)
+        tp._register_parking_notifier(None)
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 
@@ -223,18 +223,18 @@ def test_effect_uncertain_parks_without_retry_and_answers_en_ar(tmp_path, monkey
         ]
         store.save(led)
 
-        parked, q = tp.park_task_effect_uncertain("t-eff-1", "eff-99", tool_name="email_send", step_id="s1")
+        parked, q = tp._park_task_effect_uncertain("t-eff-1", "eff-99", tool_name="email_send", step_id="s1")
         assert parked is not None
         assert parked.task_state == "waiting"
         assert parked.waiting_on["kind"] == "effect_uncertain"
         assert "retry, mark done, or skip" in q
 
         # Unrelated steering text does NOT clear the wait.
-        assert tp.apply_effect_uncertain_answer(parked, "Also cc Ahmed") is None
+        assert tp._apply_effect_uncertain_answer(parked, "Also cc Ahmed") is None
         assert parked.task_state == "waiting"
 
         # "mark done" resolves s1 as done and advances s2 to running.
-        assert tp.apply_effect_uncertain_answer(parked, "mark done") == "done"
+        assert tp._apply_effect_uncertain_answer(parked, "mark done") == "done"
         assert parked.task_state == "running"
         assert parked.waiting_on == {}
         assert parked.steps[0].status == "done"

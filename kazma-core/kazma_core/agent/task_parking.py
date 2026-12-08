@@ -21,20 +21,16 @@ import logging
 import re
 from typing import Any, Awaitable, Callable
 
+from kazma_core import language_lock
 from kazma_core.agent.task_ledger import TaskLedger, get_ledger_store
-from kazma_core.language_lock import in_their_language
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "apply_effect_uncertain_answer",
-    "format_approval_paused_note",
-    "format_effect_uncertain_question",
     "mark_approval_expired",
-    "park_task_effect_uncertain",
+    "notify_approval_parked",
     "park_task_for_approval",
     "record_active_seconds",
-    "register_parking_notifier",
     "resume_parked_task",
 ]
 
@@ -55,7 +51,7 @@ _SKIP_RE = re.compile(
 )
 
 
-def register_parking_notifier(notifier: _Notifier | None) -> None:
+def _register_parking_notifier(notifier: _Notifier | None) -> None:
     """Register (or clear) the origin-chat notifier used when a task parks."""
     global _parking_notifier
     _parking_notifier = notifier
@@ -72,7 +68,7 @@ def _step_progress(ledger: TaskLedger) -> tuple[int, int]:
     return min(done_cnt + 1, total), total
 
 
-def format_approval_paused_note(ledger: TaskLedger) -> str:
+def _format_approval_paused_note(ledger: TaskLedger) -> str:
     """One-line EN/AR notice when a task parks waiting for approval."""
     k, n = _step_progress(ledger)
     if n > 0:
@@ -81,10 +77,10 @@ def format_approval_paused_note(ledger: TaskLedger) -> str:
     else:
         en = "Paused: waiting for your approval."
         ar = "توقفت المهمة: بانتظار موافقتك."
-    return in_their_language(ledger.goal or "", en, ar)
+    return language_lock.in_their_language(ledger.goal or "", en, ar)
 
 
-def format_effect_uncertain_question(ledger: TaskLedger, *, tool_name: str = "", effect_id: str = "") -> str:
+def _format_effect_uncertain_question(ledger: TaskLedger, *, tool_name: str = "", effect_id: str = "") -> str:
     """EN/AR question when a side-effecting call has an unknown outcome (§30 G)."""
     label = tool_name or effect_id or "the previous action"
     en = (
@@ -95,7 +91,7 @@ def format_effect_uncertain_question(ledger: TaskLedger, *, tool_name: str = "",
         f"نتيجة {label} غير مؤكدة (توقفت قبل التأكيد)، لذلك لم أعد تنفيذها تلقائياً. "
         "أجب بـ: أعد المحاولة، أو تم، أو تخطى."
     )
-    return in_their_language(ledger.goal or "", en, ar)
+    return language_lock.in_their_language(ledger.goal or "", en, ar)
 
 
 def record_active_seconds(thread_id: str, elapsed_s: float) -> float:
@@ -154,7 +150,7 @@ async def notify_approval_parked(ledger: TaskLedger) -> bool:
     origin = ledger.origin if isinstance(ledger.origin, dict) else {}
     platform = str(origin.get("platform") or "").strip().lower()
     chat = str(origin.get("chat") or "").strip()
-    text = format_approval_paused_note(ledger)
+    text = _format_approval_paused_note(ledger)
     sent = False
     if platform and chat:
         if _parking_notifier is not None:
@@ -170,7 +166,7 @@ async def notify_approval_parked(ledger: TaskLedger) -> bool:
                 target = chat if ":" in chat else f"{platform}:{chat}"
                 ans = await send_message(target, text, backend=platform)
                 sent = not send_failed(ans)
-            except Exception:
+            except (RuntimeError, ValueError, OSError, LookupError, TypeError, AttributeError):
                 logger.warning("[task_parking] failed to notify %s:%s", platform, chat, exc_info=True)
     # Mark notified even if web-only so we never spam on every watchdog tick.
     def _mark() -> None:
@@ -216,7 +212,7 @@ def resume_parked_task(thread_id: str) -> bool:
     return True
 
 
-def park_task_effect_uncertain(
+def _park_task_effect_uncertain(
     thread_id: str,
     effect_id: str,
     *,
@@ -242,10 +238,10 @@ def park_task_effect_uncertain(
     }
     led.touch()
     store.save(led)
-    return led, format_effect_uncertain_question(led, tool_name=tool_name, effect_id=effect_id)
+    return led, _format_effect_uncertain_question(led, tool_name=tool_name, effect_id=effect_id)
 
 
-def apply_effect_uncertain_answer(ledger: TaskLedger, user_text: str) -> str | None:
+def _apply_effect_uncertain_answer(ledger: TaskLedger, user_text: str) -> str | None:
     """Interpret the human's answer to an ``effect_uncertain`` park.
 
     Returns ``"retry"``, ``"done"``, or ``"skip"`` when *user_text* answers the

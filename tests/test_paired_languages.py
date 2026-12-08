@@ -778,7 +778,7 @@ def _child_end_note_matches_lang(text: str) -> bool:
 
 def _parking_effect_answer(text: str) -> str:
     from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
-    from kazma_core.agent.task_parking import apply_effect_uncertain_answer
+    from kazma_core.agent.task_parking import _apply_effect_uncertain_answer
 
     led = TaskLedger(
         thread_id="t-pair-eff",
@@ -787,7 +787,7 @@ def _parking_effect_answer(text: str) -> str:
         waiting_on={"kind": "effect_uncertain", "ref": "eff-1", "tool": "email_send", "step_id": "s1"},
         steps=[LedgerStep(text="Send email", status="running", id="s1", kind="external")],
     )
-    return apply_effect_uncertain_answer(led, text) or "none"
+    return _apply_effect_uncertain_answer(led, text) or "none"
 
 
 PAIRS: list[Pair] = [

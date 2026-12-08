@@ -231,7 +231,7 @@ async def drive_turn(
                     from kazma_core.agent.task_parking import record_active_seconds
 
                     await asyncio.to_thread(record_active_seconds, thread_id, _elapsed_s)
-                except Exception:
+                except (RuntimeError, ValueError, OSError, LookupError):
                     logger.debug("[task_driver] active_s update skipped", exc_info=True)
 
     intr = _extract_interrupt_from_result(raw)
@@ -246,7 +246,7 @@ async def drive_turn(
 
             _gate_ref = str(intr.get("interrupt_id") or intr.get("gate_id") or "")
             await asyncio.to_thread(park_task_for_approval, thread_id, _gate_ref)
-        except Exception:
+        except (RuntimeError, ValueError, OSError, LookupError):
             logger.debug("[task_driver] task parking skipped", exc_info=True)
 
     state = dict(raw) if isinstance(raw, dict) else {}

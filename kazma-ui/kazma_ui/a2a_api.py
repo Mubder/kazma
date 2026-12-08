@@ -268,9 +268,11 @@ def create_a2a_router(agent_getter: Callable[[], Any]) -> APIRouter:
                     raise A2AError("task_not_found", "no such task")
                 if found.state in _TERMINAL:
                     raise A2AError("task_not_cancelable", f"the task is already {found.state}")
+                from kazma_core.agent.task_stop import stop_task_and_children
                 from kazma_core.bounded_cancel import cancel_and_wait
 
                 await cancel_and_wait(found.handle, what=f"a2a task {found.id}")
+                await stop_task_and_children(f"a2a:{found.id}", reason="cancelled")
                 found.state, found.reason, found.at = "canceled", "The task was canceled.", time.time()
                 return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": found.view()})
             raise A2AError("method_not_found", f"Kazma does not answer {method}")

@@ -684,6 +684,13 @@ async def _end_on_loop(thread_id: str, reason: str, *, session_id: str, title: s
         logger.info("[chat] thread=%s %s while its turn runs: the turn finishes and saves its answer",
                     thread_id[:12], reason)
         return ChatRunsEnded(thread_id, reason)
+    if not waiting_only:
+        try:
+            from kazma_core.agent.task_stop import stop_task_and_children
+
+            await stop_task_and_children(thread_id, reason=reason, settle_gates=False)
+        except (RuntimeError, ValueError, OSError, LookupError):
+            logger.debug("[chat] stop_task_and_children skipped thread=%s", thread_id[:12], exc_info=True)
     cancelled = False
     if not waiting_only:
         try:

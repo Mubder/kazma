@@ -1841,6 +1841,12 @@ def create_graph_handler(
             except Exception:
                 pass
             try:
+                from kazma_core.agent.task_stop import stop_task_and_children
+
+                await stop_task_and_children(thread_id, reason="cancelled")
+            except (RuntimeError, ValueError, OSError, LookupError):
+                logger.debug("[AgentHandler] stop_task_and_children skipped", exc_info=True)
+            try:
                 async with cmd_lock:
                     _snap = await graph.aget_state(config)
                     _msgs = list(

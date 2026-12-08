@@ -1001,7 +1001,7 @@ async def start_deep_research(
                         final.status if final else "error",
                         summary=(final.summary if final else "")[:240],
                     )
-                except Exception:
+                except (RuntimeError, ValueError, OSError, LookupError):
                     logger.debug("[research_session] child-run end note skipped", exc_info=True)
         except asyncio.CancelledError:
             # Pipeline/native workers have joined before control reaches here.

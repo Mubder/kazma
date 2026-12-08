@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Long tasks, stage 3d: Stop with child runs and stop_gen fencing (2026-12-08)
+
+- **Unified task stop (`kazma-core/kazma_core/agent/task_stop.py`)**: `stop_task_and_children` bumps `stop_gen`, sets `task_state = stopped`, cancels every tracked child run (`research`, `swarm`, `crawl`) with `bounded_cancel` / bounded wait, and settles open gates. Late completions carrying an older `stop_gen` are dropped.
+- **Wired across every Stop mouth**: web `/api/chat/stop`, `turn_abort.abort_turn` (Web Abort, `/abort`, Runs Cancel), chat-app `/stop` and `/abort`, and A2A `tasks/cancel`. Safe no-op when `agent.task_runtime.enabled` is off.
+
 ## Long tasks, stage 3c: Approvals, unknown outcomes, and parking (2026-12-08)
 
 - **Task approval wait TTL (`agent.task_runtime.approval_wait_hours`, default 24h)**: declared setting in `task_runtime_config.py`, `settings_restore.py`, and `settings_validation.py`; `hitl_gates.register_gate` applies it to active runtime task threads (§30 J rule added to `docs/agents/30-gate-registry.md`).

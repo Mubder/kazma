@@ -30,7 +30,6 @@ __all__ = [
     "CHILD_RUN_KINDS",
     "deliver_child_run_end_note",
     "register_child_run_tool",
-    "register_end_note_sender",
     "wait_for_child_run_impl",
 ]
 
@@ -77,7 +76,7 @@ _WAIT_FOR_CHILD_RUN_SCHEMA: dict[str, Any] = {
 }
 
 
-def register_end_note_sender(sender: _EndNoteSender | None) -> None:
+def _register_end_note_sender(sender: _EndNoteSender | None) -> None:
     """Register (or clear) the origin-chat delivery callback for end-of-job notes."""
     global _end_note_sender
     _end_note_sender = sender
@@ -88,7 +87,7 @@ def _current_thread_id() -> str:
         from kazma_core.safety.hitl import get_current_thread_id
 
         return str(get_current_thread_id() or "").strip()
-    except Exception:
+    except (ImportError, LookupError, RuntimeError):
         return ""
 
 
@@ -431,7 +430,7 @@ async def _default_send_origin_note(platform: str, chat: str, text: str) -> bool
         target = chat if ":" in chat else f"{platform}:{chat}"
         answer = await send_message(target, text, backend=platform)
         return not send_failed(answer)
-    except Exception:
+    except (RuntimeError, ValueError, OSError, LookupError, TypeError, AttributeError):
         logger.warning(
             "[child_run] Failed to deliver end-of-job note to %s:%s",
             platform,
