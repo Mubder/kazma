@@ -263,9 +263,11 @@ async def test_task_plan_tool_schema_actions_and_refusals(tmp_path, monkeypatch)
         assert cur.steps[0].status == "running"
         assert cur.steps[0].pending_claim == {"kind": "read", "call_id": "call_42"}
 
-        # done on a pending step (not running) is refused.
-        with pytest.raises(RefusedBeforeEffect):
-            await _execute_task_plan(action="done", step_id="s2", output="X" * 250)
+        # Any open step may be claimed, so side-by-side work closes together;
+        # TASK_CHECK verifies every claim (live burn-in, 2026-12-09: only the
+        # running step could be closed and the breaker stopped the task).
+        r_pending = json.loads(await _execute_task_plan(action="done", step_id="s2", output="X" * 250))
+        assert r_pending["claim_recorded"] is True
 
         # block marks s1 blocked with reason and advances the next pending step to running.
         with pytest.raises(RefusedBeforeEffect):

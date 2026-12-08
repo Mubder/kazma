@@ -350,10 +350,12 @@ def _act_done(store: Any, led: TaskLedger, *, step_id: str, call_id: str, output
     _idx, target = _find_step(led, step_id)
     if target.status == "done":
         raise RefusedBeforeEffect(f"Error: step '{target.id}' is already done")
-    if target.status != "running":
-        raise RefusedBeforeEffect(
-            f"Error: step '{target.id}' is {target.status!r}, not 'running'; only the running step may be closed"
-        )
+    if target.status == "blocked":
+        raise RefusedBeforeEffect(f"Error: step '{target.id}' is blocked; it cannot be closed")
+    # Any open step may be claimed: a model that ran its steps' tools side by
+    # side closes them together, and only the running one could be closed, so
+    # the rest were refused until the breaker stopped the task (live burn-in,
+    # 2026-12-09). TASK_CHECK still verifies every claim.
     cid = str(call_id or "").strip()
     out_text = str(output or "").strip()
     if target.kind == "synthesis":

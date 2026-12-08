@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: steps done side by side, or before the plan, close (2026-12-09)
+
+- A long task's steps close on evidence from this turn's own successful tool calls, each call closing one step, in any order. The model read the clock and ran two searches at once, then made the plan and closed three steps together: only the running step could be closed, and calls that ran before the step opened or before the plan was made were refused, so the breaker stopped the task with nothing done (live burn-in). A blocked step still cannot be closed, a call is still used once, and every claim is still verified.
+
 ## Long tasks: a turn whose memory quotes outside text can still plan (2026-12-09)
 
 - The memory-poisoning rule asks before every effect once recalled memory quotes a page, a file or a forward. The long task's own plan tool writes only the task's record, so every long task in such a turn stopped at an approval for its own plan (live burn-in). `task_plan` alone is exempt; every action a step takes still asks, and drafts, the scratchpad and real writes still ask.

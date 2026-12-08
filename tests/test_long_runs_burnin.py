@@ -263,3 +263,36 @@ def test_a_tainted_turn_lets_the_task_plan_itself_and_still_asks_for_effects():
     for tool in ("update_scratchpad", "x_draft_posts", "file_write", "task_ledger_update"):
         assert memory_taint_asks(tool, {}, seen, "plan it") is True, tool
     assert memory_taint_asks("task_plan", {}, OutsideText(), "plan it") is False
+
+
+def test_steps_run_side_by_side_and_planned_after_all_close():
+    """The live burn-in task (2026-12-09): the model read the clock and ran two
+    searches at once, then created the plan, then closed steps 1-3 together.
+    Every claim names a different successful call of this turn: all three
+    close, and the summary step becomes the running one."""
+    import time
+
+    from kazma_core.agent.task_check import _verify_pending_claims
+    from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+
+    now = time.time()
+    calls = {
+        cid: {"tool_call_id": cid, "name": name, "content": "ok", "is_error": False,
+              "iteration": 0, "completed_at": now - 3.0}
+        for cid, name in (("c-clock", "current_datetime"), ("c-py", "web_search"), ("c-node", "web_search"))
+    }
+    led = TaskLedger(
+        thread_id="t-side", task_id="task-side", task_state="running", task_created_at=now,
+        steps=[
+            LedgerStep(text="Clock", status="running", id="s1", kind="read", opened_at_iter=1,
+                       pending_claim={"kind": "read", "call_id": "c-clock"}),
+            LedgerStep(text="Python", status="pending", id="s2", kind="read",
+                       pending_claim={"kind": "read", "call_id": "c-py"}),
+            LedgerStep(text="Node", status="pending", id="s3", kind="read",
+                       pending_claim={"kind": "read", "call_id": "c-node"}),
+            LedgerStep(text="Summary", status="pending", id="s4", kind="synthesis"),
+        ],
+    )
+    accepted, refusals = _verify_pending_claims(led, {"iteration": 1, "tool_results": calls})
+    assert accepted is True and refusals == []
+    assert [s.status for s in led.steps] == ["done", "done", "done", "running"]

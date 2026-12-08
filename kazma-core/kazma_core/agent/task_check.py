@@ -165,9 +165,9 @@ def _verify_pending_claims(
         claim = dict(step.pending_claim)
         step.pending_claim = {}
 
-        if step.status != "running":
+        if step.status not in ("running", "pending"):
             refusals.append(
-                f"Step {step.id} refused: step is {step.status!r}, not 'running'."
+                f"Step {step.id} refused: step is {step.status!r}."
             )
             continue
 
@@ -233,18 +233,11 @@ def _verify_pending_claims(
         if tr_iter is None:
             refusals.append(f"Step {step.id} refused: call_id '{cid}' is missing iteration metadata.")
             continue
-        if int(tr_iter) < int(step.opened_at_iter or 0):
-            refusals.append(
-                f"Step {step.id} refused: call_id '{cid}' ran at iteration {tr_iter} before step opened at {step.opened_at_iter}."
-            )
-            continue
-        if ledger.task_created_at > 0:
-            tr_ts = tr.get("completed_at")
-            if tr_ts is None or float(tr_ts) < float(ledger.task_created_at):
-                refusals.append(
-                    f"Step {step.id} refused: call_id '{cid}' ran before this task was created."
-                )
-                continue
+        # The evidence is a call of THIS turn (the turn's tool results start
+        # empty), used once. When it ran does not matter: a model that searched
+        # first and planned after, or ran its steps side by side, had every
+        # claim refused as "before the step opened" or "before this task was
+        # created", and the breaker stopped the task (live burn-in, 2026-12-09).
 
         tool_name = str(tr.get("name") or "tool")
         # Spec 4.3: never store raw tool output as evidence summary.
