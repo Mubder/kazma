@@ -27,7 +27,6 @@ from kazma_core.agent.task_ledger import TaskLedger, get_ledger_store
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "mark_approval_expired",
     "notify_approval_parked",
     "park_task_for_approval",
     "record_active_seconds",
@@ -179,22 +178,6 @@ async def notify_approval_parked(ledger: TaskLedger) -> bool:
 
     await asyncio.to_thread(_mark)
     return sent
-
-
-def mark_approval_expired(thread_id: str) -> bool:
-    """Mark *thread_id*'s runtime task stopped due to ``approval_expired``."""
-    if not thread_id:
-        return False
-    store = get_ledger_store()
-    led = store.active_for(thread_id)
-    if led is None or not led.task_id or led.task_state not in ("running", "waiting"):
-        return False
-    led.task_state = "stopped"
-    led.stop_reason = "approval_expired"
-    led.waiting_on = {}
-    led.touch()
-    store.save(led)
-    return True
 
 
 def resume_parked_task(thread_id: str) -> bool:

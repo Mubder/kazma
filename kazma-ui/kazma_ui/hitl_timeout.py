@@ -87,6 +87,20 @@ async def _chat_app_route(graph: Any, config: dict[str, Any]) -> tuple[str, str]
     return platform, target
 
 
+async def _time_out(graph: Any, thread_id: str, timeout_s: float, task_action: str | None) -> None:
+    """End an approval that waited too long. A runtime task whose wait expired
+    stops (``approval_expired``: ``stop_gen`` bumped, child runs cancelled,
+    gates settled) and gets NO deny resume: the deny resume gave the model one
+    more turn, with tools, after the task was marked stopped (3a-3f review).
+    Anything else is denied as before."""
+    if task_action == "expired":
+        from kazma_core.agent.task_stop import stop_task_and_children
+
+        await stop_task_and_children(thread_id, reason="approval_expired")
+        return
+    await _auto_deny(graph, thread_id, timeout_s)
+
+
 async def _auto_deny(graph: Any, thread_id: str, timeout_s: float) -> None:
     """Resume an expired interrupt with a deny decision."""
 
@@ -634,11 +648,7 @@ async def _watchdog_loop(
                                 "[HITL-WD] orphan sweep skipped", exc_info=True
                             )
                         continue
-                    await _auto_deny(graph, tid, timeout_s)
-                    if _task_action == "expired":
-                        from kazma_core.agent.task_parking import mark_approval_expired
-
-                        await asyncio.to_thread(mark_approval_expired, tid)
+                    await _time_out(graph, tid, timeout_s, _task_action)
                 else:
                     logger.warning(
                         "[HITL-WD] Approval for thread=%s is %.0fs past the %.0fs "

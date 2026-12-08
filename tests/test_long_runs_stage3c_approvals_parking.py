@@ -112,7 +112,16 @@ async def test_approval_past_window_parks_sends_one_notice_and_expires_after_wai
             # After 2h (7200s) -> expired.
             act3 = await ht._handle_task_approval_window(tid, {"gate_id": f"gate-{tid}"}, age_s=7201.0)
             assert act3 == "expired"
-            assert tp.mark_approval_expired(tid) is True
+            denied: list[str] = []
+            async def _deny(graph, thread_id, timeout_s):
+                denied.append(thread_id)
+            monkeypatch.setattr(ht, "_auto_deny", _deny)
+            gen_before = store.active_for(tid).stop_gen
+            await ht._time_out(None, tid, 300.0, act3)
+            # The 3a-3f review: an expired task approval stops the task with no
+            # deny resume (that gave the model one more turn with tools).
+            assert denied == []
+            assert store.active_for(tid).stop_gen == gen_before + 1
             stopped = store.active_for(tid)
             assert stopped is not None
             assert stopped.task_state == "stopped"

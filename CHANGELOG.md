@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Long tasks: A2A cancel and an expired approval stop the task (2026-12-08)
+
+- An A2A `tasks/cancel` now stops the thread the task runs on (`a2a-<id>`), with its child runs. Before, it stopped `a2a:<id>`, where no task runs.
+- A task approval that waited past `approval_wait_hours` stops the task: `stop_gen` moves, child runs are cancelled, gates are settled. It no longer resumes with a denial, which gave the model one more turn with tools after the task was marked stopped.
+
 ## Long tasks: a restart re-attaches as the asker (2026-12-08)
 
 - After a restart, a running task waits on its child runs as the person who asked, in their space. Before, the wait ran with no space bound, so with Spaces enforced it saw nothing. A task whose asker left the space is not re-attached.
