@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: plan step words come from the catalog (2026-12-08)
+
+- The CLI and the chat apps take each plan step's word from the `chat.plan_*` catalog keys, in the asker's language, English and Arabic. Before, those words were a second copy that could drift from the card the web shows.
+
 ## Long tasks: the CLI plan card is read off the event loop (2026-12-08)
 
 - The CLI plan listener reads the plan in a worker thread before it prints. Before, that read of settings and the task ledger ran on the event loop.

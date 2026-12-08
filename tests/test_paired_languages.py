@@ -797,14 +797,15 @@ def _locks_read_only(text: str) -> bool:
 
 
 def _plan_status_in_its_language(text: str) -> bool:
-    from kazma_core.agent.plan_card import STATUS_WORD, format_lines
+    from kazma_core.agent.plan_card import format_lines
+    from kazma_ui.i18n import t
 
     lang = "ar" if detect_user_language(text) == "ar" else "en"
     line = format_lines(
         [{"n": 1, "id": "s1", "title": "Read", "status": "running", "kind": "read"}],
         lang=lang,
     )
-    return STATUS_WORD["running"][lang] in line
+    return t("chat.plan_running", lang) in line
 
 
 PAIRS: list[Pair] = [

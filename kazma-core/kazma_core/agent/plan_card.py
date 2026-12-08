@@ -19,15 +19,9 @@ logger = logging.getLogger(__name__)
 
 EDIT_INTERVAL_S = 12.0
 
-#: Status words, the same strings as the chat catalog (``chat.plan_*``).
-STATUS_WORD: dict[str, dict[str, str]] = {
-    "pending": {"en": "Pending", "ar": "بانتظار"},
-    "running": {"en": "Running", "ar": "جارٍ"},
-    "done": {"en": "Done", "ar": "تم"},
-    "blocked": {"en": "Blocked", "ar": "موقوف"},
-    "failed": {"en": "Failed", "ar": "فشل"},
-}
-WAITING_WORD: dict[str, str] = {"en": "Waiting", "ar": "بانتظارك"}
+#: Step statuses the card knows. The words are the catalog's ``chat.plan_*``
+#: keys, read through ``t`` in the asker's language. There is no second copy.
+_PLAN_STATUSES = frozenset({"pending", "running", "done", "blocked", "failed"})
 
 _LISTENER: ContextVar[Callable[[str], None] | None] = ContextVar(
     "kazma_plan_listener", default=None
@@ -38,8 +32,6 @@ _LOOP: ContextVar[asyncio.AbstractEventLoop | None] = ContextVar(
 
 __all__ = [
     "EDIT_INTERVAL_S",
-    "STATUS_WORD",
-    "WAITING_WORD",
     "PlanMouth",
     "apply_plan",
     "cli_event",
@@ -60,7 +52,7 @@ def steps_of(ledger: Any) -> list[dict[str, Any]]:
         if not title:
             continue
         status = str(getattr(step, "status", None) or "pending").strip().lower() or "pending"
-        if status not in STATUS_WORD:
+        if status not in _PLAN_STATUSES:
             status = "pending"
         out.append({
             "n": i + 1,
@@ -95,17 +87,25 @@ def frame_for(thread_id: str) -> dict[str, Any] | None:
     return {"steps": steps, "waiting": _waiting(led)}
 
 
+def _plan_word(key: str, lang: str) -> str:
+    """One ``chat.plan_*`` word in the asker's language, from the catalog."""
+    from kazma_ui.i18n import t
+
+    return t(key, "ar" if lang == "ar" else "en")
+
+
 def format_lines(steps: list[dict[str, Any]], *, lang: str, waiting: bool = False) -> str:
     """One line per step, in *lang* (``en`` or ``ar``)."""
-    code = "ar" if lang == "ar" else "en"
     lines: list[str] = []
     for step in steps:
         status = str(step.get("status") or "pending")
-        word = STATUS_WORD.get(status, STATUS_WORD["pending"])[code]
+        if status not in _PLAN_STATUSES:
+            status = "pending"
+        word = _plan_word(f"chat.plan_{status}", lang)
         n = int(step.get("n") or 0)
         lines.append(f"{n}. {step.get('title') or ''} — {word}")
     if waiting:
-        lines.append(WAITING_WORD[code])
+        lines.append(_plan_word("chat.plan_waiting", lang))
     return "\n".join(lines)
 
 
