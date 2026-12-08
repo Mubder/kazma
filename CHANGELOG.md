@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a child-run note stays in its own space (2026-12-08)
+
+- Finding the task that owns a child run matches the exact child id, and, once Spaces is enforced, only a ledger in the bound space. With nothing bound it matches nothing. Before, a substring match with no space filter could hand the note to another space's task.
+
 ## Long tasks: a restart writes a task as the person who asked (2026-12-08)
 
 - After a restart, the budget stop, the asker-left stop and the unknown-outcome park run as that person, in their space. An asker who cannot be read is not written with nothing bound. Before, those writes ran unbound, so with Spaces enforced they could touch another space's task. The boot listing of every space's running tasks is unchanged.

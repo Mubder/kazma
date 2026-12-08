@@ -391,3 +391,55 @@ async def test_wait_refuses_unless_a_runtime_task_is_active(tmp_path, monkeypatc
     finally:
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
+
+
+def _substring_child_lookups(source: str) -> list[str]:
+    """Lines that find a child run by a substring. The match is the exact id."""
+    return [line.strip() for line in source.splitlines() if "child_runs LIKE" in line]
+
+
+def test_find_by_child_run_matches_the_exact_id_in_its_space(tmp_path, monkeypatch):
+    """The same child id in two spaces is two children. A bound lookup returns
+    only that space's ledger; with nothing bound it returns nothing. A shorter
+    id is not a match (the control). With Spaces off, both ledgers are returned."""
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.spaces import scope as scope_mod
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+
+    def _plant(tid: str, space: str, child_id: str, kind: str = "research") -> None:
+        led = store.get_or_create(tid)
+        led.task_id = f"task-{tid}"
+        led.task_state = "running"
+        led.tenant_id = space
+        led.upsert_child_run(kind, child_id, "running", stop_gen=0)
+        store.save(led)
+
+    try:
+        _plant("t-space-a", "space-a", "rs-same")
+        _plant("t-space-b", "space-b", "rs-same")
+        _plant("t-longer", "space-a", "rs-same-longer")
+        _plant("t-crawl", "space-a", "rs-same", kind="crawl")
+
+        off = {led.thread_id for led in store.find_by_child_run("research", "rs-same")}
+        assert off == {"t-space-a", "t-space-b"}
+        assert store.find_by_child_run("research", "rs-sam") == []
+        assert store.find_by_child_run("research", "rs-same-longer")[0].thread_id == "t-longer"
+
+        monkeypatch.setattr(scope_mod, "spaces_enforced", lambda: True)
+        assert store.find_by_child_run("research", "rs-same") == []
+        with scope_mod.bind_scope("space-a", "alice"):
+            bound_a = {led.thread_id for led in store.find_by_child_run("research", "rs-same")}
+            crawl = {led.thread_id for led in store.find_by_child_run("crawl", "rs-same")}
+        assert bound_a == {"t-space-a"}
+        assert crawl == {"t-crawl"}
+        with scope_mod.bind_scope("space-b", "bob"):
+            bound_b = {led.thread_id for led in store.find_by_child_run("research", "rs-same")}
+        assert bound_b == {"t-space-b"}
+
+        source = Path(tl.__file__).read_text(encoding="utf-8")
+        assert _substring_child_lookups(source) == []
+        assert _substring_child_lookups("SELECT child_runs LIKE ?") == ["SELECT child_runs LIKE ?"]
+    finally:
+        tl.reset_ledger_store()

@@ -755,25 +755,40 @@ class TaskLedgerStore:
         return [TaskLedger.from_row(r) for r in rows]
 
     def find_by_child_run(self, kind: str, child_id: str) -> list[TaskLedger]:
-        """Return runtime task ledgers whose ``child_runs`` contains *(kind, child_id)*."""
+        """Runtime ledgers whose ``child_runs`` has this exact *(kind, child_id)*.
+
+        With Spaces enforced, only the bound space's ledger: the same child id
+        in another space is not this task's, and nothing is bound means nothing
+        is returned. With Spaces off, every matching ledger is returned, as before.
+        """
         k = str(kind or "").strip().lower()
         cid = str(child_id or "").strip()
         if not k or not cid:
             return []
+        from kazma_core.spaces.scope import current_scope, spaces_enforced
+
+        space_id: str | None = None
+        if spaces_enforced():
+            bound = current_scope()
+            if bound is None or not bound.space_id:
+                return []
+            space_id = bound.space_id
+        sql = "SELECT * FROM task_ledgers WHERE task_id != ''"
+        params: list[Any] = []
+        if space_id is not None:
+            sql += " AND tenant_id = ?"
+            params.append(space_id)
         with self._lock:
             conn = self._connect()
             try:
-                rows = conn.execute(
-                    "SELECT * FROM task_ledgers WHERE task_id != '' AND child_runs LIKE ?",
-                    (f"%{cid}%",),
-                ).fetchall()
+                rows = conn.execute(sql, params).fetchall()
             finally:
                 conn.close()
         matched: list[TaskLedger] = []
         for r in rows:
             led = TaskLedger.from_row(r)
             for item in led.child_runs:
-                if isinstance(item, dict) and item.get("kind") == k and item.get("id") == cid:
+                if isinstance(item, dict) and str(item.get("kind") or "") == k and str(item.get("id") or "") == cid:
                     matched.append(led)
                     break
         return matched
