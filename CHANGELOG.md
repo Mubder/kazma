@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a child run's ending is noted when it fails or is cancelled (2026-12-08)
+
+- The note to the chat that started a long task is sent when research ends in an error or a cancel, and when a swarm task reaches a real ending, using the stop generation stored on that child. Before, only a research success or partial sent it, so a failure or a cancel left the chat waiting. A paused swarm is not an ending. A crawl still has no terminal hook (`_CrawlJob.finish`), so a crawl ending is not noted.
+
 ## Long tasks: a child-run note stays in its own space (2026-12-08)
 
 - Finding the task that owns a child run matches the exact child id, and, once Spaces is enforced, only a ledger in the bound space. With nothing bound it matches nothing. Before, a substring match with no space filter could hand the note to another space's task.

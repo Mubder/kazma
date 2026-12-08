@@ -443,3 +443,292 @@ def test_find_by_child_run_matches_the_exact_id_in_its_space(tmp_path, monkeypat
         assert _substring_child_lookups("SELECT child_runs LIKE ?") == ["SELECT child_runs LIKE ?"]
     finally:
         tl.reset_ledger_store()
+
+
+def _calls_named(nodes: list[ast.AST], name: str) -> bool:
+    """True when *nodes* contain a call of *name*."""
+    for node in nodes:
+        for child in ast.walk(node):
+            if not isinstance(child, ast.Call):
+                continue
+            func = child.func
+            if isinstance(func, ast.Name) and func.id == name:
+                return True
+            if isinstance(func, ast.Attribute) and func.attr == name:
+                return True
+    return False
+
+
+def _handler_name(handler: ast.ExceptHandler) -> str:
+    kind = handler.type
+    if isinstance(kind, ast.Name):
+        return kind.id
+    if isinstance(kind, ast.Attribute):
+        return kind.attr
+    return ""
+
+
+def _funcs_named(source: str, name: str) -> list[ast.AST]:
+    tree = ast.parse(source)
+    return [
+        node for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name
+    ]
+
+
+def _research_endings_without_a_note(source: str) -> list[str]:
+    """Research endings that do not tell the parent task. The control is a planted copy."""
+    missing: list[str] = []
+    runs = _funcs_named(source, "_run")
+    if not runs:
+        return ["research _run"]
+    for run in runs:
+        handlers = [node for node in ast.walk(run) if isinstance(node, ast.ExceptHandler)]
+        for label in ("CancelledError", "Exception"):
+            matched = [h for h in handlers if _handler_name(h) == label]
+            if not matched or not any(_calls_named(h.body, "_note_research_ended") for h in matched):
+                missing.append(f"research {label}")
+        cancelling = [
+            node for node in ast.walk(run)
+            if isinstance(node, ast.If)
+            and any(isinstance(c, ast.Constant) and c.value == "cancelling" for c in ast.walk(node.test))
+        ]
+        if not cancelling or not any(_calls_named(node.body, "_note_research_ended") for node in cancelling):
+            missing.append("research cancelling")
+    settles = _funcs_named(source, "settle_unstarted")
+    if not settles or not any(_calls_named(fn.body, "_note_research_ended") for fn in settles):
+        missing.append("research settle_unstarted")
+    return missing
+
+
+def _swarm_endings_without_a_note(source: str) -> list[str]:
+    """A swarm note that is not under ``if ending`` also fires for a pause."""
+    finals = _funcs_named(source, "_finalize_task")
+    if not finals:
+        return ["swarm _finalize_task"]
+    missing: list[str] = []
+    for fn in finals:
+        guarded = [
+            node for node in ast.walk(fn)
+            if isinstance(node, ast.If)
+            and isinstance(node.test, ast.Name)
+            and node.test.id == "ending"
+            and _calls_named(node.body, "_schedule_child_end_note")
+        ]
+        if not guarded:
+            missing.append("swarm ending")
+    return missing
+
+
+_PLANTED_RESEARCH_ENDING = """
+async def _run():
+    try:
+        pass
+    except asyncio.CancelledError:
+        await _complete_cancellation(s)
+        raise
+    except Exception:
+        await _note_research_ended(s, "error")
+
+async def settle_unstarted():
+    await _complete_cancellation(s)
+"""
+
+_PLANTED_SWARM_ENDING = """
+def _finalize_task(self):
+    ending = True
+    self._schedule_child_end_note(task.id, status, "")
+"""
+
+
+def test_research_and_swarm_endings_note_the_parent_and_a_pause_does_not():
+    """Every research terminal path and a swarm ending note the parent.
+
+    A planted cancel that only completes, and a swarm note that is not under
+    ``if ending`` (so a pause would send one too), are the controls. A crawl
+    has no such path: ``_CrawlJob.finish`` takes no hook.
+    """
+    import inspect
+
+    from kazma_core.swarm import engine as swarm_engine
+    from kazma_core.tools import research_session
+    from kazma_core.web_acquire.crawl_jobs import _CrawlJob
+
+    research = Path(research_session.__file__).read_text(encoding="utf-8")
+    engine_src = Path(swarm_engine.__file__).read_text(encoding="utf-8")
+    assert _research_endings_without_a_note(research) == []
+    assert _swarm_endings_without_a_note(engine_src) == []
+    assert _research_endings_without_a_note(_PLANTED_RESEARCH_ENDING) == [
+        "research CancelledError", "research cancelling", "research settle_unstarted",
+    ]
+    assert _swarm_endings_without_a_note(_PLANTED_SWARM_ENDING) == ["swarm ending"]
+
+    finish_src = inspect.getsource(_CrawlJob.finish)
+    finish_args = inspect.signature(_CrawlJob.finish).parameters
+    assert "deliver_child_run_end_note" not in finish_src
+    assert "callback" not in finish_args and "hook" not in finish_args
+
+
+def _plant_child(store, thread_id: str, kind: str, child_id: str, *, ledger_sg: int, child_sg: int, chat: str) -> None:
+    led = store.get_or_create(thread_id)
+    led.task_id = f"task-{thread_id}"
+    led.task_state = "running"
+    led.stop_gen = ledger_sg
+    led.goal = "Follow the child"
+    led.origin = {"platform": "telegram", "chat": chat}
+    led.upsert_child_run(kind, child_id, "running", stop_gen=child_sg)
+    store.save(led)
+
+
+@pytest.mark.asyncio
+async def test_research_error_and_cancel_send_the_child_end_note(tmp_path, monkeypatch):
+    """An error, a cancel, and a pipeline that returns while cancelling each
+    note the parent, using the child's stored stop_gen. A ledger whose
+    stop_gen has moved is not noted (the control)."""
+    from kazma_core.agent import child_run_tool as crt
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.tools import research_pipeline as pipeline
+    from kazma_core.tools import research_session as sessions
+    from kazma_core.web_acquire import resources
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(resources, "_RESEARCH", resources._CapacityPool("research pipelines", 1, 0))
+    monkeypatch.setattr(resources, "_RESEARCH_SESSIONS", resources._CapacityPool("background research sessions", 4, 0))
+    monkeypatch.setattr(sessions, "_db_path", lambda: tmp_path / "sessions.db")
+    monkeypatch.setattr(pipeline, "_get_ws_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        "kazma_core.tools.research_readiness.research_readiness", lambda **kw: {"ready": True},
+    )
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+    calls: list[tuple[str, str, str, object]] = []
+    sent: list[str] = []
+    real = crt.deliver_child_run_end_note
+
+    async def _spy(kind, child_id, state, *, summary="", stop_gen=None):
+        calls.append((kind, child_id, state, stop_gen))
+        return await real(kind, child_id, state, summary=summary, stop_gen=stop_gen)
+
+    monkeypatch.setattr(crt, "deliver_child_run_end_note", _spy)
+    crt._register_end_note_sender(lambda _p, chat, _t: (sent.append(chat), True)[1])
+
+    async def _start(run, topic: str):
+        monkeypatch.setattr(pipeline, "run_research_pipeline", run)
+        return await sessions.start_deep_research(topic)
+
+    try:
+        gate = asyncio.Event()
+        release = asyncio.Event()
+
+        async def explode(*_a, **_k):
+            gate.set()
+            await release.wait()
+            raise RuntimeError("pipeline broke")
+
+        failed = await _start(explode, "error path")
+        await asyncio.wait_for(gate.wait(), 15)
+        _plant_child(store, "t-live-err", "research", failed.id, ledger_sg=1, child_sg=1, chat="chat-live")
+        _plant_child(store, "t-stale-err", "research", failed.id, ledger_sg=5, child_sg=1, chat="chat-stale")
+        err_task = sessions._RUNNING[failed.id]
+        release.set()
+        await err_task
+        assert ("research", failed.id, "error", None) in calls
+        assert sent == ["chat-live"]
+        live = store.active_for("t-live-err")
+        stale = store.active_for("t-stale-err")
+        assert any(c.get("state") == "error" for c in live.child_runs)
+        assert any(c.get("state") == "running" for c in stale.child_runs)
+
+        held = asyncio.Event()
+
+        async def hang(*_a, **_k):
+            held.set()
+            await asyncio.Event().wait()
+
+        cancelled = await _start(hang, "cancel path")
+        await asyncio.wait_for(held.wait(), 15)
+        _plant_child(store, "t-cancel", "research", cancelled.id, ledger_sg=2, child_sg=2, chat="chat-cancel")
+        task = sessions._RUNNING[cancelled.id]
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert ("research", cancelled.id, "cancelled", None) in calls
+        assert "chat-cancel" in sent
+
+        seen = asyncio.Event()
+        go = asyncio.Event()
+        holder: dict[str, str] = {}
+
+        async def return_while_cancelling(*_a, **_k):
+            seen.set()
+            await go.wait()
+            sessions.update_session(
+                holder["id"], status="cancelling", stage="cancelling", message="Cancellation requested",
+            )
+            return "a finished report"
+
+        quiet = await _start(return_while_cancelling, "cancelling return")
+        holder["id"] = quiet.id
+        await asyncio.wait_for(seen.wait(), 15)
+        _plant_child(store, "t-quiet", "research", quiet.id, ledger_sg=0, child_sg=0, chat="chat-quiet")
+        quiet_task = sessions._RUNNING[quiet.id]
+        go.set()
+        await quiet_task
+        assert ("research", quiet.id, "cancelled", None) in calls
+        assert "chat-quiet" in sent
+        assert sessions.get_session(quiet.id).status == "cancelled"
+    finally:
+        crt._register_end_note_sender(None)
+        tl.reset_ledger_store()
+
+
+@pytest.mark.asyncio
+async def test_swarm_ending_sends_the_child_end_note_and_a_pause_does_not(tmp_path, monkeypatch):
+    """A failed swarm ending notes the parent once. A pause does not, and a
+    second finalize of the same ending does not note again."""
+    from kazma_core.agent import child_run_tool as crt
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.background import background_tasks
+    from kazma_core.swarm.config import SwarmConfig
+    from kazma_core.swarm.engine import SwarmEngine
+    from kazma_core.swarm.task import SwarmTask
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+    calls: list[tuple[str, str, str, object]] = []
+    sent: list[str] = []
+    real = crt.deliver_child_run_end_note
+
+    async def _spy(kind, child_id, state, *, summary="", stop_gen=None):
+        calls.append((kind, child_id, state, stop_gen))
+        return await real(kind, child_id, state, summary=summary, stop_gen=stop_gen)
+
+    monkeypatch.setattr(crt, "deliver_child_run_end_note", _spy)
+    crt._register_end_note_sender(lambda _p, chat, _t: (sent.append(chat), True)[1])
+    try:
+        _plant_child(store, "t-swarm", "swarm", "swarm-fail-1", ledger_sg=3, child_sg=3, chat="chat-swarm")
+        _plant_child(store, "t-swarm-stale", "swarm", "swarm-fail-1", ledger_sg=9, child_sg=3, chat="chat-swarm-stale")
+        _plant_child(store, "t-pause", "swarm", "swarm-pause-1", ledger_sg=0, child_sg=0, chat="chat-pause")
+        engine = SwarmEngine(SwarmConfig(enabled=True, workers=[]), task_store=None)
+        failed = SwarmTask(prompt="count the shops", id="swarm-fail-1")
+        engine._finalize_task(failed, worker_results=[], status="failed", duration_seconds=0.1, error="disk full")
+        pending = [t for t in background_tasks() if t.get_name() == "swarm-child-end:swarm-fail-1"]
+        assert pending, "a terminal swarm ending schedules the child-run note"
+        await asyncio.wait_for(asyncio.gather(*pending), 5)
+        assert ("swarm", "swarm-fail-1", "failed", None) in calls
+        assert sent == ["chat-swarm"]
+        assert any(c.get("state") == "failed" for c in store.active_for("t-swarm").child_runs)
+        assert any(c.get("state") == "running" for c in store.active_for("t-swarm-stale").child_runs)
+
+        before = len(calls)
+        engine._finalize_task(failed, worker_results=[], status="failed", duration_seconds=0.1, error="disk full")
+        assert [t for t in background_tasks() if t.get_name() == "swarm-child-end:swarm-fail-1"] == []
+        assert len(calls) == before
+
+        paused = SwarmTask(prompt="wait for approval", id="swarm-pause-1")
+        engine._finalize_task(paused, worker_results=[], status="paused", duration_seconds=0)
+        assert ("swarm", "swarm-pause-1", "paused", None) not in calls
+        assert "chat-pause" not in sent
+        assert any(c.get("state") == "running" for c in store.active_for("t-pause").child_runs)
+    finally:
+        crt._register_end_note_sender(None)
+        tl.reset_ledger_store()
