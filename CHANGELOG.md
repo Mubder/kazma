@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a step may be closed by naming its tool (2026-12-09)
+
+- A step's evidence may name the tool instead of the provider's call id: it resolves to the earliest successful call of that tool this turn that no other step used. deepseek-flash closed its steps with `call_id="web_search"`, every claim was "not found", and the task stopped with nothing done (live burn-in). Each call still closes one step.
+
 ## Long tasks: steps done side by side, or before the plan, close (2026-12-09)
 
 - A long task's steps close on evidence from this turn's own successful tool calls, each call closing one step, in any order. The model read the clock and ran two searches at once, then made the plan and closed three steps together: only the running step could be closed, and calls that ran before the step opened or before the plan was made were refused, so the breaker stopped the task with nothing done (live burn-in). A blocked step still cannot be closed, a call is still used once, and every claim is still verified.

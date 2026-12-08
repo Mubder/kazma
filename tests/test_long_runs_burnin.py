@@ -296,3 +296,43 @@ def test_steps_run_side_by_side_and_planned_after_all_close():
     accepted, refusals = _verify_pending_claims(led, {"iteration": 1, "tool_results": calls})
     assert accepted is True and refusals == []
     assert [s.status for s in led.steps] == ["done", "done", "done", "running"]
+
+
+def test_a_claim_may_name_the_tool_and_each_call_closes_one_step():
+    """deepseek-flash closed its steps with ``call_id="web_search"``: every
+    claim was "not found" and the task stopped with nothing done (live
+    burn-in, 2026-12-09). A tool name resolves to the earliest unused
+    successful call of that tool this turn; a third claim on two searches
+    is refused (the control)."""
+    import time
+
+    from kazma_core.agent.task_check import _verify_pending_claims
+    from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+
+    now = time.time()
+    calls = {
+        "call_00_a": {"tool_call_id": "call_00_a", "name": "current_datetime", "content": "ok",
+                      "is_error": False, "iteration": 0, "completed_at": now - 3},
+        "call_00_b": {"tool_call_id": "call_00_b", "name": "web_search", "content": "ok",
+                      "is_error": False, "iteration": 1, "completed_at": now - 2},
+        "call_00_c": {"tool_call_id": "call_00_c", "name": "web_search", "content": "ok",
+                      "is_error": False, "iteration": 1, "completed_at": now - 1},
+    }
+    led = TaskLedger(
+        thread_id="t-names", task_id="task-names", task_state="running", task_created_at=now,
+        steps=[
+            LedgerStep(text="Clock", status="running", id="s1", kind="read",
+                       pending_claim={"kind": "read", "call_id": "current_datetime"}),
+            LedgerStep(text="Python", status="pending", id="s2", kind="read",
+                       pending_claim={"kind": "read", "call_id": "web_search"}),
+            LedgerStep(text="Node", status="pending", id="s3", kind="read",
+                       pending_claim={"kind": "read", "call_id": "web_search"}),
+            LedgerStep(text="More", status="pending", id="s4", kind="read",
+                       pending_claim={"kind": "read", "call_id": "web_search"}),
+        ],
+    )
+    accepted, refusals = _verify_pending_claims(led, {"iteration": 2, "tool_results": calls})
+    assert accepted is True
+    assert [s.status for s in led.steps[:3]] == ["done", "done", "done"]
+    assert {led.steps[1].evidence["call_id"], led.steps[2].evidence["call_id"]} == {"call_00_b", "call_00_c"}
+    assert led.steps[3].status != "done" and any("web_search" in r for r in refusals)

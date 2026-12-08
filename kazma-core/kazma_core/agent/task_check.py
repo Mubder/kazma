@@ -140,6 +140,26 @@ def _is_successful_tool_result(tr: dict[str, Any]) -> bool:
     return True
 
 
+def _call_named(name: str, tool_results: dict[str, dict[str, Any]], used: set[str]) -> str:
+    """The earliest successful call of tool *name* this turn that no step used.
+
+    Models name the tool, not the provider's call id: deepseek-flash closed
+    its steps with ``call_id="web_search"``, every claim was "not found" and
+    the task stopped with nothing done (live burn-in, 2026-12-09). Each call
+    still closes one step.
+    """
+    want = str(name or "").strip().lower()
+    if not want:
+        return ""
+    found = [
+        (float(tr.get("completed_at") or 0.0), cid)
+        for cid, tr in tool_results.items()
+        if isinstance(tr, dict) and str(tr.get("name") or "").lower() == want
+        and cid not in used and _is_successful_tool_result(tr)
+    ]
+    return min(found)[1] if found else ""
+
+
 def _verify_pending_claims(
     ledger: TaskLedger,
     state: dict[str, Any],
@@ -219,6 +239,8 @@ def _verify_pending_claims(
         if not cid:
             refusals.append(f"Step {step.id} refused: missing tool call_id.")
             continue
+        if cid not in tool_results:
+            cid = _call_named(cid, tool_results, used_call_ids) or cid
         if cid in used_call_ids:
             refusals.append(f"Step {step.id} refused: call_id '{cid}' was already used by another step.")
             continue
