@@ -33,6 +33,105 @@
 - **A confirmed delete leaves the duplicate window.** The same text can be posted again. The caps still count the create.
 - **The running build.** `context_info` reports the version and commit the sidebar shows. Read it before saying a restart is needed.
 - **`read_my_chats`.** Lists and reads this person's chats in the current space. Not another space, not a deleted chat, not one they chose not to remember. The text is fenced.
+## Long tasks, stage 2 second review fixes (2026-12-08)
+
+- **Merge review (Grok, review 3)**: with the switch off, `task_ledger_update` keeps main's 240-character goal. A goal is kept whole only on a runtime task (`task_id` set). Stage 2 ships with `agent.task_runtime.enabled` off.
+- **Exact switch-off parity (High 4)**: gated `forget_turn`, `forget_mentions`, `forget_chat`, and supervisor `chat_remembered` ledger scrubs on `runtime_only=not task_runtime_enabled()`; kept 240-char goal cap and omitted `exit_cause` when off (`graph_supervisor.py`, `graph_tool_worker.py`); added zero-I/O `cached_task_runtime_enabled()` live bypass in `graph_builder.py` so graphs compiled while on take zero `TASK_CHECK` hops once toggled off; replaced parity test with explicit main-behavior assertions and a code-level negative control (`tests/test_long_runs_stage2_switch_off_parity.py`).
+- **Forget reaches checkpoint notes and drained steers (High 6)**: tracked `TaskLedgerStore.latest_stop_gen` and `SupervisorState.ledger_stop_gen` so when `forget_episode` / `forget_mentions` / `forget_chat` scrubs a thread's ledger, the next supervisor entry strips all `[KAZMA:TASK-LEDGER]` blocks and `[KAZMA STEER]` lines from checkpoint-restored messages before any LLM call and persists the cleaned state (`tests/test_long_runs_stage2_forget.py`).
+- **Gateway greeting steering, web SSE isolation, and `max_iter` exit cause (Medium/Low)**: moved mid-task steering ahead of the Majlis greeting fast-path (`agent_handler/graph.py`) so short greetings steer a running task; returned `max_iter` instead of `terminal` when the last assistant message still has `tool_calls` (`task_check.py`); isolated `web_sse` acceptance runs by resetting session manager, turn broker, and active turns, awaiting the drive task, and forbidding `resync`/not-running success paths (`tests/test_long_runs_stage2d_safety_and_acceptance.py`).
+- **Spaces matrix coverage for `tool:task_plan`**: added `@case("tool:task_plan", ITEM)` in `tests/_chat_space_cases.py` and wired it into `TOOLS` and the plan-guard negative control in `tests/test_chat_state_spaces.py` so `tests/test_space_matrix.py` passes.
+
+## Long tasks, stage 2 fix round (2026-12-07)
+
+Review fixes on `gemini/long-runs` (Settings -> Agent -> Task budgets UI page remains deferred to stage 5):
+
+- **Switch-off parity (High 4)**: gated `task_plan` registration (`tool_builtins/external.py`), model tool offering (`graph_supervisor.py`), and execution (`task_plan_tool.py`) on `agent.task_runtime.enabled`; built `TASK_CHECK` node/edges only when enabled at graph build time (`graph_builder.py`); restored legacy replace-and-reset `set_plan` when `task_id` is empty (`task_ledger.py`); restricted `/abort` and chat-end `scrub_thread` calls to runtime rows (`runtime_only=True`). Verified by `tests/test_long_runs_stage2_switch_off_parity.py`.
+- **Explicit exit causes (High 3)**: every forced `RESPOND` return in `graph_supervisor.py` (cost breaker, install daily limit, person daily limit, intent `execute` handler, turn token budget, LLM failure, repetition loop breaker, iteration divert, mission hard wall) and `graph_tool_worker.py` writes `exit_cause`; `task_check.py` stops before nudging and only infers `model_done` when the latest non-system message is an assistant reply without tool calls.
+- **Evidence rule enforcement (High 1)**: stamped `iteration` and `completed_at` on every `ToolResult` in `graph_tool_worker.py`; set `opened_at_iter` on every step transition to `running` (`create`, `split`, `block`, and claim promotion); refused claims when `iteration` is missing, below `opened_at_iter`, before `task_created_at`, or targeting a non-running step.
+- **Active time accounting (High 2)**: accumulated `spend['active_s']` only while `task_state == 'running'` via `running_since` and froze the clock while `waiting` (`task_check.py`, `task_plan_tool.py`), so an hour-long wait on a read-only question does not exhaust `max_active_s`.
+- **Recursion limit and presets (High 5)**: `derive_recursion_limit` and `task_driver._apply_runtime_config` read `max_steps` from the thread's active frozen ledger budget when a task is active and otherwise keep today's legacy formula (unknown presets never collapse to Standard); `/long` and mission map `task_plan(create)` to `long`, `/unrestricted` to `unrestricted` (restricted to space owners when Spaces is enforced).
+- **Forget everywhere (High 6)**: unified ledger scrubbing through `task_ledger.scrub_ledger_for_forget`, wired into `_forget_turn_steps`, `forget_mentions`, `forget_chat`, `replay_rewind`, web `/abort`, chat-end, and gateway `/abort`; declared `task_ledgers.db` in `memory/memory_stores.py`; gated ledger block injection and `steer_inbox` drain on `chat_remembered` (`graph_supervisor.py`, `task_check.py`). Verified by `tests/test_long_runs_stage2_forget.py`.
+- **Unified mid-task steering (High 7)**: Web SSE (`sse_chat/__init__.py`), Voice (`voice_turn.py`), Gateway message path (`agent_handler/graph.py`), and `/steer` (web + chat apps) all append to durable `steer_inbox` via `task_ledger.steer_running_task` without cancelling or queueing a second graph run; `graph_supervisor.py` drains `steer_inbox` exclusively for active task threads. Verified by `tests/test_long_runs_stage2_steering.py`.
+- **Single driver, honest stopped replies, synthesis rules, off-loop ledger I/O (M8–M12)**: routed `invoke_graph`, `stream_graph`, and `turn_runtime.invoke_turn` through `task_driver.drive_turn` so `drive_turn` alone touches `ainvoke`/`astream_events`; tightened the AST gate (`test_long_runs_stage2c_task_driver.py`) to cover `drive_turn`-only, `getattr`, and `aupdate_state`; replaced model completion claims with `format_stopped_task_summary` on `stopped` tasks and added unpriced-calls note on `done` (`graph_respond.py`, `task_check.py`); capped synthesis steps at 2 in `create`/`add`/`split`, required real task-created artifacts for short synthesis claims, and stopped storing raw tool output as evidence; moved plan-fence ledger persistence off the event loop (`graph_supervisor.py`).
+- **Bilingual no-plan bounce and paired-language gate (Low)**: localized the `TASK_CHECK` no-plan bounce note in EN and AR (`task_check._no_plan_bounce_note`) and replaced the whole-file exemption for `task_check.py` in `tests/test_paired_languages.py` with real EN/AR pairs.
+- **Real-mouth Stage 2 acceptance matrix (M13)**: rebuilt `tests/test_long_runs_stage2d_safety_and_acceptance.py` to drive real compiled `build_supervisor_graph` instances through real Web SSE, Gateway (Telegram/Discord/Slack/WhatsApp), A2A, CLI `ask`, cron, and sub-agent paths in EN and AR with planted controls; fixed three real-graph defects uncovered by the matrix (`TOOL_WORKER -> TASK_CHECK` immediate claim verification on `task_plan(action='done')`, allowing `task_plan` under `hard_constraints=['read_only']` in `graph_tool_worker.py`, and passing `thread_id`/`max_iterations` in `a2a_api.py`).
+- **Prepush gate polish**: kept `task_plan` registered for static tool-register gates while still stripped from offered tools and refused when off; checked `standing_grant_refusal()` before `owns_space()` using `Scope.account`/`Scope.space`; inlined `drive_turn` inside `turn_segment_budget`, used `bounded_cancel.cancel_and_wait`, and removed unused `invoke_graph` + blind except in `task_driver.py`; made `_YES_RE`/`_NO_RE` strictly linear (`task_check.py`); parsed JSON for `claim_recorded` (`graph_tool_worker.py`); split `_execute_task_plan_sync` and `_apply_task_runtime_reply` to stay under the complexity ratchet.
+
+## Long tasks, stage 2d: mid-task steering, forget/chat-end ledger scrub, and Stage 2 acceptance matrix (2026-12-07)
+
+Fourth part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
+sections 7, 8, and 16):
+
+- **Mid-task steering instead of cancel**: added `task_ledger.steer_running_task`
+  and wired Web SSE (`sse_chat/__init__.py`) to append mid-task user messages
+  to durable `steer_inbox` when `agent.task_runtime.enabled` is on instead of
+  cancelling the running turn.
+- **Forget, `/abort`, and chat-end cleanup**: wired `memory/forget.py`
+  (`forget_chat`), `kazma_ui/turn_abort.py`, and `kazma_ui/chat_runs_end.py`
+  to scrub all `task_ledgers.db` content columns (`goal`, `steps`, `findings`,
+  `steer_inbox`, `open_questions`) and stop the task.
+- **Stage 2 acceptance matrix**: `tests/test_long_runs_stage2d_safety_and_acceptance.py`
+  exercises all Stage 2 acceptance cases across every mouth in Section 9 in
+  English and Arabic with planted negative controls.
+
+## Long tasks, stage 2c: unified `task_driver` across every Kazma mouth (2026-12-07)
+
+Third part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
+section 9):
+
+- **Single turn driver (`kazma_core.agent.task_driver`)**: centralizes
+  `drive_turn`, `invoke_graph`, `stream_graph`, `SurfaceProfile`, `TurnSink`,
+  and `TurnOutcome`. Applies task-runtime recursion limits and heartbeat stamps
+  under `turn_segment_budget`.
+- **Every mouth routed through `task_driver`**: `kazma_core.agent.turn`
+  (Telegram, Discord, Slack, WhatsApp, CLI `ask`, ACP, A2A, scheduled tasks,
+  sub-agents, gateway HITL) and `kazma_ui.turn_runtime` (Web SSE and approval
+  resumes, keeping `close_turn` as the sole closer §31) now delegate all graph
+  invocations to `task_driver`.
+- **Single-driver AST gate**: `tests/test_long_runs_stage2c_task_driver.py`
+  forbids any other product module from calling `.ainvoke()`, `.astream_events()`,
+  or `.astream()` on the supervisor graph, with a planted negative control (§28).
+
+## Long tasks, stage 2b: `TASK_CHECK` node, claim verification, and task budgets (2026-12-07)
+
+Second part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
+behind `agent.task_runtime.enabled`, default off):
+
+- **`TASK_CHECK` node**: inserted on every edge from `SUPERVISOR` and
+  `TOOL_WORKER` to `RESPOND` (`graph_builder.py`, `task_check.py`). With the
+  runtime off, passes straight through to `RESPOND` with zero side effects.
+- **Evidence verification & honest stops**: verifies `task_plan(action='done')`
+  claims against this task's successful, non-refused `tool_results` (no reused
+  `call_id`, `opened_at_iter` respected; synthesis steps close on >=200-char
+  output or artifact, max 2 per plan), bounces once on multi-ask messages with
+  no plan, stops honestly after 3 no-progress hops or any hard exit/budget cap,
+  and appends an honest stopped status in `respond_node`.
+- **Read-only conflict & budgets**: keeps `task_plan` available under
+  read-only lock so the model plans honestly and `TASK_CHECK` asks EN/AR
+  confirmation; derives `recursion_limit = max_steps * 3 + 20`; tracks task
+  spend on the ledger and exempts within-cap task spend from the global
+  `CostCircuitBreaker`.
+
+## Long tasks, stage 2a: task record upgrade, `task_plan` tool, and task budgets (2026-12-07)
+
+First part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
+behind `agent.task_runtime.enabled`, default off):
+
+- **Master switch and per-preset budgets**: added `agent.task_runtime.enabled`
+  (default `false`) and the 12 `agent.task_budget.<preset>.*` settings
+  (`standard`, `long`, `unrestricted`; `mission` aliases `long`), declared in
+  settings restore, scope, and validation.
+- **Upgraded `task_ledgers.db`**: added runtime columns (`task_id`, `task_state`,
+  `waiting_on`, `stop_reason`, `budget`, `spend`, `counters`, `asker`, `origin`,
+  `child_runs`, `stop_gen`, `constraints`, `steer_inbox`, `task_created_at`)
+  via `add_missing_columns`, raised goal storage to 32,000 chars (6,000 shown),
+  upgraded `LedgerStep` with `id`, `kind`, `opened_at_iter`, `evidence`, and
+  `blocked_reason`, made `set_plan` preserve kept steps and never drop
+  unfinished steps, and moved `task_ledger_update` store I/O off the event loop.
+- **`task_plan` tool**: closed-schema tool (`create`, `add`, `split`, `done`
+  claim, `block`, `read_goal`) raising `RefusedBeforeEffect` on invalid edits,
+  registered across HITL tiers, side effects, store registry, Spaces, and EN/AR
+  catalog.
 
 ## Long tasks, stage 1: a working turn is never taken for a dead one (2026-12-07)
 

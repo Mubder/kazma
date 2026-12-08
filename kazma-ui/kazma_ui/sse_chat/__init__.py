@@ -1179,6 +1179,22 @@ def create_sse_chat_router(
                 from kazma_core.bounded_cancel import cancel_and_wait
 
                 await cancel_and_wait(_stale, what=f"stale turn of {thread_id[:12]}")
+        from kazma_core.agent.task_ledger import steer_running_task, steered_ack_text
+
+        if await asyncio.to_thread(steer_running_task, thread_id, user_message):
+            logger.info(
+                "[SSE] Steered running task for thread=%s (mid-task user message)",
+                thread_id[:12],
+            )
+            _steered_msg = steered_ack_text(user_message)
+
+            import json as _json
+
+            async def _steered_stream():
+                yield f"data: {_json.dumps({'type': 'steered', 'message': _steered_msg}, ensure_ascii=False)}\n\n"
+                yield f"data: {_json.dumps({'type': 'done', 'steered': True}, ensure_ascii=False)}\n\n"
+
+            return StreamingResponse(_steered_stream(), media_type="text/event-stream")
         if is_turn_running(thread_id):
             logger.info(
                 "[SSE] Superseding in-flight turn for thread=%s (new user message)",
@@ -2632,7 +2648,10 @@ def create_sse_chat_router(
             logger.debug("[SSE] persist steer transcript failed", exc_info=True)
 
         if mode == "soft" or (_paused and not is_turn_running(thread_id)):
-            push_soft_steer(thread_id, text)
+            from kazma_core.agent.task_ledger import steer_running_task
+
+            if not (await asyncio.to_thread(steer_running_task, thread_id, text)):
+                push_soft_steer(thread_id, text)
             logger.info(
                 "[SSE] soft steer queued thread=%s paused=%s demoted=%s",
                 thread_id[:12], _paused, mode == "hard",

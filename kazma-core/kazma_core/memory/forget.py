@@ -468,6 +468,15 @@ def _forget_turn_steps(
     from kazma_core.skills.self_improvement import forget_lessons_from
 
     lessons = forget_lessons_from(keys, turn, tenant_id=owner)
+    if keys:
+        from kazma_core.agent.task_ledger import scrub_ledger_for_forget
+        from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+        scrub_ledger_for_forget(
+            thread_ids=keys,
+            reason="forgotten",
+            runtime_only=not task_runtime_enabled(),
+        )
     # Applied only once EVERY step ran: a step that raises after the commit
     # above leaves the entry pending, and the next pass runs them all again.
     forget_journal.mark_applied(conn, seq)
@@ -1663,6 +1672,15 @@ def forget_mentions(text: str, *, tenant_id: str, forms: object = None, approved
     from kazma_core.skills.self_improvement import forget_lessons
 
     lessons = forget_lessons(lessons_found, tenant_id=caller)
+    from kazma_core.agent.task_ledger import scrub_ledger_for_forget
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+    scrub_ledger_for_forget(
+        text_matcher=needle.pattern.search,
+        tenant_id=caller,
+        reason="forgotten",
+        runtime_only=not task_runtime_enabled(),
+    )
     logger.info("[forget] mentions: %d memor%s, %d fact(s), %d summar%s and %d entit%s forgotten for "
                 "tenant %s", len(found["episodes"]), "y" if len(found["episodes"]) == 1 else "ies",
                 len(found["facts"]) + len(found["archived"]), len(found["summaries"]),
@@ -2147,6 +2165,16 @@ def forget_chat(
             facts += int(one.get("facts_forgotten") or 0)
             taken_back += int(one.get("days_taken_back") or 0)
             lessons += int(one.get("lessons_removed") or 0)
+        # Scrub task_ledgers.db content columns for every key of this chat
+        # (Spec section 8: forgotten text never leaks back through the ledger).
+        from kazma_core.agent.task_ledger import scrub_ledger_for_forget
+        from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+        scrub_ledger_for_forget(
+            thread_ids=keys,
+            reason="forgotten",
+            runtime_only=not task_runtime_enabled(),
+        )
         # What the agent noted during the chat in turns that left no memory of
         # their own, and every fact naming the chat whatever its turn.
         # Declared: None follows sees_every_tenant. Before Spaces is enforced the
@@ -2347,6 +2375,15 @@ def replay_rewind(conn: sqlite3.Connection, entry: Any) -> int:
                                                        turn, sha, "", ""))
                 conn.commit()
             turns += 1
+        if keys:
+            from kazma_core.agent.task_ledger import scrub_ledger_for_forget
+            from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+            scrub_ledger_for_forget(
+                thread_ids=keys,
+                reason="rewound",
+                runtime_only=not task_runtime_enabled(),
+            )
         return turns
     finally:
         _TAKEN_BEFORE.reset(token)

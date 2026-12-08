@@ -97,6 +97,7 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     from kazma_core.docker_cli import ENGINE_KEY
     from kazma_core.observability.outside_watch import EMAIL_TO_KEY
     from kazma_core.runs.runbooks import RUNBOOKS_KEY
+    from kazma_core.agent.task_runtime_config import BUDGET_KEYS, TASK_RUNTIME_ENABLED_KEY
     from kazma_core.swarm.task_store import TASK_RETENTION_KEY
     from kazma_core.safety.install_edits import INSTALL_EDITS_KEY
     from kazma_core.workspace.projects_folder import SETTING_KEY as PROJECTS_FOLDER_KEY
@@ -127,6 +128,7 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
                              *SETTING_BOUNDS, FIRE_WITHOUT_HITL_KEY, TURN_TIMEOUT_KEY, OCR_ENGINE_KEY,
                              RUNBOOKS_KEY, API_KEY_ENV_KEY, CHAT_REASONING_KEY, SHOW_THINKING_KEY, OFFSITE_KEEP_KEY,
                              TURN_TOKEN_BUDGET_KEY, DAILY_COST_LIMIT_KEY, RETIRED_PRICES_KEY,
+                             TASK_RUNTIME_ENABLED_KEY, *BUDGET_KEYS,
                              MODEL_DETAILS_KEY, NOTICES_TO_CHATS_KEY, EMAIL_TO_KEY,
                              # The alerts group, 2026-11-09: a chat id Telegram cannot send to.
                              ALERTS_GROUP_KEY,

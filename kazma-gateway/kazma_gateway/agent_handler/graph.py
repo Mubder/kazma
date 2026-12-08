@@ -1727,7 +1727,10 @@ def create_graph_handler(
                 return
 
             if _steer_kind == "soft":
-                push_soft_steer(thread_id, _steer_text)
+                from kazma_core.agent.task_ledger import steer_running_task
+
+                if not (await asyncio.to_thread(steer_running_task, thread_id, _steer_text)):
+                    push_soft_steer(thread_id, _steer_text)
                 logger.info("[agent-handler] /steer soft thread=%s", thread_id[:12])
                 _ok, _ok_ctx = _prepare_tg_outbound(
                     msg, "🧭 Steer noted — I'll fold it into the next step.", ctx,
@@ -1859,8 +1862,15 @@ def create_graph_handler(
 
                 await close_aborted_turn(thread_id)  # never raises
                 from kazma_core.agent.long_task import pause_long_task_for_abort
+                from kazma_core.agent.task_ledger import scrub_ledger_for_forget
 
                 await pause_long_task_for_abort(thread_id)  # never raises
+                await asyncio.to_thread(
+                    scrub_ledger_for_forget,
+                    thread_ids=[thread_id],
+                    reason="aborted",
+                    runtime_only=True,
+                )
                 try:
                     from kazma_ui.hitl_gate_bridge import abort_thread_hitl
 
@@ -2040,6 +2050,26 @@ def create_graph_handler(
         )
         if skill_handled:
             return
+
+        # ── Mid-task steering (Spec section 7) ────────────────────
+        # When the long-task runtime is on and this chat has a running task,
+        # append the message (including short greetings) to durable steer_inbox
+        # instead of answering via Majlis fast-path or blocking on thread_lock.
+        if msg.text and not _is_hitl_decision(msg.text):
+            from kazma_core.agent.task_ledger import steer_running_task, steered_ack_text
+
+            if await asyncio.to_thread(steer_running_task, thread_id, msg.text):
+                ctx = await _store.get(thread_id) or msg.context_metadata
+                _ack_txt, _ack_ctx = _prepare_tg_outbound(msg, steered_ack_text(msg.text), ctx)
+                await manager.send(
+                    OutboundMessage(
+                        target_id=_build_target_id(msg.platform, ctx),
+                        text=_ack_txt,
+                        context_metadata=_ack_ctx,
+                    )
+                )
+                logger.info("[agent-handler] Steered running task (thread=%s)", thread_id)
+                return
 
         # ── Majlis cultural fast-path ─────────────────────────────
         # Detect pure greetings/farewells before invoking the LLM.

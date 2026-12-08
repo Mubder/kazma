@@ -568,7 +568,7 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
                 "/dashboard$", "/ws/dashboard$", "/agents$", "/api/agents"),
         tools=frozenset({
             "current_datetime", "context_info", "read_my_chats", "export_session", "hijri_convert", "insert_diacritics",
-            "arabic_translate", "task_ledger_update", "update_scratchpad", "list_runs", "run_status",
+            "arabic_translate", "task_ledger_update", "task_plan", "update_scratchpad", "list_runs", "run_status",
             "send_file",
             "file_append", "file_apply_patch", "file_apply_patch_set", "file_delete", "file_list",
             "file_read", "file_search", "file_write", "execute_db_query", "inspect_db_schema",

@@ -83,6 +83,7 @@ def build_supervisor_graph(
     model_router: Any | None = None,
     personality_prompt: str | None = None,
     snapshot_recorder: SnapshotRecorder | None = None,
+    task_runtime_on: bool = False,
 ) -> Any:
     """Build and compile the Supervisor StateGraph.
 
@@ -200,8 +201,24 @@ def build_supervisor_graph(
             allow_interrupt=allow_interrupt,
         )
 
+    async def _task_check(state: SupervisorState) -> dict[str, Any]:
+        from kazma_core.agent.task_check import task_check_node
+        from kazma_core.spaces.daily_limits import hold_to_own_keys
+
+        hold_to_own_keys(state)
+        return await task_check_node(state)
+
     async def _respond(state: SupervisorState) -> dict[str, Any]:
         return await respond_node(state, llm=llm)
+
+    _use_task_check = bool(task_runtime_on)
+
+    def _active_exit_target() -> str:
+        if not _use_task_check:
+            return NodeName.RESPOND
+        from kazma_core.agent.task_runtime_config import cached_task_runtime_enabled
+
+        return NodeName.TASK_CHECK if cached_task_runtime_enabled() else NodeName.RESPOND
 
     # ── Routing function ────────────────────────────────────────────
     def _route(state: SupervisorState) -> str:
@@ -238,7 +255,7 @@ def build_supervisor_graph(
                 logger.warning(
                     "[Router] Max iterations (%d) hit — forcing respond", max_iter
                 )
-                return NodeName.RESPOND
+                return _active_exit_target()
             logger.info(
                 "[Router] Mission under hard wall — allowing %s past soft max %d",
                 next_node,
@@ -253,7 +270,7 @@ def build_supervisor_graph(
             return NodeName.SUPERVISOR
         if next_node == NodeName.TOOL_WORKER:
             return NodeName.TOOL_WORKER
-        return NodeName.RESPOND
+        return _active_exit_target()
 
     def _route_from_worker(state: SupervisorState) -> str:
         """Route from Tool Worker — no mid-turn summarize; always back to supervisor.
@@ -261,40 +278,58 @@ def build_supervisor_graph(
         Oversized context is handled inside supervisor via deterministic trim.
         """
         next_n = state.get("next_node")
+        if _use_task_check and state.get("exit_cause") == "claim_check":
+            return _active_exit_target()
         if next_n == NodeName.RESPOND or state.get("circuit_breaker_tripped") or (state.get("consecutive_tool_failures", 0) >= 3):
-            return NodeName.RESPOND
+            return _active_exit_target()
         return state.get("next_node", NodeName.SUPERVISOR)
+
+    def _route_from_check(state: SupervisorState) -> str:
+        if state.get("next_node") == NodeName.SUPERVISOR:
+            return NodeName.SUPERVISOR
+        return NodeName.RESPOND
 
     # ── Build the graph ─────────────────────────────────────────────
     graph = StateGraph(SupervisorState)
 
     graph.add_node(NodeName.SUPERVISOR, _supervisor)
     graph.add_node(NodeName.TOOL_WORKER, _tool_worker)
+    if _use_task_check:
+        graph.add_node(NodeName.TASK_CHECK, _task_check)
     graph.add_node(NodeName.RESPOND, _respond)
 
     # Entry: START → supervisor (no LLM summarize path)
     graph.set_entry_point(NodeName.SUPERVISOR)
 
-    # Supervisor → {supervisor (auto-continue), tool_worker, respond}
-    graph.add_conditional_edges(
-        NodeName.SUPERVISOR,
-        _route,
-        {
-            NodeName.SUPERVISOR: NodeName.SUPERVISOR,
-            NodeName.TOOL_WORKER: NodeName.TOOL_WORKER,
-            NodeName.RESPOND: NodeName.RESPOND,
-        },
-    )
+    # Supervisor → {supervisor (auto-continue), tool_worker, task_check/respond}
+    _sup_edges = {
+        NodeName.SUPERVISOR: NodeName.SUPERVISOR,
+        NodeName.TOOL_WORKER: NodeName.TOOL_WORKER,
+        NodeName.RESPOND: NodeName.RESPOND,
+    }
+    if _use_task_check:
+        _sup_edges[NodeName.TASK_CHECK] = NodeName.TASK_CHECK
+    graph.add_conditional_edges(NodeName.SUPERVISOR, _route, _sup_edges)
 
-    # Tool Worker → Supervisor / Respond
-    graph.add_conditional_edges(
-        NodeName.TOOL_WORKER,
-        _route_from_worker,
-        {
-            NodeName.SUPERVISOR: NodeName.SUPERVISOR,
-            NodeName.RESPOND: NodeName.RESPOND,
-        },
-    )
+    # Tool Worker → Supervisor / Task Check / Respond
+    _worker_edges = {
+        NodeName.SUPERVISOR: NodeName.SUPERVISOR,
+        NodeName.RESPOND: NodeName.RESPOND,
+    }
+    if _use_task_check:
+        _worker_edges[NodeName.TASK_CHECK] = NodeName.TASK_CHECK
+    graph.add_conditional_edges(NodeName.TOOL_WORKER, _route_from_worker, _worker_edges)
+
+    if _use_task_check:
+        # Task Check → Supervisor / Respond
+        graph.add_conditional_edges(
+            NodeName.TASK_CHECK,
+            _route_from_check,
+            {
+                NodeName.SUPERVISOR: NodeName.SUPERVISOR,
+                NodeName.RESPOND: NodeName.RESPOND,
+            },
+        )
 
     # Respond → END
     graph.add_edge(NodeName.RESPOND, END)

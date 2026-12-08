@@ -183,9 +183,12 @@ def apply_capacity_command(
         if action == "on" and parsed.get("unified"):
             # /unrestricted turns the person's approval cards off with the
             # mission: a person whose cards go to approvers does not (Spaces
-            # S2-05, N4). Refused whole, nothing changed.
+            # S2-05, N4). Space owners only (Spec section 5). Refused whole,
+            # nothing changed.
             from kazma_core.safety.yolo import standing_grant_reason
             from kazma_core.spaces.approvals import standing_grant_refusal
+            from kazma_core.spaces.identity import owns_space
+            from kazma_core.spaces.scope import current_scope, spaces_enforced
 
             refused = standing_grant_refusal()
             if refused:
@@ -193,6 +196,17 @@ def apply_capacity_command(
                     handled=True, action="error",
                     reply=f"🛡️ /unrestricted is not available: {standing_grant_reason(refused)}.",
                 )
+
+            if spaces_enforced():
+                _scope = current_scope()
+                _acc = str(getattr(_scope, "account", None) or getattr(_scope, "account_id", "") or "")
+                _sp = str(getattr(_scope, "space", None) or getattr(_scope, "space_id", "") or "")
+                if _scope is None or not owns_space(_acc, _sp):
+                    return CapacityCommandResult(
+                        handled=True,
+                        action="error",
+                        reply="🛡️ /unrestricted is only available to space owners.",
+                    )
         if action == "on":
             return _out(_enable(
                 thread_id,

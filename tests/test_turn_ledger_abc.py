@@ -477,6 +477,7 @@ def test_core_and_ui_ainvoke_allowlist() -> None:
     allowed = {
         "kazma-ui/kazma_ui/turn_runtime.py",
         "kazma-core/kazma_core/agent/turn.py",
+        "kazma-core/kazma_core/agent/task_driver.py",
     }
     for base in (_UI, _GW, _CORE):
         for path in base.rglob("*.py"):

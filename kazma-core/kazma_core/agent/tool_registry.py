@@ -438,9 +438,10 @@ class LocalToolRegistry:
         func: Callable[..., Any],
         description: str = "",
         category: str = "general",
+        input_schema: dict[str, Any] | None = None,
     ) -> None:
         """Imperatively register a function as a tool."""
-        schema = _generate_schema(func)
+        schema = input_schema if input_schema is not None else _generate_schema(func)
         is_async = asyncio.iscoroutinefunction(func)
 
         self._tools[name] = LocalTool(

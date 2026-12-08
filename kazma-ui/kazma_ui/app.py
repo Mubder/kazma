@@ -2313,6 +2313,8 @@ class KazmaAppBuilder:
                     _hitl = get_hitl_config(self.config.raw)
                 except Exception:  # noqa: BLE001
                     _hitl = {"enabled": True}  # the worker reads it live; unreadable is on
+                from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
                 recompiled = build_supervisor_graph(
                     llm=self.agent.llm,
                     system_prompt=self.agent.system_prompt,
@@ -2324,6 +2326,7 @@ class KazmaAppBuilder:
                     checkpointer=self._checkpointer,
                     hitl_config=_hitl,
                     snapshot_recorder=_recorder,
+                    task_runtime_on=task_runtime_enabled(),
                 )
                 self._graph_holder["graph"] = recompiled
                 self._hitl_state["graph"] = recompiled

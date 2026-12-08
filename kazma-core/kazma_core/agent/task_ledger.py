@@ -55,6 +55,11 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "GIT_WRITE_RE",
+    "LedgerStep",
+    "MAX_EVIDENCE_SUMMARY_CHARS",
+    "MAX_GOAL_PROMPT_CHARS",
+    "MAX_GOAL_STORAGE_CHARS",
+    "MAX_STEPS",
     "TaskLedger",
     "TaskLedgerStore",
     "extract_next_action",
@@ -63,9 +68,16 @@ __all__ = [
     "is_git_write_command",
     "resolve_continuation",
     "reset_ledger_store",
+    "scrub_ledger_for_forget",
+    "steer_running_task",
+    "steered_ack_text",
 ]
 
 _ACTIVE = "active"
+MAX_GOAL_STORAGE_CHARS = 32_000
+MAX_GOAL_PROMPT_CHARS = 6_000
+MAX_STEPS = 25
+MAX_EVIDENCE_SUMMARY_CHARS = 240
 
 _CREATE = """
 CREATE TABLE IF NOT EXISTS task_ledgers (
@@ -79,14 +91,56 @@ CREATE TABLE IF NOT EXISTS task_ledgers (
     open_questions TEXT NOT NULL DEFAULT '[]',
     updated_at REAL NOT NULL,
     superseded_by TEXT,
-    clarify_pending INTEGER NOT NULL DEFAULT 0
+    clarify_pending INTEGER NOT NULL DEFAULT 0,
+    task_id TEXT NOT NULL DEFAULT '',
+    task_state TEXT NOT NULL DEFAULT '',
+    waiting_on TEXT NOT NULL DEFAULT '{}',
+    stop_reason TEXT NOT NULL DEFAULT '',
+    budget TEXT NOT NULL DEFAULT '{}',
+    spend TEXT NOT NULL DEFAULT '{}',
+    counters TEXT NOT NULL DEFAULT '{}',
+    asker TEXT NOT NULL DEFAULT '',
+    origin TEXT NOT NULL DEFAULT '{}',
+    child_runs TEXT NOT NULL DEFAULT '[]',
+    stop_gen INTEGER NOT NULL DEFAULT 0,
+    constraints TEXT NOT NULL DEFAULT '{}',
+    steer_inbox TEXT NOT NULL DEFAULT '[]',
+    task_created_at REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_task_ledgers_tenant ON task_ledgers(tenant_id, status);
 """
 
 # Columns added after the table first shipped (CREATE IF NOT EXISTS will not
-# add a column to an existing table).
-_ADDED_COLUMNS = (("clarify_pending", "INTEGER NOT NULL DEFAULT 0"),)
+# add a column to an existing table; AGENTS.md §6).
+_ADDED_COLUMNS = (
+    ("clarify_pending", "INTEGER NOT NULL DEFAULT 0"),
+    ("task_id", "TEXT NOT NULL DEFAULT ''"),
+    ("task_state", "TEXT NOT NULL DEFAULT ''"),
+    ("waiting_on", "TEXT NOT NULL DEFAULT '{}'"),
+    ("stop_reason", "TEXT NOT NULL DEFAULT ''"),
+    ("budget", "TEXT NOT NULL DEFAULT '{}'"),
+    ("spend", "TEXT NOT NULL DEFAULT '{}'"),
+    ("counters", "TEXT NOT NULL DEFAULT '{}'"),
+    ("asker", "TEXT NOT NULL DEFAULT ''"),
+    ("origin", "TEXT NOT NULL DEFAULT '{}'"),
+    ("child_runs", "TEXT NOT NULL DEFAULT '[]'"),
+    ("stop_gen", "INTEGER NOT NULL DEFAULT 0"),
+    ("constraints", "TEXT NOT NULL DEFAULT '{}'"),
+    ("steer_inbox", "TEXT NOT NULL DEFAULT '[]'"),
+    ("task_created_at", "REAL NOT NULL DEFAULT 0"),
+)
+
+
+def _default_spend() -> dict[str, Any]:
+    return {"steps": 0, "tokens": 0, "cost_usd": 0.0, "unpriced_calls": 0, "active_s": 0.0}
+
+
+def _default_counters() -> dict[str, Any]:
+    return {"no_progress": 0, "no_plan_bounce": 0, "refused": {}, "severed": {}}
+
+
+def _default_constraints() -> dict[str, Any]:
+    return {"read_only": False, "asked": False}
 
 
 # ── Model ─────────────────────────────────────────────────────────────
@@ -95,11 +149,56 @@ _ADDED_COLUMNS = (("clarify_pending", "INTEGER NOT NULL DEFAULT 0"),)
 @dataclass
 class LedgerStep:
     text: str
-    status: str = "pending"  # pending | running | done | failed
+    status: str = "pending"  # pending | running | done | blocked | failed
     result: str = ""
+    id: str = ""
+    kind: str = "legacy"  # read | write | external | synthesis | legacy
+    opened_at_iter: int = 0
+    evidence: dict[str, Any] = field(default_factory=dict)
+    blocked_reason: str = ""
+    pending_claim: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def title(self) -> str:
+        return self.text
 
     def to_dict(self) -> dict[str, Any]:
-        return {"text": self.text, "status": self.status, "result": self.result}
+        out: dict[str, Any] = {
+            "id": self.id,
+            "title": self.text,
+            "text": self.text,
+            "kind": self.kind,
+            "status": self.status,
+            "opened_at_iter": int(self.opened_at_iter or 0),
+            "evidence": dict(self.evidence) if isinstance(self.evidence, dict) else {},
+            "blocked_reason": str(self.blocked_reason or ""),
+            "result": self.result,
+        }
+        if self.pending_claim:
+            out["pending_claim"] = dict(self.pending_claim)
+        return out
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any], index: int = 0) -> "LedgerStep | None":
+        title = str(raw.get("title") or raw.get("text") or "").strip()
+        if not title:
+            return None
+        sid = str(raw.get("id") or f"s{index + 1}")
+        kind = str(raw.get("kind") or "legacy").strip().lower() or "legacy"
+        status = str(raw.get("status") or "pending").strip().lower() or "pending"
+        ev = raw.get("evidence")
+        claim = raw.get("pending_claim")
+        return cls(
+            text=title,
+            status=status,
+            result=str(raw.get("result") or ""),
+            id=sid,
+            kind=kind,
+            opened_at_iter=int(raw.get("opened_at_iter") or 0),
+            evidence=dict(ev) if isinstance(ev, dict) else {},
+            blocked_reason=str(raw.get("blocked_reason") or ""),
+            pending_claim=dict(claim) if isinstance(claim, dict) else {},
+        )
 
 
 @dataclass
@@ -117,12 +216,82 @@ class TaskLedger:
     tenant_id: str = OWNER_SPACE_ID
     updated_at: float = field(default_factory=time.time)
     superseded_by: str | None = None
+    # Long-task runtime fields (Stage 2, spec section 2).
+    task_id: str = ""
+    task_state: str = ""
+    waiting_on: dict[str, Any] = field(default_factory=dict)
+    stop_reason: str = ""
+    budget: dict[str, Any] = field(default_factory=dict)
+    spend: dict[str, Any] = field(default_factory=_default_spend)
+    counters: dict[str, Any] = field(default_factory=_default_counters)
+    asker: str = ""
+    origin: dict[str, Any] = field(default_factory=dict)
+    child_runs: list[dict[str, Any]] = field(default_factory=list)
+    stop_gen: int = 0
+    constraints: dict[str, Any] = field(default_factory=_default_constraints)
+    steer_inbox: list[str] = field(default_factory=list)
+    task_created_at: float = 0.0
 
     # ── mutation helpers (the ONLY sanctioned writers) ────────────────
 
-    def set_plan(self, steps: list[str]) -> None:
-        """Replace the plan from a ```plan fence (statuses reset)."""
-        self.steps = [LedgerStep(text=str(s).strip()) for s in steps if str(s).strip()]
+    def set_plan(self, steps: list[str | dict[str, Any]]) -> None:
+        """Update the plan.
+
+        For legacy continuation ledgers (no ``task_id``), replaces the plan and
+        resets statuses (pre-stage-2 behavior). For active runtime tasks
+        (``task_id`` set), preserves status/evidence of kept steps (matched by
+        id, then by title) and never drops an unfinished step.
+        """
+        if not self.task_id:
+            new_steps: list[LedgerStep] = []
+            for raw in steps:
+                title = (
+                    str(raw.get("title") or raw.get("text") or "").strip()
+                    if isinstance(raw, dict)
+                    else str(raw).strip()
+                )
+                if title:
+                    new_steps.append(LedgerStep(text=title))
+            self.steps = new_steps
+            self.touch()
+            return
+
+        by_id = {s.id: s for s in self.steps if s.id}
+        by_title = {s.text.strip().lower(): s for s in self.steps if s.text.strip()}
+        matched_objs: set[int] = set()
+        merged: list[LedgerStep] = []
+
+        for idx, raw in enumerate(steps):
+            if isinstance(raw, dict):
+                sid = str(raw.get("id") or "").strip()
+                title = str(raw.get("title") or raw.get("text") or "").strip()
+                kind = str(raw.get("kind") or "legacy").strip().lower() or "legacy"
+            else:
+                sid = ""
+                title = str(raw).strip()
+                kind = "legacy"
+            if not title:
+                continue
+            existing = (by_id.get(sid) if sid else None) or by_title.get(title.lower())
+            if existing is not None and id(existing) not in matched_objs:
+                matched_objs.add(id(existing))
+                existing.text = title
+                if kind != "legacy" and existing.kind == "legacy":
+                    existing.kind = kind
+                merged.append(existing)
+            else:
+                used_ids = {s.id for s in self.steps if s.id} | {s.id for s in merged if s.id}
+                n = len(merged) + 1
+                while f"s{n}" in used_ids:
+                    n += 1
+                merged.append(LedgerStep(text=title, id=sid or f"s{n}", kind=kind))
+
+        # Never drop an unfinished step (pending or running).
+        for old in self.steps:
+            if id(old) not in matched_objs and old.status in ("pending", "running"):
+                merged.append(old)
+
+        self.steps = merged[:MAX_STEPS]
         self.touch()
 
     def declare_next(self, action: str) -> None:
@@ -171,14 +340,28 @@ class TaskLedger:
             "thread_id": self.thread_id,
             "tenant_id": self.tenant_id,
             "status": self.status,
-            "goal": self.goal,
+            "goal": str(self.goal or "")[:MAX_GOAL_STORAGE_CHARS],
             "next_action": self.next_action,
-            "steps": json.dumps([s.to_dict() for s in self.steps], ensure_ascii=False),
+            "steps": json.dumps([s.to_dict() for s in self.steps[:MAX_STEPS]], ensure_ascii=False),
             "findings": json.dumps(self.findings, ensure_ascii=False),
             "open_questions": json.dumps(self.open_questions, ensure_ascii=False),
             "updated_at": self.updated_at,
             "superseded_by": self.superseded_by,
             "clarify_pending": 1 if self.clarify_pending else 0,
+            "task_id": str(self.task_id or ""),
+            "task_state": str(self.task_state or ""),
+            "waiting_on": json.dumps(self.waiting_on or {}, ensure_ascii=False),
+            "stop_reason": str(self.stop_reason or ""),
+            "budget": json.dumps(self.budget or {}, ensure_ascii=False),
+            "spend": json.dumps(self.spend or _default_spend(), ensure_ascii=False),
+            "counters": json.dumps(self.counters or _default_counters(), ensure_ascii=False),
+            "asker": str(self.asker or ""),
+            "origin": json.dumps(self.origin or {}, ensure_ascii=False),
+            "child_runs": json.dumps(self.child_runs or [], ensure_ascii=False),
+            "stop_gen": int(self.stop_gen or 0),
+            "constraints": json.dumps(self.constraints or _default_constraints(), ensure_ascii=False),
+            "steer_inbox": json.dumps(self.steer_inbox or [], ensure_ascii=False),
+            "task_created_at": float(self.task_created_at or 0.0),
         }
 
     @classmethod
@@ -187,15 +370,40 @@ class TaskLedger:
         if not isinstance(row, dict):
             try:
                 row = {k: row[k] for k in row.keys()}
-            except Exception:
+            except (AttributeError, KeyError, TypeError):
                 return cls(thread_id="")
 
-        def _loads(v: str) -> list[Any]:
+        def _loads_list(v: Any) -> list[Any]:
+            if isinstance(v, list):
+                return v
             try:
                 out = json.loads(v) if v else []
                 return out if isinstance(out, list) else []
-            except Exception:
+            except (json.JSONDecodeError, TypeError, ValueError):
                 return []
+
+        def _loads_dict(v: Any, default: dict[str, Any] | None = None) -> dict[str, Any]:
+            if isinstance(v, dict):
+                return dict(v)
+            try:
+                out = json.loads(v) if v else {}
+                return out if isinstance(out, dict) else (dict(default) if default else {})
+            except (json.JSONDecodeError, TypeError, ValueError):
+                return dict(default) if default else {}
+
+        parsed_steps: list[LedgerStep] = []
+        for idx, item in enumerate(_loads_list(row.get("steps", "[]"))):
+            if isinstance(item, dict):
+                step = LedgerStep.from_dict(item, idx)
+                if step is not None:
+                    parsed_steps.append(step)
+
+        spend = _default_spend()
+        spend.update(_loads_dict(row.get("spend", "{}")))
+        counters = _default_counters()
+        counters.update(_loads_dict(row.get("counters", "{}")))
+        constraints = _default_constraints()
+        constraints.update(_loads_dict(row.get("constraints", "{}")))
 
         return cls(
             thread_id=str(row["thread_id"]),
@@ -203,14 +411,26 @@ class TaskLedger:
             status=str(row.get("status", _ACTIVE) or _ACTIVE),
             goal=str(row.get("goal", "") or ""),
             next_action=str(row.get("next_action", "") or ""),
-            steps=[LedgerStep(**{k: s.get(k, "" if k != "status" else "pending")
-                                 for k in ("text", "status", "result")})
-                   for s in _loads(row.get("steps", "[]")) if isinstance(s, dict) and s.get("text")],
-            findings=[str(x) for x in _loads(row.get("findings", "[]"))],
-            open_questions=[str(x) for x in _loads(row.get("open_questions", "[]"))],
+            steps=parsed_steps,
+            findings=[str(x) for x in _loads_list(row.get("findings", "[]"))],
+            open_questions=[str(x) for x in _loads_list(row.get("open_questions", "[]"))],
             updated_at=float(row.get("updated_at", 0) or 0),
             superseded_by=row.get("superseded_by"),
             clarify_pending=bool(row.get("clarify_pending", 0)),
+            task_id=str(row.get("task_id", "") or ""),
+            task_state=str(row.get("task_state", "") or ""),
+            waiting_on=_loads_dict(row.get("waiting_on", "{}")),
+            stop_reason=str(row.get("stop_reason", "") or ""),
+            budget=_loads_dict(row.get("budget", "{}")),
+            spend=spend,
+            counters=counters,
+            asker=str(row.get("asker", "") or ""),
+            origin=_loads_dict(row.get("origin", "{}")),
+            child_runs=[x for x in _loads_list(row.get("child_runs", "[]")) if isinstance(x, dict)],
+            stop_gen=int(row.get("stop_gen", 0) or 0),
+            constraints=constraints,
+            steer_inbox=[str(x) for x in _loads_list(row.get("steer_inbox", "[]"))],
+            task_created_at=float(row.get("task_created_at", 0) or 0),
         )
 
 
@@ -256,15 +476,125 @@ class TaskLedgerStore:
                     "INSERT OR REPLACE INTO task_ledgers "
                     "(thread_id, tenant_id, status, goal, next_action, steps, "
                     " findings, open_questions, updated_at, superseded_by, "
-                    " clarify_pending) "
+                    " clarify_pending, task_id, task_state, waiting_on, stop_reason, "
+                    " budget, spend, counters, asker, origin, child_runs, stop_gen, "
+                    " constraints, steer_inbox, task_created_at) "
                     "VALUES (:thread_id, :tenant_id, :status, :goal, :next_action, "
                     ":steps, :findings, :open_questions, :updated_at, "
-                    ":superseded_by, :clarify_pending)",
+                    ":superseded_by, :clarify_pending, :task_id, :task_state, "
+                    ":waiting_on, :stop_reason, :budget, :spend, :counters, :asker, "
+                    ":origin, :child_runs, :stop_gen, :constraints, :steer_inbox, "
+                    ":task_created_at)",
                     row,
                 )
                 conn.commit()
             finally:
                 conn.close()
+
+    def scrub_thread(
+        self,
+        thread_id: str,
+        *,
+        reason: str = "forgotten",
+        runtime_only: bool = False,
+    ) -> int:
+        """Scrub all content columns of *thread_id*'s ledger row (Forget / abort / delete).
+
+        When *runtime_only* is True, only rows created by the long-task runtime
+        (``task_id <> ''``) are touched, leaving legacy continuation ledgers intact.
+        """
+        tid = str(thread_id or "").strip()
+        if not tid:
+            return 0
+        where = "WHERE thread_id = ? AND task_id <> ''" if runtime_only else "WHERE thread_id = ?"
+        with self._lock:
+            conn = self._connect()
+            try:
+                with conn:
+                    cur = conn.execute(
+                        "UPDATE task_ledgers SET "
+                        "status = 'forgotten', goal = '', next_action = '', "
+                        "steps = '[]', findings = '[]', open_questions = '[]', "
+                        "steer_inbox = '[]', waiting_on = '{}', "
+                        "task_state = CASE WHEN task_id <> '' THEN 'stopped' ELSE task_state END, "
+                        "stop_reason = CASE WHEN task_id <> '' THEN ? ELSE stop_reason END, "
+                        "stop_gen = stop_gen + 1, updated_at = ? "
+                        + where,
+                        (reason, time.time(), tid),
+                    )
+                    return int(cur.rowcount or 0)
+            finally:
+                conn.close()
+
+    def latest_stop_gen(self, thread_id: str) -> int:
+        """Return the highest ``stop_gen`` recorded for *thread_id* (0 if none)."""
+        tid = str(thread_id or "").strip()
+        if not tid:
+            return 0
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT COALESCE(MAX(stop_gen), 0) FROM task_ledgers WHERE thread_id = ?",
+                    (tid,),
+                ).fetchone()
+                return int(row[0] or 0) if row else 0
+            finally:
+                conn.close()
+
+    def scrub_matching(
+        self,
+        matcher: Any,
+        *,
+        tenant_id: str | None = None,
+        reason: str = "forgotten",
+        runtime_only: bool = False,
+    ) -> int:
+        """Scrub every ledger row whose content columns match *matcher*.
+
+        *matcher* may be a callable ``fn(text) -> truthy`` (e.g. ``pattern.search``)
+        or a case-insensitive substring ``str``.
+        """
+        if matcher is None:
+            return 0
+        if isinstance(matcher, str):
+            needle_low = matcher.strip().lower()
+            if not needle_low:
+                return 0
+            pred = lambda s: needle_low in s.lower()
+        elif callable(matcher):
+            pred = lambda s: bool(matcher(s))
+        else:
+            return 0
+
+        matched_tids: list[str] = []
+        rt_filter = " AND task_id <> ''" if runtime_only else ""
+        with self._lock:
+            conn = self._connect()
+            try:
+                if tenant_id and tenant_id not in ("*", "all"):
+                    rows = conn.execute(
+                        "SELECT thread_id, goal, next_action, steps, findings, open_questions, steer_inbox "
+                        "FROM task_ledgers WHERE (tenant_id = ? OR tenant_id = '')" + rt_filter,
+                        (tenant_id,),
+                    ).fetchall()
+                else:
+                    where = " WHERE task_id <> ''" if runtime_only else ""
+                    rows = conn.execute(
+                        "SELECT thread_id, goal, next_action, steps, findings, open_questions, steer_inbox "
+                        "FROM task_ledgers" + where
+                    ).fetchall()
+                for r in rows:
+                    blob = "\n".join(str(r[i] or "") for i in range(1, 7))
+                    if blob and pred(blob):
+                        matched_tids.append(str(r[0]))
+            finally:
+                conn.close()
+
+        total = 0
+        for tid in matched_tids:
+            total += self.scrub_thread(tid, reason=reason, runtime_only=runtime_only)
+        return total
 
     def prune_finished(self, *, days: int, now: float | None = None) -> int:
         """Remove done and superseded ledgers past *days* (2026-11, FA-141).
@@ -345,6 +675,64 @@ _store_lock = threading.Lock()
 
 #: How long a finished task ledger is kept (2026-11, FA-141).
 FINISHED_RETENTION_DAYS = 90
+
+
+def scrub_ledger_for_forget(
+    *,
+    thread_ids: list[str] | None = None,
+    text_matcher: Any = None,
+    tenant_id: str | None = None,
+    reason: str = "forgotten",
+    runtime_only: bool = False,
+) -> int:
+    """Single forget/abort/rewind scrub entrypoint for ``task_ledgers.db`` (Spec section 8).
+
+    Called from forget-turn, forget-mentions, forget-chat, rewind, and both
+    abort paths (web + chat apps). Never raises on empty inputs.
+    """
+    store = get_ledger_store()
+    count = 0
+    for tid in thread_ids or ():
+        t = str(tid or "").strip()
+        if t:
+            count += store.scrub_thread(t, reason=reason, runtime_only=runtime_only)
+    if text_matcher is not None:
+        count += store.scrub_matching(
+            text_matcher,
+            tenant_id=tenant_id,
+            reason=reason,
+            runtime_only=runtime_only,
+        )
+    return count
+
+
+def steered_ack_text(user_text: str) -> str:
+    """Short user-facing ack when a mid-task message is appended to ``steer_inbox``."""
+    if any("\u0600" <= ch <= "\u06FF" for ch in str(user_text or "")):
+        return "أُضيفت رسالتك إلى المهمة الجارية."
+    return "Added to the running task."
+
+
+def steer_running_task(thread_id: str, text: str) -> bool:
+    """Append *text* to a running task's durable ``steer_inbox`` instead of
+    cancelling the turn (Spec section 7, second bullet). Blocking; call off
+    the event loop. Returns True when steered, False otherwise."""
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+    if not task_runtime_enabled():
+        return False
+    tid = str(thread_id or "").strip()
+    msg = str(text or "").strip()
+    if not tid or not msg:
+        return False
+    store = get_ledger_store()
+    led = store.active_for(tid)
+    if led is None or not led.task_id or led.task_state != "running":
+        return False
+    led.steer_inbox.append(msg[:2000])
+    led.touch()
+    store.save(led)
+    return True
 
 
 def _default_path() -> Path:
@@ -441,14 +829,31 @@ def format_ledger_block(ledger: TaskLedger, *, binding: str = "") -> str:
     if ledger.status != _ACTIVE:
         return ""
     lines: list[str] = [_LEDGER_MARKER + "]"]
-    if ledger.goal:
-        lines.append(f"Task: {ledger.goal[:240]}")
-    if ledger.steps:
-        done = sum(1 for s in ledger.steps if s.status == "done")
-        lines.append(f"Plan: {done}/{len(ledger.steps)} steps done")
-        for i, s in enumerate(ledger.steps[-6:], start=max(0, len(ledger.steps) - 6)):
-            mark = {"done": "x", "running": ">", "failed": "!"}.get(s.status, " ")
-            lines.append(f"  [{mark}] {s.text[:140]}")
+    if ledger.task_id:
+        if ledger.goal:
+            shown_goal = ledger.goal[:MAX_GOAL_PROMPT_CHARS]
+            lines.append(f"Task ({ledger.task_state or 'running'}): {shown_goal}")
+            if len(ledger.goal) > MAX_GOAL_PROMPT_CHARS:
+                lines.append(
+                    f"  (goal truncated at {MAX_GOAL_PROMPT_CHARS}/{len(ledger.goal)} chars; "
+                    f"call task_plan(action='read_goal', offset={MAX_GOAL_PROMPT_CHARS}) for the rest)"
+                )
+        if ledger.steps:
+            done = sum(1 for s in ledger.steps if s.status == "done")
+            lines.append(f"Plan: {done}/{len(ledger.steps)} steps done")
+            for s in ledger.steps[:MAX_STEPS]:
+                mark = {"done": "x", "running": ">", "blocked": "-", "failed": "!"}.get(s.status, " ")
+                suffix = f" [blocked: {s.blocked_reason}]" if s.status == "blocked" and s.blocked_reason else ""
+                lines.append(f"  [{mark}] {s.id} ({s.kind}): {s.text[:140]}{suffix}")
+    else:
+        if ledger.goal:
+            lines.append(f"Task: {ledger.goal[:240]}")
+        if ledger.steps:
+            done = sum(1 for s in ledger.steps if s.status == "done")
+            lines.append(f"Plan: {done}/{len(ledger.steps)} steps done")
+            for i, s in enumerate(ledger.steps[-6:], start=max(0, len(ledger.steps) - 6)):
+                mark = {"done": "x", "running": ">", "failed": "!"}.get(s.status, " ")
+                lines.append(f"  [{mark}] {s.text[:140]}")
     if ledger.next_action:
         lines.append(f"NEXT STEP (declared): {ledger.next_action}")
     for f in ledger.findings[-5:]:

@@ -673,7 +673,7 @@ SPACE_RULES: dict[str, SpaceRule] = {
         "row",
         why="a plan is its chat's: it is read and made through its thread, whose record "
             "(thread_scopes.db) is its space",
-        content={"task_ledgers": ("goal", "next_action", "steps", "findings", "open_questions")},
+        content={"task_ledgers": ("goal", "next_action", "steps", "findings", "open_questions", "steer_inbox")},
         today="apart"),
     "tool_effects.db": SpaceRule(
         "row",
@@ -1037,6 +1037,7 @@ TOOL_WRITES: dict[str, Write] = {
     "discard_proposal": Write(("agent_artifacts.db",), ("list_proposals",)),
     "update_scratchpad": Write(("agent_artifacts.db",), ("context:scratchpad",)),
     "task_ledger_update": Write(("task_ledgers.db",), ("context:task_ledger",)),
+    "task_plan": Write(("task_ledgers.db",), ("context:task_ledger",)),
     "memory_store": Write(("memory_state.db",), _MEMORY_READERS),
     "memory_link_entities": Write(("memory_state.db",), _MEMORY_READERS),
     "memory_admin": Write(("memory_state.db",), _MEMORY_READERS),

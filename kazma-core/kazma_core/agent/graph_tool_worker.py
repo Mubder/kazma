@@ -768,6 +768,9 @@ async def tool_worker_node(
     hold_to_own_keys(state)
     from kazma_core.safety.unasked import BY_YOLO, note_ran_without_asking
 
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled as _tw_rt_fn
+
+    _tw_rt_on = await asyncio.to_thread(_tw_rt_fn)
     pending = state.get("tool_calls_pending", [])
     if not pending:
         logger.warning("[ToolWorker] No pending tool calls — routing back")
@@ -797,8 +800,12 @@ async def tool_worker_node(
             }
             for tr in results
         ]
+        _iter_now = int(state.get("iteration", 0) or 0)
+        _ts_now = time.time()
         cumulative = dict(state.get("tool_results", {}))
         for tr in results:
+            tr.setdefault("iteration", _iter_now)
+            tr.setdefault("completed_at", _ts_now)
             cumulative[tr["tool_call_id"]] = tr
 
         return {
@@ -809,6 +816,7 @@ async def tool_worker_node(
             "consecutive_tool_failures": state.get("consecutive_tool_failures", 3),
             "circuit_breaker_tripped": True,
             "next_node": NodeName.RESPOND,
+            **({"exit_cause": "breaker"} if _tw_rt_on else {}),
         }
 
     logger.info("[ToolWorker] Executing %d tool calls", len(pending))
@@ -818,6 +826,12 @@ async def tool_worker_node(
     # any non-allowlisted tool is blocked here too.
     constraint_blocked_results: list[ToolResult] = []
     _hc_list = list(state.get("hard_constraints") or [])
+    from kazma_core.agent.task_plan_tool import (
+        reset_current_task_iteration,
+        set_current_task_iteration,
+    )
+
+    _iter_tok = set_current_task_iteration(int(state.get("iteration", 0) or 0))
     try:
         from kazma_core.agent.turn_input import (
             is_tool_allowed_under_constraints,
@@ -853,6 +867,12 @@ async def tool_worker_node(
             allowed: list[PendingToolCall] = []
             for tc in pending:
                 name = str(tc.get("name") or "")
+                # Spec section 13: when the long-task runtime is on, task_plan stays
+                # allowed under read_only/audit_only so the model can record the plan
+                # and TASK_CHECK can ask the read-only conflict question.
+                if _tw_rt_on and name == "task_plan":
+                    allowed.append(tc)
+                    continue
                 if not is_tool_allowed_under_constraints(name, _hc_list):
                     constraint_blocked_results.append(
                         ToolResult(
@@ -2008,12 +2028,26 @@ async def tool_worker_node(
         # the thread's whole life (memory + checkpoint bloat on long
         # mission threads). dict order ≈ insertion order, so the tail is
         # the newest entries.
+        _iter_now = int(state.get("iteration", 0) or 0)
+        _ts_now = time.time()
         cumulative = dict(state.get("tool_results", {}))
         for tr in results:
+            tr["iteration"] = _iter_now
+            tr["completed_at"] = _ts_now
             cumulative[tr["tool_call_id"]] = tr
         if len(cumulative) > 200:
             cumulative = dict(list(cumulative.items())[-200:])
 
+        def _is_task_plan_claim(tr_obj: Any) -> bool:
+            if not isinstance(tr_obj, dict) or tr_obj.get("name") != "task_plan" or tr_obj.get("is_error"):
+                return False
+            try:
+                parsed = json.loads(str(tr_obj.get("content") or ""))
+                return isinstance(parsed, dict) and parsed.get("claim_recorded") is True
+            except (TypeError, ValueError):
+                return False
+
+        _claim_recorded_now = any(_is_task_plan_claim(tr) for tr in results)
         out: dict[str, Any] = {
             "messages": messages + tool_messages,
             "tool_calls_pending": [],  # all consumed
@@ -2028,12 +2062,25 @@ async def tool_worker_node(
             "outside_text": _seen.as_state(),
             # If the breaker just tripped or max consecutive failures hit, force RESPOND
             "next_node": NodeName.RESPOND if (breaker_tripped_now or consecutive_failures >= 3 or _terminal_now) else NodeName.SUPERVISOR,
+            **(
+                {
+                    "exit_cause": (
+                        "breaker"
+                        if (breaker_tripped_now or consecutive_failures >= 3)
+                        else ("terminal" if _terminal_now else ("claim_check" if _claim_recorded_now else ""))
+                    )
+                }
+                if _tw_rt_on
+                else {}
+            ),
         }
         if state.get("turn_failed"):
             out["turn_failed"] = True
             out["error_message"] = state.get("error_message") or "⚠️ A tool effect needs reconciliation."
             out["messages"].append({"role": "assistant", "content": out["error_message"]})
             out["next_node"] = NodeName.RESPOND
+            if _tw_rt_on:
+                out["exit_cause"] = "failed"
         if state.get("_research_depth_nudged"):
             out["_research_depth_nudged"] = True
         if state.get("_research_pipeline_nudged"):
@@ -2060,6 +2107,7 @@ async def tool_worker_node(
         if _delivery_token is not None:
             reset_current_delivery_target(_delivery_token)
         reset_current_platform(_platform_token)
+        reset_current_task_iteration(_iter_tok)
         try:
             if _turn_tok_tw is not None:
                 from kazma_core.agent.turn_input import reset_active_turn_context

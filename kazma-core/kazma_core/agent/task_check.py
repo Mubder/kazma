@@ -1,0 +1,579 @@
+"""``TASK_CHECK`` graph node — deterministic task completion & evidence gate.
+
+Sits on every edge from ``SUPERVISOR`` and ``TOOL_WORKER`` to ``RESPOND``
+(Spec section 4). When ``agent.task_runtime.enabled`` is off, returns
+``{"next_node": NodeName.RESPOND}`` immediately without touching state or DB.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+from typing import Any
+
+from kazma_core.agent.state import NodeName, SupervisorState
+from kazma_core.agent.task_ledger import (
+    MAX_EVIDENCE_SUMMARY_CHARS,
+    LedgerStep,
+    TaskLedger,
+    format_ledger_block,
+    get_ledger_store,
+)
+from kazma_core.agent.task_runtime_config import task_runtime_enabled
+from kazma_core.turn_notes import note_kind
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "apply_read_only_answer",
+    "format_stopped_task_summary",
+    "format_unpriced_calls_note",
+    "task_check_node",
+]
+
+_STOP_CAUSES = frozenset({"max_iter", "breaker", "budget", "failed", "terminal", "cancelled"})
+_MAX_SYNTHESIS_STEPS = 2
+_MIN_SYNTHESIS_CHARS = 200
+_MAX_NO_PROGRESS = 3
+
+_YES_RE = re.compile(
+    r"^(?:yes|y|yeah|yep|keep(?: it)?(?: read[ -]?only)?|read[ -]?only|stay read[ -]?only|"
+    r"نعم|أجل|اي|إي|ايه|خله|خليه|للقراءة فقط)[.!؟?]*$",
+    re.IGNORECASE,
+)
+_NO_RE = re.compile(
+    r"^(?:no|n|nope|allow(?: writes?)?|unlock|go ahead|write|do it|"
+    r"لا|اسمح|عدّل|عدل|اكتب|نفذ|نفّذ)[.!؟?]*$",
+    re.IGNORECASE,
+)
+
+
+def _is_arabic_text(text: str) -> bool:
+    return any("\u0600" <= ch <= "\u06FF" for ch in str(text or ""))
+
+
+def _latest_user_message(messages: list[dict[str, Any]]) -> str:
+    for msg in reversed(messages or []):
+        if isinstance(msg, dict) and msg.get("role") == "user":
+            content = msg.get("content", "")
+            if isinstance(content, str):
+                return content.strip()
+            if isinstance(content, list):
+                return " ".join(
+                    str(p.get("text", "")) for p in content if isinstance(p, dict) and p.get("type") == "text"
+                ).strip()
+    return ""
+
+
+def _latest_assistant_message(messages: list[dict[str, Any]]) -> str:
+    for msg in reversed(messages or []):
+        if isinstance(msg, dict) and msg.get("role") == "assistant":
+            return str(msg.get("content") or "").strip()
+    return ""
+
+
+def _ends_with_question(text: str) -> bool:
+    stripped = str(text or "").rstrip()
+    return stripped.endswith("?") or stripped.endswith("؟")
+
+
+def _resolve_exit_cause(state: dict[str, Any]) -> str:
+    """Derive the canonical ``exit_cause`` from *state*.
+
+    Honors explicit router/node ``exit_cause`` first, then failure/budget/breaker
+    flags, and only infers ``model_done`` when the model actually ended with an
+    assistant message carrying no tool calls (or ``force_synthesis``).
+    """
+    explicit = str(state.get("exit_cause") or "").strip().lower()
+    if explicit in _STOP_CAUSES or explicit in ("model_done", "claim_check"):
+        return explicit
+    if state.get("turn_failed"):
+        return "failed"
+    if state.get("turn_budget_stopped"):
+        return "budget"
+    if state.get("circuit_breaker_tripped") or int(state.get("consecutive_tool_failures", 0) or 0) >= 3:
+        return "breaker"
+    for tr in state.get("tool_calls_done") or []:
+        if isinstance(tr, dict) and tr.get("outcome") == "terminal":
+            return "terminal"
+    iteration = int(state.get("iteration", 0) or 0)
+    max_iter = int(state.get("max_iterations", 15) or 15)
+    if iteration >= max_iter:
+        return "max_iter"
+    if state.get("force_synthesis"):
+        return "model_done"
+    # Infer model_done ONLY when the latest non-system message is an assistant
+    # reply without tool calls (or messages is empty in unit tests).
+    msgs = [m for m in (state.get("messages") or []) if isinstance(m, dict) and m.get("role") != "system"]
+    if msgs:
+        last = msgs[-1]
+        if last.get("role") == "assistant" and not last.get("tool_calls"):
+            return "model_done"
+        if last.get("role") == "assistant" and last.get("tool_calls"):
+            return "max_iter"
+        if last.get("role") == "tool":
+            return "terminal"
+    return "model_done"
+
+
+def _collect_tool_results(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Map ``tool_call_id -> ToolResult dict`` from state."""
+    out: dict[str, dict[str, Any]] = {}
+    raw_map = state.get("tool_results")
+    if isinstance(raw_map, dict):
+        for cid, tr in raw_map.items():
+            if isinstance(tr, dict):
+                out[str(cid)] = tr
+    for tr in state.get("tool_calls_done") or []:
+        if isinstance(tr, dict) and tr.get("tool_call_id"):
+            out[str(tr["tool_call_id"])] = tr
+    return out
+
+
+def _is_successful_tool_result(tr: dict[str, Any]) -> bool:
+    if tr.get("is_error"):
+        return False
+    if tr.get("refused"):
+        return False
+    outcome = str(tr.get("outcome") or "").strip().lower()
+    if outcome in ("hard", "terminal", "refused", "user_deny", "policy"):
+        return False
+    content = str(tr.get("content") or "")
+    if content.startswith("Error:") or "RefusedBeforeEffect" in content:
+        return False
+    return True
+
+
+def _verify_pending_claims(
+    ledger: TaskLedger,
+    state: dict[str, Any],
+) -> tuple[bool, list[str]]:
+    """Verify every ``pending_claim`` on *ledger*'s steps (Spec section 4.3).
+
+    Returns ``(any_accepted, refusal_notes)``.
+    """
+    tool_results = _collect_tool_results(state)
+    current_iter = int(state.get("iteration", 0) or 0)
+    used_call_ids = {
+        str(s.evidence.get("call_id"))
+        for s in ledger.steps
+        if s.status == "done" and isinstance(s.evidence, dict) and s.evidence.get("call_id")
+    }
+    synthesis_done = sum(1 for s in ledger.steps if s.status == "done" and s.kind == "synthesis")
+    any_accepted = False
+    refusals: list[str] = []
+
+    for step in ledger.steps:
+        if step.status == "done" or not step.pending_claim:
+            continue
+        claim = dict(step.pending_claim)
+        step.pending_claim = {}
+
+        if step.status != "running":
+            refusals.append(
+                f"Step {step.id} refused: step is {step.status!r}, not 'running'."
+            )
+            continue
+
+        if step.kind == "synthesis":
+            out_text = str(claim.get("output") or "").strip()
+            if synthesis_done >= _MAX_SYNTHESIS_STEPS:
+                refusals.append(
+                    f"Step {step.id} refused: at most {_MAX_SYNTHESIS_STEPS} synthesis steps allowed per plan."
+                )
+                continue
+            # Spec 4.3: an artifact reference only counts when a write/external
+            # tool call from THIS task actually created/wrote that artifact.
+            created_artifacts: set[str] = set()
+            for _tr in tool_results.values():
+                if not isinstance(_tr, dict) or not _is_successful_tool_result(_tr):
+                    continue
+                if ledger.task_created_at > 0:
+                    _ts = _tr.get("completed_at")
+                    if _ts is None or float(_ts) < float(ledger.task_created_at):
+                        continue
+                _tname = str(_tr.get("name") or "").lower()
+                if any(tok in _tname for tok in ("write", "create", "save", "patch", "export", "render", "document")):
+                    _blob = str(_tr.get("content") or "")
+                    for _m in re.findall(r"\b[\w\-/\\]+\.(?:md|txt|pdf|docx|xlsx|pptx|json|csv|py)\b", _blob):
+                        created_artifacts.add(_m.lower())
+                        created_artifacts.add(_m.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower())
+            mentioned = re.findall(r"\b[\w\-/\\]+\.(?:md|txt|pdf|docx|xlsx|pptx|json|csv|py)\b", out_text)
+            has_created_artifact = any(
+                m.lower() in created_artifacts or m.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower() in created_artifacts
+                for m in mentioned
+            )
+            if len(out_text) < _MIN_SYNTHESIS_CHARS and not has_created_artifact:
+                refusals.append(
+                    f"Step {step.id} refused: synthesis output must be at least {_MIN_SYNTHESIS_CHARS} chars or name an artifact created by this task."
+                )
+                continue
+            step.status = "done"
+            step.evidence = {
+                "call_id": "",
+                "tool": "synthesis",
+                "summary": f"synthesis completed ({len(out_text)} chars)",
+            }
+            synthesis_done += 1
+            any_accepted = True
+            continue
+
+        # read / write / external
+        cid = str(claim.get("call_id") or "").strip()
+        if not cid:
+            refusals.append(f"Step {step.id} refused: missing tool call_id.")
+            continue
+        if cid in used_call_ids:
+            refusals.append(f"Step {step.id} refused: call_id '{cid}' was already used by another step.")
+            continue
+        tr = tool_results.get(cid)
+        if tr is None:
+            refusals.append(f"Step {step.id} refused: call_id '{cid}' was not found in this task's tool results.")
+            continue
+        if not _is_successful_tool_result(tr):
+            refusals.append(f"Step {step.id} refused: call_id '{cid}' failed or was refused.")
+            continue
+        tr_iter = tr.get("iteration")
+        if tr_iter is None:
+            refusals.append(f"Step {step.id} refused: call_id '{cid}' is missing iteration metadata.")
+            continue
+        if int(tr_iter) < int(step.opened_at_iter or 0):
+            refusals.append(
+                f"Step {step.id} refused: call_id '{cid}' ran at iteration {tr_iter} before step opened at {step.opened_at_iter}."
+            )
+            continue
+        if ledger.task_created_at > 0:
+            tr_ts = tr.get("completed_at")
+            if tr_ts is None or float(tr_ts) < float(ledger.task_created_at):
+                refusals.append(
+                    f"Step {step.id} refused: call_id '{cid}' ran before this task was created."
+                )
+                continue
+
+        tool_name = str(tr.get("name") or "tool")
+        # Spec 4.3: never store raw tool output as evidence summary.
+        step.status = "done"
+        step.evidence = {
+            "call_id": cid,
+            "tool": tool_name,
+            "summary": f"{tool_name} succeeded (iter {int(tr_iter)})"[:MAX_EVIDENCE_SUMMARY_CHARS],
+        }
+        used_call_ids.add(cid)
+        any_accepted = True
+
+    if any_accepted and not any(s.status == "running" for s in ledger.steps):
+        for nxt in ledger.steps:
+            if nxt.status == "pending":
+                nxt.status = "running"
+                nxt.opened_at_iter = current_iter
+                ledger.declare_next(nxt.title)
+                break
+
+    return any_accepted, refusals
+
+
+def _budget_exceeded_reason(ledger: TaskLedger) -> str:
+    budget = ledger.budget or {}
+    spend = ledger.spend or {}
+    if not budget:
+        return ""
+    max_steps = int(budget.get("max_steps") or 0)
+    if max_steps > 0 and int(spend.get("steps") or 0) >= max_steps:
+        return f"budget:max_steps ({spend.get('steps')}/{max_steps})"
+    max_tokens = int(budget.get("max_tokens") or 0)
+    if max_tokens > 0 and int(spend.get("tokens") or 0) >= max_tokens:
+        return f"budget:max_tokens ({spend.get('tokens')}/{max_tokens})"
+    max_active_s = float(budget.get("max_active_s") or 0)
+    if max_active_s > 0 and float(spend.get("active_s") or 0.0) >= max_active_s:
+        return f"budget:max_active_s ({spend.get('active_s'):.0f}/{max_active_s:.0f}s)"
+    max_cost = float(budget.get("max_cost_usd") or 0.0)
+    if max_cost > 0 and float(spend.get("cost_usd") or 0.0) >= max_cost:
+        return f"budget:max_cost_usd (${float(spend.get('cost_usd') or 0):.2f}/${max_cost:.2f})"
+    return ""
+
+
+def _read_only_question(user_text: str, write_steps: list[LedgerStep]) -> str:
+    names = ", ".join(s.title[:80] for s in write_steps[:5])
+    if _is_arabic_text(user_text):
+        return (
+            f"هذه المحادثة مضبوطة على وضع القراءة فقط، لكن الخطة تتضمن خطوات كتابة أو إرسال ({names}). "
+            "هل تريد الإبقاء على وضع القراءة فقط (تُعلّق خطوات الكتابة)، أم السماح بالكتابة لهذه المهمة؟"
+        )
+    return (
+        f"This task is currently set to read-only, but the plan includes write/external step(s) ({names}). "
+        "Keep read-only (blocking write steps), or allow writes for this task?"
+    )
+
+
+def _accrue_active_time(
+    ledger: TaskLedger,
+    *,
+    now: float | None = None,
+    freeze: bool = False,
+) -> None:
+    """Accumulate ``spend['active_s']`` only while ``task_state == 'running'``.
+
+    Freezes the clock (``running_since = 0.0``) while ``waiting`` or when
+    transitioning out of ``running``.
+    """
+    t = float(now if now is not None else time.time())
+    if not isinstance(ledger.spend, dict):
+        ledger.spend = {}
+    if ledger.task_state != "running":
+        ledger.spend["running_since"] = 0.0
+        return
+    since = float(ledger.spend.get("running_since") or 0.0)
+    if since <= 0.0 and ledger.task_created_at > 0 and float(ledger.spend.get("active_s") or 0.0) == 0.0:
+        since = float(ledger.task_created_at)
+    if since > 0.0 and t > since:
+        ledger.spend["active_s"] = float(ledger.spend.get("active_s") or 0.0) + (t - since)
+    ledger.spend["running_since"] = 0.0 if freeze else t
+
+
+def apply_read_only_answer(ledger: TaskLedger, user_text: str) -> str:
+    """Apply the user's answer when ``waiting_on.ref == 'read_only'``.
+
+    Returns ``"keep_read_only"``, ``"clear_read_only"``, or ``"steer"``.
+    """
+    text = str(user_text or "").strip()
+    if _YES_RE.match(text):
+        ledger.constraints["read_only"] = True
+        ledger.constraints["asked"] = True
+        for step in ledger.steps:
+            if step.kind in ("write", "external") and step.status in ("pending", "running"):
+                step.status = "blocked"
+                step.blocked_reason = "read-only lock kept by user"
+        ledger.waiting_on = {}
+        ledger.task_state = "running"
+        ledger.spend["running_since"] = time.time()
+        ledger.touch()
+        return "keep_read_only"
+    if _NO_RE.match(text):
+        ledger.constraints["read_only"] = False
+        ledger.constraints["asked"] = True
+        ledger.waiting_on = {}
+        ledger.task_state = "running"
+        ledger.spend["running_since"] = time.time()
+        ledger.touch()
+        return "clear_read_only"
+    ledger.steer_inbox.append(text[:2000])
+    ledger.touch()
+    return "steer"
+
+
+def format_unpriced_calls_note(ledger: TaskLedger, *, user_text: str = "") -> str:
+    """Return the unpriced-calls sentence when ``spend['unpriced_calls'] > 0``, else ``""``."""
+    unpriced = int((ledger.spend or {}).get("unpriced_calls") or 0)
+    if unpriced <= 0:
+        return ""
+    if _is_arabic_text(user_text or ledger.goal):
+        return f"ملاحظة: تضمّنت المهمة {unpriced} استدعاءً بدون سعر مسجّل."
+    return f"Note: {unpriced} model call(s) had no configured price ($0 recorded)."
+
+
+def format_stopped_task_summary(ledger: TaskLedger, *, user_text: str = "") -> str:
+    """Honest status block for a ``stopped`` task (never reports ``done``)."""
+    done_steps = [s for s in ledger.steps if s.status == "done"]
+    open_steps = [s for s in ledger.steps if s.status not in ("done",)]
+    unpriced = int((ledger.spend or {}).get("unpriced_calls") or 0)
+    reason = ledger.stop_reason or "stopped"
+    if _is_arabic_text(user_text or ledger.goal):
+        lines = [
+            f"توقّفت المهمة قبل اكتمالها ({reason}).",
+            f"- الخطوات المكتملة ({len(done_steps)}/{len(ledger.steps)}): "
+            + (", ".join(f"{s.id}: {s.title}" for s in done_steps) or "لا يوجد"),
+            f"- الخطوات المتبقية ({len(open_steps)}): "
+            + (", ".join(f"{s.id}: {s.title} [{s.status}]" for s in open_steps) or "لا يوجد"),
+        ]
+        if unpriced > 0:
+            lines.append(f"- ملاحظة: تضمّنت المهمة {unpriced} استدعاءً بدون سعر مسجّل.")
+        lines.append("للمتابعة، أرسل رسالة توضّح ما تريد استكماله.")
+        return "\n".join(lines)
+
+    lines = [
+        f"Task stopped before completion (reason: {reason}).",
+        f"- Completed steps ({len(done_steps)}/{len(ledger.steps)}): "
+        + (", ".join(f"{s.id}: {s.title}" for s in done_steps) or "none"),
+        f"- Open steps ({len(open_steps)}): "
+        + (", ".join(f"{s.id}: {s.title} [{s.status}]" for s in open_steps) or "none"),
+    ]
+    if unpriced > 0:
+        lines.append(f"- Note: {unpriced} model call(s) had no configured price ($0 recorded).")
+    lines.append("Reply with how you want to continue.")
+    return "\n".join(lines)
+
+
+def _no_plan_bounce_note(user_text: str) -> str:
+    """Bilingual no-plan bounce note (EN/AR) matching the user's language."""
+    if _is_arabic_text(user_text):
+        return (
+            "[KAZMA:TASK-LEDGER]\n"
+            "يحتوي هذا الطلب على عدة أجزاء ولم تُسجَّل خطة بعد: "
+            "سجّل الخطوات باستخدام task_plan، أو أكّد أن جميع الأجزاء مُجاب عنها أعلاه."
+        )
+    return (
+        "[KAZMA:TASK-LEDGER]\n"
+        "This request has several parts and no plan was recorded: "
+        "record the steps with task_plan, or confirm every part is answered above."
+    )
+
+
+def _replace_task_ledger_note(messages: list[dict[str, Any]], note_text: str) -> list[dict[str, Any]]:
+    kept = [m for m in messages if note_kind(m) != "task_ledger"]
+    return kept + [{"role": "system", "content": note_text}]
+
+
+async def task_check_node(state: SupervisorState) -> dict[str, Any]:
+    """``TASK_CHECK`` node: verify claims, enforce budgets, nudge or finish."""
+    from kazma_core.spaces.daily_limits import hold_to_own_keys
+
+    hold_to_own_keys(state)
+    if not (await asyncio.to_thread(task_runtime_enabled)):
+        return {"next_node": NodeName.RESPOND}
+
+    thread_id = str(state.get("thread_id") or "").strip()
+    messages = list(state.get("messages") or [])
+    exit_cause = _resolve_exit_cause(state)
+    user_text = _latest_user_message(messages)
+    assistant_text = _latest_assistant_message(messages)
+
+    if thread_id:
+        from kazma_core.agent.task_ledger import scrub_ledger_for_forget
+        from kazma_core.memory.forget import chat_remembered
+        from kazma_core.spaces.scope import space_of_state
+
+        _tc_tenant = space_of_state(state)
+        if not (await asyncio.to_thread(chat_remembered, thread_id, tenant_id=_tc_tenant)):
+            await asyncio.to_thread(scrub_ledger_for_forget, thread_ids=[thread_id], reason="forgotten")
+            return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
+
+    def _load() -> TaskLedger | None:
+        return get_ledger_store().active_for(thread_id) if thread_id else None
+
+    ledger = await asyncio.to_thread(_load)
+
+    # No active task on this thread.
+    if ledger is None or not ledger.task_id or ledger.task_state in ("done", "stopped", "failed"):
+        if exit_cause == "model_done" and not _ends_with_question(assistant_text):
+            from kazma_core.agent.intent.heuristics import has_several_asks
+
+            bounced = int((ledger.counters or {}).get("no_plan_bounce", 0) if ledger is not None else 0)
+            bounced = max(bounced, int(state.get("no_plan_bounce", 0) or 0))
+            if bounced == 0 and has_several_asks(user_text):
+                if ledger is not None:
+                    ledger.counters["no_plan_bounce"] = 1
+                    await asyncio.to_thread(get_ledger_store().save, ledger)
+                note = _no_plan_bounce_note(user_text)
+                return {
+                    "messages": _replace_task_ledger_note(messages, note),
+                    "next_node": NodeName.SUPERVISOR,
+                    "no_plan_bounce": 1,
+                    "task_check_nudge": True,
+                    "exit_cause": "",
+                }
+        return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
+
+    # Verify any pending completion claims.
+    any_accepted, refusal_notes = _verify_pending_claims(ledger, state)
+
+    # Active time accounting: accumulate only while running; freeze while waiting.
+    _accrue_active_time(ledger)
+
+    # Check if all steps are done or blocked.
+    if ledger.steps and all(s.status in ("done", "blocked") for s in ledger.steps):
+        ledger.spend["running_since"] = 0.0
+        ledger.task_state = "done"
+        ledger.stop_reason = ""
+        ledger.complete()
+        await asyncio.to_thread(get_ledger_store().save, ledger)
+        if exit_cause == "claim_check":
+            # Let the supervisor write the final user-facing answer now that all steps are verified done.
+            return {"next_node": NodeName.SUPERVISOR, "task_check_nudge": False, "exit_cause": ""}
+        return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
+
+    # Immediate claim verification from TOOL_WORKER (task_plan(action='done')):
+    # once verified and the next step is promoted to running, return to SUPERVISOR
+    # so the model can continue without counting a no_progress hop.
+    if exit_cause == "claim_check" and any_accepted:
+        ledger.counters["no_progress"] = 0
+        await asyncio.to_thread(get_ledger_store().save, ledger)
+        return {"next_node": NodeName.SUPERVISOR, "task_check_nudge": False, "exit_cause": ""}
+
+    # Hard exit causes stop the task honestly.
+    if exit_cause in _STOP_CAUSES:
+        ledger.spend["running_since"] = 0.0
+        ledger.task_state = "stopped"
+        ledger.stop_reason = exit_cause
+        ledger.touch()
+        await asyncio.to_thread(get_ledger_store().save, ledger)
+        return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
+
+    # Task budget caps stop the task honestly.
+    budget_hit = _budget_exceeded_reason(ledger)
+    if budget_hit:
+        ledger.spend["running_since"] = 0.0
+        ledger.task_state = "stopped"
+        ledger.stop_reason = budget_hit
+        ledger.touch()
+        await asyncio.to_thread(get_ledger_store().save, ledger)
+        return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
+
+    # Read-only conflict question (Spec section 4.2 & 13).
+    constraints = ledger.constraints or {}
+    read_only = bool(
+        constraints.get("read_only")
+        or state.get("read_only")
+        or "read_only" in (state.get("hard_constraints") or [])
+    )
+    if read_only and not constraints.get("asked"):
+        write_steps = [s for s in ledger.steps if s.kind in ("write", "external") and s.status not in ("done", "blocked")]
+        if write_steps:
+            ledger.constraints["read_only"] = True
+            ledger.constraints["asked"] = True
+            ledger.task_state = "waiting"
+            ledger.spend["running_since"] = 0.0
+            ledger.waiting_on = {"kind": "answer", "ref": "read_only"}
+            ledger.touch()
+            await asyncio.to_thread(get_ledger_store().save, ledger)
+            q_text = _read_only_question(user_text, write_steps)
+            return {
+                "messages": messages + [{"role": "assistant", "content": q_text}],
+                "next_node": NodeName.RESPOND,
+                "task_check_nudge": False,
+            }
+
+    # No-progress counter.
+    no_prog = 0 if any_accepted else int(ledger.counters.get("no_progress", 0) or 0) + 1
+    ledger.counters["no_progress"] = no_prog
+    if no_prog >= _MAX_NO_PROGRESS:
+        ledger.spend["running_since"] = 0.0
+        ledger.task_state = "stopped"
+        ledger.stop_reason = "no_progress"
+        ledger.touch()
+        await asyncio.to_thread(get_ledger_store().save, ledger)
+        return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
+
+    await asyncio.to_thread(get_ledger_store().save, ledger)
+
+    # Nudge back to SUPERVISOR naming the open step (never stack notes).
+    open_step = next((s for s in ledger.steps if s.status == "running"), None) or next(
+        (s for s in ledger.steps if s.status == "pending"), None
+    )
+    block = format_ledger_block(ledger)
+    extra: list[str] = []
+    if refusal_notes:
+        extra.append("Claim verification failed: " + " | ".join(refusal_notes))
+    if open_step is not None:
+        extra.append(
+            f"Open step: {open_step.id} ({open_step.kind}) — {open_step.title}. "
+            "Continue executing this step and close it via task_plan(action='done', ...)."
+        )
+    note_text = (block + "\n" + "\n".join(extra)).strip() if block else ("[KAZMA:TASK-LEDGER]\n" + "\n".join(extra))
+    return {
+        "messages": _replace_task_ledger_note(messages, note_text),
+        "next_node": NodeName.SUPERVISOR,
+        "task_check_nudge": True,
+        "exit_cause": "",
+    }

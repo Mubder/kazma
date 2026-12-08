@@ -188,6 +188,13 @@ async def run_voice_user_turn(
             from kazma_core.bounded_cancel import cancel_and_wait
 
             await cancel_and_wait(stale, what=f"stale voice turn of {thread_id[:12]}")
+    from kazma_core.agent.task_ledger import steer_running_task, steered_ack_text
+
+    if await asyncio.to_thread(steer_running_task, thread_id, user_text):
+        logger.info("[voice] steered running task thread=%s", thread_id[:12])
+        result.text = steered_ack_text(user_text)
+        return result
+
     if get_active_turn(thread_id) is not None and not get_active_turn(thread_id).done():
         logger.info("[voice] superseding in-flight turn thread=%s", thread_id[:12])
         old = cancel_turn(thread_id)

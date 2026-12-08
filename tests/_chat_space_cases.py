@@ -986,6 +986,52 @@ def tool_task_ledger_update(matrix: Matrix) -> None:
             assert get_ledger_store().active_for(thread_a).goal == f"goal {marks.a}"
 
 
+@case("tool:task_plan", ITEM)
+def tool_task_plan(matrix: Matrix) -> None:
+    from kazma_core.agent.task_ledger import get_ledger_store
+    from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+    from kazma_core.config_store import get_config_store
+
+    marks = matrix.plant("task_plan")
+    cs = get_config_store()
+    prev = cs.get("agent.task_runtime.enabled", False)
+    cs.set("agent.task_runtime.enabled", True, "agent")
+    try:
+        with _enforced():
+            thread_a, thread_b = _thread_of(matrix, "a"), _thread_of(matrix, "b")
+            with matrix.as_b(), _turn(thread_b):
+                _call(
+                    "task_plan",
+                    action="create",
+                    steps=[{"title": f"step {marks.b}", "kind": "read"}],
+                )
+            with matrix.as_a(), _turn(thread_b):
+                with pytest.raises(RefusedBeforeEffect):
+                    _call("task_plan", action="read_goal", offset=0)
+                with pytest.raises(RefusedBeforeEffect):
+                    _call(
+                        "task_plan",
+                        action="add",
+                        after="s1",
+                        steps=[{"title": f"step {marks.a}", "kind": "read"}],
+                    )
+                assert get_ledger_store().active_for(thread_b) is None
+                assert get_ledger_store().history(thread_b) == []
+            with matrix.as_b(), _turn(thread_b):
+                plan = get_ledger_store().active_for(thread_b)
+                assert plan is not None and any(marks.b in s.title for s in plan.steps)
+            with matrix.as_a(), _turn(thread_a):
+                _call(
+                    "task_plan",
+                    action="create",
+                    steps=[{"title": f"step {marks.a}", "kind": "read"}],
+                )
+                plan_a = get_ledger_store().active_for(thread_a)
+                assert plan_a is not None and any(marks.a in s.title for s in plan_a.steps)
+    finally:
+        cs.set("agent.task_runtime.enabled", prev, "agent")
+
+
 def _session_messages_case(tool: str, **arguments: Any) -> Callable[[Matrix], None]:
     """A tool that reads the running turn's own messages: each turn sees its
     own, and a turn of another space, in a context of its own, sees none."""
