@@ -251,3 +251,29 @@ def test_effect_uncertain_parks_without_retry_and_answers_en_ar(tmp_path, monkey
     finally:
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
+
+
+def test_an_approval_answer_never_resumes_an_unknown_outcome_park(tmp_path, monkeypatch):
+    """The 3a-3f review (2026-12-08): any approval Command resumed a task parked
+    on an unknown outcome, so the send could go on without the person's retry.
+    Only an approval park resumes; the control is an approval park."""
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.agent import task_parking as tp
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+    try:
+        for tid, wait in (("t-eff", {"kind": "effect_uncertain", "ref": "eff-1", "tool": "email_send"}),
+                          ("t-appr", {"kind": "approval", "ref": "gate-1"})):
+            led = store.get_or_create(tid)
+            led.task_id, led.task_state, led.waiting_on = f"task-{tid}", "waiting", wait
+            store.save(led)
+        assert tp.resume_parked_task("t-eff") is False
+        assert store.active_for("t-eff").task_state == "waiting"
+        assert tp.resume_parked_task("t-appr") is True
+        assert store.active_for("t-appr").task_state == "running"
+    finally:
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()

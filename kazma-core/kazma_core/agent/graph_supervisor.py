@@ -1919,6 +1919,14 @@ async def supervisor_node(
                 if led is None or not led.task_id or led.task_state in ("done", "stopped", "failed"):
                     return None, []
                 drained: list[str] = []
+                if led.waiting_on and led.waiting_on.get("kind") == "effect_uncertain":
+                    # The person's message may answer the unknown-outcome question
+                    # (retry / mark done / skip, EN and AR); anything else leaves the
+                    # wait and is steering. It was never read (the 3a-3f review).
+                    from kazma_core.agent.task_parking import _apply_effect_uncertain_answer
+
+                    if _apply_effect_uncertain_answer(led, last_user_content) is not None:
+                        _get_ledger_store().save(led)
                 if led.waiting_on and led.waiting_on.get("kind") == "answer" and led.waiting_on.get("ref") == "read_only":
                     from kazma_core.agent.task_check import apply_read_only_answer
 

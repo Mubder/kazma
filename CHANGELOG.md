@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: your answer to an unknown outcome is read (2026-12-08)
+
+- When a task waits on a send of unknown outcome, your next message is read as the answer (retry, mark done or skip, in English or Arabic); anything else stays steering and the wait stays. An approval answer no longer resumes such a task. Before, the answer was never read.
+
 ## Long tasks: after a restart, an unknown send is asked about (2026-12-08)
 
 - When a restart finds a send of unknown outcome, the task's origin chat now gets the question once (retry, mark done or skip). Before, the question was built and dropped, so nobody was asked.

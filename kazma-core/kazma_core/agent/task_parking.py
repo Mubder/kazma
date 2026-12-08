@@ -197,6 +197,10 @@ def resume_parked_task(thread_id: str) -> bool:
     led = store.active_for(thread_id)
     if led is None or not led.task_id or led.task_state != "waiting":
         return False
+    # Only an approval park is resumed by an approval answer: an unknown
+    # outcome waits for the person's own retry / done / skip (the 3a-3f review).
+    if not isinstance(led.waiting_on, dict) or led.waiting_on.get("kind") != "approval":
+        return False
     led.task_state = "running"
     led.waiting_on = {}
     led.touch()
