@@ -54,7 +54,7 @@ ROUTES = (
 )
 TOOLS = (
     "tool:context_info", "tool:discard_proposal", "tool:export_session", "tool:list_proposals",
-    "tool:save_proposal", "tool:task_ledger_update", "tool:update_scratchpad",
+    "tool:save_proposal", "tool:task_ledger_update", "tool:task_plan", "tool:update_scratchpad",
 )
 
 
@@ -115,9 +115,11 @@ def test_control_without_the_plan_guard_a_plan_is_read_and_replaced(matrix, monk
     from kazma_core.agent import task_ledger
 
     CASES["tool:task_ledger_update"].run(matrix)
+    CASES["tool:task_plan"].run(matrix)
     monkeypatch.setattr(task_ledger, "thread_refusal", lambda thread_id: None)
     monkeypatch.setattr(task_ledger, "require_thread", lambda thread_id: None)
     _fails("tool:task_ledger_update", matrix)
+    _fails("tool:task_plan", matrix)
 
 
 def test_control_a_task_store_with_no_space_answers_anothers_task(matrix, monkeypatch) -> None:
