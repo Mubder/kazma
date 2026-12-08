@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: the CLI plan card is read off the event loop (2026-12-08)
+
+- The CLI plan listener reads the plan in a worker thread before it prints. Before, that read of settings and the task ledger ran on the event loop.
+
 ## Long tasks: a swarm cancel is not reported done while the run goes on (2026-12-08)
 
 - Cancelling a swarm task returns false when the run is still going after the grace wait. The unknown ending is still recorded. Before, the cancel returned true, so the task was reported cancelled while the work continued.

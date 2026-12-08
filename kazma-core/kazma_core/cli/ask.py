@@ -670,18 +670,25 @@ async def _invoke_supervisor(
         drain_task = asyncio.create_task(_drain())
 
     from kazma_core.agent.plan_card import cli_event, reset_plan_listener, set_plan_listener
+    from kazma_core.background import spawn_background
     from kazma_core.language_lock import detect_user_language
 
     _plan_lang = "ar" if detect_user_language(prompt) == "ar" else "en"
 
-    def _on_plan(tid: str) -> None:
-        ev = cli_event(tid, _plan_lang)
+    async def _emit_plan(tid: str) -> None:
+        # The listener runs on the loop. The frame reads settings and the
+        # ledger, so that read happens in a worker thread before anything
+        # is printed (the web, gateway and A2A paths do the same).
+        ev = await asyncio.to_thread(cli_event, tid, _plan_lang)
         if not ev:
             return
         if on_event is not None:
             _emit(on_event, ev)
             return
         print(ev["text"], flush=True)
+
+    def _on_plan(tid: str) -> None:
+        spawn_background(_emit_plan(tid), name="cli-plan")
 
     _plan_tokens = set_plan_listener(_on_plan)
     token = set_current_thread_id(thread_id)

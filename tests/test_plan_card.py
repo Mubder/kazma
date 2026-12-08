@@ -7,6 +7,10 @@ these lines are the same words.
 
 from __future__ import annotations
 
+import ast
+import subprocess
+from pathlib import Path
+
 import pytest
 
 from kazma_core.agent.plan_card import (
@@ -132,6 +136,72 @@ async def test_apply_plan_edits_the_same_message() -> None:
     assert box.sent and "Running" in box.sent[0]
     assert box.edits and box.edits[0][0] == "m1" and "Done" in box.edits[0][1]
     assert await apply_plan(mouth, box, later, waiting=False, now=13, lang="en") == "skip"
+
+
+_PLAN_READS = frozenset({"frame_for", "cli_event"})
+_PRODUCT = ("kazma-core/", "kazma-gateway/", "kazma-ui/", "kazma-cli/", "kazma-tui/")
+_ROOT = Path(__file__).resolve().parents[1]
+
+# The CLI listener before this fix: it called the ledger read on the loop.
+_OLD_LISTENER = "def _on_plan(tid):\n    ev = cli_event(tid, 'en')\n    print(ev)\n"
+
+
+def _call_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return ""
+
+
+def _parents(tree: ast.AST) -> dict[ast.AST, ast.AST]:
+    found: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            found[child] = node
+    return found
+
+
+def plan_reads_on_the_caller(tree: ast.AST) -> list[str]:
+    """Calls of ``frame_for`` or ``cli_event``.
+
+    The call inside ``cli_event`` is that function. Every other call runs
+    on the caller's thread. A plan listener runs on the event loop, so the
+    read belongs in ``asyncio.to_thread`` (the name is passed, not called).
+    """
+    parents = _parents(tree)
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or _call_name(node.func) not in _PLAN_READS:
+            continue
+        owner: ast.AST | None = node
+        name = ""
+        while owner is not None:
+            owner = parents.get(owner)
+            if isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                name = owner.name
+                break
+        if name == "cli_event":
+            continue
+        found.append(f"{name or '<module>'}:{node.lineno}")
+    return found
+
+
+def test_a_plan_read_is_not_handed_to_the_caller() -> None:
+    """No product code calls the plan frame itself, except ``cli_event``.
+
+    The old CLI listener did, on the event loop. That planted body is caught.
+    """
+    assert plan_reads_on_the_caller(ast.parse(_OLD_LISTENER)) == ["_on_plan:2"]
+
+    raw = subprocess.check_output(["git", "ls-files", "-z", *_PRODUCT], cwd=_ROOT)
+    bad: list[str] = []
+    for name in raw.decode().split("\0"):
+        if not name.endswith(".py"):
+            continue
+        tree = ast.parse((_ROOT / name).read_text(encoding="utf-8"), filename=name)
+        bad.extend(f"{name}:{spot}" for spot in plan_reads_on_the_caller(tree))
+    assert bad == []
 
 
 def test_a2a_status_carries_steps_only_when_a_plan_exists() -> None:
