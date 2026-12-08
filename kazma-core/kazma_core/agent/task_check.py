@@ -35,7 +35,10 @@ __all__ = [
 
 _STOP_CAUSES = frozenset({"max_iter", "breaker", "budget", "failed", "terminal", "cancelled"})
 _MAX_SYNTHESIS_STEPS = 2
-_MIN_SYNTHESIS_CHARS = 200
+#: A synthesis claim's least output. 200 refused a real three-sentence
+#: summary (105 characters) and the task stopped (live burn-in, 2026-12-09);
+#: a bare "done" is still refused.
+_MIN_SYNTHESIS_CHARS = 60
 _MAX_NO_PROGRESS = 3
 
 _YES_RE = re.compile(

@@ -336,3 +336,64 @@ def test_a_claim_may_name_the_tool_and_each_call_closes_one_step():
     assert [s.status for s in led.steps[:3]] == ["done", "done", "done"]
     assert {led.steps[1].evidence["call_id"], led.steps[2].evidence["call_id"]} == {"call_00_b", "call_00_c"}
     assert led.steps[3].status != "done" and any("web_search" in r for r in refusals)
+
+
+def test_two_claims_in_one_hop_both_survive(runtime_on, monkeypatch):
+    """The model closed steps 2 and 3 in one hop. Both calls read the same
+    record and the second save dropped the first claim (live burn-in,
+    2026-12-09). The read is forced to interleave: both claims survive."""
+    import threading
+    import time
+
+    from kazma_core.agent import task_plan_tool as tpt
+    from kazma_core.agent.task_ledger import LedgerStep, get_ledger_store
+
+    store = get_ledger_store()
+    led = store.get_or_create("t-two-claims")
+    led.task_id, led.task_state = "task-two", "running"
+    led.steps = [LedgerStep(text=t, status=st, id=i, kind="read")
+                 for i, t, st in (("s1", "Clock", "running"), ("s2", "Python", "pending"), ("s3", "Node", "pending"))]
+    store.save(led)
+    real_get = store.get_or_create
+
+    def _slow_read(thread_id, tenant_id=None):
+        copy = real_get(thread_id, tenant_id)
+        time.sleep(0.2)  # the other call reads the same record meanwhile
+        return copy
+
+    monkeypatch.setattr(store, "get_or_create", _slow_read)
+    errors: list[BaseException] = []
+
+    def _claim(step: str, call: str) -> None:
+        try:
+            tpt._execute_task_plan_sync(thread_id="t-two-claims", action="done", step_id=step, call_id=call)
+        except BaseException as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_claim, args=a) for a in (("s2", "c-py"), ("s3", "c-node"))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert errors == []
+    claims = {s.id: s.pending_claim.get("call_id") for s in real_get("t-two-claims").steps}
+    assert claims["s2"] == "c-py" and claims["s3"] == "c-node"
+
+
+def test_a_short_summary_closes_its_step_and_a_bare_done_does_not():
+    """200 characters refused a real three-sentence summary (105) and the task
+    stopped (live burn-in, 2026-12-09)."""
+    from kazma_core.agent.task_check import _verify_pending_claims
+    from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+
+    summary = ("It is 01:08 on 9 December in Kuwait. Python 3.15.3 is the latest stable release. "
+               "Node.js 26 is LTS.")
+    led = TaskLedger(thread_id="t-synth", task_id="task-synth", task_state="running", steps=[
+        LedgerStep(text="Summary", status="running", id="s1", kind="synthesis",
+                   pending_claim={"kind": "synthesis", "output": summary}),
+        LedgerStep(text="Again", status="pending", id="s2", kind="synthesis",
+                   pending_claim={"kind": "synthesis", "output": "done"}),
+    ])
+    accepted, refusals = _verify_pending_claims(led, {"iteration": 1, "tool_results": {}})
+    assert accepted is True and led.steps[0].status == "done"
+    assert led.steps[1].status != "done" and any("synthesis output" in r for r in refusals)

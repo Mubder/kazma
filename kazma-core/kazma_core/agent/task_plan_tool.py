@@ -11,6 +11,7 @@ import asyncio
 from contextvars import ContextVar, Token
 import json
 import logging
+import threading
 import time
 import uuid
 from typing import Any
@@ -36,6 +37,12 @@ __all__ = [
 ]
 
 _current_task_iteration: ContextVar[int] = ContextVar("_current_task_iteration", default=0)
+
+#: One plan write at a time: each reads the task's record, changes it and
+#: saves it, and two of the model's calls in one hop (closing steps 2 and 3
+#: together) read the same record, so the second save dropped the first
+#: claim (live burn-in, 2026-12-09). A write takes milliseconds.
+_PLAN_WRITE = threading.Lock()
 
 
 def _persist(store: Any, led: TaskLedger) -> None:
@@ -439,6 +446,30 @@ def _execute_task_plan_sync(
             f"Error: unknown action {action!r}; expected one of {sorted(_VALID_ACTIONS)}"
         )
 
+    with _PLAN_WRITE:
+        return _apply_task_plan(
+            thread_id, act, steps=steps, after=after, step_id=step_id, into=into,
+            call_id=call_id, output=output, reason=reason, offset=offset, preset=preset,
+            current_iter=current_iter,
+        )
+
+
+def _apply_task_plan(
+    thread_id: str,
+    act: str,
+    *,
+    steps: list[dict[str, Any]] | None,
+    after: str,
+    step_id: str,
+    into: list[dict[str, Any]] | None,
+    call_id: str,
+    output: str,
+    reason: str,
+    offset: int,
+    preset: str | None,
+    current_iter: int,
+) -> str:
+    """One action on the task's record, read and saved under ``_PLAN_WRITE``."""
     store = get_ledger_store()
     try:
         led = store.get_or_create(thread_id)

@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Long tasks: two step claims in one hop both count; a short summary closes its step (2026-12-09)
+
+- The plan tool's writes take turns. The model closed two steps in one hop; both calls read the same task record, and the second save dropped the first claim, so the step stayed open and the task stopped (live burn-in).
+- A summary step closes on at least 60 characters of output (was 200): a real three-sentence summary of 105 characters was refused and the task stopped. A bare "done" is still refused.
+
 ## Long tasks: a refused step claim is logged (2026-12-09)
 
 - Each claim the task check refuses is logged (the step, the reason), as the model is told. A task that stopped with nothing done said why only to the model (live burn-in).
