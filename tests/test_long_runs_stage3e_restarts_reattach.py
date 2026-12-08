@@ -256,6 +256,7 @@ async def test_a_restart_inside_30_minutes_still_parks_a_started_send(tmp_path, 
     tid = "t-restart-recent"
     led = store.get_or_create(tid)
     led.task_id, led.task_state, led.task_created_at = "task-rs-9", "running", 100.0
+    led.origin = {"platform": "telegram", "chat": "4242"}
     led.budget = {"preset": "standard", "max_active_s": 3600}
     store.save(led)
     try:
@@ -272,13 +273,19 @@ async def test_a_restart_inside_30_minutes_still_parks_a_started_send(tmp_path, 
 
         monkeypatch.setattr(tr, "continue_turn", _fake_continue)
         monkeypatch.setattr(tr, "_find_cut_turns", _legacy_sees_it)
+        from kazma_core.agent import task_parking as tp
+        asked: list[tuple[str, str, str]] = []
+        tp._register_parking_notifier(lambda p, c, t: (asked.append((p, c, t)), True)[1])
         tr._left.clear()
         graph = _FakeGraph({tid: _FakeSnap(values={"messages": [], "task_status": "in_progress"})})
         await tr.resume_cut_turns(lambda: graph, lambda: _EmptyCheckpointer(), delay_s=0.0)
         assert resumed == [], "a started send must never be continued"
         parked = store.active_for(tid)
         assert parked.task_state == "waiting" and parked.waiting_on.get("kind") == "effect_uncertain"
+        # The question reached the origin chat once (it was built and dropped).
+        assert len(asked) == 1 and "email_send" in asked[0][2]
     finally:
+        tp._register_parking_notifier(None)
         tr._left.clear()
         tl.reset_ledger_store()
         cs_mod.reset_config_store()

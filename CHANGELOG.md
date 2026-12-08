@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: after a restart, an unknown send is asked about (2026-12-08)
+
+- When a restart finds a send of unknown outcome, the task's origin chat now gets the question once (retry, mark done or skip). Before, the question was built and dropped, so nobody was asked.
+
 ## Long tasks: an end note or a restart stop never writes forgotten text back (2026-12-08)
 
 - The end-of-job note and the restart's budget and asker-left stops write only their own fields, read inside the write, and nothing when a forget or a Stop moved the task since. Before, they saved a whole stale copy, which could put a forgotten goal back; the note is also skipped then, so it never quotes forgotten text.

@@ -449,12 +449,18 @@ async def _resume_runtime_tasks(
             unknown=unknown,
         )
         if unknown:
-            await asyncio.to_thread(
+            parked, question = await asyncio.to_thread(
                 _park_task_effect_uncertain,
                 tid,
                 unknown[0],
                 tool_name=unknown[0],
             )
+            # The question goes to the origin chat once (the 3a-3f review: it
+            # was built and dropped, so nobody was ever asked).
+            if parked is not None and question:
+                from kazma_core.agent.task_parking import notify_origin
+
+                await notify_origin(parked, question)
             _left[tid] = turn
             logger.warning(
                 "[turn_resume] runtime task thread=%s has uncertain effect (%s); parked without retry",

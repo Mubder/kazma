@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "notify_approval_parked",
+    "notify_origin",
     "park_task_for_approval",
     "record_active_seconds",
     "resume_parked_task",
@@ -142,14 +143,13 @@ def park_task_for_approval(thread_id: str, gate_id: str) -> tuple[bool, TaskLedg
     return True, led, not already
 
 
-async def notify_approval_parked(ledger: TaskLedger) -> bool:
-    """Send ONE paused notice to *ledger*'s origin chat and mark it notified."""
-    if not ledger.task_id:
-        return False
+async def notify_origin(ledger: TaskLedger, text: str) -> bool:
+    """Send *text* once to *ledger*'s origin chat; True when it was delivered.
+
+    A web origin has no chat to send to: its page shows the parked task."""
     origin = ledger.origin if isinstance(ledger.origin, dict) else {}
     platform = str(origin.get("platform") or "").strip().lower()
     chat = str(origin.get("chat") or "").strip()
-    text = _format_approval_paused_note(ledger)
     sent = False
     if platform and chat:
         if _parking_notifier is not None:
@@ -167,6 +167,15 @@ async def notify_approval_parked(ledger: TaskLedger) -> bool:
                 sent = not send_failed(ans)
             except (RuntimeError, ValueError, OSError, LookupError, TypeError, AttributeError):
                 logger.warning("[task_parking] failed to notify %s:%s", platform, chat, exc_info=True)
+    return sent
+
+
+async def notify_approval_parked(ledger: TaskLedger) -> bool:
+    """Send ONE paused notice to *ledger*'s origin chat and mark it notified."""
+    if not ledger.task_id:
+        return False
+    sent = await notify_origin(ledger, _format_approval_paused_note(ledger))
+
     # Mark notified even if web-only so we never spam on every watchdog tick.
     def _mark() -> None:
         store = get_ledger_store()
