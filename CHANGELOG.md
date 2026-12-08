@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a restart writes a task as the person who asked (2026-12-08)
+
+- After a restart, the budget stop, the asker-left stop and the unknown-outcome park run as that person, in their space. An asker who cannot be read is not written with nothing bound. Before, those writes ran unbound, so with Spaces enforced they could touch another space's task. The boot listing of every space's running tasks is unchanged.
+
 ## Long tasks: a restart keeps waiting while a child still runs (2026-12-08)
 
 - After a restart, re-attach waits again, each wait still bounded at 600 seconds, until every child run is finished or the task's `stop_gen` moves. Before, one 600-second wait that was still running fell through and the graph continued while the child kept running.

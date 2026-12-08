@@ -240,10 +240,12 @@ async def _end_archived_cut_turn(graph: Any, turn: CutTurn) -> bool:
 
 
 async def _whose_turn_goes_on(thread_id: str) -> tuple[Any, str]:
-    """``(whose, "")`` for a cut turn that may go on as its asker, or
-    ``(None, words)`` when it may not: its asker left its space, or who it is
-    cannot be read now. ``(None, "")`` while the install does not enforce
-    Spaces (nothing is read or bound)."""
+    """``(whose, "")`` for a cut turn that may go on as its asker.
+
+    ``(whose, words)`` when the asker left the space: the caller stops the
+    task, still bound to that space. ``(None, words)`` when who it is cannot
+    be read: the caller writes nothing unbound. ``(None, "")`` while the
+    install does not enforce Spaces (nothing is read or bound)."""
     from kazma_core.spaces.scope import spaces_enforced
 
     if not spaces_enforced():
@@ -265,7 +267,7 @@ async def _whose_turn_goes_on(thread_id: str) -> tuple[Any, str]:
                        thread_id[:12], exc_info=True)
         return None, "Whose turn this is cannot be read right now; try again."
     if left:
-        return None, "The person who started this turn is no longer in its space, so it does not go on."
+        return whose, "The person who started this turn is no longer in its space, so it does not go on."
     return whose, ""
 
 
@@ -412,6 +414,7 @@ async def _resume_runtime_tasks(
     from kazma_core.agent.task_ledger import get_ledger_store
     from kazma_core.agent.task_parking import _park_task_effect_uncertain
     from kazma_core.background import spawn_background
+    from kazma_ui.hitl_answerers import as_the_asker
 
     store = get_ledger_store()
     with install_statements("every space's running long tasks, listed at a start"):
@@ -422,13 +425,22 @@ async def _resume_runtime_tasks(
         tid = led.thread_id
         if not tid or tid in already_seen:
             continue
+        # Every ledger read and write below is the asker's. The boot listing
+        # above stays cross-space on purpose. An asker who cannot be read is
+        # not written with nothing bound.
+        whose, refusal = await _whose_turn_goes_on(tid)
+        # A left asker is still named (bound below). An asker who cannot be
+        # read is not written with nothing bound.
+        identity_unread = whose is None and bool(refusal) and "no longer in its space" not in refusal
         # Check active-time budget (no 30-minute window for runtime tasks).
         max_active_s = float((led.budget or {}).get("max_active_s") or 0)
         spent_active_s = float((led.spend or {}).get("active_s") or 0)
         if max_active_s > 0 and spent_active_s >= max_active_s:
             if handled is not None:
                 handled.add(tid)
-            await asyncio.to_thread(store.set_stopped, tid, "budget", stop_gen=int(led.stop_gen or 0))
+            if not identity_unread:
+                with as_the_asker(whose):
+                    await asyncio.to_thread(store.set_stopped, tid, "budget", stop_gen=int(led.stop_gen or 0))
             continue
 
         cfg = {"configurable": {"thread_id": tid, "checkpoint_ns": ""}}
@@ -464,12 +476,15 @@ async def _resume_runtime_tasks(
             unknown=unknown,
         )
         if unknown:
-            parked, question = await asyncio.to_thread(
-                _park_task_effect_uncertain,
-                tid,
-                unknown[0],
-                tool_name=unknown[0],
-            )
+            parked, question = None, ""
+            if not identity_unread:
+                with as_the_asker(whose):
+                    parked, question = await asyncio.to_thread(
+                        _park_task_effect_uncertain,
+                        tid,
+                        unknown[0],
+                        tool_name=unknown[0],
+                    )
             # The question goes to the origin chat once (the 3a-3f review: it
             # was built and dropped, so nobody was ever asked).
             if parked is not None and question:
@@ -484,11 +499,12 @@ async def _resume_runtime_tasks(
             )
             continue
 
-        # Verify asker is still in space before resuming or re-attaching.
-        _, refusal = await _whose_turn_goes_on(tid)
+        # The asker was resolved above. One who left is stopped in their
+        # space; one who cannot be read is left untouched.
         if refusal:
             if "no longer in its space" in refusal:
-                await asyncio.to_thread(store.set_stopped, tid, "asker_left", stop_gen=int(led.stop_gen or 0))
+                with as_the_asker(whose):
+                    await asyncio.to_thread(store.set_stopped, tid, "asker_left", stop_gen=int(led.stop_gen or 0))
             continue
 
         active_children = [

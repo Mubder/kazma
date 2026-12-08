@@ -359,3 +359,176 @@ async def test_reattach_keeps_waiting_while_the_child_runs(tmp_path, monkeypatch
         assert len(waits) == 1
     finally:
         tl.reset_ledger_store()
+
+
+def _ledger_writes_outside_asker(source: str) -> list[str]:
+    """Names of ledger writes in ``_resume_runtime_tasks`` that sit outside
+    ``with as_the_asker(...)``. The boot listing is not one of these writes."""
+    import ast
+
+    tree = ast.parse(source)
+    parents: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+    bad: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or node.name != "_resume_runtime_tasks":
+            continue
+        for sub in ast.walk(node):
+            if not isinstance(sub, ast.Call):
+                continue
+            func = sub.func
+            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+            if name not in {"set_stopped", "_park_task_effect_uncertain"}:
+                continue
+            cur: ast.AST | None = sub
+            bound = False
+            while cur is not None and cur is not node:
+                if isinstance(cur, ast.With):
+                    for item in cur.items:
+                        call = item.context_expr
+                        if isinstance(call, ast.Call):
+                            fn = call.func
+                            called = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
+                            if called == "as_the_asker":
+                                bound = True
+                cur = parents.get(cur)
+            if not bound:
+                bad.append(name)
+    return bad
+
+
+@pytest.mark.asyncio
+async def test_resume_ledger_writes_run_as_the_asker(tmp_path, monkeypatch):
+    """A restart's budget stop, asker-left stop and effect_uncertain park run
+    as the asker. Another space's row is not written (the control), and an
+    asker who cannot be read is not written with nothing bound."""
+    import inspect
+
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import effect_journal as ej
+    from kazma_core.agent import task_ledger as tl
+    from kazma_core.spaces import scope as scope_mod
+    from kazma_core.spaces import threads
+    from kazma_ui import turn_resume as tr
+    from kazma_ui.hitl_answerers import GateWhose
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+    space_a, space_b = "space-a", "space-b"
+    threads.record_thread("t-bind-budget", space_a, "alice")
+    threads.record_thread("t-bind-left", space_a, "alice")
+    threads.record_thread("t-bind-uncertain", space_a, "alice")
+    threads.record_thread("t-bind-other", space_a, "alice")
+    threads.record_thread("t-bind-unread", space_a, "alice")
+
+    def _row(tid: str, **extra: Any):
+        led = store.get_or_create(tid)
+        led.task_id = f"task-{tid}"
+        led.task_state = "running"
+        led.budget = {"preset": "standard", "max_active_s": 3600}
+        led.spend = {"steps": 1, "tokens": 1, "cost_usd": 0.0, "unpriced_calls": 0, "active_s": 1.0}
+        for key, value in extra.items():
+            setattr(led, key, value)
+        store.save(led)
+
+    _row("t-bind-budget", budget={"preset": "standard", "max_active_s": 60},
+         spend={"steps": 1, "tokens": 1, "cost_usd": 0.0, "unpriced_calls": 0, "active_s": 61.0})
+    _row("t-bind-left")
+    _row("t-bind-uncertain", task_created_at=100.0)
+    _row("t-bind-other", budget={"preset": "standard", "max_active_s": 60},
+         spend={"steps": 1, "tokens": 1, "cost_usd": 0.0, "unpriced_calls": 0, "active_s": 90.0})
+    _row("t-bind-unread", budget={"preset": "standard", "max_active_s": 60},
+         spend={"steps": 1, "tokens": 1, "cost_usd": 0.0, "unpriced_calls": 0, "active_s": 90.0})
+
+    seen: list[tuple[str, tuple[str, str] | None]] = []
+
+    real_stop = store.set_stopped
+
+    def _spy_stop(thread_id: str, reason: str, *, stop_gen: int) -> bool:
+        bound = scope_mod.current_scope()
+        seen.append((f"stop:{thread_id}:{reason}", None if bound is None else (bound.space_id, bound.asker)))
+        return real_stop(thread_id, reason, stop_gen=stop_gen)
+
+    monkeypatch.setattr(store, "set_stopped", _spy_stop)
+    from kazma_core.agent import task_parking as tp
+
+    real_park = tp._park_task_effect_uncertain
+
+    def _spy_park(*args: Any, **kwargs: Any):
+        bound = scope_mod.current_scope()
+        seen.append(("park", None if bound is None else (bound.space_id, bound.asker)))
+        return real_park(*args, **kwargs)
+
+    monkeypatch.setattr(tp, "_park_task_effect_uncertain", _spy_park)
+    ej._EffectJournal(tmp_path / "tool_effects.db").begin("eff-bind", "hash-bind", "t-bind-uncertain", "email_send")
+
+    alice = GateWhose(space_id=space_a, asker="alice", tools=())
+    bob = GateWhose(space_id=space_b, asker="bob", tools=())
+
+    async def _whose(tid: str):
+        if tid == "t-bind-left":
+            return alice, "The person who started this turn is no longer in its space, so it does not go on."
+        if tid == "t-bind-other":
+            return bob, ""
+        if tid == "t-bind-unread":
+            return None, "Whose turn this is cannot be read right now; try again."
+        return alice, ""
+
+    monkeypatch.setattr(scope_mod, "spaces_enforced", lambda: True)
+    monkeypatch.setattr(tr, "_whose_turn_goes_on", _whose)
+    monkeypatch.setattr(tr, "continue_turn", _no_continue)
+    graph = _FakeGraph({
+        tid: _FakeSnap(values={"messages": [], "task_status": "in_progress"})
+        for tid in ("t-bind-left", "t-bind-uncertain", "t-bind-budget", "t-bind-other", "t-bind-unread")
+    })
+    try:
+        await tr.resume_cut_turns(lambda: graph, lambda: _EmptyCheckpointer(), delay_s=0.0)
+        assert store.active_for("t-bind-budget").task_state == "stopped"
+        assert store.active_for("t-bind-budget").stop_reason == "budget"
+        assert store.active_for("t-bind-left").stop_reason == "asker_left"
+        parked = store.active_for("t-bind-uncertain")
+        assert parked.task_state == "waiting" and parked.waiting_on.get("kind") == "effect_uncertain"
+        # The other space's binding cannot write space-a's row.
+        assert store.active_for("t-bind-other").task_state == "running"
+        # Nothing bound: the row is left running.
+        assert store.active_for("t-bind-unread").task_state == "running"
+        assert ("stop:t-bind-unread:budget", None) not in seen
+        assert ("stop:t-bind-budget:budget", (space_a, "alice")) in seen
+        assert ("stop:t-bind-left:asker_left", (space_a, "alice")) in seen
+        assert ("park", (space_a, "alice")) in seen
+        assert ("stop:t-bind-other:budget", (space_b, "bob")) in seen
+
+        src = inspect.getsource(tr._resume_runtime_tasks)
+        assert _ledger_writes_outside_asker(src) == []
+        planted = "def _resume_runtime_tasks():\n    store.set_stopped('t', 'budget', stop_gen=0)\n"
+        assert _ledger_writes_outside_asker(planted) == ["set_stopped"]
+    finally:
+        tr._left.clear()
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()
+
+
+async def _no_continue(graph: Any, turn: Any, *, drive: Any = None):
+    return False, "not continued"
+
+
+@pytest.mark.asyncio
+async def test_an_asker_who_left_is_still_named(monkeypatch):
+    """The stop for an asker who left must still know which space to bind."""
+    from kazma_core.spaces import identity
+    from kazma_core.spaces import scope as scope_mod
+    from kazma_ui import turn_resume as tr
+    from kazma_ui import hitl_answerers
+
+    monkeypatch.setattr(scope_mod, "spaces_enforced", lambda: True)
+    monkeypatch.setattr(
+        hitl_answerers, "whose_turn", lambda thread_id: hitl_answerers.GateWhose("space-a", "alice", ())
+    )
+    monkeypatch.setattr(identity, "asker_left", lambda space_id, asker: True)
+    whose, refusal = await tr._whose_turn_goes_on("t-left-named")
+    assert whose is not None and whose.space_id == "space-a" and whose.asker == "alice"
+    assert "no longer in its space" in refusal
