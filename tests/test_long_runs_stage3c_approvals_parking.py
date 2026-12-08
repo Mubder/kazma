@@ -344,6 +344,9 @@ def test_effect_uncertain_parks_without_retry_and_answers_en_ar(tmp_path, monkey
         # Unrelated steering text does NOT clear the wait.
         assert tp._apply_effect_uncertain_answer(parked, "Also cc Ahmed") is None
         assert parked.task_state == "waiting"
+        assert tp._answer_phrase("Retry!") == "retry"
+        assert tp._answer_phrase("  mark   done. ") == "mark done"
+        assert tp._answer_phrase("تخطى.") == "تخطى"
 
         # "mark done" resolves s1 as done and advances s2 to running.
         assert tp._apply_effect_uncertain_answer(parked, "mark done") == "done"

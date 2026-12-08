@@ -9,7 +9,7 @@ chat-app stop, A2A cancel, chat delete/space erase):
    ``stop_gen`` is dropped immediately.
 2. Cancels every entry in ``child_runs`` (``research``, ``swarm``, ``crawl``)
    with a bound on each wait (``bounded_cancel.cancel_and_wait`` /
-   ``asyncio.wait_for``).
+   ``wait_for_bounded``).
 3. Settles any open gates for the thread (``settle_thread_gates_async``).
 
 When ``agent.task_runtime.enabled`` is off, returns immediately without
@@ -24,7 +24,7 @@ from typing import Any
 
 from kazma_core.agent.task_ledger import get_ledger_store
 from kazma_core.agent.task_runtime_config import task_runtime_enabled
-from kazma_core.bounded_cancel import cancel_and_wait
+from kazma_core.bounded_cancel import cancel_and_wait, wait_for_bounded
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +76,7 @@ async def _cancel_swarm_child(child_id: str, *, wait_s: float) -> bool:
     try:
         res = cancel_fn(child_id)
         if asyncio.iscoroutine(res) or hasattr(res, "__await__"):
-            await asyncio.wait_for(res, timeout=wait_s)
+            await wait_for_bounded(res, wait_s, what=f"swarm child {child_id}")
         return True
     except _STOP_ERRORS:
         logger.warning("[task_stop] swarm cancel_task(%s) failed", child_id, exc_info=True)

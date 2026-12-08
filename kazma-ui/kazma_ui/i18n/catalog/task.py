@@ -17,12 +17,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "so I did not retry it automatically. Reply: retry, mark done, or skip."
         ),
         "ar": (
-            "نتيجة {label} غير مؤكدة (توقفت قبل التأكيد)، لذلك لم أعد تنفيذها تلقائياً. "
+            "نتيجة الأداة ({label}) غير مؤكدة (توقفت قبل التأكيد)، لذلك لم أعد تنفيذها تلقائياً. "
             "أجب بـ: أعد المحاولة، أو تم، أو تخطى."
         ),
     },
     "task.child_end": {
         "en": "Background {kind} job ({child_id}) finished ({state}).",
-        "ar": "انتهت مهمة {kind} الخلفية ({child_id}) بالحالة ({state}).",
+        "ar": "انتهت المهمة الخلفية ({kind}، {child_id}) بالحالة ({state}).",
     },
 }

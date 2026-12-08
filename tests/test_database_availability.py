@@ -521,6 +521,8 @@ DECLARED = {
     "kazma-core/kazma_core/agent/supervisor_watchdog.py::heartbeat_ticker._tick": _ONE_REQUEST,
     "kazma-core/kazma_core/agent/tool_builtins/system.py::register_system_tools.check_swarm_task":
         _ONE_REQUEST,
+    # One tool call's poll of its own child run. timeout_s bounds the wait.
+    "kazma-core/kazma_core/agent/child_run_tool.py::wait_for_child_run_impl": _ONE_REQUEST,
     "kazma-core/kazma_core/documents/worker.py::DocumentWorker._heartbeat": _ONE_REQUEST,
     # One upload's wait while X processes a video (bounded by wait_s).
     "kazma-core/kazma_core/x_api/client.py::XClient.upload_media": _ONE_REQUEST,

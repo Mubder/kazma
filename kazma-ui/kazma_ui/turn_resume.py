@@ -386,6 +386,94 @@ async def _reattach_and_continue(
         _current_thread_id.reset(tok)
 
 
+async def _continue_running_task(
+    graph: Any,
+    store: Any,
+    led: Any,
+    tid: str,
+    whose: Any,
+    refusal: str,
+    identity_unread: bool,
+    values: dict[str, Any],
+    snapshot: Any,
+    drive: Any,
+) -> int:
+    """Park an uncertain effect, stop an asker who left, or continue the task.
+
+    Returns 1 when the task was continued. An unknown effect is parked and
+    not continued.
+    """
+    from kazma_core.agent.task_parking import _park_task_effect_uncertain
+    from kazma_core.background import spawn_background
+    from kazma_ui.hitl_answerers import as_the_asker
+
+    # Check effect journal FIRST: any 'started' receipt -> park effect_uncertain, never re-run.
+    since = float(led.task_created_at or 0.0) or _created_epoch(values.get("created_at"))
+    unknown = await asyncio.to_thread(_open_effects, tid, since)
+    origin = led.origin if isinstance(led.origin, dict) else {}
+    routing = values.get("_gateway") or {}
+    platform = str(origin.get("platform") or routing.get("platform") or "web").lower()
+    target = str(routing.get("delivery_target") or "")
+    if not target and platform in _CHAT_APPS and origin.get("chat"):
+        chat_val = str(origin.get("chat"))
+        target = chat_val if chat_val.startswith(f"{platform}:") else f"{platform}:{chat_val}"
+
+    turn = CutTurn(
+        thread_id=tid,
+        at=float(led.updated_at or time.time()),
+        next=tuple(getattr(snapshot, "next", ()) or ()),
+        platform=platform,
+        target=target,
+        user_text=_last_user_text(values.get("messages") or []) or (led.goal or "")[:200],
+        unknown=unknown,
+    )
+    if unknown:
+        parked, question = None, ""
+        if not identity_unread:
+            with as_the_asker(whose):
+                parked, question = await asyncio.to_thread(
+                    _park_task_effect_uncertain,
+                    tid,
+                    unknown[0],
+                    tool_name=unknown[0],
+                )
+        # The question goes to the origin chat once (the 3a-3f review: it
+        # was built and dropped, so nobody was ever asked).
+        if parked is not None and question:
+            from kazma_core.agent.task_parking import notify_origin
+
+            await notify_origin(parked, question)
+        _left[tid] = turn
+        logger.warning(
+            "[turn_resume] runtime task thread=%s has uncertain effect (%s); parked without retry",
+            tid[:12],
+            ", ".join(unknown),
+        )
+        return 0
+
+    # The asker was resolved above. One who left is stopped in their
+    # space; one who cannot be read is left untouched.
+    if refusal:
+        if "no longer in its space" in refusal:
+            with as_the_asker(whose):
+                await asyncio.to_thread(store.set_stopped, tid, "asker_left", stop_gen=int(led.stop_gen or 0))
+        return 0
+
+    active_children = [
+        c for c in (led.child_runs or [])
+        if isinstance(c, dict)
+        and str(c.get("state") or "").lower() in ("pending", "running", "queued", "resuming")
+    ]
+    if active_children:
+        spawn_background(
+            _reattach_and_continue(graph, turn, active_children, drive=drive),
+            name=f"reattach-{tid[:12]}",
+        )
+        return 1
+    started, _ = await continue_turn(graph, turn, drive=drive)
+    return int(bool(started))
+
+
 async def _resume_runtime_tasks(
     graph: Any,
     *,
@@ -412,8 +500,6 @@ async def _resume_runtime_tasks(
         return 0
 
     from kazma_core.agent.task_ledger import get_ledger_store
-    from kazma_core.agent.task_parking import _park_task_effect_uncertain
-    from kazma_core.background import spawn_background
     from kazma_ui.hitl_answerers import as_the_asker
 
     store = get_ledger_store()
@@ -455,72 +541,9 @@ async def _resume_runtime_tasks(
         if handled is not None:
             handled.add(tid)
 
-        # Check effect journal FIRST: any 'started' receipt -> park effect_uncertain, never re-run.
-        since = float(led.task_created_at or 0.0) or _created_epoch(values.get("created_at"))
-        unknown = await asyncio.to_thread(_open_effects, tid, since)
-        origin = led.origin if isinstance(led.origin, dict) else {}
-        routing = values.get("_gateway") or {}
-        platform = str(origin.get("platform") or routing.get("platform") or "web").lower()
-        target = str(routing.get("delivery_target") or "")
-        if not target and platform in _CHAT_APPS and origin.get("chat"):
-            chat_val = str(origin.get("chat"))
-            target = chat_val if chat_val.startswith(f"{platform}:") else f"{platform}:{chat_val}"
-
-        turn = CutTurn(
-            thread_id=tid,
-            at=float(led.updated_at or time.time()),
-            next=tuple(getattr(snapshot, "next", ()) or ()),
-            platform=platform,
-            target=target,
-            user_text=_last_user_text(values.get("messages") or []) or (led.goal or "")[:200],
-            unknown=unknown,
+        continued += await _continue_running_task(
+            graph, store, led, tid, whose, refusal, identity_unread, values, snapshot, drive,
         )
-        if unknown:
-            parked, question = None, ""
-            if not identity_unread:
-                with as_the_asker(whose):
-                    parked, question = await asyncio.to_thread(
-                        _park_task_effect_uncertain,
-                        tid,
-                        unknown[0],
-                        tool_name=unknown[0],
-                    )
-            # The question goes to the origin chat once (the 3a-3f review: it
-            # was built and dropped, so nobody was ever asked).
-            if parked is not None and question:
-                from kazma_core.agent.task_parking import notify_origin
-
-                await notify_origin(parked, question)
-            _left[tid] = turn
-            logger.warning(
-                "[turn_resume] runtime task thread=%s has uncertain effect (%s); parked without retry",
-                tid[:12],
-                ", ".join(unknown),
-            )
-            continue
-
-        # The asker was resolved above. One who left is stopped in their
-        # space; one who cannot be read is left untouched.
-        if refusal:
-            if "no longer in its space" in refusal:
-                with as_the_asker(whose):
-                    await asyncio.to_thread(store.set_stopped, tid, "asker_left", stop_gen=int(led.stop_gen or 0))
-            continue
-
-        active_children = [
-            c for c in (led.child_runs or [])
-            if isinstance(c, dict)
-            and str(c.get("state") or "").lower() in ("pending", "running", "queued", "resuming")
-        ]
-        if active_children:
-            spawn_background(
-                _reattach_and_continue(graph, turn, active_children, drive=drive),
-                name=f"reattach-{tid[:12]}",
-            )
-            continued += 1
-        else:
-            started, _ = await continue_turn(graph, turn, drive=drive)
-            continued += int(bool(started))
     return continued
 
 

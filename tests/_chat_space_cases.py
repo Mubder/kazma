@@ -1050,6 +1050,12 @@ def tool_wait_for_child_run(matrix: Matrix) -> None:
                 sess_b = rs.create_session(f"topic {marks.b}")
                 rs.update_session(sess_b.id, status="done", summary=f"summary {marks.b}")
             with matrix.as_a(), _turn(thread_a):
+                # A wait refuses until a runtime task is active. Plant one so
+                # the space check below is the refusal, not the missing task.
+                led = get_ledger_store().get_or_create(thread_a)
+                led.task_id = f"task-{marks.a}"
+                led.task_state = "running"
+                get_ledger_store().save(led)
                 # Space A cannot read Space B's research session.
                 with pytest.raises(RefusedBeforeEffect):
                     _call("wait_for_child_run", kind="research", id=sess_b.id, timeout_s=0)

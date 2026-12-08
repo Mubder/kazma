@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
 from typing import Any, Awaitable, Callable
 
@@ -40,18 +39,29 @@ __all__ = [
 _Notifier = Callable[[str, str, str], Awaitable[bool] | bool]
 _parking_notifier: _Notifier | None = None
 
-_RETRY_RE = re.compile(
-    r"^\s*(?:retry|try\s+again|re-?run|run\s+again|أعد|اعادة|إعادة|كرر|أعد\s+المحاولة|حاول\s+مجدداً|حاول\s+مرة\s+أخرى)\s*[.!?؟]*\s*$",
-    re.IGNORECASE,
-)
-_DONE_RE = re.compile(
-    r"^\s*(?:mark\s+done|done|already\s+done|it\s+succeeded|succeeded|تم|منجز|اكتمل|تمت|اعتبرها\s+منجزة)\s*[.!?؟]*\s*$",
-    re.IGNORECASE,
-)
-_SKIP_RE = re.compile(
-    r"^\s*(?:skip|ignore|block|تخطى|تجاوز|تجاهل|اتركها)\s*[.!?؟]*\s*$",
-    re.IGNORECASE,
-)
+def _answer_phrase(text: str) -> str:
+    """The answer with runs of space collapsed and trailing punctuation removed.
+
+    A phrase set, not a pattern with overlapping space quantifiers: those grew
+    faster than the answer (the regex sweep).
+    """
+    body = " ".join(str(text or "").split())
+    while body and body[-1] in ".!?؟":
+        body = body[:-1].rstrip()
+    return body.casefold()
+
+
+_RETRY_PHRASES = frozenset({
+    "retry", "try again", "rerun", "re-run", "run again",
+    "أعد", "اعادة", "إعادة", "كرر", "أعد المحاولة", "حاول مجدداً", "حاول مرة أخرى",
+})
+_DONE_PHRASES = frozenset({
+    "mark done", "done", "already done", "it succeeded", "succeeded",
+    "تم", "منجز", "اكتمل", "تمت", "اعتبرها منجزة",
+})
+_SKIP_PHRASES = frozenset({
+    "skip", "ignore", "block", "تخطى", "تجاوز", "تجاهل", "اتركها",
+})
 
 
 def _register_parking_notifier(notifier: _Notifier | None) -> None:
@@ -291,11 +301,12 @@ def _apply_effect_uncertain_answer(ledger: TaskLedger, user_text: str) -> str | 
     if not text:
         return None
     decision: str | None = None
-    if _RETRY_RE.match(text):
+    phrase = _answer_phrase(text)
+    if phrase in _RETRY_PHRASES:
         decision = "retry"
-    elif _DONE_RE.match(text):
+    elif phrase in _DONE_PHRASES:
         decision = "done"
-    elif _SKIP_RE.match(text):
+    elif phrase in _SKIP_PHRASES:
         decision = "skip"
     if decision is None:
         return None

@@ -417,7 +417,7 @@ Protected files: `chat.js` (`_paintApprovalGroup`, `_paintHitlSlotCard`,
 an active runtime task (`task_ledgers.task_id != ''`, `task_state` in
 `running`/`waiting`), `register_gate` sets the gate's TTL to
 `agent.task_runtime.approval_wait_hours` (default 24 hours) instead of the
-30-minute default. When `safety.hitl.approval_timeout_seconds` elapses,
+30-minute default. When that shorter approval timeout elapses,
 `hitl_timeout.py` parks the task (`task_state = waiting`,
 `waiting_on = {kind: approval, ref: gate_id}`) and sends one paused notice to
 the origin chat without denying the card. Only after `approval_wait_hours`

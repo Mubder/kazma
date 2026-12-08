@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: the linux check's gates (2026-12-08)
+
+- A swarm cancel uses a bounded wait. An answer to an unknown outcome is a phrase, so it does not grow with the answer. The restart pass is split so the new function stays under the complexity line. A database error while reading a chat's stop generation is caught as a store error, logged, and the turn goes on. The child-run wait is one request's poll. The Arabic park and end notes no longer place a word after a name. `wait_for_child_run` is in the tool catalog in both languages. The agents piece no longer names a setting the module does not define. The space check plants a runtime task first, then refuses the other space's research.
+
 ## Long tasks: stage 3 and 4 cases run on every mouth that can reach them (2026-12-08)
 
 - Stop at step 3, an approval answered on another mouth, the approval window, a restart during a send, a restart during research, and a research child that is waited on now run in English and Arabic through each mouth whose code actually starts that case. A mouth with no such call is named and not pretended. Web abort stops the long task before the memory rewind. Before, the rewind scrubbed the ledger first, Stop found no active row, and the child research run kept going.

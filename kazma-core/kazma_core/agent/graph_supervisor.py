@@ -317,9 +317,13 @@ async def supervisor_node(
     _stop_gen_patch: dict[str, Any] = {}
     _sg_tid = str(state.get("thread_id") or "").strip()
     if _sg_tid:
+        import sqlite3
+
+        from kazma_core.db.pg_helpers import store_errors
+
         try:
             _cur_sg = await asyncio.to_thread(_get_ledger_store().latest_stop_gen, _sg_tid)
-        except Exception:
+        except (OSError, sqlite3.Error, *store_errors()):
             # Main does not read this with the switch off, so a database error
             # there is not fatal. The turn goes on without a scrub.
             logger.warning(
