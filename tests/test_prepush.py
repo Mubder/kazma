@@ -6,6 +6,7 @@ the refusals. Each has the case it must not get wrong beside the case it must.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import os
 import subprocess
@@ -313,7 +314,83 @@ def test_the_gates_run_on_linux_with_the_near_files_and_here_when_asked(monkeypa
     runs = {name: note(name) for name in ("tests", "linux", "browser")}
     assert _run_main(monkeypatch, tmp_path, **runs) == 0
     assert seen == {"tests": ["tests/test_a.py"], "linux": ["tests/test_a.py", "tests/test_b.py"],
-                    "browser": ["tests/e2e/test_c.py"]}
+                    "browser": ["tests/e2e/test_c.py", "tests/e2e/test_d.py"]}
+
+
+@pytest.mark.parametrize(("changed", "near", "every", "expected"), [
+    (("kazma-core/kazma_core/x_api/client.py",), False, False, ["tests/e2e/test_d.py"]),
+    (("kazma-ui/kazma_ui/static/js/chat.js",), False, False, ["tests/e2e/test_c.py", "tests/e2e/test_d.py"]),
+    (("tests/e2e/conftest.py",), False, False, ["tests/e2e/test_c.py", "tests/e2e/test_d.py"]),
+    (("kazma-core/kazma_core/x_api/client.py",), False, True, ["tests/e2e/test_c.py", "tests/e2e/test_d.py"]),
+    (("kazma-ui/kazma_ui/static/js/chat.js",), True, False, ["tests/e2e/test_d.py"]),
+])
+def test_every_browser_file_runs_when_the_pages_changed_and_the_near_ones_when_not(
+        monkeypatch, tmp_path, capsys, changed, near, every, expected):
+    seen: dict[str, list[str]] = {}
+
+    def run(part, files, *_):
+        seen["browser"] = files
+        part.ok = True
+
+    assert _run_main(monkeypatch, tmp_path, changed=changed, near=near, all_browsers=every, browser=run) == 0
+    assert seen["browser"] == expected
+    said = "the web UI did not change" in capsys.readouterr().out
+    assert said == (len(expected) == 1)
+
+
+def test_control_a_name_that_only_looks_like_the_web_ui_is_not_it():
+    assert not prepush.touches_ui(["kazma-core/kazma_core/kazma-ui.md", "docs/kazma-ui/x.md", "tests/test_e2e.py"])
+    assert prepush.touches_ui(["kazma-ui/kazma_ui/app.py"])
+
+
+@pytest.mark.parametrize("text", [
+    "from kazma_core.agent.tool_registry import TOOL_TIERS",
+    "from kazma_core.spaces import features",
+    "import kazma_core.spaces.tools as tools",
+    "from kazma_core import store_registry",
+    "from kazma_ui.route_scopes import ROUTE_SCOPES",
+    "from kazma_core.config_defaults import RETIRED",
+    "from tests import _x_space_cases",
+    "import _chat_space_cases",
+    'PAGES = REPO / "docs" / "website-pages.json"',
+])
+def test_a_test_that_reads_a_register_is_a_gate(text):
+    assert prepush.register_gates({"tests/test_a.py": text}) == ["tests/test_a.py"]
+
+
+@pytest.mark.parametrize("text", [
+    "MY_TOOL_TIERS_COPY = {}",  # a name that only contains one
+    "from kazma_core.spaces.featureset import x",
+    "space_cases_count = 3",
+    "from kazma_core.x_api import client",
+])
+def test_control_a_test_that_reads_no_register_is_not(text):
+    assert prepush.register_gates({"tests/test_a.py": text}) == []
+
+
+def test_the_register_gates_that_turned_main_red_are_in_the_plan():
+    """Each turned main's CI red in the week of 2026-12-07 after a branch passed prepush."""
+    gates = set(prepush.plan_files("HEAD", 40)["gates"])
+    assert {"tests/test_space_matrix.py", "tests/test_feature_grants.py", "tests/test_shipped_config_defaults.py",
+            "tests/test_chat_state_spaces.py", "tests/test_x_account_spaces.py", "tests/test_store_registry.py",
+            "tests/test_static_gates.py"} <= gates
+
+
+def test_commit_is_the_light_check_and_the_whole_prepush_is_the_default(monkeypatch):
+    seen: list[tuple[list[str], float]] = []
+    monkeypatch.setattr(prepush, "find_python", lambda: Path(sys.executable))
+    monkeypatch.setattr(prepush, "prepare_environment", lambda python: None)
+    monkeypatch.setattr(prepush, "only_one", lambda: contextlib.nullcontext(True))
+    monkeypatch.setattr(prepush, "other_runs", list)
+    monkeypatch.setattr(prepush, "imports_this_checkout", lambda python: "")
+    monkeypatch.setattr(prepush, "run_parts", lambda args, parts: seen.append((parts, args.near_minutes)) or 0)
+    assert prepush.main(["--commit"]) == 0
+    assert prepush.main([]) == 0
+    assert prepush.main(["--commit", "--near-minutes", "2", "--skip", "readme"]) == 0
+    assert seen == [(list(prepush.COMMIT_PARTS), prepush.COMMIT_NEAR_MINUTES),
+                    (list(prepush.PARTS), prepush.NEAR_MINUTES),
+                    (["tests", "ruff"], 2.0)]
+    assert "linux" not in prepush.COMMIT_PARTS and "browser" not in prepush.COMMIT_PARTS
 
 
 # ── a part that fails is said ────────────────────────────────────────────
@@ -336,10 +413,12 @@ def test_the_failing_tests_and_their_tracebacks_are_what_is_said():
 
 
 def _run_main(monkeypatch, tmp_path, *, cores: int | None = None, schedule: dict | None = None,
-              held: list[int] | None = None, **parts) -> int:
+              held: list[int] | None = None, changed: tuple[str, ...] = ("kazma-ui/kazma_ui/a.py",),
+              near: bool = False, all_browsers: bool = False, **parts) -> int:
     """run_parts with the plan and the parts stubbed. The machine's setting
     is *schedule* (never the real ``.kazma``), and a hold is noted in *held*,
-    never made: the test process keeps its cores."""
+    never made: the test process keeps its cores. The change is *changed*:
+    by default one under the web UI, so every browser file runs."""
     import fast_test
 
     monkeypatch.setattr(fast_test, "read_schedule", lambda: schedule)
@@ -347,15 +426,15 @@ def _run_main(monkeypatch, tmp_path, *, cores: int | None = None, schedule: dict
     monkeypatch.setattr(prepush, "LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr(prepush, "lower_priority", lambda: None)
     monkeypatch.setattr(prepush, "plan_files", lambda base, minutes: {
-        "changed": ["a"], "near": ["tests/test_a.py"], "left": [], "gates": ["tests/test_b.py"],
-        "browser": ["tests/e2e/test_c.py"], "browser near": []})
+        "changed": list(changed), "near": ["tests/test_a.py"], "left": [], "gates": ["tests/test_b.py"],
+        "browser": ["tests/e2e/test_c.py", "tests/e2e/test_d.py"], "browser near": ["tests/e2e/test_d.py"]})
     monkeypatch.setattr(prepush, "untracked_files", list)
     for name, run in parts.items():
         monkeypatch.setattr(prepush, f"run_{name}", run)
     import argparse
 
-    args = argparse.Namespace(base="x", near=False, near_minutes=1.0, whole=False, gates_here=False, list=False,
-                              processes=None, browsers=None, cores=cores)
+    args = argparse.Namespace(base="x", near=near, all_browsers=all_browsers, commit=False, near_minutes=1.0,
+                              whole=False, gates_here=False, list=False, processes=None, browsers=None, cores=cores)
     return prepush.run_parts(args, [p for p in prepush.PARTS if p in parts])
 
 

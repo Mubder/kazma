@@ -146,8 +146,10 @@ come from `kazma_core.paths` (§37, §38).
 **Tests and commits**
 
 - Before every push: `python scripts/prepush.py` (about 15 minutes: the tests
-  near the change here and on Linux, the gates that read source, every browser
-  file, ruff, bandit, README). A whole stage also runs the full suite once:
+  near the change here and on Linux, the gates that read source or a register,
+  the browser files near the change (every one when `kazma-ui/` changed), ruff,
+  bandit, README). Once per branch, on its last commit; a commit in the middle
+  gets `prepush.py --commit` (a few minutes). A whole stage also runs the full suite once:
   `python scripts/fast_test.py` (no `--chunks`, never pytest-xdist) or
   `prepush.py --whole`. Never start a second suite over a running one, and do
   not edit files while it runs (testing-2).

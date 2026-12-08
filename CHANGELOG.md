@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Prepush once per branch, a light check per commit (2026-12-08)
+
+- **`prepush.py --commit`** is the check of a commit in the middle of a branch: the near tests here (5 measured minutes of them), ruff and the readme part, a few minutes. The whole prepush runs once, on the branch's last commit. A branch of six commits no longer waits for six whole runs.
+- **The register gates always run on Linux.** A test that reads a register of the "Declare what you add" table (tool tiers, Spaces features and tools, stores, routes, settings, alerts, sweeps, kinds of run, turn notes, shipped defaults, the Spaces cases) runs with the source gates. These are the Spaces matrix, feature grants, shipped defaults and part inventories that turned main's CI red four times this week. No changed file is near them.
+- **Browser files near the change.** Every browser file runs only when `kazma-ui/` or `tests/e2e/` changed, or with `--all-browsers`. Otherwise prepush runs the near ones and CI's Playwright shards run the rest.
+
 ## Quiet mention polls read less (2026-12-08)
 
 - X reads while nobody mentions you drop from about 290 a day to a few dozen. A mention page shorter than the size asked for is the end, so the empty second page is not read. After three polls with no new mention the wait doubles each time up to one hour, and the health block shows that wait. A new mention, Refresh, or a settings save returns to the configured interval. The cursor rule is unchanged.
