@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a turn whose memory quotes outside text can still plan (2026-12-09)
+
+- The memory-poisoning rule asks before every effect once recalled memory quotes a page, a file or a forward. The long task's own plan tool writes only the task's record, so every long task in such a turn stopped at an approval for its own plan (live burn-in). `task_plan` alone is exempt; every action a step takes still asks, and drafts, the scratchpad and real writes still ask.
+
 ## Long tasks: a request with several parts is told to plan first (2026-12-09)
 
 - With the runtime on, a request with several parts and no task yet gets a note on the turn's first call, in the person's language: record the steps with task_plan before any other work. Told only after its answer (the no-plan bounce), the model answered all the parts, then sent a second answer saying everything was done, and that second answer was the one shown (live burn-in). The bounce stays as the fallback.

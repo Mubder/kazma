@@ -247,3 +247,19 @@ async def test_a_request_with_several_parts_is_told_to_plan_first(runtime_on, mo
     assert words in await _first_prompt(monkeypatch, text, runtime_on=True)
     assert "task_plan" not in await _first_prompt(monkeypatch, "What is 2 + 2?", runtime_on=True)
     assert words not in await _first_prompt(monkeypatch, text, runtime_on=False)
+
+
+def test_a_tainted_turn_lets_the_task_plan_itself_and_still_asks_for_effects():
+    """The memory-poisoning rule asks before every effect once recalled memory
+    quotes outside text. ``task_plan`` writes only the task's own record, and
+    every long task in such a turn stopped at an approval for its own plan
+    (live burn-in, 2026-12-09). Drafts, the scratchpad and real writes still
+    ask (the controls), and the exemption stays this one tool."""
+    from kazma_core.safety.outside_text_fetch import TASK_BOOKKEEPING, OutsideText, memory_taint_asks
+
+    seen = OutsideText(read=True, memory=True)
+    assert TASK_BOOKKEEPING == frozenset({"task_plan"})
+    assert memory_taint_asks("task_plan", {"action": "create", "steps": []}, seen, "plan it") is False
+    for tool in ("update_scratchpad", "x_draft_posts", "file_write", "task_ledger_update"):
+        assert memory_taint_asks(tool, {}, seen, "plan it") is True, tool
+    assert memory_taint_asks("task_plan", {}, OutsideText(), "plan it") is False
