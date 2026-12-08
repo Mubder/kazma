@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -235,3 +236,49 @@ async def test_reattach_waits_as_the_asker_and_not_for_one_who_left(monkeypatch)
     monkeypatch.setattr(tr, "_whose_turn_goes_on", _left)
     await tr._reattach_and_continue(object(), turn, child)
     assert seen == [("space-b", "bob")], "an asker who left must not be re-attached"
+
+
+@pytest.mark.asyncio
+async def test_a_restart_inside_30_minutes_still_parks_a_started_send(tmp_path, monkeypatch):
+    """The 3a-3f review (2026-12-08): inside 30 minutes the legacy cut-turn
+    pass took the thread first (Continue offered) and the runtime pass skipped
+    it, so a ``started`` receipt was never parked. The runtime pass now runs
+    first and the legacy pass leaves its threads alone."""
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import effect_journal as ej
+    from kazma_core.agent import task_ledger as tl
+    from kazma_ui import turn_resume as tr
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+    store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+    tid = "t-restart-recent"
+    led = store.get_or_create(tid)
+    led.task_id, led.task_state, led.task_created_at = "task-rs-9", "running", 100.0
+    led.budget = {"preset": "standard", "max_active_s": 3600}
+    store.save(led)
+    try:
+        ej._EffectJournal(tmp_path / "tool_effects.db").begin("eff-send-9", "hash-9", tid, "email_send")
+        resumed: list[str] = []
+
+        async def _fake_continue(graph: Any, turn: Any, *, drive: Any = None):
+            resumed.append(turn.thread_id)
+            return True, "continued"
+
+        async def _legacy_sees_it(checkpointer: Any, graph: Any, *, archived: list) -> list:
+            return [tr.CutTurn(thread_id=tid, at=time.time(), next=("supervisor",), platform="web",
+                               target="", user_text="send it")]
+
+        monkeypatch.setattr(tr, "continue_turn", _fake_continue)
+        monkeypatch.setattr(tr, "_find_cut_turns", _legacy_sees_it)
+        tr._left.clear()
+        graph = _FakeGraph({tid: _FakeSnap(values={"messages": [], "task_status": "in_progress"})})
+        await tr.resume_cut_turns(lambda: graph, lambda: _EmptyCheckpointer(), delay_s=0.0)
+        assert resumed == [], "a started send must never be continued"
+        parked = store.active_for(tid)
+        assert parked.task_state == "waiting" and parked.waiting_on.get("kind") == "effect_uncertain"
+    finally:
+        tr._left.clear()
+        tl.reset_ledger_store()
+        cs_mod.reset_config_store()

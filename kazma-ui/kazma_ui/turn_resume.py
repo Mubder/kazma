@@ -374,6 +374,7 @@ async def _resume_runtime_tasks(
     *,
     already_seen: set[str],
     drive: Any = None,
+    handled: set[str] | None = None,
 ) -> int:
     """Resume ``running`` runtime ledger tasks after a restart (Spec §12).
 
@@ -383,6 +384,10 @@ async def _resume_runtime_tasks(
     - Runs as the asker in the asker's space; if the asker left, stops the task
       with ``asker_left`` (no fallback to owner).
     - Active ``child_runs`` re-attach through ``wait_for_child_run_impl``.
+    - Every thread this pass acts on is added to *handled*, so the legacy
+      cut-turn pass never offers Continue for it (the 3a-3f review: a restart
+      inside 30 minutes made the legacy pass take the thread first, and a
+      ``started`` receipt was never parked).
     """
     from kazma_core.agent.task_runtime_config import task_runtime_enabled
 
@@ -406,6 +411,8 @@ async def _resume_runtime_tasks(
         max_active_s = float((led.budget or {}).get("max_active_s") or 0)
         spent_active_s = float((led.spend or {}).get("active_s") or 0)
         if max_active_s > 0 and spent_active_s >= max_active_s:
+            if handled is not None:
+                handled.add(tid)
             def _stop_budget(l=led) -> None:
                 l.task_state = "stopped"
                 l.stop_reason = "budget"
@@ -425,6 +432,8 @@ async def _resume_runtime_tasks(
             continue
         if str(values.get("task_status") or "") == "abandoned":
             continue
+        if handled is not None:
+            handled.add(tid)
 
         # Check effect journal FIRST: any 'started' receipt -> park effect_uncertain, never re-run.
         since = float(led.task_created_at or 0.0) or _created_epoch(values.get("created_at"))
@@ -504,9 +513,13 @@ async def resume_cut_turns(graph_getter: Any, checkpointer_getter: Any, *, delay
         return 0
     continued = 0
     archived: list[CutTurn] = []
-    seen_threads: set[str] = set()
+    # Runtime tasks first: their pass parks a started receipt and never offers
+    # Continue; the legacy pass below leaves every thread it took alone.
+    runtime_handled: set[str] = set()
+    continued += await _resume_runtime_tasks(graph, already_seen=set(), handled=runtime_handled)
     for turn in await _find_cut_turns(checkpointer, graph, archived=archived):
-        seen_threads.add(turn.thread_id)
+        if turn.thread_id in runtime_handled:
+            continue
         if turn.safe:
             started, _ = await continue_turn(graph, turn)
             continued += started
@@ -516,7 +529,7 @@ async def resume_cut_turns(graph_getter: Any, checkpointer_getter: Any, *, delay
                            "unknown, so it waits for the owner (Continue or Close)",
                            turn.thread_id[:12], ", ".join(turn.unknown))
     for turn in archived:
-        seen_threads.add(turn.thread_id)
+        if turn.thread_id in runtime_handled:
+            continue
         await _end_archived_cut_turn(graph, turn)
-    continued += await _resume_runtime_tasks(graph, already_seen=seen_threads)
     return continued

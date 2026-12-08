@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a quick restart still parks an unknown send (2026-12-08)
+
+- At start, running long tasks are resumed before the older cut-turn pass, and that pass leaves their threads alone. Before, a restart within 30 minutes let the older pass offer Continue first, and a send of unknown outcome was never parked.
+
 ## Long tasks: A2A cancel and an expired approval stop the task (2026-12-08)
 
 - An A2A `tasks/cancel` now stops the thread the task runs on (`a2a-<id>`), with its child runs. Before, it stopped `a2a:<id>`, where no task runs.
