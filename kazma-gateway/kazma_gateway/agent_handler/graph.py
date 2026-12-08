@@ -2197,37 +2197,7 @@ def create_graph_handler(
             )
 
             # ── Invoke graph ───────────────────────────────────────
-            # Long-task progress heartbeats: supervisor can send mid-turn
-            # status via this sender (ContextVar).
-            _lt_progress_token = None
             _plan_tokens = None
-            try:
-                from kazma_core.agent.long_task import (
-                    reset_progress_sender,
-                    set_progress_sender,
-                )
-
-                async def _long_progress(text: str) -> None:
-                    try:
-                        pctx = await _store.get(thread_id) or msg.context_metadata
-                        ptext, pctx2 = _prepare_tg_outbound(msg, text, pctx)
-                        await manager.send(
-                            OutboundMessage(
-                                target_id=_build_target_id(msg.platform, pctx2),
-                                text=ptext,
-                                context_metadata=pctx2,
-                            )
-                        )
-                    except Exception:
-                        logger.debug(
-                            "[agent-handler] long-task progress send failed",
-                            exc_info=True,
-                        )
-
-                _lt_progress_token = set_progress_sender(_long_progress)
-            except Exception:
-                _lt_progress_token = None
-
             try:
                 from kazma_core.agent.plan_card import (
                     PlanMouth,
@@ -2650,13 +2620,6 @@ def create_graph_handler(
                         reset_plan_listener(_plan_tokens)
                     except (ValueError, RuntimeError):
                         logger.debug("[agent-handler] plan listener reset skipped", exc_info=True)
-                if _lt_progress_token is not None:
-                    try:
-                        from kazma_core.agent.long_task import reset_progress_sender
-
-                        reset_progress_sender(_lt_progress_token)
-                    except Exception:
-                        pass
 
         # ── Lazy TTL eviction ──────────────────────────────────────
         # Opportunistically prune sessions that have been inactive longer than

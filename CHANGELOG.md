@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks, stage 6: a turn no longer posts the old progress line (2026-12-09)
+
+- The gateway no longer asks the supervisor to send a "still working" line every five rounds. A running task still shows its plan card.
+
 ## Long tasks, stage 6: a turn's budgets no longer come from the old waves (2026-12-09)
 
 - The chat, deep and research presets, the mission hard wall, and the old `/long` writer are gone. A turn that is not a task turn uses Settings `agent.max_iterations` (5–100) and the hop count from that number. A preset does not raise or lower it. The repetition detector lives with the other loop checks.
