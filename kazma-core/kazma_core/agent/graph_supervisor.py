@@ -2031,9 +2031,9 @@ async def supervisor_node(
             # The owner's reasoning level for chat (agent/chat_reasoning.py).
             # Spec 4.2: a TASK_CHECK nudge hop runs with reasoning turned down.
             if state.get("task_check_nudge"):
-                from kazma_core.agent.chat_reasoning import _reasoning_kwargs_for
+                from kazma_core.agent.chat_reasoning import nudge_reasoning_kwargs
 
-                _reasoning = _reasoning_kwargs_for(turn_llm, "low")
+                _reasoning = await nudge_reasoning_kwargs(turn_llm)
             else:
                 _reasoning = await chat_reasoning_kwargs(turn_llm)
             for attempt in range(1, cfg["max_attempts"] + 1):

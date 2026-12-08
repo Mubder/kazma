@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: the nudge hop never turns the model's reasoning up (2026-12-08)
+
+- When a long task sends the model back (to plan, or to finish a step), that call used reasoning "low". In a chat whose reasoning is off, that turned DeepSeek's thinking on mid-turn, and DeepSeek refused the call because the turn's earlier answers had no reasoning to pass back: the turn failed with "HTTP 400". Found in the live burn-in. The hop now uses the chat's own level turned down: off stays off, the provider's default stays default, high and max go to low.
+
 ## Long tasks run in a chat kept out of memory (2026-12-08)
 
 - "Don't remember this chat" keeps Kazma's memory out of the chat; it no longer stops the chat's long tasks. The task record is the chat's own working state, like its history: it stays while the chat exists, and forgetting the chat (or its past, when it is kept out) clears it and stops the task. Before, the record was cleared every turn, so no long task could run in such a chat (owner's decision after the live burn-in).
