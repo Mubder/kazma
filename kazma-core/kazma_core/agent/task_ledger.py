@@ -231,6 +231,11 @@ class TaskLedger:
     constraints: dict[str, Any] = field(default_factory=_default_constraints)
     steer_inbox: list[str] = field(default_factory=list)
     task_created_at: float = 0.0
+    #: The row as this copy read it (``None`` for a ledger made in code):
+    #: :meth:`TaskLedgerStore.save` writes the copy back only while the row
+    #: still has this ``stop_gen`` and was not stopped since.
+    _read_stop_gen: int | None = field(default=None, repr=False, compare=False)
+    _read_task_state: str = field(default="", repr=False, compare=False)
 
     # ── mutation helpers (the ONLY sanctioned writers) ────────────────
 
@@ -458,7 +463,22 @@ class TaskLedger:
             constraints=constraints,
             steer_inbox=[str(x) for x in _loads_list(row.get("steer_inbox", "[]"))],
             task_created_at=float(row.get("task_created_at", 0) or 0),
+            _read_stop_gen=int(row.get("stop_gen", 0) or 0),
+            _read_task_state=str(row.get("task_state", "") or ""),
         )
+
+
+def _moved_since_read(ledger: TaskLedger, stored: Any) -> bool:
+    """True when the row *ledger* was read from is gone, forgotten, has a
+    newer ``stop_gen`` (a forget, an abort or a Stop) or was stopped since
+    (``set_stopped`` keeps the generation)."""
+    if stored is None:
+        return True
+    if int(stored[0] or 0) != int(ledger._read_stop_gen or 0):
+        return True
+    if str(stored[1] or "") == "forgotten":
+        return True
+    return str(stored[2] or "") == "stopped" and ledger._read_task_state != "stopped"
 
 
 # ── Store ─────────────────────────────────────────────────────────────
@@ -494,11 +514,39 @@ class TaskLedgerStore:
             finally:
                 conn.close()
 
-    def save(self, ledger: TaskLedger) -> None:
+    def save(self, ledger: TaskLedger) -> bool:
+        """Write *ledger*'s whole row; False when nothing was written.
+
+        A copy read from the store is written back only while its row is as
+        it was read: the same ``stop_gen``, not forgotten, and not stopped
+        since. A forget, an abort or a Stop between the read and this write
+        wins and the stale copy is dropped: written back, it returned the
+        forgotten goal, steps and steers and set the task running again (the
+        2026-12-08 review: Stop and the supervisor's step answers did). The
+        check and the write are one transaction. ``stop_gen`` never goes down:
+        a new ledger on a thread whose old row was scrubbed keeps the old
+        generation, so a later forget still strips the checkpoint.
+        """
+        tid = str(ledger.thread_id)
         with self._lock:
             conn = self._connect()
             try:
+                conn.execute("BEGIN IMMEDIATE")
+                stored = conn.execute(
+                    "SELECT stop_gen, status, task_state FROM task_ledgers WHERE thread_id = ?",
+                    (tid,),
+                ).fetchone()
+                if ledger._read_stop_gen is not None and _moved_since_read(ledger, stored):
+                    conn.rollback()
+                    logger.info(
+                        "[task-ledger] a stale copy of thread %s was not written: "
+                        "it was forgotten or stopped after this copy was read",
+                        tid,
+                    )
+                    return False
                 row = ledger.to_row()
+                if stored is not None:
+                    row["stop_gen"] = max(int(row["stop_gen"]), int(stored[0] or 0))
                 conn.execute(
                     "INSERT OR REPLACE INTO task_ledgers "
                     "(thread_id, tenant_id, status, goal, next_action, steps, "
@@ -517,6 +565,11 @@ class TaskLedgerStore:
                 conn.commit()
             finally:
                 conn.close()
+        # The copy now matches its row, so it may be written again.
+        ledger.stop_gen = int(row["stop_gen"])
+        ledger._read_stop_gen = ledger.stop_gen
+        ledger._read_task_state = str(ledger.task_state or "")
+        return True
 
     def scrub_thread(
         self,
@@ -754,12 +807,14 @@ class TaskLedgerStore:
                 conn.close()
         return [TaskLedger.from_row(r) for r in rows]
 
-    def find_by_child_run(self, kind: str, child_id: str) -> list[TaskLedger]:
+    def find_by_child_run(self, kind: str, child_id: str, *, child_space: str = "") -> list[TaskLedger]:
         """Runtime ledgers whose ``child_runs`` has this exact *(kind, child_id)*.
 
-        With Spaces enforced, only the bound space's ledger: the same child id
-        in another space is not this task's, and nothing is bound means nothing
-        is returned. With Spaces off, every matching ledger is returned, as before.
+        With Spaces enforced, only one space's ledger: *child_space*, the
+        space the child job itself records (a job that ends after a restart
+        runs with nothing bound), else the bound space. The same child id in
+        another space is not this task's; with neither, nothing is returned.
+        With Spaces off, every matching ledger is returned, as before.
         """
         k = str(kind or "").strip().lower()
         cid = str(child_id or "").strip()
@@ -770,9 +825,9 @@ class TaskLedgerStore:
         space_id: str | None = None
         if spaces_enforced():
             bound = current_scope()
-            if bound is None or not bound.space_id:
+            space_id = str(child_space or "").strip() or (bound.space_id if bound is not None else "")
+            if not space_id:
                 return []
-            space_id = bound.space_id
         sql = "SELECT * FROM task_ledgers WHERE task_id != ''"
         params: list[Any] = []
         if space_id is not None:
@@ -879,8 +934,7 @@ def steer_running_task(thread_id: str, text: str) -> bool:
         return False
     led.steer_inbox.append(msg[:2000])
     led.touch()
-    store.save(led)
-    return True
+    return store.save(led)
 
 
 def _default_path() -> Path:

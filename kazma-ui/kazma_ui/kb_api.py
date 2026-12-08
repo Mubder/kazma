@@ -674,6 +674,14 @@ def create_kb_router() -> APIRouter:
                             if exc.code != 'policy_error':
                                 raise
                     await finish_owned(call(release_unclaimed))
+                    # A long task waiting on this crawl as a child run hears
+                    # that it ended (the 2026-12-08 review: crawls had no note).
+                    from kazma_core.agent.child_run_tool import note_crawl_ended
+
+                    try:
+                        await note_crawl_ended(job_id)
+                    except (RuntimeError, ValueError, OSError, LookupError):
+                        logger.warning("[kb_api] crawl %s: child-run end note failed", job_id, exc_info=True)
 
             spawn_background(_run(), name=f"kb-crawl:{job_id}")
             dispatched = True

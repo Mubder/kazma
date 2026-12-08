@@ -241,7 +241,7 @@ async def test_an_end_note_after_a_forget_writes_nothing_back(tmp_path, monkeypa
         store.scrub_thread("t-note-forgot", reason="forgotten")
         real_find = store.find_by_child_run
         monkeypatch.setattr(store, "find_by_child_run",
-                            lambda kind, cid: [stale] if cid == "rs-t-note-forgot" else real_find(kind, cid))
+                            lambda kind, cid, **kw: [stale] if cid == "rs-t-note-forgot" else real_find(kind, cid, **kw))
         await crt.deliver_child_run_end_note("research", "rs-t-note-forgot", "done")
         cur = store.active_for("t-note-forgot")  # the forget closed the row
         assert cur is None or "ZEPHYR" not in (cur.goal or "")
@@ -297,9 +297,11 @@ def test_child_attach_sites_require_a_runtime_task():
             assert fn is not None
             sites.append((rel, call.lineno, _calls(fn)))
     files = sorted({rel for rel, _, _ in sites})
+    # Stop marks its cancelled children with ``set_child_run_state`` (one
+    # column, fenced by ``stop_gen``) since the 2026-12-08 review, so the tool
+    # is the only site left.
     assert files == [
         "kazma-core/kazma_core/agent/child_run_tool.py",
-        "kazma-core/kazma_core/agent/task_stop.py",
     ]
     for rel, _lineno, calls in sites:
         if rel.endswith("child_run_tool.py"):
@@ -604,9 +606,9 @@ async def test_research_error_and_cancel_send_the_child_end_note(tmp_path, monke
     sent: list[str] = []
     real = crt.deliver_child_run_end_note
 
-    async def _spy(kind, child_id, state, *, summary="", stop_gen=None):
+    async def _spy(kind, child_id, state, *, summary="", stop_gen=None, child_space=""):
         calls.append((kind, child_id, state, stop_gen))
-        return await real(kind, child_id, state, summary=summary, stop_gen=stop_gen)
+        return await real(kind, child_id, state, summary=summary, stop_gen=stop_gen, child_space=child_space)
 
     monkeypatch.setattr(crt, "deliver_child_run_end_note", _spy)
     crt._register_end_note_sender(lambda _p, chat, _t: (sent.append(chat), True)[1])
@@ -698,9 +700,9 @@ async def test_swarm_ending_sends_the_child_end_note_and_a_pause_does_not(tmp_pa
     sent: list[str] = []
     real = crt.deliver_child_run_end_note
 
-    async def _spy(kind, child_id, state, *, summary="", stop_gen=None):
+    async def _spy(kind, child_id, state, *, summary="", stop_gen=None, child_space=""):
         calls.append((kind, child_id, state, stop_gen))
-        return await real(kind, child_id, state, summary=summary, stop_gen=stop_gen)
+        return await real(kind, child_id, state, summary=summary, stop_gen=stop_gen, child_space=child_space)
 
     monkeypatch.setattr(crt, "deliver_child_run_end_note", _spy)
     crt._register_end_note_sender(lambda _p, chat, _t: (sent.append(chat), True)[1])

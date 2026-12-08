@@ -789,8 +789,11 @@ def unsubscribe_progress(session_id: str, q: asyncio.Queue) -> None:
             _SUBS.pop(session_id, None)
 
 
-async def _note_research_ended(session_id: str, status: str, summary: str = "") -> None:
+async def _note_research_ended(sess: ResearchSession, status: str, summary: str = "") -> None:
     """Tell a parent long task that this research child ended.
+
+    The session's own space finds the task: a session that ends after a
+    restart runs with no space bound.
 
     ``stop_gen`` stays unset, so the note uses the generation stored on the
     child entry, not the ledger's current one. A failure here is the note
@@ -801,14 +804,15 @@ async def _note_research_ended(session_id: str, status: str, summary: str = "") 
 
         await deliver_child_run_end_note(
             "research",
-            session_id,
+            sess.id,
             status,
             summary=(summary or "")[:240],
+            child_space=sess.tenant_id,
         )
     except (RuntimeError, ValueError, OSError, LookupError):
         logger.warning(
             "[research_session] child-run end note failed for %s",
-            session_id, exc_info=True,
+            sess.id, exc_info=True,
         )
 
 
@@ -1010,7 +1014,7 @@ async def start_deep_research(
                 # previously accepted cancellation into a success.
                 done = await call(_complete_cancellation, sess.id)
                 await _note_research_ended(
-                    sess.id, "cancelled", done.summary if done else "",
+                    sess, "cancelled", done.summary if done else "",
                 )
             else:
                 _publish(sess.id, {
@@ -1019,7 +1023,7 @@ async def start_deep_research(
                     "session": final.to_dict() if final else None,
                 })
                 await _note_research_ended(
-                    sess.id,
+                    sess,
                     final.status if final else "error",
                     final.summary if final else "",
                 )
@@ -1027,7 +1031,7 @@ async def start_deep_research(
             # Pipeline/native workers have joined before control reaches here.
             # call() also joins this terminal commit under repeated cancellation.
             await call(_complete_cancellation, sess.id)
-            await _note_research_ended(sess.id, "cancelled")
+            await _note_research_ended(sess, "cancelled")
             raise
         except Exception as exc:
             logger.exception("[research_session] pipeline failed")
@@ -1045,7 +1049,7 @@ async def start_deep_research(
             err_sess = await call(get_session, sess.id)
             if err_sess and err_sess.status == "cancelling":
                 await call(_complete_cancellation, sess.id)
-                await _note_research_ended(sess.id, "cancelled")
+                await _note_research_ended(sess, "cancelled")
                 return
             _publish(
                 sess.id,
@@ -1057,7 +1061,7 @@ async def start_deep_research(
                 },
             )
             await _note_research_ended(
-                sess.id, "error", err_sess.message if err_sess else "",
+                sess, "error", err_sess.message if err_sess else "",
             )
         finally:
             pipeline_observer.reset(observer_token)
@@ -1078,7 +1082,7 @@ async def start_deep_research(
     async def settle_unstarted():
         try:
             await call(_complete_cancellation, sess.id)
-            await _note_research_ended(sess.id, "cancelled")
+            await _note_research_ended(sess, "cancelled")
         finally:
             with _RUNNING_LOCK:
                 _RUNNING.pop(sess.id, None)

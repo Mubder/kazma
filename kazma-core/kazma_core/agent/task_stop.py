@@ -121,7 +121,11 @@ async def stop_task_and_children(
         led.waiting_on = {}
         children = [dict(c) for c in (led.child_runs or []) if isinstance(c, dict)]
         led.touch()
-        store.save(led)
+        if not store.save(led):
+            # A forget, an abort or another Stop came between the read and
+            # this write: the task is already stopped and its row is not
+            # written back. Its children are still stopped below.
+            return True, store.latest_stop_gen(tid), children
         return True, int(led.stop_gen), children
 
     stopped, new_sg, children = await asyncio.to_thread(_mark_stopped)
@@ -143,13 +147,11 @@ async def stop_task_and_children(
 
     if cancelled:
         def _mark_children_cancelled() -> None:
+            # Only each child's state, and nothing once a forget moved the
+            # generation past this Stop's.
             store = get_ledger_store()
-            led = store.active_for(tid)
-            if led is None:
-                return
             for item in cancelled:
-                led.upsert_child_run(item["kind"], item["id"], "cancelled")
-            store.save(led)
+                store.set_child_run_state(tid, item["kind"], item["id"], "cancelled", stop_gen=new_sg)
 
         await asyncio.to_thread(_mark_children_cancelled)
 

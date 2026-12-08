@@ -2151,14 +2151,18 @@ class SwarmEngine:
                     task.id,
                     status,
                     error or synthesized_output or aggregated_output or "",
+                    child_space=space_of_task(task),
                 )
             return result
         finally:
             if release_unless_the_write_owns_it:
                 self._release_admission_slot(task.id)
 
-    def _schedule_child_end_note(self, child_id: str, status: str, summary: str) -> None:
+    def _schedule_child_end_note(self, child_id: str, status: str, summary: str, *, child_space: str = "") -> None:
         """Tell a parent long task this swarm child ended.
+
+        *child_space* is the task's own space: an ending after a restart runs
+        with no space bound, and the parent task is found only through it.
 
         Only a real ending calls this (a pause stays open). ``stop_gen`` stays
         unset, so the note uses the generation stored on the child entry.
@@ -2174,7 +2178,7 @@ class SwarmEngine:
             try:
                 from kazma_core.agent.child_run_tool import deliver_child_run_end_note
 
-                await deliver_child_run_end_note("swarm", cid, state, summary=text)
+                await deliver_child_run_end_note("swarm", cid, state, summary=text, child_space=child_space)
             except (RuntimeError, ValueError, OSError, LookupError):
                 logger.warning(
                     "[SwarmEngine] child-run end note failed for %s", cid, exc_info=True,

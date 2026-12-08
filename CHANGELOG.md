@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Long tasks: a forget or a Stop is never undone by a stale copy; end notes find their task (2026-12-08)
+
+- A task's record is written whole only while it is as it was read. Stop and the supervisor's answers to a parked step read the record, changed it and wrote it back, so a forget in between brought the forgotten goal, steps and messages back and set the task running again. The one writer now checks, in the same write, that no forget, abort or Stop came between; a stale copy is dropped. A new task on a forgotten chat keeps the forget's count, so a later forget still clears the chat's saved steps. Stop marks its cancelled children one column at a time.
+- An end note reaches its task when the job ends after a restart. Research, swarm and crawl jobs pass their own space, so with Spaces on a job that ends with no one signed in still tells the chat that started it, and never a task in another space. A Knowledge crawl now sends an end note too, and a wait on a crawl that ended partial ends.
+- Tests: `tests/test_long_runs_write_fence.py` (the forget and Stop races, the generation, research, swarm and crawl notes with nothing bound, a crawl child stopped through Stop, and the gate that only the fenced writer writes a whole record).
+
 ## Long tasks: the linux check's gates (2026-12-08)
 
 - A swarm cancel uses a bounded wait. An answer to an unknown outcome is a phrase, so it does not grow with the answer. The restart pass is split so the new function stays under the complexity line. A database error while reading a chat's stop generation is caught as a store error, logged, and the turn goes on. The child-run wait is one request's poll. The Arabic park and end notes no longer place a word after a name. `wait_for_child_run` is in the tool catalog in both languages. The agents piece no longer names a setting the module does not define. The space check plants a runtime task first, then refuses the other space's research.

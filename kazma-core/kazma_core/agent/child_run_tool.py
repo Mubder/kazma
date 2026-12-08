@@ -11,6 +11,7 @@ No ``interrupt()`` is ever used for background work.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import threading
@@ -41,7 +42,11 @@ _POLL_INTERVAL_S = 1.0
 _HEARTBEAT_EVERY_S = 10.0
 
 _RESEARCH_TERMINAL = frozenset({"done", "partial", "error", "cancelled", "interrupted"})
-_CRAWL_TERMINAL = frozenset({"completed", "done", "failed", "error", "cancelled", "interrupted", "stopped"})
+# ``partial`` is a crawl's own ending too (``crawl_jobs._TERMINAL``): without
+# it a wait on a crawl that ended partial never ended.
+_CRAWL_TERMINAL = frozenset(
+    {"completed", "partial", "done", "failed", "error", "cancelled", "interrupted", "stopped"}
+)
 _SWARM_ACTIVE = frozenset({"running", "pending"})
 
 _active_waiters: set[tuple[str, str]] = set()
@@ -370,8 +375,13 @@ async def deliver_child_run_end_note(
     *,
     summary: str = "",
     stop_gen: int | None = None,
+    child_space: str = "",
 ) -> int:
     """Deliver an end-of-job note to the origin chat of any task tracking *(kind, child_id)*.
+
+    *child_space* is the space the child job records. A job that ends after a
+    restart runs with no space bound, and with Spaces enforced its task is
+    found only through it (the 2026-12-08 review: the note was lost).
 
     Skipped if:
     - a ``wait_for_child_run`` call is actively waiting on *(kind, child_id)*,
@@ -389,7 +399,9 @@ async def deliver_child_run_end_note(
             return 0
 
     store = get_ledger_store()
-    ledgers: list[TaskLedger] = await asyncio.to_thread(store.find_by_child_run, norm_kind, cid)
+    ledgers: list[TaskLedger] = await asyncio.to_thread(
+        functools.partial(store.find_by_child_run, norm_kind, cid, child_space=child_space)
+    )
     sent = 0
     for led in ledgers:
         if led.task_state == "stopped":
@@ -434,6 +446,32 @@ async def deliver_child_run_end_note(
             if ok:
                 sent += 1
     return sent
+
+
+async def note_crawl_ended(job_id: str) -> int:
+    """Send a crawl child's end note when its background run is over.
+
+    The Knowledge route's crawl task calls this as it ends (a crawl had no
+    end note: the 2026-12-08 review). An ending a restart causes
+    (``interrupted_by: process_ended``) is not one: the crawl resumes by
+    itself at the next start. The job's own space finds the parent task.
+    Returns the number of chats told.
+    """
+    from kazma_core.web_acquire import crawl_jobs
+
+    row = await asyncio.to_thread(crawl_jobs.inspect_jobs, job_id)
+    if not isinstance(row, dict):
+        return 0
+    state = str(row.get("status") or "").lower()
+    if state not in _CRAWL_TERMINAL or row.get("interrupted_by") == "process_ended":
+        return 0
+    return await deliver_child_run_end_note(
+        "crawl",
+        str(job_id),
+        state,
+        summary=str(crawl_jobs.failure_reason(row) or "")[:240],
+        child_space=str(row.get("space") or ""),
+    )
 
 
 async def _default_send_origin_note(platform: str, chat: str, text: str) -> bool:
