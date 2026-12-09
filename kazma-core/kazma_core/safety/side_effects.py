@@ -286,7 +286,6 @@ _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] =
     # world) — unregistered, the commitment layer denied it as a fail-closed
     # unregistered mutator (2026-08-27 live: the model's add_finding was
     # rejected mid-turn).
-    "task_ledger_update": (EffectKind.NONE, SemanticTier.NONE, None, ()),
     "task_plan": (EffectKind.NONE, SemanticTier.NONE, None, ()),
     "wait_for_child_run": (EffectKind.READ, SemanticTier.NONE, None, ()),
     "mcp_test_server": (EffectKind.READ, SemanticTier.NONE, None, ()),

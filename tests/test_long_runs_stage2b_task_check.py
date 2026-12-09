@@ -339,17 +339,17 @@ async def test_read_only_conflict_question_and_answers(tmp_path, monkeypatch, la
 
 @pytest.mark.asyncio
 async def test_token_budget_and_recursion_limit(tmp_path, monkeypatch):
-    from kazma_core.agent.long_task import derive_recursion_limit
     from kazma_core.agent.state import NodeName
     from kazma_core.agent.task_check import task_check_node
     from kazma_core.agent.task_ledger import LedgerStep
+    from kazma_core.agent.task_runtime_config import task_recursion_limit
 
     cs_mod, tl = _enable_runtime(tmp_path, monkeypatch, enabled=True)
     try:
         # Recursion limit = max_steps * 3 + 20 when runtime is on.
-        assert derive_recursion_limit(15, preset="standard") == 50 * 3 + 20
-        assert derive_recursion_limit(15, preset="long") == 300 * 3 + 20
-        assert derive_recursion_limit(15, preset="unrestricted") == 600 * 3 + 20
+        assert task_recursion_limit(preset="standard") == 50 * 3 + 20
+        assert task_recursion_limit(preset="long") == 300 * 3 + 20
+        assert task_recursion_limit(preset="unrestricted") == 600 * 3 + 20
 
         # Token budget reached -> stopped, never done.
         led = tl.get_ledger_store().get_or_create("t-budget")
@@ -566,25 +566,32 @@ async def test_active_time_freezes_while_waiting_on_user(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_recursion_limit_presets_and_unrestricted_owner_gate(tmp_path, monkeypatch):
-    """High 5: active task uses frozen ledger budget; no-task & unknown preset keep legacy formula; /long->long, /unrestricted->unrestricted (owners only)."""
+    """High 5: an active task uses its frozen budget; a turn with no task uses the Settings hop count.
+
+    An unknown preset does not become Standard. ``/long`` stores long and
+    ``/unrestricted`` stores unrestricted (space owners only).
+    """
     import json as _json
 
     from kazma_core.agent.capacity_commands import apply_capacity_command
-    from kazma_core.agent.long_task import derive_recursion_limit, disable_long_task
     from kazma_core.agent.task_driver import _apply_runtime_config
     from kazma_core.agent.task_plan_tool import _execute_task_plan
+    from kazma_core.agent.task_runtime_config import (
+        baseline_recursion_limit,
+        task_recursion_limit,
+    )
     from kazma_core.safety.hitl import _current_thread_id
 
     cs_mod, tl = _enable_runtime(tmp_path, monkeypatch, enabled=True)
     try:
-        # 1. Switch on, NO active task -> legacy formula untouched (not 170).
-        assert derive_recursion_limit(40) == 220
-        assert derive_recursion_limit(15) == 100
-        # Unknown preset does NOT collapse to Standard.
-        assert derive_recursion_limit(40, preset="research") == 220
-        assert derive_recursion_limit(40, preset="custom") == 220
-        # Explicit known presets, including 'mission' alias -> long.
-        assert derive_recursion_limit(15, preset="mission") == 300 * 3 + 20
+        # 1. No active task: the Settings formula, not a preset's hop count.
+        assert baseline_recursion_limit(40) == 220
+        assert baseline_recursion_limit(15) == 100
+        # An unknown preset does not collapse to Standard's hop count.
+        assert task_recursion_limit(preset="research") is None
+        assert task_recursion_limit(preset="custom") is None
+        # 'mission' is the long preset.
+        assert task_recursion_limit(preset="mission") == 300 * 3 + 20
 
         # _apply_runtime_config does NOT clobber caller limit when no active task exists.
         cfg_no_task = _apply_runtime_config({"recursion_limit": 500}, thread_id="t-no-task", runtime_on=True)
@@ -600,7 +607,7 @@ async def test_recursion_limit_presets_and_unrestricted_owner_gate(tmp_path, mon
             _current_thread_id.reset(tok)
         led_long = tl.get_ledger_store().active_for("t-long-p")
         assert led_long.budget["preset"] == "long"
-        assert derive_recursion_limit(15, thread_id="t-long-p") == 300 * 3 + 20
+        assert task_recursion_limit(max_steps=int(led_long.budget["max_steps"])) == 300 * 3 + 20
         cfg_long = _apply_runtime_config({"recursion_limit": 100}, thread_id="t-long-p", runtime_on=True)
         assert cfg_long["recursion_limit"] == 300 * 3 + 20
 
@@ -614,7 +621,7 @@ async def test_recursion_limit_presets_and_unrestricted_owner_gate(tmp_path, mon
             _current_thread_id.reset(tok2)
         led_u = tl.get_ledger_store().active_for("t-unres-p")
         assert led_u.budget["preset"] == "unrestricted"
-        assert derive_recursion_limit(15, thread_id="t-unres-p") == 600 * 3 + 20
+        assert task_recursion_limit(max_steps=int(led_u.budget["max_steps"])) == 600 * 3 + 20
 
         # 4. Negative control: when Spaces is enforced, non-owner is refused /unrestricted.
         from kazma_core.spaces import identity as sp_id
@@ -627,8 +634,6 @@ async def test_recursion_limit_presets_and_unrestricted_owner_gate(tmp_path, mon
         assert refused.action == "error"
         assert "space owners" in refused.reply.lower()
     finally:
-        disable_long_task("t-long-p")
-        disable_long_task("t-unres-p")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 
@@ -758,7 +763,7 @@ async def test_stopped_replaces_done_unpriced_on_done_and_synthesis_strictness(t
         acc_real, _ = _verify_pending_claims(led_ev, state)
         assert acc_real is True and led_ev.steps[1].status == "done"
     finally:
-        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 

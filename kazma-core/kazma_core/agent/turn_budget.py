@@ -181,9 +181,9 @@ def resolve_turn_budget(thread_id: str | None = None) -> TurnBudget | None:
     """
     try:
         if thread_id:
-            from kazma_core.agent.long_task import long_task_status
+            from kazma_core.agent.task_ledger import turn_uses_task_budget
 
-            if long_task_status(str(thread_id)).get("active"):
+            if turn_uses_task_budget(str(thread_id)):
                 return None
         current = turn_timeout_setting()
     except Exception:  # noqa: BLE001 -- an unreadable store must not stop a turn

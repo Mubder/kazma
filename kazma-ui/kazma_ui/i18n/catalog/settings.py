@@ -2203,17 +2203,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تسجيل الدخول",
         "en": "Logging",
     },
-    "settings.long_task_default_on": {
-        "ar": "استخدم ميزانيات المهام الطويلة لكل المحادثات (وليس فقط بعد /long on)",
-        "en": "Use long-task budgets for all chats (not just after /long on)",
+    "settings.task_runtime_on": {
+        "ar": "وقت تشغيل المهام (مفعّل افتراضيًا)",
+        "en": "Task runtime (on by default)",
     },
-    "settings.long_task_help": {
-        "ar": "وضع الميزانية /long يرفع سقف الجولات الناعم (قد يتوقف جزئيًا). للتشغيل حتى الانتهاء: /long mission (جدار أمان ~500 جولة). لا يتجاوز HITL — استخدم /yolo. لكل محادثة: /long on · /long mission · /long off.",
-        "en": "Budget /long raises soft tool-round ceilings (may still PARTIAL). For real run-until-done use /long mission (hard wall ~500 rounds, env-tunable). Does not skip HITL — use /yolo. Per-chat: /long on · /long mission · /long off.",
-    },
-    "settings.long_task_mode": {
-        "ar": "وضع المهام الطويلة (افتراضي)",
-        "en": "Long-task mode (default)",
+    "settings.task_runtime_help": {
+        "ar": "مفعّل افتراضيًا. المحادثة تشغّل مهمة بخطة وميزانيات خطوات وبطاقة خطة. عند الإيقاف، كل دورة عادية بلا وقت تشغيل للمهام.",
+        "en": "On by default. A chat runs a task with a plan, step budgets and a plan card. Off, every turn is a plain turn, with no task runtime.",
     },
     "settings.masked_placeholder_hint": {
         "ar": "اترك الحقل فارغًا للإبقاء على المفتاح الحالي. الصق المفتاح كاملًا فقط عند استبداله.",
@@ -7724,18 +7720,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "يُحفظ كلاهما مشفّرًا في الخزنة ويظهران هكذا <code>********</code> بعد التعيين.",
         "en": "Both are stored encrypted in the vault and shown as <code>********</code> once set.",
     },
-    "settings.preset_deep": {
-        "ar": "معمّق",
-        "en": "Deep",
-    },
-    "settings.preset_research": {
-        "ar": "بحث",
-        "en": "Research",
-    },
-    "settings.preset_chat": {
-        "ar": "محادثة",
-        "en": "Chat",
-    },
     "settings.role_viewer": {
         "ar": "مشاهد",
         "en": "viewer",
@@ -8655,10 +8639,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.hub.search_models": {
         "ar": "ابحث في النماذج",
         "en": "Search models",
-    },
-    "settings.long_task_preset": {
-        "ar": "الإعداد المسبق الافتراضي للمهام الطويلة",
-        "en": "Default long-task preset",
     },
     "settings.accent_hex": {
         "ar": "رمز لون التمييز",

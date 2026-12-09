@@ -111,6 +111,7 @@ async def test_stop_task_and_children_noop_when_switch_off(tmp_path, monkeypatch
         assert res == {"stopped": False, "stop_gen": 0, "children_cancelled": []}
         assert store.active_for("t-stop-off").goal == "Legacy goal"
     finally:
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 

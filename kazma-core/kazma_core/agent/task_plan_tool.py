@@ -229,13 +229,9 @@ def _act_create(
     led.waiting_on = {}
     effective_preset = str(preset or "").strip().lower()
     if not effective_preset:
-        from kazma_core.agent.long_task import long_task_status
+        from kazma_core.agent.task_preset import chat_preset
 
-        lt_st = long_task_status(thread_id)
-        if lt_st.get("active"):
-            effective_preset = "unrestricted" if lt_st.get("unified") else "long"
-        else:
-            effective_preset = "standard"
+        effective_preset = chat_preset(thread_id)
     led.budget = get_task_budget(effective_preset)
     led.spend = {
         "steps": 0,

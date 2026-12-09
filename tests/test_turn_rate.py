@@ -295,6 +295,10 @@ def _frames_of(frames: list[str], event: str) -> list[dict[str, Any]]:
 
 
 def _turn_through_the_streamer(tmp_path, monkeypatch, turn: str, calls: list[dict[str, Any]]):
+    # The ledger store follows KAZMA_DATA_DIR. A turn reads it for the plan
+    # card, so the folder has to move by the variable the store watches,
+    # not only by patching data_dir.
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
     monkeypatch.setattr("kazma_core.paths.data_dir", lambda *, create=True: tmp_path)
     from kazma_ui.session_manager import get_session_manager, reset_session_manager
     from kazma_ui.sse_chat import _stream_langgraph_events

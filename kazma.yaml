@@ -3,6 +3,9 @@ agent:
   version: 0.22.0
   language: en
   rtl: false
+  # Task runtime (plan, step budgets, plan card). Off = plain turns.
+  task_runtime:
+    enabled: true
   # PreToolUse / PostToolUse — programmable, NOT a permission system.
   # HITL + commitment still gate danger tools; hooks cannot auto-approve.
   # matcher: glob or a|b. command: argv list or a shell string (JSON stdin/stdout).

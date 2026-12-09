@@ -136,6 +136,7 @@ async def test_item1_forgotten_steer_stripped_even_after_switch_turned_off(tmp_p
         assert llm.prompts
         assert all(secret not in p for p in llm.prompts)
     finally:
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 
@@ -207,6 +208,7 @@ async def test_item2_dont_remember_chat_strips_restored_steer_same_turn(tmp_path
         assert llm.prompts
         assert all(secret not in p for p in llm.prompts)
     finally:
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 
@@ -232,6 +234,7 @@ def test_item3_initial_supervisor_state_omits_runtime_keys_when_switch_off(tmp_p
         assert st_on.get("no_plan_bounce") == 0
         assert st_on.get("task_check_nudge") is False
     finally:
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         cs_mod.reset_config_store()
 
 
@@ -278,5 +281,6 @@ async def test_item5_switch_flipped_off_mid_node_skips_task_check(tmp_path, monk
         assert NodeName.TASK_CHECK not in node_path
         assert node_path[-2:] == [NodeName.SUPERVISOR, NodeName.RESPOND]
     finally:
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()

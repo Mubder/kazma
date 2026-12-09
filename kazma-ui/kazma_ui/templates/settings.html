@@ -1418,20 +1418,12 @@
                    x-text="t('settings.graph_budget_auto').replace('{n}', agent.recursion_limit || 100)" x-cloak></p>
             </div>
             <fieldset class="form-group" style="margin-top:1rem;border:0;padding:0;margin-inline:0;min-width:0">
-                <legend class="form-label" style="margin-bottom:0;padding:0;float:inline-start;width:100%">{{ t('settings.long_task_mode') }}</legend>
+                <legend class="form-label" style="margin-bottom:0;padding:0;float:inline-start;width:100%">{{ t('settings.task_runtime_on') }}</legend>
                 <label class="toggle-row" style="margin-bottom:4px">
-                    <span class="toggle"><input type="checkbox" x-model="agent.long_task_default_enabled"><span class="toggle-slider"></span></span>
-                    <span x-text="t('settings.long_task_default_on')"></span>
+                    <span class="toggle"><input type="checkbox" x-model="agent.task_runtime_enabled" aria-label="{{ t('settings.task_runtime_on') }}"><span class="toggle-slider"></span></span>
                 </label>
-                <div style="margin-top:8px;max-width:220px;" x-show="agent.long_task_default_enabled" x-cloak>
-                    <select class="form-select" x-model="agent.long_task_default_preset" aria-label="{{ t('settings.long_task_preset') }}">
-                        <option value="deep">{{ t('settings.preset_deep') }} · 30</option>
-                        <option value="research">{{ t('settings.preset_research') }} · 40</option>
-                        <option value="chat">{{ t('settings.preset_chat') }} · 15</option>
-                    </select>
-                </div>
                 <p class="form-help" style="margin-top:6px;font-size:0.78rem;color:var(--text-muted);line-height:1.45;">
-                    {{ t('settings.long_task_help') }}
+                    {{ t('settings.task_runtime_help') }}
                 </p>
             </fieldset>
             <button class="btn btn-primary" @click="saveAgent()" :disabled="saving" x-text="saving ? '{{ t('settings.saving') }}' : '{{ t('settings.save_agent') }}'"></button>

@@ -274,22 +274,10 @@ def _max_rounds_lines() -> list[str]:
 def _visible_work_lines() -> list[str]:
     return [
         "",
-        "### Visible work (UI workbench) — required for multi-step tasks",
-        "When you will use **2+ tools** (or any long mission), your **first** "
-        "assistant message content in that turn MUST open with a plan fence "
-        "(even if you also emit tool_calls in the same turn):",
-        "",
-        "```plan",
-        "- Inspect project identity",
-        "- Run the relevant tools",
-        "- Write findings / deliverable",
-        "```",
-        "",
-        "Rules: 3–7 bullets; concrete verbs; no empty plan. Close the fence "
-        "with ``` alone on its own line, then a blank line, then the answer — "
-        "never glue prose onto the ticks (wrong: ```Saved.). The UI pins this "
-        "above Activity (tools/status). After tools, give a clear final answer. "
-        "A plan with no tool_calls is not a finished turn.",
+        "### Visible work",
+        "For a multi-step task, record the steps with the task plan tool and "
+        "call the tools in the same turn. A checklist on its own does not do "
+        "the work. After the tools, give a clear final answer.",
     ]
 
 

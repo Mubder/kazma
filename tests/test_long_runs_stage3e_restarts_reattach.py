@@ -196,6 +196,7 @@ async def test_restart_respects_budget_asker_left_and_switch_off(tmp_path, monke
         count_off = await tr.resume_cut_turns(lambda: _FakeGraph({"t-restart-off": _FakeSnap(values={"messages": []})}), lambda: _EmptyCheckpointer(), delay_s=0.0)
         assert count_off == 0
     finally:
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 

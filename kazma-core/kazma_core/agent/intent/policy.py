@@ -251,10 +251,11 @@ def decide(
     if handler.mutating and not handler.uses_execute:
         return RouteKind.LOOP, None, "handler_unsafe", ""
 
-    # 12. Phase execute allowlist ({document_generate, research_deep})
+    # 12. No execute shortcut. A clear ask still gets its plan note and the
+    #     turn runs in the loop. A handler used to end the turn here.
     if primary.kind not in _PHASE_EXECUTE_ALLOWLIST:
         if primary.kind in _SOFT_KINDS:
             return RouteKind.CONSTRAIN, None, "phase_allowlist", _plan_note_for(primary.kind, primary.slots, entities)
         return RouteKind.LOOP, None, "phase_allowlist", ""
 
-    return RouteKind.EXECUTE, handler.name, "checklist_passed", ""
+    return RouteKind.CONSTRAIN, None, "no_shortcut", _plan_note_for(primary.kind, primary.slots, entities)

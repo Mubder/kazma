@@ -257,13 +257,24 @@ def test_a_value_that_is_not_whole_seconds_is_ignored_and_said_once(no_env, monk
     assert turn_budget.parse_turn_timeout(True) is None
 
 
-@pytest.mark.parametrize("mode", ["budget", "mission"])
-def test_a_long_task_lifts_the_limit_for_its_chat_only(no_env, monkeypatch, mode):
-    from kazma_core.agent.long_task import enable_long_task
+def test_a_running_task_lifts_the_limit_for_its_chat_only(no_env, monkeypatch):
+    """A runtime task replaces the turn clock. A /long preset does not.
+
+    Negative control: another chat keeps the environment limit.
+    """
+    from kazma_core.agent.task_ledger import TaskLedger, get_ledger_store
+    from kazma_core.agent.task_preset import set_chat_preset
     from kazma_core.agent.turn_budget import TurnBudget, resolve_turn_budget
 
     monkeypatch.setenv(ENV, "30")
-    enable_long_task("t-long", actor="test", mode=mode)
+    set_chat_preset("t-long", "long", actor="test")
+    assert resolve_turn_budget("t-long") == TurnBudget(30, "env")
+    store = get_ledger_store()
+    led = store.get_or_create("t-long")
+    led.task_id = "task-1"
+    led.task_state = "running"
+    store.save(led)
+    assert isinstance(led, TaskLedger)
     assert resolve_turn_budget("t-long") is None
     assert resolve_turn_budget("t-other") == TurnBudget(30, "env")
 

@@ -97,10 +97,8 @@ async def abort_turn(thread_id: str, graph_inst: Any, *, session_id: str = "") -
         from kazma_ui.turn_runtime import close_aborted_turn
 
         await close_aborted_turn(thread_id)  # never raises
-        from kazma_core.agent.long_task import pause_long_task_for_abort
         from kazma_core.agent.task_ledger import scrub_ledger_for_forget
 
-        await pause_long_task_for_abort(thread_id)  # never raises
         await asyncio.to_thread(
             scrub_ledger_for_forget,
             thread_ids=[thread_id],

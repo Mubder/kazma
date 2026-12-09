@@ -482,33 +482,6 @@ def _turn_tool_names(messages: list) -> list[str]:
     return list(dict.fromkeys(names))
 
 
-def _settle_recursion_partial(thread_id: str, partial: str) -> bool:
-    """A turn hit the recursion limit with salvaged progress (AGENTS.md §25).
-
-    Keeps the Partial as the thread's continue context, so a reply of
-    "Proceed" resumes from it, and pauses a running long task: the next
-    message is a fresh command, not a mission follow-up (the 2026-08-19
-    Telegram desync). Returns whether a long task was running.
-
-    This ran inline behind ``except Exception: pass``, importing a name
-    removed on 2026-09-04 (``record_budget_exhausted``): the import failed
-    every time, so from then until 2026-09-26 no Partial was kept and no
-    long task paused. ``tests/test_imports.py`` checks every imported name.
-    """
-    from kazma_core.agent.long_task import (
-        is_long_task_active,
-        pause_long_task,
-        record_long_task_event,
-        store_continue_context,
-    )
-
-    was_long = is_long_task_active(thread_id)
-    store_continue_context(thread_id, summary=partial, reason="recursion")
-    if was_long:
-        pause_long_task(thread_id, reason="recursion")
-    record_long_task_event("budget_recursion")
-    return was_long
-
 async def _park_plan_at_pause(plan: Any) -> None:
     """Show the plan waiting on the approval and keep it for the resume
     (``plan_message``): the resume edits the same message to the end."""
@@ -576,9 +549,9 @@ async def _rebuild_turn_messages(
     checkpoint's list, so the turn is rebuilt on its history. Two things the
     turn already holds go through the rebuild:
 
-    - its notes (the long-task continue context, §25). Passed as ``None``
-      until 2026-09-29, the rebuilt list replaced the state and dropped the
-      "Proceed" directive whenever the chat had history;
+    - its notes. Passed as ``None`` until 2026-09-29, the rebuilt list
+      replaced the state and dropped a note the turn already held whenever
+      the chat had history;
     - its message's parts. The question used to be ``str(content)``: a photo
       for a vision model (``build_user_content`` returns text + ``image_url``
       parts) reached the model as the printed list, base64 and all, and no
@@ -1882,10 +1855,8 @@ def create_graph_handler(
                 from kazma_ui.turn_runtime import close_aborted_turn
 
                 await close_aborted_turn(thread_id)  # never raises
-                from kazma_core.agent.long_task import pause_long_task_for_abort
                 from kazma_core.agent.task_ledger import scrub_ledger_for_forget
 
-                await pause_long_task_for_abort(thread_id)  # never raises
                 await asyncio.to_thread(
                     scrub_ledger_for_forget,
                     thread_ids=[thread_id],
@@ -2155,30 +2126,6 @@ def create_graph_handler(
             # checkpoint messages. Checkpointer is the sole agent transcript;
             # shared helper matches the Web SSE path.
             try:
-                from kazma_core.agent.long_task import consume_long_task_turn
-
-                # Consume long_task turn-budget at the start of each new
-                # message. A unified /unrestricted record that JUST expired
-                # (idle TTL) returns a loud-once notice — surface it to the
-                # user instead of silently degrading to a normal turn.
-                _unrestricted_notice = await asyncio.to_thread(consume_long_task_turn, thread_id)  # audit 2026-10-26 AUD-111
-                if _unrestricted_notice:
-                    try:
-                        _n_ctx = await _store.get(thread_id) or msg.context_metadata
-                        _n_out, _n_out_ctx = _prepare_tg_outbound(
-                            msg, _unrestricted_notice, _n_ctx
-                        )
-                        await manager.send(OutboundMessage(
-                            target_id=_build_target_id(msg.platform, _n_ctx),
-                            text=_n_out,
-                            context_metadata=_n_out_ctx,
-                        ))
-                    except Exception:
-                        logger.debug(
-                            "[agent-handler] unrestricted expiry notice send failed",
-                            exc_info=True,
-                        )
-
                 rebuilt = await _rebuild_turn_messages(
                     graph, config, list(state.get("messages") or []), msg.text or ""
                 )
@@ -2264,37 +2211,7 @@ def create_graph_handler(
             )
 
             # ── Invoke graph ───────────────────────────────────────
-            # Long-task progress heartbeats: supervisor can send mid-turn
-            # status via this sender (ContextVar).
-            _lt_progress_token = None
             _plan_tokens = None
-            try:
-                from kazma_core.agent.long_task import (
-                    reset_progress_sender,
-                    set_progress_sender,
-                )
-
-                async def _long_progress(text: str) -> None:
-                    try:
-                        pctx = await _store.get(thread_id) or msg.context_metadata
-                        ptext, pctx2 = _prepare_tg_outbound(msg, text, pctx)
-                        await manager.send(
-                            OutboundMessage(
-                                target_id=_build_target_id(msg.platform, pctx2),
-                                text=ptext,
-                                context_metadata=pctx2,
-                            )
-                        )
-                    except Exception:
-                        logger.debug(
-                            "[agent-handler] long-task progress send failed",
-                            exc_info=True,
-                        )
-
-                _lt_progress_token = set_progress_sender(_long_progress)
-            except Exception:
-                _lt_progress_token = None
-
             _plan_msg = None
             try:
                 from kazma_core.agent.plan_card import reset_plan_listener
@@ -2629,73 +2546,39 @@ def create_graph_handler(
                             "[agent-handler] recursion salvage failed",
                             exc_info=True,
                         )
-                    long_hint = ""
                     try:
-                        from kazma_core.agent.long_task import (
-                            is_long_task_active,
-                            is_mission_mode,
-                        )
+                        from kazma_core.agent.long_task import record_long_task_event
 
-                        # Settings reads (audit 2026-10-26 AUD-111).
-                        if not await asyncio.to_thread(is_long_task_active, thread_id):
-                            long_hint = (
-                                "\n\n💡 Tip: `/long mission` for a real long run "
-                                "(~500 tool rounds hard wall), or `/long on` for a "
-                                "soft Research budget — then continue with "
-                                "*only remaining steps*."
-                            )
-                        elif not await asyncio.to_thread(is_mission_mode, thread_id):
-                            long_hint = (
-                                "\n\n💡 Budget mode hit a soft wall. "
-                                "Reply **Proceed**, or enable `/long mission` "
-                                "for run-until-done (hard wall ~500 rounds)."
-                            )
+                        record_long_task_event("budget_recursion")
                     except Exception:
-                        pass
+                        # Never silent: a dead import here hid this path for
+                        # three weeks (2026-09-04 to 2026-09-26).
+                        logger.warning(
+                            "[agent-handler] could not record the recursion stop of %s",
+                            thread_id,
+                            exc_info=True,
+                        )
                     if partial:
-                        _was_long = False
-                        try:
-                            _was_long = await asyncio.to_thread(_settle_recursion_partial, thread_id, partial)
-                        except Exception:
-                            # Never silent: this swallow hid a dead import for
-                            # three weeks (see _settle_recursion_partial).
-                            logger.warning(
-                                "[agent-handler] could not keep the Partial of %s for "
-                                "Proceed or pause its long task",
-                                thread_id,
-                                exc_info=True,
-                            )
                         err_msg = (
                             partial[:3500]
                             + "\n\n---\n"
-                            "⚠️ Budget reached (graph recursion limit). "
-                            "Above is salvaged progress — reply with *remaining steps only* "
-                            "(or just **Proceed** — prior findings are remembered)."
-                            + long_hint
+                            + language_lock.in_their_language(
+                                msg.text,
+                                "⚠️ Turn stopped: the tool loop hit the recursion limit "
+                                "before finishing. The text above is what was done. "
+                                "Send the remaining steps if you want them done.",
+                                "⚠️ توقفت المهمة: حلقة الأدوات وصلت حد التكرار قبل أن تنتهي. "
+                                "النص أعلاه هو ما تم. أرسل الخطوات المتبقية إذا أردت إكمالها.",
+                            )
                         )
-                        if _was_long:
-                            err_msg += (
-                                "\n\n⏸️ Long task paused after this Partial — reply "
-                                "**Proceed** to finish the remaining steps with the "
-                                "salvaged context, or send a new task and it runs fresh."
-                            )
                     else:
-                        try:
-                            from kazma_core.agent.long_task import record_long_task_event
-
-                            record_long_task_event("budget_recursion")
-                        except Exception:
-                            logger.debug(
-                                "[agent-handler] recursion budget counter failed", exc_info=True
-                            )
                         err_msg = language_lock.in_their_language(
                             msg.text,
                             "⚠️ Turn stopped: tool loop hit the recursion limit before finishing.\n"
-                            "Reply with the *remaining* steps only so we continue "
-                            "without re-doing graph cleanup.",
+                            "Send the remaining steps if you want them done.",
                             "⚠️ توقفت المهمة بعد حلقات أدوات كثيرة (حد التكرار).\n"
-                            "أرسل *الخطوات المتبقية* فقط لنكمل بدون إعادة ما تم.",
-                        ) + long_hint
+                            "أرسل الخطوات المتبقية إذا أردت إكمالها.",
+                        )
                 err_text, err_ctx = _prepare_tg_outbound(msg, err_msg, ctx)
                 await manager.send(
                     OutboundMessage(
@@ -2710,13 +2593,6 @@ def create_graph_handler(
                         reset_plan_listener(_plan_tokens)
                     except (ValueError, RuntimeError):
                         logger.debug("[agent-handler] plan listener reset skipped", exc_info=True)
-                if _lt_progress_token is not None:
-                    try:
-                        from kazma_core.agent.long_task import reset_progress_sender
-
-                        reset_progress_sender(_lt_progress_token)
-                    except Exception:
-                        pass
 
         # ── Lazy TTL eviction ──────────────────────────────────────
         # Opportunistically prune sessions that have been inactive longer than

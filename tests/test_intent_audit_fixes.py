@@ -94,14 +94,15 @@ class TestExecuteReachable:
         assert reason == "phase_allowlist"
 
     def test_research_deep_executes_with_topic(self):
-        """A research_deep with a topic reaches EXECUTE."""
-        route, handler, reason, _ = _decide(
+        """A research_deep with a topic gets a plan note. No handler ends the turn."""
+        route, handler, reason, note = _decide(
             "deep research on renewable energy adoption",
             registry=_registry_with_research_handler(),
         )
-        assert route == RouteKind.EXECUTE
-        assert handler == "research_deep"
-        assert reason == "checklist_passed"
+        assert route == RouteKind.CONSTRAIN
+        assert handler is None
+        assert reason == "no_shortcut"
+        assert note
 
     def test_document_without_source_or_inline_constrains(self):
         """document_generate with no source and short text → unresolved → constrain."""

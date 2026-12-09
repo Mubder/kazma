@@ -6,6 +6,7 @@ from typing import Any
 
 
 class RouteKind(StrEnum):
+    # Kept so an old checkpoint's "execute" still parses. Nothing returns it.
     EXECUTE = "execute"
     CONSTRAIN = "constrain"
     LOOP = "loop"

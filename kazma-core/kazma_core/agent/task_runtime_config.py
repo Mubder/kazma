@@ -2,8 +2,9 @@
 
 Settings (all install-wide, admin-managed):
 
-- ``agent.task_runtime.enabled`` (bool, default ``False``): when off, every
-  turn behaves identically to pre-runtime Kazma.
+- ``agent.task_runtime.enabled`` (bool, default ``True``): the task runtime
+  (task plan, step budgets, plan card). Off is the escape hatch: plain
+  turns, with no task runtime. On, a task turn is unchanged.
 - ``agent.task_budget.<preset>.max_steps``
 - ``agent.task_budget.<preset>.max_active_seconds``
 - ``agent.task_budget.<preset>.max_tokens``
@@ -27,6 +28,8 @@ __all__ = [
     "approval_wait_hours",
     "cached_task_runtime_enabled",
     "get_task_budget",
+    "baseline_recursion_limit",
+    "task_recursion_limit",
     "parse_approval_wait_hours",
     "parse_budget_value",
     "task_runtime_enabled",
@@ -36,7 +39,7 @@ TASK_RUNTIME_ENABLED_KEY = "agent.task_runtime.enabled"
 APPROVAL_WAIT_HOURS_KEY = "agent.task_runtime.approval_wait_hours"
 DEFAULT_APPROVAL_WAIT_HOURS = 24.0
 _APPROVAL_WAIT_HOURS_BOUNDS = (0.1, 168.0)
-_last_known_enabled: bool = False
+_last_known_enabled: bool = True
 
 _BUDGET_PRESETS: tuple[str, ...] = ("standard", "long", "unrestricted")
 
@@ -78,6 +81,40 @@ BUDGET_KEYS: dict[str, tuple[str, str]] = {
 _warned: set[str] = set()
 
 
+_DEFAULT_RECURSION = 100
+_MAX_BASELINE_RECURSION = 500
+
+
+def baseline_recursion_limit(max_iterations: int) -> int:
+    """LangGraph hops for a turn that is not a task turn.
+
+    Settings ``agent.max_iterations`` (already clamped to 5-100) times 5,
+    plus 20, and never under 100 or over 500. A preset does not change it.
+    """
+    raw = int(max_iterations) * 5 + 20
+    return min(_MAX_BASELINE_RECURSION, max(_DEFAULT_RECURSION, raw))
+
+
+def task_recursion_limit(
+    *,
+    preset: str | None = None,
+    max_steps: int | None = None,
+) -> int | None:
+    """LangGraph hops for a task budget: ``max(100, max_steps * 3 + 20)``.
+
+    ``mission`` is the long preset. None when there is no step count.
+    """
+    steps = max_steps
+    if steps is None and preset is not None:
+        norm = str(preset).strip().lower()
+        if norm != "mission" and norm not in _BUDGET_PRESETS:
+            return None
+        steps = int(get_task_budget(norm)["max_steps"])
+    if steps is None or int(steps) <= 0:
+        return None
+    return max(_DEFAULT_RECURSION, int(steps) * 3 + 20)
+
+
 def _normalize_preset(preset: str | None) -> str:
     """Normalize a preset name (``mission`` aliases ``long``; unknown -> ``standard``)."""
     norm = str(preset or "").strip().lower()
@@ -93,7 +130,7 @@ def _parse_enabled(raw: Any) -> bool | None:
     if isinstance(raw, bool):
         return raw
     if raw is None:
-        return False
+        return True
     text = str(raw).strip().lower()
     if text in ("true", "1", "on", "yes"):
         return True
@@ -139,7 +176,7 @@ def task_runtime_enabled() -> bool:
     global _last_known_enabled
     from kazma_core.config_store import get_config_store
 
-    raw = get_config_store().get(TASK_RUNTIME_ENABLED_KEY, False)
+    raw = get_config_store().get(TASK_RUNTIME_ENABLED_KEY, True)
     parsed = _parse_enabled(raw)
     if parsed is None:
         key = repr(raw)

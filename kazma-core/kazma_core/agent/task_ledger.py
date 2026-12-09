@@ -15,7 +15,7 @@ The Ledger replaces that with an owned, structured object:
 * ``next_action`` — THE declared next step: the binding target for short
   continuation replies ("proceed", "next", "كمّل"). Extracted deterministically
   from the assistant's own closing lines and plan fences; the model can also
-  maintain it deliberately via the ``task_ledger_update`` tool.
+  maintain it with ``task_plan``.
 * ``findings`` — accumulated results worth keeping (e.g. the green names).
 * ``open_questions`` — unresolved forks the user should be asked about.
 
@@ -974,6 +974,26 @@ def get_ledger_store() -> TaskLedgerStore:
                 _store = TaskLedgerStore(path)
             _store_named = named
         return _store
+
+
+def turn_uses_task_budget(thread_id: str | None) -> bool:
+    """A running or waiting runtime task owns this turn's time and tokens.
+
+    A ``/long`` preset does not. The Settings turn limits apply to every
+    other turn.
+    """
+    if not thread_id:
+        return False
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+    if not task_runtime_enabled():
+        return False
+    led = get_ledger_store().active_for(thread_id)
+    return bool(
+        led is not None
+        and led.task_id
+        and led.task_state in ("running", "waiting")
+    )
 
 
 def reset_ledger_store(db_path: str | Path | None = None) -> TaskLedgerStore:

@@ -13,9 +13,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Protocol
 
-from kazma_core.agent.long_task import derive_recursion_limit
-from kazma_core.agent.supervisor_watchdog import record_heartbeat
 from kazma_core.agent import task_runtime_config
+from kazma_core.agent.supervisor_watchdog import record_heartbeat
 from kazma_core.agent.turn_budget import turn_segment_budget
 from kazma_core.agent.turn_workspace import turn_workspace
 
@@ -76,11 +75,9 @@ def _apply_runtime_config(
         from kazma_core.agent.task_runtime_config import _BUDGET_PRESETS
 
         norm_preset = str(preset or "").strip().lower() if preset is not None else ""
+        limit: int | None = None
         if norm_preset == "mission" or norm_preset in _BUDGET_PRESETS:
-            cfg["recursion_limit"] = derive_recursion_limit(
-                int(cfg.get("recursion_limit") or 100),
-                preset=norm_preset,
-            )
+            limit = task_runtime_config.task_recursion_limit(preset=norm_preset)
         elif thread_id:
             from kazma_core.agent.task_ledger import get_ledger_store
 
@@ -92,10 +89,18 @@ def _apply_runtime_config(
                 and isinstance(led.budget, dict)
                 and int(led.budget.get("max_steps") or 0) > 0
             ):
-                cfg["recursion_limit"] = derive_recursion_limit(
-                    int(cfg.get("recursion_limit") or 100),
-                    thread_id=thread_id,
-                )
+                limit = task_runtime_config.task_recursion_limit(
+                    max_steps=int(led.budget["max_steps"]))
+            else:
+                from kazma_core.agent.task_preset import chat_preset
+
+                limit = task_runtime_config.task_recursion_limit(
+                    preset=chat_preset(thread_id))
+        if limit is not None:
+            # A caller that already raised the hop count (Settings, or a
+            # larger preset) is not lowered.
+            current = int(cfg.get("recursion_limit") or 0)
+            cfg["recursion_limit"] = max(current, int(limit))
     return cfg
 
 

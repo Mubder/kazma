@@ -576,13 +576,6 @@ def _end_what_is_left(thread_id: str, reason: str, *, session_id: str, title: st
 
         _step("dropping its commitments", thread_id, drop_commitments, 0)
 
-    def pause_long() -> None:
-        from kazma_core.agent.long_task import pause_long_task
-
-        pause_long_task(thread_id, reason=reason)
-
-    _step("pausing its long task", thread_id, pause_long, None)
-
     def scrub_ledger() -> int:
         from kazma_core.agent.task_ledger import scrub_ledger_for_forget
 

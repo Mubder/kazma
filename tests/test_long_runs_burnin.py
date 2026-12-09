@@ -205,11 +205,12 @@ async def _offered_tools(monkeypatch, *, runtime_on: bool) -> list[str]:
 async def test_with_the_runtime_on_the_old_ledger_tool_is_not_offered(runtime_on, monkeypatch):
     """After the no-plan bounce the model picked ``task_ledger_update`` over
     ``task_plan`` and its write asked for an approval (live burn-in,
-    2026-12-09). With the switch off the old tool stays (the control)."""
+    2026-12-09). The tool is gone with the switch on or off. The control:
+    ``task_plan`` is offered only while the runtime is on."""
     on = await _offered_tools(monkeypatch, runtime_on=True)
     assert "task_plan" in on and "task_ledger_update" not in on
     off = await _offered_tools(monkeypatch, runtime_on=False)
-    assert "task_ledger_update" in off and "task_plan" not in off
+    assert "task_ledger_update" not in off and "task_plan" not in off
 
 
 async def _first_prompt(monkeypatch, text: str, *, runtime_on: bool) -> str:

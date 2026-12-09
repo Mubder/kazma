@@ -1,12 +1,11 @@
 """What the value of a ``*_TTL_SECONDS`` window variable means, per knob.
 
-Three of these parsers (YOLO, per-tool approval grants, ``/long``) matched
+These parsers (YOLO, per-tool approval grants) matched
 digits first, so ``0`` was always clamped to the 60-second minimum, while a
 comment and an unreachable branch below promised "0 = no expiry". For a window
 in which danger tools skip approval the short reading of zero is the safe one,
-so the behaviour stays and the code now says it (2026-09-25). ``/unrestricted``
-is the one knob where ``0`` means "until turned off": the product tells the
-user exactly that, so it stays too.
+so the behaviour stays and the code now says it (2026-09-25). The old
+``/long`` and ``/unrestricted`` clocks are gone: a preset has no expiry.
 
 Every knob that accepts a no-expiry word must be listed here with the meaning
 of ``0`` — a new one cannot pick its reading of zero by accident.
@@ -26,10 +25,6 @@ REPO = Path(__file__).resolve().parents[1]
 KNOBS: dict[str, tuple[str, str, int, int]] = {
     "KAZMA_YOLO_TTL_SECONDS": ("kazma_core.safety.yolo", "_ttl_seconds", 3600, 60),
     "KAZMA_HITL_GRANT_TTL_SECONDS": ("kazma_core.safety.hitl_grants", "_ttl_seconds", 1800, 60),
-    "KAZMA_LONG_TASK_TTL_SECONDS": ("kazma_core.agent.long_task", "_ttl_seconds", 1800, 60),
-    "KAZMA_UNRESTRICTED_TTL_SECONDS": (
-        "kazma_core.agent.long_task", "unrestricted_ttl_seconds", 3600, 0,
-    ),
 }
 
 

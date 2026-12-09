@@ -117,9 +117,11 @@ async def test_the_long_task_goes_to_the_loop_with_every_step(_engine_on, messag
     "ابحث بعمق عن سوق التقنية المالية في الكويت",
 ], ids=["en", "ar"])
 async def test_control_a_single_deep_research_ask_still_takes_the_shortcut(_engine_on, message):
+    """One deep-research ask does not run a handler. The turn gets the plan note."""
     decision = await classify_turn(message, llm=_Refinement("fintech in Kuwait"), focus="normal")
-    assert decision.route == RouteKind.EXECUTE, decision.reason
-    assert decision.handler == "research_deep"
+    assert decision.route == RouteKind.CONSTRAIN, decision.reason
+    assert decision.handler is None
+    assert decision.reason == "no_shortcut"
 
 
 # ── several asks: the shapes ─────────────────────────────────────────────
@@ -203,14 +205,15 @@ def test_no_executable_handler_runs_on_several_asks(_engine_on, shape):
 
 
 def test_control_every_executable_handler_runs_on_its_single_ask(_engine_on):
+    """A single ask does not run the handler. Negative control for the shortcut."""
     registry, handlers = _executable_handlers()
     for handler in handlers:
         act = _act_for(handler)
-        route, chosen, reason, _ = policy.decide(
+        route, chosen, reason, note = policy.decide(
             focus="normal", acts=(act,), entities=EntitySet(), registry=registry,
             request="Research the history of Muscat's port in depth", first_pass_acts=(act,),
         )
-        assert (route, chosen) == (RouteKind.EXECUTE, handler.name), reason
+        assert route == RouteKind.CONSTRAIN and chosen is None and note, (handler.name, reason)
 
 
 async def test_control_memory_work_words_are_not_several_asks(_engine_on):
@@ -219,7 +222,8 @@ async def test_control_memory_work_words_are_not_several_asks(_engine_on):
     message = "Do deep research on the job market in Kuwait"
     decision = await classify_turn(message, llm=_Refinement("the job market in Kuwait"))
     assert decision.focus == "multi_part"
-    assert decision.route == RouteKind.EXECUTE, decision.reason
+    assert decision.route == RouteKind.CONSTRAIN, decision.reason
+    assert decision.handler is None
 
 
 # ── the caller gate: every decide() call passes the whole message ───────

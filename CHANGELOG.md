@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## Long tasks: /unrestricted YOLO lasts the task, not one hour (2026-12-09)
+
+- `/unrestricted` and `/long yolo` armed YOLO for one hour. A Long task runs for 6 hours and an Unrestricted task for 12, so danger tools asked again while the reply said they run without approval. The grant now lasts the task's active time, and the reply says how long, in English and in Arabic. A standalone `/yolo` keeps its own hour. The `/help` page lists the same capacity lines the command sends.
+
+## Long tasks: the turn no longer asks for a plan fence (2026-12-09)
+
+- The plan-execute hop is gone, but the first step of a tool turn still told the model to open a plan fence and that a plan with no tool calls is not a finished turn. A model that wrote the fence and stopped was answered by synthesis, and the tools never ran. That instruction is gone, including the same one in the IDE environment block. `plan_fence.is_graph_nudge` and `latest_person_text` stay. An older copy of the note is still stripped.
+
+## Long tasks: an old /long record is still Long (2026-12-09)
+
+- A stored `long_task` record from the old command (`research`, `deep`, `chat`, `custom`, including one written on the live install on 9 Dec) was read as Standard. A unified record (`preset: mission`, `unified: true`) was read as Long. An enabled old preset is Long. `unified` is Unrestricted. Other old fields are ignored.
+
+## Long tasks: a running task is not cut off at Settings' 15 rounds (2026-12-09)
+
+- `/long` stored a preset, and the task froze that preset's step budget, but the turn still stopped at Settings `agent.max_iterations` (default 15) with `max_iter`. A Long task died with most of its 300 steps unused, and Standard and Unrestricted did too. The hop count is now the chat's task preset when that count is higher than Settings' own hop count, on the web chat and the chat apps. Settings' round count still stops a turn that has no task, and it is never lowered. A running task under its step budget is not stopped for `max_iter`; the step budget is the stop.
+
 ## Chat apps: an underscore inside a word is never emphasis (2026-12-09)
 
 - Telegram showed `config_read ... agent.max_iterations` as "configread ... maxiterations" with the text between in italics: the Markdown converter opened `_` emphasis inside a word. CommonMark never does; `_italic_` and `__bold__` now need a word boundary on the outside. The PDF and Word document renderers had the same rule and are fixed with it (gate: every underscore-emphasis pattern carries the guard).
@@ -29,6 +45,54 @@
 
 - Models write a step's evidence as the tool name with a label after it ("web_search:latest_python_release", "functions.web_search:0"). The leading tool name now resolves to a real unused call of that tool this turn, and the plan tool says the tool's name is enough (live burn-in).
 
+
+## Long tasks, stage 6: the checks follow the removal (2026-12-09)
+
+- The piece names `task_preset._record_key`. The exception counts are 3289 and 364. The progress sender's send declaration is gone. With the task runtime off, `task_plan` still refuses before it writes. A message no longer starts deep research in place of the turn, with the intent checks in or out. Settings no longer saves the old long-task default or its preset. A plan card still shows each open step, and the person is told how to continue.
+
+## Long tasks, stage 6: the old public long-task names are gone (2026-12-09)
+
+- The preset record helpers are private. Nothing slides a YOLO window when a turn starts. The structural count is 498.
+
+## Long tasks, stage 6: the old task ledger tool is gone (2026-12-09)
+
+- `task_ledger_update` is not registered and not offered, with the task runtime on or off. A task is planned with `task_plan`. Another person's task record is still not this person's to change.
+
+## Long tasks, stage 6: a plan with no tools is not nudged to run (2026-12-09)
+
+- The supervisor does not send the plan back and ask the model to execute it. A graph prompt that an older turn already stored is still not the person's words. The fence is still split out of the answer the person sees.
+
+## Long tasks, stage 6: a clear ask no longer skips the turn (2026-12-09)
+
+- The intent engine does not run a document or research handler in place of the turn. A clear ask gets its plan note and the turn runs. A message with several asks still names every step.
+
+## Long tasks, stage 6: a turn no longer posts the old progress line (2026-12-09)
+
+- The gateway no longer asks the supervisor to send a "still working" line every five rounds. A running task still shows its plan card.
+
+## Long tasks, stage 6: a turn's budgets no longer come from the old waves (2026-12-09)
+
+- The chat, deep and research presets, the mission hard wall, and the old `/long` writer are gone. A turn that is not a task turn uses Settings `agent.max_iterations` (5–100) and the hop count from that number. A preset does not raise or lower it. The repetition detector lives with the other loop checks.
+
+
+
+- The supervisor and the router stop at the turn's iteration cap. They do not reset the counter for another mission wave. A task turn's graph hop count is its budget's steps times 3, plus 20, at least 100. A turn that is not a task turn keeps the Settings formula (iterations times 5, plus 20, from 100 to 500).
+
+## Long tasks, stage 6: a Partial does not store a continue directive (2026-12-09)
+
+- A recursion Partial says the turn stopped. It does not store a "do not re-do" blob and it does not pause the chat's preset. Abort and the end of a chat stop a running task; they do not pause the preset. A short "continue", including "كمّل", is still a continuation of the open task, and vowel marks do not change the word. The next message after a token-budget stop is a new turn with a fresh budget. An older checkpoint's continue directive and "unrestricted expired" notice are stripped.
+
+## Long tasks, stage 6: a turn is no longer metered by /long (2026-12-08)
+
+- A chat's preset does not raise the turn's tool rounds, wall clock or token budget, and nothing counts down a turn or an idle clock. A running task still replaces those turn limits with its own budget. The old "unrestricted expired" notice is no longer sent.
+
+## Long tasks, stage 6: /long and /unrestricted choose a task preset (2026-12-08)
+
+- `/long`, the composer's Long button and `mission` store Long for the chat's next task. `/unrestricted` stores Unrestricted and still arms YOLO on YOLO's own expiry. `/long off` returns to Standard. The record is the same per-chat key and holds only the preset, who set it, and when. `/long status` shows that preset and the budget numbers, in English and Arabic. A turn's tool-round budget is not raised.
+
+## Long tasks, stage 6: the task runtime is on by default (2026-12-08)
+
+- `agent.task_runtime.enabled` defaults to on (the reader, `kazma.yaml`, Settings in English and Arabic). Off is the escape hatch: plain turns, no task runtime. On, a task turn is unchanged. A stored off stays off. A value that is not on or off stays off.
 ## Long tasks: two step claims in one hop both count; a short summary closes its step (2026-12-09)
 
 - The plan tool's writes take turns. The model closed two steps in one hop; both calls read the same task record, and the second save dropped the first claim, so the step stayed open and the task stopped (live burn-in).

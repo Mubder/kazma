@@ -64,10 +64,12 @@ def worker_iteration_budget(thread_id: str | None = None) -> int:
     if is_unrestricted():
         return UNRESTRICTED_WORKER_ROUNDS
     try:
-        from kazma_core.agent.long_task import PRESETS, resolve_turn_budgets
+        from kazma_core.agent.long_task import resolve_turn_budgets
 
+        # Research's old 40-round ceiling. A worker must not inherit a
+        # Settings value above it (a 100-round chat times every worker).
         n = int(resolve_turn_budgets(thread_id)["max_iterations"])
-        return max(5, min(int(PRESETS["research"]), n))
+        return max(5, min(40, n))
     except Exception:
         return 20
 

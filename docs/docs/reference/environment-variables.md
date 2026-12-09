@@ -492,7 +492,6 @@ build if the code reads one of these and it is missing from **both**
 | `KAZMA_CLONE_HOSTS` | unset (github.com only) | The github.com-only rule for clones from the UI. A listed host is accepted over any scheme, plain `http://` included. | GitHub Enterprise or your own git server, reached over https. |
 | `KAZMA_UPDATE_REMOTE_ALLOWLIST` | `github.com/mubder/kazma` | Which `origin` remotes `kazma update` trusts, as comma-separated substrings. The updater hard-resets the install to that remote and runs its installer, so this list decides whose code runs. | A fork you control; make each entry specific enough that it cannot match someone else's repository. |
 | `KAZMA_HITL_GRANT_TTL_SECONDS` | `1800` | How long a "for this tool" approval lasts on a thread; until then that tool runs without asking. `off` / `none` / `infinite` keep it until it is cleared; numbers are seconds, at least 60 (`0` means 60). | Short values. Like `KAZMA_YOLO_TTL_SECONDS`, a blast-radius dial. |
-| `KAZMA_UNRESTRICTED_TTL_SECONDS` | `3600` | How long `/unrestricted` (mission mode, and every danger tool without approval) stays on after the last user message. `0` / `off` keep it on until `/unrestricted off`; other numbers are at least 60. | Short values; never `0` on an install other people can message. |
 | `KAZMA_SHELL_STRICT` | on in production | `0` in production lets an approved `shell_exec` look up its (allowlisted) program on the whole process PATH instead of the system directories, so a same-named executable planted earlier in any PATH directory runs instead. `1` turns strict lookup on outside production. | Never `0` in production. |
 | `KAZMA_SHELL_ALLOW_ARCHIVE` | unset | Puts `tar`, `gzip`, `gunzip`, `zip` and `unzip` back on the `shell_exec` allowlist in production strict mode. An archive can write outside the working directory through absolute or `../` member paths. | You need archives in production and accept extraction anywhere the process can write. |
 | `KAZMA_GATE_REGISTRY` | on | `0` turns off approval lifecycle projections. Web, platform and timeout execution decisions then stay paused because durable decision recording is required. | Diagnosis only; restoring the registry is necessary before resuming tools. |
@@ -524,11 +523,6 @@ build if the code reads one of these and it is missing from **both**
 | `KAZMA_INTENT_EXECUTE` | on | `0` keeps the classification and plan notes but never runs a handler directly (`agent.intent.execute_enabled`). |
 | `KAZMA_INTENT_TIER2` | on | `0` skips the LLM refinement of borderline classifications, leaving heuristics only (`agent.intent.tier2_enabled`). |
 | `KAZMA_PERSONALITY` | `default` | Personality when neither a runtime switch nor `agent.personality` names one: `default`, `friendly_expert`, `concise`, `gulf_engineer`, `creative_partner`, `sysadmin`, `teacher` or `code_reviewer`. An unknown name falls back to `default` with a warning. |
-| `KAZMA_LONG_TASK_TTL_SECONDS` | `1800` | How long a `/long` budget stays on a thread. `off` / `none` / `infinite` keep it until turned off; numbers are seconds, at least 60 (`0` means 60). |
-| `KAZMA_LONG_TASK_MAX_ITER` | `100` | Most iterations a `/long` budget may ask for (5–100). |
-| `KAZMA_LONG_TASK_MAX_RECURSION` | `500` | Most graph steps a `/long` turn may take (50–500). |
-| `KAZMA_MISSION_MAX_ROUNDS` | `500` | Tool rounds one mission-mode turn may run before it must stop (40–2000). |
-| `KAZMA_MISSION_RECURSION` | 5 × rounds | Graph steps for a mission turn (500–5000); follows `KAZMA_MISSION_MAX_ROUNDS` unless set. |
 
 ---
 

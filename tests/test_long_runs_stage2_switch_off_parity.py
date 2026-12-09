@@ -106,7 +106,7 @@ async def test_switch_off_matches_main_behavior_and_planted_code_defect_fails(tm
     from kazma_core import config_store as cs_mod
     from kazma_core.agent import task_ledger as tl
     from kazma_core.agent.graph_builder import build_supervisor_graph
-    from kazma_core.agent.long_task import derive_recursion_limit
+    from kazma_core.agent.task_runtime_config import baseline_recursion_limit
     from kazma_core.agent.state import NodeName
     from kazma_core.agent.task_driver import SurfaceProfile, drive_turn
     from kazma_core.agent.task_plan_tool import _execute_task_plan
@@ -151,7 +151,7 @@ async def test_switch_off_matches_main_behavior_and_planted_code_defect_fails(tm
 
         node_path: list[str] = []
         written_keys: set[str] = set()
-        rec_limit = derive_recursion_limit(15)
+        rec_limit = baseline_recursion_limit(15)
         cfg = {"configurable": {"thread_id": thread_id}, "recursion_limit": rec_limit}
         async for chunk in graph.astream(
             {
@@ -206,7 +206,7 @@ async def test_switch_off_matches_main_behavior_and_planted_code_defect_fails(tm
         assert res_mentions.get("ok") is True
         after_forget_mentions = store.active_for(thread_id)
 
-        # Actual recursion_limit passed through drive_turn matches derive_recursion_limit(15) == 100.
+        # Actual recursion_limit passed through drive_turn matches baseline_recursion_limit(15) == 100.
         seen_cfg: dict[str, Any] = {}
 
         class _CfgProbeGraph:
@@ -280,35 +280,32 @@ async def test_switch_off_matches_main_behavior_and_planted_code_defect_fails(tm
         with pytest.raises(AssertionError):
             _assert_matches_main(broken_snap, expect_no_task_check_node=True)
     finally:
-        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        # The settings database is one file for the whole run. Leaving the
+        # switch off makes the next test see a default of off.
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 
 
 def test_switch_off_the_ledger_tool_keeps_mains_240_character_goal(tmp_path, monkeypatch):
     """Review 3 (Grok, 2026-12-08): ``task_ledger_update`` stored a goal of up
-    to 32,000 characters with the switch off; main stores 240. A runtime task
-    (``task_id`` set) keeps its goal whole: that is the control."""
+    to 32,000 characters with the switch off. The tool is gone, so it cannot
+    store one. A runtime task's goal is still kept whole: that is the control."""
     from kazma_core import config_store as cs_mod
     from kazma_core.agent import task_ledger as tl
-    from tests._chat_space_cases import _call, _turn
+    from tests._chat_space_cases import _registry
     from tests._no_models import keep_models_out
 
     keep_models_out(monkeypatch)
     monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
     cs_mod.reset_config_store()
-    cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
     store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
     try:
-        with _turn("t-goal-legacy"):
-            _call("task_ledger_update", goal="G" * 1000)
-        assert len(store.active_for("t-goal-legacy").goal) == 240
-
+        assert _registry().get_tool("task_ledger_update") is None
         runtime = store.get_or_create("t-goal-runtime")
         runtime.task_id = "task-1"
+        runtime.goal = "G" * 1000
         store.save(runtime)
-        with _turn("t-goal-runtime"):
-            _call("task_ledger_update", goal="G" * 1000)
         assert len(store.active_for("t-goal-runtime").goal) == 1000
     finally:
         tl.reset_ledger_store()

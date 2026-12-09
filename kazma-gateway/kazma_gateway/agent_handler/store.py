@@ -284,31 +284,6 @@ async def _build_initial_state(msg: IncomingMessage, store: SessionStore) -> dic
         user_content = msg.text
     state["messages"] = [{"role": "user", "content": user_content}]
 
-    # Long-task continue protocol: inject salvaged context from a prior
-    # budget-exhausted turn so "Proceed" does not re-do the same work.
-    # GATED by reply shape (deep-audit 2026-08-19 Telegram desync): the
-    # directive is only injected when the user's message reads as a
-    # continuation — a fresh command must NEVER be prefixed with the
-    # "do not re-do / produce a final report" framing.
-    try:
-        from kazma_core.agent.long_task import consume_continue_context
-
-        cont = await asyncio.to_thread(consume_continue_context, thread_id, user_text=msg.text)  # audit 2026-10-26 AUD-111
-        if cont:
-            state["messages"] = [
-                {"role": "system", "content": cont},
-                {"role": "user", "content": user_content},
-            ]
-            import logging as _logging
-
-            _logging.getLogger(__name__).info(
-                "[agent-handler] injected long-task continue context thread=%s user=%r",
-                thread_id,
-                (msg.text or "")[:40],
-            )
-    except Exception:
-        pass
-
     # Defense-in-depth: strip any platform-specific identifiers that might
     # have leaked into the top-level state. ``_PLATFORM_KEYS`` is the
     # authoritative list of keys that must never enter the graph; the state
