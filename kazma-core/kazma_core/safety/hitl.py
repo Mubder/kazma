@@ -770,6 +770,13 @@ def approval_floor(tool_name: str, hitl_config: dict[str, Any]) -> bool:
     if tool_name in ALWAYS_HITL_TOOLS:
         return True
 
+    # The install's MCP servers outside the admin's personal space ask,
+    # whatever the tier or the allowlist say (2026-12; spaces.tools).
+    from kazma_core.spaces.tools import mcp_asks_here
+
+    if mcp_asks_here(tool_name):
+        return True
+
     if tool_name.startswith("mcp__"):
         # The server chooses the name. ``classify_mcp_tool`` still labels
         # ``read_env`` / ``get_file`` as safe, and that label is not a gate.

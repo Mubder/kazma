@@ -51,7 +51,11 @@ def test_mcp_force_hitl_does_not_trust_safe_names(monkeypatch: pytest.MonkeyPatc
     src = (
         REPO_ROOT / "kazma-core" / "kazma_core" / "mcp" / "manager.py"
     ).read_text(encoding="utf-8")
-    assert "force_hitl = not mcp_safe_allowlisted(tool_name)" in src
+    # Since 2026-12 the allowlist does not skip the card outside the admin's
+    # personal space (spaces.tools.mcp_asks_here); it is still the only
+    # name-based skip.
+    assert "_allowlisted = not _asks_here and mcp_safe_allowlisted(tool_name)" in src
+    assert "force_hitl = not _allowlisted" in src
     assert 'force_hitl = tier in ("danger", "unknown")' not in src
     assert "force_hitl = classify_mcp_tool" not in src
 

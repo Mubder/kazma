@@ -325,6 +325,21 @@
     declared there. Gate: `tests/test_member_runs_no_project_code.py`
     (planted tools and the allowance of before as controls; real hooks on a
     real repository, the admin's hooks running as the control).
+  - **The admin's MCP servers ask outside the admin's own space**
+    (2026-12). In a shared space with a project folder, text another member
+    wrote could steer the admin's turn to `mcp_read_resource` (read tier) on
+    every install-wide server and bring what it read into the shared chat,
+    with no card. No server is opted into a space, so outside the admin's
+    personal space the four MCP read tools (`spaces.tools.MCP_SERVER_TOOLS`)
+    and every `mcp__` tool ask on a card, per call, whatever the tier, the
+    MCP allowlist or a server's `trusted` say (`spaces.tools.mcp_asks_here`,
+    asked by `hitl.approval_floor` and the MCP branch of
+    `UnifiedToolExecutor`). The admin's personal space is unchanged. Each
+    Development tool under the admin in a shared space is refused, carded,
+    or declared the space's own (`MEMBER_DEVELOPMENT`, or the test's
+    `ADMIN_SHARED_OWN`). Gate: `tests/test_member_runs_no_project_code.py`
+    (the rule of before and a planted reader as controls; a real graph and
+    a scripted model: the card is raised before the server is read).
   - Gates: `tests/test_development_per_person.py` (S1-20's rule and the
     flow without the interim refusal as the controls; N21 over every
     always-ask tool, enumerated from `safety.hitl.ALWAYS_HITL_TOOLS`, at the
