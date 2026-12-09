@@ -3249,6 +3249,9 @@
   // ══════════════════════════════════════════════════════
 
   function loadTemplates() {
+    // The autoscaler's templates (their system prompts) are the install's:
+    // the admin's once Spaces is enforced, and a member's page has no tab.
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/templates')
       .then(function(r) {
         // A refused read is a failure, never "No templates".
@@ -3335,6 +3338,7 @@
   }
 
   function editTemplate(name) {
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/templates')
       .then(function(r) { return r.json(); })
       .then(function(data) {
@@ -3370,6 +3374,7 @@
     // If editing (name changed), delete the old one first
     var delFirst = editName && editName !== name.trim();
     function doPost() {
+      if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
       fetch('/api/swarm/templates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

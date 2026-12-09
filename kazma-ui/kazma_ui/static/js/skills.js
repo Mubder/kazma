@@ -115,6 +115,9 @@ function skillsApp() {
         },
 
         async searchHub() {
+            // The Hub, Marketplace and Validate tabs are the admin's (the
+            // install's skills); a member's page draws none of them.
+            if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
             if (!this.hubQuery.trim()) {
                 this.hubResults = [];
                 return;
@@ -128,6 +131,7 @@ function skillsApp() {
         },
 
         async searchMarketplace() {
+            if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
             var q = (this.marketQuery || '').trim();
             if (!q) {
                 this.marketResults = [];
@@ -175,6 +179,7 @@ function skillsApp() {
         },
 
         async validateSkill() {
+            if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
             if (!this.validatePath.trim()) return;
             try {
                 var resp = await fetch('/api/skills/validate', {

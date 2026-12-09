@@ -52,7 +52,9 @@ PAID_KEY_READERS: dict[str, str] = {
     "kazma-core/kazma_core/tools/web_search.py": "Tavily: AcquisitionPolicy.permits says no; the free chain answers",
     "kazma-core/kazma_core/tools/read_url.py": "Jina and Firecrawl: AcquisitionPolicy.permits says no; read locally",
     "kazma-core/kazma_core/tools/research_readiness.py": "reads whether a key is set; spends nothing",
-    "kazma-core/kazma_core/web_acquire/credits.py": "the admin's explicit balance refresh; no tool, no turn",
+    "kazma-core/kazma_core/web_acquire/credits.py": (
+        "the explicit balance refresh: its routes and research_readiness(refresh_credits) are the "
+        "admin's once Spaces is enforced; an own-key turn's AcquisitionPolicy.permits says no"),
     "kazma-core/kazma_core/sandbox/e2b.py": "E2B: e2b_enabled says no; code runs where the policy allows, or not",
     "kazma-core/kazma_core/voice/stt.py": "speech to text of a message, before its turn starts: no tool",
     "kazma-core/kazma_core/voice/tts.py": "a reply read aloud after its turn: no tool",

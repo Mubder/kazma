@@ -459,7 +459,12 @@ async def check_ollama_health(base_url: str | None = None) -> dict[str, Any]:
 
 #: Waiter threads of pulls still running, by pid (removed as each ends).
 _pull_waiters: dict[int, threading.Thread] = {}
+#: The processes of those pulls, by pid: while one runs no other starts.
+_pulls_running: dict[int, Any] = {}
 _pull_waiters_lock = threading.Lock()
+
+#: What a pull asked while another runs is told.
+PULL_BUSY = "Another model is being pulled; wait for it to finish."
 
 
 def _record_pull_end(proc: Any, result: dict[str, Any]) -> None:
@@ -473,12 +478,45 @@ def _record_pull_end(proc: Any, result: dict[str, Any]) -> None:
     finally:
         with _pull_waiters_lock:
             _pull_waiters.pop(getattr(proc, "pid", None), None)
+            _pulls_running.pop(getattr(proc, "pid", None), None)
     if code == 0:
         result["status"] = "pulled"
         logger.info("Ollama pull finished: model=%s", result.get("model"))
     else:
         result.update(status="error", error=f"ollama pull exited with code {code}")
         logger.warning("Ollama pull failed: model=%s code=%s", result.get("model"), code)
+
+
+def _start_pull(model: str) -> dict[str, Any] | None:
+    """Start ``ollama pull`` *model* unless another pull runs; the result
+    the pulls list shows, or None while one runs. One at a time
+    (2026-12): every pull is a process of its own that fills the disk with
+    a model, and any signed-in role started as many as it asked for.
+    Blocking (it starts the process)."""
+    import subprocess
+
+    with _pull_waiters_lock:
+        if any(proc.poll() is None for proc in _pulls_running.values()):
+            return None
+        # No pipes (audit 2026-10-26 AUD-037): stdout/stderr were PIPEs that
+        # nothing read, so once Ollama's progress output filled the buffer
+        # the pull blocked for good and the UI said "pulling" forever.
+        proc = subprocess.Popen(
+            ["ollama", "pull", model],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        result: dict[str, Any] = {"status": "pulling", "model": model, "pid": proc.pid}
+        # The returned dict is the one the pulls list shows: a waiter thread
+        # records how the pull ended in it (kept in _pull_waiters until then).
+        waiter = threading.Thread(
+            target=_record_pull_end, args=(proc, result), name=f"ollama-pull-{proc.pid}", daemon=True,
+        )
+        _pull_waiters[proc.pid] = waiter
+        _pulls_running[proc.pid] = proc
+    waiter.start()
+    return result
 
 
 async def pull_ollama_model(model: str) -> dict[str, Any]:
@@ -501,32 +539,10 @@ async def pull_ollama_model(model: str) -> dict[str, Any]:
         # Windows: the server's SelectorEventLoop (psycopg compat) cannot
         # host asyncio subprocesses — start Ollama via a worker thread
         # (Popen is non-blocking; the pull continues in the background).
-        import subprocess
-
-        # No pipes (audit 2026-10-26 AUD-037): stdout/stderr were PIPEs that
-        # nothing read, so once Ollama's progress output filled the buffer
-        # the pull blocked for good and the UI said "pulling" forever.
-        proc = await asyncio.to_thread(
-            subprocess.Popen,
-            ["ollama", "pull", model],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        logger.info("Ollama pull started: model=%s pid=%d", model, proc.pid)
-        result: dict[str, Any] = {
-            "status": "pulling",
-            "model": model,
-            "pid": proc.pid,
-        }
-        # The returned dict is the one the pulls list shows: a waiter thread
-        # records how the pull ended in it (kept in _pull_waiters until then).
-        waiter = threading.Thread(
-            target=_record_pull_end, args=(proc, result), name=f"ollama-pull-{proc.pid}", daemon=True,
-        )
-        with _pull_waiters_lock:
-            _pull_waiters[proc.pid] = waiter
-        waiter.start()
+        result = await asyncio.to_thread(_start_pull, model)
+        if result is None:
+            return {"status": "busy", "model": model, "error": PULL_BUSY}
+        logger.info("Ollama pull started: model=%s pid=%d", model, result["pid"])
         return result
 
     except FileNotFoundError:

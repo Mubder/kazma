@@ -201,6 +201,15 @@ click: the agent never moves a chat, a document or a file.
 | Run updates, backups and restores of the whole install | Export a member's space, or write into it through Settings |
 | Set the install's model keys and chat-app bots | Use a member's connected accounts |
 
+The install's own work is the admin's alone. A member, or an API token
+below admin, is refused the install's pages and routes -- backups, model
+downloads, the security report and its disclosures, the health details and
+counters, the swarm's templates, the chat apps' monitor -- except the few
+their own pages need: the model picker, the Skills list, their Dashboard,
+the Documents engines' status, the swarm's workflow check, and their own
+spaces' counts, members, export and leaving. The research readiness check
+and the crawl journal show each space its own jobs only.
+
 A password reset is never silent: it is recorded in the identity store's
 record, which cannot be edited without the edit showing, and the person is
 told the next time they open Kazma.

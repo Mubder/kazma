@@ -50,9 +50,11 @@ def call(
     piece: int = 64 * 1024,
     client: tuple[str, int] = ("127.0.0.1", 50000),
     raw_path: bytes | None = None,
+    query: bytes = b"",
 ) -> Answer:
     """One request through *app*. *path* is the decoded path (``scope["path"]``);
-    *raw_path* what was on the wire (defaults to *path*)."""
+    *raw_path* what was on the wire (defaults to *path*); *query* the query
+    string, without its ``?``."""
     pieces = [body[i:i + piece] for i in range(0, len(body), piece)] or [b""]
     sent = [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in (headers or {}).items()]
     sent.append((b"host", b"127.0.0.1:59999"))
@@ -62,7 +64,7 @@ def call(
         "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
         "method": method.upper(), "scheme": "http", "path": path,
         "raw_path": raw_path if raw_path is not None else path.encode("utf-8"),
-        "query_string": b"", "headers": sent, "client": client,
+        "query_string": query, "headers": sent, "client": client,
         "server": ("127.0.0.1", 59999), "root_path": "",
     }
     read = 0
