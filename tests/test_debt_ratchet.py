@@ -135,7 +135,8 @@ STRUCTURAL_BASELINE = {
     # name private).
     # 502 since 2026-12-05 (the encrypted cloud copy, three module-local names gained callers, merged
     # with the 5 Dec batch, whose X reply request bodies added some).
-    "module_local_public_symbols": 499,
+    # 498 since 2026-12-09: the merge made chat_reasoning.nudge_level private.
+    "module_local_public_symbols": 498,
     "patched_value_imports": 71,
     "sleep_then_assert": 51,
     "bare_module_attr_assignments": 0,

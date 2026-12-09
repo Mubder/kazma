@@ -66,9 +66,12 @@ assert("arabic title is rtl", html.indexOf('<bdi dir="rtl">2. تحقق من ال
 assert("the heading counts the steps", html.indexOf("Plan · 2 steps") >= 0);
 assert("done is a check, running is a spinner",
   html.indexOf('data-mark="done"') >= 0 && html.indexOf("task-plan-spin") >= 0);
-assert("the status word is for screen readers",
-  html.indexOf('<span class="sr-only">Done</span>') >= 0
-  && html.indexOf("task-plan-status") < 0);
+assert("the status word is the visible label",
+  html.indexOf('<span class="task-plan-status tone-success" translate="yes">Done</span>') >= 0
+  && html.indexOf("sr-only") < 0);
+assert("the mark shares the label colour",
+  html.indexOf('class="task-plan-mark tone-success"') >= 0
+  && html.indexOf('class="task-plan-mark tone-accent"') >= 0);
 assert("one title in the real card", html.split("task-plan-title").length === 2);
 
 const planted = html + html;
@@ -80,7 +83,11 @@ const ar = TD.planCardHtml(
   function () { return "rtl"; },
 );
 assert("arabic card", ar.indexOf("الخطة · خطوة واحدة") >= 0 && ar.indexOf("جارٍ") >= 0 && ar.indexOf("بانتظارك") >= 0);
-assert("arabic running mark", ar.indexOf("task-plan-spin") >= 0 && ar.indexOf('<span class="sr-only">جارٍ</span>') >= 0);
+assert("arabic running mark",
+  ar.indexOf("task-plan-spin") >= 0
+  && ar.indexOf('<span class="task-plan-status tone-accent" translate="yes">جارٍ</span>') >= 0
+  && ar.indexOf("tone-warning") >= 0
+  && ar.indexOf("sr-only") < 0);
 
 const five = TD.planCardHtml({
   steps: [
@@ -97,11 +104,13 @@ assert("five marks",
   && five.indexOf('data-mark="pending"') >= 0
   && five.indexOf('data-mark="blocked"') >= 0
   && five.indexOf('data-mark="failed"') >= 0);
-assert("five accessible words",
-  ["Done", "Running", "Pending", "Blocked", "Failed"].every(function (w) {
-    return five.indexOf('<span class="sr-only">' + w + "</span>") >= 0;
-  }));
-assert("the status word is not on the visible line", five.indexOf("task-plan-status") < 0);
+assert("five visible colour labels",
+  five.indexOf('<span class="task-plan-status tone-success" translate="yes">Done</span>') >= 0
+  && five.indexOf('<span class="task-plan-status tone-accent" translate="yes">Running</span>') >= 0
+  && five.indexOf('<span class="task-plan-status tone-muted" translate="yes">Pending</span>') >= 0
+  && five.indexOf('<span class="task-plan-status tone-danger" translate="yes">Blocked</span>') >= 0
+  && five.indexOf('<span class="task-plan-status tone-danger" translate="yes">Failed</span>') >= 0);
+assert("no second copy for screen readers", five.indexOf("sr-only") < 0);
 
 if (fail) process.exit(1);
 console.log("all ok");

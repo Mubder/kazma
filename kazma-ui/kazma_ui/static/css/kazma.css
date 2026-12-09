@@ -3538,32 +3538,40 @@ textarea {
   font-size: 0.85rem;
   line-height: 1;
 }
-.task-plan-step[data-status="done"] .task-plan-mark { color: var(--success); }
-.task-plan-step[data-status="running"] .task-plan-mark { color: var(--accent); }
-.task-plan-step[data-status="blocked"] .task-plan-mark { color: var(--warning); }
-.task-plan-step[data-status="failed"] .task-plan-mark { color: var(--danger); }
 .task-plan-step[data-status="pending"] .task-plan-mark {
   box-sizing: border-box;
-  border: 1.5px solid var(--text-muted);
+  border: 1.5px solid currentColor;
   border-radius: 50%;
 }
 .task-plan-step[data-status="pending"] .task-plan-line { color: var(--text-muted); }
-.task-plan-line { min-width: 0; }
+.task-plan-line { min-width: 0; flex: 1 1 auto; }
 .task-plan-spin {
   display: inline-block;
   width: 12px;
   height: 12px;
-  border: 2px solid var(--accent);
+  border: 2px solid currentColor;
   border-top-color: transparent;
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .task-plan-spin { animation: none; border-top-color: var(--accent); }
+  .task-plan-spin { animation: none; border-top-color: currentColor; }
 }
+/* The label sits at the row's end (the left in Arabic). It shares the
+   mark's colour, and only through the theme tokens. */
 .task-plan-status {
-  opacity: 0.8;
+  flex: none;
+  align-self: center;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
 }
+.tone-success { color: var(--success); }
+.tone-accent { color: var(--accent); }
+.tone-muted { color: var(--text-muted); }
+.tone-danger { color: var(--danger); }
+.tone-warning { color: var(--warning); }
 .task-plan-wait {
   margin: var(--sp-1) 0 0;
   font-size: 0.75rem;

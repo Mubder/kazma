@@ -30,6 +30,14 @@ _SHOTS = Path(__file__).resolve().parents[2] / ".pytest-tmp" / "plan-card"
 _TITLE = {"en": "Check the date", "ar": "تحقق من التاريخ"}
 _FINAL = {"en": "It is Tuesday.", "ar": "اليوم الثلاثاء."}
 _STATUS = {"en": "Running", "ar": "جارٍ"}
+_TONE = {
+    "done": "tone-success",
+    "running": "tone-accent",
+    "pending": "tone-muted",
+    "blocked": "tone-danger",
+    "failed": "tone-danger",
+}
+_THEMES = ("dark", "light")
 
 
 class _PlanScript(Script):
@@ -96,6 +104,47 @@ def _send(page, text: str) -> None:
     page.evaluate("() => window.KazmaChat.sendMessage()")
 
 
+def _theme(page, theme: str) -> None:
+    page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
+
+
+def _contrast(page) -> list[dict]:
+    """Contrast of each status label and the waiting line against the card."""
+    return page.evaluate(
+        """() => {
+          function lin(c) {
+            c = c / 255;
+            return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+          }
+          function L(rgb) {
+            return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+          }
+          function parse(s) {
+            return String(s).match(/[\\d.]+/g).slice(0, 3).map(Number);
+          }
+          function ratio(el) {
+            const card = el.closest('.task-plan-card');
+            const fg = parse(getComputedStyle(el).color);
+            const bg = parse(getComputedStyle(card).backgroundColor);
+            const a = L(fg), b = L(bg);
+            return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+          }
+          const out = [];
+          document.querySelectorAll(
+            '.task-plan-card .task-plan-status, .task-plan-card .task-plan-wait'
+          ).forEach((el) => {
+            out.push({ text: (el.textContent || '').trim(), ratio: ratio(el) });
+          });
+          return out;
+        }"""
+    )
+
+
+def _assert_contrast(page) -> None:
+    for item in _contrast(page):
+        assert item["ratio"] >= 4.5, item
+
+
 @pytest.mark.parametrize("lang", ["en", "ar"])
 def test_the_plan_card_shows_each_step(harness: Harness, lang: str) -> None:
     from playwright.sync_api import sync_playwright
@@ -116,17 +165,20 @@ def test_the_plan_card_shows_each_step(harness: Harness, lang: str) -> None:
                 timeout=60000,
             )
             assert page.locator(".task-plan-mark").count() >= 1
-            running = page.locator(".task-plan-step[data-status='running'] .sr-only")
+            running = page.locator(".task-plan-step[data-status='running'] .task-plan-status")
             if running.count():
-                assert running.first.text_content() == _STATUS[lang]
+                assert (running.first.text_content() or "") == _STATUS[lang]
+                assert "tone-accent" in (running.first.get_attribute("class") or "")
             assert page.locator(".task-plan-card bdi").count() >= 1
             page.evaluate(
                 "() => { const w = document.getElementById('setup-wall');"
                 " if (w) w.style.display = 'none'; }"
             )
-            page.locator(".message-assistant").last.screenshot(
-                path=str(_SHOTS / f"{lang}-mid.png")
-            )
+            for theme in _THEMES:
+                _theme(page, theme)
+                page.locator(".message-assistant").last.screenshot(
+                    path=str(_SHOTS / f"{lang}-mid-{theme}.png")
+                )
             page.wait_for_function(
                 "() => { const b = document.querySelectorAll('.message-assistant');"
                 " const last = b[b.length - 1];"
@@ -228,7 +280,7 @@ def _open_session(page, harness: Harness, lang: str, sid: str) -> None:
 
 @pytest.mark.parametrize("lang", ["en", "ar"])
 def test_plan_card_marks_every_status_and_survives_reload(harness: Harness, lang: str) -> None:
-    """Each status is an icon plus an accessible word, in both languages, after reload."""
+    """Each status is an icon plus a coloured label, in both languages and both themes, after reload."""
     from playwright.sync_api import sync_playwright
 
     rows = _FIVE[lang]
@@ -242,23 +294,38 @@ def test_plan_card_marks_every_status_and_survives_reload(harness: Harness, lang
         try:
             page = browser.new_page()
             _open_session(page, harness, lang, sid)
-            _assert_marks(page, lang, rows)
+            for theme in _THEMES:
+                _theme(page, theme)
+                _assert_marks(page, lang, rows)
+                _assert_contrast(page)
             if lang == "ar":
-                icon_on_the_right = page.evaluate(
+                ends = page.evaluate(
                     """() => {
                       const row = document.querySelector('.task-plan-step');
                       const mark = row.querySelector('.task-plan-mark');
                       const line = row.querySelector('.task-plan-line');
-                      return mark.getBoundingClientRect().left > line.getBoundingClientRect().left;
+                      const label = row.querySelector('.task-plan-status');
+                      const markBox = mark.getBoundingClientRect();
+                      const lineBox = line.getBoundingClientRect();
+                      const labelBox = label.getBoundingClientRect();
+                      return {
+                        iconOnTheRight: markBox.left > lineBox.left,
+                        labelOnTheLeft: labelBox.right <= lineBox.left + 2,
+                      };
                     }"""
                 )
-                assert icon_on_the_right, "the icon is not at the start of the Arabic row"
+                assert ends["iconOnTheRight"], "the icon is not at the start of the Arabic row"
+                assert ends["labelOnTheLeft"], "the label is not at the end of the Arabic row"
                 assert page.locator("html").get_attribute("dir") == "rtl"
             page.reload(wait_until="domcontentloaded")
             page.locator(".task-plan-card").first.wait_for(state="attached", timeout=20000)
-            _assert_marks(page, lang, rows)
+            for theme in _THEMES:
+                _theme(page, theme)
+                _assert_marks(page, lang, rows)
+                _assert_contrast(page)
             wait = "Waiting" if lang == "en" else "بانتظارك"
             assert wait in (page.locator(".task-plan-wait").first.text_content() or "")
+            assert "tone-warning" in (page.locator(".task-plan-wait").first.get_attribute("class") or "")
         finally:
             browser.close()
 
@@ -274,7 +341,10 @@ def _assert_marks(page, lang: str, rows: list[tuple[str, str, str, str]]) -> Non
     for title, status, word, mark in rows:
         row = card.locator(f'.task-plan-step[data-status="{status}"]').filter(has_text=title)
         assert row.count() == 1, (status, title)
-        assert (row.locator(".sr-only").text_content() or "") == word
+        label = row.locator(".task-plan-status")
+        assert (label.text_content() or "") == word
+        assert _TONE[status] in (label.get_attribute("class") or "")
+        assert row.locator(".sr-only").count() == 0
         icon = row.locator(".task-plan-mark")
         assert icon.get_attribute("data-mark") == mark
         if mark == "running":
@@ -313,8 +383,11 @@ def test_a_finished_plan_of_four_steps(harness: Harness, lang: str) -> None:
             )
             assert page.locator(".task-plan-step[data-status='done']").count() == 4
             assert page.locator(".task-plan-mark[data-mark='done']").count() == 4
-            page.locator(".message-assistant").last.screenshot(
-                path=str(_SHOTS / f"{lang}-done.png")
-            )
+            assert page.locator(".task-plan-status.tone-success").count() == 4
+            for theme in _THEMES:
+                _theme(page, theme)
+                page.locator(".message-assistant").last.screenshot(
+                    path=str(_SHOTS / f"{lang}-done-{theme}.png")
+                )
         finally:
             browser.close()

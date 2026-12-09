@@ -1701,19 +1701,28 @@
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
+  function _planTone(status) {
+    if (status === 'done') return 'tone-success';
+    if (status === 'running') return 'tone-accent';
+    if (status === 'blocked' || status === 'failed') return 'tone-danger';
+    return 'tone-muted';
+  }
+
   function _planMark(status) {
-    if (status === 'done') return '<span class="task-plan-mark" data-mark="done" aria-hidden="true">\u2713</span>';
+    var tone = _planTone(status);
+    var cls = 'task-plan-mark ' + tone;
+    if (status === 'done') return '<span class="' + cls + '" data-mark="done" aria-hidden="true">\u2713</span>';
     if (status === 'running') {
-      return '<span class="task-plan-mark" data-mark="running" aria-hidden="true"><span class="task-plan-spin"></span></span>';
+      return '<span class="' + cls + '" data-mark="running" aria-hidden="true"><span class="task-plan-spin"></span></span>';
     }
-    if (status === 'blocked') return '<span class="task-plan-mark" data-mark="blocked" aria-hidden="true">!</span>';
-    if (status === 'failed') return '<span class="task-plan-mark" data-mark="failed" aria-hidden="true">\u2715</span>';
-    return '<span class="task-plan-mark" data-mark="pending" aria-hidden="true"></span>';
+    if (status === 'blocked') return '<span class="' + cls + '" data-mark="blocked" aria-hidden="true">!</span>';
+    if (status === 'failed') return '<span class="' + cls + '" data-mark="failed" aria-hidden="true">\u2715</span>';
+    return '<span class="' + cls + '" data-mark="pending" aria-hidden="true"></span>';
   }
 
   /** The plan card. *words* supplies the catalog strings (title, count, status, waiting).
    *  *blockDir* is KazmaBidi.blockDir. Each step title sits in its own direction.
-   *  The status word is for screen readers; the mark carries it on the row. */
+   *  The status word is the visible label at the row's end; the mark shares its colour. */
   function planCardHtml(part, words, blockDir) {
     words = words || {};
     var steps = (part && part.steps) || [];
@@ -1740,11 +1749,11 @@
       html += '<li class="task-plan-step" data-status="' + _esc(status) + '">'
         + _planMark(status)
         + '<span class="task-plan-line"><bdi dir="' + dir + '">' + _esc(n) + '. ' + _esc(title) + '</bdi></span>'
-        + '<span class="sr-only">' + _esc(word) + '</span></li>';
+        + '<span class="task-plan-status ' + _planTone(status) + '" translate="yes">' + _esc(word) + '</span></li>';
     }
     html += '</ul>';
     if (part && part.waiting) {
-      html += '<p class="task-plan-wait" translate="yes">' + _esc(words.waiting || '') + '</p>';
+      html += '<p class="task-plan-wait tone-warning" translate="yes">' + _esc(words.waiting || '') + '</p>';
     }
     return html;
   }
