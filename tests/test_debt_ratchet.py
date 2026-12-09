@@ -141,7 +141,7 @@ STRUCTURAL_BASELINE = {
     # are gone, and the preset record helpers and the YOLO slide are private
     # or deleted. Nothing new is module-local.
     # 495 since 2026-12-09: the turn-view redesign merged with stage 6.
-    "module_local_public_symbols": 495,
+    "module_local_public_symbols": 493,
     "patched_value_imports": 71,
     "sleep_then_assert": 51,
     "bare_module_attr_assignments": 0,

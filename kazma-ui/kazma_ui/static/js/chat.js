@@ -2794,8 +2794,12 @@
     try { localStorage.removeItem(MODEL_LS_KEY); } catch (e) {}  // the old install-wide pick
 
     var savedModels = [];
-    fetch('/api/models/saved')
-      .then(function(r) { return r.ok ? r.json() : []; })
+    // Saved profiles are the install's (their addresses): the admin's once
+    // Spaces is enforced. A member's picker is the models they may use.
+    var savedRead = (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings())
+      ? Promise.resolve([])
+      : fetch('/api/models/saved').then(function(r) { return r.ok ? r.json() : []; });
+    savedRead
       .then(function(profiles) {
         if (Array.isArray(profiles)) {
           profiles.forEach(function(p) {

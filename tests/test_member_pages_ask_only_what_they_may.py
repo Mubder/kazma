@@ -34,6 +34,7 @@ from __future__ import annotations
 import inspect
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -210,9 +211,27 @@ def _calls_on(text: str, match: re.Match) -> list[str]:
     return out
 
 
+#: The methods a page's call may use: a path is the admin's when every one is.
+_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
+
+
+def kept_from_a_member(path: str) -> bool:
+    """Whether a member (Spaces enforced) is refused *path* by every method:
+    an install route outside ``auth.MEMBER_INSTALL_ROUTES`` (2026-12). A
+    member's page exists only once Spaces is enforced."""
+    from unittest.mock import patch
+
+    from kazma_core.spaces import scope
+    from kazma_ui.auth import kept_from_the_install
+
+    with patch.object(scope, "_enforced", True):
+        return all(kept_from_the_install(path, method) for method in _METHODS)
+
+
 def admin_only(literal: str, handler_routes: list[str]) -> bool:
     """Whether the API path a page names is refused to an operator: by the
-    role table, or by a handler that is the admin's whole (exact path)."""
+    role table, by the install rule a member meets (:func:`kept_from_a_member`),
+    or by a handler that is the admin's whole (exact path)."""
     from kazma_core.security.platform_rbac import role_allows
 
     path = literal.rstrip("/") or literal
@@ -222,6 +241,8 @@ def admin_only(literal: str, handler_routes: list[str]) -> bool:
         # A prefix a path is built from ('/api/x/' + id): it calls no route
         # by itself; what it is joined with is read by _calls_on.
         return False
+    if kept_from_a_member(path):
+        return True
     return any(_route_rx(route).match(path) for route in handler_routes)
 
 
@@ -303,6 +324,19 @@ def test_control_the_memory_pages_status_poll_without_its_guard_is_found(handler
     found = unguarded(sources, handler_admin_routes)
     assert any(item.endswith(" /api/system/status") for item in found), found
     assert any(item.endswith(" /api/memory/v2/queue") for item in found), found
+
+
+def test_control_a_members_unguarded_call_to_an_install_route_is_found(handler_admin_routes, monkeypatch) -> None:
+    """2026-12: once Spaces is enforced an install route outside
+    ``auth.MEMBER_INSTALL_ROUTES`` is the admin's. The chat page's saved
+    profiles, read with no guard as it was, are found; with the install
+    rule taken out (the role table alone), they were not."""
+    sources = dict(_sources())
+    sources["static/js/planted.js"] = "function x() {\n  return fetch('/api/models/saved');\n}\n"
+    assert unguarded(sources, handler_admin_routes) == ["static/js/planted.js:2 /api/models/saved"]
+    assert not admin_only("/api/models/options", handler_admin_routes), "a declared member route"
+    monkeypatch.setattr(sys.modules[__name__], "kept_from_a_member", lambda path: False)
+    assert unguarded(sources, handler_admin_routes) == []
 
 
 def test_control_an_undeclared_admin_script_is_found(handler_admin_routes) -> None:

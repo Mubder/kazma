@@ -213,7 +213,10 @@ TOOL_TIERS: dict[str, str] = {
     "x_status": "read",
     "x_account": "read",         # the account's counts (and newest followers) from X
     "x_download_media": "write",   # one X read + files saved in the workspace
-    "x_upload_media": "write",     # a workspace file uploaded to X; nothing published
+    # A workspace file sent to X. Nothing is published until a post uses it,
+    # but the file has left the machine: an outbound effect, so it asks
+    # (2026-12: it ran with no card, while every other outbound tool asked).
+    "x_upload_media": "danger",
     "x_api_operations": "read",    # X's own API catalog, offline
     "x_api_read": "read",          # any read of the X API (one from the read budget)
     "x_api_act": "danger",         # any other write of the X API: always asks
@@ -301,6 +304,8 @@ TOOL_TIERS: dict[str, str] = {
     "plan_research_queries": "write",
     # A question to the operator in a chat app: no approval buttons and no
     # `hitl approve` line, so it decides no gate (audit 2026-10-26 AUD-060).
+    # It names no recipient: it asks in the conversation the turn runs in
+    # (side_effects.UNCARDED_EFFECTS says why that needs no card).
     "send_approval_request": "write",
     "mcp_test_server": "write",
     #
@@ -449,6 +454,8 @@ CANONICAL_DANGER_TOOLS: tuple[str, ...] = (
     "x_schedule_repost",
     "x_cancel_scheduled_post",
     "x_api_act",
+    # A workspace file sent to X (2026-12): an outbound effect.
+    "x_upload_media",
 )
 
 # Tools that ask every time: no YOLO window, grant or disabled gate skips
@@ -761,6 +768,13 @@ def approval_floor(tool_name: str, hitl_config: dict[str, Any]) -> bool:
     SW-S11: the bus gated only tiers danger/unsafe, so a tool with no tier
     the graph would gate ran from a swarm worker unasked)."""
     if tool_name in ALWAYS_HITL_TOOLS:
+        return True
+
+    # The install's MCP servers outside the admin's personal space ask,
+    # whatever the tier or the allowlist say (2026-12; spaces.tools).
+    from kazma_core.spaces.tools import mcp_asks_here
+
+    if mcp_asks_here(tool_name):
         return True
 
     if tool_name.startswith("mcp__"):

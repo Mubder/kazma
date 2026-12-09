@@ -2682,12 +2682,14 @@ def _kb_acquisition_status(job):
 async def _kb_status_job(lib_id):
     """The latest Knowledge crawl of *lib_id*, from the crawl journal -- the
     one source of crawl state (KB-E14)."""
-    from kazma_core.web_acquire.crawl_jobs import inspect_jobs, projection
+    from kazma_core.web_acquire.crawl_jobs import inspect_jobs, jobs_here, projection
 
-    durable = await asyncio.to_thread(inspect_jobs)
+    # The bound space's jobs only (the rule every journal reader passes).
+    mine = await asyncio.to_thread(jobs_here)
+    durable = await asyncio.to_thread(inspect_jobs, within=mine)
     latest = max((row for row in durable if row['library_id'] == lib_id
                   and row.get('kind', 'site') in ('site', 'refresh')),
                  key=lambda row: row['updated_at'], default=None)
     if latest is None:
         return None
-    return await asyncio.to_thread(projection, latest['job_id'])
+    return await asyncio.to_thread(projection, latest['job_id'], within=mine)

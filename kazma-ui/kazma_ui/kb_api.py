@@ -706,11 +706,12 @@ def create_kb_router() -> APIRouter:
 
     @router.get('/jobs')
     def durable_jobs() -> Any:
-        from kazma_core.web_acquire.crawl_jobs import inspect_jobs
+        from kazma_core.web_acquire.crawl_jobs import inspect_jobs, jobs_here
 
         mine = _own_libraries()
         try:
-            return {'ok': True, 'jobs': sorted((row for row in inspect_jobs() if row['kind'] in {'site', 'refresh'}
+            return {'ok': True, 'jobs': sorted((row for row in inspect_jobs(within=jobs_here())
+                                                if row['kind'] in {'site', 'refresh'}
                                                 and (mine is None or row['library_id'] in mine)),
                 key=lambda row: row['updated_at'], reverse=True)}
         except AcquisitionError as exc:
@@ -731,10 +732,10 @@ def create_kb_router() -> APIRouter:
 
     @router.get("/jobs/{job_id}")
     def job_status(job_id: str) -> Any:
-        from kazma_core.web_acquire.crawl_jobs import projection
+        from kazma_core.web_acquire.crawl_jobs import jobs_here, projection
 
         try:
-            durable = projection(job_id)
+            durable = projection(job_id, within=jobs_here())
         except AcquisitionError as exc:
             return _acquisition_failure(exc)
         mine = _own_libraries()
@@ -747,11 +748,11 @@ def create_kb_router() -> APIRouter:
     @router.post('/jobs/{job_id}/resume')
     async def resume_job(job_id: str) -> Any:
         """The one resume path (KB-S13: ``/ingest`` no longer takes a job id)."""
-        from kazma_core.web_acquire.crawl_jobs import call, inspect_jobs, recover
+        from kazma_core.web_acquire.crawl_jobs import call, inspect_jobs, jobs_here, recover
 
         try:
             await call(recover)
-            row = await call(inspect_jobs, job_id)
+            row = await call(inspect_jobs, job_id, within=await call(jobs_here))
         except AcquisitionError as exc:
             return _acquisition_failure(exc)
         if row is None:

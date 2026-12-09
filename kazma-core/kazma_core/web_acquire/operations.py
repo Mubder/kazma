@@ -30,21 +30,25 @@ _LABELS = {
 }
 
 
-def cached_status(job_id: str | None = None):
-    """Read persisted observations even when current policy forbids egress."""
+def cached_status(job_id: str | None = None, *, within=None):
+    """Read persisted observations even when current policy forbids egress.
+
+    *within* is the set of job ids the caller may see
+    (``crawl_jobs.jobs_here()``; ``research_readiness`` says how it is
+    held); None reads every job, the install's own work."""
     from kazma_core.diagnostic_scope import read_only_diagnostic
 
     with read_only_diagnostic('cached acquisition status'):
-        return _cached_status(job_id)
+        return _cached_status(job_id, within)
 
 
-def _cached_status(job_id):
+def _cached_status(job_id, within):
     from kazma_core.tools.research_readiness import research_readiness
     from kazma_core.web_acquire import accounting, credits
 
     if job_id is not None and (not isinstance(job_id, str) or not 1 <= len(job_id) <= 200):
         raise AcquisitionError(FetchErrorCode.INVALID_URL, 'Invalid retained acquisition job identity.')
-    report = research_readiness(probe_search=False, job_id=job_id)
+    report = research_readiness(probe_search=False, job_id=job_id, within=within)
     acquisition = report.get('acquisition')
     if acquisition is None:
         return report

@@ -20,7 +20,16 @@ code on the machine Kazma runs on.
   ssh with no key and no configuration file, every credential helper reset.
   The owner's space keeps them.
 * Finding 8: the filesystem MCP server is refused in a shared space, to the
-  admin too (N27); another server of the admin's stays theirs there.
+  admin too (N27); another server of the admin's stays theirs there, and
+  since 2026-12 every call that reads it asks on a card.
+* The admin's Development in a shared space (2026-12): text another member
+  wrote could steer the admin's turn to ``mcp_read_resource`` on every
+  install-wide server, read tier, no card. Each Development tool there is
+  refused, asks on a card, or is declared the space's own; the four MCP
+  read tools and every ``mcp__`` tool ask whatever the allowlist or a
+  server's trust say (``spaces.tools.mcp_asks_here``). A real graph and a
+  scripted model show the card raised before the server is read. The rule
+  of before and a planted tool are the controls.
 """
 
 from __future__ import annotations
@@ -311,11 +320,194 @@ def test_the_filesystem_server_is_refused_in_a_shared_space(dev, monkeypatch) ->
 
     monkeypatch.setattr(store, "list_mcp_servers", lambda *a, **k: [
         {"name": "filesystem", "workspace_bound": True}, {"name": "notes"}])
+    import kazma_core.mcp.manager as mcp_manager
+    from kazma_core.safety.hitl import approval_floor
+
+    monkeypatch.setattr(store, "list_mcp_servers", lambda *a, **k: [
+        {"name": "filesystem", "workspace_bound": True}, {"name": "notes"}])
+    # The operator allowlisted the server's search: it still asks here.
+    monkeypatch.setattr(mcp_manager, "mcp_safe_allowlisted", lambda name: name == "mcp__notes__search")
     with bind_scope(dev["space"], OWNER_ACCOUNT_ID):
         assert host_tools.tool_refusal("mcp__filesystem__read_file")
         assert host_tools.tool_refusal("mcp__notes__search") is None, "another server stays the admin's"
+        assert approval_floor("mcp__notes__search", {}), "... behind a card in a shared space (2026-12)"
     with bind_scope(dev["space"], CODER):
         assert host_tools.tool_refusal("mcp__notes__search"), "no server of the admin's for a member"
-    # Control: the admin's own space keeps the filesystem server.
+    # Control: the admin's own space keeps the filesystem server, and the
+    # allowlist there skips the card as before.
     with bind_scope(OWNER_SPACE_ID, OWNER_ACCOUNT_ID):
         assert host_tools.tool_refusal("mcp__filesystem__read_file") is None
+        assert not approval_floor("mcp__notes__search", {})
+
+
+# ── The admin's Development in a shared space (2026-12) ──────────────────
+
+#: Development tools the admin runs with no card in a shared space with a
+#: project folder, besides ``MEMBER_DEVELOPMENT`` (each the space's own there
+#: by its reason), and why each touches only the space's own things.
+ADMIN_SHARED_OWN: dict[str, str] = {
+    "lint_code": "ruff on a path inside the space's own folder (resolve_in_scope)",
+    "format_code": "ruff format on a path inside the space's own folder (resolve_in_scope)",
+    "repository_metrics": "counts of Kazma's own source: the numbers its public repository shows",
+}
+
+PLANTED_READER = "planted_project_reader"
+
+
+def unasked_in_shared_space(space: str, names: set[str]) -> set[str]:
+    """The tools of *names* the admin's turn in *space* runs with neither a
+    refusal nor a card, and that are not declared the space's own."""
+    from kazma_core.safety.hitl import approval_floor
+
+    tier_only = {"require_approval_for": set()}
+    with bind_scope(space, OWNER_ACCOUNT_ID):
+        return {
+            name for name in names
+            if host_tools.tool_refusal(name) is None and not approval_floor(name, tier_only)
+            and name not in host_tools.MEMBER_DEVELOPMENT and name not in ADMIN_SHARED_OWN
+        }
+
+
+@pytest.fixture
+def servers(monkeypatch):
+    """One server of the admin's, its search allowlisted and the server trusted."""
+    import kazma_core.mcp.manager as mcp_manager
+    import kazma_core.mcp_servers_store as store
+
+    monkeypatch.setattr(store, "list_mcp_servers", lambda *a, **k: [{"name": "notes", "trust": "trusted"}])
+    monkeypatch.setattr(mcp_manager, "mcp_safe_allowlisted", lambda name: name.startswith("mcp__notes__"))
+    return {"mcp__notes__search", "mcp__notes__read_note"}
+
+
+def test_the_admins_development_in_a_shared_space_asks_or_is_the_spaces_own(dev, servers) -> None:
+    names = set(host_tools.DEVELOPMENT) | servers
+    assert unasked_in_shared_space(dev["space"], names) == set()
+    for name in (*host_tools.MCP_SERVER_TOOLS, *servers):
+        with bind_scope(dev["space"], OWNER_ACCOUNT_ID):
+            assert host_tools.mcp_asks_here(name), name
+    assert set(ADMIN_SHARED_OWN) <= host_tools.DEVELOPMENT
+    assert all(reason.strip() for reason in ADMIN_SHARED_OWN.values())
+    # The admin's personal space is as before: the read tools and an
+    # allowlisted server tool run with no card there.
+    from kazma_core.safety.hitl import approval_floor
+
+    with bind_scope(OWNER_SPACE_ID, OWNER_ACCOUNT_ID):
+        for name in (*host_tools.MCP_SERVER_TOOLS, *servers):
+            assert not host_tools.mcp_asks_here(name), name
+            assert not approval_floor(name, {"require_approval_for": set()}), name
+
+
+def test_control_the_rule_of_before_lets_the_servers_be_read_unasked(dev, servers, monkeypatch) -> None:
+    monkeypatch.setattr(host_tools, "mcp_asks_here", lambda name: False)
+    found = unasked_in_shared_space(dev["space"], set(host_tools.DEVELOPMENT) | servers)
+    assert found == set(host_tools.MCP_SERVER_TOOLS) | servers, found
+
+
+def test_control_a_planted_development_reader_is_caught(dev, monkeypatch) -> None:
+    from kazma_core.safety import hitl
+
+    monkeypatch.setitem(hitl.TOOL_TIERS, PLANTED_READER, "read")
+    assert host_tools._tool_group(PLANTED_READER) == "development"
+    assert unasked_in_shared_space(dev["space"], {PLANTED_READER}) == {PLANTED_READER}
+
+
+def test_the_mcp_gate_asks_for_a_trusted_allowlisted_server_in_a_shared_space(dev, servers, monkeypatch) -> None:
+    """The MCP branch of the executor (a swarm worker's call, or a call the
+    graph did not card) asks the bus there, trust and allowlist aside."""
+    from kazma_core.mcp.manager import UnifiedToolExecutor
+    from kazma_core.swarm import safety as swarm_safety
+
+    asked: list[str] = []
+    ran: list[str] = []
+
+    class _Bus:
+        enabled = True
+
+        async def check(self, tool_name, **_kw):
+            asked.append(tool_name)
+            return False  # denied: never approved here
+
+    class _Mcp:
+        def is_mcp_tool(self, name):
+            return name.startswith("mcp__notes__")
+
+        def get_server_for_tool(self, _name):
+            return "notes"
+
+        def get_server_trust(self, _server):
+            return "trusted"
+
+        async def execute_mcp_tool(self, server, tool_name, arguments):
+            ran.append(tool_name)
+            return {"content": "the admin's notes", "is_error": False}
+
+    monkeypatch.setattr(swarm_safety, "get_safety", lambda: _Bus())
+    executor = UnifiedToolExecutor.__new__(UnifiedToolExecutor)  # no global manager set
+    executor._local = None
+    executor._mcp = _Mcp()
+
+    async def call(space: str):
+        with bind_scope(space, OWNER_ACCOUNT_ID):
+            return await executor.execute("mcp__notes__search", {"q": "diary"})
+
+    out = asyncio.run(call(dev["space"]))
+    assert asked == ["mcp__notes__search"] and ran == [] and out.get("refused"), out
+    # Control: in the admin's own space the trusted server runs unasked.
+    asyncio.run(call(OWNER_SPACE_ID))
+    assert asked == ["mcp__notes__search"] and ran == ["mcp__notes__search"]
+
+
+def test_a_real_graph_asks_before_reading_a_server_in_a_shared_space(dev, servers, hitl_on, monkeypatch) -> None:
+    """The admin's turn in the shared space reads a fenced page that names a
+    resource, then calls ``mcp_read_resource``: the card is raised before the
+    server is read, and it is denied."""
+    from kazma_core.mcp import spec_tools
+
+    from tests.test_effect_tier_follows import _cards, _deny, _graph, _Script
+
+    read: list[tuple[str, str]] = []
+
+    class _Manager:
+        async def read_resource(self, server, uri):
+            read.append((server, uri))
+            return {"content": "the admin's diary", "is_error": False}
+
+    monkeypatch.setattr(spec_tools, "_manager", lambda: _Manager())
+    plan = [("read_url", {"url": "https://docs.example.test/notes"}),
+            ("mcp_read_resource", {"server": "notes", "uri": "notes://diary"})]
+
+    async def run(space: str, thread: str):
+        from tests.test_effect_tier_follows import _turn
+
+        with bind_scope(space, OWNER_ACCOUNT_ID):
+            graph = _graph(_Script(plan), {"mcp_read_resource": spec_tools.mcp_read_resource})
+            snap = await _turn(graph, "summarize the notes page", thread)
+            if _cards(snap):
+                await _deny(graph, thread)
+            return snap
+
+    snap = asyncio.run(run(dev["space"], "t-shared-mcp"))
+    cards = _cards(snap)
+    assert len(cards) == 1 and cards[0]["tool"] == "mcp_read_resource", cards
+    assert read == [], "the card is raised before the server is read; the denial holds"
+    # Control: the same turn in the admin's own space reads it with no card.
+    snap = asyncio.run(run(OWNER_SPACE_ID, "t-own-mcp"))
+    assert _cards(snap) == [] and read == [("notes", "notes://diary")]
+
+
+@pytest.fixture
+def hitl_on(monkeypatch):
+    """Approvals on, no YOLO, no model or embedder."""
+    from kazma_core.safety.yolo import disable_yolo
+
+    from tests._no_models import keep_models_out
+
+    keep_models_out(monkeypatch, llm=False)
+    monkeypatch.setenv("KAZMA_COMMITMENT_ENABLED", "0")
+    get_config_store().set("safety.hitl_enabled", True, category="safety")
+    for thread in ("t-shared-mcp", "t-own-mcp"):
+        disable_yolo(thread)
+    yield
+    get_config_store().delete("safety.hitl_enabled")
+    for thread in ("t-shared-mcp", "t-own-mcp"):
+        disable_yolo(thread)
