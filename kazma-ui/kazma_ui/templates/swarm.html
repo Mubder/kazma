@@ -85,7 +85,9 @@
     <button class="tab" data-tab="active-tasks" onclick="KazmaSwarm.switchTab('active-tasks')"><span x-html="KazmaIcons.zap()"></span> {{ t('swarm.tab_active_tasks') }}</button>
     <button class="tab" data-tab="results-dashboard" onclick="KazmaSwarm.switchTab('results-dashboard')"><span class="ki" data-icon="bar-chart" aria-hidden="true"></span> {{ t('swarm.tab_results_dashboard') }}</button>
     <button class="tab" data-tab="worker-registry" onclick="KazmaSwarm.switchTab('worker-registry')"><span class="ki" data-icon="bot" aria-hidden="true"></span> {{ t('swarm.tab_worker_registry') }}</button>
+    {% if (install_settings_here is not defined or install_settings_here()) %}{# the install's templates: the admin's #}
     <button class="tab" data-tab="templates" onclick="KazmaSwarm.switchTab('templates')"><span class="ki" data-icon="layers" aria-hidden="true"></span> {{ t('swarm.tab_templates') }}</button>
+    {% endif %}
     <button class="tab" data-tab="task-history" onclick="KazmaSwarm.switchTab('task-history')"><span class="ki" data-icon="scroll" aria-hidden="true"></span> {{ t('swarm.tab_task_history') }}</button>
   </div>
 

@@ -453,7 +453,8 @@ async def _pipeline_preflight(progress_cb, log):
             research_readiness,
         )
 
-        ready = await call(research_readiness, probe_search=False)
+        # The preflight reads the stack's health and lists no crawl job.
+        ready = await call(research_readiness, probe_search=False, within=frozenset())
         if not isinstance(ready, dict) or type(ready.get('ready')) is not bool:
             raise ValueError('Invalid research readiness receipt')
         log.append(f"Preflight: {format_readiness_message(ready)}")

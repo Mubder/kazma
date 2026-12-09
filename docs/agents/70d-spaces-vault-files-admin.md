@@ -137,7 +137,12 @@
     to the space that opened it: another space's call closes it first
     (`browser_automation.tools._page_space`).
   - Research files follow the working folder; the acquisition status shows a
-    space its own journal jobs only (`research_panel.routes._jobs_of_this_space`).
+    space its own journal jobs only. The rule is the core's
+    (`web_acquire.crawl_jobs.jobs_here`, 2026-12): every reader of the crawl
+    journal outside `crawl_jobs.py` -- `inspect_jobs`, `projection`,
+    `research_readiness`, `cached_status` -- passes the caller's job set
+    (`within=`), and another space's id answers as an unknown one, or is
+    declared install work (`tests/test_crawl_jobs_by_space.py`).
   - Gates: `tests/_files_space_cases.py` (every tool that takes a path or
     writes a file, with B's file, the owner's file and climbing paths),
     `tests/test_space_files.py` (each rule taken out as a control).

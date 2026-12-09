@@ -191,7 +191,9 @@
                   <a x-show="safeHref(balance.dashboard)" x-cloak :href="safeHref(balance.dashboard)" target="_blank" rel="noopener noreferrer">{{ t('knowledge.provider_dashboard') }}</a>
                 </div>
               </template>
+              {% if (install_settings_here is not defined or install_settings_here()) %}{# asked with the install's key: the admin's #}
               <button class="btn btn-secondary btn-sm" x-show="activeJob.acquisition.provider_balances[0].status !== 'disabled' && activeJob.acquisition.provider_balances[0].status !== 'not_configured'" x-cloak :disabled="!!_creditsAbort" @click="refreshCredits()">{{ t('knowledge.credits_refresh') }}</button>
+              {% endif %}
               <div>{{ t('knowledge.credits_scope') }}</div>
             </div>
           </template>

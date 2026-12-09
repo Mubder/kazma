@@ -633,9 +633,9 @@ def research_download(w: World) -> None:
         w.nothing_of_the_others(got.text)
 
 
-@_route("GET /api/research/acquisition")
-def research_acquisition(w: World) -> None:
-    from kazma_core.web_acquire import crawl_jobs
+def _research_jobs(w: World) -> tuple[str, str]:
+    """A finished research crawl in A's space and one in B's, each seeded
+    with its person's marker: ``(job_a, job_b)``."""
     from kazma_core.web_acquire.research_crawl import research_job
 
     async def start(who: str, mark: str) -> str:
@@ -648,7 +648,34 @@ def research_acquisition(w: World) -> None:
             return str(job_id)
 
     job_b = asyncio.run(start("b", w.marks.b))
-    job_a = asyncio.run(start("a", w.marks.a))
+    return asyncio.run(start("a", w.marks.a)), job_b
+
+
+@case("tool:research_readiness", ITEM)
+@_in_world
+def research_readiness_tool(w: World) -> None:
+    """The readiness tool lists the bound space's journal jobs only, and B's
+    id answers as an unknown one (2026-12: it listed every space's jobs and
+    read any job by its id -- seed, pages, policy and folder)."""
+    job_a, job_b = _research_jobs(w)
+    w.remember()
+    listed = w.tool("a", "research_readiness")
+    assert job_a in listed and job_b not in listed, listed[:300]
+    w.nothing_of_the_others(listed)
+    theirs = w.tool("a", "research_readiness", job_id=job_b)
+    unknown = w.tool("a", "research_readiness", job_id="f" * 32)
+    assert theirs == unknown and job_b not in theirs, theirs[:300]
+    w.nothing_of_the_others(theirs)
+    own = w.tool("a", "research_readiness", job_id=job_a)
+    assert w.marks.a in own, own[:300]
+    w.others_unchanged()
+
+
+@_route("GET /api/research/acquisition")
+def research_acquisition(w: World) -> None:
+    from kazma_core.web_acquire import crawl_jobs
+
+    job_a, job_b = _research_jobs(w)
     try:
         w.remember()
         listed = w.call("a", "GET", "/api/research/acquisition")
