@@ -137,7 +137,11 @@ def _is_successful_tool_result(tr: dict[str, Any]) -> bool:
     outcome = str(tr.get("outcome") or "").strip().lower()
     if outcome in ("hard", "terminal", "refused", "user_deny", "policy"):
         return False
-    content = str(tr.get("content") or "")
+    from kazma_core.safety.prompt_fence import outside_fences
+
+    # The tool's own words: a file or page it read may quote the name
+    # (tool_loop_breaker.classify_tool_result, live burn-in, 2026-12-09).
+    content = outside_fences(str(tr.get("content") or ""))
     if content.startswith("Error:") or "RefusedBeforeEffect" in content:
         return False
     return True

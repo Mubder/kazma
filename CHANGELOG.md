@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Tools: a call that worked is judged by its own words, not the data it quotes (2026-12-09)
+
+- The loop breaker classed a successful call by refusal words anywhere in its result, quoted data included: a memory search whose recalled note said "does not exist" became a policy refusal, the task check refused it as evidence, and a long task stopped with that step open (live burn-in). Successful results are now judged by the text outside their data fences; failed calls keep their whole text. The task check reads `RefusedBeforeEffect` the same way, so reading Kazma's own source no longer counts as a refusal.
+
 ## Long tasks: a task that finishes in the turn shows its last step and is not sent back to plan (2026-12-09)
 
 - The plan card, in the web chat, the chat apps, the CLI and A2A, reads a task that finished during the turn: a finished task is no longer active, so its last change never reached the card, which kept the final step running (live burn-in).

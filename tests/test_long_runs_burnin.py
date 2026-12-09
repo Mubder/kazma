@@ -564,3 +564,55 @@ def test_every_plan_reader_in_a_turn_passes_its_start():
     streaming = (ROOT / "kazma-ui/kazma_ui/sse_chat/_streaming.py").read_text(encoding="utf-8")
     assert streaming.count("_task_plan_frame(thread_id)") == 0
     assert streaming.count("_task_plan_frame(thread_id, _plan_since)") == 4
+
+
+_QUOTED_PHRASES = (
+    ("The file does not exist yet.", "policy"),
+    ("Note: approval denied for the old plan.", "user_deny"),
+    ("raised NotImplementedError in the parser", "hard"),
+    ("access denied for guests", "policy"),
+)
+
+
+def test_a_call_that_worked_is_judged_by_its_own_words():
+    """A memory search whose recalled note said "does not exist" was classed
+    a policy refusal; the check refused it as evidence and the task stopped
+    with that step open (live burn-in, 2026-12-09). Data inside the fence is
+    what memory, a page or a file says, not the tool's verdict. The same
+    words as the tool's own message keep their class (the control)."""
+    from kazma_core.agent.task_check import _is_successful_tool_result
+    from kazma_core.agent.tool_loop_breaker import classify_tool_result
+    from kazma_core.safety.prompt_fence import fence_untrusted
+
+    for phrase, own_class in _QUOTED_PHRASES:
+        fenced = fence_untrusted(f'[{{"content": "{phrase}"}}]', source="memory_search")
+        tr = {"name": "memory_search", "content": fenced, "is_error": False}
+        tr["outcome"] = classify_tool_result(tr).value
+        assert tr["outcome"] == "ok", (phrase, tr["outcome"])
+        assert _is_successful_tool_result(tr)
+        own = {"name": "file_read", "content": phrase, "is_error": False}
+        assert classify_tool_result(own).value == own_class, phrase
+    source_code = fence_untrusted("raise RefusedBeforeEffect(reason)", source="file_read")
+    assert _is_successful_tool_result({"name": "file_read", "content": source_code})
+    assert not _is_successful_tool_result({"name": "x", "content": "RefusedBeforeEffect: no"})
+
+
+def _raw_reads(body: str) -> list[str]:
+    """Pattern reads of the raw result text in a classifier body."""
+    import re
+
+    return re.findall(r"\.search\(content\)|in content\.lower\(\)|content\.startswith\(\"Safety:\"\)", body)
+
+
+def test_the_classifier_reads_no_quoted_data():
+    """The class: no wording check in ``classify_tool_result`` reads the raw
+    result text; it reads the tool's own words. A planted old body is caught
+    (the control)."""
+    import inspect
+
+    from kazma_core.agent.tool_loop_breaker import classify_tool_result
+
+    assert _raw_reads('if _SILENT_DEATH.search(content):\n    if "x" in content.lower():')
+    body = inspect.getsource(classify_tool_result)
+    assert _raw_reads(body) == []
+    assert "outside_fences(content)" in body
