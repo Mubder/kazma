@@ -93,7 +93,11 @@ PARTS = ("tests", "linux", "browser", "ruff", "bandit", "readme")
 LOG_DIR = REPO / ".pytest-tmp" / "prepush"
 
 #: A test file holding one of these reads the repository's own source.
-GATE_PATTERN = re.compile(r'ls-files|_test_sources|rglob\(|glob\("test_')
+#: ``"git", "grep"`` is a test that runs git grep over the checkout:
+#: tests/test_source_segment.py does, was never in the plan, and main went
+#: red on 2026-12-09 after two branches added a gate that read source the
+#: way it forbids.
+GATE_PATTERN = re.compile(r'ls-files|_test_sources|rglob\(|glob\("test_|"git",\s*"grep"')
 
 #: A test that names a script by its path (``scripts/x.py`` or
 #: ``"scripts" / "x.py"``). When that script reads the source, the test is a

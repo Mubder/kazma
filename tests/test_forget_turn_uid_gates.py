@@ -25,6 +25,7 @@ import ast
 import re
 
 from tests._keyword_gate import ROOT, product_sources
+from tests._source_segment import source_segment
 
 #: What names a turn's id in source.
 _NAMES_THE_ID = ("turn_uid", "TURN_UID", "_OF_TURN", "_NO_UID_SQL", "forgotten_turn_uids")
@@ -35,7 +36,7 @@ def _functions(source: str):
     tree = ast.parse(source)
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            yield node.name, node, ast.get_source_segment(source, node) or ""
+            yield node.name, node, source_segment(source, node) or ""
 
 
 def _strings(node: ast.AST) -> list[str]:

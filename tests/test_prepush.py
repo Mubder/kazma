@@ -106,11 +106,22 @@ def test_control_a_test_whose_script_reads_nothing_is_not(text):
     assert prepush.source_gates({"tests/test_a.py": text}, scripts) == []
 
 
+def test_a_test_that_runs_git_grep_is_a_gate_and_a_command_in_prose_is_not():
+    """tests/test_source_segment.py reads the checkout with git grep and was
+    never in the plan: main went red on 2026-12-09. A test that only names
+    the command as data (the shell_exec cases) reads nothing."""
+    grep_run = 'named = subprocess.run(["git", "grep", "-l", "-w", "x", "--", "*.py"], cwd=ROOT)'
+    assert prepush.source_gates({"tests/test_a.py": grep_run}, {}) == ["tests/test_a.py"]
+    assert prepush.source_gates({"tests/test_a.py": '("git grep --no-index KEY", "--no-index")'}, {}) == []
+
+
 def test_every_gate_that_lists_the_source_is_found_and_the_plan_holds_them():
     plan = prepush.plan_files("HEAD", 40)
     assert {"tests/test_ci_shards.py", "tests/test_static_gates.py", "tests/test_debt_ratchet.py"} <= set(plan["gates"])
     # It hands the scan to scripts/generate_env_reference.py (main red, 2026-12-05).
     assert "tests/test_env_reference.py" in plan["gates"]
+    # It reads the checkout with git grep (main red, 2026-12-09).
+    assert "tests/test_source_segment.py" in plan["gates"]
     assert len(plan["gates"]) > 100
     assert set(plan["browser"]) == {p.relative_to(REPO).as_posix() for p in (REPO / "tests" / "e2e").glob("test_*.py")}
     assert not any("e2e" in n for n in plan["gates"] + plan["near"])

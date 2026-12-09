@@ -26,6 +26,7 @@ import re
 from pathlib import Path
 
 from tests._keyword_gate import ROOT, product_sources
+from tests._source_segment import source_segment
 
 # ── 1. a ledger hash is compared through the shared matcher ───────────────
 
@@ -99,7 +100,7 @@ def _by_number_without_question(source: str, path: str) -> list[str]:
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        body = ast.get_source_segment(source, node) or ""
+        body = source_segment(source, node) or ""
         own = [s for s in ast.walk(node) if isinstance(s, ast.Constant) and isinstance(s.value, str)
                and _BY_NUMBER.search(s.value)]
         if own and node.name not in TAKES_NOTHING and not any(k in body for k in _BY_QUESTION):
