@@ -380,14 +380,6 @@ class SettingsManager:
         except (TypeError, ValueError):
             max_iter = 15
         max_iter = max(5, min(100, max_iter))
-        default_on = self._cs.get("agent.long_task.default_enabled") in (
-            True, 1, "1", "true", "yes", "on",
-        )
-        default_preset = str(
-            self._cs.get("agent.long_task.default_preset") or "research"
-        ).lower()
-        if default_preset not in ("chat", "deep", "research"):
-            default_preset = "research"
         from kazma_core.agent.task_runtime_config import (
             baseline_recursion_limit,
             task_runtime_enabled,
@@ -404,13 +396,11 @@ class SettingsManager:
             # Effective graph step budget (derived; shown in UI for honesty)
             "recursion_limit": recursion,
             "task_runtime_enabled": task_runtime_enabled(),
-            "long_task_default_enabled": default_on,
-            "long_task_default_preset": default_preset,
         }
 
     def save_agent_config(self, data: dict[str, Any]) -> None:
         """Save agent configuration."""
-        # Nested long-task defaults (not agent.* flat keys for every field)
+        # The task-runtime switch is its own key.
         if "task_runtime_enabled" in data:
             from kazma_core.agent.task_runtime_config import TASK_RUNTIME_ENABLED_KEY
 
@@ -420,21 +410,10 @@ class SettingsManager:
                 else en.strip().lower() in ("1", "true", "yes", "on")
             )
             self._cs.set(TASK_RUNTIME_ENABLED_KEY, on, category="agent")
-        if "long_task_default_enabled" in data:
-            en = data.pop("long_task_default_enabled")
-            self._cs.set(
-                "agent.long_task.default_enabled",
-                bool(en) if not isinstance(en, str)
-                else en.strip().lower() in ("1", "true", "yes", "on"),
-                category="agent",
-            )
-        if "long_task_default_preset" in data:
-            preset = str(data.pop("long_task_default_preset") or "research").lower()
-            if preset not in ("chat", "deep", "research"):
-                preset = "research"
-            self._cs.set(
-                "agent.long_task.default_preset", preset, category="agent"
-            )
+        # The old default switch and its preset changed no turn. A cached
+        # page may still send them; drop them so they are not stored.
+        data.pop("long_task_default_enabled", None)
+        data.pop("long_task_default_preset", None)
         # recursion_limit is derived — never persist a user-forged value as SoT
         data.pop("recursion_limit", None)
 

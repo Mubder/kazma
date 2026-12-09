@@ -87,10 +87,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 #: Lower these whenever the counts drop. Never raise them casually.
 BASELINE = {
-    # except Exception / except BaseException / bare except, any body
-    "blind_except": 3302,
-    # ...whose body is only `pass` (or a docstring): the error vanishes
-    "silent_except": 366,
+    # except Exception / except BaseException / bare except, any body.
+    # 3289 since 2026-12-09: stage 6 removed the progress sender's handlers.
+    "blind_except": 3289,
+    # ...whose body is only `pass` (or a docstring): the error vanishes.
+    # 364 since 2026-12-09: the progress sender and the YOLO slide are gone.
+    "silent_except": 364,
 }
 
 #: Structural debt, 2026-09-25 (see the module docstring). Same rules.

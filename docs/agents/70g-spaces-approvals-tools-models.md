@@ -149,9 +149,9 @@
     (`identity_unavailable`). Gate: `tests/test_turn_control_per_person.py`
     (through the real routes; the routes without the check, and the
     newest-row rule, as the controls).
-  - **The long-task record is each person's** (`long_task._record_key`,
-    `grant_holder.holder`): one member's `/long` or `/unrestricted`, and the
-    YOLO clock it slides, never reach another's turns.
+  - **The long-task record is each person's** (`task_preset._record_key`,
+    `grant_holder.holder`): one member's `/long` or `/unrestricted` never
+    reaches another's turns.
   - Gate: `tests/test_approvals_review_fixes.py` (each with today's code as
     its control; also the bridge-gate branch, the gateway's `/hitl`, the
     identity-unavailable 503, the push wiring, the bell's route, N21 through

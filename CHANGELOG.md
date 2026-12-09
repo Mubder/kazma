@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks, stage 6: the checks follow the removal (2026-12-09)
+
+- The piece names `task_preset._record_key`. The exception counts are 3289 and 364. The progress sender's send declaration is gone. With the task runtime off, `task_plan` still refuses before it writes. A message no longer starts deep research in place of the turn, with the intent checks in or out. Settings no longer saves the old long-task default or its preset. A plan card still shows each open step, and the person is told how to continue.
+
 ## Long tasks, stage 6: the old public long-task names are gone (2026-12-09)
 
 - The preset record helpers are private. Nothing slides a YOLO window when a turn starts. The structural count is 498.

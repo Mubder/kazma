@@ -222,7 +222,9 @@ async def test_task_plan_tool_schema_actions_and_refusals(tmp_path, monkeypatch)
     tl.reset_ledger_store(tmp_path / "task_ledgers.db")
     tok = _current_thread_id.set("t-plan-1")
     try:
-        # With the switch off, task_plan refuses before any effect.
+        # The runtime defaults on. With the switch off, task_plan refuses
+        # before any effect.
+        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
         with pytest.raises(RefusedBeforeEffect):
             await _execute_task_plan(action="create", steps=[{"title": "Blocked", "kind": "read"}])
 

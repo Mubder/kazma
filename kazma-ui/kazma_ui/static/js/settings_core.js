@@ -95,8 +95,6 @@
             max_iterations: 15,
             recursion_limit: 100,
             task_runtime_enabled: true,
-            long_task_default_enabled: false,
-            long_task_default_preset: 'research',
         },
         personalities: [],
         safety: { hitl_enabled: true, require_approval_for: [], approval_timeout: 300, auto_deny_on_timeout: true, soul_requires_confirm: false, outbound_allowed_targets: [], install_edits_allowed: false },

@@ -1,8 +1,10 @@
 """The plan card on the chat page, in English and in Arabic.
 
 A scripted turn records a two-step plan. The card shows each step's status
-from the catalog and each title in its own direction. With the runtime
-switch off, the page has no card. Reached by the sidebar.
+from the catalog and each title in its own direction. The scripted model
+answers without closing the steps, so the check stops the task and the
+person is told how to continue. With the runtime switch off, the page has
+no card. Reached by the sidebar.
 """
 
 from __future__ import annotations
@@ -28,7 +30,12 @@ pytestmark = [pytest.mark.e2e, pytest.mark.slow]
 _SHOTS = Path(__file__).resolve().parents[2] / ".pytest-tmp" / "plan-card"
 
 _TITLE = {"en": "Check the date", "ar": "تحقق من التاريخ"}
+_SECOND = {"en": "Check the time", "ar": "تحقق من الوقت"}
 _FINAL = {"en": "It is Tuesday.", "ar": "اليوم الثلاثاء."}
+_CONTINUE = {
+    "en": "Reply with how you want to continue.",
+    "ar": "للمتابعة، أرسل رسالة توضّح ما تريد استكماله.",
+}
 _STATUS = {"en": "Running", "ar": "جارٍ"}
 
 
@@ -52,7 +59,7 @@ class _PlanScript(Script):
                 "action": "create",
                 "steps": [
                     {"title": _TITLE[lang], "kind": "read"},
-                    {"title": "Check the time" if lang == "en" else "تحقق من الوقت", "kind": "read"},
+                    {"title": _SECOND[lang], "kind": "read"},
                 ],
             }
         return resp
@@ -127,7 +134,9 @@ def test_the_plan_card_shows_each_step(harness: Harness, lang: str) -> None:
             )
             page.screenshot(path=str(_SHOTS / f"{lang}-done.png"))
             done = page.locator(".message-assistant").last.inner_text()
-            assert _FINAL[lang] in done
+            assert _TITLE[lang] in done
+            assert _SECOND[lang] in done
+            assert _CONTINUE[lang] in done
             assert page.locator(".task-plan-card").count() == 1
         finally:
             browser.close()

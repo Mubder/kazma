@@ -2203,18 +2203,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تسجيل الدخول",
         "en": "Logging",
     },
-    "settings.long_task_default_on": {
-        "ar": "استخدم ميزانيات المهام الطويلة لكل المحادثات (وليس فقط بعد /long on)",
-        "en": "Use long-task budgets for all chats (not just after /long on)",
-    },
-    "settings.long_task_help": {
-        "ar": "هذا الإعداد القديم لسقف الجولات لم يعد يغيّر مهمة. ميزانية المهمة التالية تُختار في المحادثة: /long للمطوّل، /unrestricted لبلا قيود، /long off للعادي.",
-        "en": "This old round-ceiling setting no longer changes a task. The next task's budget is chosen in the chat: /long for Long, /unrestricted for Unrestricted, /long off for Standard.",
-    },
-    "settings.long_task_mode": {
-        "ar": "وضع المهام الطويلة (افتراضي)",
-        "en": "Long-task mode (default)",
-    },
     "settings.task_runtime_on": {
         "ar": "وقت تشغيل المهام (مفعّل افتراضيًا)",
         "en": "Task runtime (on by default)",
@@ -7732,18 +7720,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "يُحفظ كلاهما مشفّرًا في الخزنة ويظهران هكذا <code>********</code> بعد التعيين.",
         "en": "Both are stored encrypted in the vault and shown as <code>********</code> once set.",
     },
-    "settings.preset_deep": {
-        "ar": "معمّق",
-        "en": "Deep",
-    },
-    "settings.preset_research": {
-        "ar": "بحث",
-        "en": "Research",
-    },
-    "settings.preset_chat": {
-        "ar": "محادثة",
-        "en": "Chat",
-    },
     "settings.role_viewer": {
         "ar": "مشاهد",
         "en": "viewer",
@@ -8663,10 +8639,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.hub.search_models": {
         "ar": "ابحث في النماذج",
         "en": "Search models",
-    },
-    "settings.long_task_preset": {
-        "ar": "الإعداد المسبق الافتراضي للمهام الطويلة",
-        "en": "Default long-task preset",
     },
     "settings.accent_hex": {
         "ar": "رمز لون التمييز",
