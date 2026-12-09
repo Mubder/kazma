@@ -346,7 +346,7 @@ def _apply(conn: sqlite3.Connection, e: Entry) -> None:
             raise RuntimeError(f"forget of chat {e.session_key} failed: {out}")
     elif e.kind in ("keep_out", "remember"):
         forget.set_chat_remembered(e.session_key, e.kind == "remember", tenant_id=e.tenant_id,
-                                   conn=conn, journal=False, keys=entry_keys(e))
+                                   conn=conn, journal=False, keys=entry_keys(e), at=e.at)
     elif e.kind == "mentions":
         forget.replay_mentions(conn, e)
     elif e.kind == "entry":

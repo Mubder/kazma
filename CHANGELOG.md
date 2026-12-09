@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## Memory: forgetting holds whatever list numbered the turn (2026-12-09)
+
+- A web turn with an attached file was written to memory twice (the live copy held the file in a fence, turn reconcile's the file's name); the second copy had no outside stamp and came back after the turn was forgotten. Every writer and the forget ledger now name a turn by the user's own words outside fences and attachment stubs, and reconcile stamps a stored file turn as a file.
+- A chat app's turn numbered differently by the live state and the stored chat was written back by reconcile after its forget. The ledger now refuses a forgotten question under any number of the chat, with a count so a question asked again is still remembered.
+- Forgetting one memory emptied the facts, notes and changes of another turn with the same number. Facts and notes now keep their turn's question hash, and a forget takes only that turn's.
+- Turns said while "Don't remember this chat" was on became memories once memory was turned on again. Remembering a chat now keeps those turns out.
+- An Arabic "forget" outside a short list of spellings was not read as a request, so the turn stayed in memory with what it forgot. An approved forget by text now always keeps its turn out, and Arabic requests are read by word shape (imperative, request plus verb or noun, erase plus "your memory", "stop remembering", "don't keep"), tested with English pairs.
+
 ## Long tasks: /unrestricted YOLO lasts the task, not one hour (2026-12-09)
 
 - `/unrestricted` and `/long yolo` armed YOLO for one hour. A Long task runs for 6 hours and an Unrestricted task for 12, so danger tools asked again while the reply said they run without approval. The grant now lasts the task's active time, and the reply says how long, in English and in Arabic. A standalone `/yolo` keeps its own hour. The `/help` page lists the same capacity lines the command sends.

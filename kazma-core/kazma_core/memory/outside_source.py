@@ -473,6 +473,7 @@ def turn_sources(messages: object, state: object = None) -> list[str]:
     outside-sourced memory is ``memory``. *state* is the turn's
     ``OutsideText`` state: its ``noted`` flag (this turn's own recall note or
     Knowledge block showed outside-sourced memory) is ``memory``."""
+    from kazma_core.memory.own_words import holds_file_stub
     from kazma_core.safety.outside_text_fetch import FETCH_URL_FIELDS, READS_OUTSIDE, OutsideText
 
     kinds: set[str] = set()
@@ -482,6 +483,10 @@ def turn_sources(messages: object, state: object = None) -> list[str]:
             kinds.update(part.kind for part in parts(text))
         if role == "user" and _has_image(message):
             kinds.add("image")
+        if role == "user" and "<kazma:data" not in text and holds_file_stub(text):
+            # A stored message keeps a file's name, never its text: the live
+            # turn read the file (its fence), so the turn is stamped as one.
+            kinds.add("file")
         if role == "tool" and holds_outside_memory(text):
             kinds.add("memory")
         if role == "assistant":

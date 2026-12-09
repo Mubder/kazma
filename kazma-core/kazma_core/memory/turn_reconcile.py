@@ -71,7 +71,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 from kazma_core.memory.chat_history import STORE_ERRORS, epoch_of
-from kazma_core.memory.limits import turn_key
 from kazma_core.spaces.row_work import install_statements
 
 logger = logging.getLogger(__name__)
@@ -136,27 +135,45 @@ def _turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str |
     return out
 
 
+def stored_turns(messages: list[Any]) -> list[tuple[int, str, float | None]]:
+    """``(turn index, question, when)`` of every turn of a stored chat, as
+    this pass reads them (``forget.set_chat_remembered`` names the turns said
+    while a chat was kept out)."""
+    return [(index, question, when) for index, question, _answer, when, _author, _outside in _turns(messages)]
+
+
 def _in_memory(conn: sqlite3.Connection, tenant: str, keys: list[str]) -> tuple[Counter, list[str]]:
-    """The conversation's episode questions (counted, by ``limits.turn_key``)
-    and erased-row stubs.
+    """The conversation's turns memory holds, counted by question
+    (``forget.question_sha``), and erased-row stubs.
+
+    Held: an episode's question, and a turn the forget ledger holds (each
+    number once) -- a forgotten turn is held, never missing. The ledger names
+    a turn by the live writer's number, which is not the stored chat's (a
+    trimmed state, a message of a file alone), so a forgotten turn read as
+    missing here was written back (2026-12).
 
     By the key, never the whole text: a row written before 2026-11-19 holds
     the first 4,000 characters of a long question, a row written since all of
-    it, and both are the same turn -- compared whole, every long turn already
-    in memory was written again.
+    it, and the live copy holds a file's text in a fence where the stored
+    chat holds its name; all are the same turn (``limits.turn_key``).
     """
+    from kazma_core.memory.forget import forgotten_turns, question_sha
+
     marks = ",".join("?" for _ in keys)
-    texts: Counter = Counter()
+    held: Counter = Counter()
     stubs: list[str] = []
     for user, summary in conn.execute(
         f"SELECT user_text, summary_text FROM episodes WHERE tenant_id = ? AND session_id IN ({marks})",
         [tenant, *keys],
     ):
         if user is not None:
-            texts[turn_key(str(user))] += 1
+            held[question_sha(str(user))] += 1
         elif summary:
             stubs.append(str(summary))
-    return texts, stubs
+    _whole, forgotten = forgotten_turns(conn, tenant_id=tenant, keys=keys)
+    for sha in {sha for _turn, sha in forgotten}:
+        held[sha] += len({turn for turn, s in forgotten if s == sha})
+    return held, stubs
 
 
 def _reconcile_session(
@@ -168,19 +185,25 @@ def _reconcile_session(
 
     thread = row["thread_id"] or row["session_id"]
     keys = list(dict.fromkeys(k for k in (thread, row["session_id"]) if k))
-    texts, stubs = _in_memory(conn, row["tenant_id"], keys)
+    held, stubs = _in_memory(conn, row["tenant_id"], keys)
     fallback = epoch_of(row["updated_at"]) or epoch_of(row["created_at"])
     copied_at = copied.get(thread)
     written = young = 0
     from kazma_core.memory.consolidator import _stamped
+    from kazma_core.memory.forget import question_shas
     from kazma_core.memory.speakers import episode_metadata
 
-    for index, question, answer, when, author, outside in _turns(row["messages"]):
+    turns = _turns(row["messages"])
+    # How many times the chat asked each question: the writer refuses one the
+    # ledger holds while memory holds that many of it (forget.refuses_write).
+    asked = Counter(question_shas(t[1])[0] for t in turns)
+    for index, question, answer, when, author, outside in turns:
         if copied_at is not None and (when is None or when < copied_at):
             continue  # said in the space it was copied from
-        stored = turn_key(question)
-        if texts[stored] > 0:
-            texts[stored] -= 1
+        shas = question_shas(question)
+        stored = next((sha for sha in shas if held[sha] > 0), None)
+        if stored is not None:
+            held[stored] -= 1
             continue
         head = question[:200].strip(" ")
         stub = next((s for s in stubs if s.startswith(head)), None)
@@ -206,6 +229,7 @@ def _reconcile_session(
             # pass below reads it back; none in a shared space files no
             # first-person fact.
             metadata=_stamped(episode_metadata(row["tenant_id"], author), outside),
+            asked=asked[shas[0]],
         ):
             written += 1
     return written, young

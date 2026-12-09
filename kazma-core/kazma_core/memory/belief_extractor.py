@@ -1625,6 +1625,7 @@ def _apply_beliefs_to_v2(
             tenant_id=tenant_id,
             source_session=session_id,
             source_turn=turn,
+            source_question=user_text,
             cfg=cfg,
             subject_id=subject_id,
             now=now,

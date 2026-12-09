@@ -393,6 +393,55 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   changes) keep to it; `replay_rewind` binds `_TAKEN_BEFORE` as before. Gate:
   `tests/test_memory_undo_reuses_the_turn_number.py` (EN/AR, the real rewind;
   the pass by the number as the negative control).
+- **A turn is named by its question, never by its number alone** (2026-12).
+  A turn number counts the user messages of the list a writer holds: the
+  live writer counts the graph's state (trimmed, a continue message added,
+  a chat app's message of a file alone kept), turn reconcile the stored
+  chat, so one turn had two numbers and a number repeated in one chat. So:
+  - one key for "the same turn" (`limits.turn_key` / `question_key`): the
+    user's own words outside data fences and attachment stubs
+    (`own_words.message_words`); a web turn with a file held the fenced text
+    live and the stub in the chat store, and reconcile wrote an unstamped
+    second copy a forget did not name. Reconcile stamps a stored message
+    with a file stub `file` (`outside_source.turn_sources`).
+    `forget.question_shas` also names the key of a row from before;
+    compare a ledger hash only with `forget._names_question` / `held_question`;
+  - `refuses_write` refuses a forgotten question under ANY number of the
+    chat; with `asked` (how many times the chat asked it: the live writer
+    counts its conversation, reconcile the stored chat) it writes while
+    memory and the ledger hold fewer of it than that, so a question asked
+    again after its forget is remembered. Reconcile counts ledgered turns
+    as held (`_in_memory`);
+  - a fact, a note and a day's source keep their turn's question hash
+    (`forget.TURN_SHA`, from `mutate_belief(source_question=)`, else the
+    newest memory of the number); a forget of one turn spares the facts,
+    archived facts, notes, changes and remote vectors of the OTHER
+    remembered turns of its number (`_SPARED`: a row stamped with one of
+    their questions stays; any other row of the number goes, so a stamp
+    that names no remembered turn fails closed), and "forget where this
+    came from" takes only the turn that told the fact: two turns numbered 9
+    lost each other's facts. A row from before has no hash and goes by its
+    number.
+  Lessons and Time Travel steps still go by number. Gates:
+  `tests/test_forget_one_turn_one_name.py` (each probe EN/AR, the count, a
+  row from before), `tests/test_forget_turn_identity_gates.py` (no hash
+  compared by one key; every take of one turn keeps to its question; each
+  with today's code as the control).
+- **What a chat said while kept out stays out** (2026-12): "remember again"
+  writes a ledger row for every stored turn asked from the keep-out's time
+  to now before the whole-chat row goes (`set_chat_remembered`,
+  `_said_while_kept_out`; a replay uses the journal's time); reconcile wrote
+  them all back, facts and all.
+- **An approved forget by text keeps its turn out whatever words asked**
+  (2026-12): `memory_forget_mentions` runs only on an approved card, so its
+  turn is kept out without asking the phrase reader; the phrase reader
+  stays for `memory_invalidate` (the update-turn exception, finding 16).
+  Arabic requests are read by word shape (`forget_request`: the imperative
+  "انس" with its endings and objects, a request word then "you forget" or
+  "نسيان", erasing verbs and nouns with Kazma's memory named, "stop
+  remembering", "don't keep"), never a list of spellings; "لو سمحت" is
+  courtesy, not a hypothetical (`own_words`). Pairs in
+  `tests/test_paired_languages.py`.
 - **"Don't remember this chat"** is the whole-chat ledger row: the writer
   refuses its turns, the post-turn worker (`_run_turn_memory`) extracts no
   facts, the past-chats search skips the chat -- and reads other chats

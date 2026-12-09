@@ -58,7 +58,7 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["is_plain", "last_words", "own_words"]
+__all__ = ["holds_file_stub", "is_plain", "last_words", "message_words", "own_words"]
 
 #: "[Attached: ...]", "[Full document at: ...]" and "[Forwarded message ...]"
 #: lines: a file's name, or who forwarded something, is not the user's
@@ -1291,6 +1291,8 @@ _NEGATIONS = frozenset({"never", "not", "didn't", "didnt", "don't", "dont", "doe
 #: Where a hypothetical starts: "If I live in Oslo, ...", "لو كنت ساكن ...".
 _SUPPOSING = frozenset({"if", "suppose", "supposing", "assuming", "imagine", "hypothetically",
                         "اذا", "لو", "فرضا", "افترض", "تخيل"})
+#: "لو سمحت" / "لو تكرمت" (please): courtesy, not the "if" of a hypothetical.
+_COURTESY_AFTER_LAW = frozenset({"سمحت", "سمحتي", "سمحتو", "سمحتم", "تكرمت", "تكرمتي", "تكرمتم"})
 _LETS_SUPPOSE = frozenset({"say", "suppose", "assume", "imagine", "pretend", "just"})
 #: Asking how to say something: "Is it correct to say I live in Oslo".
 _ASKS_TO_SAY_EN = ("is it correct to say", "is it right to say", "is it ok to say", "is it okay to say",
@@ -1300,6 +1302,11 @@ _ASKS_TO_SAY_AR = ("هل صحيح اقول", "هل يصح اقول", "هل يص�
                    "شلون اكتب", "كيف اكتب")
 
 
+def _courteous(words: list[str]) -> bool:
+    """Whether folded *words* open with "لو سمحت" / "لو تكرمت" (please)."""
+    return tuple(words[:2]) in {("لو", w) for w in _COURTESY_AFTER_LAW}
+
+
 def _supposes_or_asks_to_say(sentence: str) -> bool:
     """Whether *sentence* is a hypothetical ("If I live in Oslo, ...") or
     asks how to say something ("Is it correct to say I live in Oslo"): it
@@ -1307,6 +1314,8 @@ def _supposes_or_asks_to_say(sentence: str) -> bool:
     lowered = [w.lower().replace("’", "'") for w in _WORD_RE.findall(sentence)]
     lowered = [w for w in lowered if w not in _LEAD_INS_EN] or [""]
     folded = [_fold(w) for w in _WORD_RE.findall(sentence) if _fold(w) not in _LEAD_INS_AR] or [""]
+    if _courteous(folded):
+        folded, lowered = folded[2:] or [""], lowered[2:] or [""]  # "لو سمحت": please, never "if"
     if lowered[0] in ("let's", "lets") and lowered[1:2] and lowered[1] in _LETS_SUPPOSE:
         return True  # "Let's say I live in Oslo", never "Let's add The Daily Grind"
     if lowered[0] in _SUPPOSING or folded[0] in _SUPPOSING or lowered[:2] in (["what", "if"], ["even", "if"]):
@@ -1493,6 +1502,32 @@ def _sentence_start(body: str, at: int) -> int | None:
         if body[i - 1] == "\n" or (body[i - 1] in " \t" and body[i - 2] in _SENTENCE_ENDS):
             return i
     return None
+
+
+#: A file's stub in a stored message: the web chat's "[Attached file: x]", a
+#: chat app's "[Attached: x]" or "[Full document at: ...]".
+_FILE_STUB_RE = re.compile(r"\[(?:Attached|Full document at)\b")
+
+
+def holds_file_stub(text: str | None) -> bool:
+    """Whether a stored message names a file it carried: the chat keeps the
+    name, the model read the file's text (``outside_source.turn_sources``
+    stamps such a stored turn ``file``)."""
+    return bool(_FILE_STUB_RE.search(str(text or "")))
+
+
+def message_words(text: str | None) -> str:
+    """The words a person typed in a message, as every surface stores or
+    sends it: outside its data fences, up to the web chat's file stub, other
+    stubs ("[Attached: ...]") taken out, stripped. A message of a file alone
+    is its text outside fences (the stub names the turn). One key for the
+    same turn (``limits.turn_key``)."""
+    words = " ".join(_STUB_RE.sub(" ", _message_body(text)).split())
+    if words:
+        return words
+    from kazma_core.safety.prompt_fence import outside_fences
+
+    return " ".join(outside_fences(str(text or "")).split())
 
 
 def _message_body(text: str | None) -> str:

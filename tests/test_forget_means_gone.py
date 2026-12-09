@@ -873,8 +873,12 @@ def test_negative_control_a_keep_out_in_the_ledger_forgets_the_turns_facts(mem):
     """The old place: a ``fact:`` row in the forget ledger, and the
     convergence empties the kept turn's flight."""
     _turn, _omar, rome = _kept_turn_with_two_facts(mem)
+    # Under the kept turn's own question hash: since 2026-12 a fact names the
+    # question of its turn and a ledger row takes only that question's facts,
+    # so a row under a made-up hash ('fact:...') no longer reaches them; a
+    # keep-out written into the ledger as a turn still would.
     mem.db.execute("INSERT INTO memory_forgotten (tenant_id, session_key, turn_number, question_sha, episode_id, "
-                   "forgotten_at) SELECT tenant_id, session_key, turn_number, 'fact:' || fact_key, '', forgotten_at "
+                   "forgotten_at) SELECT tenant_id, session_key, turn_number, question_sha, '', forgotten_at "
                    "FROM memory_fact_keepouts")
     mem.db.commit()
     forget.enforce_ledger(mem.db)
@@ -896,7 +900,8 @@ LEDGER_READERS = {
     ("kazma-core/kazma_core/memory/forget.py", "inherit_ledger"): "a fork's forgotten turns",
     ("kazma-core/kazma_core/memory/forget.py", "keep_turn_out"): "writes a turn kept out",
     ("kazma-core/kazma_core/memory/forget.py", "enforce_ledger"): "the rows of forgotten turns",
-    ("kazma-core/kazma_core/memory/forget.py", "replay_turn"): "writes a journaled forgotten turn",
+    ("kazma-core/kazma_core/memory/forget.py", "_replay_turn"): "writes a journaled forgotten turn",
+    ("kazma-core/kazma_core/memory/forget.py", "_said_while_kept_out"): "when a chat was kept out",
     ("kazma-ui/kazma_ui/memory_api.py", "<module>"): "the export's 'forgotten' section",
 }
 KEEPOUT_READERS = {
@@ -1562,7 +1567,7 @@ FORGET_READERS = {
     "kazma-core/kazma_core/memory/mention_match.py": None,  # the whole module
     "kazma-core/kazma_core/memory/forget_by_text.py": None,
     "kazma-core/kazma_core/memory/forget.py": {"forget_mentions", "mentions_inventory", "forget_mentions_note",
-                                               "mention_too_short", "_turn_question", "fact_kept_out", "_keep_outs"},
+                                               "mention_too_short", "_turn_text", "fact_kept_out", "_keep_outs"},
     "kazma-core/kazma_core/memory/name_alphabets.py": {"_written", "_forget_arabic_words", "forget_spellings",
                                                        "forget_same_name"},
     "kazma-core/kazma_core/skills/self_improvement.py": {"lesson_items", "forget_lessons"},

@@ -623,7 +623,7 @@ def _without_turns(messages: str, forgotten: set[tuple[int, str]]) -> str:
 
     from kazma_core.memory.chat_history import normalize_message
     from kazma_core.memory.consolidator import message_text
-    from kazma_core.memory.forget import question_sha
+    from kazma_core.memory.forget import held_question
 
     try:
         items = json.loads(messages)
@@ -632,7 +632,6 @@ def _without_turns(messages: str, forgotten: set[tuple[int, str]]) -> str:
     if not isinstance(items, list):
         return ""
     numbers = {turn for turn, _sha in forgotten}
-    shas = {sha for _turn, sha in forgotten}
     kept: list[Any] = []
     turn = 0
     skipping = False
@@ -640,7 +639,7 @@ def _without_turns(messages: str, forgotten: set[tuple[int, str]]) -> str:
         msg = normalize_message(item)
         if msg.get("role") == "user":
             turn += 1
-            skipping = turn in numbers or question_sha(message_text(msg.get("content"))) in shas
+            skipping = turn in numbers or held_question(forgotten, message_text(msg.get("content")))
         if not skipping:
             kept.append(item)
     return json.dumps(kept, ensure_ascii=False)
