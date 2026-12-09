@@ -60,6 +60,15 @@ def _chat_of_call() -> tuple[str, int]:
     return thread, user_turn_index(get_current_session_messages() or [])
 
 
+def _turn_question() -> str:
+    """The running turn's latest user message: the question its facts and
+    notes are stamped with (``forget.TURN_SHA``)."""
+    from kazma_core.memory.provenance import latest_user_message
+    from kazma_core.tools.export_session import get_current_session_messages
+
+    return latest_user_message(get_current_session_messages() or []) or ""
+
+
 #: A memory tool's answer in a shared space whose speaker is not known.
 _NO_SPEAKER = (
     "Error: in this shared space Kazma cannot tell who is speaking, so nothing was "
@@ -545,17 +554,22 @@ def register_memory_tools(registry: Any) -> None:
             raise RefusedBeforeEffect(f"Error: no memory or fact holds {needle!r}." + (f" {about_me}" if about_me else ""))
         if about_me:
             result["about_me_note"] = about_me
-        result["this_turn_kept_out"] = _keep_this_turn_out()
+        # The person approved this forget's card in this turn: the turn names
+        # what it forgot, whatever words asked for it.
+        result["this_turn_kept_out"] = _keep_this_turn_out(approved=True)
         return json.dumps(result, ensure_ascii=False, indent=2)
 
-    def _keep_this_turn_out() -> bool:
+    def _keep_this_turn_out(*, approved: bool = False) -> bool:
         """The turn asking to forget names what it forgets: keep it out of
-        memory (``forget.keep_turn_out``) -- only when the user's own words
-        ask to forget (``memory.forget_request``). A model that retires an
-        old memory on its own, in a turn that states a new fact ("I moved to
-        Porto last month"), forgets that memory and keeps the turn: it is an
-        update, and its new fact must be written (the memory plan's finding
-        16, 2026-11-22)."""
+        memory (``forget.keep_turn_out``) -- when the person approved a
+        forget by text in this turn (*approved*: its card showed every form;
+        it is never an update), or when the user's own words ask to forget
+        (``memory.forget_request``). A model that retires an old memory on
+        its own, in a turn that states a new fact ("I moved to Porto last
+        month"), forgets that memory and keeps the turn: it is an update, and
+        its new fact must be written (the memory plan's finding 16,
+        2026-11-22). Until 2026-12 a forget by text asked in Arabic the short
+        list missed kept its turn, codeword and all."""
         import sqlite3
 
         from kazma_core.memory.forget import keep_turn_out
@@ -566,7 +580,7 @@ def register_memory_tools(registry: Any) -> None:
 
         chat, turn = _chat_of_call()
         question = latest_user_message(get_current_session_messages() or [])
-        if not is_forget_request(question):
+        if not approved and not is_forget_request(question):
             return False
         try:
             return keep_turn_out(chat, turn, question, tenant_id=get_current_tenant_id())
@@ -803,6 +817,7 @@ def register_memory_tools(registry: Any) -> None:
                 tenant_id=tenant,
                 source_session=thread or None,
                 source_turn=turn or None,
+                source_question=_turn_question(),
                 replaces_users_fact=False,
                 said_by=people.said_by(asker),
             )
@@ -1004,6 +1019,13 @@ def register_memory_tools(registry: Any) -> None:
             if people.entry_for(asker) is None:
                 return _NO_SPEAKER
             note_meta = {"chat": thread, "chat_turn": turn} if thread else {}
+            question = _turn_question() if thread and turn else ""
+            if question:
+                from kazma_core.memory.forget import TURN_SHA, question_sha
+
+                # Which turn of that number it is: a forget of another turn
+                # numbered the same leaves it (forget._chat_notes).
+                note_meta[TURN_SHA] = question_sha(question)
             if people.said_by(asker):
                 note_meta["said_by"] = asker
             # The note is the model's words; when its turn read outside text
@@ -1048,6 +1070,7 @@ def register_memory_tools(registry: Any) -> None:
                             tenant_id=_tenant,
                             source_session=thread or None,
                             source_turn=turn or None,
+                            source_question=_turn_question(),
                             cfg=None,
                             replaces_users_fact=False,
                             said_by=people.said_by(asker),
@@ -1073,6 +1096,7 @@ def register_memory_tools(registry: Any) -> None:
                         tenant_id=_tenant,
                         source_session=thread or None,
                         source_turn=turn or None,
+                        source_question=_turn_question(),
                         cfg=None,
                         said_by=people.said_by(asker),
                     )

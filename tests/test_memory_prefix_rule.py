@@ -61,6 +61,9 @@ DECLARED: dict[tuple[str, str], str] = {
     (_M + "event_text.py", "_denies_value"): _AND + " (the denials)",
     (_M + "event_text.py", "_and_then"): _AND + " (a value's own words, 'and' joining two)",
     (_M + "own_words.py", "_speaks_in_first_person"): _AND + " (the first-person words)",
+    (_M + "forget_request.py", "_without_and"):
+        _AND + " (the word classes of a forget request: the imperative, a request, 'stop', 'not'); "
+        "an erasing imperative's shape needs a memory word in the same sentence",
     (_M + "own_words.py", "_ar_verb_forms"): _AND + " (a verb's forms)",
     (_M + "pasted_text.py", "_of_mine"): _AND + " (the words of 'I said')",
     (_M + "speakers.py", "refers_to_asker"): _AND + " (the words for the asker)",
@@ -84,7 +87,6 @@ _PHRASES = "'and'/'so' (or a preposition) before a closed alternation of fixed w
 REGEX_DECLARED: dict[str, tuple[int, str]] = {
     "kazma-core/kazma_core/agent/answer_receipts.py": (2, _PHRASES + " (a receipt's verbs)"),
     _M + "event_text.py": (4, _PHRASES + " (the user's event words, '(?:ل|ب)?' before 'this')"),
-    _M + "forget_request.py": (2, _PHRASES + " (the verbs of forgetting)"),
     _M + "pasted_text.py": (1, _PHRASES),
     _M + "question_shape.py": (1, _PHRASES + " ('[وف]?' before 'كم مرة': 'وكم مرة'; the C5 review)"),
     _M + "remember_request.py": (1, _PHRASES + " (the phrases of 'remember')"),

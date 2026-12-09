@@ -608,17 +608,28 @@ def forget_facts(conn: sqlite3.Connection, fact_ids: list[str]) -> int:
 
 
 def forget_turn(conn: sqlite3.Connection, *, tenant_id: str, keys: list[str], turn: int,
-                before: float | None = None) -> int:
+                before: float | None = None, spared_shas: frozenset[str] | None = None) -> int:
     """Forget takes every change a forgotten turn made -- by *before*, when
-    another turn may have its number by now. Caller's transaction."""
+    another turn may have its number by now. *spared_shas*: the questions of
+    the chat's other remembered turns of that number; a change whose new
+    fact names one (``forget.TURN_SHA``) is that turn's, and stays.
+    Caller's transaction."""
     if not keys or turn <= 0:
         return 0
     marks = ",".join("?" for _ in keys)
-    return conn.execute(
-        f"DELETE FROM memory_changes WHERE tenant_id = ? AND source_turn = ? AND source_session IN ({marks}) "  # nosec B608 - placeholders only
-        "AND (? IS NULL OR created_at <= ?)",
-        (tenant_id, turn, *keys, before, before),
-    ).rowcount
+    sql = (f"DELETE FROM memory_changes WHERE tenant_id = ? AND source_turn = ? AND source_session IN ({marks}) "  # nosec B608 - placeholders only
+           "AND (? IS NULL OR created_at <= ?)")
+    params: list[Any] = [tenant_id, turn, *keys, before, before]
+    if spared_shas:
+        from kazma_core.memory.forget import TURN_SHA
+
+        held = ",".join("?" for _ in spared_shas)
+        sql += (" AND COALESCE((SELECT CASE WHEN json_valid(b.metadata_json) THEN "  # nosec B608 - placeholders only
+                f"json_extract(b.metadata_json, '$.{TURN_SHA}') END FROM beliefs b "
+                "WHERE b.id = memory_changes.new_belief_id AND b.tenant_id = memory_changes.tenant_id), '') "
+                f"NOT IN ({held})")
+        params += sorted(spared_shas)
+    return conn.execute(sql, params).rowcount
 
 
 def forget_chat(conn: sqlite3.Connection, *, tenant_id: str | None, keys: list[str]) -> int:

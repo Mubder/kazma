@@ -1533,7 +1533,7 @@ def _locally_forgotten(rows: dict[str, dict[str, Any]], *, tenant_id: str) -> se
     M06). The local database is the truth for what the user took back."""
     if not rows:
         return set()
-    from kazma_core.memory.forget import FORGOTTEN_TIER, forgotten_turns, question_sha
+    from kazma_core.memory.forget import FORGOTTEN_TIER, forgotten_turns, held_question
     from kazma_core.paths import primary_memory_db
 
     gone: set[str] = set()
@@ -1551,8 +1551,8 @@ def _locally_forgotten(rows: dict[str, dict[str, Any]], *, tenant_id: str) -> se
             if not session or eid in gone:
                 continue
             _whole, turns = forgotten_turns(conn, tenant_id=tenant_id, keys=[session])
-            turn = int(row.get("turn_number") or 0)
-            if (turn, question_sha(row.get("user_text"))) in turns:
+            # By its question, whatever number a copy carries (2026-12).
+            if held_question(turns, row.get("user_text")):
                 gone.add(eid)
     except sqlite3.Error:
         logger.warning("[recall] could not check the shared store's memories against this install's forgets",

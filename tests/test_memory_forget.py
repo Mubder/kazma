@@ -203,9 +203,17 @@ def test_turn_reconcile_would_have_without_the_ledger(mem):
 
 
 def test_the_same_question_asked_again_later_is_remembered(mem):
+    """The writer is told how many times the chat asked it (the live path
+    counts the conversation, reconcile the stored chat): asked twice, one
+    forgotten, the second is written. Told nothing, a question the ledger
+    holds anywhere in the chat is refused (its number may be another list's)."""
+    from kazma_core.memory.dual_write import mirror_episode
+
     _chat(mem)
     forget.forget_episode(_live_turn(turn=1), tenant_id="default")
-    assert _live_turn(turn=4) is not None
+    assert _live_turn(turn=4) is None
+    assert mirror_episode(session_id="th1", turn_number=4, user_text=WORK_Q, assistant_text="At Acme, in Lisbon.",
+                          created_at=time.time() - 40 * 86400, asked=2) is not None
     assert _texts(mem, WORK_Q) == ["working"]
 
 

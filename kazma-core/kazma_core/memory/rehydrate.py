@@ -446,12 +446,13 @@ def _forgotten_by_the_user(conn: sqlite3.Connection, row: Any, question: str | N
     """Whether the user forgot this memory's turn (the forget ledger, under
     every key of its chat). A chat kept out of memory without forgetting its
     past keeps what it had, so a whole-chat entry alone does not count."""
-    from kazma_core.memory.forget import chat_keys, forgotten_turns, question_sha
+    from kazma_core.memory.forget import chat_keys, forgotten_turns, held_question
 
     session = str(row["session_id"] or "")
     keys = list(dict.fromkeys([session, *chat_keys(session)]))
     _whole, turns = forgotten_turns(conn, tenant_id=space_of_record(row["tenant_id"]), keys=keys)
-    return (int(row["turn_number"] or 0), question_sha(question)) in turns
+    # By its question, whatever number this copy carries (2026-12).
+    return held_question(turns, question)
 
 
 def _restore(conn: sqlite3.Connection, row: Any, decision: dict[str, Any]) -> bool:

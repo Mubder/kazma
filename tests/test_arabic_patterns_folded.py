@@ -44,7 +44,9 @@ DECLARED = {
     ("memory/query_terms.py", frozenset({"إلى", "الى", "على", "متى"})): "_word_pattern's terms are folded already "
                                                                        "(content_terms); a name it shares is another function's",
     ("memory/fact_names.py", "ASKED_WITH"): "_all_mine joins the English words of the table alone (isascii)",
-    ("memory/forget_request.py", frozenset({"انسَ", "إنسَ"})): "_FORGET_AR_RAW is asked of the text as written",
+    ("memory/forget_request.py", frozenset({"يٱ"})): "a range of letters (_AR_WORD_RE)",
+    ("memory/forget_request.py", frozenset({"اإ"})): "_FORGET_IMPERATIVE is asked of the word as written: "
+                                                   "folded, the hamza that tells 'I forget' from 'forget!' is gone",
     ("memory/own_words.py", frozenset({"ةه", "إعادة", "اعادة"})): "_FORWARD_LINE_RE reads a pasted line as written",
     ("memory/time_words.py", frozenset({"سأ"})): "_WILL_AR is asked of the text as written: folded, it begins many nouns",
     ("skills/lesson_signal.py", "_phrases"): "_phrases folds every phrase it joins (_fold)",

@@ -265,6 +265,7 @@ class DualWriteMirror:
         source: str = "dual_write_mirror",
         created_at: float | None = None,
         metadata: dict[str, Any] | None = None,
+        asked: int | None = None,
     ) -> str | None:
         """Mirror a legacy turn/fact into the V2 ``episodes`` table.
 
@@ -277,7 +278,7 @@ class DualWriteMirror:
         status, eid = self.write_episode(
             session_id=session_id, turn_number=turn_number, user_text=user_text,
             assistant_text=assistant_text, summary_text=summary_text, tenant_id=tenant_id, tier=tier,
-            importance=importance, source=source, created_at=created_at, metadata=metadata,
+            importance=importance, source=source, created_at=created_at, metadata=metadata, asked=asked,
         )
         return eid if status == "written" else None
 
@@ -295,8 +296,12 @@ class DualWriteMirror:
         source: str = "dual_write_mirror",
         created_at: float | None = None,
         metadata: dict[str, Any] | None = None,
+        asked: int | None = None,
     ) -> EpisodeWrite:
         """:meth:`mirror_episode`, saying what happened: ``(status, id)``.
+
+        *asked*: how many times the chat asked this question, when the caller
+        read it from the stored chat (turn reconcile; ``forget.refuses_write``).
 
         A failed write is ``failed``, never the same None as a refusal (Memory
         audit M12): the post-turn pipeline counted a turn whose episode was
@@ -355,6 +360,7 @@ class DualWriteMirror:
                     turn_number=row["turn_number"],
                     user_text=row["user_text"],
                     keys=keys,
+                    asked=asked,
                 )
                 if refused:
                     logger.debug("[dual_write] turn kept out of memory by the user: %s", eid)

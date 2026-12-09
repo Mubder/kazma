@@ -350,6 +350,9 @@ def _established_kind(
 #: The account whose words the write in progress are (``mutate_belief``'s
 #: *said_by*), read where the row is built.
 _SAID_BY: contextvars.ContextVar[str | None] = contextvars.ContextVar("kazma_belief_said_by", default=None)
+#: The question hash of the turn the write in progress came from
+#: (``forget.TURN_SHA``), read where the row is built.
+_TURN_SHA: contextvars.ContextVar[str | None] = contextvars.ContextVar("kazma_belief_turn_sha", default=None)
 #: When the fact the write in progress records began, as its turn named it
 #: (``mutate_belief``'s *started*), read where the row is built.
 _STARTED: contextvars.ContextVar[str | None] = contextvars.ContextVar("kazma_belief_started", default=None)
@@ -474,16 +477,30 @@ def _canonical_ids(conn: sqlite3.Connection, sub: str, obj: str, *, tenant_id: s
 
 
 def _forgotten_from_its_turn(conn: sqlite3.Connection, tenant_id: str | None, session: str | None,
-                             turn: int | None, subject: str, predicate: str, obj: str = "") -> dict[str, Any] | None:
+                             turn: int | None, subject: str, predicate: str, obj: str = "", *,
+                             turn_sha: str | None = None) -> dict[str, Any] | None:
     """The write's refusal when a forget by text kept this fact's forms out
     of this turn (``forget.fact_kept_out``), else None."""
     from kazma_core.memory.forget import fact_kept_out
 
     if not fact_kept_out(conn, tenant_id=str(tenant_id or ""), session=session, turn=turn,
-                         subject=subject, predicate=predicate, obj=obj):
+                         subject=subject, predicate=predicate, obj=obj, turn_sha=turn_sha):
         return None
     logger.info("[belief_mutate] a forgotten fact of %r turn %r was not written again", session, turn)
     return {"action": "noop", "belief_id": "", "superseded_id": None, "rejected": "forgotten"}
+
+
+def _own_source(conn: sqlite3.Connection, tenant_id: str | None, session: str | None, turn: int | None,
+                question: str | None, method: str, recorded: float) -> tuple[str | None, dict[str, Any]]:
+    """The question hash of the write's turn (``forget.turn_question_sha``)
+    and the write's own source as a day's source records it."""
+    from kazma_core.memory.forget import TURN_SHA, turn_question_sha
+
+    turn_sha = turn_question_sha(conn, tenant_id=tenant_id, session=session, turn=turn, question=question)
+    own = {"session": session, "turn": turn, "method": method, "at": recorded}
+    if turn_sha:
+        own[TURN_SHA] = turn_sha
+    return turn_sha, own
 
 
 def mutate_belief(
@@ -513,8 +530,15 @@ def mutate_belief(
     day_sure: bool = False,
     day_source: dict[str, Any] | None = None,
     corrects: str | None = None,
+    source_question: str | None = None,
 ) -> dict[str, Any]:
     """Apply a belief mutation per the predicate-type rules.
+
+    *source_question* is the message of the turn the fact came from: its
+    hash is kept on the fact (``metadata.turn_sha``, ``forget.TURN_SHA``), so
+    a forget takes this turn's facts and never another turn's that carries the
+    same number in the chat (a trimmed state counts again from a lower
+    number). Without it, the newest memory of that chat and turn names it.
 
     *started* is when the fact began, as the turn named it (``YYYY``,
     ``YYYY-MM`` or ``YYYY-MM-DD``: "we moved last month"; framework audit
@@ -636,8 +660,10 @@ def mutate_belief(
     now = recorded if now is None else float(now)
 
     result: dict[str, Any] | None = None
-    own = {"session": source_session, "turn": source_turn, "method": extraction_method, "at": recorded}
+    turn_sha, own = _own_source(primary_conn, tenant_id, source_session, source_turn, source_question,
+                                extraction_method, recorded)
     tokens = _bind_write_context(said_by, started, happened, planned, own, day_source, day_sure)
+    sha_token = _TURN_SHA.set(turn_sha)
     try:
         with _mutation_lock:
             # W6: the name the subject already uses for the same words and
@@ -657,7 +683,7 @@ def mutate_belief(
             # turn that taught it (§15 I; the recall fixes' review: the turn
             # was kept, and the deep pass or a scan brought the fact back).
             refused = _forgotten_from_its_turn(primary_conn, tenant_id, source_session, source_turn, sub, pred,
-                                               str(obj or ""))
+                                               str(obj or ""), turn_sha=turn_sha)
             if refused:
                 return refused
             ptype = _established_kind(primary_conn, tenant_id=tenant_id, subject=sub,
@@ -804,6 +830,7 @@ def mutate_belief(
     except Exception as exc:
         return _after_failure(exc, result)
     finally:
+        _TURN_SHA.reset(sha_token)
         _unbind_write_context(tokens)
 
 
@@ -1110,6 +1137,11 @@ def _insert_belief(
     said_by = _SAID_BY.get()
     if said_by:
         meta["said_by"] = said_by
+    turn_sha = _TURN_SHA.get()
+    if turn_sha and source_turn:
+        from kazma_core.memory.forget import TURN_SHA
+
+        meta[TURN_SHA] = turn_sha
     meta.update(_written_day(gained=False))
     try:
         from kazma_core.memory.embedder import get_embedding_model_name

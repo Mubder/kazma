@@ -93,7 +93,7 @@ DECLARED: dict[tuple[str, str], tuple[int, str]] = {
     (f"{_MEMORY}forget.py", "_memory_texts"): (1, _FORGET_OWN),
     (f"{_MEMORY}forget.py", "_tombstone"): (2, _FORGET_OWN),
     (f"{_MEMORY}forget.py", "forget_chat"): (1, _FORGET_OWN),
-    (f"{_MEMORY}forget.py", "replay_turn"):
+    (f"{_MEMORY}forget.py", "_replay_turn"):
         (1, "the forget journal's replay: the entry names the memory it forgot, under that memory's tenant"),
     (f"{_MEMORY}forget.py", "retire_copy"):
         (2, "Kazma's own cleanup of a legacy copy and its original, both chosen by legacy_copies"),

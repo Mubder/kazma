@@ -604,12 +604,26 @@ def _mirror_turn_to_v2(
         tenant_id=tenant_id,
         created_at=created_at,
         metadata=_stamped(episode_metadata(tenant_id, said_by), outside),
+        asked=_times_asked(messages, user_text),
     )
     if status == "failed":
         # Not remembered: the caller counts it and the queue retries the turn
         # (Memory audit M12 -- the None was ignored and the turn counted "ok").
         raise EpisodeWriteFailed(f"episode of turn {turn} of {session_id} was not written")
     return eid if status == "written" else None
+
+
+def _times_asked(messages: list[Any], question: str | None) -> int:
+    """How many times the conversation *messages* asked *question* (by
+    ``forget.question_sha``): the ledger refuses a question it holds while
+    memory already holds that many of it (``forget.refuses_write``), so a
+    question asked again after the first was forgotten is remembered. A
+    trimmed state counts fewer, and refuses more."""
+    from kazma_core.memory.forget import question_shas
+
+    want = set(question_shas(question))
+    return max(1, sum(1 for m in messages or [] if _message(m).get("role") == "user"
+                      and want.intersection(question_shas(message_text(_message(m).get("content"))))))
 
 
 def _stamped(metadata: dict[str, Any] | None, outside: list[str] | None) -> dict[str, Any]:
@@ -679,7 +693,7 @@ def _v2_extract_sync(
 
             if refuses_write(
                 primary_conn, tenant_id=tenant_id, session_id=session_id,
-                turn_number=int(turn or 0), user_text=user_text,
+                turn_number=int(turn or 0), user_text=user_text, asked=_times_asked(messages, user_text),
             ):
                 logger.info("[post_turn] no facts from %s turn %s: kept out of memory",
                             session_id, turn)
