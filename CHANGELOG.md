@@ -2,7 +2,7 @@
 
 ## Long tasks: /unrestricted YOLO lasts the task, not one hour (2026-12-09)
 
-- `/unrestricted` and `/long yolo` armed YOLO for one hour. A Long task runs for 6 hours and an Unrestricted task for 12, so danger tools asked again while the reply said they run without approval. The grant now lasts the task's active time, and the reply says how long, in English and in Arabic. A standalone `/yolo` keeps its own hour.
+- `/unrestricted` and `/long yolo` armed YOLO for one hour. A Long task runs for 6 hours and an Unrestricted task for 12, so danger tools asked again while the reply said they run without approval. The grant now lasts the task's active time, and the reply says how long, in English and in Arabic. A standalone `/yolo` keeps its own hour. The `/help` page lists the same capacity lines the command sends.
 
 ## Long tasks: the turn no longer asks for a plan fence (2026-12-09)
 
