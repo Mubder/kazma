@@ -19,6 +19,7 @@ import asyncio
 import json
 import logging
 import sys
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -674,12 +675,14 @@ async def _invoke_supervisor(
     from kazma_core.language_lock import detect_user_language
 
     _plan_lang = "ar" if detect_user_language(prompt) == "ar" else "en"
+    # The plan also shows a task that finished in this turn.
+    _plan_since = time.time()
 
     async def _emit_plan(tid: str) -> None:
         # The listener runs on the loop. The frame reads settings and the
         # ledger, so that read happens in a worker thread before anything
         # is printed (the web, gateway and A2A paths do the same).
-        ev = await asyncio.to_thread(cli_event, tid, _plan_lang)
+        ev = await asyncio.to_thread(cli_event, tid, _plan_lang, since=_plan_since)
         if not ev:
             return
         if on_event is not None:

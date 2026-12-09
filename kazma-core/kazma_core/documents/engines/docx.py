@@ -1265,10 +1265,12 @@ class DocxEngine:
             split_inline_math,
         )
 
+        # "_" never opens or closes emphasis inside a word (CommonMark):
+        # "config_read" stays whole (telegram_format, 2026-12-09).
         pattern = re.compile(
-            r"\*\*(.+?)\*\*|__(.+?)__|"
+            r"\*\*(.+?)\*\*|(?<![\w_])__(?!\s)(.+?)(?<!\s)__(?![\w_])|"
             r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)|"
-            r"(?<!_)_(?!_)(.+?)(?<!_)_(?!_)|"
+            r"(?<![\w_])_(?![_\s])(.+?)(?<![_\s])_(?![\w_])|"
             r"`([^`]+)`"
         )
         text = self._isolated(text or "")

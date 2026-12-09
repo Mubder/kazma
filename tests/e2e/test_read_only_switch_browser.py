@@ -66,17 +66,22 @@ def test_the_switch_name_matches_its_label(harness: Harness, lang: str) -> None:
             page.locator(".composer-chrome").screenshot(path=str(_SHOTS / f"{lang}.png"))
             seen: dict[str, str] = {}
 
-            def _grab(request) -> None:
-                if request.method == "POST" and request.url.endswith("/api/chat/stream"):
-                    seen["body"] = request.post_data or ""
-                    page.evaluate("() => { window.__streamSent = true; }")
+            # The page's request is what these tests read. It is answered
+            # here, so no turn runs on the server: a turn left running past
+            # the test recalled with the real embedder after the test's
+            # stubs were gone (CI, 2026-12-09).
+            def _grab(route) -> None:
+                seen["body"] = route.request.post_data or ""
+                route.fulfill(status=200, content_type="text/event-stream", body="")
 
-            page.evaluate("() => { window.__streamSent = false; }")
-            page.on("request", _grab)
+            page.route("**/api/chat/stream", _grab)
             box.check()
             page.fill("#chat-input", "what day is it?" if lang == "en" else "ما اليوم؟")
             page.evaluate("() => window.KazmaChat.sendMessage()")
-            page.wait_for_function("() => window.__streamSent === true", timeout=20000)
+            for _ in range(200):
+                if seen.get("body"):
+                    break
+                page.wait_for_timeout(100)
             assert seen.get("body"), "the send did not leave the page"
             body = json.loads(seen["body"])
             assert body.get("read_only") is True
@@ -93,20 +98,25 @@ def test_an_unchecked_send_does_not_pin_read_only(harness: Harness) -> None:
         try:
             seen: dict[str, str] = {}
 
-            def _grab(request) -> None:
-                if request.method == "POST" and request.url.endswith("/api/chat/stream"):
-                    seen["body"] = request.post_data or ""
-                    page.evaluate("() => { window.__streamSent = true; }")
+            # The page's request is what these tests read. It is answered
+            # here, so no turn runs on the server: a turn left running past
+            # the test recalled with the real embedder after the test's
+            # stubs were gone (CI, 2026-12-09).
+            def _grab(route) -> None:
+                seen["body"] = route.request.post_data or ""
+                route.fulfill(status=200, content_type="text/event-stream", body="")
 
-            page.evaluate("() => { window.__streamSent = false; }")
-            page.on("request", _grab)
+            page.route("**/api/chat/stream", _grab)
             page.evaluate(
                 "() => { const w = document.getElementById('setup-wall');"
                 " if (w) w.style.display = 'none'; }"
             )
             page.fill("#chat-input", "what day is it?")
             page.evaluate("() => window.KazmaChat.sendMessage()")
-            page.wait_for_function("() => window.__streamSent === true", timeout=20000)
+            for _ in range(200):
+                if seen.get("body"):
+                    break
+                page.wait_for_timeout(100)
             assert seen.get("body")
             body = json.loads(seen["body"])
             assert body.get("read_only") is not True

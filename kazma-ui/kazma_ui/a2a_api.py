@@ -163,7 +163,8 @@ async def _shown(task: _Task) -> dict[str, Any]:
     """The task object, its plan read off the loop."""
     from kazma_core.agent.plan_card import frame_for
 
-    frame = await asyncio.to_thread(frame_for, f"a2a-{task.id}")
+    # The thread is this task's alone: its plan shows after it ends too.
+    frame = await asyncio.to_thread(frame_for, f"a2a-{task.id}", since=0.0)
     return task.view(frame if isinstance(frame, dict) else None)
 
 

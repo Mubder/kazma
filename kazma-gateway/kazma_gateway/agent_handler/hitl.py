@@ -975,12 +975,22 @@ async def _run_resume(
     # the resume as it would have.
     before = await graph.aget_state(resume_config)
     said_before = _turn_assistant_texts((getattr(before, "values", None) or {}).get("messages") or [])
-    result_state = await _invoke_hitl(
-        graph,
-        resume_cmd,
-        resume_config,
-        thread_id=thread_id,
-    )
+    # The paused turn's plan message goes on with the turn (plan_message).
+    from kazma_core.agent.plan_card import reset_plan_listener
+
+    from .plan_message import parked_plan
+
+    _plan = parked_plan(thread_id)
+    _plan_tokens = _plan.listen() if _plan is not None else None
+    try:
+        result_state = await _invoke_hitl(
+            graph,
+            resume_cmd,
+            resume_config,
+            thread_id=thread_id,
+        )
+    finally:
+        reset_plan_listener(_plan_tokens)
     if isinstance(result_state, dict):
         result_state = {**result_state, _SAID_BEFORE: said_before}
 
@@ -1029,6 +1039,19 @@ async def _deliver_resume(
     messages = result_state.get("messages", []) if isinstance(result_state, dict) else []
     said_before = result_state.get(_SAID_BEFORE, []) if isinstance(result_state, dict) else []
     assistant_text = _new_assistant_text(messages, said_before)
+
+    # The plan message the paused turn left gets its state now: done at the
+    # turn's end, waiting again at a second pause (plan_message).
+    from .plan_message import park_plan, take_plan
+
+    plan = take_plan(thread_id)
+    if plan is not None:
+        try:
+            await plan.push(finished=True, waiting=chained is not None)
+        except (RuntimeError, ValueError, LookupError, TypeError, OSError):
+            logger.warning("[HITL] the plan card's update after the resume failed", exc_info=True)
+        if chained is not None:
+            park_plan(plan)
 
     # If there is assistant text, send it first
     if assistant_text:

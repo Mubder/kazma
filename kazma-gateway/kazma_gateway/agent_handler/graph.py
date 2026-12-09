@@ -509,6 +509,20 @@ def _settle_recursion_partial(thread_id: str, partial: str) -> bool:
     record_long_task_event("budget_recursion")
     return was_long
 
+async def _park_plan_at_pause(plan: Any) -> None:
+    """Show the plan waiting on the approval and keep it for the resume
+    (``plan_message``): the resume edits the same message to the end."""
+    if plan is None:
+        return
+    try:
+        await plan.push(finished=True, waiting=True)
+    except (RuntimeError, ValueError, LookupError, TypeError, OSError, sqlite3.Error):
+        logger.warning("[agent-handler] the plan card's waiting update failed", exc_info=True)
+    from .plan_message import park_plan
+
+    park_plan(plan)
+
+
 async def _persist_hitl_pause(
     graph: Any,
     config: dict[str, Any],
@@ -2281,69 +2295,26 @@ def create_graph_handler(
             except Exception:
                 _lt_progress_token = None
 
+            _plan_msg = None
             try:
-                from kazma_core.agent.plan_card import (
-                    PlanMouth,
-                    apply_plan,
-                    frame_for,
-                    reset_plan_listener,
-                    set_plan_listener,
-                )
-                from kazma_core.background import spawn_background
+                from kazma_core.agent.plan_card import reset_plan_listener
                 from kazma_core.language_lock import detect_user_language
 
-                _plan_mouth = PlanMouth(edits=msg.platform != "whatsapp")
-                _plan_lang = "ar" if detect_user_language(getattr(msg, "text", "") or "") == "ar" else "en"
-                _plan_ctx = msg.context_metadata or {}
-                _plan_target = str(_plan_ctx.get("chat_id") or _plan_ctx.get("channel_id") or "")
-                _plan_lock = asyncio.Lock()
+                from .plan_message import PlanMessage
 
-                async def _push_plan(finished: bool = False) -> None:
-                    async with _plan_lock:
-                        frame = await asyncio.to_thread(frame_for, thread_id)
-                        if not frame:
-                            return
-                        adapter = manager.adapter_named(msg.platform)
-
-                        class _Carry:
-                            async def send(self, text: str) -> str:
-                                if (
-                                    msg.platform != "whatsapp"
-                                    and adapter is not None
-                                    and hasattr(adapter, "plan_send")
-                                ):
-                                    sent = str(await adapter.plan_send(_plan_target, text) or "")
-                                    if sent:
-                                        return sent
-                                delivered = await manager.send(OutboundMessage(
-                                    target_id=_build_target_id(msg.platform, _plan_ctx),
-                                    text=text,
-                                    context_metadata=dict(_plan_ctx),
-                                ))
-                                if not delivered:
-                                    # The card is the person's view of the plan:
-                                    # a refused send is said, not dropped.
-                                    logger.warning(
-                                        "[agent-handler] the plan card was not delivered on %s",
-                                        msg.platform,
-                                    )
-                                return ""
-
-                            async def edit(self, message_id: str, text: str) -> bool:
-                                if adapter is None or not hasattr(adapter, "plan_edit"):
-                                    return False
-                                return bool(await adapter.plan_edit(_plan_target, message_id, text))
-
-                        await apply_plan(
-                            _plan_mouth, _Carry(), list(frame["steps"]),
-                            waiting=bool(frame["waiting"]), now=time.monotonic(),
-                            lang=_plan_lang, finished=finished,
-                        )
-
-                def _on_plan(_tid: str) -> None:
-                    spawn_background(_push_plan(), name=f"plan-card:{thread_id[:12]}")
-
-                _plan_tokens = set_plan_listener(_on_plan)
+                # The card also shows a task that finished in this turn, and
+                # a turn paused for approval hands it to its resume
+                # (plan_message).
+                _plan_msg = PlanMessage(
+                    manager,
+                    platform=msg.platform,
+                    ctx=msg.context_metadata or {},
+                    thread_id=thread_id,
+                    lang="ar" if detect_user_language(getattr(msg, "text", "") or "") == "ar" else "en",
+                    since=time.time(),
+                )
+                _push_plan = _plan_msg.push
+                _plan_tokens = _plan_msg.listen()
             except (ImportError, RuntimeError, ValueError, LookupError):
                 logger.debug("[agent-handler] plan card listener skipped", exc_info=True)
                 _plan_tokens = None
@@ -2442,6 +2413,7 @@ def create_graph_handler(
                         # Same exit as a sent card: the graph is paused on the
                         # interrupt either way and resumes on /hitl. Only the
                         # notification is withheld, never the gate.
+                        await _park_plan_at_pause(_plan_msg)
                         await _persist_hitl_pause(
                             graph,
                             config,
@@ -2485,6 +2457,7 @@ def create_graph_handler(
                             "with /hitl, or it expires unanswered",
                             msg.platform, thread_id, hitl_payload.get("tool"),
                         )
+                    await _park_plan_at_pause(_plan_msg)
                     await _persist_hitl_pause(
                         graph,
                         config,
