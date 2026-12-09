@@ -38,7 +38,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "tool.desc.save_proposal": {"en": "Save a draft proposal for review before execution.", "ar": "حفظ مسودة مقترح لمراجعتها قبل التنفيذ."},
     "tool.desc.list_proposals": {"en": "List saved proposals and their review status.", "ar": "عرض المقترحات المحفوظة وحالة مراجعتها."},
     "tool.desc.discard_proposal": {"en": "Discard a saved draft proposal.", "ar": "تجاهل مسودة مقترح محفوظة."},
-    "tool.desc.task_ledger_update": {"en": "Update the current task progress ledger.", "ar": "تحديث سجل تقدم المهمة الحالية."},
     "tool.desc.task_plan": {"en": "Manage the active chat task's durable plan (create, add, split, done, block, read_goal).", "ar": "إدارة خطة المهمة الدائمة للمحادثة الحالية (إنشاء، إضافة، تقسيم، إتمام، تعليق، قراءة الهدف)."},
     "tool.desc.wait_for_child_run": {
         "en": "Wait for a background child run (research, crawl, or swarm) of the active long task and return its status and summary.",

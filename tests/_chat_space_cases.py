@@ -963,29 +963,6 @@ def tool_update_scratchpad(matrix: Matrix) -> None:
         assert marks.b not in mine
 
 
-@case("tool:task_ledger_update", ITEM)
-def tool_task_ledger_update(matrix: Matrix) -> None:
-    from kazma_core.agent.task_ledger import get_ledger_store
-    from kazma_core.agent.tool_refusal import RefusedBeforeEffect
-
-    marks = matrix.plant("plan")
-    with _enforced():
-        thread_a, thread_b = _thread_of(matrix, "a"), _thread_of(matrix, "b")
-        with matrix.as_b(), _turn(thread_b):
-            _call("task_ledger_update", goal=f"goal {marks.b}")
-        with matrix.as_a(), _turn(thread_b):
-            with pytest.raises(RefusedBeforeEffect):
-                _call("task_ledger_update", goal=f"goal {marks.a}", complete=True)
-            assert get_ledger_store().active_for(thread_b) is None
-            assert get_ledger_store().history(thread_b) == []
-        with matrix.as_b(), _turn(thread_b):
-            plan = get_ledger_store().active_for(thread_b)
-            assert plan is not None and plan.goal == f"goal {marks.b}"
-        with matrix.as_a(), _turn(thread_a):
-            _call("task_ledger_update", goal=f"goal {marks.a}")
-            assert get_ledger_store().active_for(thread_a).goal == f"goal {marks.a}"
-
-
 @case("tool:task_plan", ITEM)
 def tool_task_plan(matrix: Matrix) -> None:
     from kazma_core.agent.task_ledger import get_ledger_store

@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks, stage 6: the old task ledger tool is gone (2026-12-09)
+
+- `task_ledger_update` is not registered and not offered, with the task runtime on or off. A task is planned with `task_plan`. Another person's task record is still not this person's to change.
+
 ## Long tasks, stage 6: a plan with no tools is not nudged to run (2026-12-09)
 
 - The supervisor does not send the plan back and ask the model to execute it. A graph prompt that an older turn already stored is still not the person's words. The fence is still split out of the answer the person sees.

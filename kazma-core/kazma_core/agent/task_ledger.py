@@ -15,7 +15,7 @@ The Ledger replaces that with an owned, structured object:
 * ``next_action`` — THE declared next step: the binding target for short
   continuation replies ("proceed", "next", "كمّل"). Extracted deterministically
   from the assistant's own closing lines and plan fences; the model can also
-  maintain it deliberately via the ``task_ledger_update`` tool.
+  maintain it with ``task_plan``.
 * ``findings`` — accumulated results worth keeping (e.g. the green names).
 * ``open_questions`` — unresolved forks the user should be asked about.
 
