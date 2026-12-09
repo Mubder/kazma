@@ -69,6 +69,7 @@ __all__ = [
     "SPACE_RULE_KINDS",
     "SPACE_TODAY_STATES",
     "STORES",
+    "STORE_ARCHIVES",
     "STORE_FAMILIES",
     "TOOL_WRITES",
     "DataDirEntry",
@@ -78,6 +79,7 @@ __all__ = [
     "bundle_family_patterns",
     "bundle_store_names",
     "carried_in_bundle",
+    "carries_kazma_name",
     "content_columns",
     "distinctive_store_names",
     "install_checkout_root",
@@ -95,6 +97,7 @@ __all__ = [
     "kazma_excluded_among",
     "kazma_file_under",
     "kazma_files_in",
+    "kazma_member",
     "kazma_paths_among",
     "readers_for_store",
     "space_rule",
@@ -569,6 +572,22 @@ DATA_DIR_ENTRIES: dict[str, DataDirEntry] = {
 #: ``tests/test_repair_copies_stay_home.py`` reads each suffix product code
 #: and the repair scripts write and fails on one missing here.
 REPAIR_COPY_SUFFIXES: tuple[str, ...] = (".pre_entity_key", ".pre_relabel", ".pre_reopen", ".pre_reembed")
+
+#: Archives of Kazma's stores (2026-12): each holds a copy of every store,
+#: the vault and the key that opens it. A pattern with a folder is relative
+#: to the data dir (and refused there with the rest of it, by
+#: :func:`is_kazma_store`); a bare name pattern is refused wherever the file
+#: is (``kazma migrate export`` writes to the operator's home, or to any
+#: ``--out``). An archive is also judged by what it holds: every door that
+#: extracts one refuses it when a member carries Kazma's name
+#: (:func:`carries_kazma_name`; ``safety/shell_paths``). Until 2026-12 a
+#: download archive of the universal backup was any file: one approved
+#: ``unzip`` card that named only the ``.zip``, and ``file_read`` printed
+#: the extracted ``.env``.
+STORE_ARCHIVES: dict[str, str] = {
+    "backups/universal/*": "the universal backup: every store, the vault and its key (backup.universal)",
+    "kazma-bundle-*.zip": "a kazma migrate bundle: every store, the vault and its key (kazma_cli.migrate)",
+}
 
 # ── how each store keeps a space apart ───────────────────────────────────
 #
@@ -1344,6 +1363,107 @@ def _a_persons_files(resolved: Path, root: Path) -> bool:
     return _under(resolved, root / "workspace") or _in_a_spaces_files(resolved)
 
 
+def _a_persons_outputs(resolved: Path, root: Path) -> bool:
+    """True when *resolved*, under the data dir *root*, is in a folder of what
+    Kazma made for a person (``spaces.files.FOLDER_KINDS``: attachments,
+    images, documents, exports): the owner's ``<data dir>/<kind>``, or a
+    space's ``spaces/<id>/<kind>``; or is the bound space's own folder
+    itself (another space's, and Kazma's part of one, were refused before
+    this is asked). Their files are the person's; a database there is still
+    Kazma's (the location rule, as before 2026-12)."""
+    try:
+        from kazma_core.spaces.files import FOLDER_KINDS
+    except ImportError:
+        return False
+    try:
+        parts = [os.path.normcase(part) for part in resolved.relative_to(root).parts]
+    except ValueError:
+        return False
+    if parts and parts[0] in FOLDER_KINDS:
+        return True
+    if len(parts) == 2 and parts[0] == "spaces":
+        return True
+    return len(parts) >= 3 and parts[0] == "spaces" and parts[2] in FOLDER_KINDS
+
+
+#: Kazma's home's own skill folders (``paths.agent_skills_dir``,
+#: ``paths.installed_skills_dir``; a project's ``.kazma/skills`` when the
+#: project is the install): their scripts and references are read by a
+#: skill's file reads (``agent.tool_scope``), never written by a tool.
+_HOME_SKILL_FOLDERS = ("agent-skills", "skills")
+
+
+def _in_kazmas_folders(resolved: Path, name: str, write: bool) -> bool:
+    """The location rule (2026-12): every file under the data dir and Kazma's
+    home is Kazma's, except a person's own folders there. Under the data dir:
+    the default coding sandbox and a space's working folder are theirs
+    whole; the folders of what Kazma made for them (images, documents...)
+    hold their files, and a database there is Kazma's; Kazma's configuration
+    there is read (never written). Under the home: the skill folders are
+    read (never written)."""
+    from kazma_core import paths as _paths
+
+    try:
+        root = _paths.data_dir().resolve()
+    except (OSError, RuntimeError):
+        root = None
+    if root is not None and _under(resolved, root):
+        if _a_persons_files(resolved, root):
+            return False
+        if _a_persons_outputs(resolved, root):
+            return (
+                name.endswith(_DB_SUFFIXES)
+                or bool(_DB_COPY_NAME.search(name))
+                or _has_sqlite_header(resolved)
+            )
+        # Kazma's configuration stays readable, never writable (section 62).
+        return write or not is_kazma_config_file(resolved)
+    try:
+        home = _paths.user_home().resolve()
+    except (OSError, RuntimeError):
+        return False
+    if not _under(resolved, home):
+        return False
+    if write:
+        return True
+    parts = [os.path.normcase(part) for part in resolved.relative_to(home).parts]
+    return not (len(parts) >= 2 and parts[0] in _HOME_SKILL_FOLDERS)
+
+
+def _is_archive_name(name: str) -> bool:
+    """A file named as one of :data:`STORE_ARCHIVES`' bare patterns."""
+    return any(
+        "/" not in pattern and fnmatch.fnmatch(name, pattern) for pattern in STORE_ARCHIVES
+    )
+
+
+def carries_kazma_name(member: str) -> bool:
+    """Whether an archive member named *member* is one of Kazma's own files
+    by its name: a secret file or the vault (:func:`holds_a_secret`), a store
+    whose name is Kazma's alone (:func:`distinctive_store_names`) or a copy
+    named after one (``memory_state.db.pre_relabel``), or an archive of the
+    stores (:data:`STORE_ARCHIVES`). A generic name (``sessions.db``) is
+    Kazma's by location only, never inside an archive. For the doors that
+    extract an archive: one that holds such a member is refused whole
+    (2026-12, :func:`kazma_member`)."""
+    return kazma_member([member]) is not None
+
+
+def kazma_member(members: Iterable[str]) -> str | None:
+    """The first of an archive's *members* that :func:`carries_kazma_name`,
+    or None (the store names worked out once for the whole list)."""
+    distinct = distinctive_store_names()
+    for member in members:
+        name = _strip_sidecar(Path(str(member or "").replace("\\", "/")).name.strip())
+        if not name:
+            continue
+        copy = _DB_COPY_NAME.search(name)
+        stem = name[: copy.end() - 1] if copy else name
+        if holds_a_secret(name) or _is_archive_name(name) or stem in distinct:
+            return str(member)
+    return None
+
+
 def install_secret_files() -> list[Path]:
     """Every secret file of this install that exists, resolved, once each.
 
@@ -1798,13 +1918,18 @@ def is_kazma_store(path: str | Path, *, write: bool = False) -> bool:
     also one of its configuration files (:func:`is_kazma_config_file`), which
     every door may read and none may change.
 
-    By LOCATION: any SQLite file under the data dir, except the default
-    coding sandbox (``data_dir()/workspace``), whose databases are the
-    user's. Matched by suffix rather than by name, so a store added later is
-    covered on the day it is added; a copy named after a database
-    (``memory_state.db.pre_relabel``) and any file that starts with the
-    SQLite header count too. By NAME, anywhere: the gate registry and
-    the vault — a stray copy of either is still the crown jewels.
+    By LOCATION: every file and folder under the data dir and Kazma's home,
+    except a person's own folders there (:func:`_in_kazmas_folders`): the
+    default coding sandbox (``data_dir()/workspace``) and a space's working
+    folder, whose databases are the user's; the folders of what Kazma made
+    for a person (images, documents, attachments, exports), where a database
+    is still Kazma's (by suffix, a copy named after a database such as
+    ``memory_state.db.pre_relabel``, or the SQLite header); and, for a read,
+    the home's skill folders. Until 2026-12 only a database counted there,
+    so the universal backup's archive (the vault and its key), the logs and
+    the settings' snapshot were any file. By NAME, anywhere: the gate
+    registry and the vault — a stray copy of either is still the crown
+    jewels — and a migration bundle (:data:`STORE_ARCHIVES`).
 
     The path is resolved first: a Windows short name (``ENV~1``), a trailing
     dot or space, an NTFS stream suffix (``.env::$DATA``), a symbolic link
@@ -1821,22 +1946,13 @@ def is_kazma_store(path: str | Path, *, write: bool = False) -> bool:
     if in_another_spaces_folder(resolved) or _in_kazmas_part_of_a_space(resolved):
         return True
     name = _strip_sidecar(resolved.name)
-    if name in _ALWAYS_PROTECTED:
+    if name in _ALWAYS_PROTECTED or _is_archive_name(name):
         return True
     try:
-        from kazma_core.paths import data_dir
-
-        root = data_dir().resolve()
-    except (ImportError, OSError, RuntimeError):
+        return _in_kazmas_folders(resolved, name, write)
+    except ImportError:
         # Cannot classify; the callers' own rules still apply.
         return False
-    if not _under(resolved, root) or _a_persons_files(resolved, root):
-        return False
-    return (
-        name.endswith(_DB_SUFFIXES)
-        or bool(_DB_COPY_NAME.search(name))
-        or _has_sqlite_header(resolved)
-    )
 
 
 # ── Kazma's own install ─────────────────────────────────────────────────
@@ -2332,6 +2448,11 @@ def store_refusal(path_or_name: str | Path, *, door: str) -> str:
     key = store_name_for(path_or_name)
     store = STORES.get(key or "") or STORE_FAMILIES.get(key or "")
     what = f" ({store.holds})" if store else ""
+    kind = "stores"
+    if store is None:
+        held = _what_kazmas_file_holds(path_or_name)
+        if held is not None:
+            kind, what = "files", f" ({held})" if held else ""
     readers = readers_for_store(key or raw)
     tools = [r for r in readers if not r.startswith("context:")]
     fed = [
@@ -2339,7 +2460,7 @@ def store_refusal(path_or_name: str | Path, *, door: str) -> str:
         for r in readers
         if r.startswith("context:") and r.split(":", 1)[1] in CONTEXT_FEEDERS
     ]
-    parts = [f"{raw} is one of Kazma's own stores{what}; {door} may not open it."]
+    parts = [f"{raw} is one of Kazma's own {kind}{what}; {door} may not open it."]
     if tools:
         parts.append("Read it with " + ", ".join(tools) + ".")
     if fed:
@@ -2352,6 +2473,36 @@ def store_refusal(path_or_name: str | Path, *, door: str) -> str:
             "need instead of looking for another way in."
         )
     return " ".join(parts)
+
+
+def _what_kazmas_file_holds(path_or_name: str | Path) -> str | None:
+    """What a file of Kazma's that is not a database holds, for its refusal:
+    an archive of the stores (:data:`STORE_ARCHIVES`), or the entry of the
+    data dir it is in (:data:`DATA_DIR_ENTRIES`); "" for another file in the
+    data dir or Kazma's home; None when it is neither (a database's
+    refusal)."""
+    raw = str(path_or_name or "")
+    name = Path(raw).name.lower()
+    if _is_archive_name(name):
+        return next(held for pattern, held in STORE_ARCHIVES.items()
+                    if "/" not in pattern and fnmatch.fnmatch(name, pattern))
+    try:
+        from kazma_core import paths as _paths
+
+        resolved = Path(raw).expanduser().resolve()
+        root = _paths.data_dir().resolve()
+        home = _paths.user_home().resolve()
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return None
+    if _under(resolved, root):
+        rel = resolved.relative_to(root).as_posix()
+        for pattern, held in STORE_ARCHIVES.items():
+            if "/" in pattern and fnmatch.fnmatch(rel, pattern):
+                return held
+        first = rel.split("/", 1)[0]
+        entry = _data_dir_entry(first) if first not in ("", ".") else None
+        return entry.holds if entry is not None else ""
+    return "" if _under(resolved, home) else None
 
 
 def bundle_store_names() -> tuple[str, ...]:

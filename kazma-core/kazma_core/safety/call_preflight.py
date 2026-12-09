@@ -17,10 +17,12 @@ graph's (``graph_tool_worker._refuse_unrunnable_calls``) and the swarm bus's
 and raise ``RefusedBeforeEffect``, so a direct call is refused the same way.
 
 An always-ask action or a folder grant (:data:`ALWAYS_ASK_TOOLS`) is not
-refused here: its card is made, and the one rule of who answers it decides
-(``spaces.approvals``; for a person other than the admin who holds
+refused here for who asks: its card is made, and the one rule of who answers
+it decides (``spaces.approvals``; for a person other than the admin who holds
 Development in a shared space with a project folder, the admin answers it,
-decision N21). Until S2-05 such a call was refused here.
+decision N21). Until S2-05 such a call was refused here. A folder grant
+inside Kazma's own folders is refused here, for everyone: it would open
+nothing (``workspace.path_grants.grant_refusal``, live 2026-12-06).
 """
 
 from __future__ import annotations
@@ -110,6 +112,13 @@ async def call_refusal(name: str, arguments: Any, *, user_text: Any = _ASKED_BY_
         from kazma_core.safety.github_follow import preflight_refusal
 
         return await preflight_refusal(name, args)
+    if name == "request_path_access":
+        # A grant inside Kazma's own folders opens nothing: no card offers
+        # one (live 2026-12-06, a card for kazma-data).
+        from kazma_core.workspace.path_grants import grant_refusal
+
+        return await asyncio.to_thread(
+            grant_refusal, str(args.get("path") or ""), str(args.get("mode") or "read"))
     return None
 
 
@@ -192,5 +201,5 @@ ALWAYS_ASK_TOOLS = frozenset({*ALWAYS_HITL_TOOLS, "request_path_access"}) - OWN_
 #: Every tool ``call_refusal`` answers for.
 PREFLIGHT_TOOLS = frozenset({
     "shell_exec", *BROWSER_TOOLS, *INSTALL_PAID_TOOLS, *OUTBOUND_CHECKED, *X_PUBLISH_TOOLS,
-    "github_follow", "github_unfollow", *INSTALL_PREFLIGHT_TOOLS,
+    "github_follow", "github_unfollow", *INSTALL_PREFLIGHT_TOOLS, "request_path_access",
 })

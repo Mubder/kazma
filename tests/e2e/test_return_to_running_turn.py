@@ -86,7 +86,7 @@ def test_a_turn_left_and_returned_to_stays_live(how, running, stale):
     console: list[str] = []
     approve_status: list[int] = []
     with unified_turn_server(script) as h, sync_playwright() as p:
-        script.steps[0].args["path"] = os.path.join(h.data_dir, "out.txt")
+        script.steps[0].args["path"] = os.path.join(h.workspace, "out.txt")
         with (_slow_model() if running else mock.patch.dict({}, {})):
             browser = p.chromium.launch()
             try:
