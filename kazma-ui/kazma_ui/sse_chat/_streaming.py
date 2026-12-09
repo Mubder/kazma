@@ -22,16 +22,17 @@ from kazma_core.shutdown import SHUTDOWN_WAKE, is_shutting_down
 logger = logging.getLogger(__name__)
 
 
-async def _task_plan_frame(thread_id: str) -> dict[str, Any] | None:
+async def _task_plan_frame(thread_id: str, since: float | None = None) -> dict[str, Any] | None:
     """The plan card's frame, or None when the runtime is off or there is no plan.
 
-    The ledger read stays off the event loop.
+    *since*: the turn's start, so a task that finished in this turn still
+    sends its last change. The ledger read stays off the event loop.
     """
     if not thread_id:
         return None
     from kazma_core.agent.plan_card import frame_for
 
-    return await asyncio.to_thread(frame_for, thread_id)
+    return await asyncio.to_thread(frame_for, thread_id, since=since)
 
 # ══════════════════════════════════════════════════════════════════════════
 # Turn Delivery V2 — SSE cursor attach (replay + live reattach)
@@ -762,6 +763,8 @@ async def _stream_langgraph_events(
     )
     # Seconds the turn had already run when this segment began.
     _turn_offset_s = max(0.0, time.time() - _asked_at) if _asked_at else 0.0
+    # The plan card also shows a task that finished in this turn.
+    _plan_since = float(_asked_at) if _asked_at else time.time()
     content_acc = ""  # accumulated assistant text for the done event
     # Streamed narration superseded by the terminal synthesis — persisted as
     # a reasoning part instead of being silently discarded (2026-09-09).
@@ -1028,7 +1031,7 @@ async def _stream_langgraph_events(
                                     "state": _end_state,
                                 })
                                 if str(_ev.get("name") or "") == "task_plan":
-                                    _pp = await _task_plan_frame(thread_id)
+                                    _pp = await _task_plan_frame(thread_id, _plan_since)
                                     if _pp:
                                         _durable.note({
                                             "type": "plan",
@@ -1406,7 +1409,7 @@ async def _stream_langgraph_events(
                                 },
                             )
                             if str(name or "") == "task_plan":
-                                _pp = await _task_plan_frame(thread_id)
+                                _pp = await _task_plan_frame(thread_id, _plan_since)
                                 if _pp:
                                     _durable.note({
                                         "type": "plan",
@@ -1683,7 +1686,7 @@ async def _stream_langgraph_events(
                                     "approval_required",
                                     _hitl_payload_saved,
                                 )
-                                _pp = await _task_plan_frame(thread_id)
+                                _pp = await _task_plan_frame(thread_id, _plan_since)
                                 if _pp:
                                     _pp = dict(_pp)
                                     _pp["waiting"] = True
@@ -1919,7 +1922,7 @@ async def _stream_langgraph_events(
                 await settle_thread_gates(thread_id)
             except Exception:
                 logger.debug("[SSE] gate settle skipped", exc_info=True)
-            _pp = await _task_plan_frame(thread_id)
+            _pp = await _task_plan_frame(thread_id, _plan_since)
             if _pp:
                 _durable.note({
                     "type": "plan",

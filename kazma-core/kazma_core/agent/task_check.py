@@ -137,10 +137,47 @@ def _is_successful_tool_result(tr: dict[str, Any]) -> bool:
     outcome = str(tr.get("outcome") or "").strip().lower()
     if outcome in ("hard", "terminal", "refused", "user_deny", "policy"):
         return False
-    content = str(tr.get("content") or "")
+    from kazma_core.safety.prompt_fence import outside_fences
+
+    # The tool's own words: a file or page it read may quote the name
+    # (tool_loop_breaker.classify_tool_result, live burn-in, 2026-12-09).
+    content = outside_fences(str(tr.get("content") or ""))
     if content.startswith("Error:") or "RefusedBeforeEffect" in content:
         return False
     return True
+
+
+_LEADING_NAME = re.compile(r"[a-z_][a-z0-9_]*")
+
+
+def _planned_this_turn(messages: list[dict[str, Any]]) -> bool:
+    """Whether the model called ``task_plan`` in the running turn.
+
+    A task that finished in this turn leaves no active record, and the
+    no-plan bounce read that as "no plan": the model, told to plan a task it
+    had just finished, answered a second time that all its steps were done
+    (live burn-in, 2026-12-09).
+    """
+    from kazma_core.agent.plan_fence import running_turn
+
+    for m in running_turn(messages):
+        if not isinstance(m, dict):
+            continue
+        for tc in m.get("tool_calls") or []:
+            if isinstance(tc, dict) and str((tc.get("function") or {}).get("name") or tc.get("name") or "") == "task_plan":
+                return True
+    return False
+
+
+async def _save_ledger(ledger: TaskLedger) -> None:
+    """Save the task's record and redraw its plan card. Every save of the
+    check comes here: it marks steps done when it verifies them, and only the
+    plan tool's own saves redrew the card, so a finished task showed its
+    first step still running (live burn-in, 2026-12-09)."""
+    await asyncio.to_thread(get_ledger_store().save, ledger)
+    from kazma_core.agent.plan_card import notify_plan
+
+    notify_plan(ledger.thread_id)
 
 
 def _call_named(name: str, tool_results: dict[str, dict[str, Any]], used: set[str]) -> str:
@@ -154,6 +191,12 @@ def _call_named(name: str, tool_results: dict[str, dict[str, Any]], used: set[st
     want = str(name or "").strip().lower()
     if not want:
         return ""
+    # Models also write the name with a label after it, as in
+    # "web_search:latest_python_release" or "functions.web_search:0" (live
+    # burn-in, 2026-12-09): the leading tool name is what names the call.
+    want = want.removeprefix("functions.")
+    lead = _LEADING_NAME.match(want)
+    want = lead.group(0) if lead else want
     found = [
         (float(tr.get("completed_at") or 0.0), cid)
         for cid, tr in tool_results.items()
@@ -524,26 +567,14 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
 
     # No active task on this thread.
     if ledger is None or not ledger.task_id or ledger.task_state in ("done", "stopped", "failed"):
-        if exit_cause == "model_done" and not _ends_with_question(assistant_text):
-            from kazma_core.agent.intent.heuristics import has_several_asks
-
-            bounced = int((ledger.counters or {}).get("no_plan_bounce", 0) if ledger is not None else 0)
-            bounced = max(bounced, int(state.get("no_plan_bounce", 0) or 0))
-            if bounced == 0 and has_several_asks(user_text):
-                if ledger is not None:
-                    ledger.counters["no_plan_bounce"] = 1
-                    await asyncio.to_thread(get_ledger_store().save, ledger)
-                note = _no_plan_bounce_note(user_text)
-                return _back_to_supervisor(
-                    _replace_task_ledger_note(messages, note),
-                    no_plan_bounce=1,
-                    task_check_nudge=True,
-                    exit_cause="",
-                )
-        return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
+        return await _route_without_task(ledger, state, messages, exit_cause, user_text, assistant_text)
 
     # Verify any pending completion claims.
     any_accepted, refusal_notes = _verify_pending_claims(ledger, state)
+    if exit_cause == "model_done":
+        _accepted, _notes = _close_summary_with_answer(ledger, state, assistant_text)
+        any_accepted = any_accepted or _accepted
+        refusal_notes = [*refusal_notes, *_notes]
     for _note in refusal_notes:
         # What the model is told, in the log too: a task that stops with
         # nothing done says why (live burn-in, 2026-12-09).
@@ -559,7 +590,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         ledger.task_state = "done"
         ledger.stop_reason = ""
         ledger.complete()
-        await asyncio.to_thread(get_ledger_store().save, ledger)
+        await _save_ledger(ledger)
         if exit_cause == "claim_check":
             # Let the supervisor write the final user-facing answer now that all steps are verified done.
             return _back_to_supervisor(messages, task_check_nudge=False, exit_cause="")
@@ -570,7 +601,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     # so the model can continue without counting a no_progress hop.
     if exit_cause == "claim_check" and any_accepted:
         ledger.counters["no_progress"] = 0
-        await asyncio.to_thread(get_ledger_store().save, ledger)
+        await _save_ledger(ledger)
         return _back_to_supervisor(messages, task_check_nudge=False, exit_cause="")
 
     # Hard exit causes stop the task honestly.
@@ -579,7 +610,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         ledger.task_state = "stopped"
         ledger.stop_reason = exit_cause
         ledger.touch()
-        await asyncio.to_thread(get_ledger_store().save, ledger)
+        await _save_ledger(ledger)
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
     # Task budget caps stop the task honestly.
@@ -589,7 +620,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         ledger.task_state = "stopped"
         ledger.stop_reason = budget_hit
         ledger.touch()
-        await asyncio.to_thread(get_ledger_store().save, ledger)
+        await _save_ledger(ledger)
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
     # Read-only conflict question (Spec section 4.2 & 13).
@@ -612,7 +643,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
             ledger.spend["running_since"] = 0.0
             ledger.waiting_on = {"kind": "answer", "ref": "read_only"}
             ledger.touch()
-            await asyncio.to_thread(get_ledger_store().save, ledger)
+            await _save_ledger(ledger)
             from kazma_core.agent.plan_card import notify_plan
 
             notify_plan(ledger.thread_id)
@@ -631,12 +662,65 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         ledger.task_state = "stopped"
         ledger.stop_reason = "no_progress"
         ledger.touch()
-        await asyncio.to_thread(get_ledger_store().save, ledger)
+        await _save_ledger(ledger)
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
-    await asyncio.to_thread(get_ledger_store().save, ledger)
+    await _save_ledger(ledger)
+    return _nudge_open_step(ledger, messages, refusal_notes)
 
-    # Nudge back to SUPERVISOR naming the open step (never stack notes).
+
+async def _route_without_task(
+    ledger: TaskLedger | None,
+    state: SupervisorState,
+    messages: list[dict[str, Any]],
+    exit_cause: str,
+    user_text: str,
+    assistant_text: str,
+) -> dict[str, Any]:
+    """The check's route when the thread has no active task: the answer goes
+    out, unless a request with several parts was answered with no plan (the
+    no-plan bounce, once)."""
+    if exit_cause == "model_done" and not _ends_with_question(assistant_text):
+        from kazma_core.agent.intent.heuristics import has_several_asks
+
+        bounced = int((ledger.counters or {}).get("no_plan_bounce", 0) if ledger is not None else 0)
+        bounced = max(bounced, int(state.get("no_plan_bounce", 0) or 0))
+        if bounced == 0 and has_several_asks(user_text) and not _planned_this_turn(messages):
+            if ledger is not None:
+                ledger.counters["no_plan_bounce"] = 1
+                await _save_ledger(ledger)
+            note = _no_plan_bounce_note(user_text)
+            return _back_to_supervisor(
+                _replace_task_ledger_note(messages, note),
+                no_plan_bounce=1,
+                task_check_nudge=True,
+                exit_cause="",
+            )
+    return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
+
+
+def _close_summary_with_answer(
+    ledger: TaskLedger, state: SupervisorState, assistant_text: str,
+) -> tuple[bool, list[str]]:
+    """The model's own answer closes the summary step it writes.
+
+    It ended with no tool call while that step was the running one; asked to
+    close the step, it sent a second answer saying the summary was "in the
+    previous reply" (live burn-in, 2026-12-09). The answer is the step's
+    output, and is verified as any synthesis claim is.
+    """
+    open_step = next((s for s in ledger.steps if s.status == "running"), None)
+    answer = (assistant_text or "").strip()
+    if open_step is None or open_step.kind != "synthesis" or open_step.pending_claim or not answer:
+        return False, []
+    open_step.pending_claim = {"kind": "synthesis", "output": answer[:4000]}
+    return _verify_pending_claims(ledger, state)
+
+
+def _nudge_open_step(
+    ledger: TaskLedger, messages: list[dict[str, Any]], refusal_notes: list[str],
+) -> dict[str, Any]:
+    """Back to the supervisor, naming the open step (never stacking notes)."""
     open_step = next((s for s in ledger.steps if s.status == "running"), None) or next(
         (s for s in ledger.steps if s.status == "pending"), None
     )

@@ -68,15 +68,26 @@ def _waiting(ledger: Any) -> bool:
     return bool(getattr(ledger, "waiting_on", None))
 
 
-def frame_for(thread_id: str) -> dict[str, Any] | None:
-    """The ``task_plan`` frame, or None when the runtime is off or there is no plan."""
+def frame_for(thread_id: str, *, since: float | None = None) -> dict[str, Any] | None:
+    """The ``task_plan`` frame, or None when the runtime is off or there is no plan.
+
+    *since* (wall-clock seconds): also a task that ended at or after it. A
+    task that finished in the turn is no longer active, so its last change
+    (the final step done) never reached the card, which kept showing that
+    step running (live burn-in, 2026-12-09). A turn passes its start.
+    """
     from kazma_core.agent.task_runtime_config import task_runtime_enabled
 
     if not thread_id or not task_runtime_enabled():
         return None
     from kazma_core.agent.task_ledger import get_ledger_store
 
-    led = get_ledger_store().active_for(thread_id)
+    store = get_ledger_store()
+    led = store.active_for(thread_id)
+    if led is None and since is not None:
+        latest = next(iter(store.history(thread_id, limit=1)), None)
+        if latest is not None and float(latest.updated_at or 0.0) >= float(since):
+            led = latest
     if led is None or not led.task_id:
         return None
     steps = _steps_of(led)
@@ -107,9 +118,9 @@ def _format_lines(steps: list[dict[str, Any]], *, lang: str, waiting: bool = Fal
     return "\n".join(lines)
 
 
-def cli_event(thread_id: str, lang: str) -> dict[str, str] | None:
+def cli_event(thread_id: str, lang: str, *, since: float | None = None) -> dict[str, str] | None:
     """A CLI ``plan`` event, or None when the runtime is off or there is no plan."""
-    frame = frame_for(thread_id)
+    frame = frame_for(thread_id, since=since)
     if frame is None:
         return None
     text = _format_lines(frame["steps"], lang=lang, waiting=bool(frame["waiting"]))

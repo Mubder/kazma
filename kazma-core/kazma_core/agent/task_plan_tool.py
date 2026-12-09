@@ -106,7 +106,10 @@ _TASK_PLAN_SCHEMA: dict[str, Any] = {
         },
         "call_id": {
             "type": "string",
-            "description": "Tool call id proving completion of read/write/external step (for action=done).",
+            "description": (
+                "The tool call that proved a read/write/external step (for action=done): "
+                "its id, or simply that tool's name, e.g. \"web_search\"."
+            ),
         },
         "output": {
             "type": "string",

@@ -269,10 +269,23 @@ def classify_tool_result(result: dict[str, Any]) -> ToolOutcome:
     except (TypeError, ValueError):
         duration_ms = None
 
-    if _USER_DENY_PATTERNS.search(content) or "denied by user" in content.lower():
+    # A call that worked is judged by its own words, never by the data it
+    # quotes: a memory search whose recalled note said "does not exist" was
+    # classed a policy refusal, so the task check refused it as evidence and
+    # the task stopped with that step open (live burn-in, 2026-12-09). A page
+    # or a file saying "approval denied" or "NotImplementedError" is the
+    # same. A failed call keeps its whole text (an error page is the error).
+    if is_error:
+        words = content
+    else:
+        from kazma_core.safety.prompt_fence import outside_fences
+
+        words = outside_fences(content)
+
+    if _USER_DENY_PATTERNS.search(words) or "denied by user" in words.lower():
         return ToolOutcome.USER_DENY
 
-    if _SILENT_DEATH.search(content):
+    if _SILENT_DEATH.search(words):
         return ToolOutcome.HARD
 
     # Refused before anything ran (the registry marks it): correctable. A
@@ -305,7 +318,7 @@ def classify_tool_result(result: dict[str, Any]) -> ToolOutcome:
         return classify_mcp_error(content, is_error=True)
 
     # Soft local failures often return is_error=False with Safety/Error text
-    if content.startswith("Safety:") or _POLICY_PATTERNS.search(content):
+    if words.startswith("Safety:") or _POLICY_PATTERNS.search(words):
         return ToolOutcome.POLICY
 
     if not content.strip() or content.strip() == "[]":

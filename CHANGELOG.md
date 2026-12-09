@@ -1,5 +1,35 @@
 # CHANGELOG
 
+## Chat apps: an underscore inside a word is never emphasis (2026-12-09)
+
+- Telegram showed `config_read ... agent.max_iterations` as "configread ... maxiterations" with the text between in italics: the Markdown converter opened `_` emphasis inside a word. CommonMark never does; `_italic_` and `__bold__` now need a word boundary on the outside. The PDF and Word document renderers had the same rule and are fixed with it (gate: every underscore-emphasis pattern carries the guard).
+
+## Chat apps: a turn paused for approval keeps its plan message to the end (2026-12-09)
+
+- On Telegram the plan stayed on "1 running, the rest pending" after the turn paused for an approval and finished in the resume: the plan message belonged to the first part of the turn only. The paused turn now parks its plan (`agent_handler/plan_message.py`), shows it waiting, and the resume edits the same message while it runs and to its end.
+
+## Tools: a call that worked is judged by its own words, not the data it quotes (2026-12-09)
+
+- The loop breaker classed a successful call by refusal words anywhere in its result, quoted data included: a memory search whose recalled note said "does not exist" became a policy refusal, the task check refused it as evidence, and a long task stopped with that step open (live burn-in). Successful results are now judged by the text outside their data fences; failed calls keep their whole text. The task check reads `RefusedBeforeEffect` the same way, so reading Kazma's own source no longer counts as a refusal.
+
+## Long tasks: a task that finishes in the turn shows its last step and is not sent back to plan (2026-12-09)
+
+- The plan card, in the web chat, the chat apps, the CLI and A2A, reads a task that finished during the turn: a finished task is no longer active, so its last change never reached the card, which kept the final step running (live burn-in).
+- The no-plan bounce skips a turn that called `task_plan`: after a task finished, the check read "no active task" as "no plan", and the model answered a second time that all its steps were done.
+
+## Long tasks: the plan card shows the steps the check closed (2026-12-09)
+
+- Every save of the task check redraws the plan card. The check marks steps done when it verifies them, but only the plan tool's own saves redrew the card, so a finished task still showed its first step running (live burn-in).
+
+## Long tasks: the model's answer closes the summary step it writes (2026-12-09)
+
+- When the model ends with a plain answer while the running step is the summary step, that answer is the step's output, verified like any summary claim, and the task ends with it. The model wrote the summary as its answer and left the step open; asked to close it, it sent a second answer saying the summary was "in the previous reply", and that was what was shown (live burn-in).
+
+## Long tasks: a step claim that names its tool with a label still counts (2026-12-09)
+
+- Models write a step's evidence as the tool name with a label after it ("web_search:latest_python_release", "functions.web_search:0"). The leading tool name now resolves to a real unused call of that tool this turn, and the plan tool says the tool's name is enough (live burn-in).
+
+
 ## Long tasks, stage 6: the checks follow the removal (2026-12-09)
 
 - The piece names `task_preset._record_key`. The exception counts are 3289 and 364. The progress sender's send declaration is gone. With the task runtime off, `task_plan` still refuses before it writes. A message no longer starts deep research in place of the turn, with the intent checks in or out. Settings no longer saves the old long-task default or its preset. A plan card still shows each open step, and the person is told how to continue.

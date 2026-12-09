@@ -398,3 +398,309 @@ def test_a_short_summary_closes_its_step_and_a_bare_done_does_not():
     accepted, refusals = _verify_pending_claims(led, {"iteration": 1, "tool_results": {}})
     assert accepted is True and led.steps[0].status == "done"
     assert led.steps[1].status != "done" and any("synthesis output" in r for r in refusals)
+
+
+def test_a_claim_may_name_the_tool_with_a_label_after_it():
+    """deepseek-flash wrote call ids like "web_search:latest_stable_Python_release"
+    and "functions.web_search:0" (live burn-in, 2026-12-09). The leading tool
+    name resolves to a real unused call; a name no call carries is refused."""
+    import time
+
+    from kazma_core.agent.task_check import _verify_pending_claims
+    from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+
+    now = time.time()
+    calls = {cid: {"tool_call_id": cid, "name": "web_search", "content": "ok", "is_error": False,
+                   "iteration": 1, "completed_at": now - n}
+             for n, cid in ((2, "call_00_b"), (1, "call_00_c"))}
+    led = TaskLedger(thread_id="t-label", task_id="task-label", task_state="running", steps=[
+        LedgerStep(text="Python", status="running", id="s1", kind="read",
+                   pending_claim={"kind": "read", "call_id": "web_search:latest_stable_Python_release"}),
+        LedgerStep(text="Node", status="pending", id="s2", kind="read",
+                   pending_claim={"kind": "read", "call_id": "functions.web_search:0"}),
+        LedgerStep(text="Mail", status="pending", id="s3", kind="read",
+                   pending_claim={"kind": "read", "call_id": "email_list:inbox"}),
+    ])
+    accepted, refusals = _verify_pending_claims(led, {"iteration": 2, "tool_results": calls})
+    assert accepted is True and [s.status for s in led.steps[:2]] == ["done", "done"]
+    assert led.steps[2].status != "done" and any("email_list" in r for r in refusals)
+
+
+@pytest.mark.asyncio
+async def test_the_answer_closes_the_summary_step_and_ends_the_task(runtime_on):
+    """The model wrote the summary as its answer and left the summary step
+    open; asked to close it, it sent a second answer saying the summary was
+    "in the previous reply" (live burn-in, 2026-12-09). Its answer now closes
+    the step and the task ends with that answer. A too-short answer does not
+    close it (the control)."""
+    from kazma_core.agent.state import NodeName
+    from kazma_core.agent.task_check import task_check_node
+    from kazma_core.agent.task_ledger import LedgerStep, get_ledger_store
+
+    summary = ("It is 02:09 on Wednesday 9 December in Kuwait. Python 3.15.2 is the latest stable "
+               "release, and Node.js 26.14.0 is the current LTS.")
+    for tid, answer, closes in (("t-sum-ok", summary, True), ("t-sum-short", "Done.", False)):
+        store = get_ledger_store()
+        led = store.get_or_create(tid)
+        led.task_id, led.task_state = f"task-{tid}", "running"
+        led.steps = [LedgerStep(text="Clock", status="done", id="s1", kind="read"),
+                     LedgerStep(text="Summary", status="running", id="s2", kind="synthesis")]
+        store.save(led)
+        res = await task_check_node({
+            "thread_id": tid, "iteration": 3, "max_iterations": 15,
+            "messages": [{"role": "user", "content": _SEVERAL}, {"role": "assistant", "content": answer}],
+        })
+        after = store.active_for(tid) or store.history(tid, limit=1)[0]
+        if closes:
+            assert res["next_node"] == NodeName.RESPOND
+            assert after.steps[1].status == "done" and after.task_state == "done"
+        else:
+            assert after.steps[1].status != "done"
+
+
+@pytest.mark.asyncio
+async def test_the_check_redraws_the_plan_card_when_it_closes_steps(runtime_on):
+    """The check closed every step, but only the plan tool's own saves redrew
+    the card: a finished task showed step 1 running (live burn-in,
+    2026-12-09). Every save of the check now redraws it; the gate keeps every
+    save of the check behind the one helper."""
+    import asyncio
+
+    from kazma_core.agent import task_check
+    from kazma_core.agent.plan_card import reset_plan_listener, set_plan_listener
+    from kazma_core.agent.task_ledger import LedgerStep, get_ledger_store
+
+    store = get_ledger_store()
+    led = store.get_or_create("t-redraw")
+    led.task_id, led.task_state = "task-redraw", "running"
+    led.steps = [LedgerStep(text="Clock", status="done", id="s1", kind="read"),
+                 LedgerStep(text="Summary", status="running", id="s2", kind="synthesis")]
+    store.save(led)
+    seen: list[str] = []
+    tokens = set_plan_listener(seen.append)
+    try:
+        await task_check.task_check_node({
+            "thread_id": "t-redraw", "iteration": 2, "max_iterations": 15,
+            "messages": [{"role": "user", "content": _SEVERAL},
+                         {"role": "assistant", "content": "It is 02:36 in Kuwait; Python 3.15.3 and Node 26.14.0 are current."}],
+        })
+        await asyncio.sleep(0.05)
+    finally:
+        reset_plan_listener(tokens)
+    assert "t-redraw" in seen
+    src = Path(task_check.__file__).read_text(encoding="utf-8")
+    body = src[src.index("async def _save_ledger("):]
+    body = body[: body.index("\ndef ")]
+    assert src.count("get_ledger_store().save") == body.count("get_ledger_store().save") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_task_finished_this_turn_is_not_sent_back_to_plan(runtime_on):
+    """The task finished, so no record was active, and the no-plan bounce
+    read that as "no plan": told to plan, the model answered a second time
+    that all four steps were done (live burn-in, 2026-12-09). A turn that
+    called task_plan is not bounced; the same turn without that call still
+    is (the control)."""
+    from kazma_core.agent.state import NodeName
+    from kazma_core.agent.task_check import task_check_node
+    from kazma_core.agent.task_ledger import LedgerStep, get_ledger_store
+
+    store = get_ledger_store()
+    led = store.get_or_create("t-finished")
+    led.task_id, led.task_state = "task-finished", "done"
+    led.steps = [LedgerStep(text="Clock", status="done", id="s1", kind="read")]
+    led.complete()
+    store.save(led)
+    plan_call = {"role": "assistant", "content": "", "tool_calls": [
+        {"id": "call_1", "type": "function", "function": {"name": "task_plan", "arguments": "{}"}}]}
+    plan_result = {"role": "tool", "tool_call_id": "call_1", "content": "ok"}
+    answer = {"role": "assistant", "content": "It is 02:46 in Kuwait; Python 3.15.2 and Node 26.14.0 are current."}
+    for messages, bounced in (
+        ([{"role": "user", "content": _SEVERAL}, plan_call, plan_result, answer], False),
+        ([{"role": "user", "content": _SEVERAL}, answer], True),
+    ):
+        res = await task_check_node({"thread_id": "t-finished", "iteration": 6,
+                                     "max_iterations": 15, "messages": messages})
+        assert (res["next_node"] == NodeName.SUPERVISOR) is bounced, res.get("next_node")
+
+
+def test_the_card_shows_a_task_that_finished_in_the_turn(runtime_on):
+    """A finished task is no longer active, so its last change (the final
+    step done) never reached the card, which kept that step running (live
+    burn-in, 2026-12-09). Read with the turn's start, the card shows it; a
+    task that ended before the turn began does not show (the control)."""
+    import time
+
+    from kazma_core.agent.plan_card import frame_for
+    from kazma_core.agent.task_ledger import LedgerStep, get_ledger_store
+
+    turn_start = time.time()
+    store = get_ledger_store()
+    led = store.get_or_create("t-card-done")
+    led.task_id, led.task_state = "task-card-done", "done"
+    led.steps = [LedgerStep(text="Clock", status="done", id="s1", kind="read"),
+                 LedgerStep(text="Summary", status="done", id="s2", kind="synthesis")]
+    led.complete()
+    store.save(led)
+    frame = frame_for("t-card-done", since=turn_start)
+    assert frame is not None and [s["status"] for s in frame["steps"]] == ["done", "done"]
+    assert frame_for("t-card-done") is None
+    assert frame_for("t-card-done", since=time.time() + 60) is None
+
+
+def test_every_plan_reader_in_a_turn_passes_its_start():
+    """The class: every reader of the card during a turn names when the turn
+    began, or a task that finishes in it loses its last change."""
+    readers = {
+        "kazma-ui/kazma_ui/sse_chat/_streaming.py": "to_thread(frame_for, thread_id, since=since)",
+        "kazma-gateway/kazma_gateway/agent_handler/plan_message.py": "to_thread(frame_for, self.thread_id, since=self.since)",
+        "kazma-core/kazma_core/cli/ask.py": "to_thread(cli_event, tid, _plan_lang, since=_plan_since)",
+        "kazma-ui/kazma_ui/a2a_api.py": 'to_thread(frame_for, f"a2a-{task.id}", since=0.0)',
+    }
+    for rel, call in readers.items():
+        src = (ROOT / rel).read_text(encoding="utf-8")
+        assert call in src, rel
+        reads = [ln for ln in src.splitlines() if "to_thread(frame_for" in ln or "to_thread(cli_event" in ln]
+        assert reads and all("since=" in ln for ln in reads), (rel, reads)
+    streaming = (ROOT / "kazma-ui/kazma_ui/sse_chat/_streaming.py").read_text(encoding="utf-8")
+    assert streaming.count("_task_plan_frame(thread_id)") == 0
+    assert streaming.count("_task_plan_frame(thread_id, _plan_since)") == 4
+
+
+_QUOTED_PHRASES = (
+    ("The file does not exist yet.", "policy"),
+    ("Note: approval denied for the old plan.", "user_deny"),
+    ("raised NotImplementedError in the parser", "hard"),
+    ("access denied for guests", "policy"),
+)
+
+
+def test_a_call_that_worked_is_judged_by_its_own_words():
+    """A memory search whose recalled note said "does not exist" was classed
+    a policy refusal; the check refused it as evidence and the task stopped
+    with that step open (live burn-in, 2026-12-09). Data inside the fence is
+    what memory, a page or a file says, not the tool's verdict. The same
+    words as the tool's own message keep their class (the control)."""
+    from kazma_core.agent.task_check import _is_successful_tool_result
+    from kazma_core.agent.tool_loop_breaker import classify_tool_result
+    from kazma_core.safety.prompt_fence import fence_untrusted
+
+    for phrase, own_class in _QUOTED_PHRASES:
+        fenced = fence_untrusted(f'[{{"content": "{phrase}"}}]', source="memory_search")
+        tr = {"name": "memory_search", "content": fenced, "is_error": False}
+        tr["outcome"] = classify_tool_result(tr).value
+        assert tr["outcome"] == "ok", (phrase, tr["outcome"])
+        assert _is_successful_tool_result(tr)
+        own = {"name": "file_read", "content": phrase, "is_error": False}
+        assert classify_tool_result(own).value == own_class, phrase
+    source_code = fence_untrusted("raise RefusedBeforeEffect(reason)", source="file_read")
+    assert _is_successful_tool_result({"name": "file_read", "content": source_code})
+    assert not _is_successful_tool_result({"name": "x", "content": "RefusedBeforeEffect: no"})
+
+
+def _raw_reads(body: str) -> list[str]:
+    """Pattern reads of the raw result text in a classifier body."""
+    import re
+
+    return re.findall(r"\.search\(content\)|in content\.lower\(\)|content\.startswith\(\"Safety:\"\)", body)
+
+
+def test_the_classifier_reads_no_quoted_data():
+    """The class: no wording check in ``classify_tool_result`` reads the raw
+    result text; it reads the tool's own words. A planted old body is caught
+    (the control)."""
+    import inspect
+
+    from kazma_core.agent.tool_loop_breaker import classify_tool_result
+
+    assert _raw_reads('if _SILENT_DEATH.search(content):\n    if "x" in content.lower():')
+    body = inspect.getsource(classify_tool_result)
+    assert _raw_reads(body) == []
+    assert "outside_fences(content)" in body
+
+
+class _PlanAdapter:
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+        self.edits: list[tuple[str, str]] = []
+
+    async def plan_send(self, target, text):
+        self.sent.append(text)
+        return "m1"
+
+    async def plan_edit(self, target, message_id, text):
+        self.edits.append((message_id, text))
+        return True
+
+
+class _PlanManager:
+    def __init__(self) -> None:
+        self.adapter = _PlanAdapter()
+        self.out: list[str] = []
+
+    def adapter_named(self, platform):
+        return self.adapter
+
+    async def send(self, message):
+        self.out.append(message.text)
+        return True
+
+
+@pytest.mark.asyncio
+async def test_a_paused_turn_s_plan_message_is_edited_to_its_end(runtime_on):
+    """On Telegram the plan stayed on "1 running, the rest pending" after the
+    turn paused for an approval and finished in the resume (live burn-in,
+    2026-12-09). The paused turn parks its plan message; the resume edits
+    that same message to the task's end. Without the parked plan nothing is
+    edited (the control)."""
+    import time
+
+    from kazma_core.agent.task_ledger import LedgerStep, get_ledger_store
+    from kazma_gateway.agent_handler import hitl
+    from kazma_gateway.agent_handler.plan_message import PlanMessage, park_plan, parked_plan
+
+    for parks in (True, False):
+        tid = f"t-plan-resume-{parks}"
+        store = get_ledger_store()
+        led = store.get_or_create(tid)
+        led.task_id, led.task_state = f"task-{tid}", "running"
+        led.steps = [LedgerStep(text="Clock", status="running", id="s1", kind="read"),
+                     LedgerStep(text="Summary", status="pending", id="s2", kind="synthesis")]
+        store.save(led)
+        manager = _PlanManager()
+        plan = PlanMessage(manager, platform="telegram", ctx={"chat_id": "1"}, thread_id=tid,
+                           lang="en", since=time.time() - 1)
+        await plan.push(finished=True, waiting=True)
+        assert len(manager.adapter.sent) == 1
+        if parks:
+            park_plan(plan)
+        led = store.active_for(tid)
+        for step in led.steps:
+            step.status = "done"
+        led.task_state = "done"
+        led.complete()
+        store.save(led)
+        await hitl._deliver_resume(
+            manager, platform="telegram", target_id="telegram:1", ctx={"chat_id": "1"},
+            thread_id=tid, result_state={"messages": [{"role": "assistant", "content": "All done."}]},
+            chained=None, fallback_text="Approved.",
+        )
+        if parks:
+            assert manager.adapter.edits, "the parked plan message was not edited"
+            message_id, text = manager.adapter.edits[-1]
+            assert message_id == "m1" and "Running" not in text and "Pending" not in text, text
+            assert parked_plan(tid) is None
+        else:
+            assert manager.adapter.edits == []
+
+
+def test_every_pause_parks_the_plan_and_every_resume_continues_it():
+    """The class: each HITL pause exit of the chat-app turn parks its plan
+    message, and the resume runner and its delivery use it."""
+    graph_src = (ROOT / "kazma-gateway/kazma_gateway/agent_handler/graph.py").read_text(encoding="utf-8")
+    pauses = graph_src.count("await _persist_hitl_pause(")
+    assert pauses >= 2 and graph_src.count("await _park_plan_at_pause(_plan_msg)") == pauses
+    hitl_src = (ROOT / "kazma-gateway/kazma_gateway/agent_handler/hitl.py").read_text(encoding="utf-8")
+    run = hitl_src[hitl_src.index("async def _run_resume("):hitl_src.index("async def _deliver_resume(")]
+    deliver = hitl_src[hitl_src.index("async def _deliver_resume("):hitl_src.index("CHAT_APP_PLATFORMS = ")]
+    assert "parked_plan(thread_id)" in run and "take_plan(thread_id)" in deliver

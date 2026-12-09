@@ -47,9 +47,16 @@ def test_run_ids_survive_telegrams_markdown():
 
 
 def test_the_old_line_lost_the_underscore_on_telegram():
-    """Negative control: the id as plain text is italicized away."""
-    html = md_to_tg_html("❌ Swarm task: check kazma.ai · Failed · task_completed · swarm_task:task-e59dac70")
-    assert "swarm_task:task-e59dac70" not in html
+    """The id as plain text was italicized away, which is why the cards put
+    ids in code. The converter now keeps an underscore inside a word
+    (telegram_format, live burn-in 2026-12-09), so the plain line keeps it
+    too; the old italic rule still loses it (the control)."""
+    import re
+
+    line = "❌ Swarm task: check kazma.ai · Failed · task_completed · swarm_task:task-e59dac70"
+    assert "swarm_task:task-e59dac70" in md_to_tg_html(line)
+    old_italic = re.compile(r"(?<!_)_(?!_)([^_\n]+?)(?<!_)_(?!_)")
+    assert "swarm_task:task-e59dac70" not in old_italic.sub(r"<i>\1</i>", line)
 
 
 def test_a_chat_cards_ids_survive_telegrams_markdown():
@@ -182,6 +189,7 @@ def test_a_diagnosis_in_the_chat_keeps_its_ids(monkeypatch):
     asyncio.run(notify.send_diagnosis(row, "The timeout was too short."))
     html = md_to_tg_html(sent[0])
     assert "swarm_task:task-1f65dcab" in html and "inc_51a752e2ab3c" in html
-    # Negative control: the old plain title.
+    # The old plain title keeps its ids too now: the converter leaves an
+    # underscore inside a word alone (live burn-in, 2026-12-09).
     old = md_to_tg_html("🔎 Diagnosis of swarm_task:task-1f65dcab (incident inc_51a752e2ab3c):")
-    assert "inc_51a752e2ab3c" not in old
+    assert "inc_51a752e2ab3c" in old
