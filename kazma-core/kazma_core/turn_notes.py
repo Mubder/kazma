@@ -86,8 +86,6 @@ TURN_NOTE_KINDS: dict[str, tuple[str, ...]] = {
     "environment": ("## You are Kazma (this process)",),
     # language_lock.language_lock_message.
     "language_lock": ("LANGUAGE LOCK",),
-    # graph_supervisor plan nudge, iteration 0.
-    "ui_workbench": ("UI WORKBENCH:",),
     # gateway: an armed /skill for this turn.
     "active_skill": ("[ACTIVE AGENT SKILL:",),
     # graph_supervisor iteration budget nudge.
@@ -126,6 +124,11 @@ RETIRED_TURN_NOTE_KINDS: dict[str, tuple[str, ...]] = {
     # long_task.consume_long_task_turn, removed in stage 6: nothing counts
     # down an unrestricted clock, so the expiry notice is not sent.
     "unrestricted_notice": ("⚠️ **Unrestricted expired**",),
+    # graph_supervisor's iteration-0 plan-fence note, removed in stage 6.
+    # The hop that would run a fence with no tool calls is gone, so the
+    # note was telling the model to write a plan and stop. An older
+    # checkpoint's copy is still stripped.
+    "ui_workbench": ("UI WORKBENCH:",),
 }
 
 

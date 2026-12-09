@@ -93,7 +93,6 @@ def _built_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
 
 #: Notes written inline, where they are used: the module that writes each.
 _INLINE = {
-    "ui_workbench": CORE / "agent" / "graph_supervisor.py",
     "continuity": CORE / "agent" / "graph_supervisor.py",
     "budget_check": CORE / "agent" / "graph_supervisor.py",
     "active_skill": REPO / "kazma-gateway" / "kazma_gateway" / "agent_handler" / "graph.py",
@@ -174,6 +173,27 @@ def _retired_writers(paths: list[Path]) -> list[str]:
 def _product_paths() -> list[Path]:
     return [path for pkg in ("kazma-core/kazma_core", "kazma-gateway/kazma_gateway", "kazma-ui/kazma_ui")
             for path in (REPO / pkg).rglob("*.py") if "tests" not in path.parts]
+
+
+def test_the_plan_fence_note_is_retired() -> None:
+    """The iteration-0 note told the model to open a plan fence and then stop.
+    The hop that would run that fence is gone, so the note is gone too.
+    An older copy is still stripped. The IDE block does not ask for the fence.
+    """
+    from kazma_core.ide.env_context import _visible_work_lines
+    from kazma_core.turn_notes import note_kind, strip_turn_notes
+
+    supervisor = (CORE / "agent" / "graph_supervisor.py").read_text(encoding="utf-8")
+    assert "UI WORKBENCH:" not in supervisor
+    assert "A plan with no tool_calls is not a finished turn." not in supervisor
+    visible = "\n".join(_visible_work_lines())
+    assert "```plan" not in visible
+    assert "plan fence" not in visible.lower()
+    old = {"role": "system", "content": "UI WORKBENCH: open a ```plan fence"}
+    assert note_kind(old) == "ui_workbench"
+    assert strip_turn_notes([old, {"role": "user", "content": "go"}]) == [
+        {"role": "user", "content": "go"}
+    ]
 
 
 def test_nothing_writes_a_retired_kind() -> None:

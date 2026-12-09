@@ -28,6 +28,9 @@ clarify-only lock, a notice to repeat verbatim).
   literal in the producing module), fails on a registered opening nothing
   writes, and fails on a kind with no producer -- each with a negative
   control. A note that must persist must not begin with a registered opening.
+- The iteration-0 workbench note (`UI WORKBENCH:`) is retired (stage 6).
+  It told the model to open a plan fence, and the hop that ran a fence
+  with no tool calls is gone. An older checkpoint's copy is still stripped.
 - **A retired kind is still stripped, and nothing writes it**
   (`turn_notes.RETIRED_TURN_NOTE_KINDS`). The procedural store's tool
   tallies ("file_read (C=0.99, n=812)") are no longer added before a reply

@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: the turn no longer asks for a plan fence (2026-12-09)
+
+- The plan-execute hop is gone, but the first step of a tool turn still told the model to open a plan fence and that a plan with no tool calls is not a finished turn. A model that wrote the fence and stopped was answered by synthesis, and the tools never ran. That instruction is gone, including the same one in the IDE environment block. `plan_fence.is_graph_nudge` and `latest_person_text` stay. An older copy of the note is still stripped.
+
 ## Long tasks: an old /long record is still Long (2026-12-09)
 
 - A stored `long_task` record from the old command (`research`, `deep`, `chat`, `custom`, including one written on the live install on 9 Dec) was read as Standard. A unified record (`preset: mission`, `unified: true`) was read as Long. An enabled old preset is Long. `unified` is Unrestricted. Other old fields are ignored.

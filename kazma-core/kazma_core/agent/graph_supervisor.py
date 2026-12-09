@@ -1669,23 +1669,6 @@ async def supervisor_node(
             pass
     breaker_reset = {**breaker_reset, "context_compacted": _ctx_compact}
 
-    # Soft force-plan: on the first supervisor hop of a tool-capable turn,
-    # remind the model to open with a ```plan fence so the UI workbench
-    # can pin a checklist (providers rarely expose true chain-of-thought).
-    if iteration == 0 and effective_tool_definitions:
-        _plan_nudge = (
-            "UI WORKBENCH: For a multi-step tool task, you may put a short "
-            "user-facing checklist in a ```plan fence alongside actual "
-            "tool_calls. A simple read or answer does not need a checklist. "
-            "Keep internal reasoning out of it. Do not repeat the checklist "
-            "or a plan fence in the final answer. Requested plans are allowed. "
-            "Close the fence with ``` alone on its own line, then a blank line, "
-            "then any user-facing text — never glue the answer onto the ticks "
-            "(wrong: ```Saved.). A plan with no tool_calls is not a finished turn."
-        )
-        if not any(opens_with(m, "UI WORKBENCH") for m in messages):
-            messages.append({"role": "system", "content": _plan_nudge})
-
     # S1-3 proposal nudge (BEST-EFFORT only — the enforced chokepoint is the
     # commitment layer's outbound resolver, which refuses x_post/x_schedule_post
     # without a resolvable proposal_id; see safety/commitment/authorize.py).
