@@ -244,3 +244,82 @@ async def test_a_long_task_runs_past_settings_and_stops_on_its_step_budget(tmp_p
         assert str(stopped.stop_reason).startswith("budget:max_steps")
     finally:
         _cleanup(cs_mod, tl)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("spend", "budget", "reason"),
+    [
+        ({"steps": 295}, {}, "budget:max_steps"),
+        ({}, {"max_tokens": 50}, "budget:max_tokens"),
+    ],
+)
+async def test_a_spent_task_budget_stops_the_tool_loop_under_settings_cap(
+    tmp_path, monkeypatch, spend, budget, reason,
+) -> None:
+    """The tool loop stops when the task's own budget is spent, even while
+    Settings' cap (100 here) is far away. Old code only diverted at
+    Settings' cap, so the model ran all 40 scripted tool calls.
+
+    Negative control: the same task with budget left runs past 5 calls.
+    """
+    from kazma_core.agent.graph_builder import build_supervisor_graph
+    from tests._no_models import keep_models_out
+
+    keep_models_out(monkeypatch)
+    cs_mod, tl = _isolated(tmp_path, monkeypatch)
+    try:
+        tools = [{
+            "type": "function",
+            "function": {"name": "read_file", "description": "r", "parameters": {"type": "object", "properties": {}}},
+        }]
+
+        class _Exec:
+            async def execute(self, name: str, args: dict) -> dict:
+                return {"content": f"read {args.get('path', '')}", "is_error": False}
+
+        async def _run(thread_id: str) -> _CallingModel:
+            model = _CallingModel(stop_after=40)
+            graph = build_supervisor_graph(
+                llm=model,  # type: ignore[arg-type]
+                system_prompt="You are a test assistant.",
+                tool_definitions=tools,
+                tool_executor=_Exec(),
+                cost_breaker=_CostBreaker(),
+                authority=_Authority(),
+                tracer=_Tracer(),
+                task_runtime_on=True,
+            )
+            async for _chunk in graph.astream(
+                {
+                    "messages": [{"role": "user", "content": "Read every note and summarise them."}],
+                    "thread_id": thread_id,
+                    "iteration": 0,
+                    "max_iterations": 100,
+                },
+                config={"configurable": {"thread_id": thread_id}, "recursion_limit": 400},
+                stream_mode="updates",
+            ):
+                pass
+            return model
+
+        def _plant(thread_id: str, *, spent: bool) -> None:
+            _plant_long_task(tl, thread_id, steps=0)
+            led = tl.get_ledger_store().active_for(thread_id)
+            if spent:
+                led.spend.update(spend)
+                led.budget.update(budget)
+            tl.get_ledger_store().save(led)
+
+        _plant("t-spent-loop", spent=True)
+        stopped_model = await _run("t-spent-loop")
+        # A handful of calls reach the budget, then one closing call.
+        assert stopped_model.calls <= 7, stopped_model.calls
+        led = tl.get_ledger_store().get_or_create("t-spent-loop")
+        assert str(led.stop_reason).startswith(reason), led.stop_reason
+
+        _plant("t-budget-left", spent=False)
+        free_model = await _run("t-budget-left")
+        assert free_model.calls > 7
+    finally:
+        _cleanup(cs_mod, tl)

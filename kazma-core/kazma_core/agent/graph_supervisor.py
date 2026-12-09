@@ -2179,13 +2179,17 @@ async def supervisor_node(
     _cost_known = bool(getattr(response, "cost_known", True))
     _exempt_cost_breaker = False
     _under_steps = False
+    _task_spent = ""
     if _task_runtime_on and _active_task_ledger is not None:
-        def _record_task_spend() -> tuple[bool, bool]:
-            from kazma_core.agent.task_check import _task_under_step_budget
+        def _record_task_spend() -> tuple[bool, bool, str]:
+            from kazma_core.agent.task_check import (
+                _budget_exceeded_reason,
+                _task_under_step_budget,
+            )
 
             led = _get_ledger_store().active_for(_steer_tid)
             if led is None or not led.task_id:
-                return False, False
+                return False, False, ""
             led.spend["steps"] = int(led.spend.get("steps") or 0) + 1
             led.spend["tokens"] = int(led.spend.get("tokens") or 0) + _call_tokens
             led.spend["cost_usd"] = float(led.spend.get("cost_usd") or 0.0) + _call_cost
@@ -2195,9 +2199,14 @@ async def supervisor_node(
             _get_ledger_store().save(led)
             max_cap = float((led.budget or {}).get("max_cost_usd") or 0.0)
             exempt = max_cap > 0.0 and float(led.spend["cost_usd"]) <= max_cap
-            return exempt, _task_under_step_budget(led)
+            # Spent steps, tokens or cost stop the tool loop here; task_check
+            # is not on that loop and would only see it after the extra calls.
+            spent = _budget_exceeded_reason(led)
+            return exempt, _task_under_step_budget(led) and not spent, spent
 
-        _exempt_cost_breaker, _under_steps = await asyncio.to_thread(_record_task_spend)
+        _exempt_cost_breaker, _under_steps, _task_spent = await asyncio.to_thread(
+            _record_task_spend
+        )
     if not _exempt_cost_breaker:
         cost_breaker.record_cost(response.cost_usd)
     breaker_reset = {
@@ -2635,19 +2644,24 @@ async def supervisor_node(
     # AND the model is told its calls were discarded by budget, not lost.
     _soft_max = int(state.get("max_iterations") or 15)
     # A task under its step budget is not cut off at Settings' cap.
-    _budget_divert = _next_iter >= _soft_max and not _under_steps
+    # A task whose own budget is spent stops even under Settings' cap.
+    _budget_divert = bool(_task_spent) or (_next_iter >= _soft_max and not _under_steps)
     if _budget_divert:
+        _why = (
+            f"Task budget spent ({_task_spent})" if _task_spent
+            else f"Iteration budget exhausted ({_next_iter}/{_soft_max})"
+        )
         logger.warning(
-            "[Supervisor] Iteration %d == max_iterations — answering %d tool "
+            "[Supervisor] %s — answering %d tool "
             "call(s) with budget-exhausted notices and routing to respond",
-            _next_iter, len(pending),
+            _why, len(pending),
         )
         _synth = [
             {
                 "role": "tool",
                 "tool_call_id": p.get("id") or "",
                 "content": (
-                    f"Iteration budget exhausted ({_next_iter}/{_soft_max}) — "
+                    f"{_why} — "
                     f"'{p.get('name') or ''}' was NOT executed. Work with what you have."
                 ),
             }
