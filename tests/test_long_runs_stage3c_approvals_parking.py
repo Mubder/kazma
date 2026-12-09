@@ -59,6 +59,7 @@ def test_task_gate_ttl_uses_approval_wait_hours_when_runtime_on_and_default_when
         ttl_off = row_off.expires_at - t1
         assert 1700 <= ttl_off <= 1900
     finally:
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         hg.set_db_path_for_tests(None)
         tl.reset_ledger_store()
         cs_mod.reset_config_store()

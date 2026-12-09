@@ -313,7 +313,7 @@ async def test_task_plan_tool_schema_actions_and_refusals(tmp_path, monkeypatch)
         r_synth = json.loads(await _execute_task_plan(action="done", step_id="s2", output="X" * 250))
         assert r_synth["claim_recorded"] is True
     finally:
-        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         _current_thread_id.reset(tok)
         tl.reset_ledger_store()
         cs_mod.reset_config_store()

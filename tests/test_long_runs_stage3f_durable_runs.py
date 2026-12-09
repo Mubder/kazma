@@ -181,6 +181,7 @@ async def test_chat_task_runs_stay_hidden_when_off_and_in_their_space(tmp_path, 
             only_b = {run.run_id for run in await ADAPTER.list_runs(time.time(), window_s=3600.0)}
         assert only_b == {"chat_task:task-b"}
     finally:
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 

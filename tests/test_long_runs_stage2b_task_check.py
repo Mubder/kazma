@@ -763,7 +763,7 @@ async def test_stopped_replaces_done_unpriced_on_done_and_synthesis_strictness(t
         acc_real, _ = _verify_pending_claims(led_ev, state)
         assert acc_real is True and led_ev.steps[1].status == "done"
     finally:
-        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 

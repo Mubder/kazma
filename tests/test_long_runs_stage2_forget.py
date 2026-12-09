@@ -193,7 +193,7 @@ async def test_forget_one_turn_and_chat_remembered_leave_secret_out_of_next_prom
         tl.scrub_ledger_for_forget(thread_ids=["t-not-remembered"], reason="forgotten")
         assert store.active_for("t-not-remembered") is None
     finally:
-        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 
@@ -290,6 +290,6 @@ async def test_forget_turn_scrubs_drained_steer_and_ledger_note_from_restored_ch
         cp_msgs2 = list((snap2.values or {}).get("messages") or [])
         assert all(secret not in str(m.get("content") or "") for m in cp_msgs2 if isinstance(m, dict))
     finally:
-        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()

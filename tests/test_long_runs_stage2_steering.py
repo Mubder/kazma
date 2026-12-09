@@ -68,7 +68,7 @@ async def test_voice_steers_running_task_without_cancelling(tmp_path, monkeypatc
         cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
         assert tl.steer_running_task("t-voice-steer", "Should not steer") is False
     finally:
-        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 
@@ -147,6 +147,6 @@ async def test_gateway_plain_message_and_slash_steer_write_durable_inbox(tmp_pat
         await asyncio.wait_for(handler(greet_msg), timeout=3.0)
         assert "hello" in store.active_for(tid).steer_inbox
     finally:
-        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()

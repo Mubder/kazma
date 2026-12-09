@@ -280,7 +280,9 @@ async def test_switch_off_matches_main_behavior_and_planted_code_defect_fails(tm
         with pytest.raises(AssertionError):
             _assert_matches_main(broken_snap, expect_no_task_check_node=True)
     finally:
-        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        # The settings database is one file for the whole run. Leaving the
+        # switch off makes the next test see a default of off.
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 

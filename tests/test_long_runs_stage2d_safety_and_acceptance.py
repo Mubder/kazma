@@ -349,7 +349,7 @@ async def test_stage2_acceptance_7_of_7_across_real_mouths_en_and_ar(tmp_path, m
             assert all(s.status == "done" for s in hist[0].steps)
             assert len(hist[0].steps) == 7
     finally:
-        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 
@@ -449,7 +449,7 @@ async def test_stage2_no_plan_bounce_then_records_plan_en_and_ar(tmp_path, monke
         hist = tl.get_ledger_store().history(tid, limit=1)
         assert hist and hist[0].task_state == "done" and len(hist[0].steps) == 1
     finally:
-        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 
@@ -542,7 +542,7 @@ async def test_stage2_three_hops_honest_stop_and_token_budget_real_usage(tmp_pat
         assert led_tok.stop_reason.startswith("budget:max_tokens")
     finally:
         cs_mod.get_config_store().set("agent.task_budget.standard.max_tokens", 2_500_000, "agent")
-        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
 
@@ -644,6 +644,6 @@ async def test_stage2_read_only_question_and_cut_recovery_en_and_ar(tmp_path, mo
         hist_rec = tl.get_ledger_store().history(tid_rec, limit=1)
         assert hist_rec and hist_rec[0].task_state == "done"
     finally:
-        cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
         tl.reset_ledger_store()
         cs_mod.reset_config_store()
