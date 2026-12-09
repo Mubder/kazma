@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Shared chats: each person's task and words stay theirs (2026-12-09)
+
+- In a chat bound to a shared space, another member's message went into a member's long task: a chat app's plain message in the group, and a web or voice message while no turn ran in this process. Another member's "done", "retry", "yes" or "no" also answered the task's question. A task now names the person whose turn made it, and only that person steers it or answers it; anyone else is told whose task it is, in their language, and their message starts no turn on it. `/unrestricted` refused every space owner the same way (it read a field the scope does not have); owners can turn it on again.
+- In a shared chat, a host one member named was fetched in another member's later turn with no card, because every person's message counted as the asker's own. The chat's copy of each message now names who said it. In a turn, another member's message reaches the model as their fenced, attributed words, names no host the asker named, and counts as outside text read, so a fetch to a host only they named asks.
+
 ## Memory: every chat turn has an id, and forgetting keys on it (2026-12-09)
 
 - A turn was named by its number, a count of the user messages in whichever list a writer held, and its question. So a question asked twice in one chat could be written back after one of them was forgotten (in the chat and in a fork of it), a forget took the facts of another turn with the same number and words, and a later turn asking a forgotten question was refused for good. Every turn now gets an id when its message is accepted (the web chat, voice, the chat apps, the CLI, A2A, scheduled tasks), kept on its stored row and on every memory it leaves: the episode, facts, changes, notes, lessons and Time Travel steps. The forget ledger, the writers' check, turn reconcile, forks, the convergence pass and the restore journal name a turn by its id; rows from before keep the question rule. The id never reaches a model.
