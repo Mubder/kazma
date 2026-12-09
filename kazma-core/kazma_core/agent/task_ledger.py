@@ -73,7 +73,6 @@ __all__ = [
     "scrub_ledger_for_forget",
     "steer_running_task",
     "steered_ack_text",
-    "task_person",
 ]
 
 _ACTIVE = "active"
@@ -935,7 +934,7 @@ class TaskOfAnotherPerson(Exception):
         self.asker = asker
 
 
-def task_person(led: TaskLedger) -> str:
+def _task_person(led: TaskLedger) -> str:
     """Whose task *led* is: the account whose turn made it (``asker``); for
     a task made before the asker was recorded (2026-12), the chat's opener,
     as a turn that binds no one runs (``threads.scope_for_turn``); ``""``
@@ -960,7 +959,7 @@ def another_persons_task(led: TaskLedger, caller: str | None = None) -> str:
         return ""
     person = caller if caller is not None else (bound_asker() or "")
     try:
-        whose = task_person(led)
+        whose = _task_person(led)
     except (sqlite3.Error, OSError):
         logger.warning("[task-ledger] whose task %s is could not be read; refused",
                        str(led.thread_id)[:12], exc_info=True)

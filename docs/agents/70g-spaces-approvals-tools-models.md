@@ -155,7 +155,7 @@
     member's "done" or "yes" answered the task's question). A task names the
     person whose turn made it (`task_ledgers.asker`, from the bound scope's
     `asker`; a new task on the chat is its maker's); a task from before has
-    the chat's opener (`task_ledger.task_person`). The rule sits where the
+    the chat's opener. The rule sits where the
     task is changed, `task_ledger.another_persons_task`, asked by
     `steer_running_task` (it raises `TaskOfAnotherPerson` while another
     person's task runs or waits, so their message neither enters it nor
