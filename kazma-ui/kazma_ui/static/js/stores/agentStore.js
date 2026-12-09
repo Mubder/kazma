@@ -1005,7 +1005,12 @@ function registerAgentStore() {
               try { chatSd.applyShutdownNotice(data); } catch (e) { /* never break the socket */ }
             }
           }
-          if (finalText) {
+          // A reconnect catch-up carries the content column. On a pause
+          // that column is the last stretch. Applying it after history
+          // had already painted the stretches replaced the first narration
+          // with that stretch and left the real one beside it (2026-12-09).
+          // /messages is the record of those stretches.
+          if (finalText && !isReplay) {
             this._applyTurnEvent({
               type: 'done',
               content: finalText,
@@ -1013,7 +1018,7 @@ function registerAgentStore() {
               turn_id: data.turn_id || frame.turn_id,
               model: data.model || '',
               interrupted: !!(data.interrupted || frame.interrupted),
-              source: isReplay ? 'resync' : 'done',
+              source: 'done',
             });
           }
           // Usage stats (tokens/cost + cumulative session totals) → badges +

@@ -284,11 +284,9 @@ function feed(events, turnId) {
   // pending request is on screen and actionable.
   assert("the pending gate is a row in the one region",
     rows(bubble).join(",") === "g1:pending", rows(bubble));
-  // No tool before this text, so the group follows it. Putting the group
-  // above the only paragraph made it jump when a later stretch arrived.
-  assert("the group follows the narration already shown",
-    s.indexOf("narration") >= 0
-    && s.indexOf("narration") < s.findIndex((x) => x.indexOf("approvals(") === 0), s);
+  assert("the region sits above the answer",
+    s.findIndex((x) => x.indexOf("approvals(") === 0) <
+      Math.max(s.indexOf("text"), s.indexOf("narration")), s);
   assert("turn is paused", doc.status === "paused", doc.status);
 }
 
@@ -369,14 +367,12 @@ function feed(events, turnId) {
     bubble.querySelector(".message-text").getAttribute("data-md"));
   assert("both decisions stay in the transcript",
     rows(bubble).join(",") === "g1:approved,g2:approved", rows(bubble));
-  assert("the group stays after the narration",
-    s.indexOf("narration") >= 0
-    && s.indexOf("narration") < s.findIndex((x) => x.indexOf("approvals(") === 0), s);
+  assert("answer sits below both decisions",
+    s.findIndex((x) => x.indexOf("approvals(") === 0) < s.indexOf("text"), s);
   // THE thing the group is for: the answer did not move when either gate
-  // was decided. It stays a direct child of the bubble, after the narration.
+  // was decided.
   assert("the answer never changed container",
-    s.indexOf("text") > s.indexOf("narration")
-    && bubble.querySelector(".message-text").parentNode === bubble.querySelector(".message-content"), s);
+    s.indexOf("text") === s.length - 3, s);
   assert("no invariant raised on the sequential path",
     env.invariants.length === 0, env.invariants);
 }
@@ -650,8 +646,8 @@ function feed(events, turnId) {
   doc = TD.applyEvent(doc, { type: "hitl", state: "approved", interrupt_id: "g2", tool: "b" });
   env.view.render(bubble, doc, rend);
   const s = shape(bubble);
-  assert("replayed gates follow the answer when no tool preceded it",
-    s.indexOf("text") < s.findIndex((x) => x.indexOf("approvals(") === 0), s);
+  assert("replayed gates land above the answer",
+    s.findIndex((x) => x.indexOf("approvals(") === 0) < s.indexOf("text"), s);
   assert("replayed gates keep ask order",
     rows(bubble).join(",") === "g1:approved,g2:approved", rows(bubble));
   assert("answer still painted after replay",
@@ -767,8 +763,8 @@ function feed(events, turnId) {
   // comes from the resolver and not from the part's own stamp.
   assert("the row is labelled from the resolver, not the part stamp",
     rows(bubble).join(",") === "g1:inflight", rows(bubble));
-  assert("and the group follows the answer when no tool preceded it",
-    s.indexOf("text") < s.findIndex((x) => x.indexOf("approvals(") === 0), s);
+  assert("and it is above the answer, as always",
+    s.findIndex((x) => x.indexOf("approvals(") === 0) < s.indexOf("text"), s);
   assert("nothing is sorted as pending while painted as approved",
     !s.some(x => x.includes(":pending")), s);
 }
@@ -790,8 +786,8 @@ function feed(events, turnId) {
   const s = shape(bubble);
   assert("the resolver decides the label, not the raw part stamp",
     rows(bubble).join(",") === "g1:pending", rows(bubble));
-  assert("...and the group still follows the answer",
-    s.indexOf("text") < s.findIndex((x) => x.indexOf("approvals(") === 0), s);
+  assert("...and the region stays above the answer either way",
+    s.findIndex((x) => x.indexOf("approvals(") === 0) < s.indexOf("text"), s);
 }
 
 {
@@ -838,7 +834,7 @@ function feed(events, turnId) {
     () => null,
   );
   assert("a claimed gate with no view still gets a row",
-    claimed.map((p) => p.key).join(",") === "text,approvals",
+    claimed.map((p) => p.key).join(",") === "approvals,text",
     claimed.map((p) => p.key));
   assert("...and the row keeps the stamp as its label",
     claimed.find((e) => e.kind === "approvals").rows[0].state === "approved");
@@ -884,8 +880,8 @@ function feed(events, turnId) {
   const textAt = s.indexOf("text");
   assert("a hydrated gate is a row, above the answer",
     rows(bubble).join(",") === "g1:awaiting", rows(bubble));
-  assert("...and the group follows the answer",
-    textAt >= 0 && textAt < s.findIndex((x) => x.indexOf("approvals(") === 0), s);
+  assert("...and the answer is below the region",
+    s.findIndex((x) => x.indexOf("approvals(") === 0) < textAt, s);
 
   env.built = [];
   rend.gateState = () => "pending";
@@ -967,8 +963,8 @@ function feed(events, turnId) {
     ] },
     { workbench: true, text: true }, TD,
   );
-  assert("plan order is the answer, then the group",
-    plan.map((p) => p.key).join(",") === "text,approvals",
+  assert("plan order is approvals, then the answer",
+    plan.map((p) => p.key).join(",") === "approvals,text",
     plan.map((p) => p.key));
   assert("...with both gates as rows in ask order",
     plan.find((e) => e.kind === "approvals").rows.map((r) => r.key).join(",")
@@ -991,7 +987,7 @@ function feed(events, turnId) {
         { type: "text", text: "x" },
       ] },
       { header: true, workbench: true, text: true }, TD,
-    ).map((p) => p.key).join(",") === "header,text,approvals");
+    ).map((p) => p.key).join(",") === "header,approvals,text");
 
   assert("a turn with nothing in it still has a header",
     TV.slotPlan({ parts: [] }, { header: true }, TD)

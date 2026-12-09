@@ -270,8 +270,10 @@
         continue;
       }
       if (ftype === 'status') {
-        if (!String(fp.title || '').trim()) continue;
-        flow.push({ key: flowKey(fp), kind: 'status', part: fp });
+        // A status row is the rendering of another part (a gate's
+        // "Approved", a phase line). Planning it inserted a new row when
+        // the gate settled and moved the approval group. The gate's own
+        // row already says the state.
         continue;
       }
       if (ftype === 'reasoning') {
@@ -321,6 +323,11 @@
       }
       var groupEntry = { key: 'approvals', kind: 'approvals', rows: rows };
       if (anchorAt >= 0) flow.splice(anchorAt, 0, groupEntry);
+      // A tool is on screen and the answer stretch is not, yet. The group
+      // follows what is already shown; the answer stretch lands after it.
+      else if (seenTool) flow.push(groupEntry);
+      // No tool. The only text is the answer, and the group stays above it.
+      else if (answerAt >= 0) flow.splice(answerAt, 0, groupEntry);
       else flow.push(groupEntry);
     }
     // A host that says there is answer text, and the document has no text

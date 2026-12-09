@@ -190,7 +190,7 @@ def test_a_pause_after_two_stretches_reloads_each_once(live_server: str) -> None
     sm.put(sess)
     turn = open_reply_turn(sid)
     first = "First I check the date."
-    second = "Now I check the time."
+    second = "Now I check the time, and then the date again."
     whole = first + "\n\n" + second
     dp = DurablePresentation(sid, turn, sid)
     assert asyncio.run(dp.commit(first, force=True))

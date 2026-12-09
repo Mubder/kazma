@@ -41,9 +41,6 @@ THINKING = {
     "en": "The user asks when the meeting is. <b>bold?</b> I will check.",
     "ar": "يسأل المستخدم عن موعد الاجتماع. <b>غامق؟</b> سأتحقق.",
 }
-_LABEL = {"en": "Thinking", "ar": "التفكير"}
-
-
 class _ThinkingScript(Script):
     def respond(self, messages: list[dict[str, Any]]) -> Any:
         resp = super().respond(messages)
@@ -180,10 +177,11 @@ def test_the_thinking_block_in_each_language(harness: Harness, lang: str) -> Non
                           "'.message-assistant .turn-flow-think-toggle')).pop().click()")
             opened = page.evaluate(_BLOCK_JS)
             assert opened["bodyVisible"] and opened["body"] == want, opened
-            # A reload draws the same block from the stored turn. Seconds
-            # are not stored, so the closed label is the catalog's "Thinking".
+            # A reload draws the same block. The closed duration is stored
+            # on the thinking part, so the label is the catalog's thought_for.
             again = _reloaded(page)
-            assert again["has"] and again["body"] == want and again["label"] == _LABEL[lang], again
+            closed = "Thought for" if lang == "en" else "فكّر لمدة"
+            assert again["has"] and again["body"] == want and again["label"].startswith(closed), again
             assert again["answer"].strip() == ANSWER, again
         finally:
             browser.close()

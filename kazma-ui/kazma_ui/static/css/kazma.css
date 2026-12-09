@@ -8214,14 +8214,6 @@ html.kazma-soft-nav #main-content {
 
 /* The turn flow: narration, a tool row, thinking, then the answer.
    Shown work stays where it appeared. Colours are the theme's. */
-.turn-status {
-  margin: 2px 0;
-  font-size: 0.82rem;
-  line-height: 1.5;
-  color: var(--text-muted);
-  unicode-bidi: plaintext;
-  text-align: start;
-}
 .turn-narration {
   margin: 2px 0;
   font-size: 0.95rem;

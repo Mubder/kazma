@@ -1431,7 +1431,7 @@
         if (asThought && Array.isArray(ev.parts)) {
           for (var ci = 0; ci < ev.parts.length; ci++) {
             var cp = ev.parts[ci];
-            if (cp && cp.type === 'reasoning'
+            if (cp && (cp.type === 'reasoning' || cp.type === 'text')
                 && String(cp.text || '').trim() === asThought) {
               classified = true;
               break;

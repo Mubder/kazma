@@ -9502,21 +9502,6 @@
     if (el.className !== cls) el.className = cls;
   }
 
-  function _buildStatusRow() {
-    var el = document.createElement('div');
-    el.className = 'turn-status';
-    try { el.setAttribute('translate', 'no'); } catch (e) { /* ignore */ }
-    return el;
-  }
-
-  function _paintStatusRow(el, part) {
-    var text = String((part && part.title) || '').trim();
-    if (el.textContent !== text) el.textContent = text;
-    if (window.KazmaBidi) {
-      try { KazmaBidi.apply(el, text); } catch (eB) { /* ignore */ }
-    }
-  }
-
   function _buildMemoryRow() {
     var el = document.createElement('div');
     el.className = 'turn-memory';
@@ -9562,7 +9547,6 @@
         return t;
       }
       if (entry.kind === 'tool') return _buildToolRow();
-      if (entry.kind === 'status') return _buildStatusRow();
       if (entry.kind === 'memory') return _buildMemoryRow();
       if (entry.kind === 'plan') return _buildPlanCard(ctx.doc);
       if (entry.kind === 'workbench') {
@@ -9592,7 +9576,6 @@
         return _paintTextSlot(el, ctx.doc, ctx.meta);
       }
       if (entry.kind === 'tool') return _paintToolRow(el, entry.part);
-      if (entry.kind === 'status') return _paintStatusRow(el, entry.part);
       if (entry.kind === 'thinking') return _paintFlowThinking(el, entry.part, ctx.doc);
       if (entry.kind === 'memory') return _paintMemoryRow(el, entry.part);
       if (entry.kind === 'plan') return _paintPlanCard(el, ctx.doc);

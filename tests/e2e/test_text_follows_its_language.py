@@ -208,7 +208,8 @@ _ADD_OLD_CSS_JS = (
 #: The tool rows before 2026-10-02: no direction of their own.
 _OLD_TOOL_ROWS_JS = (
     "() => document.querySelectorAll('.turn-tool-detail, .turn-tool-summary, .step-detail-text')"
-    ".forEach((e) => e.removeAttribute('dir'))"
+    ".forEach((e) => { e.removeAttribute('dir');"
+    " e.classList.remove('en-dominant', 'ar-dominant', 'bidi-content'); })"
 )
 
 

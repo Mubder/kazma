@@ -346,7 +346,6 @@ def test_a_gate_does_not_move_the_narration(harness: Harness) -> None:
                       if (el.classList.contains('turn-tool')) return 'tool';
                       if (el.classList.contains('turn-approvals')) return 'approvals';
                       if (el.classList.contains('message-text')) return 'answer';
-                      if (el.classList.contains('turn-status')) return 'status';
                       return '';
                     }).filter(Boolean);
                   };
@@ -386,9 +385,7 @@ def test_a_gate_does_not_move_the_narration(harness: Harness) -> None:
                       result:'التاريخ هو الثلاثاء', state:'done', turn_id:'gate-1', seq:5});
                   const sum = document.querySelector('.turn-tool-summary');
                   const det = document.querySelector('.turn-tool-detail');
-                  ev({type:'status', message:'Reading the ledger', turn_id:'gate-1', seq:6});
-                  const status = document.querySelector('.turn-status');
-                  ev({type:'done', content:'It is Tuesday.', turn_id:'gate-1', seq:7});
+                  ev({type:'done', content:'It is Tuesday.', turn_id:'gate-1', seq:6});
                   if (window.Alpine && Alpine.store('toast')) Alpine.store('toast').clear();
                   copied = '';
                   spoken = '';
@@ -401,7 +398,6 @@ def test_a_gate_does_not_move_the_narration(harness: Harness) -> None:
                     summaryAr: sum ? sum.classList.contains('ar-dominant') : false,
                     detailDir: det ? det.getAttribute('dir') : '',
                     detailAr: det ? det.classList.contains('ar-dominant') : false,
-                    status: status ? (status.textContent || '') : '',
                     copyDone: copyDone, speakDone: speakDone,
                     copied: copied, spoken: spoken,
                   };
@@ -418,6 +414,5 @@ def test_a_gate_does_not_move_the_narration(harness: Harness) -> None:
             assert "First I check" not in order["copied"], order
             assert order["summaryDir"] == "rtl" and order["summaryAr"], order
             assert order["detailDir"] == "rtl" and order["detailAr"], order
-            assert order["status"] == "Reading the ledger", order
         finally:
             browser.close()
