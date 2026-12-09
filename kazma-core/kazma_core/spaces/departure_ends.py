@@ -8,7 +8,7 @@ still reached them. A disabled account kept its work too. The identity store
 says each departure (``spaces.departures``: a pair that may no longer act,
 ``identity._acts_in``). This module listens on the server's loop
 (:func:`install`, at the web app's start) and ends, for that person in that
-space (:func:`end_their_work`):
+space (:func:`_end_their_work`):
 
 * their chat turns -- running, open, cut, or waiting on an approval
   (``kazma_ui.chat_runs_end.end_person_runs``: each cancelled and waited for
@@ -34,7 +34,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-__all__ = ["REASON", "end_their_work", "install"]
+__all__ = ["REASON", "install"]
 
 logger = logging.getLogger(__name__)
 
@@ -62,10 +62,10 @@ def install(loop: asyncio.AbstractEventLoop) -> Callable[[], None]:
 def _start(account: str, space: str) -> None:
     from kazma_core.background import spawn_background
 
-    spawn_background(end_their_work(account, space), name=f"spaces:departure:{space[:12]}")
+    spawn_background(_end_their_work(account, space), name=f"spaces:departure:{space[:12]}")
 
 
-async def end_their_work(account: str, space: str) -> dict[str, int]:
+async def _end_their_work(account: str, space: str) -> dict[str, int]:
     """End what *account* runs in *space*: they may no longer act there.
     Nothing when they came back before this ran, or the space is being
     erased. Each part that fails is said at WARNING and the rest goes on.

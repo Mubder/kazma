@@ -4,7 +4,7 @@
 
 - A member taken out of a shared space kept their long task running in it: each tool call still read and wrote the space, and a chat-app answer still reached their linked chat. Their running turns, long tasks, swarm tasks and research sessions there now end at once (stopped `asker_left`, worded in English and Arabic on Running work), their next tool call is refused, and a reply of that work is dropped, sent now or waiting in the outbox.
 - Disabling an account changed no membership, so nothing heard of it: Web Push and approval pushes kept going to it, its approvers and space owners were still asked, and its sockets stayed open. A disable is now a departure from each of the person's spaces: their work there ends, pushes skip them, a disabled approver or owner is passed over for the admin, and their sockets close.
-- One rule, `identity.may_act_here` (the account exists and is enabled, it is a member, the space is not being erased), is asked by every send, push and work door; membership alone decides only what a forget replay keeps.
+- One rule, `identity.may_act_here` (the account exists and is enabled, it is a member, the space is not being erased), is asked by every send, push and work door, the finish of an OAuth sign-in included; membership alone decides only what a forget replay keeps and a signed-in request's door (a disabled account holds no session).
 
 ## Memory: every chat turn has an id, and forgetting keys on it (2026-12-09)
 

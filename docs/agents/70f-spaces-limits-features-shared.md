@@ -297,8 +297,11 @@
     fired. `identity.may_act_here` (pure `_acts_in`, `left_here` for bound
     work) is the one rule: the account exists and is enabled, it is a member,
     the space is not being erased. `is_member` is membership only; every
-    other product call asks the rule (a forget replay's `_still_a_member`
-    is declared). `departures.note` computes over the pairs that may act,
+    other product call asks the rule (declared: a forget replay's
+    `_still_a_member`, and a signed-in request's door,
+    `space_binding.space_for_request`, as a disabled account holds no
+    session). The OAuth callbacks are open routes, so finishing a sign-in
+    asks the rule (`oauth_sign_in.attempt_scope`). `departures.note` computes over the pairs that may act,
     so a disable, a deletion and a space closed for erasing are departures
     too. `spaces.departure_ends`, installed on the server's loop at start
     (`app._on_startup`), ends that person's work there:

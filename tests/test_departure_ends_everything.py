@@ -184,7 +184,7 @@ def test_a_space_closed_for_erasing_is_a_departure_of_each_member(world) -> None
     from kazma_core.spaces import departure_ends
 
     # Its erase ends its runs itself, recorded "space_erased".
-    assert asyncio.run(departure_ends.end_their_work(world.reem, world.team)) == {}
+    assert asyncio.run(departure_ends._end_their_work(world.reem, world.team)) == {}
 
 
 def test_control_the_member_pairs_of_before_hear_no_disable(world, monkeypatch) -> None:
@@ -574,6 +574,9 @@ _GATEWAY_SENDS = frozenset({"_attempt"})
 MEMBERSHIP_ONLY: dict[tuple[str, str], str] = {
     ("kazma-core/kazma_core/memory/forget_journal.py", "_still_a_member"):
         "a forget's replay keeps a current member's facts: a disabled member is still one and keeps theirs",
+    ("kazma-ui/kazma_ui/space_binding.py", "space_for_request"):
+        "a signed-in request's door: a disabled account holds no session (people.set_enabled ends them) "
+        "and signs in to nothing, so membership is all that is left to ask there",
 }
 
 
