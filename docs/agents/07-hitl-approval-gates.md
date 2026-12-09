@@ -299,6 +299,24 @@ Disconnect's empty write as the control).
 - **MCP tools:** `classify_mcp_tool()` name patterns (write/exec/delete → danger).
   Gate is in `UnifiedToolExecutor.execute()`
 
+**The tier follows the effect** (2026-12). `send_approval_request` (write
+tier) sent model-written text, its title unbounded, to any chat the model
+named, and `x_upload_media` (write tier) sent a workspace file to X: both
+profiled OUTBOUND, both with no card, while `send_message` and
+`dispatch_notification`, the same send, asked. A tool whose
+`side_effects` profile is OUTBOUND, EXEC or IDENTITY
+(`side_effects.CARDED_EFFECTS`), or that names a recipient
+(`OUTBOUND_TARGET_FIELDS`), is danger tier unless
+`side_effects.UNCARDED_EFFECTS` says why not. `x_upload_media` is danger;
+`send_approval_request` names no recipient (it asks in the conversation the
+turn runs in, its backend that conversation's app; title up to 500
+characters, at most four answers of 40) and is declared there. To message
+another chat is `send_message`, which asks. Gate:
+`tests/test_effect_tier_follows.py` (every profile read; a planted tool and
+the old declarations as controls; a real graph and a scripted model calling
+the tool after a fenced tool result: the card is raised before the stub
+upload, and the question never reaches the chat the page named).
+
 **Diagnosis map (multi-path “X relates to Y”):** `docs/docs/ops/diagnosis-map.md`
 
 **After outside-sourced memory, every effect asks** (2026-12-01, the memory
