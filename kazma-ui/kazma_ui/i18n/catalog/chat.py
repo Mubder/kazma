@@ -759,6 +759,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "للقراءة فقط",
         "en": "Read-only",
     },
+    "chat.read_only_hint": {
+        "ar": "هذه الجولة تقرأ فقط. لا تكتب ولا تغيّر شيئًا.",
+        "en": "This turn only reads. It does not write or change anything.",
+    },
     "chat.task_resuming": {
         "ar": "استئناف بعد الموافقة",
         "en": "Resuming after approval",

@@ -161,10 +161,6 @@
       </div>
       <div class="chat-drop-hint" id="chat-drop-hint" hidden aria-hidden="true">{{ t('chat.drop_files') }}</div>
       <div class="composer-chrome">
-        <label class="read-only-switch" for="read-only-switch">
-          <input type="checkbox" id="read-only-switch">
-          <span>{{ t('chat.read_only_switch') }}</span>
-        </label>
         {# Full capacity row restored as a visible toolbar under the text
            field (operator decision 2026-08-27) — budget status, mode pills,
            Reset, and session usage. This reverses the "make chat the
@@ -177,6 +173,9 @@
           </div>
           <div class="capacity-group" role="group" aria-label="{{ t('chat.plan') }}">
             <button type="button" class="capacity-pill" data-cap="/plan on" aria-pressed="false" title="{{ t('chat.cap_plan_hint') }}">{{ t('chat.plan') }}</button>
+          </div>
+          <div class="capacity-group" role="group" aria-label="{{ t('chat.read_only_switch') }}">
+            <button type="button" id="read-only-switch" class="capacity-pill" aria-pressed="false" title="{{ t('chat.read_only_hint') }}">{{ t('chat.read_only_switch') }}</button>
           </div>
           <div class="capacity-group" role="group" aria-label="{{ t('chat.cap_approvals') }}">
             <button type="button" class="capacity-pill" data-cap="/yolo" aria-pressed="false" title="{{ t('chat.cap_yolo_hint') }}">YOLO</button>

@@ -3264,8 +3264,8 @@
         // dropped by it (beginObservedTurn).
         client_msg_id: _newClientMsgId(),
       };
-      var readOnlyBox = document.getElementById('read-only-switch');
-      if (readOnlyBox && readOnlyBox.checked) body.read_only = true;
+      var readOnlyPill = document.getElementById('read-only-switch');
+      if (readOnlyPill && readOnlyPill.getAttribute('aria-pressed') === 'true') body.read_only = true;
       if (extraBody) {
         for (var k in extraBody) {
           if (Object.prototype.hasOwnProperty.call(extraBody, k)) body[k] = extraBody[k];
@@ -8055,6 +8055,14 @@
     if (!bar || bar.getAttribute('data-bound')) return;
     bar.setAttribute('data-bound', '1');
     bar.addEventListener('click', function(e) {
+      var readOnly = e.target.closest('#read-only-switch');
+      if (readOnly) {
+        // Local to the next send. data-cap would type a slash and send it.
+        var on = readOnly.getAttribute('aria-pressed') !== 'true';
+        readOnly.setAttribute('aria-pressed', on ? 'true' : 'false');
+        readOnly.classList.toggle('is-on', on);
+        return;
+      }
       var btn = e.target.closest('[data-cap]');
       if (!btn || !inputEl) return;
       if (_isGenerating) {

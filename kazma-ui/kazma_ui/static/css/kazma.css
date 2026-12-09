@@ -3569,15 +3569,6 @@ textarea {
   font-size: 0.75rem;
 }
 
-.read-only-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin: 0 var(--sp-2) var(--sp-1) 0;
-  font-size: 0.8rem;
-  cursor: pointer;
-}
-
 /* ── Agent turn workbench (Plan + Activity) ─────────────────────── */
 .agent-progress {
   /* Same pinning as .hitl-approval-card: never a flex item sharing a line. */
