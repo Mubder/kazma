@@ -626,7 +626,7 @@ def _rate_app(monkeypatch) -> Any:
 
     monkeypatch.setattr(rate_limit, "_enabled", lambda: True)
     monkeypatch.setattr(rate_limit, "_per_minute", lambda bucket, default: default)
-    rate_limit._windows.clear()
+    rate_limit.clear()
     app = FastAPI()
 
     @app.middleware("http")

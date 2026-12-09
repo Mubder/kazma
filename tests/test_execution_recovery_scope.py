@@ -55,18 +55,18 @@ def test_throttled_key_can_be_admitted_after_the_rate_window(fixture_tools, monk
 
     monkeypatch.setattr(limiter, "_enabled", lambda: True)
     monkeypatch.setattr(limiter, "_per_minute", lambda bucket, default: 1)
-    limiter._windows.clear()
+    limiter.clear()
     try:
         with _client() as client:
             first = client.post("/api/ide/run", json={}, headers={"Idempotency-Key": "admitted"})
             assert first.status_code == 200  # One dependency admission, not two.
             limited = client.post("/api/ide/run", json={}, headers={"Idempotency-Key": "waiting"})
             assert limited.status_code == 429 and "Retry-After" in limited.headers
-            limiter._windows.clear()  # The limiter window expires; no work was admitted.
+            limiter.clear()  # The limiter window expires; no work was admitted.
             resumed = client.post("/api/ide/run", json={}, headers={"Idempotency-Key": "waiting"})
             assert resumed.status_code == 200 and not resumed.json().get("effect_uncertain")
     finally:
-        limiter._windows.clear()
+        limiter.clear()
 
 
 def test_invalid_body_keeps_validation_response_without_tool_effect(fixture_tools):

@@ -16,39 +16,93 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse as _JSONResponse
 from kazma_core.errors import safe_error
 from kazma_ui.json_body import InvalidJsonBody, invalid_json_response, read_json
+from kazma_ui.rate_limit import address_key
 
 logger = logging.getLogger(__name__)
 
 __all__ = ["LOGIN_TABLE_MAX", "register_auth_routes"]
 
-#: The most addresses (or username@address pairs) a login failure table
-#: keeps. Past it the entries whose last failure is oldest go first: the
-#: tables were pruned of stale keys only, so fresh keys -- an IPv6 /64 holds
-#: 2**64 addresses -- grew them without bound inside the window.
+#: The most keys a login failure table keeps (2026-11-15: the tables were
+#: pruned of stale keys only, so fresh keys -- an IPv6 /64 holds 2**64
+#: addresses -- grew them without bound inside the window). How a full
+#: table makes room is :func:`_reserve`'s rule.
 LOGIN_TABLE_MAX = 4096
 
+#: The key a client's login failures are counted under: its IPv4 address,
+#: or the /64 network of an IPv6 one. One rule for the login throttle and
+#: the rate limits (``kazma_ui.rate_limit.address_key``).
+_login_throttle_key = address_key
 
-def _login_throttle_key(address: str) -> str:
-    """The key a client's login failures are counted under: its IPv4
-    address, or the /64 network of an IPv6 one (2026-11-15).
 
-    One subscriber is handed a whole /64, so keyed by the full address every
-    attempt from one network could come from an address of its own and none
-    reached the limit. An IPv4-mapped IPv6 address counts as its IPv4
-    address; anything that is not an address is its own key.
+def _live(table: dict[str, list[float]], key: str, now: float, window: float) -> list[float]:
+    """The failures of *key* inside the window. A read: it never adds *key*
+    (2026-12: a read that added it let a caller fill the table with names of
+    their choosing). Pruned in place, so a list a request holds stays the
+    one in the table."""
+    held = table.get(key)
+    if held is None:
+        return []
+    held[:] = [t for t in held if now - t < window]
+    return held
+
+
+def _reserve(table: dict[str, list[float]], key: str, now: float, window: float,
+             limit: int, *, spare_near_limit: bool = True) -> list[float] | None:
+    """*key*'s live failures, the key added when new, for one attempt about
+    to be counted; None when the table is full and may not make room.
+
+    A full table (:data:`LOGIN_TABLE_MAX`) drops keys with no failure in the
+    window first, then keys with fewer than half of *limit*, oldest last
+    failure first. A key at or near its limit is never dropped (2026-12:
+    dropping the oldest whatever its count let a caller erase a window by
+    filling the table with fresh names); when nothing may go, the new key is
+    refused. *spare_near_limit* False is for keys that guard nothing (names
+    with no account): any of them may go, oldest first.
     """
-    import ipaddress
+    if key in table:
+        return _live(table, key, now, window)
+    if len(table) >= LOGIN_TABLE_MAX:
+        half = max(1, (limit + 1) // 2)
+        last: dict[str, float] = {}
+        for k in list(table):
+            live = _live(table, k, now, window)
+            if not live:
+                del table[k]
+            elif not spare_near_limit or len(live) < half:
+                last[k] = max(live)
+        for k in sorted(last, key=last.__getitem__):
+            if len(table) < LOGIN_TABLE_MAX:
+                break
+            del table[k]
+        if len(table) >= LOGIN_TABLE_MAX:
+            return None
+    held: list[float] = []
+    table[key] = held
+    return held
 
-    text = str(address or "").strip()
-    try:
-        ip = ipaddress.ip_address(text.split("%", 1)[0])
-    except ValueError:
-        return text or "unknown"
-    if ip.version == 6:
-        if ip.ipv4_mapped is not None:
-            return str(ip.ipv4_mapped)
-        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
-    return str(ip)
+
+#: When each login table was last said to be full: one WARNING a window per
+#: table (a flood would otherwise write one per request). Fixed keys.
+_FULL_SAID: dict[str, float] = {}
+
+
+def _say_full(table: str, now: float) -> None:
+    """Say once a window that the *table* login table is full of keys near
+    their limit, so new ones are refused (a flood of sign-in failures)."""
+    if now - _FULL_SAID.get(table, 0.0) > 300.0:
+        _FULL_SAID[table] = now
+        logger.warning("[auth] the %s table of sign-in failures is full of keys near their limit: "
+                       "new ones are refused for now", table)
+
+
+def _release(table: dict[str, list[float]], key: str, stamp: float) -> None:
+    """Take back one reserved attempt (it did not fail). A key left with
+    nothing goes: an attempt that never counted leaves no entry."""
+    kept = table.get(key)
+    if kept is not None and stamp in kept:
+        kept.remove(stamp)
+    if kept is not None and not kept:
+        del table[key]
 
 
 #: Spaces S4-02: failures against one account from every address together
@@ -264,34 +318,24 @@ def register_auth_routes(self: Any) -> None:
     # one set by hand is flagged at boot (kazma_ui.auth.warn_if_weak_secret).
     _login_failures: dict[str, list[float]] = {}
     _login_failures_user: dict[str, list[float]] = {}
-    # Every address together, per account (Spaces S4-02).
+    # Every address together, per account (Spaces S4-02). Real accounts only
+    # (2026-12): a name with no account is counted in the decoy table below,
+    # so no flood of made-up names can drop a real account's window.
     _login_failures_account: dict[str, list[float]] = {}
+    # Names with no account, by the account rule, so a wrong name is paused
+    # exactly as a wrong password is and the answers never say which names
+    # exist. They guard nothing: any may be dropped to make room.
+    _login_failures_unknown: dict[str, list[float]] = {}
     _paused_told: dict[str, float] = {}
     _LOGIN_WINDOW_S = 300.0
     _LOGIN_MAX_FAILS = 10
 
-    def _recent_failures(table: dict[str, list[float]], key: str, now: float,
-                         window: float = _LOGIN_WINDOW_S) -> list[float]:
-        """The failures of *key* inside the window. The table stays bounded:
-        stale keys go first, then -- at :data:`LOGIN_TABLE_MAX` -- the keys
-        whose last failure is oldest (never *key* itself)."""
-        if len(table) > 1000:
-            for k in list(table):
-                if not any(now - t < window for t in table[k]):
-                    del table[k]
-        if key not in table and len(table) >= LOGIN_TABLE_MAX:
-            by_age = sorted(table, key=lambda k: max(table[k], default=0.0))
-            for k in by_age[: len(table) - LOGIN_TABLE_MAX + 1]:
-                del table[k]
-        kept = [t for t in table.get(key, []) if now - t < window]
-        table[key] = kept
-        return kept
+    def _is_account(name: str) -> bool:
+        """Whether *name* is a local account. Blocking (the identity store);
+        a store that cannot answer says no (the decoy table counts it)."""
+        from kazma_core.security.platform_rbac import get_user
 
-    def _release(table: dict[str, list[float]], key: str, stamp: float) -> None:
-        """Take back one reserved attempt (it did not fail)."""
-        kept = table.get(key)
-        if kept and stamp in kept:
-            kept.remove(stamp)
+        return get_user(name) is not None
 
     def _too_many() -> Response:
         return _JSONResponse(
@@ -340,7 +384,10 @@ def register_auth_routes(self: Any) -> None:
         # Counted per address, an IPv6 address by its /64 (_login_throttle_key).
         client_ip = _login_throttle_key(client_address(request) or "unknown")
         now = _time.time()
-        recent = _recent_failures(_login_failures, client_ip, now)
+        recent = _reserve(_login_failures, client_ip, now, _LOGIN_WINDOW_S, _LOGIN_MAX_FAILS)
+        if recent is None:
+            _say_full("address", now)
+            return _too_many()
         if len(recent) >= _LOGIN_MAX_FAILS:
             logger.warning("[auth] login rate limit hit for %s", client_ip)
             return _too_many()
@@ -349,8 +396,7 @@ def register_auth_routes(self: Any) -> None:
         # before the body read and the password hash (both awaited) and the
         # failure was appended after them, so a burst of concurrent attempts
         # all passed the check -- far more than ten guesses per window. The
-        # list is appended in place (``_recent_failures`` may replace it on
-        # another request's call; appending to a stale list lost the entry).
+        # list is appended in place (the table keeps the same list object).
         recent.append(now)
 
         expected = await aget_kazma_secret()
@@ -369,43 +415,66 @@ def register_auth_routes(self: Any) -> None:
         secret = str(body.get("secret") or "").strip()
         username = str(body.get("username") or "").strip()
         password = str(body.get("password") or "").strip()
+        if not secret and not password:
+            # Nothing to check: it can never sign in and costs no hash, so
+            # it counts nowhere and leaves no entry (2026-12: a flood of
+            # names with no password filled the tables for free).
+            _release(_login_failures, client_ip, now)
+            return _JSONResponse({"detail": "Invalid credentials"}, status_code=401)
         session_user = None
         session_role = "admin"
         session_uid = None
         session_tenant = None
         authenticated = False
+        # A name is counted only with a password to check against it: with
+        # the secret alone the name signs in nothing.
+        named = username.lower()[:200] if username and password else ""
         # The username's window is per address too: keyed by the name alone,
         # ten wrong passwords from anywhere locked the real user out for five
         # minutes, from their own address too (security audit 2026-11-10).
-        user_key = f"{username.lower()[:200]}@{client_ip}" if username else ""
-        user_recent = _recent_failures(_login_failures_user, user_key, now) if user_key else []
-        if user_key and len(user_recent) >= _LOGIN_MAX_FAILS:
-            logger.warning("[auth] login rate limit hit for a username (from %s)", client_ip)
-            _release(_login_failures, client_ip, now)
-            return _too_many()
+        user_key = f"{named}@{client_ip}" if named else ""
         if user_key:
+            user_recent = _reserve(_login_failures_user, user_key, now, _LOGIN_WINDOW_S,
+                                   _LOGIN_MAX_FAILS)
+            if user_recent is None or len(user_recent) >= _LOGIN_MAX_FAILS:
+                if user_recent is None:
+                    _say_full("username", now)
+                else:
+                    logger.warning("[auth] login rate limit hit for a username (from %s)", client_ip)
+                _release(_login_failures, client_ip, now)
+                return _too_many()
             # AUD-101: the username's slot too, before the hash is awaited.
             user_recent.append(now)
         # Spaces S4-02: one account, every address together. Only where
         # Spaces is enforced; an address the account signed in from before
-        # passes, so a spread guess cannot lock its person out.
+        # passes, so a spread guess cannot lock its person out. A real
+        # account's window is never dropped to make room; a name with no
+        # account is counted alike in a table of its own (2026-12).
         from kazma_core.spaces.scope import spaces_enforced
 
-        account_key = username.lower()[:200] if username and spaces_enforced() else ""
+        account_key = named if named and spaces_enforced() else ""
         if account_key:
-            account_recent = _recent_failures(_login_failures_account, account_key, now,
-                                              ACCOUNT_WINDOW_S)
+            real = await asyncio.to_thread(_is_account, account_key)
+            table = _login_failures_account if real else _login_failures_unknown
+            account_recent = _reserve(table, account_key, now, ACCOUNT_WINDOW_S, ACCOUNT_MAX_FAILS,
+                                      spare_near_limit=real)
+            if account_recent is None:
+                _say_full("account", now)
+                _release(_login_failures, client_ip, now)
+                _release(_login_failures_user, user_key, now)
+                return _too_many()
             if len(account_recent) >= ACCOUNT_MAX_FAILS and not await asyncio.to_thread(
                     _known_address, account_key, client_ip):
                 logger.warning("[auth] sign-ins to one account paused after %d failures (from %s)",
                                len(account_recent), client_ip)
                 _release(_login_failures, client_ip, now)
-                if user_key:
-                    _release(_login_failures_user, user_key, now)
+                _release(_login_failures_user, user_key, now)
                 if _tell_paused_once(_paused_told, account_key, now):
                     await asyncio.to_thread(_note_paused, account_key)
                 return _too_many()
             account_recent.append(now)
+            if not real:
+                account_key = ""  # nothing of a name with no account is kept or released
 
         # Path A: multi-user local username + password (Phase 4.4). Off the
         # event loop: a user-store read and PBKDF2 at 600,000 iterations
