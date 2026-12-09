@@ -26,10 +26,7 @@ from kazma_core.agent.graph_helpers import (
 )
 from kazma_core.agent.plan_fence import (
     AUTO_CONTINUE_PROMPT,
-    PLAN_EXECUTE_CONTINUE,
-    PLAN_EXECUTE_FINAL,
     normalize_plan_fence,
-    should_execute_plan_only_hop,
     tools_ran_this_turn,
 )
 from kazma_core.agent.plan_fence import (
@@ -2415,44 +2412,6 @@ async def supervisor_node(
             content = normalize_plan_fence(content)
 
         max_iter = int(state.get("max_iterations") or 15)
-
-        # Workbench plan with no tool_calls is not a finished turn — the UI
-        # pins the checklist and the user sees silence. One auto-continue
-        # (not in /plan mode). See plan_fence.should_execute_plan_only_hop.
-        if should_execute_plan_only_hop(
-            content=content,
-            has_tool_calls=False,
-            tools_available=bool(effective_tool_definitions),
-            plan_mode_kind=_plan_kind,
-            plan_only_continues=int(state.get("plan_only_continues") or 0),
-            iteration=int(iteration or 0),
-            max_iterations=max_iter,
-            tools_ran=tools_ran_this_turn(messages),
-        ):
-            logger.info(
-                "[Supervisor] plan-only hop with no tools (iteration=%d) — "
-                "auto-continue to execute",
-                iteration,
-            )
-            assistant_msg = {"role": "assistant", "content": content}
-            # Second nudge is sharper — the model already ignored one
-            # execute instruction (repeat-planner loop, 2026-08-26).
-            _prior = int(state.get("plan_only_continues") or 0)
-            continuation_msg = {
-                "role": "user",
-                "content": PLAN_EXECUTE_FINAL if _prior >= 1 else PLAN_EXECUTE_CONTINUE,
-            }
-            return {
-                **breaker_reset,
-                **intent_patch,
-                    "messages": messages + [assistant_msg, continuation_msg],
-                "next_node": NodeName.SUPERVISOR,
-                "iteration": iteration + 1,
-                "plan_only_continues": _prior + 1,
-                "last_model": response.model,
-                "last_tokens": response.usage.get("total_tokens", 0),
-                "last_cost_usd": response.cost_usd,
-            }
 
         # Auto-continuation guard for multi-step goals/tasks.
         # Topic shifts / superseded focus never auto-continue the old goal.

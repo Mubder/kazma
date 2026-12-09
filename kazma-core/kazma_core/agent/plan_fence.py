@@ -1,8 +1,7 @@
 """Plan-fence contract — UI workbench vs user-facing prose.
 
-The supervisor nudges models to open a tool-using turn with a `````plan``
-fence so the Web workbench can pin a checklist. Providers (DeepSeek v4
-flash in particular) then:
+A tool-using turn may open with a `````plan`` fence so the Web workbench
+can pin a checklist. Providers (DeepSeek v4 flash in particular) then:
 
   1. Stream the fence as the first hop's ``content`` (with or without
      ``tool_calls``).
@@ -25,41 +24,16 @@ from typing import Any
 
 __all__ = [
     "AUTO_CONTINUE_PROMPT",
-    "PLAN_EXECUTE_CONTINUE",
-    "PLAN_EXECUTE_FINAL",
     "has_plan_fence",
     "is_plan_only",
     "normalize_plan_fence",
     "pick_user_facing_text",
     "prose_for_user",
     "rewrite_terminal_assistant_message",
-    "should_execute_plan_only_hop",
     "split_plan_and_prose",
     "tools_ran_this_turn",
     "user_reply_text",
 ]
-
-# Injected as a synthetic user turn when the model wrote a plan and stopped
-# without tools. Two chances (see ``plan_only_continues``): deepseek-v4-flash
-# was observed re-emitting the identical plan after the first nudge and the
-# turn then died with the task silently dropped (2026-08-26 X-post incident).
-PLAN_EXECUTE_CONTINUE = (
-    "[KAZMA_PLAN_EXECUTE_CONTINUE] You wrote a ```plan but did not call any "
-    "tools. Plan mode is NOT on. Execute that plan NOW: call the tools. "
-    "Do not emit another plan fence. After tools finish, write the "
-    "user-facing result. Put the closing ``` of any fence on its own line, "
-    "then a blank line, then the answer."
-)
-
-# Second and final nudge — the model already ignored one execute instruction.
-PLAN_EXECUTE_FINAL = (
-    "[KAZMA_PLAN_EXECUTE_FINAL] You have now written that plan TWICE without "
-    "calling any tools. Do NOT write another plan fence. Your next message "
-    "MUST either (a) contain the actual tool_calls from the plan, or (b) "
-    "directly answer the user stating exactly what stopped you. NEVER claim "
-    "an action completed unless its tool result is already in this "
-    "conversation."
-)
 
 # Closed fence: ```plan … ```  (closing ticks may be glued to following prose).
 # ``\b`` keeps ```plantuml / ```planning blocks out of the plan split.
@@ -313,47 +287,6 @@ def tools_ran_this_turn(messages: list[dict[str, Any]] | None) -> bool:
         isinstance(m, dict) and (m.get("role") or m.get("type")) in ("tool", "function")
         for m in running_turn(messages)
     )
-
-
-def should_execute_plan_only_hop(
-    *,
-    content: str,
-    has_tool_calls: bool,
-    tools_available: bool,
-    plan_mode_kind: str,
-    plan_only_continues: int,
-    iteration: int,
-    max_iterations: int,
-    tools_ran: bool = False,
-) -> bool:
-    """True when the model wrote a workbench plan and stopped without acting.
-
-    Plan mode (``plan_mode_kind=='plan'``) is inspect-only — do not execute.
-    Two auto-continues per turn (``plan_only_continues``): providers that
-    re-emit the identical plan after the first nudge used to end the turn
-    with the task silently dropped (2026-08-26).
-
-    A plan with nothing after it is a stall at any point. A plan WITH prose
-    is a stall only before anything was done (``tools_ran`` False: "Posting
-    now." with no tool call). After tools ran it is the report, often
-    restating the plan it just carried out. This tested ``has_plan_fence``
-    alone, and on 2026-09-24 it forced a finished X-post turn to continue
-    twice: the model re-checked X, then answered three times in different
-    words, the last one "Nothing is stopped — the task is already complete".
-    """
-    if has_tool_calls:
-        return False
-    if not tools_available:
-        return False
-    if (plan_mode_kind or "off") == "plan":
-        return False
-    if int(plan_only_continues or 0) >= 2:
-        return False
-    if int(iteration) + 1 >= max(1, int(max_iterations or 15)):
-        return False
-    if is_plan_only(content):
-        return True
-    return has_plan_fence(content) and not tools_ran
 
 
 def rewrite_terminal_assistant_message(

@@ -351,13 +351,7 @@ class SupervisorState(TypedDict, total=False):
     """
 
     plan_only_continues: int
-    """How many times this turn already auto-continued a plan-only hop.
-
-    The model sometimes emits a `````plan`` fence and stops with no
-    ``tool_calls`` (workbench drawn, no reply). The supervisor injects
-    ``PLAN_EXECUTE_CONTINUE`` once; this counter is the LangGraph-declared
-    guard so a second plan-only hop falls through to respond/synthesis
-    instead of looping.
+    """Kept for old checkpoints. Nothing increments it.
     """
 
     tool_argument_rechecks: int

@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks, stage 6: a plan with no tools is not nudged to run (2026-12-09)
+
+- The supervisor does not send the plan back and ask the model to execute it. A graph prompt that an older turn already stored is still not the person's words. The fence is still split out of the answer the person sees.
+
 ## Long tasks, stage 6: a clear ask no longer skips the turn (2026-12-09)
 
 - The intent engine does not run a document or research handler in place of the turn. A clear ask gets its plan note and the turn runs. A message with several asks still names every step.
