@@ -42,6 +42,7 @@ __all__ = [
     "outside_fences",
     "whole_fences",
     "without_fences",
+    "without_whole_fences",
     "sanitize_fence_source",
 ]
 
@@ -670,6 +671,29 @@ def whole_fences(text: str | None, *, source: str) -> list[tuple[int, int]]:
     body = str(text or "")
     return [(start, end) for start, end, _body_start, body_end in fence_spans(body)
             if end > body_end and _fence_source_at(body, start) == source]
+
+
+def without_whole_fences(text: str | None, *, source: str) -> str:
+    """*text* without each whole data fence of *source* that stands as a
+    block (:func:`whole_fences`; unchanged when it holds none). Only a whole
+    block is cut -- its opening line at the start of a line, through its
+    close: a text that names the fence in passing, or an opener with no
+    close, is left as it is. The supervisor cuts a baked Soul
+    (``self_improvement.without_baked_soul``) and the skill catalog from a
+    call that offers no skill tool (``agent_skills.catalog.without_catalog``)."""
+    body = str(text or "")
+    kept: list[str] = []
+    at = 0
+    for start, end in whole_fences(body, source=source):
+        if start > 0 and body[start - 1] != "\n":  # inside a line: named, not a block
+            continue
+        part = body[at:start]
+        kept.append(part.strip() if kept else part.rstrip())
+        at = end
+    if not kept:
+        return text or ""
+    rest = body[at:].strip()
+    return "\n\n".join(part for part in (*kept, rest) if part)
 
 
 def _fence_source_at(text: str, start: int) -> str:
