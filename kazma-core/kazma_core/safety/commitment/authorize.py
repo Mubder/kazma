@@ -1573,16 +1573,14 @@ def _this_conversation() -> str:
 
 def _sends_to_this_conversation(tool_name: str, args: dict[str, Any]) -> bool:
     """With no recipient left once this conversation's is taken out: a tool
-    with no recipient field always sends here; ``send_approval_request``
-    with none named defaults to this conversation; another tool whose
-    recipients were all this conversation's sends here too."""
+    with no recipient field (``send_file``, ``send_approval_request``)
+    always sends here; another tool whose recipients were all this
+    conversation's sends here too."""
     fields = _OUTBOUND_TARGET_FIELDS.get(tool_name) or ()
     if not fields:
         return True
     named = [a for f in fields for a in _split_addresses(args.get(f))]
-    if not named:
-        return tool_name == "send_approval_request" and bool(_this_conversation())
-    return True  # every named recipient was this conversation (filtered out)
+    return bool(named)  # every named recipient was this conversation (filtered out)
 
 
 def _resolve_config_change_act(profile, tool_name, args, *, audit, thread_id, tenant_id, cfg, source):
