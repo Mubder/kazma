@@ -76,6 +76,7 @@ async def test_a_paused_account_gets_no_card(monkeypatch, tool):
 _NOT_PUBLISHING = {
     "x_cancel_scheduled_post": "it only takes a booking back; a paused account may want exactly that",
     "x_api_act": "any other X API write (a like, a follow, a message): the pause is of publishing",
+    "x_upload_media": "uploads a file and publishes nothing; the post that carries it is held by the pause",
 }
 
 

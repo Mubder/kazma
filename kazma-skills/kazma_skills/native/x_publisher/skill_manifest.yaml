@@ -132,7 +132,8 @@ tools:
     arabic_name: "رفع وسائط إلى إكس"
     description: >
       Upload a photo, GIF or video from the workspace to X through the
-      official X API and answer its media_id; nothing is posted. Pass the id
+      official X API and answer its media_id; nothing is posted. It asks
+      the operator first: the file leaves this machine. Pass the id
       in media_ids to x_post or x_schedule_post (up to four). Args: file_path
       (jpg, png, webp, gif, mp4, mov, webm; srt or vtt subtitles), alt_text
       (required; an empty description is refused before any upload), for_dm
