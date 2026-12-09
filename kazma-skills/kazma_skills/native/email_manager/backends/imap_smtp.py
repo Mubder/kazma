@@ -6,10 +6,11 @@ import email
 import email.utils
 import imaplib
 import logging
-import smtplib
 import ssl
 import uuid
 from email.message import EmailMessage as StdEmailMessage
+
+from kazma_core.security.ssrf_mail import CheckedIMAP4_SSL, CheckedSMTP, CheckedSMTP_SSL
 
 from kazma_skills.native.email_manager.models import (
     CategorizeRequest,
@@ -58,7 +59,9 @@ class ImapSmtpBackend:
     def _imap(self) -> imaplib.IMAP4_SSL:
         # A bounded wait, like the POP and SMTP connections: a server that
         # never answers must not hold a worker thread for the OS's default.
-        M = imaplib.IMAP4_SSL(self.imap_host, self.imap_port, timeout=45)
+        # The checked address of the host (2026-12): a member's account
+        # reaches public mail servers on mail ports only.
+        M = CheckedIMAP4_SSL(self.imap_host, int(self.imap_port), timeout=45)
         M.login(self.address, self.password)
         return M
 
@@ -263,13 +266,13 @@ class ImapSmtpBackend:
 
         context = ssl.create_default_context()
         if self.smtp_starttls:
-            with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=30) as s:
+            with CheckedSMTP(self.smtp_host, int(self.smtp_port), timeout=30) as s:
                 s.ehlo()
                 s.starttls(context=context)
                 s.login(self.address, self.password)
                 s.send_message(msg)
         else:
-            with smtplib.SMTP_SSL(self.smtp_host, self.smtp_port, context=context, timeout=30) as s:
+            with CheckedSMTP_SSL(self.smtp_host, int(self.smtp_port), context=context, timeout=30) as s:
                 s.login(self.address, self.password)
                 s.send_message(msg)
         return SendResult(

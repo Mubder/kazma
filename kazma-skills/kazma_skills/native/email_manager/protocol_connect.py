@@ -71,6 +71,16 @@ def connect_protocol(
 
     sh = (smtp_host or preset.get("smtp_host") or "").strip()
     sp = int(smtp_port or preset.get("smtp_port") or 587)
+    # Outside the owner's space only public mail servers on mail ports, one
+    # answer for every refusal (2026-12); every connection checks again.
+    from kazma_core.security.ssrf import mail_host_refusal
+
+    pairs = [(ih, ip) if proto == "imap" else (ph, pp)]
+    if sh:
+        pairs.append((sh, sp))
+    for host, port in pairs:
+        if (refused := mail_host_refusal(host, port)) is not None:
+            return {"ok": False, "error": refused}
 
     if p == "gmail":
         _set_env("EMAIL_GMAIL_ADDRESS", address)

@@ -101,12 +101,9 @@ def _candidate_report_roots() -> list[Path]:
 def _owners_space_here() -> bool:
     """True before Spaces, and once enforced for work in the owner's space
     only (nothing bound is no one's)."""
-    from kazma_core.spaces.scope import OWNER_SPACE_ID, current_scope, spaces_enforced
+    from kazma_core.spaces.scope import in_owners_space
 
-    if not spaces_enforced():
-        return True
-    bound = current_scope()
-    return bound is not None and bound.space_id == OWNER_SPACE_ID
+    return in_owners_space()
 
 
 #: The papers index's key in the owner's space (and before Spaces).

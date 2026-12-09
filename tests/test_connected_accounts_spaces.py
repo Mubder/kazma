@@ -69,8 +69,11 @@ def enforced(monkeypatch) -> None:
 def _connect(address: str, host: str) -> dict[str, Any]:
     from kazma_skills.native.email_manager.protocol_connect import connect_protocol
 
-    return connect_protocol(provider="generic", protocol="imap", address=address, password="secret-pw",
-                            imap_host=host)
+    from tests._mail_space_cases import public_mail_names
+
+    with public_mail_names():  # a member's mail host must be public (2026-12)
+        return connect_protocol(provider="generic", protocol="imap", address=address, password="secret-pw",
+                                imap_host=host)
 
 
 def _seen() -> dict[str, Any]:

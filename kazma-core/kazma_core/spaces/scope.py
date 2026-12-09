@@ -49,6 +49,7 @@ __all__ = [
     "bind_scope",
     "bound_asker",
     "current_scope",
+    "in_owners_space",
     "install_work",
     "install_work_reason",
     "made_space_id",
@@ -267,6 +268,17 @@ def current_scope() -> Scope | None:
     """The bound scope, or None. Never falls back; for code that must tell
     "bound" from "not bound"."""
     return _scope.get()
+
+
+def in_owners_space() -> bool:
+    """Whether this work may use what is the owner's alone (the machine's
+    sign-ins, its own network): always while Spaces is not enforced, and
+    once it is, only for work bound to the owner's space -- work bound to no
+    space is no one's. Reads ContextVars only."""
+    if not spaces_enforced():
+        return True
+    bound = _scope.get()
+    return bound is not None and bound.space_id == OWNER_SPACE_ID
 
 
 def install_work_reason() -> str:
