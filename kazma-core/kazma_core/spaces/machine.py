@@ -56,7 +56,7 @@ def machine_space(requested: str | None = None) -> str | None:
     if not valid_space_id(space):
         raise SpaceRefused(f"{space!r} is not a space id.")
     try:
-        member = identity.is_member(OWNER_ACCOUNT_ID, space)
+        member = identity.may_act_here(OWNER_ACCOUNT_ID, space)
     except identity.IdentityUnavailable as exc:
         raise SpaceRefused(f"The spaces could not be read ({type(exc).__name__}); nothing ran.") from exc
     if not member:

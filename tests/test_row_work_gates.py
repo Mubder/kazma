@@ -760,6 +760,7 @@ BINDERS: dict[str, str] = {
     "kazma-core/kazma_core/runs/runbooks.py": "the owner's: runbooks act for the owner",
     "kazma-core/kazma_core/skills/self_improvement.py": "the finished turn's own space",
     "kazma-core/kazma_core/spaces/machine.py": "a space of the owner's, after its own membership check",
+    "kazma-core/kazma_core/spaces/departure_ends.py": "the pair the identity store said departed (departures.note)",
     "kazma-core/kazma_core/spaces/people.py": "the shared space just made",
     "kazma-core/kazma_core/spaces/threads.py": "the thread's record",
     "kazma-core/kazma_core/swarm/patterns.py": "the task's own space and person (work_scope)",

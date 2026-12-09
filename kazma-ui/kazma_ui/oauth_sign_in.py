@@ -149,7 +149,7 @@ def attempt_scope(attempt: dict[str, Any]) -> Any:
     space = str(attempt.get("space") or "")
     asker = str(attempt.get("asker") or "")
     try:
-        member = bool(space and asker and identity.is_member(asker, space))
+        member = bool(space and asker and identity.may_act_here(asker, space))
     except identity.IdentityUnavailable as exc:
         from kazma_core.db import availability
 

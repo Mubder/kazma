@@ -74,6 +74,7 @@ _STOP_FILES = {
     "kazma-ui/kazma_ui/turn_abort.py": "web",
     "kazma-ui/kazma_ui/sse_chat/__init__.py": "web",
     "kazma-gateway/kazma_gateway/agent_handler/graph.py": "gateway",
+    "kazma-core/kazma_core/spaces/departure_ends.py": "departure",
 }
 
 _PACKAGES = (

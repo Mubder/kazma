@@ -244,9 +244,11 @@ def _recipient(thread_id: str | None) -> str | None:
     """The one account a finished turn of *thread_id* is pushed to on an
     install that enforces Spaces, or None for nobody: the thread's opener
     (its record; a thread with no record is from before Spaces and is the
-    owner's, N19), while still a member of the thread's space. A turn with
-    no thread is nobody's. Blocking (the thread record and the identity
-    store); an unreadable store answers nobody, never a guess."""
+    owner's, N19), while they may still act in the thread's space
+    (``identity.may_act_here``: a member, enabled -- 2026-12, a disabled
+    account kept getting its answers). A turn with no thread is nobody's.
+    Blocking (the thread record and the identity store); an unreadable store
+    answers nobody, never a guess."""
     if not thread_id:
         return None
     import sqlite3
@@ -258,7 +260,7 @@ def _recipient(thread_id: str | None) -> str | None:
         record = threads.record_of(str(thread_id))
         opener = record.opener if record is not None else OWNER_ACCOUNT_ID
         space = threads.thread_home(str(thread_id))
-        return opener if identity.is_member(opener, space) else None
+        return opener if identity.may_act_here(opener, space) else None
     except (sqlite3.Error, OSError, identity.IdentityUnavailable):
         logger.warning("[Push] whose thread %s is cannot be read; nothing pushed",
                        str(thread_id)[:12], exc_info=True)
@@ -292,18 +294,38 @@ def _push_plan(
 def _approval_plan(card: dict[str, Any]) -> tuple[tuple[str, str], list[dict[str, Any]]] | None:
     """The keys and the devices a card waiting for an answer is pushed to
     (Spaces S2-05): only on an install that enforces Spaces, under the
-    notifications switch, to the devices of the accounts the card names.
-    Settings-store reads: off the event loop."""
+    notifications switch, to the devices of the accounts the card names that
+    may be asked now (:func:`_may_be_asked`). Settings-store reads: off the
+    event loop. Raises ``IdentityUnavailable`` when who may be asked cannot
+    be read (nothing is pushed)."""
     from kazma_core.spaces.scope import spaces_enforced
 
     if not spaces_enforced() or not turn_complete_notifications_on():
         return None
-    people = {str(a) for a in card.get("answered_by") or () if a}
+    named = {str(a) for a in card.get("answered_by") or () if a}
+    people = _may_be_asked(card, named) if named else set()
     subs = [s for s in list_subscriptions() if s.get("_account") in people] if people else []
     if not subs:
         return None
     keys = ensure_vapid_keys()
     return (keys, subs) if keys else None
+
+
+def _may_be_asked(card: dict[str, Any], named: set[str]) -> set[str]:
+    """Of the accounts *card* names, those it may still be pushed to
+    (2026-12: a disabled account still got approval pushes): an enabled
+    account, and the card's own asker only while they may act in the card's
+    space (``identity._acts_in``; the space of its thread, when the card
+    names one). An approver or the admin answers in the asker's place and
+    need not be a member there. Blocking."""
+    from kazma_core.spaces import identity, threads
+
+    registry = identity.read_registry()
+    asker = str(card.get("asker") or "")
+    thread = str(card.get("thread_id") or "")
+    space = threads.thread_home(thread) if thread else ""
+    return {a for a in named if identity._enabled_account(registry, a)
+            and (a != asker or not space or identity._acts_in(registry, a, space))}
 
 
 async def notify_push_approval(card: dict[str, Any]) -> int:

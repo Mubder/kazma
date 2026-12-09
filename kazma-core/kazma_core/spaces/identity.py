@@ -88,8 +88,10 @@ __all__ = [
     "create_space",
     "enforcement_enabled",
     "is_member",
+    "left_here",
     "list_accounts",
     "local_users",
+    "may_act_here",
     "move_platform_users",
     "owns_space",
     "prime_enforcement",
@@ -305,7 +307,7 @@ def update_registry(change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
     def _updater(current: Any) -> Any:
         reg = _normalized(current)
         spaces_before[:] = [set(reg["spaces"])]
-        members_before[:] = [_member_pairs(reg)]
+        members_before[:] = [_active_pairs(reg)]
         if not reg["moved_platform_users"]:
             for account_id, account_ in _legacy_accounts(legacy).items():
                 reg["accounts"].setdefault(account_id, account_)
@@ -339,9 +341,11 @@ def update_registry(change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
     if written and members_before:
         # What is still open for a person who just left a space is closed
         # (the S2-12 review, finding 7): the one writer of memberships says.
+        # A departure is a pair that may no longer act (2026-12): taken out,
+        # left, disabled, deleted, or its space closed for erasing.
         from kazma_core.spaces import departures
 
-        departures.note(members_before[0], _member_pairs(written[-1]))
+        departures.note(members_before[0], _active_pairs(written[-1]))
     if legacy:
         # The list's users are in the registry now; the old key goes. A crash
         # between the two leaves the key behind, read by nothing: the
@@ -357,9 +361,51 @@ def update_registry(change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
     return copy.deepcopy(written[-1]) if written else read_registry()
 
 
-def _member_pairs(reg: dict[str, Any]) -> set[tuple[str, str]]:
-    return {(str(m.get("account")), str(m.get("space"))) for m in reg.get("memberships") or ()
-            if isinstance(m, dict)}
+def _active_pairs(reg: dict[str, Any]) -> set[tuple[str, str]]:
+    """Every ``(account, space)`` of *reg* that may act (:func:`_acts_in`).
+    Pure."""
+    pairs = {(str(m.get("account")), str(m.get("space"))) for m in reg.get("memberships") or ()
+             if isinstance(m, dict)}
+    return {(account, space) for account, space in pairs if _acts_in(reg, account, space)}
+
+
+def _enabled_account(reg: dict[str, Any], account_id: str) -> bool:
+    account = (reg.get("accounts") or {}).get(account_id)
+    return isinstance(account, dict) and account.get("enabled") is not False
+
+
+def _live_space(reg: dict[str, Any], space_id: str) -> bool:
+    space = (reg.get("spaces") or {}).get(space_id)
+    return isinstance(space, dict) and not space.get("erasing_at")
+
+
+def _acts_in(reg: dict[str, Any], account_id: str, space_id: str) -> bool:
+    """The one rule of who may act in a space (2026-12): the account exists
+    and is enabled, it is a member of the space, and the space is not being
+    erased. Pure."""
+    if not _enabled_account(reg, account_id) or not _live_space(reg, space_id):
+        return False
+    return any(isinstance(m, dict) and m.get("account") == account_id and m.get("space") == space_id
+               for m in reg.get("memberships") or ())
+
+
+def may_act_here(account_id: str | None, space_id: str | None) -> bool:
+    """Whether *account_id* may act in *space_id* now (:func:`_acts_in`):
+    asked before work runs there for them, and before anything of that work
+    is sent or pushed to them. An unreadable store raises
+    :class:`IdentityUnavailable`: never guessed. Blocking."""
+    return _acts_in(read_registry(), str(account_id or ""), str(space_id or ""))
+
+
+def left_here(reg: dict[str, Any], space_id: str | None, asker: str | None) -> bool:
+    """Whether work bound to *asker* in *space_id* is a person's who may no
+    longer act there (:func:`_acts_in`): a person of this install -- an
+    account now, or one the record names (a deleted account) -- taken out,
+    gone, disabled, or whose space is being erased. False for work no
+    person asked for and for a principal that never was a person (work from
+    before Spaces), as :func:`work_scope` treats them. Pure."""
+    who = str(asker or "")
+    return bool(who) and _was_a_person(reg, who) and not _acts_in(reg, who, str(space_id or ""))
 
 
 def _key_new_spaces(new: set[str]) -> None:
@@ -541,7 +587,11 @@ def spaces_of(account_id: str) -> list[dict[str, Any]]:
 def is_member(account_id: str, space_id: str) -> bool:
     """True when the account is a member of the space. An unreadable store
     raises: "not a member" is never guessed. Nobody is a member of a space
-    being erased (``erasing_at``, S1-27): no request or job binds it."""
+    being erased (``erasing_at``, S1-27): no request or job binds it.
+
+    Membership only: a disabled member is still one. Whether a person may
+    act in a space, or be sent or pushed anything of it, is
+    :func:`may_act_here` (2026-12)."""
     reg = read_registry()
     if (reg["spaces"].get(space_id) or {}).get("erasing_at"):
         return False

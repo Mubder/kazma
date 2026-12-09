@@ -529,13 +529,13 @@ class TurnScope:
 def _still_a_member(found: Scope) -> None:
     """Every turn starts for a member of its space (the S2-12 review,
     finding 7): a person who left it -- between their request and the turn,
-    or before a resume -- gets none. An identity store that cannot answer
-    raises its own error."""
+    or before a resume -- gets none, nor a disabled one (``may_act_here``,
+    2026-12). An identity store that cannot answer raises its own error."""
     if not found.asker:
         return
     from kazma_core.spaces import identity
 
-    if not identity.is_member(found.asker, found.space_id):
+    if not identity.may_act_here(found.asker, found.space_id):
         raise _AskerNotInSpace("you are no longer in this space, so this chat's turn does not run")
 
 
