@@ -52,6 +52,9 @@ KEYS: dict[tuple[str, str], tuple[str, str | None, str]] = {
     ("static/js/chat.js", "_sessionLsKey()"): (
         "bound", "window.kazmaSpace.storageKey(SESSION_LS_KEY)",
         "the chat a page reopens: per account and space"),
+    ("static/js/chat.js", "_reactionLsKey()"): (
+        "bound", "window.kazmaSpace.storageKey(base)",
+        "Helpful or Not helpful on a reply, per account and space"),
     # ── per_chat: the key is the chat's own id ───────────────────────────
     ("static/js/chat.js", "_chatModelKey(sid)"): (
         "per_chat", "function _chatModelKey(sid) { return 'kazma.chatModel.' + String(sid", "a chat's model"),
