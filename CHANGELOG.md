@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## Chat apps: an underscore inside a word is never emphasis (2026-12-09)
+
+- Telegram showed `config_read ... agent.max_iterations` as "configread ... maxiterations" with the text between in italics: the Markdown converter opened `_` emphasis inside a word. CommonMark never does; `_italic_` and `__bold__` now need a word boundary on the outside. The PDF and Word document renderers had the same rule and are fixed with it (gate: every underscore-emphasis pattern carries the guard).
+
+## Chat apps: a turn paused for approval keeps its plan message to the end (2026-12-09)
+
+- On Telegram the plan stayed on "1 running, the rest pending" after the turn paused for an approval and finished in the resume: the plan message belonged to the first part of the turn only. The paused turn now parks its plan (`agent_handler/plan_message.py`), shows it waiting, and the resume edits the same message while it runs and to its end.
+
 ## Tools: a call that worked is judged by its own words, not the data it quotes (2026-12-09)
 
 - The loop breaker classed a successful call by refusal words anywhere in its result, quoted data included: a memory search whose recalled note said "does not exist" became a policy refusal, the task check refused it as evidence, and a long task stopped with that step open (live burn-in). Successful results are now judged by the text outside their data fences; failed calls keep their whole text. The task check reads `RefusedBeforeEffect` the same way, so reading Kazma's own source no longer counts as a refusal.

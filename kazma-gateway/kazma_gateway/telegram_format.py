@@ -23,8 +23,15 @@ _CODE_FENCE_RE = re.compile(
 # Delimiters are maximal runs of the SAME length. An unmatched ``` mentioned
 # in prose must not consume the next `name_with_underscores` opener.
 _INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)([^\n]*?)(?<!`)\1(?!`)")
-_BOLD_RE = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
-_ITALIC_RE = re.compile(r"(?<!\*)\*(?!\*)([^*\n]+?)(?<!\*)\*(?!\*)|(?<!_)_(?!_)([^_\n]+?)(?<!_)_(?!_)")
+# An underscore never opens or closes emphasis inside a word (CommonMark's
+# rule for "_"): "config_read ... agent.max_iterations" reached Telegram as
+# "config<i>read ... max</i>iterations" (live burn-in, 2026-12-09). "*" may
+# sit inside a word, as in CommonMark.
+_BOLD_RE = re.compile(r"\*\*(.+?)\*\*|(?<![\w_])__(?!\s)(.+?)(?<!\s)__(?![\w_])")
+_ITALIC_RE = re.compile(
+    r"(?<!\*)\*(?!\*)([^*\n]+?)(?<!\*)\*(?!\*)"
+    r"|(?<![\w_])_(?![_\s])([^_\n]+?)(?<![_\s])_(?![\w_])"
+)
 _HEADING_MD_RE = re.compile(r"(?m)^(#{1,6})\s+(.+)$")
 # A label or address holds no "[": the innermost "[x](u)" is the link (as
 # CommonMark), and each "[" reads only to the next one. From every "[" the

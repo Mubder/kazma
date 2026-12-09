@@ -133,7 +133,7 @@ DECLARED: dict[tuple[str, str], str] = {
      '\\s+[—–·|/-]\\s+'):
         "Split on heading_key's output, which folds every whitespace run to one space first (0.13 ms at 100,000 through heading_key).",
     ('kazma-core/kazma_core/documents/rich_render.py',
-     '\\*\\*(.+?)\\*\\*|__(.+?)__|(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)|(?<!_)_(?!_)(.+?)(?<!_)_(?!_)|`([^`]+)`|\\[([^\\]]+)\\]\\(([^)]+)\\)'):
+     '\\*\\*(.+?)\\*\\*|(?<![\\w_])__(?!\\s)(.+?)(?<!\\s)__(?![\\w_])|(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)|(?<![\\w_])_(?![_\\s])(.+?)(?<![_\\s])_(?![\\w_])|`([^`]+)`|\\[([^\\]]+)\\]\\(([^)]+)\\)'):
         'Document Markdown, rendered by the engines inside the document worker process, under its time limit.',
     ('kazma-core/kazma_core/memory/backfill_v2.py',
      '\\s*```$'):

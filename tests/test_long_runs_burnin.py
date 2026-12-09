@@ -552,7 +552,7 @@ def test_every_plan_reader_in_a_turn_passes_its_start():
     began, or a task that finishes in it loses its last change."""
     readers = {
         "kazma-ui/kazma_ui/sse_chat/_streaming.py": "to_thread(frame_for, thread_id, since=since)",
-        "kazma-gateway/kazma_gateway/agent_handler/graph.py": "to_thread(frame_for, thread_id, since=_plan_since)",
+        "kazma-gateway/kazma_gateway/agent_handler/plan_message.py": "to_thread(frame_for, self.thread_id, since=self.since)",
         "kazma-core/kazma_core/cli/ask.py": "to_thread(cli_event, tid, _plan_lang, since=_plan_since)",
         "kazma-ui/kazma_ui/a2a_api.py": 'to_thread(frame_for, f"a2a-{task.id}", since=0.0)',
     }
@@ -616,3 +616,90 @@ def test_the_classifier_reads_no_quoted_data():
     body = inspect.getsource(classify_tool_result)
     assert _raw_reads(body) == []
     assert "outside_fences(content)" in body
+
+
+class _PlanAdapter:
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+        self.edits: list[tuple[str, str]] = []
+
+    async def plan_send(self, target, text):
+        self.sent.append(text)
+        return "m1"
+
+    async def plan_edit(self, target, message_id, text):
+        self.edits.append((message_id, text))
+        return True
+
+
+class _PlanManager:
+    def __init__(self) -> None:
+        self.adapter = _PlanAdapter()
+        self.out: list[str] = []
+
+    def adapter_named(self, platform):
+        return self.adapter
+
+    async def send(self, message):
+        self.out.append(message.text)
+        return True
+
+
+@pytest.mark.asyncio
+async def test_a_paused_turn_s_plan_message_is_edited_to_its_end(runtime_on):
+    """On Telegram the plan stayed on "1 running, the rest pending" after the
+    turn paused for an approval and finished in the resume (live burn-in,
+    2026-12-09). The paused turn parks its plan message; the resume edits
+    that same message to the task's end. Without the parked plan nothing is
+    edited (the control)."""
+    import time
+
+    from kazma_core.agent.task_ledger import LedgerStep, get_ledger_store
+    from kazma_gateway.agent_handler import hitl
+    from kazma_gateway.agent_handler.plan_message import PlanMessage, park_plan, parked_plan
+
+    for parks in (True, False):
+        tid = f"t-plan-resume-{parks}"
+        store = get_ledger_store()
+        led = store.get_or_create(tid)
+        led.task_id, led.task_state = f"task-{tid}", "running"
+        led.steps = [LedgerStep(text="Clock", status="running", id="s1", kind="read"),
+                     LedgerStep(text="Summary", status="pending", id="s2", kind="synthesis")]
+        store.save(led)
+        manager = _PlanManager()
+        plan = PlanMessage(manager, platform="telegram", ctx={"chat_id": "1"}, thread_id=tid,
+                           lang="en", since=time.time() - 1)
+        await plan.push(finished=True, waiting=True)
+        assert len(manager.adapter.sent) == 1
+        if parks:
+            park_plan(plan)
+        led = store.active_for(tid)
+        for step in led.steps:
+            step.status = "done"
+        led.task_state = "done"
+        led.complete()
+        store.save(led)
+        await hitl._deliver_resume(
+            manager, platform="telegram", target_id="telegram:1", ctx={"chat_id": "1"},
+            thread_id=tid, result_state={"messages": [{"role": "assistant", "content": "All done."}]},
+            chained=None, fallback_text="Approved.",
+        )
+        if parks:
+            assert manager.adapter.edits, "the parked plan message was not edited"
+            message_id, text = manager.adapter.edits[-1]
+            assert message_id == "m1" and "Running" not in text and "Pending" not in text, text
+            assert parked_plan(tid) is None
+        else:
+            assert manager.adapter.edits == []
+
+
+def test_every_pause_parks_the_plan_and_every_resume_continues_it():
+    """The class: each HITL pause exit of the chat-app turn parks its plan
+    message, and the resume runner and its delivery use it."""
+    graph_src = (ROOT / "kazma-gateway/kazma_gateway/agent_handler/graph.py").read_text(encoding="utf-8")
+    pauses = graph_src.count("await _persist_hitl_pause(")
+    assert pauses >= 2 and graph_src.count("await _park_plan_at_pause(_plan_msg)") == pauses
+    hitl_src = (ROOT / "kazma-gateway/kazma_gateway/agent_handler/hitl.py").read_text(encoding="utf-8")
+    run = hitl_src[hitl_src.index("async def _run_resume("):hitl_src.index("async def _deliver_resume(")]
+    deliver = hitl_src[hitl_src.index("async def _deliver_resume("):hitl_src.index("CHAT_APP_PLATFORMS = ")]
+    assert "parked_plan(thread_id)" in run and "take_plan(thread_id)" in deliver
