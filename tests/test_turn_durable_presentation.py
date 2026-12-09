@@ -23,6 +23,7 @@ difference is written down as a test rather than as a claim:
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 from typing import Any
 
@@ -129,6 +130,51 @@ def test_a_running_tool_keeps_later_text_out_of_the_answer(session, monkeypatch)
     assert texts == [narr, stretch]
     assert text_of(parts) == stretch
     assert not [p for p in parts if p.get("type") == "reasoning"]
+
+
+def test_a_pause_after_two_stretches_keeps_each_once(session) -> None:
+    """The pause merges the gate into the checkpoint. It does not rewrite
+    stretch 0 as the whole accumulator."""
+    from kazma_ui.sse_chat._streaming import DurablePresentation
+    from kazma_ui.turn_runtime import persist_reply
+
+    sid, turn = session
+    dp = DurablePresentation(sid, turn, sid)
+    first = "First I check the date."
+    second = "Now I check the time."
+    whole = first + "\n\n" + second
+    assert asyncio.run(dp.commit(first, force=True))
+    dp.note({"type": "tool", "name": "current_datetime", "call_id": "c1",
+             "result": "", "state": "running"})
+    assert asyncio.run(dp.commit(first, force=True))
+    assert asyncio.run(dp.commit(whole, force=True))
+    parts = dp.parts_for_pause(
+        whole, {"interrupt_id": "g1", "tool": "file_write"}, streamed=whole,
+    )
+    assert not [p for p in parts if p.get("type") == "text"], parts
+    assert persist_reply(
+        sid, turn, whole, interrupted=True, thread_id=sid, parts=parts,
+    )
+    stored = [p for p in (_row(sid, turn).get("parts") or []) if isinstance(p, dict)]
+    texts = [p.get("text") for p in stored if p.get("type") == "text"]
+    assert texts == [first, second], texts
+    assert any(p.get("type") == "hitl" for p in stored)
+
+
+def test_a_closed_thinking_stretch_stores_its_seconds(session) -> None:
+    """Reload paints "Thought for N s" from the part, not from the live clock."""
+    from kazma_ui.sse_chat._streaming import DurablePresentation
+
+    sid, turn = session
+    dp = DurablePresentation(sid, turn, sid)
+    dp.note_thinking("s1", "Thinking about the date.", time.monotonic())
+    assert asyncio.run(dp.commit("The date is Tuesday.", force=True))
+    thinking = [
+        p for p in (_row(sid, turn).get("parts") or [])
+        if isinstance(p, dict) and p.get("type") == "thinking"
+    ]
+    assert len(thinking) == 1, thinking
+    assert int(thinking[0].get("seconds") or 0) >= 1
 
 
 def test_a_tool_row_advances_rather_than_duplicating(session) -> None:

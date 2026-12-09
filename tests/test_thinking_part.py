@@ -66,6 +66,15 @@ def test_the_persisted_path_keeps_one_part_per_stretch():
     assert activity_of(stored) == []
 
 
+def test_a_later_checkpoint_keeps_the_closed_duration() -> None:
+    got = merge_thinking_part(
+        {"type": "thinking", "segment": "s1", "text": "The user asks when.", "seconds": 4},
+        {"type": "thinking", "segment": "s1", "text": "The user asks when. Now."},
+    )
+    assert got["text"] == "The user asks when. Now."
+    assert got["seconds"] == 4
+
+
 def test_no_thinking_no_text():
     assert thinking_of([{"type": "text", "text": "x"}]) == ""
     assert thinking_of([{"type": "thinking", "segment": "s", "text": "   "}]) == ""
@@ -98,7 +107,9 @@ def test_the_streamer_keeps_it_on_the_answer_texts_cadence(monkeypatch):
     # Whatever is noted goes out with the next commit, the terminal one too.
     durable.note_thinking("s1", "the rest", now)
     assert asyncio.run(durable.commit("", force=True)) is True
-    assert {"type": "thinking", "segment": "s1", "text": "the rest"} in sink.writes[-1]
+    closed = [p for p in sink.writes[-1] if p.get("type") == "thinking"]
+    assert closed and closed[0]["text"] == "the rest" and closed[0]["segment"] == "s1"
+    assert int(closed[0].get("seconds") or 0) >= 1
 
 
 def test_a_failed_checkpoint_keeps_the_thinking_for_the_next(monkeypatch):

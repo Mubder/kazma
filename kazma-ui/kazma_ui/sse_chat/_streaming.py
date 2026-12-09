@@ -360,6 +360,13 @@ class DurablePresentation:
         self._pending: list[dict[str, Any]] = []
         self._closed_len = 0
         self._arm_close = False
+        # The parts last written. A pause merges the gate into these
+        # stretches instead of sending the whole accumulator as stretch 0.
+        self._written: list[dict[str, Any]] = []
+        # Wall time the thinking text of a segment started, and the closed
+        # duration once a tool, the answer, or the end of the turn follows it.
+        self._think_wall: dict[str, float] = {}
+        self._think_secs: dict[str, int] = {}
 
     @property
     def enabled(self) -> bool:
@@ -391,13 +398,61 @@ class DurablePresentation:
                     return
         flow.append(dict(part))
 
+    def _freeze_thinking(self, now_wall: float) -> None:
+        """Close each thinking segment's clock once. A later note does not
+        walk the stored duration forward: the page freezes "Thought for N s"
+        when the stretch stops being the live one."""
+        for seg, started in self._think_wall.items():
+            if seg in self._think_secs:
+                continue
+            self._think_secs[seg] = max(1, int(round(now_wall - started)))
+
+    def _apply_think_secs(self, flow: list[dict[str, Any]]) -> None:
+        for part in flow:
+            if part.get("type") != "thinking":
+                continue
+            secs = self._think_secs.get(str(part.get("segment") or ""))
+            if secs:
+                part["seconds"] = secs
+
+    def parts_for_pause(
+        self,
+        content: str,
+        hitl_payload: dict[str, Any] | None,
+        streamed: str = "",
+    ) -> list[dict[str, Any]]:
+        """The pause write. The checkpoint already holds the text stretches.
+
+        Sending the whole accumulator as ``stretch: 0`` overwrote the first
+        stretch and left the later one in place, so a reload showed that
+        narration twice with the tool between the copies. The gate is merged
+        into the stretches ``commit`` already wrote.
+        """
+        parts = _hitl_persist_parts(
+            content, True, hitl_payload, streamed=streamed,
+        ) or []
+        if any(
+            isinstance(p, dict)
+            and p.get("type") == "text"
+            and p.get("stretch") not in (None, "")
+            for p in self._written
+        ):
+            parts = [
+                p for p in parts
+                if not (isinstance(p, dict) and p.get("type") == "text")
+            ]
+        return parts
+
     def note_thinking(self, segment: str, text: str, now: float) -> bool:
         """Record this stretch's thinking text so far; True when it is due a
         commit (the answer text's rule: :data:`DURABLE_TEXT_CHARS` new
         characters or :data:`DURABLE_TEXT_INTERVAL_S` seconds)."""
         if not self.enabled or not text:
             return False
-        self._thinking = {"type": "thinking", "segment": str(segment or ""), "text": text}
+        seg = str(segment or "")
+        if seg not in self._think_wall:
+            self._think_wall[seg] = time.time()
+        self._thinking = {"type": "thinking", "segment": seg, "text": text}
         return (len(text) - self._thinking_len >= DURABLE_TEXT_CHARS
                 or (now - self._thinking_at) >= DURABLE_TEXT_INTERVAL_S)
 
@@ -434,12 +489,16 @@ class DurablePresentation:
             self._place(flow, part)
         if thinking is not None:
             self._place(flow, thinking)
-        parts = [dict(p) for p in flow]
+        open_text = ""
         if wants_text and body:
             open_text = body[closed_len:].strip()
-            if open_text:
-                n = sum(1 for p in parts if p.get("type") == "text")
-                parts.append({"type": "text", "text": open_text, "stretch": n})
+        if self._arm_close or force or open_text:
+            self._freeze_thinking(time.time())
+        self._apply_think_secs(flow)
+        parts = [dict(p) for p in flow]
+        if open_text:
+            n = sum(1 for p in parts if p.get("type") == "text")
+            parts.append({"type": "text", "text": open_text, "stretch": n})
         if not parts:
             return False
         try:
@@ -465,6 +524,7 @@ class DurablePresentation:
                 parts=parts,
             )
             self._flow = flow
+            self._written = parts
             self._pending = []
             self._closed_len = closed_len
             self._arm_close = False
@@ -1874,6 +1934,20 @@ async def _stream_langgraph_events(
             # checkpoint would be dropped on the last step of the turn it
             # survived all of.
             await _durable.commit(content_acc, force=True)
+            if interrupted:
+                # The checkpoint holds the stretches. Merge the gate into
+                # them; a stretch-0 copy of the whole accumulator duplicates
+                # the later narration on reload.
+                pause_parts = _durable.parts_for_pause(
+                    content_acc, _hitl_payload_saved, streamed=_narration_acc,
+                )
+            else:
+                pause_parts = _hitl_persist_parts(
+                    content_acc,
+                    interrupted,
+                    _hitl_payload_saved,
+                    streamed=_narration_acc,
+                )
             # ── Durable write, BEFORE the client is told the turn is over ──
             # Ordering matters: a user who refreshes the instant the answer
             # paints must find it in the store. Emitting `done` first left a
@@ -1894,12 +1968,7 @@ async def _stream_langgraph_events(
                 cost_known=_cost_known,
                 duration_ms=duration_ms,
                 tokens_per_second=_rate,
-                parts=_hitl_persist_parts(
-                    content_acc,
-                    interrupted,
-                    _hitl_payload_saved,
-                    streamed=_narration_acc,
-                ),
+                parts=pause_parts,
             )
             if interrupted:
                 # Pause is not a finished turn. Journal the card; do not

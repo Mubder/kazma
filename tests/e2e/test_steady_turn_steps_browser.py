@@ -297,6 +297,11 @@ def test_two_step_narration_stays_in_the_panel(harness: Harness, lang: str) -> N
             assert first in again["panel"] and second in again["panel"], again
             assert final not in again["panel"], again
             assert again["collapsed"] is False, again
+            thought = page.locator(
+                ".message-assistant .turn-flow-think-title"
+            ).first.text_content() or ""
+            expect = "Thought for" if lang == "en" else "فكّر لمدة"
+            assert expect in thought, thought
         finally:
             browser.close()
 
@@ -353,10 +358,19 @@ def test_planted_remount_fails_the_mount_count(harness: Harness) -> None:
             )
             assert planted and planted["now"] == "planted", planted
             assert planted["now"] != planted["old"]
-            # The check the real turn passed. The plant fails it.
-            after = set(mounts)
-            after.add(planted["now"])
-            assert len(mounts) == 1
-            assert len(after) != 1
+            page.wait_for_function(
+                """() => (window.__states || []).some((s) => s.indexOf('planted') >= 0)""",
+                timeout=5000,
+            )
+            states = _states(page)
+            seen_ids = []
+            for s in states:
+                if s["think"] and s["think"] != "-":
+                    seen_ids.extend(s["think"].split(","))
+            last_ids = set((states[-1]["think"] or "").split(",")) - {""}
+            # The check the live turn uses. A remount puts an id in the
+            # history that the last frame no longer shows.
+            assert "planted" in last_ids, states[-3:]
+            assert not (set(seen_ids) <= last_ids), (seen_ids, last_ids)
         finally:
             browser.close()

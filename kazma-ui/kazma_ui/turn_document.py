@@ -695,6 +695,18 @@ def merge_tool_part(
     return out
 
 
+def _closed_seconds(part: dict[str, Any] | None) -> int | None:
+    """A thinking part's closed duration, in whole seconds, or None."""
+    if not isinstance(part, dict):
+        return None
+    raw = part.get("seconds")
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
 def _merge_thinking_part(
     existing: dict[str, Any] | None,
     incoming: dict[str, Any] | None,
@@ -714,7 +726,19 @@ def _merge_thinking_part(
     text = new
     if not new or (old.startswith(new) and len(old) > len(new)):
         text = old
-    return {"type": "thinking", "segment": str(incoming.get("segment") or ""), "text": text}
+    out: dict[str, Any] = {
+        "type": "thinking",
+        "segment": str(incoming.get("segment") or ""),
+        "text": text,
+    }
+    # The closed duration ("Thought for N s") survives a later text-only
+    # checkpoint. A reload paints it; the live page no longer has the clock.
+    secs = _closed_seconds(incoming)
+    if secs is None and isinstance(existing, dict):
+        secs = _closed_seconds(existing)
+    if secs is not None:
+        out["seconds"] = secs
+    return out
 
 
 def _thinking_of(parts: list[dict[str, Any]] | None) -> str:

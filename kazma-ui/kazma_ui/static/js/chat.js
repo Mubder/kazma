@@ -6971,8 +6971,18 @@
     });
   }
 
+  /** The answer stretch only. Narration is `.turn-narration` and is not the reply. */
+  function _answerStretch(msgEl) {
+    var node = msgEl && msgEl.querySelector('.message-text');
+    return node ? String(node.textContent || '') : '';
+  }
+
   function copyAssistantMessage(msgEl) {
-    var text = msgEl.querySelector('.message-text').textContent;
+    var text = _answerStretch(msgEl);
+    if (!text.trim()) {
+      KS.toast(ti('nothing_to_read', 'Nothing to read in this message'), 'info', 2000);
+      return;
+    }
     navigator.clipboard.writeText(text).then(function() {
       KS.toast(ti('copied', 'Copied to clipboard'), 'success', 2000);
     });
@@ -6999,7 +7009,7 @@
     // not queue a second clip. Two overlapping clips were audible and
     // unstoppable, because only the last one had a handle (2026-09-17).
     if (KazmaVoice.isBusy(id)) { KazmaVoice.stopTTS(); return; }
-    var text = (msgEl.querySelector('.message-text') || {}).textContent || '';
+    var text = _answerStretch(msgEl);
     if (!text.trim()) { KS.toast(ti('nothing_to_read', 'Nothing to read in this message'), 'info', 2000); return; }
     KazmaVoice.playTTS(text, null, id);
   }
@@ -9369,6 +9379,9 @@
     if (labelEl && labelEl.textContent !== label) labelEl.textContent = label;
     var sumEl = el.querySelector('.turn-tool-summary');
     if (sumEl && sumEl.textContent !== summary) sumEl.textContent = summary;
+    if (sumEl && window.KazmaBidi) {
+      try { KazmaBidi.apply(sumEl, summary); } catch (eSum) { /* ignore */ }
+    }
     var iconEl = el.querySelector('.turn-tool-icon');
     if (iconEl) {
       var glyph = _stepGlyph('tool', _toolFamily(name));
@@ -9386,6 +9399,9 @@
     var detail = el.querySelector('.turn-tool-detail');
     var full = String((part && (part.result || part.detail)) || '').trim();
     if (detail && detail.textContent !== full) detail.textContent = full;
+    if (detail && window.KazmaBidi) {
+      try { KazmaBidi.apply(detail, full); } catch (eDet) { /* ignore */ }
+    }
     var cls = 'turn-tool' + (el.classList.contains('is-open') ? ' is-open' : '')
       + (running ? ' is-running' : (failed ? ' is-failed' : ' is-done'));
     if (el.className !== cls) el.className = cls;
@@ -9454,7 +9470,13 @@
       var secs = Math.max(1, Math.round((Date.now() - started) / 1000));
       el.setAttribute('data-think-secs', String(secs));
     }
+    var storedSecs = Number(part && part.seconds);
+    if (!(storedSecs > 0)) storedSecs = 0;
     var secsN = Number(el.getAttribute('data-think-secs') || '');
+    if (!(secsN > 0) && storedSecs) {
+      secsN = storedSecs;
+      el.setAttribute('data-think-secs', String(storedSecs));
+    }
     var title = live
       ? ti('thinking_now', 'Thinking\u2026')
       : (secsN ? tiFmt('thought_for', 'Thought for {n} s', { n: secsN })
@@ -9475,6 +9497,21 @@
     if (chev && chev.textContent !== chevText) chev.textContent = chevText;
     var cls = 'turn-flow-think' + (live ? ' is-live' : '') + (el.classList.contains('is-open') ? ' is-open' : '');
     if (el.className !== cls) el.className = cls;
+  }
+
+  function _buildStatusRow() {
+    var el = document.createElement('div');
+    el.className = 'turn-status';
+    try { el.setAttribute('translate', 'no'); } catch (e) { /* ignore */ }
+    return el;
+  }
+
+  function _paintStatusRow(el, part) {
+    var text = String((part && part.title) || '').trim();
+    if (el.textContent !== text) el.textContent = text;
+    if (window.KazmaBidi) {
+      try { KazmaBidi.apply(el, text); } catch (eB) { /* ignore */ }
+    }
   }
 
   function _buildMemoryRow() {
@@ -9522,6 +9559,7 @@
         return t;
       }
       if (entry.kind === 'tool') return _buildToolRow();
+      if (entry.kind === 'status') return _buildStatusRow();
       if (entry.kind === 'memory') return _buildMemoryRow();
       if (entry.kind === 'plan') return _buildPlanCard(ctx.doc);
       if (entry.kind === 'workbench') {
@@ -9551,6 +9589,7 @@
         return _paintTextSlot(el, ctx.doc, ctx.meta);
       }
       if (entry.kind === 'tool') return _paintToolRow(el, entry.part);
+      if (entry.kind === 'status') return _paintStatusRow(el, entry.part);
       if (entry.kind === 'thinking') return _paintFlowThinking(el, entry.part, ctx.doc);
       if (entry.kind === 'memory') return _paintMemoryRow(el, entry.part);
       if (entry.kind === 'plan') return _paintPlanCard(el, ctx.doc);

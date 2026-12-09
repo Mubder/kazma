@@ -51,6 +51,7 @@ _WATCH = r"""() => {
           if (el.classList.contains('turn-narration')) kind = 'narration';
           else if (el.classList.contains('message-text')) kind = 'answer';
           else if (el.classList.contains('turn-tool')) kind = 'tool';
+          else if (el.classList.contains('turn-approvals')) kind = 'approvals';
           else if (el.classList.contains('turn-header')) kind = 'header';
           else if (el.classList.contains('turn-flow-think')) kind = 'think';
           else if (el.classList.contains('task-plan-card')) kind = 'plan';
@@ -79,6 +80,7 @@ def _check(frames: list[list[dict]]) -> list[str]:
     problems = []
     seen: dict[str, str] = {}
     parents: dict[str, bool] = {}
+    order_ids: list[str] = []
     text_so_far = ""
     for i, parts in enumerate(frames):
         visible = "".join(p["text"] for p in parts if p["kind"] in ("narration", "answer") and not p["hidden"])
@@ -94,6 +96,17 @@ def _check(frames: list[list[dict]]) -> list[str]:
                 continue
             if a["bottom"] > b["top"] + 1 and a["height"] > 0 and b["height"] > 0:
                 problems.append(f"frame {i} overlap {a['kind']} {b['kind']}")
+        shown = [
+            p["id"] for p in parts
+            if p["kind"] in ("narration", "tool", "answer", "approvals", "think")
+            and not p["hidden"]
+        ]
+        earlier = [pid for pid in shown if pid in order_ids]
+        if earlier != [pid for pid in order_ids if pid in earlier]:
+            problems.append(f"frame {i} reordered parts")
+        for pid in shown:
+            if pid not in order_ids:
+                order_ids.append(pid)
         for p in parts:
             if p["kind"] not in ("narration", "answer"):
                 continue
@@ -298,3 +311,113 @@ def test_a_planted_fold_and_a_planted_overlap_fail_the_check() -> None:
               {"id": "c", "kind": "answer", "parent": True, "text": "done",
                "top": 50, "bottom": 80, "height": 30, "state": "", "hidden": False}]]
     assert _check(clean) == [], _check(clean)
+    # The gate jumped in front of the narration, then back. That reorder fails.
+    jumped = [[
+        {"id": "g", "kind": "approvals", "parent": True, "text": "Allow",
+         "top": 10, "bottom": 30, "height": 20, "state": "", "hidden": False},
+        {"id": "n", "kind": "narration", "parent": True, "text": "First I check the date.",
+         "top": 30, "bottom": 50, "height": 20, "state": "", "hidden": False},
+    ], [
+        {"id": "n", "kind": "narration", "parent": True, "text": "First I check the date.",
+         "top": 10, "bottom": 30, "height": 20, "state": "", "hidden": False},
+        {"id": "g", "kind": "approvals", "parent": True, "text": "Allow",
+         "top": 40, "bottom": 60, "height": 20, "state": "", "hidden": False},
+        {"id": "a", "kind": "answer", "parent": True, "text": "It is Tuesday.",
+         "top": 60, "bottom": 80, "height": 20, "state": "", "hidden": False},
+    ]]
+    assert any("reordered" in p for p in _check(jumped)), _check(jumped)
+
+
+def test_a_gate_does_not_move_the_narration(harness: Harness) -> None:
+    """Narration, tool, approval, then the answer. The group stays put."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser, page = _open(p, harness, "en")
+        try:
+            order = page.evaluate(
+                """() => {
+                  const kinds = () => {
+                    const b = document.querySelector('.message-assistant');
+                    if (!b) return [];
+                    const content = b.querySelector('.message-content');
+                    return Array.from(content.children).map((el) => {
+                      if (el.classList.contains('turn-narration')) return 'narration';
+                      if (el.classList.contains('turn-tool')) return 'tool';
+                      if (el.classList.contains('turn-approvals')) return 'approvals';
+                      if (el.classList.contains('message-text')) return 'answer';
+                      if (el.classList.contains('turn-status')) return 'status';
+                      return '';
+                    }).filter(Boolean);
+                  };
+                  const toasts = () => {
+                    const store = window.Alpine && Alpine.store && Alpine.store('toast');
+                    return store && store.items ? store.items.map((t) => t.message) : [];
+                  };
+                  let copied = '';
+                  let thrown = '';
+                  navigator.clipboard.writeText = (t) => { copied = String(t); return Promise.resolve(); };
+                  window.KazmaVoice = window.KazmaVoice || {};
+                  let spoken = '';
+                  window.KazmaVoice.isBusy = () => false;
+                  window.KazmaVoice.playTTS = (t) => { spoken = String(t); };
+                  window.KazmaVoice.stopTTS = () => {};
+                  const click = (action) => {
+                    const b = document.querySelector('.message-assistant [data-action="' + action + '"]');
+                    if (!b) return 'missing';
+                    try { b.click(); return 'ok'; }
+                    catch (e) { thrown = String(e); return 'threw'; }
+                  };
+                  const ev = (e) => window.KazmaChat.applyTurnEvent(e);
+                  ev({type:'token', content:'First I check the date.', turn_id:'gate-1', seq:1});
+                  ev({type:'tool_start', tool_name:'current_datetime', tool_call_id:'c1',
+                      turn_id:'gate-1', seq:2});
+                  ev({type:'approval_required', state:'pending', interrupt_id:'g1',
+                      tool:'file_write', turn_id:'gate-1', seq:3,
+                      view:{state:'pending', interactive:true, slot:'live'},
+                      payload:{interrupt_id:'g1', tool:'file_write'}});
+                  const mid = kinds();
+                  const copyMid = click('copy');
+                  const speakMid = click('speak');
+                  const toastMid = toasts().slice();
+                  ev({type:'token', content:'It is Tuesday.', turn_id:'gate-1', seq:4});
+                  const later = kinds();
+                  ev({type:'tool_result', tool_name:'current_datetime', tool_call_id:'c1',
+                      result:'التاريخ هو الثلاثاء', state:'done', turn_id:'gate-1', seq:5});
+                  const sum = document.querySelector('.turn-tool-summary');
+                  const det = document.querySelector('.turn-tool-detail');
+                  ev({type:'status', message:'Reading the ledger', turn_id:'gate-1', seq:6});
+                  const status = document.querySelector('.turn-status');
+                  ev({type:'done', content:'It is Tuesday.', turn_id:'gate-1', seq:7});
+                  if (window.Alpine && Alpine.store('toast')) Alpine.store('toast').clear();
+                  copied = '';
+                  spoken = '';
+                  const copyDone = click('copy');
+                  const speakDone = click('speak');
+                  return {
+                    mid: mid, later: later,
+                    copyMid: copyMid, speakMid: speakMid, toastMid: toastMid, thrown: thrown,
+                    summaryDir: sum ? sum.getAttribute('dir') : '',
+                    summaryAr: sum ? sum.classList.contains('ar-dominant') : false,
+                    detailDir: det ? det.getAttribute('dir') : '',
+                    detailAr: det ? det.classList.contains('ar-dominant') : false,
+                    status: status ? (status.textContent || '') : '',
+                    copyDone: copyDone, speakDone: speakDone,
+                    copied: copied, spoken: spoken,
+                  };
+                }"""
+            )
+            assert order["mid"] == ["narration", "tool", "approvals"], order
+            assert order["later"][:3] == ["narration", "tool", "approvals"], order
+            assert order["later"][-1] in ("narration", "answer"), order
+            assert order["copyMid"] == "ok" and order["speakMid"] == "ok", order
+            assert order["thrown"] == "", order
+            assert any("Nothing to read" in t for t in order["toastMid"]), order
+            assert order["copied"] == "It is Tuesday.", order
+            assert order["spoken"] == "It is Tuesday.", order
+            assert "First I check" not in order["copied"], order
+            assert order["summaryDir"] == "rtl" and order["summaryAr"], order
+            assert order["detailDir"] == "rtl" and order["detailAr"], order
+            assert order["status"] == "Reading the ledger", order
+        finally:
+            browser.close()

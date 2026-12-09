@@ -407,7 +407,12 @@
     var newT = String(incoming.text || '');
     var text = newT;
     if (!newT || (oldT.indexOf(newT) === 0 && oldT.length > newT.length)) text = oldT;
-    return { type: 'thinking', segment: String(incoming.segment || ''), text: text };
+    var out = { type: 'thinking', segment: String(incoming.segment || ''), text: text };
+    // The closed duration survives a later checkpoint that only grew the text.
+    var secs = Number(incoming.seconds);
+    if (!(secs > 0) && existing) secs = Number(existing.seconds);
+    if (secs > 0) out.seconds = Math.round(secs);
+    return out;
   }
 
   /** The turn's thinking text: every stretch's, in order, one paragraph

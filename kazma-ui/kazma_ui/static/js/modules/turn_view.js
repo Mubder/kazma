@@ -301,9 +301,27 @@
       answerAt = -1;
     }
     if (rows.length) {
-      // Immediately above the answer, which stays where it streamed.
-      if (answerAt >= 0) flow.splice(answerAt, 0, { key: 'approvals', kind: 'approvals', rows: rows });
-      else flow.push({ key: 'approvals', kind: 'approvals', rows: rows });
+      // The group must not move once it is on screen. While the trailing
+      // text has no tool before it, the group follows the parts already
+      // shown (splicing it in front of that text put the gate above the
+      // narration, then the answer stretch pulled the gate down and the
+      // two changed places). The first text stretch that follows a tool
+      // is the anchor: the group stays immediately before that stretch
+      // for the rest of the turn. A later stretch does not pull it down.
+      var anchorAt = -1;
+      var seenTool = false;
+      var ai;
+      for (ai = 0; ai < flow.length; ai++) {
+        var akind = flow[ai] && flow[ai].kind;
+        if (akind === 'tool') seenTool = true;
+        else if (seenTool && (akind === 'text' || akind === 'narration')) {
+          anchorAt = ai;
+          break;
+        }
+      }
+      var groupEntry = { key: 'approvals', kind: 'approvals', rows: rows };
+      if (anchorAt >= 0) flow.splice(anchorAt, 0, groupEntry);
+      else flow.push(groupEntry);
     }
     // A host that says there is answer text, and the document has no text
     // part yet, still gets the answer slot. The host is the one that knows.
@@ -319,9 +337,8 @@
     //
     // docs/plans/UNIFIED_TURN_BLOCK.md §3: "Zero groups when there are no
     // gates; exactly one when at least one exists", "One row per actual
-    // gate ID", "Approval group location stays stable above the answer.
-    // Rows update in request order without moving the answer between
-    // containers."
+    // gate ID". The group stays where it was first shown. Rows update in
+    // request order without moving a paragraph that is already on screen.
     //
     // Rows stay in ASK order regardless of state, which is what makes the
     // position stable: settling a gate changes its label, not its place.
@@ -330,8 +347,8 @@
     //
     // Row identity is still partKey — the same string the document
     // dedupes with — so the renderer inside the region keys off exactly
-    // what the projector keys off (contract 1). The group is placed in
-    // the flow, immediately above the answer, not as a second copy here.
+    // what the projector keys off (contract 1). The group is one slot in
+    // the flow, not a second copy here.
     return plan;
   }
 
