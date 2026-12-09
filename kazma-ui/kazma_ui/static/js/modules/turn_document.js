@@ -1701,12 +1701,28 @@
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  /** The plan card. *words* supplies the catalog strings (title, status, waiting).
-   *  *blockDir* is KazmaBidi.blockDir. Each step title sits in its own direction. */
+  function _planMark(status) {
+    if (status === 'done') return '<span class="task-plan-mark" data-mark="done" aria-hidden="true">\u2713</span>';
+    if (status === 'running') {
+      return '<span class="task-plan-mark" data-mark="running" aria-hidden="true"><span class="task-plan-spin"></span></span>';
+    }
+    if (status === 'blocked') return '<span class="task-plan-mark" data-mark="blocked" aria-hidden="true">!</span>';
+    if (status === 'failed') return '<span class="task-plan-mark" data-mark="failed" aria-hidden="true">\u2715</span>';
+    return '<span class="task-plan-mark" data-mark="pending" aria-hidden="true"></span>';
+  }
+
+  /** The plan card. *words* supplies the catalog strings (title, count, status, waiting).
+   *  *blockDir* is KazmaBidi.blockDir. Each step title sits in its own direction.
+   *  The status word is for screen readers; the mark carries it on the row. */
   function planCardHtml(part, words, blockDir) {
     words = words || {};
     var steps = (part && part.steps) || [];
-    var html = '<h3 class="task-plan-title" translate="yes">' + _esc(words.title || '') + '</h3><ul class="task-plan-steps">';
+    var heading = String(words.title || '');
+    if (typeof words.count === 'function') {
+      var counted = String(words.count(steps.length) || '');
+      if (counted) heading = heading ? (heading + ' \u00B7 ' + counted) : counted;
+    }
+    var html = '<h3 class="task-plan-title" translate="yes">' + _esc(heading) + '</h3><ul class="task-plan-steps">';
     for (var i = 0; i < steps.length; i++) {
       var s = steps[i] || {};
       var title = String(s.title || '');
@@ -1722,9 +1738,9 @@
         try { n = root.KazmaFormat.number(s.n); } catch (eN) { n = s.n; }
       }
       html += '<li class="task-plan-step" data-status="' + _esc(status) + '">'
-        + '<span class="task-plan-n">' + _esc(n) + '.</span> '
-        + '<bdi dir="' + dir + '">' + _esc(title) + '</bdi>'
-        + ' <span class="task-plan-status" translate="yes">' + _esc(word) + '</span></li>';
+        + _planMark(status)
+        + '<span class="task-plan-line"><bdi dir="' + dir + '">' + _esc(n) + '. ' + _esc(title) + '</bdi></span>'
+        + '<span class="sr-only">' + _esc(word) + '</span></li>';
     }
     html += '</ul>';
     if (part && part.waiting) {

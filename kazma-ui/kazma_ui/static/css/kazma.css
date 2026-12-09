@@ -3522,7 +3522,44 @@ textarea {
   list-style: none;
 }
 .task-plan-step {
-  margin: 0.15rem 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  margin: 0.2rem 0;
+}
+.task-plan-mark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 0.2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  line-height: 1;
+}
+.task-plan-step[data-status="done"] .task-plan-mark { color: var(--success); }
+.task-plan-step[data-status="running"] .task-plan-mark { color: var(--accent); }
+.task-plan-step[data-status="blocked"] .task-plan-mark { color: var(--warning); }
+.task-plan-step[data-status="failed"] .task-plan-mark { color: var(--danger); }
+.task-plan-step[data-status="pending"] .task-plan-mark {
+  box-sizing: border-box;
+  border: 1.5px solid var(--text-muted);
+  border-radius: 50%;
+}
+.task-plan-step[data-status="pending"] .task-plan-line { color: var(--text-muted); }
+.task-plan-line { min-width: 0; }
+.task-plan-spin {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--accent);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-plan-spin { animation: none; border-top-color: var(--accent); }
 }
 .task-plan-status {
   opacity: 0.8;

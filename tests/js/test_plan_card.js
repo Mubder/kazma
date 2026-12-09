@@ -25,16 +25,18 @@ function assert(name, cond) {
 
 const words = {
   title: "Plan",
+  count: function (n) { return n === 1 ? "1 step" : n + " steps"; },
   waiting: "Waiting",
   status: function (s) {
-    return { pending: "Pending", running: "Running", done: "Done" }[s] || "";
+    return { pending: "Pending", running: "Running", done: "Done", blocked: "Blocked", failed: "Failed" }[s] || "";
   },
 };
 const arWords = {
   title: "الخطة",
+  count: function (n) { return n === 1 ? "خطوة واحدة" : n + " خطوات"; },
   waiting: "بانتظارك",
   status: function (s) {
-    return { pending: "بانتظار", running: "جارٍ", done: "تم" }[s] || "";
+    return { pending: "بانتظار", running: "جارٍ", done: "تم", blocked: "موقوف", failed: "فشل" }[s] || "";
   },
 };
 
@@ -59,9 +61,14 @@ assert("the later frame replaces the first", plans[0].steps[0].status === "done"
 const html = TD.planCardHtml(plans[0], words, function (t) {
   return /[\u0600-\u06FF]/.test(t) ? "rtl" : "ltr";
 });
-assert("english title is ltr", html.indexOf('<bdi dir="ltr">Check the date</bdi>') >= 0);
-assert("arabic title is rtl", html.indexOf('<bdi dir="rtl">تحقق من الوقت</bdi>') >= 0);
-assert("status words", html.indexOf("Done") >= 0 && html.indexOf("Running") >= 0);
+assert("english title is ltr", html.indexOf('<bdi dir="ltr">1. Check the date</bdi>') >= 0);
+assert("arabic title is rtl", html.indexOf('<bdi dir="rtl">2. تحقق من الوقت</bdi>') >= 0);
+assert("the heading counts the steps", html.indexOf("Plan · 2 steps") >= 0);
+assert("done is a check, running is a spinner",
+  html.indexOf('data-mark="done"') >= 0 && html.indexOf("task-plan-spin") >= 0);
+assert("the status word is for screen readers",
+  html.indexOf('<span class="sr-only">Done</span>') >= 0
+  && html.indexOf("task-plan-status") < 0);
 assert("one title in the real card", html.split("task-plan-title").length === 2);
 
 const planted = html + html;
@@ -72,7 +79,29 @@ const ar = TD.planCardHtml(
   arWords,
   function () { return "rtl"; },
 );
-assert("arabic card", ar.indexOf("الخطة") >= 0 && ar.indexOf("جارٍ") >= 0 && ar.indexOf("بانتظارك") >= 0);
+assert("arabic card", ar.indexOf("الخطة · خطوة واحدة") >= 0 && ar.indexOf("جارٍ") >= 0 && ar.indexOf("بانتظارك") >= 0);
+assert("arabic running mark", ar.indexOf("task-plan-spin") >= 0 && ar.indexOf('<span class="sr-only">جارٍ</span>') >= 0);
+
+const five = TD.planCardHtml({
+  steps: [
+    { n: 1, title: "Find the date", status: "done" },
+    { n: 2, title: "Find the time", status: "running" },
+    { n: 3, title: "Read the zone", status: "pending" },
+    { n: 4, title: "Ask first", status: "blocked" },
+    { n: 5, title: "Write the note", status: "failed" },
+  ],
+}, words, function () { return "ltr"; });
+assert("five marks",
+  five.indexOf('data-mark="done"') >= 0
+  && five.indexOf('data-mark="running"') >= 0
+  && five.indexOf('data-mark="pending"') >= 0
+  && five.indexOf('data-mark="blocked"') >= 0
+  && five.indexOf('data-mark="failed"') >= 0);
+assert("five accessible words",
+  ["Done", "Running", "Pending", "Blocked", "Failed"].every(function (w) {
+    return five.indexOf('<span class="sr-only">' + w + "</span>") >= 0;
+  }));
+assert("the status word is not on the visible line", five.indexOf("task-plan-status") < 0);
 
 if (fail) process.exit(1);
 console.log("all ok");

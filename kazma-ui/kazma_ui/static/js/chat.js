@@ -9285,6 +9285,9 @@
   function _planWords() {
     return {
       title: ti('plan_card', 'Plan'),
+      count: function (n) {
+        return tiCount('count_steps', n, '{n} step', '{n} steps');
+      },
       waiting: ti('plan_waiting', 'Waiting'),
       status: _planStatusWord,
     };
