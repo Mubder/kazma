@@ -102,7 +102,7 @@ async def chat_reasoning_kwargs(client: Any) -> dict[str, Any]:
     return _reasoning_kwargs_for(client, level)
 
 
-def nudge_level(level: str) -> str:
+def _nudge_level(level: str) -> str:
     """The level for a long task's nudge hop: the chat level turned down,
     never up and never into another mode (spec 4.2).
 
@@ -116,6 +116,6 @@ def nudge_level(level: str) -> str:
 
 
 async def nudge_reasoning_kwargs(client: Any) -> dict[str, Any]:
-    """The nudge hop's keyword for a model call on *client* (``nudge_level``)."""
+    """The nudge hop's keyword for a model call on *client* (``_nudge_level``)."""
     level = await asyncio.to_thread(_chat_reasoning_level)
-    return _reasoning_kwargs_for(client, nudge_level(level))
+    return _reasoning_kwargs_for(client, _nudge_level(level))
