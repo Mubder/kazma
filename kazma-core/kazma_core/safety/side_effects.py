@@ -32,7 +32,8 @@ from enum import Enum
 from kazma_core.safety.hitl import CANONICAL_DANGER_TOOLS, TOOL_TIERS
 
 __all__ = [
-    "EffectKind", "READ_ONLY_ARGUMENTS", "SecurityTier", "SemanticTier",
+    "CARDED_EFFECTS", "EffectKind", "OUTBOUND_TARGET_FIELDS", "READ_ONLY_ARGUMENTS", "SecurityTier",
+    "SemanticTier", "UNCARDED_EFFECTS",
     "ToolEffectProfile", "get_effect_profile", "classify_mcp_tool_effect",
     "is_read_only", "read_only_arguments", "requires_semantic_check", "requires_security_approval",
 ]
@@ -111,9 +112,29 @@ def read_only_arguments(tool_name: str, arguments: dict | None) -> dict:
 OUTBOUND_TARGET_FIELDS: dict[str, tuple[str, ...]] = {
     "email_send": ("to", "cc"),
     "dispatch_notification": ("recipient_id",),
-    "send_approval_request": ("recipient_id",),
+    "send_approval_request": (),
     "send_message": ("target_id",),
     "send_file": (),
+}
+
+#: The effects that ask: a tool profiled with one of them, or that names a
+#: recipient (:data:`OUTBOUND_TARGET_FIELDS`), is danger tier -- it shows a
+#: card -- unless :data:`UNCARDED_EFFECTS` says why it needs none. The tier
+#: follows the effect (2026-12): ``send_approval_request`` and
+#: ``x_upload_media`` were outbound and ran with no card, while
+#: ``send_message`` and ``dispatch_notification``, the same send, asked.
+#: ``tests/test_effect_tier_follows.py`` reads every profile and fails on one
+#: that does not ask and is not declared.
+CARDED_EFFECTS = frozenset({EffectKind.OUTBOUND, EffectKind.EXEC, EffectKind.IDENTITY})
+
+#: The tools with an effect in :data:`CARDED_EFFECTS` that show no card, and
+#: why. A tool here names no recipient.
+UNCARDED_EFFECTS: dict[str, str] = {
+    "send_approval_request": (
+        "names no recipient: it asks the asker's own conversation -- the chat "
+        "the turn runs in, or for a web turn the person's own linked chat app "
+        "(send_message.web_gateway_block) -- never a chat the model names"
+    ),
 }
 
 
@@ -229,7 +250,8 @@ _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] =
     "x_api_read": (EffectKind.READ, SemanticTier.NONE, None, ()),
     "x_api_act": (EffectKind.OUTBOUND, SemanticTier.CRITICAL, None, ("operation",)),
     # Uploads a workspace file to X: nothing is published until a post (which
-    # asks) carries its media id; X drops an upload no post uses.
+    # asks) carries its media id; X drops an upload no post uses. The file
+    # leaves the machine all the same, so the upload asks too (danger tier).
     "x_upload_media": (EffectKind.OUTBOUND, SemanticTier.HIGH, None, ()),
     # git / github
     "git_commit": (EffectKind.WRITE_FS, SemanticTier.HIGH, "mutate_fs", ()),
@@ -265,7 +287,8 @@ _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] =
     # allowlist set in Settings → Safety covered only email.
     # send_approval_request asks a question in a chat app; it is NOT a HITL
     # card (no buttons, no `hitl approve` line, bound to no interrupt: audit
-    # 2026-10-26 AUD-060), and decides nothing.
+    # 2026-10-26 AUD-060), and decides nothing. Since 2026-12 it names no
+    # recipient: it asks in this conversation only (UNCARDED_EFFECTS).
     "send_message": (EffectKind.OUTBOUND, SemanticTier.HIGH, "send_outbound", ("target_id",)),
     "send_approval_request": (EffectKind.OUTBOUND, SemanticTier.HIGH, "send_outbound", ()),
     "dispatch_notification": (EffectKind.OUTBOUND, SemanticTier.HIGH, "send_outbound",

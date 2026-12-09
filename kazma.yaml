@@ -207,6 +207,7 @@ safety:
     - x_post
     - x_schedule_post
     - x_schedule_repost
+    - x_upload_media
     approval_timeout_seconds: 300
     auto_deny_on_timeout: true
 notifications:

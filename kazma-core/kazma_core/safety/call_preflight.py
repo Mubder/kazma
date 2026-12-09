@@ -120,6 +120,7 @@ OUTBOUND_NOT_CHECKED = {
     "email_send": "the space's own connected mailbox sends it (S1-17a), not Kazma's bot: "
                   "whom a person mails is their mailbox's",
     "send_file": "names no recipient: it goes to this conversation",
+    "send_approval_request": "names no recipient: it asks in this conversation (2026-12)",
 }
 
 
