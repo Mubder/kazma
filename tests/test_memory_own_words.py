@@ -77,6 +77,18 @@ def _facts(text: str) -> set[tuple[str, str]]:
     return {(f["predicate"], f["object"]) for f in extract_beliefs_heuristic(text)}
 
 
+def _without_the_assertion_layer(monkeypatch) -> None:
+    """For a negative control of own_words: the quick passes' test of what
+    a sentence asserts (``clause_subject.asserted``, 2026-12) refuses some
+    shapes on its own -- a denial ("I never said I live in Oslo"), a
+    request's start ("Translate to French: ...") -- so it is taken out too,
+    as the outside-text layer is: the control measures own_words alone."""
+    from kazma_core.memory import arabic_facts
+
+    monkeypatch.setattr(belief_extractor, "_said_now", lambda text: lambda at: True)
+    monkeypatch.setattr(arabic_facts, "asserted", lambda raw, **_: [True] * len(raw))
+
+
 def _attached(text: str, tmp_path, monkeypatch) -> str:
     """A message with *text* as an attached document's contents, built by
     the chat apps' own builder."""
@@ -176,6 +188,7 @@ def test_a_long_message_is_read_in_linear_time():
 
 
 def test_reading_the_raw_message_stores_quoted_text_as_the_users(monkeypatch, tmp_path):
+    _without_the_assertion_layer(monkeypatch)
     monkeypatch.setattr(belief_extractor, "own_words", lambda text: text or "")
     assert ("name_is", "Pierre") in _facts("Translate to French: My name is Pierre.")
     assert ("name_is", "سارة") in _facts("ترجم للإنجليزي: اسمي سارة.")
@@ -199,6 +212,7 @@ def test_the_quoted_write_scenarios_pass_and_see_the_raw_message(monkeypatch):
     dataset = _quoted_scenarios()
     assert len(dataset["scenarios"]) >= 6
     assert run_write_scenarios(dataset)["failing"] == []
+    _without_the_assertion_layer(monkeypatch)
     monkeypatch.setattr(belief_extractor, "own_words", lambda text: (text or "").strip())
     # And without the outside-text layer, which refuses an attached file's
     # fact about the user on its own (memory.outside_source, 2026-12-01).
@@ -215,6 +229,7 @@ def test_own_words_alone_holds_every_quoted_scenario_but_an_attached_file(monkey
     from kazma_core.memory.benchmark import run_write_scenarios
 
     dataset = _quoted_scenarios()
+    _without_the_assertion_layer(monkeypatch)
     monkeypatch.setattr(belief_extractor, "own_words", lambda text: (text or "").strip())
     failing = run_write_scenarios(dataset)["failing"]
     expected = [s["id"] for s in dataset["scenarios"] if "attached" not in s["id"]]
@@ -445,6 +460,7 @@ def test_control_the_rules_before_the_review_gave_each_fact(monkeypatch):
     from kazma_core.memory import own_words as ow
 
     _rules_before_rule_b(monkeypatch)  # rule B (2026-11-18) came after
+    _without_the_assertion_layer(monkeypatch)
     monkeypatch.setattr(ow, "_bounded", lambda body: body)
     monkeypatch.setattr(ow, "_without_speaker_lines", lambda body: body)
     monkeypatch.setattr(ow, "_without_quote_lines", lambda body: ow._QUOTE_LINE_RE.sub(" ", body))
@@ -924,6 +940,7 @@ def test_control_without_the_third_reviews_pieces_each_shape_gave_its_fact(monke
     from kazma_core.memory import own_words as ow
 
     never = re.compile(r"(?!x)x")
+    _without_the_assertion_layer(monkeypatch)
     monkeypatch.setattr(ow, "_without_pasted_chats", lambda body: body)
     monkeypatch.setattr(ow, "_reported_end", ow._sentence_end)
     monkeypatch.setattr(ow, "_from_someone", lambda line: False)

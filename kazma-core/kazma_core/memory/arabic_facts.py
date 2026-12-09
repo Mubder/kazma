@@ -15,7 +15,11 @@ what the English pass refuses by capitalisation, which Arabic does not have:
   (``documents.arabic.fold_for_search``: hamza forms, taa marbuta, alef
   maqsura and vowel marks do not matter) with an optional "و"/"ف" prefix;
   the value kept is the user's own spelling;
-* a negated statement ("ما أحب", "مو ساكن") keeps nothing;
+* a statement not said of the present keeps nothing: a negation before it
+  in its sentence ("ما أحب", "لم أعد أسكن"), a tense or modal word in its
+  clause ("كنت أسكن", "أتمنى أسكن", "راح أسكن"), a question --
+  ``clause_subject.asserted``, the one test the English pass asks too
+  (2026-12: a negation was read one word back, and no tense at all);
 * "اسمي" (my name, also in "نسيت اسمي") counts only where the user's own
   clause begins: the start of a sentence, after "أنا", a greeting, or joined
   by "و" to what came before;
@@ -47,23 +51,30 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from kazma_core.memory.clause_subject import OTHER, subjects
+from kazma_core.memory.clause_subject import _NEGATIONS, OTHER, asserted, subjects
 from kazma_core.memory.time_words import present_ar_words
 
 __all__ = ["extract_arabic_facts", "favourite_kind_words"]
 
-#: A word, or one punctuation mark of its own.
-_TOKEN_RE = re.compile(r"[^\s.,!?،؛؟:;()\"«»]+|[.,!?،؛؟:;()]")
-_PUNCT = set(".,!?،؛؟:;()")
+#: A word, or one punctuation mark or line break of its own: a line break
+#: ends a sentence (``clause_subject``) and a value.
+_TOKEN_RE = re.compile(r"[^\s.,!?،؛؟:;()\"«»]+|[.,!?،؛؟:;()]|\n")
+_PUNCT = set(".,!?،؛؟:;()\n")
 _ARABIC_LETTER = re.compile(r"[ء-يٱ-ۓ]")
 _LATIN_NAME = re.compile(r"^[A-Z][A-Za-z0-9&'.-]*$")
 _LATIN_WORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9&'.+-]*$")
 
 # Every word list is written folded.
-_NEGATIONS = {"ما", "لا", "مو", "مب", "مش", "ماني", "لم", "لن", "ليس", "لست", "مافي"}
 _NAME_TRIGGERS = {"اسمي", "ناديني", "نادني"}
 _NAME_SKIP = {"الكامل", "الاول", "الحقيقي", "المستعار", "هو", "هي"}
 _NAME_HEADS = {"عبد", "ابو", "ام", "بن", "بنت", "ال"}
+#: What "اسمي" says of a name that is no name: "اسمي مكتوب غلط" (my name is
+#: written wrong), "اسمي طويل" (long). A closed list, never a pattern: the
+#: participle's shape (مفعول) is one of the commonest names' (محمود، منصور،
+#: مسعود). A negation after "اسمي" ("اسمي مو أحمد") is no name either
+#: (2026-12: both were filed as the name).
+_DESCRIBES_A_NAME = {"مكتوب", "مسجل", "موجود", "مذكور", "مطبوع", "مكرر", "ناقص", "غلط", "خطا", "طويل",
+                     "قصير", "صعب", "سهل", "غريب", "حلو", "جميل", "مختلف", "جديد", "قديم", "نفسه", "مثل"}
 _HOME_TRIGGERS = {"ساكن", "ساكنه", "ساكنين", "اسكن", "نسكن", "اعيش", "نعيش", "عايش", "عايشه",
                   "عايشين", "مقيم", "مقيمه", "اقيم", "نقيم"}
 _MOVE_TRIGGERS = {"انتقلت", "انتقلنا"}
@@ -171,10 +182,6 @@ def _is(word: _Word, names: set[str]) -> bool:
     return word.folded in names or word.bare in names
 
 
-def _negated(words: list[_Word], i: int) -> bool:
-    return i > 0 and words[i - 1].folded in _NEGATIONS
-
-
 def _own_clause(words: list[_Word], i: int) -> bool:
     """Whether word *i* begins the user's own clause."""
     w = words[i]
@@ -271,8 +278,9 @@ def _name(words: list[_Word], i: int) -> str:
     if latin:
         return latin
     first = words[i]
-    if first.punct or not first.arabic or (first.folded in _ENDERS | _IN | _TO | _MINE
-                                           and not _written_as_name(first)):
+    if first.punct or not first.arabic or first.folded in _NEGATIONS | _DESCRIBES_A_NAME:
+        return ""
+    if first.folded in _ENDERS | _IN | _TO | _MINE and not _written_as_name(first):
         return ""
     if first.folded in _NAME_HEADS and i + 1 < len(words) and words[i + 1].arabic and not words[i + 1].punct:
         return f"{first.text} {words[i + 1].text}"
@@ -355,6 +363,10 @@ def extract_arabic_facts(text: str) -> list[dict[str, Any]]:
         return []
     words = _words(text)
     named = subjects([w.text for w in words])
+    # Said of the present: no negation before it in its sentence, no tense
+    # or modal word in its clause ("لم أعد أسكن", "كنت أسكن", "أتمنى أسكن"),
+    # no question: the one test the English pass asks too.
+    stated = asserted([w.text for w in words])
     found: dict[str, dict[str, Any]] = {}
 
     def keep(fact: dict[str, Any]) -> None:
@@ -362,7 +374,7 @@ def extract_arabic_facts(text: str) -> list[dict[str, Any]]:
             found.setdefault(fact["predicate"], fact)
 
     for i, w in enumerate(words):
-        if w.punct or _negated(words, i) or not _first_person(words, i, named):
+        if w.punct or not stated[i] or not _first_person(words, i, named):
             continue
         nxt = words[i + 1] if i + 1 < len(words) else None
         if _is(w, _NAME_TRIGGERS):

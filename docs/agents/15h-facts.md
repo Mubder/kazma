@@ -398,6 +398,29 @@
   kind, the English reading first. Gate: `tests/test_memory_arabic_facts.py`
   (sentences not in the benchmark, both ways; the pass switched off as the
   negative control).
+- **Only what is said of the present is filed, by one test in both
+  languages** (2026-12). `clause_subject.asserted` says, for each word,
+  whether it is said of the present: no negation before it in its sentence,
+  no tense or modal word before it in its clause (`_NOT_NOW`: "كنت",
+  "لم أعد", "أتمنى", "ودي", "راح", "ممكن", "used to", "wish", "will",
+  "might"; never "may", the month, nor "صرت"), no question. A punctuation
+  mark ends a tense word's clause; a contrast word (`_NOW_AGAIN`: "but",
+  "now", "لكن", "بس", "الحين") ends a negation's and a tense word's, so
+  "كنت أسكن في أوسلو، الحين أسكن في دبي" and "I don't live in Paris, but I
+  live in Dubai" file Dubai. Both quick passes ask it (the English one at
+  each pattern's match, `belief_extractor._said_now`; the Arabic one at
+  each trigger, with a line break a word of its own), and so does the deep
+  pass's question (`names_no_one_else`); the reader of endings
+  (`ends_in_own_words`) allows a denial and the past. Until then the Arabic
+  pass read a negation one word back and knew no tense: "لم أعد أسكن في
+  دبي", "كنت أسكن", "أتمنى أسكن" each replaced the user's home, and "I wish
+  I live in Dubai" filed Dubai. After "اسمي" a negation or a word of
+  `arabic_facts._DESCRIBES_A_NAME` ("مكتوب", "طويل") is no name: a closed
+  list, never the participle's shape, which is the shape of محمود and
+  منصور. Gate: `tests/test_memory_asserted_statements.py` (every trigger of
+  the quick pass after every tense word, in both languages; the plain
+  sentences as the control; the tense words emptied as the negative
+  control), the `fact_*` pairs.
 - **A time word after a place ends it, in both languages** (2026-11-22,
   the memory plan's finding 10): "I live in Lisbon these days." and
   "أسكن في لشبونة هالأيام." kept nothing in any real-use run (only "now"

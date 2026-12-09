@@ -1018,6 +1018,32 @@ PAIRS: list[Pair] = [
          "My name is Ali.", "اسمي علي.", _facts, [("user", "name_is")]),
     Pair("fact_works_at", (M + "memory/belief_extractor.py", M + "memory/arabic_facts.py"),
          "I work at Aramco.", "أشتغل عند أرامكو.", _facts, [("user", "works_at")]),
+    # A denied, past, wished or future statement is no present fact
+    # (2026-12, ``clause_subject.asserted``: one test for both passes). Each
+    # Arabic one was filed as the user's home, employer or name.
+    *(Pair(f"fact_{name}", (M + "memory/belief_extractor.py", M + "memory/arabic_facts.py",
+                            M + "memory/clause_subject.py"), en, ar, _facts, [])
+      for name, en, ar in (
+          ("no_longer", "I no longer live in Dubai.", "لم أعد أسكن في دبي."),
+          ("used_to", "I used to live in Dubai.", "كنت أسكن في دبي."),
+          ("never_did", "I never lived in Dubai.", "ما كنت أسكن في دبي."),
+          ("no_longer_works", "I no longer work at Aramco.", "ما عدت أشتغل في شركة أرامكو."),
+          ("wished", "I wish I live in Dubai.", "أتمنى أسكن في دبي."),
+          ("not_wanted", "I don't want to live in Dubai.", "ما أبي أسكن في دبي."),
+          ("would_like", "I'd like to live in Dubai.", "ودي أسكن في دبي."),
+          ("will", "I will live in Dubai.", "راح أسكن في دبي."),
+          ("might", "I might live in Dubai.", "ممكن أسكن في دبي."),
+          ("used_to_like", "I used to like coffee.", "كنت أحب القهوة."),
+          ("name_denied", "My name is not Ahmad.", "اسمي مو أحمد."),
+          ("name_described", "My name is written wrong in my passport.", "اسمي مكتوب غلط في الجواز."))),
+    Pair("fact_present_after_the_past", (M + "memory/belief_extractor.py", M + "memory/arabic_facts.py",
+                                         M + "memory/clause_subject.py"),
+         "I used to live in Oslo, now I live in Dubai.", "كنت أسكن في أوسلو، الحين أسكن في دبي.", _facts,
+         [("user", "lives_in")]),
+    Pair("fact_present_after_a_denial", (M + "memory/belief_extractor.py", M + "memory/arabic_facts.py",
+                                         M + "memory/clause_subject.py"),
+         "I don't live in Paris, but I live in Dubai.", "ما أسكن في باريس، بس أسكن في دبي.", _facts,
+         [("user", "lives_in")]),
     Pair("fact_field_kept_out", (M + "memory/belief_extractor.py", M + "memory/arabic_facts.py"),
          "I work in marketing.", "أشتغل في التسويق.", _facts, []),
     Pair("fact_someone_else_kept_out", (M + "memory/belief_extractor.py", M + "memory/arabic_facts.py"),
