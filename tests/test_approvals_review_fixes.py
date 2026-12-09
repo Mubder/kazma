@@ -644,10 +644,10 @@ def test_control_a_long_task_kept_per_chat(team, monkeypatch) -> None:
 
 
 def test_with_spaces_off_the_long_task_key_is_the_chats(team, monkeypatch) -> None:
-    from kazma_core.agent.task_preset import record_key
+    from kazma_core.agent.task_preset import _record_key
 
     monkeypatch.setattr(scope, "_enforced", False)
-    assert record_key("t-1") == "long_task.t-1"
+    assert _record_key("t-1") == "long_task.t-1"
 
 
 # ── the tests the review found missing ─────────────────────────────────

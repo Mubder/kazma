@@ -107,12 +107,12 @@ def test_an_old_long_record_does_not_raise_the_turn_rounds() -> None:
 
     Negative control: the baseline with no thread is the same number.
     """
-    from kazma_core.agent.task_preset import record_key
+    from kazma_core.agent.task_preset import _record_key
     from kazma_core.config_store import get_config_store
 
     tid = _tid("consume")
     get_config_store().set(
-        record_key(tid),
+        _record_key(tid),
         {
             "enabled": True,
             "preset": "research",

@@ -22,14 +22,13 @@ __all__ = [
     "chat_preset",
     "clear_chat_preset",
     "preset_status_reply",
-    "record_key",
     "set_chat_preset",
 ]
 
 _PRESETS = ("standard", "long", "unrestricted")
 
 
-def record_key(thread_id: str | None) -> str:
+def _record_key(thread_id: str | None) -> str:
     """The settings key of *thread_id*'s preset for the person bound now.
 
     ``""`` when there is no chat, or Spaces is enforced and nobody is bound:
@@ -56,7 +55,7 @@ def chat_preset(thread_id: str | None) -> str:
         return "standard"
     from kazma_core.config_store import get_config_store
 
-    key = record_key(thread_id)
+    key = _record_key(thread_id)
     if not key:
         return "standard"
     raw = get_config_store().get(key)
@@ -73,7 +72,7 @@ def set_chat_preset(thread_id: str, preset: str, *, actor: str = "unknown") -> s
     from kazma_core.config_store import get_config_store
 
     chosen = _normalize(preset)
-    key = record_key(thread_id)
+    key = _record_key(thread_id)
     if not key:
         return "standard"
     store = get_config_store()
@@ -121,13 +120,13 @@ def preset_status_reply(thread_id: str, user_text: str | None = None) -> str:
     return in_their_language(user_text, english, arabic)
 
 
-def preset_record(thread_id: str | None) -> dict[str, Any] | None:
+def _preset_record(thread_id: str | None) -> dict[str, Any] | None:
     """The stored record, or None. For tests and the status path."""
     if not thread_id:
         return None
     from kazma_core.config_store import get_config_store
 
-    key = record_key(thread_id)
+    key = _record_key(thread_id)
     if not key:
         return None
     raw = get_config_store().get(key)

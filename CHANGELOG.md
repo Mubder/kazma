@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks, stage 6: the old public long-task names are gone (2026-12-09)
+
+- The preset record helpers are private. Nothing slides a YOLO window when a turn starts. The structural count is 498.
+
 ## Long tasks, stage 6: the old task ledger tool is gone (2026-12-09)
 
 - `task_ledger_update` is not registered and not offered, with the task runtime on or off. A task is planned with `task_plan`. Another person's task record is still not this person's to change.

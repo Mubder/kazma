@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from kazma_core.agent.capacity_commands import apply_capacity_command
 from kazma_core.agent.long_task import resolve_turn_budgets
-from kazma_core.agent.task_preset import chat_preset, clear_chat_preset, preset_record, preset_status_reply
+from kazma_core.agent.task_preset import _preset_record, chat_preset, clear_chat_preset, preset_status_reply
 from kazma_core.agent.task_runtime_config import get_task_budget
 from kazma_core.safety.yolo import disable_yolo
 
@@ -27,7 +27,7 @@ def setup_function() -> None:
 def test_long_stores_only_the_preset() -> None:
     tid = _tid("a")
     apply_capacity_command(tid, "/long on", actor="nour")
-    raw = preset_record(tid)
+    raw = _preset_record(tid)
     assert raw is not None
     assert set(raw) == {"preset", "actor", "since"}
     assert raw["preset"] == "long"
@@ -44,7 +44,7 @@ def test_mission_is_long_and_off_is_standard() -> None:
     assert chat_preset(tid) == "long"
     apply_capacity_command(tid, "/long off", actor="nour")
     assert chat_preset(tid) == "standard"
-    assert preset_record(tid) is None
+    assert _preset_record(tid) is None
 
 
 def test_status_names_the_budget_in_english_and_arabic() -> None:

@@ -12,9 +12,9 @@ import time
 
 import pytest
 from kazma_core.agent.capacity_commands import apply_capacity_command
-from kazma_core.agent.task_preset import chat_preset, clear_chat_preset, preset_record
+from kazma_core.agent.task_preset import _preset_record, chat_preset, clear_chat_preset
 from kazma_core.config_store import get_config_store, reset_config_store
-from kazma_core.safety.yolo import disable_yolo, slide_yolo_expiry, yolo_status
+from kazma_core.safety.yolo import disable_yolo, yolo_status
 
 
 def _tid(name: str) -> str:
@@ -40,7 +40,7 @@ def test_unrestricted_arms_the_preset_and_yolo() -> None:
     r = apply_capacity_command(tid, "/unrestricted", actor="t")
     assert r.handled and r.long_active and r.yolo_active
     assert chat_preset(tid) == "unrestricted"
-    raw = preset_record(tid)
+    raw = _preset_record(tid)
     assert raw is not None
     assert set(raw) == {"preset", "actor", "since"}
     assert yolo_status(tid)["active"] is True
@@ -64,7 +64,7 @@ def test_the_preset_has_no_clock_to_slide_yolo() -> None:
     y_before = float(yolo_status(tid)["expires_at"])
     time.sleep(0.05)
     assert float(yolo_status(tid)["expires_at"]) == y_before
-    assert "expires_at" not in (preset_record(tid) or {})
+    assert "expires_at" not in (_preset_record(tid) or {})
     _cleanup(tid)
 
 
@@ -93,7 +93,7 @@ def test_unrestricted_off_disables_both() -> None:
 def test_long_does_not_store_a_turn_count() -> None:
     tid = _tid("legacy")
     apply_capacity_command(tid, "/long on", actor="t")
-    raw = preset_record(tid)
+    raw = _preset_record(tid)
     assert raw is not None
     assert "remaining_turns" not in raw
     assert chat_preset(tid) == "long"
@@ -109,7 +109,8 @@ def test_standalone_yolo_is_not_slid() -> None:
     yst = yolo_status(tid)
     assert yst["active"] is True
     expires = float(yst["expires_at"])
+    import kazma_core.safety.yolo as yolo_mod
 
-    slide_yolo_expiry(tid, expires + 9999)
-    assert float(yolo_status(tid)["expires_at"]) == expires  # unchanged
+    assert not hasattr(yolo_mod, "slide_yolo_expiry")
+    assert float(yolo_status(tid)["expires_at"]) == expires
     disable_yolo(tid, actor="t")

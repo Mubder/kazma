@@ -55,7 +55,6 @@ DYNAMIC_WRITES: dict[str, tuple[str, ...] | str] = {
     "kazma-core/kazma_core/agent/task_preset.py::set_chat_preset": ("long_task.",),
     "kazma-core/kazma_core/safety/yolo.py::disable_yolo": ("yolo.",),
     "kazma-core/kazma_core/safety/yolo.py::enable_yolo": ("yolo.",),
-    "kazma-core/kazma_core/safety/yolo.py::slide_yolo_expiry": ("yolo.",),
     "kazma-core/kazma_core/safety/yolo.py::yolo_status": ("yolo.",),
     # The papers index of the space the work is in (papers_index_key):
     # research.papers_index, under tenant.<id>. for every space but the owner's.
