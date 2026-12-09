@@ -192,6 +192,11 @@ async def drive_turn(
     )
     if thread_id:
         record_heartbeat(thread_id, phase="driver")
+    # A new turn is named here, whatever mouth it came through: its user
+    # message keeps the id its surface gave it, or gets one (H-4).
+    from kazma_core.agent.turn_identity import open_turn
+
+    open_turn(graph_input)
     if runtime_on and thread_id:
         from langgraph.types import Command as _LGCommand
 

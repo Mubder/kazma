@@ -104,6 +104,7 @@ def _forgotten(conn: sqlite3.Connection, row: Any, cols: list[str]) -> bool:
         session_id=str(_row_value(row, cols, "session_id") or ""),
         turn_number=int(_row_value(row, cols, "turn_number") or 0),
         user_text=_row_value(row, cols, "user_text"),
+        turn_uid="",  # stranded in 2026-08, before turn ids: named by its question
     )
 
 

@@ -137,7 +137,7 @@ def _fill_one(conn: sqlite3.Connection, row: Any) -> str:
     ``kept_out`` or ``changed``)."""
     from kazma_core.memory.chat_history import conversations_for
     from kazma_core.memory.episode_text import embed_text
-    from kazma_core.memory.forget import chat_keys, refuses_write
+    from kazma_core.memory.forget import chat_keys, refuses_write, turn_uid_of
 
     session = str(row["session_id"] or "")
     try:
@@ -159,7 +159,8 @@ def _fill_one(conn: sqlite3.Connection, row: Any) -> str:
     keys = chat_keys(session)  # a chat-store read: before the write lock
     with _write(conn):
         if refuses_write(conn, tenant_id=_row_tenant(row), session_id=session,
-                         turn_number=int(row["turn_number"] or 0), user_text=question, keys=keys):
+                         turn_number=int(row["turn_number"] or 0), user_text=question, keys=keys,
+                         turn_uid=turn_uid_of(row["metadata_json"])):
             return "kept_out"  # nothing written: _write rolls back
         if state == "filled":
             cur = conn.execute(

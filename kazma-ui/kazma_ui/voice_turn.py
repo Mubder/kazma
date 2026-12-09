@@ -246,7 +246,12 @@ async def run_voice_user_turn(
     from kazma_ui.sse_chat import chat_gone_text
     from kazma_ui.sse_chat._persistence import _mutate_session
 
-    user_row = authored({"role": "user", "content": user_text, "ts": ts})
+    # The turn's id (H-4): its stored row, its message in the graph, its
+    # reply row and every memory it leaves carry it.
+    from kazma_core.agent.turn_identity import new_turn_uid, stamp
+
+    turn_uid = new_turn_uid()
+    user_row = authored(stamp({"role": "user", "content": user_text, "ts": ts}, turn_uid))
     try:
         stored = await asyncio.to_thread(
             _mutate_session, session_id, lambda sess: sess.messages.append(user_row), session)
@@ -268,10 +273,11 @@ async def run_voice_user_turn(
             user_text=user_text,
             system_messages=system_msgs,
             fallback_history=session.messages[:-1],
+            turn_uid=turn_uid,
         )
     except Exception:
         logger.exception("[voice] build_turn_messages failed — falling back to bare user line")
-        messages = [{"role": "user", "content": user_text}]
+        messages = [stamp({"role": "user", "content": user_text}, turn_uid)]
 
     from kazma_core.agent.state import initial_supervisor_state
     from kazma_core.memory.config import resolve_tenant_id
@@ -299,7 +305,7 @@ async def run_voice_user_turn(
     except Exception:
         logger.debug("[voice] working-memory pin skipped", exc_info=True)
 
-    reply_turn = open_reply_turn(thread_id)
+    reply_turn = open_reply_turn(thread_id, turn_uid)
 
     # CQRS, same as SSE: the graph runs in a registered background task that
     # journals only; this coroutine is a journal subscriber. Cancelling the

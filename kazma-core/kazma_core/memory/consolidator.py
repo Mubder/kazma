@@ -239,7 +239,10 @@ def remember_turn(values: dict[str, Any] | None, *, thread_id: str = "") -> bool
         return False
     session = str(post.get("session_id") or thread_id or "")
     question, _answer = extract_turn_texts(messages)
-    key = (session, turn, question[:512])
+    # Which turn it is (2026-12): the id its user message was given when it
+    # was accepted; "" for a checkpoint from before ids.
+    turn_uid = str(post.get("turn_uid") or "")
+    key = (session, turn, turn_uid or question[:512])
     with _remembered_lock:
         if key in _remembered:
             return False
@@ -258,6 +261,7 @@ def remember_turn(values: dict[str, Any] | None, *, thread_id: str = "") -> bool
         # What the turn read from outside, by route (the memory poisoning
         # fix): stamped on its episode, so its facts and its recall know.
         outside=turn_sources(messages, values.get("outside_text")),
+        turn_uid=turn_uid,
     )
     return True
 
@@ -270,6 +274,7 @@ def _schedule_post_turn_memory(
     tenant_id: str | None = None,
     said_by: str | None = None,
     outside: list[str] | None = None,
+    turn_uid: str = "",
 ) -> None:
     """Run the V2 post-turn memory pipeline in a dedicated thread.
 
@@ -316,7 +321,7 @@ def _schedule_post_turn_memory(
         done = False
         try:
             done = _run_turn_memory(messages, session_id=session_id, turn=turn, tenant_id=tenant_id, at=at,
-                                    said_by=said_by, outside=outside)
+                                    said_by=said_by, outside=outside, turn_uid=turn_uid)
         finally:
             _v2_extract_sem.release()
             if not done:
@@ -324,7 +329,8 @@ def _schedule_post_turn_memory(
                 # (Memory audit M12) -- it used to wait for turn reconcile, and
                 # the turn's facts were never extracted.
                 _defer_turn_memory(messages, session_id=session_id, turn=turn, tenant_id=tenant_id,
-                                   why="the memory write failed", at=at, said_by=said_by, outside=outside)
+                                   why="the memory write failed", at=at, said_by=said_by, outside=outside,
+                                   turn_uid=turn_uid)
 
     # A full pool, or a thread that will not start, sends the turn to the
     # durable queue: the memory worker runs the same pipeline later, with
@@ -332,7 +338,7 @@ def _schedule_post_turn_memory(
     # extracted, and only turn reconcile brought the episode back (Stage 2, W2).
     if not _v2_extract_sem.acquire(blocking=False):
         _defer_turn_memory(messages, session_id=session_id, turn=turn, tenant_id=tenant_id,
-                           why="extraction pool full", said_by=said_by, outside=outside)
+                           why="extraction pool full", said_by=said_by, outside=outside, turn_uid=turn_uid)
         return
     try:
         t = threading.Thread(target=_run_v2_bounded, daemon=True, name="kazma-v2-extract")
@@ -342,7 +348,7 @@ def _schedule_post_turn_memory(
         logger.warning("[post_turn] could not start V2 thread: %s", exc, exc_info=True)
         _metric_fail("thread", exc)
         _defer_turn_memory(messages, session_id=session_id, turn=turn, tenant_id=tenant_id,
-                           why="no thread", said_by=said_by, outside=outside)
+                           why="no thread", said_by=said_by, outside=outside, turn_uid=turn_uid)
 
 
 def _defer_turn_memory(
@@ -355,6 +361,7 @@ def _defer_turn_memory(
     at: float | None = None,
     said_by: str | None = None,
     outside: list[str] | None = None,
+    turn_uid: str = "",
 ) -> None:
     """Hand one turn to the durable queue (``post_turn_memory``)."""
     from kazma_core.memory.limits import episode_text
@@ -377,6 +384,8 @@ def _defer_turn_memory(
             "said_by": said_by,
             # The turn's outside sources: the queue keeps only its two texts.
             "outside": list(outside or []),
+            # The turn's id (2026-12): absent in a task queued before.
+            "turn_uid": str(turn_uid or ""),
         },
     )
     if task_id:
@@ -411,6 +420,7 @@ def run_deferred_turn_memory(payload: dict[str, Any]) -> bool:
         # shared space the turn is remembered and no first-person fact filed.
         said_by=str(payload.get("said_by") or "") or None,
         outside=[str(k) for k in (payload.get("outside") or []) if str(k)],
+        turn_uid=str(payload.get("turn_uid") or ""),
     )
 
 
@@ -423,11 +433,13 @@ def _run_turn_memory(
     at: float | None = None,
     said_by: str | None = None,
     outside: list[str] | None = None,
+    turn_uid: str = "",
 ) -> bool:
     """Synchronous V2 mirror + heuristic belief extraction for one turn.
 
     *outside*: the kinds of outside text the turn read
-    (``outside_source.turn_sources``), stamped on its episode.
+    (``outside_source.turn_sources``), stamped on its episode. *turn_uid*:
+    the turn's id (``agent/turn_identity.py``), on its episode and facts.
 
     *at* is when the turn happened (default: now). The episode is stamped
     with it and the facts are stated at it, so a turn run late -- from the
@@ -471,7 +483,7 @@ def _run_turn_memory(
     written: str | None = None
     try:
         written = _mirror_turn_to_v2(messages, session_id=session_id, turn=turn, tenant_id=tenant_id,
-                                     created_at=at, said_by=said_by, outside=outside)
+                                     created_at=at, said_by=said_by, outside=outside, turn_uid=turn_uid)
     except Exception as exc:
         logger.warning("[post_turn] V2 mirror failed: %s", exc, exc_info=True)
         _metric_fail("mirror", exc)
@@ -479,7 +491,7 @@ def _run_turn_memory(
     # ── Stage 1: sync heuristic extraction ───────────────────────
     try:
         _v2_extract_sync(messages, session_id=session_id, turn=turn, tenant_id=tenant_id, now=at,
-                         said_by=said_by, outside=outside)
+                         said_by=said_by, outside=outside, turn_uid=turn_uid)
     except Exception as exc:
         logger.warning("[post_turn] V2 heuristic extraction failed: %s", exc, exc_info=True)
         _metric_fail("extract", exc)
@@ -577,6 +589,7 @@ def _mirror_turn_to_v2(
     created_at: float | None = None,
     said_by: str | None = None,
     outside: list[str] | None = None,
+    turn_uid: str = "",
 ) -> str | None:
     """Best-effort mirror of the just-finished turn into the V2 schema.
 
@@ -594,6 +607,7 @@ def _mirror_turn_to_v2(
     u = (user_text or "").strip()
     if not u or u.startswith("/"):
         return None
+    from kazma_core.memory.forget import TURN_UID
     from kazma_core.memory.speakers import episode_metadata
 
     status, eid = write_episode(
@@ -603,8 +617,9 @@ def _mirror_turn_to_v2(
         assistant_text=assistant_text,
         tenant_id=tenant_id,
         created_at=created_at,
-        metadata=_stamped(episode_metadata(tenant_id, said_by), outside),
-        asked=_times_asked(messages, user_text),
+        # The turn's id names it to the ledger and every later pass.
+        metadata={**_stamped(episode_metadata(tenant_id, said_by), outside), **({TURN_UID: turn_uid} if turn_uid else {})},
+        asked=None if turn_uid else _times_asked(messages, user_text),
     )
     if status == "failed":
         # Not remembered: the caller counts it and the queue retries the turn
@@ -645,6 +660,7 @@ def _v2_extract_sync(
     now: float | None = None,
     said_by: str | None = None,
     outside: list[str] | None = None,
+    turn_uid: str = "",
 ) -> None:
     """SYNC heuristic belief extraction (runs in the V2 thread).
 
@@ -694,6 +710,7 @@ def _v2_extract_sync(
             if refuses_write(
                 primary_conn, tenant_id=tenant_id, session_id=session_id,
                 turn_number=int(turn or 0), user_text=user_text, asked=_times_asked(messages, user_text),
+                turn_uid=turn_uid,
             ):
                 logger.info("[post_turn] no facts from %s turn %s: kept out of memory",
                             session_id, turn)
@@ -715,6 +732,7 @@ def _v2_extract_sync(
             now=now,
             said_by=said_by,
             outside=outside,
+            turn_uid=turn_uid,
         )
         if stats.get("applied"):
             logger.info(

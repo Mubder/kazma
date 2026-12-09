@@ -331,7 +331,10 @@ def _micro_consolidation_prepare(episode_id: str) -> dict[str, Any] | None:
             "embedding, embedding_model_version, "
             "json_extract(metadata_json, '$.deep_pass.version') AS deep_pass, "
             "json_extract(metadata_json, '$.said_by') AS said_by, "
-            "json_extract(metadata_json, '$.outside') AS outside "
+            "json_extract(metadata_json, '$.outside') AS outside, "
+            # The turn's id (2026-12): its facts carry it, and a forget of
+            # the turn takes them by it.
+            "COALESCE(json_extract(metadata_json, '$.turn_uid'), '') AS turn_uid "
             "FROM episodes WHERE id=?",
             (episode_id,),
         ).fetchone()
@@ -365,6 +368,7 @@ def _micro_consolidation_prepare(episode_id: str) -> dict[str, Any] | None:
                     row["user_text"] or "", row["assistant_text"] or "",
                     session_id=row["session_id"], turn=row["turn_number"],
                     tenant_id=row["tenant_id"], now=row["created_at"], said_by=row["said_by"],
+                    turn_uid=row["turn_uid"],
                 )
                 if sync_stats.get("applied", 0) > 0:
                     logger.debug(
@@ -560,7 +564,7 @@ async def _handle_micro_consolidation(payload: dict[str, Any]) -> bool:
                 # its facts back (Memory audit M09).
                 stats = await asyncio.to_thread(
                     _apply_if_still_remembered, raw, primary, ops, stats=stats, episode_id=str(episode_id),
-                    session_id=row["session_id"], turn=row["turn_number"],
+                    session_id=row["session_id"], turn=row["turn_number"], turn_uid=row.get("turn_uid") or "",
                     tenant_id=row["tenant_id"], now=row["created_at"], user_text=row["user_text"] or "",
                     # The turn's author, kept on its episode (Spaces S1-11).
                     said_by=row.get("said_by"),

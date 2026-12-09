@@ -1,0 +1,248 @@
+"""Gates: no memory writer or forget-ledger join keys a turn on its number
+alone (section 15 I, 2026-12, the Fable audit's H-4; section 28: each gate
+with a negative control).
+
+A turn has an id from the moment its message is accepted
+(``agent/turn_identity.py``), and every memory row it leaves carries it. The
+number is a count of the user messages of whatever list a writer holds, and
+repeats inside one chat. Three ways back to the number, each read from the
+git-listed source:
+
+1. a row written into the ledger without the turn's id: the writer that
+   asks by id then lets the turn back in;
+2. a reader or a take of one turn by its number (the ledger's rows, a
+   turn's facts, notes, changes, archived copies) in code that never names
+   the id: two turns of one number are one turn there;
+3. a writer call that hands memory a turn's number and not its id.
+
+What still goes by number and question is a row from before ids, and every
+such path names the id too (to keep its take to rows without one).
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+
+from tests._keyword_gate import ROOT, product_sources
+
+#: What names a turn's id in source.
+_NAMES_THE_ID = ("turn_uid", "TURN_UID", "_OF_TURN", "_NO_UID_SQL", "forgotten_turn_uids")
+
+
+def _functions(source: str):
+    """``(name, node, body text)`` of every function, innermost first."""
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield node.name, node, ast.get_source_segment(source, node) or ""
+
+
+def _strings(node: ast.AST) -> list[str]:
+    return [s.value for s in ast.walk(node) if isinstance(s, ast.Constant) and isinstance(s.value, str)]
+
+
+def _sources() -> list[tuple[str, str]]:
+    out = []
+    for path in product_sources():
+        rel = path.relative_to(ROOT).as_posix()
+        if "/tests/" in rel or not path.exists() or not rel.endswith(".py"):
+            continue
+        out.append((rel, path.read_text(encoding="utf-8")))
+    return out
+
+
+# ── 1. every row written into the ledger carries the turn's id ────────────
+
+_INTO_LEDGER = re.compile(r"INTO\s+memory_forgotten\b", re.IGNORECASE)
+#: The whole-chat row (turn 0, no question) names no turn.
+_WHOLE_CHAT = re.compile(r"VALUES\s*\(\?,\s*\?,\s*0,\s*''", re.IGNORECASE)
+
+
+def _ledger_rows_without_the_id(source: str, path: str) -> list[str]:
+    out = []
+    # Adjacent string pieces are one constant to the parser: a statement is
+    # read whole.
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and _INTO_LEDGER.search(node.value):
+            text = node.value
+            if "turn_uid" not in text and not _WHOLE_CHAT.search(text):
+                out.append(f"{path}:{node.lineno}")
+    return out
+
+
+def test_every_ledger_row_is_written_with_its_turns_id():
+    found = []
+    for rel, source in _sources():
+        if "memory_forgotten" in source:
+            found += _ledger_rows_without_the_id(source, rel)
+    assert found == [], f"a ledger row written without the turn's id (a writer asking by id lets it back): {found}"
+
+
+def test_the_ledger_row_gate_sees_yesterdays_insert():
+    """Negative control: the insert before the id, and the whole-chat row it
+    lets through."""
+    planted = '''
+def keep_turn_out(conn, rows):
+    conn.executemany(
+        "INSERT OR IGNORE INTO memory_forgotten "
+        "(tenant_id, session_key, turn_number, question_sha, episode_id, forgotten_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)", rows)
+
+def keep_chat_out(conn, rows):
+    conn.executemany(
+        "INSERT OR IGNORE INTO memory_forgotten "
+        "(tenant_id, session_key, turn_number, question_sha, episode_id, forgotten_at) "
+        "VALUES (?, ?, 0, '', NULL, ?)", rows)
+'''
+    assert _ledger_rows_without_the_id(planted, "planted") == ["planted:4"]
+
+
+# ── 2. every reader of the ledger and every take of one turn names the id ─
+
+#: A statement that reads the ledger, or takes one turn's rows by number.
+_READS_LEDGER = re.compile(r"\b(?:FROM|JOIN|UPDATE)\s+memory_forgotten\b", re.IGNORECASE)
+_BY_NUMBER = re.compile(r"source_turn'?\)? = |chat_turn'\) = |source_turn = f\.turn_number|"
+                        r"turn_number = \?|turn_number = f\.turn_number")
+#: Functions that read the ledger or a turn by number and take nothing of
+#: one turn by it, each with why.
+EXEMPT = {
+    ("kazma-core/kazma_core/memory/forget.py", "forgotten_turns"):
+        "the (number, question) rows for a turn with no id, compared by question at any number",
+    ("kazma-core/kazma_core/memory/forget.py", "_ledger_sha"): "a forgotten memory's row, by its episode id",
+    ("kazma-core/kazma_core/memory/forget.py", "_said_while_kept_out"): "the whole-chat row's time",
+    ("kazma-core/kazma_core/memory/forget.py", "_turn_text"):
+        "the question of a fact's turn when its writer gave none (a fact from before ids): no take",
+    ("kazma-core/kazma_core/memory/schema_v2.py", "_ledger_keyed_by_turn_uid"): "copies the ledger whole",
+    ("kazma-core/kazma_core/memory/forget.py", "fact_kept_out"):
+        "a forget by text's keep-outs (memory_fact_keepouts), by number and question: not the ledger",
+}
+_READER_MODULES = ("kazma-core/kazma_core/", "kazma-ui/kazma_ui/", "kazma-gateway/kazma_gateway/")
+#: Where a forget takes one turn's rows (by number for a row from before ids).
+_TAKE_MODULES = ("kazma-core/kazma_core/memory/forget.py", "kazma-core/kazma_core/memory/changes.py",
+                 "kazma-core/kazma_core/memory/turn_reconcile.py")
+
+
+def _unnamed_takes(source: str, path: str, *, takes: bool = True) -> list[str]:
+    """Functions that read the ledger -- or, with *takes*, take one turn's
+    rows by number -- and never name the turn's id."""
+    out = []
+    for name, node, body in _functions(source):
+        if (path, name) in EXEMPT:
+            continue
+        own = [s for s in _strings(node) if _READS_LEDGER.search(s) or (takes and _BY_NUMBER.search(s))]
+        if own and not any(word in body for word in _NAMES_THE_ID):
+            out.append(f"{path}:{name}")
+    return out
+
+
+def test_every_reader_of_the_ledger_and_take_of_a_turn_names_the_turns_id():
+    found = []
+    for rel, source in _sources():
+        if rel.startswith(_READER_MODULES) and "memory_forgotten" in source or rel in _TAKE_MODULES:
+            found += _unnamed_takes(source, rel, takes=rel in _TAKE_MODULES)
+    assert found == [], f"a ledger read or a take of one turn by its number alone: {found}"
+
+
+def test_the_take_gate_sees_the_takes_by_number_and_question():
+    """Negative control: the interim fix's takes -- the number and the
+    question, no id -- are each caught; the same take naming the id is not."""
+    planted = '''
+def refuses_write(conn, names, turn, shas):
+    rows = conn.execute("SELECT turn_number, question_sha FROM memory_forgotten WHERE session_key IN (?)", names)
+    return any(int(r[0]) == turn and r[1] in shas for r in rows)
+
+def _forget_turn_facts(conn, keys, turn):
+    sql = "SELECT id FROM beliefs WHERE tenant_id = ? AND source_turn = ? AND source_session IN (?)"
+    clause, more = _of_question_sql("x")
+    return conn.execute(sql + clause, more).fetchall()
+
+def enforce_ledger(conn):
+    return conn.execute("SELECT e.id FROM memory_forgotten f JOIN episodes e ON e.session_id = f.session_key "
+                        "AND e.turn_number = f.turn_number").fetchall()
+
+def _named(conn, keys, turn):
+    uid = _OF_TURN.get()
+    return conn.execute("SELECT id FROM beliefs WHERE source_turn = ?", (turn,)).fetchall()
+'''
+    assert _unnamed_takes(planted, "planted") == [
+        "planted:refuses_write", "planted:_forget_turn_facts", "planted:enforce_ledger"]
+
+
+def test_the_take_gate_still_reads_takes():
+    """The gate reads live code: forget still takes rows from before ids by
+    number, and reads the ledger."""
+    source = (ROOT / "kazma-core/kazma_core/memory/forget.py").read_text(encoding="utf-8")
+    assert _BY_NUMBER.search(source) and _READS_LEDGER.search(source)
+
+
+# ── 3. a writer that hands memory a turn's number hands its id ────────────
+
+#: callee -> (the argument that names a turn by number, or None when any call
+#: names one turn, the argument that names its id).
+_WRITERS = {
+    "mutate_belief": ("source_turn", "source_turn_uid"),
+    "end_belief": ("source_turn", "source_turn_uid"),
+    "refuses_write": ("turn_number", "turn_uid"),
+    "turn_kept_out": (None, "turn_uid"),
+    "keep_turn_out": (None, "turn_uid"),
+    "record_update": ("turn", "turn_uid"),
+    "record_pending": ("turn", "turn_uid"),
+    "record_pending_end": ("turn", "turn_uid"),
+    "record_first_reading": ("turn", "turn_uid"),
+    "extract_and_apply_beliefs": ("turn", "turn_uid"),
+    "extract_and_apply_beliefs_sync": ("turn", "turn_uid"),
+    "_apply_beliefs_to_v2": ("turn", "turn_uid"),
+    "_v2_extract_sync": ("turn", "turn_uid"),
+    "forget_lessons_from": (None, "turn_uid"),
+}
+#: Modules whose turns no stored chat holds: the benchmarks seed synthetic
+#: turns, and the maintenance scripts read chats from before ids by their
+#: question (``refuses_write`` at any number).
+_NO_CHAT_TURNS = ("kazma-core/kazma_core/memory/benchmark", "scripts/")
+
+
+def _writer_calls_without_the_id(source: str, path: str) -> list[str]:
+    out = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+        if name not in _WRITERS:
+            continue
+        number, uid = _WRITERS[name]
+        kws = {k.arg for k in node.keywords}
+        if None in kws:
+            continue  # **kw: passed through from a caller the gate reads
+        if name == "forget_lessons_from" and len(node.args) > 1 and isinstance(node.args[1], ast.Constant) \
+                and node.args[1].value is None:
+            continue  # the whole chat
+        if (number is None or number in kws) and uid not in kws:
+            out.append(f"{path}:{node.lineno} {name}")
+    return out
+
+
+def test_every_memory_writer_call_names_the_turns_id():
+    found = []
+    for rel, source in _sources():
+        if rel.startswith(_NO_CHAT_TURNS) or not any(name in source for name in _WRITERS):
+            continue
+        found += _writer_calls_without_the_id(source, rel)
+    assert found == [], f"a writer handed a turn's number and not its id: {found}"
+
+
+def test_the_writer_gate_sees_a_call_with_the_number_alone():
+    """Negative control: today's calls without the id, and the forms it lets
+    through (the whole chat, a pass-through)."""
+    planted = '''
+def a(conn):
+    mutate_belief(conn, "user", "lives_in", "Porto", source_session="c", source_turn=9)
+    refuses_write(conn, tenant_id="t", session_id="c", turn_number=9, user_text="q")
+    keep_turn_out("c", 9, "q", tenant_id="t")
+    forget_lessons_from(["c"], None, tenant_id="t")
+    mutate_belief(conn, "user", "x", "y", source_turn=9, source_turn_uid="u")
+    end_belief(conn, "b", **kw)
+'''
+    assert _writer_calls_without_the_id(planted, "planted") == [
+        "planted:3 mutate_belief", "planted:4 refuses_write", "planted:5 keep_turn_out"]

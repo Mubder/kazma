@@ -548,17 +548,22 @@ class SnapshotStore:
         """Delete all snapshots for a thread.  Returns count deleted."""
         return self.clear_threads([thread_id])
 
-    def delete_turns_from(self, thread_ids: list[str], turn_index: int) -> int:
+    def delete_turns_from(self, thread_ids: list[str], turn_index: int, turn_uid: str = "") -> int:
         """Delete the snapshots of these threads holding turn *turn_index* or
-        later (a snapshot holds every message before it)."""
+        later (a snapshot holds every message before it), and every one that
+        holds the turn named *turn_uid* (``agent/turn_identity.py``): a
+        trimmed state counts its turns from a lower number, and a later step
+        that still held the forgotten question was kept (H-4)."""
         ids = [t for t in dict.fromkeys(thread_ids) if t]
         if not ids:
             return 0
         marks = ",".join("?" for _ in ids)
+        uid = str(turn_uid or "")
         with self._conn_lock:
             return self._conn.execute(
-                f"DELETE FROM snapshots WHERE thread_id IN ({marks}) AND turn_index >= ?",
-                (*ids, int(turn_index)),
+                f"DELETE FROM snapshots WHERE thread_id IN ({marks}) "
+                "AND (turn_index >= ? OR (? != '' AND instr(state_json, ?) > 0))",
+                (*ids, int(turn_index), uid, uid),
             ).rowcount
 
     def delete_after(self, thread_id: str, seq: int) -> int:
@@ -910,10 +915,11 @@ class SnapshotRecorder:
         except sqlite3.Error as exc:
             raise SnapshotStoreError(f"snapshot store unwritable: {exc}") from exc
 
-    def forget_turns(self, thread_ids: list[str], turn_index: int) -> int:
-        """Delete the snapshots holding turn *turn_index* or later."""
+    def forget_turns(self, thread_ids: list[str], turn_index: int, turn_uid: str = "") -> int:
+        """Delete the snapshots holding turn *turn_index* or later, or the
+        turn named *turn_uid*."""
         try:
-            return self._get_store().delete_turns_from(list(thread_ids), turn_index)
+            return self._get_store().delete_turns_from(list(thread_ids), turn_index, turn_uid)
         except sqlite3.Error as exc:
             raise SnapshotStoreError(f"snapshot store unwritable: {exc}") from exc
 
@@ -1114,15 +1120,17 @@ def forget_thread_snapshots(thread_keys: list[str], *, recorder: SnapshotRecorde
 
 def forget_turn_snapshots(
     thread_keys: list[str], turn_index: int, *, recorder: SnapshotRecorder | None = None,
+    turn_uid: str = "",
 ) -> int:
     """Delete the snapshots holding a forgotten turn: every snapshot of the
     conversation from that turn on (TT-05; a snapshot holds the whole
-    conversation up to its step)."""
+    conversation up to its step), and every one holding the turn named
+    *turn_uid*."""
     keys = [str(k) for k in dict.fromkeys(thread_keys or []) if k]
     if not keys or int(turn_index) < 1:
         return 0
     rec = recorder or process_recorder()
-    n = rec.forget_turns(keys, int(turn_index))
+    n = rec.forget_turns(keys, int(turn_index), turn_uid)
     if n:
         logger.info("[TimeTravel] deleted %d snapshot(s) holding turn %d of %s",
                     n, int(turn_index), ",".join(k[:12] for k in keys))

@@ -1210,10 +1210,15 @@ def create_sse_chat_router(
 
         # ── Persist UI projection (display only) ───────────────────
         _ts = datetime.now(UTC).isoformat()
-        _user_row = _reply_sink.authored({
+        # The turn's id (H-4): its stored row, its message in the graph and
+        # its reply row all carry it, and so does every memory it leaves.
+        from kazma_core.agent.turn_identity import new_turn_uid, stamp as _stamp_turn
+
+        _turn_uid = new_turn_uid()
+        _user_row = _reply_sink.authored(_stamp_turn({
             "role": "user", "content": display_text(user_message, _text_att) if _text_att else user_message,
             "ts": _ts,
-        })
+        }, _turn_uid))
         # CRITICAL: persist immediately so restarts keep the sidebar transcript.
         # AUD-052: appended under the session's transaction, so a reply the
         # previous turn persisted meanwhile is not overwritten by this
@@ -1337,6 +1342,7 @@ def create_sse_chat_router(
             user_text=_model_user,
             system_messages=system_msgs,
             fallback_history=session.messages[:-1],  # exclude the user line we just added
+            turn_uid=_turn_uid,
         )
 
         # If attachments were uploaded, replace the last user message's text
@@ -1456,7 +1462,7 @@ def create_sse_chat_router(
         from kazma_ui.reply_sink import open_reply_turn as _open_reply_turn
         from kazma_ui.turn_runtime import persist_reply as _persist_reply
 
-        _reply_turn = _open_reply_turn(thread_id)
+        _reply_turn = _open_reply_turn(thread_id, _turn_uid)
 
         # ── Stream the response ────────────────────────────────────
         async def _event_generator() -> AsyncGenerator[str, None]:
@@ -2135,14 +2141,17 @@ def create_sse_chat_router(
                             }
                             if key and extra:
                                 _extras[key] = extra
+                        from kazma_core.agent.turn_identity import carry as _carry_turn
+
                         ui = []
                         for m in prior:
                             if not _ui_ok(m):
                                 continue
-                            item: dict[str, Any] = {
+                            # A question keeps its turn's id (H-4).
+                            item: dict[str, Any] = _carry_turn(m, {
                                 "role": m.get("role"),
                                 "content": str(m.get("content") or "").strip(),
-                            }
+                            })
                             extra = _extras.get(item["content"])
                             if extra:
                                 item.update(extra)

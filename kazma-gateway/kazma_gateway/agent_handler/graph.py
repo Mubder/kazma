@@ -255,7 +255,12 @@ def _convert_messages_to_dicts(langgraph_messages) -> list[dict[str, Any]]:
     whole message was dropped as an inject (2026-10-23). With no user row
     between them, the next turn's approval card made the previous answer look
     unfinished, and that turn's answer was written over it.
+
+    A user row keeps its turn's id (``agent/turn_identity.py``): turn
+    reconcile and the forget ledger name the turn by it.
     """
+    from kazma_core.agent.turn_identity import carry
+
     dicts = []
     for m in langgraph_messages:
         role = "user"
@@ -294,12 +299,13 @@ def _convert_messages_to_dicts(langgraph_messages) -> list[dict[str, Any]]:
             continue
         if _is_internal_prompt_inject(text):
             continue
-        dicts.append({"role": role, "content": text})
+        dicts.append(carry(m, {"role": role, "content": text}))
     return dicts
 
 
 _WEB_EXTRAS = (
     "turn_id",
+    "turn_uid",  # a question's turn id (agent/turn_identity.py)
     "parts",
     "activity",
     "open",

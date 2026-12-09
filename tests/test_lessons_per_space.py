@@ -197,7 +197,8 @@ def test_control_a_lesson_task_bound_by_its_tenant_alone_is_refused(env) -> None
 
     seen = _scopes_the_refiner_ran_in(env)
 
-    async def as_it_was(question, answer, *, session, turn, tenant_id, asker=None, signal=None, previous=""):
+    async def as_it_was(question, answer, *, session, turn, tenant_id, asker=None, signal=None, previous="",
+                        turn_uid=""):
         with tenant_scope(tenant_id):
             return await si.analyze_and_apply_chat_turn(
                 user_message=question, success=True, output_snippet=answer[:600],
@@ -237,7 +238,8 @@ def test_control_lessons_read_for_the_bound_space_show_none_of_the_turns(env) ->
     real = si._held_lessons
     env.mp.setattr(si, "_held_lessons", lambda agent_id, space: real(agent_id, None))
 
-    async def as_it_was(question, answer, *, session, turn, tenant_id, asker=None, signal=None, previous=""):
+    async def as_it_was(question, answer, *, session, turn, tenant_id, asker=None, signal=None, previous="",
+                        turn_uid=""):
         return await si.analyze_and_apply_chat_turn(
             user_message=question, success=True, output_snippet=answer[:600],
             source={"chat": session, "turn": turn}, space=tenant_id, signal=signal)

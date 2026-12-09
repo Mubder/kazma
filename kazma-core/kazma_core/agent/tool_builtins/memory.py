@@ -60,6 +60,16 @@ def _chat_of_call() -> tuple[str, int]:
     return thread, user_turn_index(get_current_session_messages() or [])
 
 
+def _turn_uid() -> str:
+    """The running turn's id (``agent/turn_identity.py``): every note and
+    fact a memory tool writes carries it (``forget.TURN_UID``), and so does
+    the keep-out of a turn that asks to forget."""
+    from kazma_core.agent.turn_identity import running_uid
+    from kazma_core.tools.export_session import get_current_session_messages
+
+    return running_uid(get_current_session_messages() or [])
+
+
 def _turn_question() -> str:
     """The running turn's latest user message: the question its facts and
     notes are stamped with (``forget.TURN_SHA``)."""
@@ -230,7 +240,8 @@ def _put_to_the_user(primary: Any, result: dict, *, value: str, tenant: str, thr
     latest = latest_user_message(get_current_session_messages() or [])
     try:
         return bool(changes.record_pending(primary, tenant_id=tenant, refused=result, new_value=value,
-                                           user_text=latest, session=thread or None, turn=turn or None))
+                                           user_text=latest, session=thread or None, turn=turn or None,
+                                           turn_uid=_turn_uid() if turn else ""))
     except sqlite3.OperationalError as exc:
         if "memory_changes" not in str(exc):
             raise
@@ -583,7 +594,7 @@ def register_memory_tools(registry: Any) -> None:
         if not approved and not is_forget_request(question):
             return False
         try:
-            return keep_turn_out(chat, turn, question, tenant_id=get_current_tenant_id())
+            return keep_turn_out(chat, turn, question, tenant_id=get_current_tenant_id(), turn_uid=_turn_uid())
         except (sqlite3.Error, OSError):
             logger.warning("[memory] could not keep the forgetting turn out of memory", exc_info=True)
             return False
@@ -818,6 +829,7 @@ def register_memory_tools(registry: Any) -> None:
                 source_session=thread or None,
                 source_turn=turn or None,
                 source_question=_turn_question(),
+                source_turn_uid=_turn_uid() if turn else None,
                 replaces_users_fact=False,
                 said_by=people.said_by(asker),
             )
@@ -1019,6 +1031,12 @@ def register_memory_tools(registry: Any) -> None:
             if people.entry_for(asker) is None:
                 return _NO_SPEAKER
             note_meta = {"chat": thread, "chat_turn": turn} if thread else {}
+            if thread and turn and _turn_uid():
+                from kazma_core.memory.forget import TURN_UID
+
+                # Which turn it is, whatever its number (2026-12): a forget of
+                # the turn takes the note by it.
+                note_meta[TURN_UID] = _turn_uid()
             question = _turn_question() if thread and turn else ""
             if question:
                 from kazma_core.memory.forget import TURN_SHA, question_sha
@@ -1074,6 +1092,7 @@ def register_memory_tools(registry: Any) -> None:
                             source_session=thread or None,
                             source_turn=turn or None,
                             source_question=_turn_question(),
+                            source_turn_uid=_turn_uid() if turn else None,
                             cfg=None,
                             replaces_users_fact=False,
                             said_by=people.said_by(asker),
@@ -1100,6 +1119,7 @@ def register_memory_tools(registry: Any) -> None:
                         source_session=thread or None,
                         source_turn=turn or None,
                         source_question=_turn_question(),
+                        source_turn_uid=_turn_uid() if turn else None,
                         cfg=None,
                         said_by=people.said_by(asker),
                     )

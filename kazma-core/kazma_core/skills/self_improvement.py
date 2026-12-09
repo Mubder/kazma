@@ -962,7 +962,8 @@ def forget_lessons(ids: Any, tenant_id: str | None = None) -> int:
     return removed
 
 
-def forget_lessons_from(chat_keys: Any, turn: int | None = None, tenant_id: str | None = None) -> int:
+def forget_lessons_from(chat_keys: Any, turn: int | None = None, tenant_id: str | None = None,
+                        turn_uid: str = "") -> int:
     """Take back every main-agent lesson learned from the chat (any of its
     *chat_keys*) -- from one *turn*, or the whole chat when *turn* is None --
     from the Soul injected into every prompt and from its history. Returns
@@ -974,6 +975,10 @@ def forget_lessons_from(chat_keys: Any, turn: int | None = None, tenant_id: str 
     (``apply_agent_mutation``'s ``source``), and nothing read it back, so a
     turn the user forgot kept teaching every later prompt. A lesson another
     turn also taught (the same text, a history entry of its own) stays.
+
+    A lesson that names its turn's id (2026-12, H-4) is taken by that id
+    alone (*turn_uid*); the number named every turn the chat's lists
+    numbered alike, and is read only for a lesson from before ids.
     The Soul keeps the 12 newest lessons and its history the 40 newest
     entries, so every lesson in the Soul still has its source there.
     """
@@ -986,6 +991,10 @@ def forget_lessons_from(chat_keys: Any, turn: int | None = None, tenant_id: str 
             return False
         if turn is None:
             return True
+        if src.get("turn_uid"):
+            # A turn with an id is that turn alone: a forget naming no id is
+            # of a turn from before ids, never this one.
+            return str(src.get("turn_uid")) == str(turn_uid)
         try:
             return int(src.get("turn") or 0) == int(turn)
         except (TypeError, ValueError):
@@ -1550,7 +1559,7 @@ def learn_from_finished_turn(values: dict[str, Any] | None, *, thread_id: str = 
     asker = bound.asker if bound is not None and bound.space_id == tenant else None
     spawn_background(
         _learn_from_turn(question, answer, session=session, turn=turn, tenant_id=tenant, asker=asker,
-                         signal=signal, previous=previous),
+                         signal=signal, previous=previous, turn_uid=str(post.get("turn_uid") or "")),
         name=f"self-improvement:{session[:12]}",
     )
     return True
@@ -1567,11 +1576,11 @@ def _before_question(messages: list[Any]) -> list[Any]:
 
 async def _learn_from_turn(
     question: str, answer: str, *, session: str, turn: int, tenant_id: str, asker: str | None = None,
-    signal: Any = None, previous: str = "",
+    signal: Any = None, previous: str = "", turn_uid: str = "",
 ) -> dict[str, Any]:
     from kazma_core.memory.forget import turn_kept_out
 
-    if await asyncio.to_thread(turn_kept_out, session, turn, question, tenant_id=tenant_id):
+    if await asyncio.to_thread(turn_kept_out, session, turn, question, tenant_id=tenant_id, turn_uid=turn_uid):
         logger.info("[SelfImprovement] no lesson from %s turn %d: kept out of memory", session[:12], turn)
         return {"action": "skip", "reason": "kept out of memory"}
     # The lesson is the turn's space's (Spaces S1-10), named here: this is a
@@ -1587,7 +1596,10 @@ async def _learn_from_turn(
     async def learn() -> dict[str, Any]:
         return await analyze_and_apply_chat_turn(
             user_message=question, success=True, output_snippet=answer[:600],
-            source={"chat": session, "turn": turn}, space=tenant_id,
+            # The turn's id (H-4): a forget of the turn takes the lesson,
+            # and a forget of another turn of the same number does not.
+            source={"chat": session, "turn": turn, **({"turn_uid": turn_uid} if turn_uid else {})},
+            space=tenant_id,
             signal=signal, previous_answer=previous,
         )
 

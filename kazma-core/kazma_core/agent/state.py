@@ -386,6 +386,12 @@ class SupervisorState(TypedDict, total=False):
     _research_pipeline_nudged: bool
     """One-shot guard for the R4 deep-research pipeline nudge (see above)."""
 
+    turn_uid: str
+    """The id of the turn this run belongs to (``agent/turn_identity.py``):
+    set when its user message is accepted (``drive_turn``), kept across an
+    approval's resume, and carried on every memory row the turn produces.
+    ``""`` in a checkpoint from before 2026-12."""
+
     _post_turn_memory: dict[str, Any]
     """Signal that post-turn memory work is pending for this thread.
 

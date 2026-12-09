@@ -105,7 +105,7 @@ _ASK_AGAIN_AFTER_S = 86400.0
 
 _COLUMNS = ("id", "tenant_id", "kind", "state", "subject", "predicate", "old_belief_id", "old_value",
             "new_belief_id", "new_value", "source_session", "source_turn", "created_at", "decided_at",
-            "decided_by", "noted_at")
+            "decided_by", "noted_at", "source_turn_uid")
 
 
 class ChangeRefusedError(ValueError):
@@ -182,7 +182,7 @@ def _row(conn: sqlite3.Connection, change_id: str, tenant_id: str) -> dict[str, 
 def record_update(
     conn: sqlite3.Connection, *, tenant_id: str, subject: str, predicate: str, old_belief_id: str,
     old_value: str, new_belief_id: str, new_value: str, session: str | None, turn: int | None, now: float,
-    confirms: tuple[str, str] | None = None, also_closed: list[str] | None = None,
+    confirms: tuple[str, str] | None = None, also_closed: list[str] | None = None, turn_uid: str = "",
 ) -> str:
     """Record that the user's fact *old_belief_id* was replaced by
     *new_belief_id*. Runs inside the caller's transaction (``belief_mutation``
@@ -196,10 +196,11 @@ def record_update(
     change_id = _new_id()
     conn.execute(
         "INSERT INTO memory_changes (id, tenant_id, kind, state, subject, predicate, old_belief_id, old_value, "
-        "new_belief_id, new_value, source_session, source_turn, created_at, also_closed) "
-        "VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "new_belief_id, new_value, source_session, source_turn, created_at, also_closed, source_turn_uid) "
+        "VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (change_id, tenant, UPDATE, subject, predicate, old_belief_id, str(old_value or ""), new_belief_id,
-         str(new_value or ""), session, turn, now, json.dumps([str(i) for i in also_closed or []])),
+         str(new_value or ""), session, turn, now, json.dumps([str(i) for i in also_closed or []]),
+         str(turn_uid or "")),
     )
     _prune(conn, tenant, now)
     return change_id
@@ -224,7 +225,7 @@ def answer_pending(
 
 def record_pending(
     conn: sqlite3.Connection, *, tenant_id: str, refused: dict[str, Any], new_value: str,
-    user_text: str | None, session: str | None, turn: int | None, now: float | None = None,
+    user_text: str | None, session: str | None, turn: int | None, now: float | None = None, turn_uid: str = "",
 ) -> str | None:
     """Put a refused correction to the user: *refused* is ``mutate_belief``'s
     answer (``blocked == "lower_trust_source"``), *new_value* the value the
@@ -256,12 +257,12 @@ def record_pending(
         return None
     return _insert(conn, kind=PENDING, tenant=tenant, subject=subject, predicate=predicate,
                    old_belief_id=refused["belief_id"], old_value=old_value, new_belief_id=None,
-                   new_value=new_value, session=session, turn=turn, now=now)
+                   new_value=new_value, session=session, turn=turn, now=now, turn_uid=turn_uid)
 
 
 def record_pending_end(
     conn: sqlite3.Connection, *, tenant_id: str, belief_id: str, user_text: str | None, session: str | None,
-    turn: int | None, now: float | None = None,
+    turn: int | None, now: float | None = None, turn_uid: str = "",
 ) -> str | None:
     """Put to the user that their fact *belief_id* may have stopped being
     true: the model read an ending ("I don't work there anymore") the trust
@@ -282,7 +283,7 @@ def record_pending_end(
         return None
     return _insert(conn, kind=PENDING, tenant=tenant, subject=subject, predicate=predicate,
                    old_belief_id=belief_id, old_value=old_value, new_belief_id=None, new_value="",
-                   session=session, turn=turn, now=now)
+                   session=session, turn=turn, now=now, turn_uid=turn_uid)
 
 
 #: The user's own facts a first reading is shown for: Kazma's names for a
@@ -295,7 +296,7 @@ def _reading_names() -> frozenset[str]:
 
 def record_first_reading(
     conn: sqlite3.Connection, *, tenant_id: str, written: dict[str, Any], predicate: str, new_value: str,
-    user_text: str | None, session: str | None, turn: int | None, now: float | None = None,
+    user_text: str | None, session: str | None, turn: int | None, now: float | None = None, turn_uid: str = "",
 ) -> str | None:
     """Show the model's first reading of one of the user's own facts on the
     Memory page -- no question: *written* is ``mutate_belief``'s answer for
@@ -316,7 +317,7 @@ def record_first_reading(
         return None
     return _insert(conn, kind=READING, tenant=tenant, subject="user", predicate=predicate, old_belief_id=None,
                    old_value="", new_belief_id=str(written["belief_id"]), new_value=spelled,
-                   session=session, turn=turn, now=now)
+                   session=session, turn=turn, now=now, turn_uid=turn_uid)
 
 
 def user_said_not_me(conn: sqlite3.Connection, *, tenant_id: str, subject: str, predicate: str,
@@ -349,16 +350,16 @@ def _recorded(conn: sqlite3.Connection, tenant: str, kind: str, subject: str, pr
 def _insert(
     conn: sqlite3.Connection, *, kind: str, tenant: str, subject: str, predicate: str, old_belief_id: str | None,
     old_value: str, new_belief_id: str | None, new_value: str, session: str | None, turn: int | None,
-    now: float | None,
+    now: float | None, turn_uid: str = "",
 ) -> str:
     when = time.time() if now is None else float(now)
     change_id = _new_id()
     conn.execute(
         "INSERT INTO memory_changes (id, tenant_id, kind, state, subject, predicate, old_belief_id, old_value, "
-        "new_belief_id, new_value, source_session, source_turn, created_at) "
-        "VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "new_belief_id, new_value, source_session, source_turn, created_at, source_turn_uid) "
+        "VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (change_id, tenant, kind, subject, predicate, old_belief_id, str(old_value or ""), new_belief_id,
-         str(new_value), session, turn, when),
+         str(new_value), session, turn, when, str(turn_uid or "")),
     )
     _prune(conn, tenant, when)
     conn.commit()
@@ -418,7 +419,7 @@ def confirm(
         conn, subject, predicate, row["new_value"], predicate_type="functional",
         confidence=1.0, importance=4, extraction_method="user_explicit", tenant_id=tenant,
         source_session=row["source_session"], source_turn=row["source_turn"],
-        confirms_change=(change_id, actor), private=private,
+        source_turn_uid=row["source_turn_uid"] or None, confirms_change=(change_id, actor), private=private,
     )
     if result.get("blocked") or result.get("rejected") or result.get("error"):
         raise ChangeRefusedError("not_written")
@@ -441,7 +442,7 @@ def _confirm_ending(conn: sqlite3.Connection, row: dict[str, Any], *, tenant: st
         raise ChangeRefusedError("replaced_since")
     result = end_belief(conn, str(row["old_belief_id"]), tenant_id=tenant, extraction_method="user_explicit",
                         source_session=row["source_session"], source_turn=row["source_turn"],
-                        confirms_change=(row["id"], actor))
+                        source_turn_uid=str(row["source_turn_uid"] or ""), confirms_change=(row["id"], actor))
     if result.get("action") != "ended":
         raise ChangeRefusedError("not_written")
     return {"ok": True, "change_id": row["id"], "belief_id": None, "action": "ended",
@@ -608,17 +609,29 @@ def forget_facts(conn: sqlite3.Connection, fact_ids: list[str]) -> int:
 
 
 def forget_turn(conn: sqlite3.Connection, *, tenant_id: str, keys: list[str], turn: int,
-                before: float | None = None, spared_shas: frozenset[str] | None = None) -> int:
+                before: float | None = None, spared_shas: frozenset[str] | None = None, uid: str = "") -> int:
     """Forget takes every change a forgotten turn made -- by *before*, when
     another turn may have its number by now. *spared_shas*: the questions of
     the chat's other remembered turns of that number; a change whose new
     fact names one (``forget.TURN_SHA``) is that turn's, and stays.
-    Caller's transaction."""
+    *uid*: the forgotten turn's id (2026-12): a change is that turn's when it
+    or its new fact carries the id (``forget.TURN_UID``), whatever its
+    number; a change with none is a turn's from before ids, taken by the
+    rules above by a forget of such a turn alone. Caller's transaction."""
     if not keys or turn <= 0:
         return 0
+    from kazma_core.memory.forget import TURN_UID
+
     marks = ",".join("?" for _ in keys)
+    fact_uid = ("COALESCE((SELECT CASE WHEN json_valid(b.metadata_json) THEN "
+                f"json_extract(b.metadata_json, '$.{TURN_UID}') END FROM beliefs b "
+                "WHERE b.id = memory_changes.new_belief_id AND b.tenant_id = memory_changes.tenant_id), '')")
+    if uid:
+        return conn.execute(
+            f"DELETE FROM memory_changes WHERE tenant_id = ? AND source_session IN ({marks}) "  # nosec B608 - placeholders only
+            f"AND (source_turn_uid = ? OR {fact_uid} = ?)", (tenant_id, *keys, uid, uid)).rowcount
     sql = (f"DELETE FROM memory_changes WHERE tenant_id = ? AND source_turn = ? AND source_session IN ({marks}) "  # nosec B608 - placeholders only
-           "AND (? IS NULL OR created_at <= ?)")
+           f"AND (? IS NULL OR created_at <= ?) AND source_turn_uid = '' AND {fact_uid} = ''")
     params: list[Any] = [tenant_id, turn, *keys, before, before]
     if spared_shas:
         from kazma_core.memory.forget import TURN_SHA

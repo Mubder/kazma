@@ -104,8 +104,12 @@ class Entry:
     question_sha: str
     episode_id: str
     summary_id: str
-    #: A ``rewind``'s questions: JSON ``{turn: question_sha}`` (FA-102).
+    #: A ``rewind``'s questions: JSON ``{turn: question_sha}`` (FA-102), or
+    #: ``{turn: [question_sha, turn_uid]}`` since 2026-12.
     detail: str = ""
+    #: The forgotten turn's id (``agent/turn_identity.py``, 2026-12); ""
+    #: for a turn from before ids, or an entry from before.
+    turn_uid: str = ""
 
 
 def _connect() -> sqlite3.Connection:
@@ -120,13 +124,15 @@ def _connect() -> sqlite3.Connection:
         conn.execute(ddl)
     from kazma_core.db.sqlite_columns import add_missing_columns
 
-    add_missing_columns(conn, "forget_journal", [("detail", "TEXT NOT NULL DEFAULT ''")])
+    add_missing_columns(conn, "forget_journal", [("detail", "TEXT NOT NULL DEFAULT ''"),
+                                                 ("turn_uid", "TEXT NOT NULL DEFAULT ''")])
     return conn
 
 
 def append(
     kind: str, *, tenant_id: str, session_key: str = "", turn_number: int = 0,
     question_sha: str = "", episode_id: str = "", summary_id: str = "", detail: str = "",
+    turn_uid: str = "",
 ) -> int:
     """Record a forget before it changes anything; its sequence number.
 
@@ -138,9 +144,9 @@ def append(
     try:
         cur = conn.execute(
             "INSERT INTO forget_journal (at, kind, tenant_id, session_key, turn_number, question_sha, "
-            "episode_id, summary_id, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "episode_id, summary_id, detail, turn_uid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (time.time(), kind, space_named_or_bound(tenant_id), session_key or "", int(turn_number or 0),
-             question_sha or "", episode_id or "", summary_id or "", detail or ""),
+             question_sha or "", episode_id or "", summary_id or "", detail or "", turn_uid or ""),
         )
         return int(cur.lastrowid)
     finally:
@@ -150,6 +156,32 @@ def append(
 def keys_detail(keys: list[str]) -> str:
     """The ``detail`` of an entry of :data:`_KEYED_KINDS`: the chat's keys."""
     return json.dumps({"keys": [k for k in dict.fromkeys(keys) if k]})
+
+
+def chat_detail(keys: list[str], turns: list[tuple[int, str, str]]) -> str:
+    """The ``detail`` of a ``chat`` entry: the chat's keys (:func:`keys_detail`)
+    and every turn the chat had said by then (turn number, question hash,
+    turn id), which its replay ledgers whether or not the restored copy holds
+    them (the Fable audit's M-11, 2026-12)."""
+    try:
+        data = json.loads(keys_detail(keys) or "{}")
+    except (TypeError, ValueError):
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    data["turns"] = [[int(t), str(sha), str(uid)] for t, sha, uid in turns]
+    return json.dumps(data)
+
+
+def entry_turns(e: Entry) -> list[tuple[int, str, str]]:
+    """The turns a ``chat`` entry recorded (:func:`chat_detail`); [] for an
+    entry from before 2026-12."""
+    try:
+        data = json.loads(e.detail or "{}")
+    except (TypeError, ValueError):
+        return []
+    turns = data.get("turns") if isinstance(data, dict) else None
+    return [(int(t[0]), str(t[1]), str(t[2])) for t in turns or []
+            if isinstance(t, list) and len(t) == 3]
 
 
 def entry_keys(e: Entry) -> list[str]:
@@ -177,13 +209,13 @@ def _entries(*, kinds: tuple[str, ...] = KINDS, since: float = 0.0) -> list[Entr
         marks = ",".join("?" for _ in kinds)
         rows = conn.execute(
             "SELECT seq, at, kind, tenant_id, session_key, turn_number, question_sha, episode_id, summary_id, "
-            f"detail FROM forget_journal WHERE kind IN ({marks}) AND at >= ? ORDER BY seq",
+            f"detail, turn_uid FROM forget_journal WHERE kind IN ({marks}) AND at >= ? ORDER BY seq",
             (*kinds, float(since)),
         ).fetchall()
     finally:
         conn.close()
     return [Entry(int(r[0]), float(r[1]), str(r[2]), str(r[3]), str(r[4]), int(r[5]), str(r[6]),
-                  str(r[7]), str(r[8]), str(r[9] or "")) for r in rows]
+                  str(r[7]), str(r[8]), str(r[9] or ""), str(r[10] or "")) for r in rows]
 
 
 def forgotten_summaries(tenant_id: str) -> set[str]:
@@ -341,7 +373,7 @@ def _apply(conn: sqlite3.Connection, e: Entry) -> None:
         forget.replay_rewind(conn, e)
     elif e.kind == "chat":
         out = forget.forget_chat(e.session_key, tenant_id=e.tenant_id, conn=conn, journal=False,
-                                 keys=entry_keys(e))
+                                 keys=entry_keys(e), turns=entry_turns(e), at=e.at)
         if not out.get("ok") and out.get("error") != "chat required":
             raise RuntimeError(f"forget of chat {e.session_key} failed: {out}")
     elif e.kind in ("keep_out", "remember"):

@@ -2028,9 +2028,13 @@ class LLMProvider:
 
         if str(getattr(self.config, "auth_header", "") or "") == GOOGLE_API_KEY_HEADER:
             wired = google_model_id(wired)
+        from kazma_core.agent.turn_identity import without_uids
+
         payload: dict[str, Any] = {
             "model": wired,
-            "messages": hoist_system_messages(messages),
+            # A turn's id stays Kazma's: a strict endpoint refuses a message
+            # field it does not know (agent/turn_identity.py).
+            "messages": hoist_system_messages(without_uids(messages)),
             "max_tokens": max_tokens or self.config.max_tokens,
             "temperature": temperature if temperature is not None else self.config.temperature,
         }

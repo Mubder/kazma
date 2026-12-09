@@ -160,7 +160,10 @@ def _ids_for(row: Any, cand: _Candidate) -> tuple[str, ...]:
         return bridge_episode_ids(str(_meta(row).get("source") or ""), session, turn, content, tenant)
     from kazma_core.memory.dual_write import episode_ids
 
-    return episode_ids(session, turn, (cand.user or cand.assistant or cand.summary or "").strip(), tenant)
+    from kazma_core.memory.forget import turn_uid_of
+
+    return episode_ids(session, turn, (cand.user or cand.assistant or cand.summary or "").strip(), tenant,
+                       turn_uid_of(row["metadata_json"]) if "metadata_json" in row.keys() else "")
 
 
 def _check(row: Any, cand: _Candidate) -> str:
@@ -446,12 +449,16 @@ def _forgotten_by_the_user(conn: sqlite3.Connection, row: Any, question: str | N
     """Whether the user forgot this memory's turn (the forget ledger, under
     every key of its chat). A chat kept out of memory without forgetting its
     past keeps what it had, so a whole-chat entry alone does not count."""
-    from kazma_core.memory.forget import chat_keys, forgotten_turns, held_question
+    from kazma_core.memory.forget import chat_keys, forgotten_turn_uids, forgotten_turns, held_question, turn_uid_of
 
     session = str(row["session_id"] or "")
     keys = list(dict.fromkeys([session, *chat_keys(session)]))
     _whole, turns = forgotten_turns(conn, tenant_id=space_of_record(row["tenant_id"]), keys=keys)
-    # By its question, whatever number this copy carries (2026-12).
+    # By its turn's id, else its question, whatever number this copy carries
+    # (2026-12).
+    uid = turn_uid_of(row["metadata_json"])
+    if uid and uid in forgotten_turn_uids(conn, tenant_id=space_of_record(row["tenant_id"]), keys=keys):
+        return True
     return held_question(turns, question)
 
 

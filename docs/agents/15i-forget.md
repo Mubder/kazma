@@ -422,11 +422,74 @@ has decided otherwise, and every path that rebuilds memory must respect it.
     came from" takes only the turn that told the fact: two turns numbered 9
     lost each other's facts. A row from before has no hash and goes by its
     number.
-  Lessons and Time Travel steps still go by number. Gates:
+  This is the rule for a turn from before ids (below). Gates:
   `tests/test_forget_one_turn_one_name.py` (each probe EN/AR, the count, a
   row from before), `tests/test_forget_turn_identity_gates.py` (no hash
   compared by one key; every take of one turn keeps to its question; each
   with today's code as the control).
+- **A turn has an id, and memory and forgetting key on it** (2026-12, the
+  Fable audit's H-4 fix; `agent/turn_identity.py`). The question rule above
+  still lost a turn asked twice (the ledger counted questions, so reconcile
+  wrote the forgotten one back), took the facts of another turn of the same
+  number AND words, refused a later turn asking a forgotten question, and a
+  restore brought back a forgotten chat's turns the copy never held. Now:
+  - **Minted once, where a message is accepted.** The web chat and voice
+    mint it (the reply row's `turn_id` is the same value) and stamp their
+    stored user row and the graph's message; `task_driver.drive_turn`, the
+    one function that runs the graph, names any new turn that reaches it
+    without one (`open_turn`: a chat app, the CLI, A2A, a scheduled task).
+    It is `turn_uid` everywhere: the user message dict, the `turn_uid`
+    state field (`respond_node` puts it on `_post_turn_memory`), the stored
+    user row (the gateway's rows take it from the state's messages,
+    `_convert_messages_to_dicts`; the history, the trim's skeleton and the
+    web's hydrate keep it). Never `turn_id` (the reply row's and a log
+    line's). It never reaches a model: `llm_provider._chat_payload` strips
+    it (`without_uids`); Anthropic and Bedrock rebuild each message.
+  - **Every memory row of the turn carries it**: the episode
+    (`metadata.turn_uid`, and in its id: two turns of one number and words
+    were one id), facts (`mutate_belief(source_turn_uid=)`, also on their
+    `closed_by` and day sources), changes (`memory_changes.source_turn_uid`
+    and the new fact's), the memory tools' notes and facts (`_turn_uid`, the
+    newest user message with one), lessons (`source.turn_uid`), the deep
+    pass and reconcile's facts (from the episode), the queue's payload, a
+    tombstone and a forgotten fact's provenance. A Time Travel step holds it
+    in its state: a forget deletes every step holding the id too.
+  - **The ledger keys on it**: `memory_forgotten.turn_uid`, in its primary
+    key (`schema_v2._ledger_keyed_by_turn_uid` rebuilt an older ledger
+    once, rows kept with `''`). `refuses_write(turn_uid=)` refuses a turn
+    with an id by its id alone; one without (a stored row from before ids)
+    by the question rule against every row. Every writer of a ledger row
+    names the id: `forget_episode` (from the memory), `keep_turn_out` (the
+    running turn's), `set_chat_remembered` (each stored turn kept out),
+    `inherit_ledger` (a fork keeps the source's ids), a rewind (the old
+    state's messages), the journal and its replay (`Entry.turn_uid`).
+  - **A forget of a turn with an id takes by it alone** (`_OF_TURN`): its
+    memories, facts, archived facts, notes, changes, days, lessons and
+    remote vectors, whatever number each was written under, and nothing of
+    another turn; a take by number (a turn from before ids) leaves every
+    row that has an id (`_NO_UID_SQL`). `enforce_ledger` joins ids to ids,
+    and numbers and questions to rows with none.
+  - **Turn reconcile**: a stored turn with an id is in memory when memory or
+    the ledger holds the id (`_held_uids`); it is written with it. The
+    count by question is for stored turns without one, over the memories no
+    stored id claims. The past-chats search and recovery leave a forgotten
+    id out too.
+  - **A chat's past forgotten is every stored turn ledgered** (M-11):
+    `forget_chat` reads the chat store's turns (id and question) before its
+    journal entry, ledgers them all and records them in the entry
+    (`forget_journal.chat_detail`); the replay ledgers them whether or not
+    the restored copy held their memories. It raises when the chat store
+    cannot be read.
+  Gates: `tests/test_forget_by_turn_identity.py` (each probe EN/AR, failing
+  on the question rule: a question asked twice, in the chat and a fork; the
+  same number and words; a later turn after a trim; a restore past the
+  race window; the ledger rebuild), `tests/test_turn_identity.py` (the
+  surfaces, the driver, the wire, the trim, the gateway's rows),
+  `tests/test_forget_turn_uid_gates.py` (every ledger row written with its
+  id, every ledger read and take of one turn names the id, every writer
+  call that hands memory a turn's number hands its id; each with the
+  question rule as the negative control). The fact keep-outs of a forget by
+  text still name a turn by number and question.
 - **What a chat said while kept out stays out** (2026-12): "remember again"
   writes a ledger row for every stored turn asked from the keep-out's time
   to now before the whole-chat row goes (`set_chat_remembered`,

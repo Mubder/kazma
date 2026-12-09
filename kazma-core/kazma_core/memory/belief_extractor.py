@@ -736,7 +736,7 @@ def _close_replaced_entry(entry: dict[str, Any], clean: dict[str, Any], method: 
 
 def _apply_ending(clean: dict[str, Any], replaced: dict[str, Any] | None, method: str, *, conn: Any,
                   ops_conn: Any, tenant_id: str, now: float | None, session_id: str | None, turn: int | None,
-                  user_text: str | None, stats: dict[str, Any]) -> None:
+                  user_text: str | None, stats: dict[str, Any], turn_uid: str = "") -> None:
     """A fact this turn says stopped being true (``"ended": true``; the
     memory framework audit's part C2, retractions): the held fact it names,
     else the current fact of the same subject, name and value, is ended
@@ -752,13 +752,13 @@ def _apply_ending(clean: dict[str, Any], replaced: dict[str, Any] | None, method
         stats["ended_unknown"] = stats.get("ended_unknown", 0) + 1
         return
     result = end_belief(conn, target, tenant_id=tenant_id, extraction_method=method, now=now, ops_conn=ops_conn,
-                        source_session=session_id, source_turn=turn)
+                        source_session=session_id, source_turn=turn, source_turn_uid=turn_uid)
     stats["actions"].append(result)
     if result.get("action") == "ended":
         stats["ended"] = stats.get("ended", 0) + 1
     elif result.get("blocked") and user_text and changes.record_pending_end(
             conn, tenant_id=tenant_id, belief_id=target, user_text=user_text, session=session_id, turn=turn,
-            now=now):
+            now=now, turn_uid=turn_uid):
         stats["end_asked"] = stats.get("end_asked", 0) + 1
 
 
@@ -1095,6 +1095,7 @@ async def extract_and_apply_beliefs(
     extraction_method: str | None = None,
     ignore_filler: bool = False,
     said_by: str | None = None,
+    turn_uid: str = "",
 ) -> dict[str, Any]:
     """ASYNC extraction pipeline — turns conversation into bi-temporal beliefs.
 
@@ -1129,6 +1130,7 @@ async def extract_and_apply_beliefs(
         stats=stats,
         session_id=session_id,
         turn=turn,
+        turn_uid=turn_uid,
         tenant_id=tenant_id,
         cfg=cfg,
         extraction_method=extraction_method,
@@ -1273,7 +1275,7 @@ def _held_back_by_auto_store(clean: dict[str, Any], method: str, cfg: dict[str, 
 
 def _put_to_the_user(
     primary_conn, action: dict[str, Any], clean: dict[str, Any], *, user_text: str, tenant_id: str,
-    session_id: str | None, turn: int | None, now: float | None, stats: dict[str, Any],
+    session_id: str | None, turn: int | None, now: float | None, stats: dict[str, Any], turn_uid: str = "",
 ) -> None:
     """The model's reading *clean* (``mutate_belief`` answered *action*) put
     to the user: a question when the trust gate refused it over a fact the
@@ -1286,11 +1288,12 @@ def _put_to_the_user(
         if action.get("blocked") == "lower_trust_source":
             recorded = changes.record_pending(primary_conn, tenant_id=tenant_id, refused=action,
                                               new_value=clean["object"], user_text=user_text,
-                                              session=session_id, turn=turn, now=now)
+                                              session=session_id, turn=turn, now=now, turn_uid=turn_uid)
         elif action.get("action") != "noop" and not action.get("blocked") and action.get("belief_id"):
             recorded = changes.record_first_reading(primary_conn, tenant_id=tenant_id, written=action,
                                                     predicate=clean["predicate"], new_value=clean["object"],
-                                                    user_text=user_text, session=session_id, turn=turn, now=now)
+                                                    user_text=user_text, session=session_id, turn=turn, now=now,
+                                                    turn_uid=turn_uid)
         else:
             return
     except sqlite3.OperationalError as exc:
@@ -1431,6 +1434,7 @@ def _apply_beliefs_to_v2(
     stats: dict[str, Any] | None = None,
     session_id: str | None = None,
     turn: int | None = None,
+    turn_uid: str = "",
     tenant_id: str | None = None,
     cfg: dict[str, Any] | None = None,
     extraction_method: str | None = None,
@@ -1551,7 +1555,8 @@ def _apply_beliefs_to_v2(
             # It stopped being true: the fact it names is ended, never written
             # anew (the memory framework audit's part C2, retractions).
             _apply_ending(clean, replaced, _method, conn=primary_conn, ops_conn=ops_conn, tenant_id=tenant_id,
-                          now=now, session_id=session_id, turn=turn, user_text=user_text, stats=stats)
+                          now=now, session_id=session_id, turn=turn, user_text=user_text, stats=stats,
+                          turn_uid=turn_uid)
             continue
         # Resolve entities through the 3-tier cascade (Tier-2 vector active).
         # Payload objects (status strings, paths) must NOT be minted as
@@ -1626,6 +1631,7 @@ def _apply_beliefs_to_v2(
             source_session=session_id,
             source_turn=turn,
             source_question=user_text,
+            source_turn_uid=turn_uid,
             cfg=cfg,
             subject_id=subject_id,
             now=now,
@@ -1649,7 +1655,7 @@ def _apply_beliefs_to_v2(
         # Rotterdam"), never a question.
         if clean["subject"] == "user" and user_text and _method == "llm_inferred" and not clean.get("event"):
             _put_to_the_user(primary_conn, action, clean, user_text=user_text, tenant_id=tenant_id,
-                             session_id=session_id, turn=turn, now=now, stats=stats)
+                             session_id=session_id, turn=turn, now=now, stats=stats, turn_uid=turn_uid)
         if private:
             continue
         # Ego-graph: every non-hub subject must reach ``user``. Payload-only
@@ -1695,6 +1701,7 @@ def extract_and_apply_beliefs_sync(
     private: bool = False,
     said_by: str | None = None,
     outside: list[str] | None = None,
+    turn_uid: str = "",
 ) -> dict[str, Any]:
     """SYNC extraction pipeline (heuristic only — NO LLM, NO httpx).
 
@@ -1733,6 +1740,7 @@ def extract_and_apply_beliefs_sync(
         stats=stats,
         session_id=session_id,
         turn=turn,
+        turn_uid=turn_uid,
         tenant_id=tenant_id,
         cfg=cfg,
         extraction_method=extraction_method,

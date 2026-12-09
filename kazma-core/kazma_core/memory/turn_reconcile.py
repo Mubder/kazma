@@ -97,25 +97,30 @@ def _iso(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, UTC).isoformat()
 
 
-def _turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str | None, list[str]]]:
-    """``(turn index, question, answer, when, author, outside)`` of every turn with a
-    question: the answer AFTER it (``consolidator.extract_turn_texts``), the
-    index as ``consolidator.user_turn_index`` counts it, the account that
-    asked as the chat store recorded it (Spaces S1-08; None for a message
-    from before). Slash commands are skipped, as the live pipeline skips
-    them. *outside*: what the conversation up to the turn's end had read from
-    outside (``outside_source.turn_sources``), stamped on its episode as a
-    live turn's is."""
+def _turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str | None, list[str], str]]:
+    """``(turn index, question, answer, when, author, outside, turn id)`` of
+    every turn with a question: the answer AFTER it
+    (``consolidator.extract_turn_texts``), the index as
+    ``consolidator.user_turn_index`` counts it, the account that asked as the
+    chat store recorded it (Spaces S1-08; None for a message from before).
+    Slash commands are skipped, as the live pipeline skips them. *outside*:
+    what the conversation up to the turn's end had read from outside
+    (``outside_source.turn_sources``), stamped on its episode as a live
+    turn's is. The turn id is its user row's (``agent/turn_identity.py``;
+    ``""`` for a row from before ids)."""
+    from kazma_core.agent.turn_identity import uid_of
     from kazma_core.memory.chat_history import normalize_message
     from kazma_core.memory.consolidator import extract_turn_texts, message_text
     from kazma_core.memory.outside_source import turn_sources
 
-    msgs = [normalize_message(m) for m in messages or []]
-    out: list[tuple[int, str, str, float | None, str | None, list[str]]] = []
+    rows = list(messages or [])
+    msgs = [normalize_message(m) for m in rows]
+    out: list[tuple[int, str, str, float | None, str | None, list[str], str]] = []
     index = 0
     last_question = ""
     when: float | None = None
     author: str | None = None
+    uid = ""
     start = 0
     for end in range(1, len(msgs) + 1):
         msg = msgs[end - 1]
@@ -125,26 +130,47 @@ def _turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str |
             last_question = message_text(msg.get("content"))
             when = epoch_of(msg.get("ts"))
             author = str(msg.get("author") or "") or None
+            uid = uid_of(rows[end - 1]) or uid_of(msg)
         closes = end == len(msgs) or msgs[end].get("role") == "user"
         if not (index and closes and last_question):
             continue  # no question yet, mid-turn, or an attachment-only message
         question, answer = extract_turn_texts(msgs[start:end])  # the turn alone: linear
         if question and not question.startswith("/"):
             # Only this turn's messages (its user message on): its own stamp.
-            out.append((index, question, answer, when, author, turn_sources(msgs[start:end])))
+            out.append((index, question, answer, when, author, turn_sources(msgs[start:end]), uid))
     return out
 
 
-def stored_turns(messages: list[Any]) -> list[tuple[int, str, float | None]]:
-    """``(turn index, question, when)`` of every turn of a stored chat, as
-    this pass reads them (``forget.set_chat_remembered`` names the turns said
-    while a chat was kept out)."""
-    return [(index, question, when) for index, question, _answer, when, _author, _outside in _turns(messages)]
+def stored_turns(messages: list[Any]) -> list[tuple[int, str, float | None, str]]:
+    """``(turn index, question, when, turn id)`` of every turn of a stored
+    chat, as this pass reads them (``forget.set_chat_remembered`` names the
+    turns said while a chat was kept out, ``forget.forget_chat`` every turn
+    of a chat whose past is forgotten)."""
+    return [(index, question, when, uid)
+            for index, question, _answer, when, _author, _outside, uid in _turns(messages)]
 
 
-def _in_memory(conn: sqlite3.Connection, tenant: str, keys: list[str]) -> tuple[Counter, list[str]]:
+def _held_uids(conn: sqlite3.Connection, tenant: str, keys: list[str]) -> set[str]:
+    """The turn ids the conversation's memory holds (2026-12): a memory's --
+    a forgotten one's too -- and the forget ledger's. A stored turn with one
+    of them is in memory or forgotten, whatever its number or question."""
+    from kazma_core.memory.forget import TURN_UID, forgotten_turn_uids
+
+    marks = ",".join("?" for _ in keys)
+    held = {str(r[0]) for r in conn.execute(
+        f"SELECT json_extract(metadata_json, '$.{TURN_UID}') FROM episodes WHERE tenant_id = ? "
+        f"AND session_id IN ({marks}) AND json_valid(metadata_json) "
+        f"AND COALESCE(json_extract(metadata_json, '$.{TURN_UID}'), '') != ''",
+        [tenant, *keys])}
+    return held | forgotten_turn_uids(conn, tenant_id=tenant, keys=keys)
+
+
+def _in_memory(conn: sqlite3.Connection, tenant: str, keys: list[str],
+               claimed: frozenset[str] | set[str] = frozenset()) -> tuple[Counter, list[str]]:
     """The conversation's turns memory holds, counted by question
-    (``forget.question_sha``), and erased-row stubs.
+    (``forget.question_sha``), and erased-row stubs -- for the stored turns
+    with no id. A memory of a turn whose id a stored turn has (*claimed*) is
+    that turn's alone (2026-12), and is not counted for another.
 
     Held: an episode's question, and a turn the forget ledger holds (each
     number once) -- a forgotten turn is held, never missing. The ledger names
@@ -157,15 +183,18 @@ def _in_memory(conn: sqlite3.Connection, tenant: str, keys: list[str]) -> tuple[
     it, and the live copy holds a file's text in a fence where the stored
     chat holds its name; all are the same turn (``limits.turn_key``).
     """
-    from kazma_core.memory.forget import forgotten_turns, question_sha
+    from kazma_core.memory.forget import forgotten_turns, question_sha, turn_uid_of
 
     marks = ",".join("?" for _ in keys)
     held: Counter = Counter()
     stubs: list[str] = []
-    for user, summary in conn.execute(
-        f"SELECT user_text, summary_text FROM episodes WHERE tenant_id = ? AND session_id IN ({marks})",
+    for user, summary, meta in conn.execute(
+        f"SELECT user_text, summary_text, metadata_json FROM episodes WHERE tenant_id = ? "
+        f"AND session_id IN ({marks})",
         [tenant, *keys],
     ):
+        if claimed and turn_uid_of(meta) in claimed:
+            continue
         if user is not None:
             held[question_sha(str(user))] += 1
         elif summary:
@@ -185,31 +214,39 @@ def _reconcile_session(
 
     thread = row["thread_id"] or row["session_id"]
     keys = list(dict.fromkeys(k for k in (thread, row["session_id"]) if k))
-    held, stubs = _in_memory(conn, row["tenant_id"], keys)
+    turns = _turns(row["messages"])
+    # A stored turn with an id is in memory when memory or the ledger holds
+    # its id (2026-12), whatever number or text each copy has; the count by
+    # question below is for the turns stored before ids.
+    uids = _held_uids(conn, row["tenant_id"], keys)
+    held, stubs = _in_memory(conn, row["tenant_id"], keys, {t[6] for t in turns if t[6]})
     fallback = epoch_of(row["updated_at"]) or epoch_of(row["created_at"])
     copied_at = copied.get(thread)
     written = young = 0
     from kazma_core.memory.consolidator import _stamped
-    from kazma_core.memory.forget import question_shas
+    from kazma_core.memory.forget import TURN_UID, question_shas
     from kazma_core.memory.speakers import episode_metadata
 
-    turns = _turns(row["messages"])
     # How many times the chat asked each question: the writer refuses one the
     # ledger holds while memory holds that many of it (forget.refuses_write).
-    asked = Counter(question_shas(t[1])[0] for t in turns)
-    for index, question, answer, when, author, outside in turns:
+    asked = Counter(question_shas(t[1])[0] for t in turns if not t[6])
+    for index, question, answer, when, author, outside, uid in turns:
         if copied_at is not None and (when is None or when < copied_at):
             continue  # said in the space it was copied from
         shas = question_shas(question)
-        stored = next((sha for sha in shas if held[sha] > 0), None)
-        if stored is not None:
-            held[stored] -= 1
-            continue
-        head = question[:200].strip(" ")
-        stub = next((s for s in stubs if s.startswith(head)), None)
-        if stub is not None:
-            stubs.remove(stub)
-            continue
+        if uid:
+            if uid in uids:
+                continue
+        else:
+            stored = next((sha for sha in shas if held[sha] > 0), None)
+            if stored is not None:
+                held[stored] -= 1
+                continue
+            head = question[:200].strip(" ")
+            stub = next((s for s in stubs if s.startswith(head)), None)
+            if stub is not None:
+                stubs.remove(stub)
+                continue
         at = when if when is not None else fallback
         if at is None:
             at = settled_before - 1.0  # a legacy row with no time at all: settled
@@ -227,9 +264,10 @@ def _reconcile_session(
             created_at=at,
             # Its author, as a live turn keeps it (Spaces S1-11): the fact
             # pass below reads it back; none in a shared space files no
-            # first-person fact.
-            metadata=_stamped(episode_metadata(row["tenant_id"], author), outside),
-            asked=asked[shas[0]],
+            # first-person fact. Its id, as the live write keeps it.
+            metadata={**_stamped(episode_metadata(row["tenant_id"], author), outside),
+                      **({TURN_UID: uid} if uid else {})},
+            asked=None if uid else asked[shas[0]],
         ):
             written += 1
     return written, young
@@ -321,6 +359,7 @@ def _extract_facts(
     """
     from kazma_core.memory.belief_extractor import is_filler_turn
     from kazma_core.memory.consolidator import _v2_extract_sync
+    from kazma_core.memory.forget import turn_uid_of
     from kazma_core.memory.task_queue import enqueue_task
 
     attempts = dict(attempts or {})
@@ -345,7 +384,8 @@ def _extract_facts(
         try:
             # The turn's stamp, as the live quick pass gets it.
             _v2_extract_sync(messages, session_id=session, turn=turn, tenant_id=tenant, now=at,
-                             said_by=said_by, outside=episode_sources(meta, user) or None)
+                             said_by=said_by, outside=episode_sources(meta, user) or None,
+                             turn_uid=turn_uid_of(meta))
         except sqlite3.OperationalError:
             raise  # locked or busy: an outage, counted by the runner (Memory audit M20)
         except (sqlite3.Error, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:

@@ -1581,6 +1581,7 @@ def _with_conversation_skeleton(
     were gone. These are the conversation the user sees, kept in order
     between the anchors and the latest message.
     """
+    from kazma_core.agent.turn_identity import carry
     from kazma_core.summarizer import estimate_tokens
 
     picked: list[dict[str, Any]] = []
@@ -1599,7 +1600,7 @@ def _with_conversation_skeleton(
         text = content if len(content) <= _SKELETON_MAX_CHARS else (
             content[:_SKELETON_MAX_CHARS] + " …[shortened by the context trim]"
         )
-        kept = {"role": role, "content": text}
+        kept = carry(m, {"role": role, "content": text})  # the turn's id stays
         cost = estimate_tokens([kept])
         if cost > budget_left:
             break
@@ -1663,7 +1664,10 @@ def contentful_turn_count(msgs: list[dict[str, Any]]) -> int:
 
 
 def normalize_history_messages(raw: list[Any] | None) -> list[dict[str, Any]]:
-    """Project UI/session rows into graph-safe message dicts."""
+    """Project UI/session rows into graph-safe message dicts. A user row keeps
+    its turn's id (``agent/turn_identity.py``; never sent to a model)."""
+    from kazma_core.agent.turn_identity import KEY as TURN_UID
+
     if not raw:
         return []
     out: list[dict[str, Any]] = []
@@ -1685,7 +1689,7 @@ def normalize_history_messages(raw: list[Any] | None) -> list[dict[str, Any]]:
         row = {
             k: v
             for k, v in m.items()
-            if k in ("role", "content", "tool_calls", "tool_call_id", "name")
+            if k in ("role", "content", "tool_calls", "tool_call_id", "name", TURN_UID)
         }
         out.append(row)
     try:
@@ -1728,8 +1732,12 @@ async def build_turn_messages(
     user_text: str,
     system_messages: list[dict[str, Any]] | None = None,
     fallback_history: list[dict[str, Any]] | None = None,
+    turn_uid: str = "",
 ) -> list[dict[str, Any]]:
     """Assemble the full message list for one new user turn.
+
+    *turn_uid*: the turn's id its surface gave its stored row
+    (``agent/turn_identity.py``); the new user message carries it.
 
     Priority:
       1. Checkpoint history when it is the richest source (tool-aware)
@@ -1806,6 +1814,8 @@ async def build_turn_messages(
             else:
                 out = [*to_prepend, *out]
 
+    from kazma_core.agent.turn_identity import stamp
+
     # Avoid double-appending the same user text if last message is identical
     if out:
         last = out[-1]
@@ -1814,7 +1824,10 @@ async def build_turn_messages(
             and last.get("role") == "user"
             and (last.get("content") or "").strip() == (user_text or "").strip()
         ):
+            # The same message sent again: the turn now opening is the one
+            # its stored row names.
+            out[-1] = stamp(dict(last), turn_uid)
             return out
 
-    out.append({"role": "user", "content": user_text})
+    out.append(stamp({"role": "user", "content": user_text}, turn_uid))
     return out

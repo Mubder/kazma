@@ -403,7 +403,7 @@ def test_a_reconciled_web_turn_is_stamped_from_its_replys_tool_calls(lang, rows)
 
     question, answer = CHATS[lang]
     chat = _web_chat(question, answer, parts=rows == "parts", activity=rows == "activity")
-    [(index, q, a, _when, _author, outside)] = _turns(chat)
+    [(index, q, a, _when, _author, outside, _uid)] = _turns(chat)
     assert (index, q, a) == (1, question, answer)
     assert outside == ["page"]
 

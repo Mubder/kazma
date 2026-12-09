@@ -902,6 +902,9 @@ LEDGER_READERS = {
     ("kazma-core/kazma_core/memory/forget.py", "enforce_ledger"): "the rows of forgotten turns",
     ("kazma-core/kazma_core/memory/forget.py", "_replay_turn"): "writes a journaled forgotten turn",
     ("kazma-core/kazma_core/memory/forget.py", "_said_while_kept_out"): "when a chat was kept out",
+    ("kazma-core/kazma_core/memory/forget.py", "forgotten_turn_uids"): "the ids of the turns forgotten in a chat",
+    ("kazma-core/kazma_core/memory/forget.py", "forget_chat"): "writes every stored turn of a forgotten chat (M-11)",
+    ("kazma-core/kazma_core/memory/schema_v2.py", "_ledger_keyed_by_turn_uid"): "rebuilds the ledger with its turn ids",
     ("kazma-ui/kazma_ui/memory_api.py", "<module>"): "the export's 'forgotten' section",
 }
 KEEPOUT_READERS = {

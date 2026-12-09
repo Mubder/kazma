@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Memory: every chat turn has an id, and forgetting keys on it (2026-12-09)
+
+- A turn was named by its number, a count of the user messages in whichever list a writer held, and its question. So a question asked twice in one chat could be written back after one of them was forgotten (in the chat and in a fork of it), a forget took the facts of another turn with the same number and words, and a later turn asking a forgotten question was refused for good. Every turn now gets an id when its message is accepted (the web chat, voice, the chat apps, the CLI, A2A, scheduled tasks), kept on its stored row and on every memory it leaves: the episode, facts, changes, notes, lessons and Time Travel steps. The forget ledger, the writers' check, turn reconcile, forks, the convergence pass and the restore journal name a turn by its id; rows from before keep the question rule. The id never reaches a model.
+- Restoring a memory backup from before a chat's past was forgotten brought back the turns the backup never held. Forgetting a chat's past now ledgers every turn the chat store holds and records them in the journal, so a restore keeps them out.
+
 ## Memory: forgetting holds whatever list numbered the turn (2026-12-09)
 
 - A web turn with an attached file was written to memory twice (the live copy held the file in a fence, turn reconcile's the file's name); the second copy had no outside stamp and came back after the turn was forgotten. Every writer and the forget ledger now name a turn by the user's own words outside fences and attachment stubs, and reconcile stamps a stored file turn as a file.

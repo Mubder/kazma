@@ -353,6 +353,9 @@ _SAID_BY: contextvars.ContextVar[str | None] = contextvars.ContextVar("kazma_bel
 #: The question hash of the turn the write in progress came from
 #: (``forget.TURN_SHA``), read where the row is built.
 _TURN_SHA: contextvars.ContextVar[str | None] = contextvars.ContextVar("kazma_belief_turn_sha", default=None)
+#: The id of the turn the write in progress came from (``forget.TURN_UID``,
+#: 2026-12), read where the row and its changes are built.
+_TURN_UID: contextvars.ContextVar[str] = contextvars.ContextVar("kazma_belief_turn_uid", default="")
 #: When the fact the write in progress records began, as its turn named it
 #: (``mutate_belief``'s *started*), read where the row is built.
 _STARTED: contextvars.ContextVar[str | None] = contextvars.ContextVar("kazma_belief_started", default=None)
@@ -531,6 +534,7 @@ def mutate_belief(
     day_source: dict[str, Any] | None = None,
     corrects: str | None = None,
     source_question: str | None = None,
+    source_turn_uid: str | None = None,
 ) -> dict[str, Any]:
     """Apply a belief mutation per the predicate-type rules.
 
@@ -539,6 +543,11 @@ def mutate_belief(
     a forget takes this turn's facts and never another turn's that carries the
     same number in the chat (a trimmed state counts again from a lower
     number). Without it, the newest memory of that chat and turn names it.
+
+    *source_turn_uid* is that turn's id (``agent/turn_identity.py``,
+    2026-12), kept on the fact (``metadata.turn_uid``, ``forget.TURN_UID``),
+    on its changes and on the day it gives: a forget of the turn takes them
+    by it, whatever number each was filed under, and nothing of another turn.
 
     *started* is when the fact began, as the turn named it (``YYYY``,
     ``YYYY-MM`` or ``YYYY-MM-DD``: "we moved last month"; framework audit
@@ -662,8 +671,14 @@ def mutate_belief(
     result: dict[str, Any] | None = None
     turn_sha, own = _own_source(primary_conn, tenant_id, source_session, source_turn, source_question,
                                 extraction_method, recorded)
+    from kazma_core.memory.forget import TURN_UID
+
+    turn_uid = str(source_turn_uid or "") if source_turn else ""
+    if turn_uid:
+        own[TURN_UID] = turn_uid
     tokens = _bind_write_context(said_by, started, happened, planned, own, day_source, day_sure)
     sha_token = _TURN_SHA.set(turn_sha)
+    uid_token = _TURN_UID.set(turn_uid)
     try:
         with _mutation_lock:
             # W6: the name the subject already uses for the same words and
@@ -830,6 +845,7 @@ def mutate_belief(
     except Exception as exc:
         return _after_failure(exc, result)
     finally:
+        _TURN_UID.reset(uid_token)
         _TURN_SHA.reset(sha_token)
         _unbind_write_context(tokens)
 
@@ -873,6 +889,7 @@ def end_belief(
     source_session: str | None = None,
     source_turn: int | None = None,
     confirms_change: tuple[str, str] | None = None,
+    source_turn_uid: str = "",
 ) -> dict[str, Any]:
     """End a current fact: it stopped being true ("I stopped", "no longer";
     the memory framework audit's part C2, retractions). *now* is when that
@@ -914,7 +931,8 @@ def end_belief(
                 change_id = changes.record_update(
                     primary_conn, tenant_id=tenant_id, subject=str(row[0]), predicate=str(row[1]),
                     old_belief_id=belief_id, old_value=str(row[2] or ""), new_belief_id=None, new_value="",
-                    session=source_session, turn=source_turn, now=recorded, confirms=confirms_change)
+                    session=source_session, turn=source_turn, now=recorded, confirms=confirms_change,
+                    turn_uid=source_turn_uid)
             if began:
                 primary_conn.commit()
             committed = True
@@ -1142,6 +1160,11 @@ def _insert_belief(
         from kazma_core.memory.forget import TURN_SHA
 
         meta[TURN_SHA] = turn_sha
+    turn_uid = _TURN_UID.get()
+    if turn_uid and source_turn:
+        from kazma_core.memory.forget import TURN_UID
+
+        meta[TURN_UID] = turn_uid
     meta.update(_written_day(gained=False))
     try:
         from kazma_core.memory.embedder import get_embedding_model_name
@@ -1504,7 +1527,7 @@ def _note_in_change_log(
                 conn, tenant_id=tenant_id, subject=sub, predicate=pred, old_belief_id=old_id,
                 old_value=str(before["object"] if before else ""), new_belief_id=bid, new_value=obj,
                 session=kw.get("source_session"), turn=kw.get("source_turn"), now=now,
-                confirms=kw.get("confirms_change"), also_closed=also_closed,
+                confirms=kw.get("confirms_change"), also_closed=also_closed, turn_uid=_TURN_UID.get(),
             )
         else:
             changes.answer_pending(conn, tenant_id=tenant_id, subject=sub, predicate=pred, now=now,

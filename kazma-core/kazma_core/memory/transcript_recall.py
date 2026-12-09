@@ -454,15 +454,17 @@ class _Reader:
 
     def _kept(self, session_id: str, thread_id: str, messages: str) -> str:
         """The chat's messages a search may read, or ""."""
-        from kazma_core.memory.forget import forgotten_in_chat
+        from kazma_core.memory.forget import forgotten_in_chat, forgotten_uids_in_chat
 
         # What the user took back stays out (plan U1): a chat they keep out of
-        # memory is skipped, a forgotten turn is not read.
+        # memory is skipped, a forgotten turn is not read -- by its id too
+        # (2026-12), whatever number or words this copy gives it.
         whole, forgotten = forgotten_in_chat(self.tenant_id, (session_id, thread_id))
         if whole:
             return ""
+        uids = forgotten_uids_in_chat(self.tenant_id, (session_id, thread_id)) if forgotten else set()
         if forgotten:
-            messages = _without_turns(messages, forgotten)
+            messages = _without_turns(messages, forgotten, uids)
         since = self._copied_here().get(thread_id or session_id)
         if since is not None:
             # A chat copied here from another space (Spaces S2-12): what was
@@ -611,16 +613,19 @@ def _without_system(messages: str) -> str:
     return json.dumps(kept, ensure_ascii=False) if len(kept) != len(items) else messages
 
 
-def _without_turns(messages: str, forgotten: set[tuple[int, str]]) -> str:
+def _without_turns(messages: str, forgotten: set[tuple[int, str]], uids: set[str] | frozenset[str] = frozenset(),
+                   ) -> str:
     """The chat's stored messages without the turns the user forgot.
 
-    A turn is left out when its number OR its question matches the ledger:
-    a chat edited since may number its turns differently, and hiding one turn
-    too many is the side to err on. Messages that cannot be read are all left
-    out -- which of them were forgotten cannot be told.
+    A turn is left out when its id (*uids*, 2026-12), its number OR its
+    question matches the ledger: a chat edited since may number its turns
+    differently, and hiding one turn too many is the side to err on.
+    Messages that cannot be read are all left out -- which of them were
+    forgotten cannot be told.
     """
     import json
 
+    from kazma_core.agent.turn_identity import uid_of
     from kazma_core.memory.chat_history import normalize_message
     from kazma_core.memory.consolidator import message_text
     from kazma_core.memory.forget import held_question
@@ -639,7 +644,8 @@ def _without_turns(messages: str, forgotten: set[tuple[int, str]]) -> str:
         msg = normalize_message(item)
         if msg.get("role") == "user":
             turn += 1
-            skipping = turn in numbers or held_question(forgotten, message_text(msg.get("content")))
+            skipping = (turn in numbers or held_question(forgotten, message_text(msg.get("content")))
+                        or (uid_of(item) or uid_of(msg)) in uids)
         if not skipping:
             kept.append(item)
     return json.dumps(kept, ensure_ascii=False)
