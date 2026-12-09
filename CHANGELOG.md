@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: an old /long record is still Long (2026-12-09)
+
+- A stored `long_task` record from the old command (`research`, `deep`, `chat`, `custom`, including one written on the live install on 9 Dec) was read as Standard. A unified record (`preset: mission`, `unified: true`) was read as Long. An enabled old preset is Long. `unified` is Unrestricted. Other old fields are ignored.
+
 ## Long tasks: a running task is not cut off at Settings' 15 rounds (2026-12-09)
 
 - `/long` stored a preset, and the task froze that preset's step budget, but the turn still stopped at Settings `agent.max_iterations` (default 15) with `max_iter`. A Long task died with most of its 300 steps unused, and Standard and Unrestricted did too. The hop count is now the chat's task preset when that count is higher than Settings' own hop count, on the web chat and the chat apps. Settings' round count still stops a turn that has no task, and it is never lowered. A running task under its step budget is not stopped for `max_iter`; the step budget is the stop.

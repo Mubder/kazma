@@ -3,8 +3,10 @@
 ``/long`` (and the composer's Long button, and ``mission``) chooses Long.
 ``/unrestricted`` chooses Unrestricted. ``/long off`` returns to Standard.
 The record is the settings key ``long_task.{holder}`` — the same key and
-Spaces rule as before — and it holds only ``preset``, ``actor`` and ``since``.
-No record means Standard.
+Spaces rule as before — and a new record holds only ``preset``, ``actor``
+and ``since``. No record means Standard. An older record is read once:
+an enabled preset of ``research``, ``deep``, ``chat`` or ``custom`` is
+Long, and ``unified`` is Unrestricted. Other old fields are ignored.
 
 The YOLO grant ``/unrestricted`` also arms lives in ``safety.yolo`` with its
 own expiry. This module does not touch it.
@@ -40,12 +42,40 @@ def _record_key(thread_id: str | None) -> str:
     return f"long_task.{key_holder}" if key_holder else ""
 
 
+# Names the old ``/long`` command stored. An enabled one is Long now.
+_OLD_LONG_PRESETS = frozenset({"research", "deep", "chat", "custom"})
+
+
 def _normalize(preset: str | None) -> str:
     norm = str(preset or "").strip().lower()
     if norm == "mission":
         return "long"
     if norm in _PRESETS:
         return norm
+    return "standard"
+
+
+def _flag_on(raw: Any) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _read_preset(raw: dict[str, Any]) -> str:
+    """Map a stored record to standard, long or unrestricted.
+
+    A current record is its ``preset``. An old enabled preset (``research``,
+    ``deep``, ``chat``, ``custom``) is Long. ``unified`` is Unrestricted.
+    Every other old field is ignored.
+    """
+    if _flag_on(raw.get("unified")):
+        return "unrestricted"
+    preset = str(raw.get("preset") or "").strip().lower()
+    if preset in _PRESETS or preset == "mission":
+        return _normalize(preset)
+    enabled = raw.get("enabled", True)
+    if preset in _OLD_LONG_PRESETS and _flag_on(enabled):
+        return "long"
     return "standard"
 
 
@@ -61,7 +91,7 @@ def chat_preset(thread_id: str | None) -> str:
     raw = get_config_store().get(key)
     if not isinstance(raw, dict):
         return "standard"
-    return _normalize(str(raw.get("preset") or ""))
+    return _read_preset(raw)
 
 
 def set_chat_preset(thread_id: str, preset: str, *, actor: str = "unknown") -> str:
