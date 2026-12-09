@@ -6,8 +6,9 @@
   `<meta name="kazma-install-settings">`, `auth.install_settings_here`),
   and the template does not show the panel to a member (the same test,
   `install_settings_here()`). Admin-only is the role table
-  (`platform_rbac.role_allows`), a handler that asks for the admin, or
-  the swarm's role table. A page the person's role may not open is a
+  (`platform_rbac.role_allows`), a handler that asks for the admin, the
+  swarm's role table, or an install route outside
+  `auth.MEMBER_INSTALL_ROUTES` (2026-12, §70 (1)). A page the person's role may not open is a
   refusal page in their language, not JSON (`auth._role_refusal`), and
   the menu does not offer it (`nav_menu` `shown_when="admin"`), nor do the
   shortcuts and the command palette (`search_pages` `admin: true`); its

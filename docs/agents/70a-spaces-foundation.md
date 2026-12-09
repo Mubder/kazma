@@ -626,6 +626,22 @@ an install with one account behaves as before.
   content columns), and **every route its scope** (`kazma_ui/route_scopes.py`:
   `install`, `space`, `account`, `open`). A new store or route with neither
   fails `tests/test_store_space_rules.py` / `tests/test_route_scopes.py`.
+- **An install route is the admin's once Spaces is enforced** (2026-12,
+  `auth.kept_from_the_install`, asked by `auth.principal_allows`, the
+  middleware's one role rule): a principal below admin -- a member's
+  sign-in, an API token below admin -- is refused every `install` route
+  but those `auth.MEMBER_INSTALL_ROUTES` declares, each with why (a page in
+  a member's own menu that shows no other space's data, or a route that
+  checks the caller against the space it names). The role table alone let a
+  member start a whole-install backup, pull models, read the hardening
+  report and change the owner's vulnerability reports. A new install route
+  is the admin's by default; a page that calls one asks
+  `kazmaInstallSettings()` first (UI 3). An install route the sign-in gate
+  passes before any role is read is declared with what holds it. Gate:
+  `tests/test_member_install_routes.py` (every install route of the built
+  app, walked with a real member's session through the whole middleware
+  stack, no handler run; today's rule as the control). Not enforced,
+  nothing changes.
 - **A sign-in is an account, or none** (`kazma_ui/space_binding.account_of`):
   the shared secret, an API token and the loopback auto-login are the
   owner's account; a local user's session is that user's; an OIDC session

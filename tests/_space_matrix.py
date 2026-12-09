@@ -250,7 +250,6 @@ PENDING_TOOLS: dict[str, str] = _flatten(_PENDING_TOOLS_BY_ITEM)
 NOT_IN_THE_MATRIX: dict[str, str] = {
     "tool:plan_research_queries": "a model call on the topic it is given; it reads and keeps nothing",
     "tool:critique_synthesis_gaps": "a model call on the text it is given; it reads and keeps nothing",
-    "tool:research_readiness": "the install's search and fetch health; it shows no space's research",
     "tool:read_url": (
         "fetches a public page; its cache holds public pages by address and policy, no space's words "
         "(saving a page is read_url_to_file, S1-19)"

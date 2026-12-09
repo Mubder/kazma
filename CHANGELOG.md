@@ -6,6 +6,12 @@
 - Disabling an account changed no membership, so nothing heard of it: Web Push and approval pushes kept going to it, its approvers and space owners were still asked, and its sockets stayed open. A disable is now a departure from each of the person's spaces: their work there ends, pushes skip them, a disabled approver or owner is passed over for the admin, and their sockets close.
 - One rule, `identity.may_act_here` (the account exists and is enabled, it is a member, the space is not being erased), is asked by every send, push and work door, the finish of an OAuth sign-in included; membership alone decides only what a forget replay keeps and a signed-in request's door (a disabled account holds no session).
 
+## Spaces: the install's routes are the admin's, and crawl jobs follow their space (2026-12-09)
+
+- Once Spaces was on, a member still reached about a hundred of the install's routes: they could start a whole-install backup, pull models onto the machine without limit, read the hardening report, file and change the owner's vulnerability reports, ask Firecrawl with the install's key, and read the health details, counters, model profiles, swarm templates and chat-app monitor. A member, or an API token below admin, is now refused every install route except the few their own pages need, each declared with why. Their pages stop asking for the rest. With Spaces off nothing changes.
+- A model pull runs one at a time (a second is answered "busy") and the route takes three a minute.
+- The research readiness check and its route listed every space's crawl and research jobs, and the readiness tool read any job by its id, including its seed, pages and folder. Every reader of the crawl journal now passes the caller's own jobs, and another space's job answers as an unknown one. Refreshing the Firecrawl balance from a turn is the admin's.
+
 ## Approvals: a tool that sends something out asks, and MCP servers ask in a shared space (2026-12-09)
 
 - `send_approval_request` sent model-written text to any chat the model named, and `x_upload_media` sent a workspace file to X, both with no card, while `send_message` and `dispatch_notification`, the same send, asked. A tool whose effect is outbound, running code or acting as someone now asks unless a declared table says why not. `x_upload_media` asks. `send_approval_request` names no recipient: it asks the person's own conversation, its title up to 500 characters.
