@@ -491,3 +491,76 @@ async def test_the_check_redraws_the_plan_card_when_it_closes_steps(runtime_on):
     body = src[src.index("async def _save_ledger("):]
     body = body[: body.index("\ndef ")]
     assert src.count("get_ledger_store().save") == body.count("get_ledger_store().save") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_task_finished_this_turn_is_not_sent_back_to_plan(runtime_on):
+    """The task finished, so no record was active, and the no-plan bounce
+    read that as "no plan": told to plan, the model answered a second time
+    that all four steps were done (live burn-in, 2026-12-09). A turn that
+    called task_plan is not bounced; the same turn without that call still
+    is (the control)."""
+    from kazma_core.agent.state import NodeName
+    from kazma_core.agent.task_check import task_check_node
+    from kazma_core.agent.task_ledger import LedgerStep, get_ledger_store
+
+    store = get_ledger_store()
+    led = store.get_or_create("t-finished")
+    led.task_id, led.task_state = "task-finished", "done"
+    led.steps = [LedgerStep(text="Clock", status="done", id="s1", kind="read")]
+    led.complete()
+    store.save(led)
+    plan_call = {"role": "assistant", "content": "", "tool_calls": [
+        {"id": "call_1", "type": "function", "function": {"name": "task_plan", "arguments": "{}"}}]}
+    plan_result = {"role": "tool", "tool_call_id": "call_1", "content": "ok"}
+    answer = {"role": "assistant", "content": "It is 02:46 in Kuwait; Python 3.15.2 and Node 26.14.0 are current."}
+    for messages, bounced in (
+        ([{"role": "user", "content": _SEVERAL}, plan_call, plan_result, answer], False),
+        ([{"role": "user", "content": _SEVERAL}, answer], True),
+    ):
+        res = await task_check_node({"thread_id": "t-finished", "iteration": 6,
+                                     "max_iterations": 15, "messages": messages})
+        assert (res["next_node"] == NodeName.SUPERVISOR) is bounced, res.get("next_node")
+
+
+def test_the_card_shows_a_task_that_finished_in_the_turn(runtime_on):
+    """A finished task is no longer active, so its last change (the final
+    step done) never reached the card, which kept that step running (live
+    burn-in, 2026-12-09). Read with the turn's start, the card shows it; a
+    task that ended before the turn began does not show (the control)."""
+    import time
+
+    from kazma_core.agent.plan_card import frame_for
+    from kazma_core.agent.task_ledger import LedgerStep, get_ledger_store
+
+    turn_start = time.time()
+    store = get_ledger_store()
+    led = store.get_or_create("t-card-done")
+    led.task_id, led.task_state = "task-card-done", "done"
+    led.steps = [LedgerStep(text="Clock", status="done", id="s1", kind="read"),
+                 LedgerStep(text="Summary", status="done", id="s2", kind="synthesis")]
+    led.complete()
+    store.save(led)
+    frame = frame_for("t-card-done", since=turn_start)
+    assert frame is not None and [s["status"] for s in frame["steps"]] == ["done", "done"]
+    assert frame_for("t-card-done") is None
+    assert frame_for("t-card-done", since=time.time() + 60) is None
+
+
+def test_every_plan_reader_in_a_turn_passes_its_start():
+    """The class: every reader of the card during a turn names when the turn
+    began, or a task that finishes in it loses its last change."""
+    readers = {
+        "kazma-ui/kazma_ui/sse_chat/_streaming.py": "to_thread(frame_for, thread_id, since=since)",
+        "kazma-gateway/kazma_gateway/agent_handler/graph.py": "to_thread(frame_for, thread_id, since=_plan_since)",
+        "kazma-core/kazma_core/cli/ask.py": "to_thread(cli_event, tid, _plan_lang, since=_plan_since)",
+        "kazma-ui/kazma_ui/a2a_api.py": 'to_thread(frame_for, f"a2a-{task.id}", since=0.0)',
+    }
+    for rel, call in readers.items():
+        src = (ROOT / rel).read_text(encoding="utf-8")
+        assert call in src, rel
+        reads = [ln for ln in src.splitlines() if "to_thread(frame_for" in ln or "to_thread(cli_event" in ln]
+        assert reads and all("since=" in ln for ln in reads), (rel, reads)
+    streaming = (ROOT / "kazma-ui/kazma_ui/sse_chat/_streaming.py").read_text(encoding="utf-8")
+    assert streaming.count("_task_plan_frame(thread_id)") == 0
+    assert streaming.count("_task_plan_frame(thread_id, _plan_since)") == 4

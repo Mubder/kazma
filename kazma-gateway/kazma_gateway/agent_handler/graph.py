@@ -2297,10 +2297,12 @@ def create_graph_handler(
                 _plan_ctx = msg.context_metadata or {}
                 _plan_target = str(_plan_ctx.get("chat_id") or _plan_ctx.get("channel_id") or "")
                 _plan_lock = asyncio.Lock()
+                # The card also shows a task that finished in this turn.
+                _plan_since = time.time()
 
                 async def _push_plan(finished: bool = False) -> None:
                     async with _plan_lock:
-                        frame = await asyncio.to_thread(frame_for, thread_id)
+                        frame = await asyncio.to_thread(frame_for, thread_id, since=_plan_since)
                         if not frame:
                             return
                         adapter = manager.adapter_named(msg.platform)

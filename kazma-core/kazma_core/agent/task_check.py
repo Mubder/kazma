@@ -146,6 +146,25 @@ def _is_successful_tool_result(tr: dict[str, Any]) -> bool:
 _LEADING_NAME = re.compile(r"[a-z_][a-z0-9_]*")
 
 
+def _planned_this_turn(messages: list[dict[str, Any]]) -> bool:
+    """Whether the model called ``task_plan`` in the running turn.
+
+    A task that finished in this turn leaves no active record, and the
+    no-plan bounce read that as "no plan": the model, told to plan a task it
+    had just finished, answered a second time that all its steps were done
+    (live burn-in, 2026-12-09).
+    """
+    from kazma_core.agent.plan_fence import running_turn
+
+    for m in running_turn(messages):
+        if not isinstance(m, dict):
+            continue
+        for tc in m.get("tool_calls") or []:
+            if isinstance(tc, dict) and str((tc.get("function") or {}).get("name") or tc.get("name") or "") == "task_plan":
+                return True
+    return False
+
+
 async def _save_ledger(ledger: TaskLedger) -> None:
     """Save the task's record and redraw its plan card. Every save of the
     check comes here: it marks steps done when it verifies them, and only the
@@ -549,7 +568,7 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
 
             bounced = int((ledger.counters or {}).get("no_plan_bounce", 0) if ledger is not None else 0)
             bounced = max(bounced, int(state.get("no_plan_bounce", 0) or 0))
-            if bounced == 0 and has_several_asks(user_text):
+            if bounced == 0 and has_several_asks(user_text) and not _planned_this_turn(messages):
                 if ledger is not None:
                     ledger.counters["no_plan_bounce"] = 1
                     await _save_ledger(ledger)

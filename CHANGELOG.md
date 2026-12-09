@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Long tasks: a task that finishes in the turn shows its last step and is not sent back to plan (2026-12-09)
+
+- The plan card, in the web chat, the chat apps, the CLI and A2A, reads a task that finished during the turn: a finished task is no longer active, so its last change never reached the card, which kept the final step running (live burn-in).
+- The no-plan bounce skips a turn that called `task_plan`: after a task finished, the check read "no active task" as "no plan", and the model answered a second time that all its steps were done.
+
 ## Long tasks: the plan card shows the steps the check closed (2026-12-09)
 
 - Every save of the task check redraws the plan card. The check marks steps done when it verifies them, but only the plan tool's own saves redrew the card, so a finished task still showed its first step running (live burn-in).

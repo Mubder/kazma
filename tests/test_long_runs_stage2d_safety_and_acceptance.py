@@ -438,8 +438,12 @@ async def test_stage2_no_plan_bounce_then_records_plan_en_and_ar(tmp_path, monke
             persist=False,
         )
         assert llm.saw_bounce_note
+        # The note the model planned from, in the person's language. Since
+        # the plan-first note (2026-12-09) that is the first hop's note; the
+        # Arabic check passed only on a second bounce after the task had
+        # finished, the bug this run removed (live burn-in, 2026-12-09).
         if lang == "ar":
-            assert "task_plan" in llm.saw_bounce_note and "خطة" in llm.saw_bounce_note
+            assert "task_plan" in llm.saw_bounce_note and "خطوات" in llm.saw_bounce_note
         else:
             assert "task_plan" in llm.saw_bounce_note and "plan" in llm.saw_bounce_note
         hist = tl.get_ledger_store().history(tid, limit=1)
