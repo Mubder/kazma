@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Spaces: the install's routes are the admin's, and crawl jobs follow their space (2026-12-09)
+
+- Once Spaces was on, a member still reached about a hundred of the install's routes: they could start a whole-install backup, pull models onto the machine without limit, read the hardening report, file and change the owner's vulnerability reports, ask Firecrawl with the install's key, and read the health details, counters, model profiles, swarm templates and chat-app monitor. A member, or an API token below admin, is now refused every install route except the few their own pages need, each declared with why. Their pages stop asking for the rest. With Spaces off nothing changes.
+- A model pull runs one at a time (a second is answered "busy") and the route takes three a minute.
+- The research readiness check and its route listed every space's crawl and research jobs, and the readiness tool read any job by its id, including its seed, pages and folder. Every reader of the crawl journal now passes the caller's own jobs, and another space's job answers as an unknown one. Refreshing the Firecrawl balance from a turn is the admin's.
+
 ## Memory: every chat turn has an id, and forgetting keys on it (2026-12-09)
 
 - A turn was named by its number, a count of the user messages in whichever list a writer held, and its question. So a question asked twice in one chat could be written back after one of them was forgotten (in the chat and in a fork of it), a forget took the facts of another turn with the same number and words, and a later turn asking a forgotten question was refused for good. Every turn now gets an id when its message is accepted (the web chat, voice, the chat apps, the CLI, A2A, scheduled tasks), kept on its stored row and on every memory it leaves: the episode, facts, changes, notes, lessons and Time Travel steps. The forget ledger, the writers' check, turn reconcile, forks, the convergence pass and the restore journal name a turn by its id; rows from before keep the question rule. The id never reaches a model.

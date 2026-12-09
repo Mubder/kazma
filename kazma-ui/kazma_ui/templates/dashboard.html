@@ -195,11 +195,13 @@
           <summary>{{ t('runs.history_title') }}</summary>
           <div id="runs-history-list" class="runs-incidents"></div>
         </details>
+        {% if (install_settings_here is not defined or install_settings_here()) %}{# one setting of the install's #}
         <details id="runs-runbooks" class="runs-fold">
           <summary>{{ t('runs.runbooks_title') }}</summary>
           <p class="runs-note">{{ t('runs.runbooks_hint') }}</p>
           <div id="runs-runbook-list" class="runs-runbook-list"></div>
         </details>
+        {% endif %}
       </div>
     </section>
   </div>
