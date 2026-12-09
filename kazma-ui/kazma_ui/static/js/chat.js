@@ -9716,16 +9716,16 @@
       var parts = (ctx && ctx.doc && ctx.doc.parts) || [];
       // A task_plan row painted before its plan card arrived. The card is
       // its view now, and a reload never builds the row.
+      // Only a tool row of that name; a header or a decision never goes.
       var TDd = window.KazmaTurnDocument;
-      if (key !== 'text') {
-        if (!TDd || typeof TDd.partKey !== 'function') return false;
+      if (key !== 'text' && TDd && typeof TDd.partKey === 'function') {
         for (var j = 0; j < parts.length; j++) {
           var q = parts[j];
           if (q && q.type === 'tool' && String(q.name || '') === 'task_plan'
               && TDd.partKey(q) === key) return true;
         }
-        return false;
       }
+      if (key !== 'text') return false;
       for (var i = 0; i < parts.length; i++) {
         var p = parts[i];
         // Stretches own the words. The adopted `.message-text` is the
