@@ -137,6 +137,9 @@ INSTALL: dict[str, str] = {
         "the supervisor's list of every space's tasks, with nothing bound only",
     "kazma-ui/kazma_ui/health.py::check_database":
         "a ping: whether the database answers, no row of any space",
+    "kazma-core/kazma_core/spaces/space_data.py::_pg_run":
+        "one space's count, export or erase, by the space's own WHERE, as the tables' owner: the space role "
+        "may not delete an append-only table's rows, and a space being erased binds nothing",
 }
 
 #: A form that names a space: ``file::function`` -> where the space comes from.

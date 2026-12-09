@@ -337,9 +337,23 @@ def _rule(store: str, table: str) -> MoveRule:
     return rule
 
 
-def _logical_store(name: str, path: Path) -> str | None:
+def _postgres_install() -> bool:
+    """Whether this install keeps shared state, or memory's copy, in Postgres:
+    a bundle carries SQLite stores only, so no space moves out or in there
+    (a space's count, export and erase walk Postgres: ``space_data``)."""
+    from kazma_core.db.backend import is_postgres
+    from kazma_core.memory.state_backend import mirrors_to_postgres
+
+    return is_postgres() or mirrors_to_postgres()
+
+
+def _logical_store(name: str, path: Path | None) -> str | None:
     """The name a row store travels under: checkpoints under one name; a
-    store kept only for tests or a repair copy, None (never moved)."""
+    store kept only for tests or a repair copy, None (never moved); a
+    Postgres table (no file), None: a bundle carries SQLite stores only, and
+    a Postgres install moves no space (:func:`_postgres_install`)."""
+    if path is None:
+        return None
     if name in ("checkpoints.db", "checkpoints_*.db"):
         return CHECKPOINTS
     if "*" in name:
@@ -674,35 +688,28 @@ def _pointers(value: Any) -> Iterator[str]:
 
 def _space_settings(space: str, staying: set[str], secret_names: set[str],
                     left_out: dict[str, int]) -> dict[str, dict[str, Any]]:
-    """The space's settings that move, as stored, each with its category:
-    its connections' settings (a connection that stays leaves all of them,
-    and one holding a value an import would refuse stays, counted) and its
-    entries of the mappings kept by space (an extra mail account that stays
-    leaves its entry)."""
-    from kazma_core.config_store import get_config_store
-
+    """The space's settings that move, as stored (``space_data.space_settings``,
+    never resolved), each with its category: its connections' settings (a
+    connection that stays leaves all of them, and one holding a value an
+    import would refuse stays, counted) and its entries of the mappings kept
+    by space (an extra mail account that stays leaves its entry)."""
     found: dict[str, dict[str, Any]] = {}
-    for category, group in get_config_store().get_all().items():
-        for key, value in group.items():
-            base = _moved_setting(key, space)
-            if base is not None:
-                if _setting_group(base) in staying or any(p not in secret_names for p in _pointers(value)):
-                    continue
-                if not _holds_what_it_should(base, value):
-                    left_out["settings"] = left_out.get("settings", 0) + 1
-                    continue
-                found[key] = {"category": category, "value": value}
-            elif key in _MAPPINGS:
-                holder = value
-                for step in _MAPPINGS[key]:
-                    holder = holder.get(step) if isinstance(holder, dict) else None
-                if not isinstance(holder, dict) or space not in holder:
-                    continue
-                entry = holder[space]
-                if key == "email.accounts_by_space" and isinstance(entry, list):
-                    entry = [a for a in entry if not (isinstance(a, dict)
-                                                       and f"email.account.{a.get('alias')}" in staying)]
-                found[key] = {"category": category, "value": {space: entry}}
+    for key, held in space_data.space_settings(space, []).items():
+        category, value = held["category"], held["value"]
+        base = _moved_setting(key, space)
+        if base is not None:
+            if _setting_group(base) in staying or any(p not in secret_names for p in _pointers(value)):
+                continue
+            if not _holds_what_it_should(base, value):
+                left_out["settings"] = left_out.get("settings", 0) + 1
+                continue
+            found[key] = {"category": category, "value": value}
+        elif key in _MAPPINGS:
+            entry = value[space]
+            if key == "email.accounts_by_space" and isinstance(entry, list):
+                entry = [a for a in entry if not (isinstance(a, dict)
+                                                   and f"email.account.{a.get('alias')}" in staying)]
+            found[key] = {"category": category, "value": {space: entry}}
     return found
 
 
@@ -916,6 +923,8 @@ def export_bundle(space: str, target: Path, password: str, *, by: str) -> dict[s
     bundle's manifest (counts only)."""
     from kazma_core.security.sealed_file import MIN_PASSWORD, SealedWriter
 
+    if _postgres_install():
+        raise SpaceMoveRefused("postgres_not_yet", 409, "Moving a space out is not done on a Postgres install yet.")
     found = space_data._checked(space)
     if found.get("personal_of"):
         raise SpaceMoveRefused(
@@ -2046,14 +2055,12 @@ def _settle() -> list[str]:
 def import_bundle(source: Path, password: str, *, owner: str, by: str) -> dict[str, Any]:
     """Take the space in *source* into this install, owned by *owner*. *by*
     is the admin doing it. Returns what was taken (counts)."""
-    from kazma_core.db.backend import is_postgres
-    from kazma_core.memory.state_backend import mirrors_to_postgres
     from kazma_core.security.sealed_file import SealedFileRefused, SealedReader
     from kazma_core.spaces import identity, people
 
     if not spaces_enforced():
         raise SpaceMoveRefused("spaces_off", 409, "A space is brought in once Spaces is on for this install.")
-    if is_postgres() or mirrors_to_postgres():
+    if _postgres_install():
         raise SpaceMoveRefused("postgres_not_yet", 409, "Bringing a space in is not done on a Postgres install yet.")
     if not identity.is_admin_account(by):
         raise SpaceMoveRefused("admin_only", 403, "Only the admin brings a space in.")

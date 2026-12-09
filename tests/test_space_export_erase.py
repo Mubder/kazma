@@ -281,14 +281,72 @@ def test_control_a_table_with_no_rule_refuses_the_count(world) -> None:
             conn.commit()
 
 
-def test_a_postgres_copy_of_memory_refuses_until_it_is_walked(world, monkeypatch) -> None:
-    from kazma_core.memory import state_backend
+def test_a_postgres_copy_of_memory_that_cannot_be_reached_refuses_and_changes_nothing(world, monkeypatch) -> None:
+    """Memory's Postgres copy is walked with the rest (2026-12: until then
+    every count, export and erase on such an install refused, and a deleted
+    person's space could never be erased). One that cannot be reached
+    refuses the count and the erase, the erase before anything changes: the
+    space is not closed, and every word is where it was."""
+    from kazma_core.memory import backends
 
-    monkeypatch.setattr(state_backend, "mirrors_to_postgres", lambda cfg=None: True)
+    away = "postgresql://kazma@127.0.0.1:1/kazma_away"
+    cfg = backends.get_backends_cfg()
+    monkeypatch.setattr(backends, "get_backends_cfg",
+                        lambda: {**cfg, "state": {"provider": "postgres", "url": away}})
+    assert [part.name for part in space_data._pg_parts()] == ["postgres-memory"]
+    before = _where_word(world["words"][A])
     for call in (lambda: space_data.count_space(A), lambda: space_data.erase_space(A, by=OWNER_ACCOUNT_ID)):
         with pytest.raises(space_data.SpaceDataRefused) as refused:
             call()
-        assert refused.value.code == "postgres_not_yet"
+        assert refused.value.code == "database_unavailable"
+    assert not identity.read_registry()["spaces"][A].get("erasing_at")
+    assert _where_word(world["words"][A]) == before
+
+
+class _Neo4j:
+    """Memory's Neo4j copy, as ``graph_backend.neo4j_target`` gives it."""
+
+    def __init__(self, *, answers: bool = True, keeps: bool = False) -> None:
+        self.answers, self.keeps, self.cleared = answers, keeps, []
+
+    def reachable(self) -> tuple[bool, str]:
+        return self.answers, "" if self.answers else "refused"
+
+    def clear_tenant_edges(self, *, tenant_id: str) -> int:
+        self.cleared.append(tenant_id)
+        return 3
+
+    def iter_tenant_edges(self, tenant_id: str):
+        return iter([{"bid": "b1", "install": None}] if self.keeps else [])
+
+
+def test_an_erase_takes_the_spaces_edges_out_of_neo4j(world, monkeypatch) -> None:
+    """Memory's Neo4j copy held the space's facts as edges after an erase
+    (2026-12): they go by the space's tenant, and the copy is read again."""
+    neo = _Neo4j()
+    monkeypatch.setattr("kazma_core.memory.graph_backend.neo4j_target", lambda: (neo, "ok", "t"))
+    erased = space_data.erase_space(A, by=OWNER_ACCOUNT_ID)
+    assert neo.cleared == [A] and erased["graph"] == 3
+
+
+@pytest.mark.parametrize("neo", [_Neo4j(answers=False), None], ids=["unreachable", "no_driver"])
+def test_a_neo4j_that_cannot_be_reached_refuses_the_erase_before_anything_changes(world, monkeypatch, neo) -> None:
+    monkeypatch.setattr("kazma_core.memory.graph_backend.neo4j_target",
+                        lambda: (neo, "ok" if neo else "driver_missing", "t"))
+    before = _where_word(world["words"][A])
+    with pytest.raises(space_data.SpaceDataRefused) as refused:
+        space_data.erase_space(A, by=OWNER_ACCOUNT_ID)
+    assert refused.value.code == "graph_unavailable"
+    assert not identity.read_registry()["spaces"][A].get("erasing_at")
+    assert _where_word(world["words"][A]) == before
+
+
+def test_an_edge_left_in_neo4j_keeps_the_space_to_be_erased_again(world, monkeypatch) -> None:
+    neo = _Neo4j(keeps=True)
+    monkeypatch.setattr("kazma_core.memory.graph_backend.neo4j_target", lambda: (neo, "ok", "t"))
+    with pytest.raises(space_data.SpaceDataRefused) as refused:
+        space_data.erase_space(A, by=OWNER_ACCOUNT_ID)
+    assert refused.value.code == "graph_unavailable"
     assert A in identity.read_registry()["spaces"]
 
 

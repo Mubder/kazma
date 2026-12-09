@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Spaces: a space is exported and erased on Postgres, and its export holds no secret (2026-12-09)
+
+- On an install whose shared state, or only memory's copy, is in Postgres, counting, exporting and erasing a space was refused, so a member could not take their data and a deleted person's chats, checkpoints, memories and documents could never be erased. The walk now reads every one of Kazma's Postgres tables by the space rule the second lock enforces (or keeps it, with why), memory's copy and pgvector's table wherever they are, and memory's Neo4j copy by tenant, each database's rows in one transaction; the SQLite stores such an install keeps are walked as before. A database or Neo4j that cannot be reached refuses the erase before anything changes. Moving a space to or from another install stays refused on Postgres.
+- A space's export wrote its settings through the resolving read: the token of an account a member connected came out in `settings.json` in plain text, for the space's owner to download. A space's settings are now read as stored for the count, the export, the erase and the move, and the export writes each secret as `{"secret": true}`.
+
 ## Memory: every chat turn has an id, and forgetting keys on it (2026-12-09)
 
 - A turn was named by its number, a count of the user messages in whichever list a writer held, and its question. So a question asked twice in one chat could be written back after one of them was forgotten (in the chat and in a fork of it), a forget took the facts of another turn with the same number and words, and a later turn asking a forgotten question was refused for good. Every turn now gets an id when its message is accepted (the web chat, voice, the chat apps, the CLI, A2A, scheduled tasks), kept on its stored row and on every memory it leaves: the episode, facts, changes, notes, lessons and Time Travel steps. The forget ledger, the writers' check, turn reconcile, forks, the convergence pass and the restore journal name a turn by its id; rows from before keep the question rule. The id never reaches a model.
