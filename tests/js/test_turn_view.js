@@ -620,6 +620,29 @@ function feed(events, turnId) {
     broken.isConnected !== false && env.view.elFor("turn-43") !== broken);
 }
 
+// A task_plan row painted live before its plan card arrived is dropped once
+// the card is planned; any other unplanned tool row is kept. Driven through
+// the real chat.js discard rule.
+{
+  const chatSrc = fs.readFileSync(
+    path.join(__dirname, "..", "..", "kazma-ui", "kazma_ui", "static", "js", "chat.js"), "utf8"
+  ).replace(/\r\n/g, "\n");
+  const at = chatSrc.indexOf("discard: function(key, node, ctx) {");
+  const stop = chatSrc.indexOf("\n    },\n", at);
+  assert("discard is extractable", at > 0 && stop > at);
+  const discard = new Function(
+    "window", "_answerFromDoc",
+    "return function" + chatSrc.slice(at + "discard: function".length, stop) + "\n};"
+  )({ KazmaTurnDocument: TD }, () => true);
+  const planPart = { type: "tool", name: "task_plan", call_id: "p1", state: "done" };
+  const otherPart = { type: "tool", name: "web_search", call_id: "w1", state: "done" };
+  const ctx = { doc: { parts: [planPart, otherPart, { type: "plan", steps: [{ title: "a" }] }] } };
+  assert("a stale task_plan row is discarded",
+    discard(TD.partKey(planPart), null, ctx) === true);
+  assert("another unplanned tool row is kept",
+    discard(TD.partKey(otherPart), null, ctx) === false);
+}
+
 {
   const env = newEnv();
   const bubble = env.assistantBubble({ turnId: "t1" });

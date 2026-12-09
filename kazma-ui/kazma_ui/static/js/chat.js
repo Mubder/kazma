@@ -9712,8 +9712,19 @@
       // The folded panel is gone. A node left from an older paint is not
       // the flow, and keeping it shows the narration twice.
       if (key === 'workbench') return true;
-      if (key !== 'text') return false;
       var parts = (ctx && ctx.doc && ctx.doc.parts) || [];
+      // A task_plan row painted before its plan card arrived. The card is
+      // its view now, and a reload never builds the row.
+      var TDd = window.KazmaTurnDocument;
+      if (key !== 'text') {
+        if (!TDd || typeof TDd.partKey !== 'function') return false;
+        for (var j = 0; j < parts.length; j++) {
+          var q = parts[j];
+          if (q && q.type === 'tool' && String(q.name || '') === 'task_plan'
+              && TDd.partKey(q) === key) return true;
+        }
+        return false;
+      }
       for (var i = 0; i < parts.length; i++) {
         var p = parts[i];
         // Stretches own the words. The adopted `.message-text` is the
