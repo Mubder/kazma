@@ -1100,7 +1100,12 @@ jobs:
             # The turn flow (2026-12-09): narration, tool, narration, tool,
             # answer. Shown text never shrinks or changes container.
             # English and Arabic. A planted fold and a planted overlap fail.
-            tests/e2e/test_turn_flow_browser.py
+            tests/e2e/test_turn_flow_browser.py \
+            # The message action chips (2026-12-09): icon, colour and name
+            # on both bubbles, English and Arabic, light and dark. The
+            # reaction pair survives a reload. Copy shows a check. Read
+            # aloud fills while it is speaking.
+            tests/e2e/test_message_actions_browser.py
           )
           python scripts/ci_shards.py e2e --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
             --durations-json "$RUNNER_TEMP/test-durations.json" "${files[@]}"
