@@ -50,6 +50,9 @@ DECLARED = {
     ("memory/own_words.py", frozenset({"ةه", "إعادة", "اعادة"})): "_FORWARD_LINE_RE reads a pasted line as written",
     ("memory/time_words.py", frozenset({"سأ"})): "_WILL_AR is asked of the text as written: folded, it begins many nouns",
     ("skills/lesson_signal.py", "_phrases"): "_phrases folds every phrase it joins (_fold)",
+    ("documents/arabic.py", frozenset({"ة", "ى"})): "fold_keeping_word_ends' own table: the letters it keeps",
+    ("documents/arabic.py", frozenset({"ىة"})): "fold_keeping_word_ends folds the letters inside a word, "
+                                                "as the light fold leaves them",
 }
 
 

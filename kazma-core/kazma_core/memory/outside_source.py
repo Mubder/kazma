@@ -36,6 +36,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 logger = logging.getLogger(__name__)
 
@@ -567,9 +568,73 @@ def users_words_hold(value: str | None, text: str | None, *, names: object = ())
         return False
     known = _name_words(names)
     mine = own_words(_users_words(text))
+    if _one_arabic_word(value):
+        return _holds_one_word(value, mine, known)
     if _written_alike(_compact(value), mine, known):
         return True
     return _share(value, mine, known) >= _HELD_BY_USER
+
+
+#: Function words that never hold a one-word value, folded with
+#: ``fold_keeping_word_ends``: "على" (on), "مني" (from me), "أبي" (I want, or
+#: my father). The search fold makes the first two the names "علي" and
+#: "منى": a name outside text planted was held by the user's "أعتمد على هذا
+#: الملف" (2026-12).
+_NEVER_HOLD_WORDS = ("على", "مني", "إلى", "الى", "حتى", "متى", "لدى", "أبي", "في", "من", "عن", "مع", "هذا",
+                     "هذه", "هذي", "ذلك", "هو", "هي", "أنا")
+
+
+@lru_cache(maxsize=1)
+def _never_hold() -> frozenset[str]:
+    return frozenset(_compact_light(w) for w in _NEVER_HOLD_WORDS)
+
+
+def _one_arabic_word(value: str) -> bool:
+    return len(value.split()) == 1 and _arabic(value)
+
+
+def _compact_light(text: str) -> str:
+    """:func:`_compact` with ``fold_keeping_word_ends``: a word's last ى
+    and ة stay what they are."""
+    from kazma_core.documents.arabic import fold_keeping_word_ends
+
+    return "".join(ch for ch in fold_keeping_word_ends(text or "") if ch.isalnum())
+
+
+def _holds_one_word(value: str, text: str, names: frozenset[str]) -> bool:
+    """Whether a run of whole words of *text* is the one Arabic word *value*,
+    as :func:`_written_alike` and :func:`_share` read a value (a one-letter
+    prefix set aside on the user's side, the article on neither), with the
+    word's last letter compared too (``fold_keeping_word_ends``: "على" never
+    holds "علي", "مني" never "منى", "رحمه" never "رحمة"), and never by a
+    function word of :data:`_NEVER_HOLD_WORDS`."""
+    from kazma_core.documents.arabic import fold_keeping_word_ends
+    from kazma_core.memory.query_terms import normalised_word
+
+    word, light_word = _compact(value), _compact_light(value)
+    if not word or light_word in _never_hold():
+        return False
+    # The search fold and the light fold map one character to one: their
+    # words stand side by side, letter for letter.
+    full = [_compact(t) for t in _folded(text).split()]
+    light = [_compact_light(t) for t in fold_keeping_word_ends(text or "").split()]
+    if len(full) != len(light):
+        return False
+    tokens = [(f, li) for f, li in zip(full, light, strict=True) if f and len(f) == len(li)]
+    for start, (first, first_light) in enumerate(tokens):
+        if first_light in _never_hold():
+            continue
+        for form in _word_forms(first, names):
+            run, run_light = form, first_light[len(first) - len(form):]
+            for nxt, nxt_light in tokens[start + 1:]:
+                if len(run) >= len(word):
+                    break
+                run, run_light = run + nxt, run_light + nxt_light
+            if (run, run_light) == (word, light_word) or (
+                    normalised_word(run) == normalised_word(word)
+                    and normalised_word(run_light) == normalised_word(light_word)):
+                return True
+    return False
 
 
 def _written_alike(compact: str, text: str, names: frozenset[str] = frozenset()) -> bool:

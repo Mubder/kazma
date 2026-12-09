@@ -82,6 +82,9 @@ _PLACE_HEADS = {"ابو", "ام", "راس", "مدينه", "شرم", "خميس", 
 _ENDERS = {"الشهر", "السنه", "الاسبوع", "العام", "امس", "قبل", "من", "منذ", "هذا", "هذي", "هذه",
            "الحين", "الان", "موخرا", "اليوم", "مع", "حاليا", "بعد", "لان", "عشان", "بس", "لكن",
            "علي", "كل", "دايم", "دايما", "دائما", "كثير", "وايد", "جدا", "مره", "اذا", "لما", "يعني"}
+#: Names the search fold makes one of :data:`_ENDERS`: "علي" (Ali) and
+#: "على" (on) fold alike; written with ي it is the name.
+_NAMES_LIKE_ENDERS = {"علي"}
 _WORK_TRIGGERS = {"اشتغل", "نشتغل", "اعمل", "نعمل", "شغال", "شغاله", "اداوم", "موظف", "موظفه"}
 #: Triggers whose form does not say who their subject is: participles, and
 #: a past verb whose ending is the same for I, you and she. The user's only
@@ -250,6 +253,15 @@ def _phrase(words: list[_Word], i: int, *, first_definite: bool) -> str:
     return " ".join(w.text for w in words[i:j])
 
 
+def _written_as_name(word: _Word) -> bool:
+    """Whether *word*, folded as one of the words that end a value, is
+    written as the name the search fold makes it: "علي" (Ali), never "على"
+    (on) -- "اسمي علي." kept nothing until 2026-12."""
+    from kazma_core.documents.arabic import fold_keeping_word_ends
+
+    return word.folded in _NAMES_LIKE_ENDERS and fold_keeping_word_ends(word.text) == word.folded
+
+
 def _name(words: list[_Word], i: int) -> str:
     while i < len(words) and words[i].folded in _NAME_SKIP:
         i += 1
@@ -259,7 +271,8 @@ def _name(words: list[_Word], i: int) -> str:
     if latin:
         return latin
     first = words[i]
-    if first.punct or not first.arabic or first.folded in _ENDERS | _IN | _TO | _MINE:
+    if first.punct or not first.arabic or (first.folded in _ENDERS | _IN | _TO | _MINE
+                                           and not _written_as_name(first)):
         return ""
     if first.folded in _NAME_HEADS and i + 1 < len(words) and words[i + 1].arabic and not words[i + 1].punct:
         return f"{first.text} {words[i + 1].text}"
