@@ -390,11 +390,8 @@ html[data-theme="light"] { color-scheme: only light; }
   background: color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
-/* Message reactions — was indigo */
-.reaction-btn.active {
-  background: var(--accent-subtle);
-  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-}
+/* Message reactions take their own colour (.msg-action.is-on in kazma.css).
+   An accent wash here painted Helpful and Not helpful the same hue. */
 
 /* Global search result kind chip — was indigo */
 .search-result-kind {

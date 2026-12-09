@@ -5335,6 +5335,123 @@
       '<span class="message-author-sep"> \u00B7 </span>' : '';
   }
 
+  /** A filled line icon. span() is already hydrated; a later hydrate leaves it. */
+  function _msgIcon(name) {
+    if (window.KazmaIcons && typeof KazmaIcons.span === 'function') return KazmaIcons.span(name);
+    return '';
+  }
+
+  function _msgActionHtml(kind) {
+    var spec = {
+      edit: { key: 'msg_edit', fallback: 'Edit', tone: 'msg-act-edit', action: 'edit', icon: 'edit' },
+      copy: { key: 'msg_copy', fallback: 'Copy', tone: 'msg-act-copy', action: 'copy', icon: 'copy' },
+      regenerate: { key: 'msg_regenerate', fallback: 'Regenerate', tone: 'msg-act-retry', action: 'regenerate', icon: 'refresh' },
+      speak: { key: 'msg_read_aloud', fallback: 'Read aloud', tone: 'msg-act-speak', extra: 'speak-action', action: 'speak', icon: 'volume' },
+      up: { key: 'msg_helpful', fallback: 'Helpful', tone: 'msg-act-up', extra: 'reaction-btn', reaction: 'up', icon: 'thumbs-up' },
+      down: { key: 'msg_not_helpful', fallback: 'Not helpful', tone: 'msg-act-down', extra: 'reaction-btn', reaction: 'down', icon: 'thumbs-down' }
+    }[kind];
+    var label = ti(spec.key, spec.fallback);
+    var cls = 'msg-action ' + spec.tone + (spec.extra ? ' ' + spec.extra : '');
+    var html = '<button type="button" class="' + cls + '" title="' + escapeHtml(label) +
+      '" aria-label="' + escapeHtml(label) + '"';
+    if (spec.action === 'speak') html += ' data-action="speak"';
+    else if (spec.action) html += ' data-action="' + spec.action + '"';
+    if (spec.reaction) html += ' data-reaction="' + spec.reaction + '" aria-pressed="false"';
+    return html + '>' + _msgIcon(spec.icon) + '</button>';
+  }
+
+  function _reactionLsKey() {
+    var base = 'kazma.msgReactions';
+    return (window.kazmaSpace && typeof window.kazmaSpace.storageKey === 'function')
+      ? window.kazmaSpace.storageKey(base) : base;
+  }
+
+  function _reactionMap() {
+    try {
+      var raw = localStorage.getItem(_reactionLsKey());
+      var parsed = raw ? JSON.parse(raw) : {};
+      return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch (e) { return {}; }
+  }
+
+  /** Stable across a reload: the session and the turn, else the answer text. */
+  function _reactionId(wrapper) {
+    var sid = (typeof chatSessionId === 'string' && chatSessionId) ? chatSessionId : '';
+    var tid = wrapper ? (wrapper.getAttribute('data-turn-id') || '') : '';
+    if (!tid && wrapper) {
+      var node = wrapper.querySelector('.message-text');
+      tid = 'c:' + (node ? String(node.textContent || '').slice(0, 160) : '');
+    }
+    return sid + '\n' + tid;
+  }
+
+  function _storedReaction(wrapper) {
+    var which = _reactionMap()[_reactionId(wrapper)] || '';
+    return which === 'up' || which === 'down' ? which : '';
+  }
+
+  function _saveReaction(wrapper, which) {
+    try {
+      var map = _reactionMap();
+      var id = _reactionId(wrapper);
+      if (which === 'up' || which === 'down') map[id] = which;
+      else delete map[id];
+      localStorage.setItem(_reactionLsKey(), JSON.stringify(map));
+    } catch (e) { /* private mode */ }
+  }
+
+  function _paintReaction(actions, which) {
+    if (!actions) return;
+    var nodes = actions.querySelectorAll('[data-reaction]');
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      var on = !!which && node.getAttribute('data-reaction') === which;
+      node.classList.toggle('is-on', on);
+      node.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  }
+
+  /** Helpful and Not helpful are one pair. Choosing one clears the other.
+      Choosing the one already on clears it. The toast stays as it was. */
+  function _chooseReaction(wrapper, btn) {
+    var actions = btn.closest('.message-actions');
+    var reaction = btn.getAttribute('data-reaction');
+    var current = '';
+    var on = actions && actions.querySelector('[data-reaction].is-on');
+    if (on) current = on.getAttribute('data-reaction') || '';
+    var next = current === reaction ? '' : reaction;
+    _paintReaction(actions, next);
+    _saveReaction(wrapper, next);
+    KS.toast(reaction === 'up'
+      ? ti('feedback_thanks', '\uD83D\uDC4D Thanks for the feedback!')
+      : ti('feedback_improve', '\uD83D\uDC4E Got it. I\'ll try to improve.'), 'info', 2000);
+  }
+
+  /** Check and "Copied" for 1.4s, then the copy icon returns. */
+  function _flashCopied(btn) {
+    if (!btn) return;
+    var label = ti('msg_copied', 'Copied');
+    if (!btn._copiedHtml) {
+      btn._copiedHtml = btn.innerHTML;
+      btn._copiedTitle = btn.title;
+      btn._copiedAria = btn.getAttribute('aria-label') || btn.title;
+    }
+    if (btn._copiedTimer) clearTimeout(btn._copiedTimer);
+    btn.innerHTML = _msgIcon('check');
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    btn.classList.add('is-copied');
+    btn._copiedTimer = setTimeout(function() {
+      btn._copiedTimer = null;
+      if (!btn.isConnected) return;
+      btn.innerHTML = btn._copiedHtml;
+      btn.title = btn._copiedTitle;
+      btn.setAttribute('aria-label', btn._copiedAria);
+      btn.classList.remove('is-copied');
+      btn._copiedHtml = '';
+    }, 1400);
+  }
+
   function appendMessage(role, content, attachmentName, ts, opts) {
     var wrapper = document.createElement('div');
     wrapper.className = 'message message-' + role;
@@ -5417,10 +5534,7 @@
       // Add message actions
       var actions = document.createElement('div');
       actions.className = 'message-actions';
-      actions.innerHTML =
-        '<button class="msg-action" title="' + escapeHtml(ti('msg_edit', 'Edit')) + '" data-action="edit">\u270E</button>' +
-        '<button class="msg-action" title="' + escapeHtml(ti('msg_copy', 'Copy')) + '" data-action="copy">\u2398</button>' +
-        '<button class="msg-action" title="' + escapeHtml(ti('msg_regenerate', 'Regenerate')) + '" data-action="regenerate">\u21BB</button>';
+      actions.innerHTML = _msgActionHtml('edit') + _msgActionHtml('copy') + _msgActionHtml('regenerate');
       wrapper.querySelector('.message-content').appendChild(actions);
 
       // Wire up actions
@@ -5429,37 +5543,26 @@
         if (!btn) return;
         var action = btn.dataset.action;
         if (action === 'edit') editMessage(wrapper);
-        else if (action === 'copy') copyMessage(wrapper);
+        else if (action === 'copy') copyMessage(wrapper, btn);
         else if (action === 'regenerate') regenerateFrom(wrapper);
       });
     } else {
       // Assistant message actions
       var aActions = document.createElement('div');
       aActions.className = 'message-actions';
-      // Speak sits FIRST and stays visible while the rest of the row waits
-      // for hover. It is the only action here that needs to be reachable
-      // while something is already happening: when a reply is being read
-      // aloud, the person wants to stop THIS one, and hunting for a hidden
-      // control (or a second speaker icon in the composer, which nobody
-      // could tell from the live-voice mic) is not a way to stop audio.
-      aActions.innerHTML =
-        '<button class="msg-action speak-action" title="' + escapeHtml(ti('msg_read_aloud', 'Read aloud')) + '" data-action="speak" aria-label="' + escapeHtml(ti('msg_read_aloud_aria', 'Read this message aloud')) + '">\uD83D\uDD0A</button>' +
-        '<button class="msg-action reaction-btn" title="' + escapeHtml(ti('msg_helpful', 'Helpful')) + '" data-reaction="up">\uD83D\uDC4D</button>' +
-        '<button class="msg-action reaction-btn" title="' + escapeHtml(ti('msg_not_helpful', 'Not helpful')) + '" data-reaction="down">\uD83D\uDC4E</button>' +
-        '<button class="msg-action" title="' + escapeHtml(ti('msg_copy', 'Copy')) + '" data-action="copy">\u2398</button>';
+      // Speak sits first. The whole row stays visible: stopping the clip
+      // that is already playing must not depend on a hover.
+      aActions.innerHTML = _msgActionHtml('speak') + _msgActionHtml('up') + _msgActionHtml('down') + _msgActionHtml('copy');
       wrapper.querySelector('.message-content').appendChild(aActions);
+      _paintReaction(aActions, _storedReaction(wrapper));
 
       aActions.addEventListener('click', function(e) {
         var btn = e.target.closest('[data-action]');
         var rxnBtn = e.target.closest('[data-reaction]');
         if (rxnBtn) {
-          var reaction = rxnBtn.dataset.reaction;
-          rxnBtn.classList.toggle('active');
-          KS.toast(reaction === 'up'
-            ? ti('feedback_thanks', '\uD83D\uDC4D Thanks for the feedback!')
-            : ti('feedback_improve', '\uD83D\uDC4E Got it. I\'ll try to improve.'), 'info', 2000);
+          _chooseReaction(wrapper, rxnBtn);
         } else if (btn && btn.dataset.action === 'copy') {
-          copyAssistantMessage(wrapper);
+          copyAssistantMessage(wrapper, btn);
         } else if (btn && btn.dataset.action === 'speak') {
           toggleSpeakMessage(wrapper);
         }
@@ -6964,10 +7067,11 @@
     KS.toast(ti('edit_resend_hint', 'Edit your message and press Enter to resend'), 'info', 2500);
   }
 
-  function copyMessage(msgEl) {
+  function copyMessage(msgEl, btn) {
     var text = msgEl.querySelector('.message-text').textContent;
     navigator.clipboard.writeText(text).then(function() {
       KS.toast(ti('copied', 'Copied to clipboard'), 'success', 2000);
+      _flashCopied(btn);
     });
   }
 
@@ -6977,7 +7081,7 @@
     return node ? String(node.textContent || '') : '';
   }
 
-  function copyAssistantMessage(msgEl) {
+  function copyAssistantMessage(msgEl, btn) {
     var text = _answerStretch(msgEl);
     if (!text.trim()) {
       KS.toast(ti('nothing_to_read', 'Nothing to read in this message'), 'info', 2000);
@@ -6985,6 +7089,7 @@
     }
     navigator.clipboard.writeText(text).then(function() {
       KS.toast(ti('copied', 'Copied to clipboard'), 'success', 2000);
+      _flashCopied(btn);
     });
   }
 
@@ -7022,8 +7127,10 @@
       var wrap = btn.closest('.message');
       var mine = wrap && wrap.dataset.speakId && wrap.dataset.speakId === owner;
       btn.classList.toggle('is-speaking', !!mine);
-      btn.textContent = mine ? '⏹' : '🔊';
-      btn.title = mine ? ti('msg_stop_reading', 'Stop reading') : ti('msg_read_aloud', 'Read aloud');
+      btn.classList.toggle('is-on', !!mine);
+      var label = mine ? ti('msg_stop_reading', 'Stop reading') : ti('msg_read_aloud', 'Read aloud');
+      btn.title = label;
+      btn.setAttribute('aria-label', label);
     }
   }
 

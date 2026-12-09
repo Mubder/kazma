@@ -205,6 +205,16 @@
   --on-danger: #040815;
   --on-info: #040815;
   --on-secondary: #040815;
+  /* One hue per message action. Ink on the 12% chip and on the filled
+     state (--msg-on). Light values are darker so the same chip clears
+     4.5:1 on the pale wall. */
+  --msg-copy: #60a5fa;
+  --msg-helpful: #4ade80;
+  --msg-unhelpful: #f87171;
+  --msg-speak: #c084fc;
+  --msg-edit: #fbbf24;
+  --msg-retry: #2dd4bf;
+  --msg-on: #040815;
 
   /* Categories (tool families, capabilities, graph kinds): six hues,
      none of them a status colour. Light values are readable on white. */
@@ -5474,6 +5484,13 @@ details.kazma-working > summary {
   --on-danger: #ffffff;
   --on-info: #ffffff;
   --on-secondary: #ffffff;
+  --msg-copy: #1e40af;
+  --msg-helpful: #166534;
+  --msg-unhelpful: #991b1b;
+  --msg-speak: #6b21a8;
+  --msg-edit: #92400e;
+  --msg-retry: #115e59;
+  --msg-on: #ffffff;
 
   --cat-1: #0369a1;
   --cat-2: #b45309;
@@ -6442,50 +6459,75 @@ canvas { display: block; border-radius: 4px; }
   margin-left: 6px;
 }
 
-/* Message Actions */
+/* Message actions. Always on screen: a touch screen has no hover, and
+   stopping audio must not depend on discovering a hidden control. The row
+   used to fade as a whole, which composites the subtree, so a child could
+   not stay visible inside it. */
 .message-actions {
   display: flex;
-  gap: 2px;
-  margin-top: 4px;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
 }
-/* The ROW is always present; its buttons fade in on hover. It used to be the
-   row that was transparent, which cannot work here: opacity on the parent
-   composites the whole subtree, so a child cannot stay visible inside a
-   transparent parent. Read-aloud has to be reachable without hovering --
-   on a touch screen there is no hover at all, and someone trying to stop
-   audio should not have to hunt for the control. */
-.message-actions .msg-action {
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-.message:hover .message-actions .msg-action { opacity: 1; }
 .message-actions .speak-action { opacity: 1; }
-.message-actions .speak-action.is-speaking {
-  opacity: 1;
-  border-color: var(--success);
-  background: var(--success-subtle);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .message-actions .speak-action.is-speaking { animation: kazma-speak-pulse 1.2s ease-in-out infinite; }
-}
-@keyframes kazma-speak-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
-}
-/* Keyboard users must still see what they focused. */
-.message-actions .msg-action:focus-visible { opacity: 1; }
 .msg-action {
-  background: var(--tint);
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
-  color: var(--text-muted);
+  --c: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 30px;
+  min-width: 30px;
+  padding: 0 8px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
+  background: color-mix(in srgb, var(--c) 12%, transparent);
+  color: var(--c);
   cursor: pointer;
-  padding: 2px 6px;
-  font-size: 0.75rem;
-  transition: all 0.15s;
+  opacity: 1;
+  line-height: 1;
+  transition: background 0.15s, transform 0.1s;
 }
-.msg-action:hover { background: var(--bg-hover); color: var(--text-primary); }
-.msg-action.active { color: var(--accent); }
+.msg-action .ki { line-height: 0; }
+.msg-action svg { width: 17px; height: 17px; display: block; }
+.msg-act-copy { --c: var(--msg-copy); }
+.msg-act-up { --c: var(--msg-helpful); }
+.msg-act-down { --c: var(--msg-unhelpful); }
+.msg-act-speak { --c: var(--msg-speak); }
+.msg-act-edit { --c: var(--msg-edit); }
+.msg-act-retry { --c: var(--msg-retry); }
+.msg-action:hover { background: color-mix(in srgb, var(--c) 22%, transparent); }
+.msg-action:active { transform: scale(0.96); }
+.msg-action:focus-visible {
+  outline: 2px solid var(--c);
+  outline-offset: 2px;
+  opacity: 1;
+}
+.msg-action.is-on,
+.msg-action.is-on:hover {
+  background: var(--c);
+  color: var(--msg-on);
+  border-color: var(--c);
+}
+.msg-action.is-on svg { fill: currentColor; }
+.message-actions .speak-action.is-speaking { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .message-actions .speak-action.is-speaking .msg-wave {
+    animation: kazma-speak-wave 0.9s ease-in-out infinite;
+  }
+  .message-actions .speak-action.is-speaking .msg-wave-2 { animation-delay: 0.3s; }
+}
+@keyframes kazma-speak-wave {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+@media (pointer: coarse) {
+  .message-actions .msg-action {
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
+  }
+}
 
 /* Code Blocks */
 .code-block {

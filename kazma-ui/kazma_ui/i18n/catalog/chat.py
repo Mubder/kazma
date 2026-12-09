@@ -1725,6 +1725,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "نسخ",
         "en": "Copy",
     },
+    "chat.msg_copied": {
+        "ar": "تم النسخ",
+        "en": "Copied",
+    },
     "chat.msg_regenerate": {
         "ar": "إعادة التوليد",
         "en": "Regenerate",
