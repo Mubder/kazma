@@ -969,6 +969,18 @@ function feed(events, turnId) {
   assert("...with both gates as rows in ask order",
     plan.find((e) => e.kind === "approvals").rows.map((r) => r.key).join(",")
       === "hitl:a,hitl:b");
+  // A task_plan call is shown by the plan card, not as a row too; with no
+  // card on screen its row stays.
+  const planned = { parts: [
+    { type: "tool", name: "task_plan", call_id: "c1", state: "done" },
+    { type: "tool", name: "web_search", call_id: "c2", state: "done" },
+    { type: "plan", steps: [{ title: "a", status: "done" }] },
+  ] };
+  const kinds = (pl) => pl.filter((e) => e.kind === "tool").map((e) => e.part.name).join(",");
+  assert("task_plan row hidden under the plan card",
+    kinds(TV.slotPlan(planned, { plan: true, workbench: true }, TD)) === "web_search");
+  assert("task_plan row kept with no plan card",
+    kinds(TV.slotPlan(planned, { plan: false, workbench: true }, TD)) === "task_plan,web_search");
   assert("empty doc plans nothing",
     TV.slotPlan({}, {}, TD).length === 0);
   assert("plan is a pure function of the doc",

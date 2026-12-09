@@ -224,7 +224,8 @@
     if (has.header) plan.push({ key: 'header', kind: 'header' });
     // The runtime task's plan, above the flow. One card; later frames
     // replace its part, so the slot stays put.
-    if (has.plan && planPart(parts)) plan.push({ key: 'plan', kind: 'plan', part: planPart(parts) });
+    var planShown = !!(has.plan && planPart(parts));
+    if (planShown) plan.push({ key: 'plan', kind: 'plan', part: planPart(parts) });
     // ── The flow, in event order ───────────────────────────────────────
     //
     // Text stays where it streamed. A tool is a row at the moment it ran.
@@ -262,6 +263,9 @@
         continue;
       }
       if (ftype === 'tool') {
+        // The plan card is the view of a task_plan call; a row for it
+        // would say the same thing twice. Without a card the row stays.
+        if (planShown && String(fp.name || '') === 'task_plan') continue;
         flow.push({ key: flowKey(fp), kind: 'tool', part: fp });
         continue;
       }
