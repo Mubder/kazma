@@ -1,4 +1,4 @@
-"""A chat turn's permanent identity (the Fable audit's H-4 fix, 2026-12).
+"""A chat turn's permanent identity (2026-12).
 
 A turn was named by its number -- the user messages of whatever list a
 writer held, counted -- and its question. The live memory writer counted the

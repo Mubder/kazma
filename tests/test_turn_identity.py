@@ -1,6 +1,6 @@
-"""A chat turn keeps one id from its user message to its memories (H-4).
+"""A chat turn keeps one id from its user message to its memories.
 
-The Fable audit (2026-12, H-2/H-4/H-5/H-6) found one root cause behind four
+A review in 2026-12 found one root cause behind four
 "forgetting is not final" bugs: a turn was named by its number, a count of
 the user messages in whatever list a writer held. ``agent/turn_identity.py``
 gives every turn an id when its message is accepted. These tests hold the

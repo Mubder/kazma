@@ -553,7 +553,7 @@ class SnapshotStore:
         later (a snapshot holds every message before it), and every one that
         holds the turn named *turn_uid* (``agent/turn_identity.py``): a
         trimmed state counts its turns from a lower number, and a later step
-        that still held the forgotten question was kept (H-4)."""
+        that still held the forgotten question was kept."""
         ids = [t for t in dict.fromkeys(thread_ids) if t]
         if not ids:
             return 0

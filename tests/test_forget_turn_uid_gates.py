@@ -1,5 +1,5 @@
 """Gates: no memory writer or forget-ledger join keys a turn on its number
-alone (section 15 I, 2026-12, the Fable audit's H-4; section 28: each gate
+alone (section 15 I, 2026-12; section 28: each gate
 with a negative control).
 
 A turn has an id from the moment its message is accepted

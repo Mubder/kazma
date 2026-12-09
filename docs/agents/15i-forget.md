@@ -427,8 +427,8 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   row from before), `tests/test_forget_turn_identity_gates.py` (no hash
   compared by one key; every take of one turn keeps to its question; each
   with today's code as the control).
-- **A turn has an id, and memory and forgetting key on it** (2026-12, the
-  Fable audit's H-4 fix; `agent/turn_identity.py`). The question rule above
+- **A turn has an id, and memory and forgetting key on it** (2026-12;
+  `agent/turn_identity.py`). The question rule above
   still lost a turn asked twice (the ledger counted questions, so reconcile
   wrote the forgotten one back), took the facts of another turn of the same
   number AND words, refused a later turn asking a forgotten question, and a
@@ -474,7 +474,7 @@ has decided otherwise, and every path that rebuilds memory must respect it.
     count by question is for stored turns without one, over the memories no
     stored id claims. The past-chats search and recovery leave a forgotten
     id out too.
-  - **A chat's past forgotten is every stored turn ledgered** (M-11):
+  - **A chat's past forgotten is every stored turn ledgered** (2026-12):
     `forget_chat` reads the chat store's turns (id and question) before its
     journal entry, ledgers them all and records them in the entry
     (`forget_journal.chat_detail`); the replay ledgers them whether or not

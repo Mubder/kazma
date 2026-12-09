@@ -976,7 +976,7 @@ def forget_lessons_from(chat_keys: Any, turn: int | None = None, tenant_id: str 
     turn the user forgot kept teaching every later prompt. A lesson another
     turn also taught (the same text, a history entry of its own) stays.
 
-    A lesson that names its turn's id (2026-12, H-4) is taken by that id
+    A lesson that names its turn's id (2026-12) is taken by that id
     alone (*turn_uid*); the number named every turn the chat's lists
     numbered alike, and is read only for a lesson from before ids.
     The Soul keeps the 12 newest lessons and its history the 40 newest
@@ -1596,7 +1596,7 @@ async def _learn_from_turn(
     async def learn() -> dict[str, Any]:
         return await analyze_and_apply_chat_turn(
             user_message=question, success=True, output_snippet=answer[:600],
-            # The turn's id (H-4): a forget of the turn takes the lesson,
+            # The turn's id: a forget of the turn takes the lesson,
             # and a forget of another turn of the same number does not.
             source={"chat": session, "turn": turn, **({"turn_uid": turn_uid} if turn_uid else {})},
             space=tenant_id,

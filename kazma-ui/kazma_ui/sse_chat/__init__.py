@@ -1210,7 +1210,7 @@ def create_sse_chat_router(
 
         # ── Persist UI projection (display only) ───────────────────
         _ts = datetime.now(UTC).isoformat()
-        # The turn's id (H-4): its stored row, its message in the graph and
+        # The turn's id: its stored row, its message in the graph and
         # its reply row all carry it, and so does every memory it leaves.
         from kazma_core.agent.turn_identity import new_turn_uid, stamp as _stamp_turn
 
@@ -2147,7 +2147,7 @@ def create_sse_chat_router(
                         for m in prior:
                             if not _ui_ok(m):
                                 continue
-                            # A question keeps its turn's id (H-4).
+                            # A question keeps its turn's id.
                             item: dict[str, Any] = _carry_turn(m, {
                                 "role": m.get("role"),
                                 "content": str(m.get("content") or "").strip(),

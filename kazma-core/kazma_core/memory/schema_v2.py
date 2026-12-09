@@ -576,7 +576,7 @@ _LEDGER_COLUMNS = "tenant_id, session_key, turn_number, question_sha, episode_id
 
 
 def _ledger_keyed_by_turn_uid(conn: Any) -> None:
-    """Give the forget ledger its turn id, in its primary key (2026-12, H-4).
+    """Give the forget ledger its turn id, in its primary key (2026-12).
 
     Two turns of one chat forgotten under the same number and question were
     one row (``INSERT OR IGNORE``): the second turn's id was never written,

@@ -130,8 +130,8 @@ def held_question(turns: Iterable[tuple[int, str]], text: str | None) -> bool:
 TURN_SHA = "turn_sha"
 
 #: The metadata key an episode, a fact, a note, a change and a day's source
-#: keep their turn's id under (``agent/turn_identity.py``, 2026-12, the Fable
-#: audit's H-4), and the ledger's column. A row with an id is its turn's
+#: keep their turn's id under (``agent/turn_identity.py``, 2026-12),
+#: and the ledger's column. A row with an id is its turn's
 #: alone: a forget, a writer's refusal and the convergence pass compare ids,
 #: never numbers. A row without one is from before ids, and is named by its
 #: number and question as above -- never by a forget of a turn that has one.
@@ -996,7 +996,7 @@ _ARCHIVED_TURN_SHA = (
 #: before ids). A turn with an id is taken by it alone -- every row of that
 #: id, whatever number it was written under, and no row of another: a turn's
 #: number repeats within a chat, and taking by it emptied another turn's facts
-#: (the Fable audit's H-6). A turn without one is taken by its number and
+#: (2026-12). A turn without one is taken by its number and
 #: question (sparing :data:`_SPARED`), never a row that has an id: that row is a
 #: later turn's.
 _OF_TURN: contextvars.ContextVar[str] = contextvars.ContextVar("kazma_forget_of_turn", default="")
@@ -2555,8 +2555,8 @@ def forget_chat(
     Journaled as one entry (``forget_journal``), with the chat's keys: *keys*
     is what a replay recorded (a chat deleted since names only *key*).
 
-    **Every turn the chat had said is ledgered** (the Fable audit's M-11,
-    2026-12): its stored turns, each by its id and question, read from the
+    **Every turn the chat had said is ledgered** (2026-12): its
+    stored turns, each by its id and question, read from the
     chat store before the entry is written and recorded in it (*turns* on a
     replay, *at* the entry's time). Only the memories were forgotten before,
     so a restored copy that never held a turn's memory let turn reconcile

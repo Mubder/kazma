@@ -162,7 +162,7 @@ def chat_detail(keys: list[str], turns: list[tuple[int, str, str]]) -> str:
     """The ``detail`` of a ``chat`` entry: the chat's keys (:func:`keys_detail`)
     and every turn the chat had said by then (turn number, question hash,
     turn id), which its replay ledgers whether or not the restored copy holds
-    them (the Fable audit's M-11, 2026-12)."""
+    them (2026-12)."""
     try:
         data = json.loads(keys_detail(keys) or "{}")
     except (TypeError, ValueError):

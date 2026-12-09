@@ -504,7 +504,7 @@ async def respond_node(state: SupervisorState, llm: Any = None) -> dict[str, Any
         "_post_turn_memory": {
             "session_id": state.get("thread_id"),
             "turn": user_turn_index(messages),
-            # Which turn it is, whatever the lists count (H-4): every memory
+            # Which turn it is, whatever the lists count: every memory
             # row of the turn carries it, and the forget ledger names it.
             "turn_uid": str(state.get("turn_uid") or ""),
             # The turn's space (the bound scope's once Spaces is enforced:

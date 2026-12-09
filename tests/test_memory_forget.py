@@ -364,7 +364,7 @@ def test_chat_apps_turn_a_chats_memory_off_and_on(mem):
 
     assert "remembers this chat again" in resolve_slash_command("/memory on", context=ctx)
     # A turn after "/memory on" is a new turn, with its own id: written. The
-    # stored turn 2 it repeats was forgotten with the chat's past (M-11).
+    # stored turn 2 it repeats was forgotten with the chat's past.
     from kazma_core.memory.dual_write import mirror_episode
 
     assert mirror_episode(session_id="th1", turn_number=2, user_text=COLOUR_Q, assistant_text="Teal.",

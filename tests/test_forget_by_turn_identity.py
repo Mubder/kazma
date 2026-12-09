@@ -1,5 +1,5 @@
 """A forgotten turn stays forgotten by its id, and takes nothing of another
-turn (section 15 I, 2026-12; the Fable audit's H-4, H-6 and M-11).
+turn (section 15 I, 2026-12).
 
 The interim fix named a turn by its question at any number. That still lost
 two ways, each a probe below that fails on it:
@@ -226,7 +226,7 @@ def _backup(mem, tmp_path):
 def _two_days_ago() -> None:
     """Every journal entry so far, made two days earlier: the convergence
     pass forgets a chat's rows written before its forget for a day (the race
-    window), and M-11 is a restore after that."""
+    window), and the case here is a restore after that."""
     from kazma_core.memory import forget_journal
 
     conn = forget_journal._connect()
@@ -250,7 +250,7 @@ LATER = {"en": ["my diagnosis is celiac DIAG-5", "the dose is DIAG-6", "the clin
 
 @pytest.mark.parametrize("lang", ["en", "ar"])
 def test_a_restore_from_before_a_chats_past_was_forgotten_brings_none_of_it_back(mem, lang, tmp_path):
-    """M-11: backup at T0; turns said after it; the chat's past forgotten,
+    """Backup at T0; turns said after it; the chat's past forgotten,
     the chat let back in; the T0 backup restored. The restored copy never
     held those turns, so the replay forgot nothing and reconcile wrote them."""
     backup = _backup(mem, tmp_path)

@@ -246,7 +246,7 @@ async def run_voice_user_turn(
     from kazma_ui.sse_chat import chat_gone_text
     from kazma_ui.sse_chat._persistence import _mutate_session
 
-    # The turn's id (H-4): its stored row, its message in the graph, its
+    # The turn's id: its stored row, its message in the graph, its
     # reply row and every memory it leaves carry it.
     from kazma_core.agent.turn_identity import new_turn_uid, stamp
 
