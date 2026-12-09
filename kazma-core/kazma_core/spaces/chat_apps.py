@@ -338,7 +338,9 @@ def chat_is_the_askers(space_id: str, asker: str, platform: str, target: str,
     if not space_id or not asker or ":" not in str(target or ""):
         return False
     reg = identity.read_registry()
-    if not _member(reg, asker, space_id):
+    # A member who may still act there: a disabled asker's work reaches no
+    # chat, a group's included (2026-12).
+    if not identity._acts_in(reg, asker, space_id):
         return False
     plat = (platform or "").strip().lower()
     chat = str(target).split(":", 1)[1]

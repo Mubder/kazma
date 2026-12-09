@@ -17,7 +17,11 @@ Every way a chat goes away ends what it had, here:
   finishes and saves its answer in the archived chat, as before;
 * cleared -- ``/reset`` on the web and in the chat apps, the Dashboard's
   clear-all (``chat_cleared``); its waiting approvals cleared
-  (``approvals_cleared``).
+  (``approvals_cleared``);
+* its person may no longer act in its space -- left it, taken out of it,
+  disabled or deleted (``asker_left``, :func:`end_person_runs`, from
+  ``spaces.departure_ends``, 2026-12): only that person's turns there end;
+  the chat stays.
 
 What it had ends the same way each time:
 
@@ -90,6 +94,7 @@ __all__ = [
     "chat_went_away",
     "end_chat_runs",
     "end_every_chat_run",
+    "end_person_runs",
     "end_space_runs",
 ]
 
@@ -105,6 +110,7 @@ REASONS = (
     "chat_moved",
     "space_erased",
     "chat_store_full",
+    "asker_left",
 )
 
 #: How the gates of a chat that went away are settled: nobody decided them,
@@ -747,6 +753,27 @@ def end_space_runs(space: str) -> int:
         if _step("reading its space", thread_id, lambda t=thread_id: thread_home(t), "") != space:
             continue
         ended += chat_went_away(thread_id, reason="space_erased", space=space).recorded
+    return ended
+
+
+async def end_person_runs(account: str, space: str) -> int:
+    """:func:`end_chat_runs` (``asker_left``) for every turn *account* runs,
+    holds open or waits on in *space*: they may no longer act there. Another
+    person's turns in the same chats go on. From the event loop. Returns how
+    many runs it ended."""
+    from kazma_core.spaces.threads import thread_home
+
+    from kazma_ui.hitl_answerers import whose_turn
+
+    def theirs() -> list[str]:
+        busy = _step("listing what runs", "-", _threads_with_work, set())
+        return sorted(t for t in busy
+                      if _step("reading its space", t, lambda t=t: thread_home(t), "") == space
+                      and _step("reading whose turn", t, lambda t=t: whose_turn(t).asker, "") == account)
+
+    ended = 0
+    for thread_id in await asyncio.to_thread(theirs):
+        ended += (await end_chat_runs(thread_id, reason="asker_left")).recorded
     return ended
 
 

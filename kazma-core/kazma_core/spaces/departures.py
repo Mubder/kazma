@@ -4,10 +4,15 @@ S2-12 review, finding 7).
 Membership is checked on every request (S1-06), but a WebSocket stays open
 and a stream keeps sending after its person left the space. The identity
 store, the one writer of memberships, tells this module every change it
-writes (:func:`note`): a membership that went is a departure, one that came
-back clears it. The web app listens (``kazma_ui.live_connections``) and
-closes that person's sockets and streams in that space; a stream asks
-:func:`departed` each time it wakes.
+writes (:func:`note`), over the pairs that may act
+(``identity._acts_in``): a pair that went -- the person left, was taken
+out, disabled or deleted, or the space was closed for erasing -- is a
+departure, one that came back clears it (2026-12: a disable changed no
+membership, so nothing heard of it). The web app listens
+(``kazma_ui.live_connections``) and closes that person's sockets and
+streams in that space; a stream asks :func:`departed` each time it wakes.
+``spaces.departure_ends`` listens on the server's loop and ends what the
+person still runs there.
 
 In this process only, and in memory: a restart closes every connection
 anyway, and every new request is checked against the store.

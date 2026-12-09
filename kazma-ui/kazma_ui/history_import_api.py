@@ -188,7 +188,7 @@ def _run(token: str, path: Path, space: str, job: _Job, person: str = "") -> Non
     nobody), who brought the history. Refused when they left meanwhile: what
     a person brings in is never anyone else's. Asked again while it runs."""
     from kazma_core.memory import history_import
-    from kazma_core.spaces.identity import AskerLeft, IdentityUnavailable, is_member
+    from kazma_core.spaces.identity import AskerLeft, IdentityUnavailable, may_act_here
     from kazma_core.spaces.row_work import resolve_act_of
     from kazma_core.spaces.scope import spaces_enforced
 
@@ -204,7 +204,7 @@ def _run(token: str, path: Path, space: str, job: _Job, person: str = "") -> Non
         if time.monotonic() - asked >= _ACCOUNTS_ASK_S:
             asked = time.monotonic()
             try:
-                left = spaces_enforced() and not is_member(person, space)
+                left = spaces_enforced() and not may_act_here(person, space)
             except IdentityUnavailable:
                 logger.debug("[history_import] whose import this is cannot be read now", exc_info=True)
         return left

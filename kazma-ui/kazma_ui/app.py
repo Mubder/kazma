@@ -162,6 +162,8 @@ class KazmaAppBuilder:
         self._env_files_loaded: list[str] = []
         self._env_load_error = ""
         self._server_lease = None
+        # What stops the departures listener (spaces.departure_ends).
+        self._departures_stop: Any = None
 
     def build(self) -> FastAPI:
         """Execute all phases of application construction and return the FastAPI instance."""
@@ -1922,6 +1924,11 @@ class KazmaAppBuilder:
         from kazma_core.observability.ops_alerts import bind_server_loop
 
         bind_server_loop(asyncio.get_running_loop())
+        # A person who may no longer act in a space -- taken out, disabled --
+        # has what they still run there ended on this loop (2026-12).
+        from kazma_core.spaces import departure_ends
+
+        self._departures_stop = departure_ends.install(asyncio.get_running_loop())
         # ── Volatile settings store alarm (2026-09-04) ────────────────
         # The init-time CRITICAL for the in-memory fallback fires BEFORE
         # file logging is up, so the reason lands on an unread console.
@@ -3173,6 +3180,9 @@ class KazmaAppBuilder:
         from kazma_core.spaces.chat_moves import register_settler
 
         register_settler(None)  # this loop settles no chat move from here on
+        if self._departures_stop is not None:
+            self._departures_stop()  # nor ends a departed person's work
+            self._departures_stop = None
         if self.gateway is None:
             bind_server_loop(None)
             return

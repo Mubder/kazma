@@ -52,7 +52,7 @@ from typing import Any, BinaryIO
 
 from kazma_core.db import availability
 from kazma_core.db.pg_helpers import store_errors
-from kazma_core.spaces.identity import AskerLeft, IdentityUnavailable, is_member
+from kazma_core.spaces.identity import AskerLeft, IdentityUnavailable, may_act_here
 from kazma_core.spaces.row_work import SpaceErasing, install_loops, install_statements, resolve_act_of, statements_of, work_of
 from kazma_core.spaces.scope import NoSpaceBound, spaces_enforced
 
@@ -2240,7 +2240,7 @@ class DocumentIngestionService:
         """What *actor*'s own act in *target* runs in, while they are in both
         of the move's spaces; else the move's refusal."""
         try:
-            if spaces_enforced() and not is_member(actor, source):
+            if spaces_enforced() and not may_act_here(actor, source):
                 raise AskerLeft("the person is no longer in the space this document is in")
             return resolve_act_of(target, actor)
         except AskerLeft as exc:

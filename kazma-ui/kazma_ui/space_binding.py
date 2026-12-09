@@ -327,7 +327,7 @@ def space_for_request(
     if named is not None:
         # One answer for a space that does not exist and one the caller is
         # not in: the refusal never says which.
-        if not valid_space_id(named) or not identity.is_member(account, named):
+        if not valid_space_id(named) or not identity.may_act_here(account, named):
             raise SpaceRefused("not_a_member", 403, "You are not a member of that space.")
         return Binding(space_id=named, asker=account)
     if not enforced:

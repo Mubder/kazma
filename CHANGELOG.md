@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Spaces: a person who may no longer act in a space has their work there ended (2026-12-09)
+
+- A member taken out of a shared space kept their long task running in it: each tool call still read and wrote the space, and a chat-app answer still reached their linked chat. Their running turns, long tasks, swarm tasks and research sessions there now end at once (stopped `asker_left`, worded in English and Arabic on Running work), their next tool call is refused, and a reply of that work is dropped, sent now or waiting in the outbox.
+- Disabling an account changed no membership, so nothing heard of it: Web Push and approval pushes kept going to it, its approvers and space owners were still asked, and its sockets stayed open. A disable is now a departure from each of the person's spaces: their work there ends, pushes skip them, a disabled approver or owner is passed over for the admin, and their sockets close.
+- One rule, `identity.may_act_here` (the account exists and is enabled, it is a member, the space is not being erased), is asked by every send, push and work door; membership alone decides only what a forget replay keeps.
+
 ## Memory: every chat turn has an id, and forgetting keys on it (2026-12-09)
 
 - A turn was named by its number, a count of the user messages in whichever list a writer held, and its question. So a question asked twice in one chat could be written back after one of them was forgotten (in the chat and in a fork of it), a forget took the facts of another turn with the same number and words, and a later turn asking a forgotten question was refused for good. Every turn now gets an id when its message is accepted (the web chat, voice, the chat apps, the CLI, A2A, scheduled tasks), kept on its stored row and on every memory it leaves: the episode, facts, changes, notes, lessons and Time Travel steps. The forget ledger, the writers' check, turn reconcile, forks, the convergence pass and the restore journal name a turn by its id; rows from before keep the question rule. The id never reaches a model.
