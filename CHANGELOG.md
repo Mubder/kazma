@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: /unrestricted YOLO lasts the task, not one hour (2026-12-09)
+
+- `/unrestricted` and `/long yolo` armed YOLO for one hour. A Long task runs for 6 hours and an Unrestricted task for 12, so danger tools asked again while the reply said they run without approval. The grant now lasts the task's active time, and the reply says how long, in English and in Arabic. A standalone `/yolo` keeps its own hour.
+
 ## Long tasks: the turn no longer asks for a plan fence (2026-12-09)
 
 - The plan-execute hop is gone, but the first step of a tool turn still told the model to open a plan fence and that a plan with no tool calls is not a finished turn. A model that wrote the fence and stopped was answered by synthesis, and the tools never ran. That instruction is gone, including the same one in the IDE environment block. `plan_fence.is_graph_nudge` and `latest_person_text` stay. An older copy of the note is still stripped.

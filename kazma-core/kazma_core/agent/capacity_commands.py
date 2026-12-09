@@ -346,6 +346,27 @@ def _parse(text: str) -> dict[str, Any] | None:
     return None
 
 
+def _yolo_window_words(seconds: int) -> tuple[str, str]:
+    """How long the grant lasts, in English and Arabic."""
+    hours = seconds // 3600
+    if seconds >= 3600 and seconds % 3600 == 0:
+        if hours == 1:
+            return "1 hour", "ساعة واحدة"
+        if hours == 2:
+            return "2 hours", "ساعتان"
+        if hours <= 10:
+            return f"{hours} hours", f"{hours} ساعات"
+        return f"{hours} hours", f"{hours} ساعة"
+    minutes = max(1, seconds // 60)
+    if minutes == 1:
+        return "1 minute", "دقيقة واحدة"
+    if minutes == 2:
+        return "2 minutes", "دقيقتان"
+    if minutes <= 10:
+        return f"{minutes} minutes", f"{minutes} دقائق"
+    return f"{minutes} minutes", f"{minutes} دقيقة"
+
+
 def _enable(
     thread_id: str,
     *,
@@ -363,11 +384,17 @@ def _enable(
     yolo_note = ""
     if with_yolo:
         try:
-            enable_yolo(thread_id, actor=actor)
+            from kazma_core.agent.task_runtime_config import get_task_budget
+
+            window = int(get_task_budget(chosen)["max_active_s"])
+            enable_yolo(thread_id, actor=actor, ttl_seconds=window)
+            en_len, ar_len = _yolo_window_words(window)
             yolo_note = "\n" + in_their_language(
                 user_text,
-                "YOLO is on. Danger tools run without approval. `/yolo off` restores approvals.",
-                "YOLO مفعّل. الأدوات الخطرة تعمل بلا موافقة. `/yolo off` يعيد الموافقات.",
+                f"YOLO is on for {en_len}. Danger tools run without approval until then, "
+                "or until `/yolo off`.",
+                f"YOLO مفعّل لمدة {ar_len}. الأدوات الخطرة تعمل بلا موافقة حتى ذلك، "
+                "أو حتى `/yolo off`.",
             )
         except YoloDisabledError as yde:
             yolo_blocked = True

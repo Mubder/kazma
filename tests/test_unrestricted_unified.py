@@ -35,6 +35,43 @@ def _cleanup(tid: str) -> None:
     disable_yolo(tid, actor="test")
 
 
+def test_unrestricted_yolo_lasts_for_the_task_not_one_hour() -> None:
+    """The grant used to be a fixed hour, so a long task outlasted it and
+    danger tools asked again. It now lasts the task's active time, and the
+    reply says so, in English and in Arabic.
+
+    Negative control: a standalone YOLO grant keeps the one-hour window.
+    """
+    from kazma_core.agent.capacity_commands import _enable
+    from kazma_core.agent.task_runtime_config import get_task_budget
+    from kazma_core.safety.yolo import enable_yolo
+
+    tid = _tid("window")
+    window = int(get_task_budget("unrestricted")["max_active_s"])
+    english = apply_capacity_command(tid, "/unrestricted", actor="t")
+    status = yolo_status(tid)
+    assert status["ttl_seconds"] == window
+    assert abs(int(status["remaining_seconds"]) - window) < 5
+    assert "12 hours" in english.reply
+    _cleanup(tid)
+
+    long_tid = _tid("long-yolo")
+    long_window = int(get_task_budget("long")["max_active_s"])
+    long_reply = apply_capacity_command(long_tid, "/long yolo", actor="t")
+    assert yolo_status(long_tid)["ttl_seconds"] == long_window
+    assert "6 hours" in long_reply.reply
+    _cleanup(long_tid)
+
+    arabic = _enable(tid, actor="t", preset="unrestricted", with_yolo=True, user_text="كم المدة")
+    assert "12 ساعة" in arabic.reply
+    _cleanup(tid)
+
+    own = enable_yolo(_tid("plain-yolo"), actor="t")
+    assert int(own["ttl_seconds"]) == 3600
+    assert int(own["ttl_seconds"]) != window
+    disable_yolo(_tid("plain-yolo"), actor="t")
+
+
 def test_unrestricted_arms_the_preset_and_yolo() -> None:
     tid = _tid("arm")
     r = apply_capacity_command(tid, "/unrestricted", actor="t")

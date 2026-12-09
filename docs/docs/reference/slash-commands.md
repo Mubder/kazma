@@ -415,9 +415,11 @@ refuses catastrophic commands. It does not raise the tool-round budget —
 
 ### `/long yolo` and `/unrestricted`
 
-`/long yolo` is the research budget **and** YOLO. `/unrestricted` is the
-mission budget and YOLO — full power for this chat — until
-`/unrestricted off`.
+`/long yolo` is the Long budget **and** YOLO. `/unrestricted` is the
+Unrestricted budget and YOLO. That YOLO grant lasts the task's active
+time (Long 6 hours, Unrestricted 12 hours, unless the budget is changed),
+not `/yolo`'s one hour, and the reply says how long. `/unrestricted off`
+returns to Standard and turns YOLO off.
 
 **Usage:**
 ```
