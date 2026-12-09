@@ -2651,11 +2651,18 @@ async def supervisor_node(
             f"Task budget spent ({_task_spent})" if _task_spent
             else f"Iteration budget exhausted ({_next_iter}/{_soft_max})"
         )
-        logger.warning(
-            "[Supervisor] %s — answering %d tool "
-            "call(s) with budget-exhausted notices and routing to respond",
-            _why, len(pending),
-        )
+        if _task_spent:
+            logger.warning(
+                "[Supervisor] Task budget spent (%s) — answering %d tool "
+                "call(s) with budget-exhausted notices and routing to respond",
+                _task_spent, len(pending),
+            )
+        else:
+            logger.warning(
+                "[Supervisor] Iteration %d == max_iterations — answering %d tool "
+                "call(s) with budget-exhausted notices and routing to respond",
+                _next_iter, len(pending),
+            )
         _synth = [
             {
                 "role": "tool",

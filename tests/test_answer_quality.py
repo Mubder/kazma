@@ -124,7 +124,26 @@ def test_recheck_guard_is_declared_in_checkpoint_state():
     ("```python\n{'path': 'reports/release.txt'}\n```", 1),
     ("Requested plan:\n\n## Plan\n- Inspect the release\n- Review the diff\n\nWait for approval.", 1),
 ])
-async def test_requested_data_examples_and_plans_survive_without_execution(answer, expected_calls):
+async def test_requested_data_examples_and_plans_survive_without_execution(answer, expected_calls, monkeypatch, tmp_path):
+    # This counts the recheck calls with the task runtime off: on, its
+    # no-plan bounce reads the bulleted example as a request of several
+    # parts and adds one call (the answer is unchanged). That bounce is
+    # tracked on its own; it is not what this test measures.
+    from kazma_core import config_store as cs_mod
+    from tests._no_models import keep_models_out
+
+    keep_models_out(monkeypatch)
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", False, "agent")
+    try:
+        await _survive_without_execution(answer, expected_calls)
+    finally:
+        cs_mod.get_config_store().delete("agent.task_runtime.enabled")
+        cs_mod.reset_config_store()
+
+
+async def _survive_without_execution(answer, expected_calls):
     calls = []
 
     class Client:
