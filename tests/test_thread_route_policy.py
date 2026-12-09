@@ -34,7 +34,6 @@ _OWNER_CHECKS = {
     "require_thread_owned",
     "_require_thread_owned",
     "resolve_caller_thread",
-    "caller_thread",
     "caller_chat",
     "owned_threads",
     "owned_threads_async",
@@ -240,7 +239,7 @@ async def set_chat_memory(chat_id: str, request: Request):
 
 @router.get("/api/memory/v2/chats/{chat_id}/memory")
 def chat_memory(chat_id: str):
-    if not caller_thread(chat_id):
+    if not await asyncio.to_thread(caller_chat, chat_id):
         return _not_callers_chat()
 '''
     found = thread_routes({"x.py": source})

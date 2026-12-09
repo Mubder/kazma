@@ -52,8 +52,8 @@ the gate to pass. Full list with evidence: `docs/KNOWN_GAPS.md`.
   A route that takes a `chat_id` (a chat by its session or thread id) counts
   too (2026-12-09): forgetting a chat clears stores keyed by the chat (Time
   Travel steps, the task record, queued work), so the route asks
-  `thread_ownership.caller_thread` / `resolve_caller_thread` before it reads
-  or changes anything (`tests/test_chat_memory_route_owner.py`).
+  `thread_ownership.caller_chat` (the session store, then the thread record)
+  before it reads or changes anything (`tests/test_chat_memory_route_owner.py`).
 - **Closures scheduled from a loop bind the loop's names** as defaults or
   method arguments (`test_no_deferred_closure_reads_loop_rebound_names`).
 - **`asyncio.to_thread`, never `run_in_executor`** — only `to_thread` carries

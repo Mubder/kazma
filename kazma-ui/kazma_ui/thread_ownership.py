@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from collections.abc import Iterable
 from typing import Any
 
@@ -28,7 +29,6 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "caller_chat",
-    "caller_thread",
     "chats_by_thread",
     "owned_threads",
     "owned_threads_async",
@@ -105,7 +105,7 @@ async def require_thread_owned(thread_id: str, *, store: Any = None) -> JSONResp
     return None
 
 
-def caller_thread(session_id: str, thread_id: str = "", *, store: Any = None) -> str:
+def _caller_thread(session_id: str, thread_id: str = "", *, store: Any = None) -> str:
     """The thread a request may act on, or ``""`` if none is the caller's.
 
     An explicit ``thread_id`` must be owned. Otherwise ``session_id`` is looked
@@ -139,27 +139,27 @@ def caller_thread(session_id: str, thread_id: str = "", *, store: Any = None) ->
 
 def caller_chat(chat_id: str, *, store: Any = None) -> bool:
     """Whether the chat *chat_id* (its session or thread id) is the caller's
-    to act on: a chat of the caller's session store (:func:`caller_thread`),
+    to act on: a chat of the caller's session store (:func:`_caller_thread`),
     or a thread whose record puts it in the caller's space
     (``spaces.threads``: recorded, and :func:`~kazma_core.spaces.threads.thread_refusal`
     does not refuse it). An id with neither answer is not the caller's.
     Whose chat it is inside a shared space (its opener, the space's owner)
     is the route's next question (``memory.speakers``). Blocking; a store
     that cannot be read denies."""
-    if caller_thread(chat_id, store=store):
+    if _caller_thread(chat_id, store=store):
         return True
     from kazma_core.spaces import threads
 
     try:
         return bool(chat_id) and threads.recorded_home(chat_id)[1] and threads.thread_refusal(chat_id) is None
-    except Exception:
+    except (sqlite3.Error, OSError):
         logger.warning("[ownership] thread record lookup failed — denying", exc_info=True)
         return False
 
 
 async def resolve_caller_thread(session_id: str, thread_id: str, *, store: Any = None) -> str:
-    """:func:`caller_thread` off the event loop (it may query the session DB).
+    """:func:`_caller_thread` off the event loop (it may query the session DB).
 
     ``asyncio.to_thread`` copies the context, so the request's tenant travels.
     """
-    return await asyncio.to_thread(caller_thread, session_id, thread_id, store=store)
+    return await asyncio.to_thread(_caller_thread, session_id, thread_id, store=store)
