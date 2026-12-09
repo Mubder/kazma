@@ -150,7 +150,10 @@ async def test_a_fire_passes_its_capabilities_and_labels_the_stored_instruction(
         assert rec.built == [{"capabilities": "read_write"}]
         system = rec.states[0]["messages"][0]["content"]
         assert "STORED instruction" in system and "cron-cap" in system and "read and write tools" in system
-        assert rec.states[0]["messages"][1] == {"role": "user", "content": "summarize the overnight alerts"}
+        # A fire is a new turn: drive_turn names it with a turn id (section 15 I).
+        asked = dict(rec.states[0]["messages"][1])
+        assert len(asked.pop("turn_uid", "")) == 32
+        assert asked == {"role": "user", "content": "summarize the overnight alerts"}
     finally:
         await store.close()
 
