@@ -242,9 +242,10 @@ def build_supervisor_graph(
         iteration = state.get("iteration", 0)
         max_iter = state.get("max_iterations", 15)
 
-        # Force respond on max iterations. A task turn's cap is its frozen
-        # ledger budget, not a mission wave past this count.
-        if iteration >= max_iter:
+        # Force respond on max iterations. A task that still has step
+        # budget is not stopped here: the supervisor sets
+        # ``task_under_step_budget`` and the task's own max_steps stops it.
+        if iteration >= max_iter and not state.get("task_under_step_budget"):
             logger.warning(
                 "[Router] Max iterations (%d) hit — forcing respond", max_iter
             )

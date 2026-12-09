@@ -75,10 +75,9 @@ def _apply_runtime_config(
         from kazma_core.agent.task_runtime_config import _BUDGET_PRESETS
 
         norm_preset = str(preset or "").strip().lower() if preset is not None else ""
+        limit: int | None = None
         if norm_preset == "mission" or norm_preset in _BUDGET_PRESETS:
             limit = task_runtime_config.task_recursion_limit(preset=norm_preset)
-            if limit is not None:
-                cfg["recursion_limit"] = limit
         elif thread_id:
             from kazma_core.agent.task_ledger import get_ledger_store
 
@@ -92,8 +91,16 @@ def _apply_runtime_config(
             ):
                 limit = task_runtime_config.task_recursion_limit(
                     max_steps=int(led.budget["max_steps"]))
-                if limit is not None:
-                    cfg["recursion_limit"] = limit
+            else:
+                from kazma_core.agent.task_preset import chat_preset
+
+                limit = task_runtime_config.task_recursion_limit(
+                    preset=chat_preset(thread_id))
+        if limit is not None:
+            # A caller that already raised the hop count (Settings, or a
+            # larger preset) is not lowered.
+            current = int(cfg.get("recursion_limit") or 0)
+            cfg["recursion_limit"] = max(current, int(limit))
     return cfg
 
 

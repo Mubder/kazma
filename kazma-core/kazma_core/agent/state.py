@@ -223,6 +223,10 @@ class SupervisorState(TypedDict, total=False):
     task_check_nudge: bool
     """True when TASK_CHECK routed back to SUPERVISOR for a nudge hop."""
 
+    task_under_step_budget: bool
+    """A running task still has step budget. Settings ``max_iterations``
+    does not end that turn; the task's own ``max_steps`` does."""
+
     own_keys_only: bool
     """The turn started past its person's daily limit on a model they hold a
     key of their own for (Spaces S2-04, ``spaces/daily_limits.py``): every

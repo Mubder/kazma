@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Long tasks: a running task is not cut off at Settings' 15 rounds (2026-12-09)
+
+- `/long` stored a preset, and the task froze that preset's step budget, but the turn still stopped at Settings `agent.max_iterations` (default 15) with `max_iter`. A Long task died with most of its 300 steps unused, and Standard and Unrestricted did too. The hop count is now the chat's task preset when that count is higher than Settings' own hop count, on the web chat and the chat apps. Settings' round count still stops a turn that has no task, and it is never lowered. A running task under its step budget is not stopped for `max_iter`; the step budget is the stop.
+
 ## Chat apps: an underscore inside a word is never emphasis (2026-12-09)
 
 - Telegram showed `config_read ... agent.max_iterations` as "configread ... maxiterations" with the text between in italics: the Markdown converter opened `_` emphasis inside a word. CommonMark never does; `_italic_` and `__bold__` now need a word boundary on the outside. The PDF and Word document renderers had the same rule and are fixed with it (gate: every underscore-emphasis pattern carries the guard).

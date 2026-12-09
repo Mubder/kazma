@@ -1,9 +1,11 @@
-"""Turn budgets for a chat that is not running a task.
+"""Turn budgets for a chat.
 
-A turn uses Settings ``agent.max_iterations`` and the hop count derived
-from it (:func:`kazma_core.agent.task_runtime_config.baseline_recursion_limit`).
-A ``/long`` preset does not raise either number. The preset itself lives
-in :mod:`kazma_core.agent.task_preset`.
+Settings ``agent.max_iterations`` is the tool-round cap of a turn that has
+no running task. The LangGraph hop count is that setting's own count, or
+the chat's task preset when the preset's count is higher
+(:func:`kazma_core.agent.task_runtime_config.task_recursion_limit`). A
+preset never lowers the Settings count. The preset itself lives in
+:mod:`kazma_core.agent.task_preset`.
 
 The repetition detector lives in :mod:`kazma_core.agent.tool_loop_breaker`.
 """
@@ -26,14 +28,14 @@ _DEFAULT_ITER = 15
 
 
 def resolve_turn_budgets(thread_id: str | None = None) -> dict[str, Any]:
-    """Settings baseline budgets for a turn.
+    """Budgets for one turn.
 
-    A per-chat preset does not raise them. ``thread_id`` is accepted so
-    callers stay; it does not change the numbers. Keys:
-    ``max_iterations``, ``recursion_limit``, ``mode``, ``mission_hard_rounds``.
-    ``mission_hard_rounds`` is 0: a mission wave does not extend the turn.
+    ``max_iterations`` is Settings ``agent.max_iterations`` (5–100). A
+    preset does not change it. ``recursion_limit`` is the hop count of
+    that setting, or of the chat's task preset when the preset allows
+    more hops. ``mission_hard_rounds`` is 0: a mission wave does not
+    extend the turn.
     """
-    _ = thread_id
     mi = _DEFAULT_ITER
     try:
         from kazma_core.config_store import get_config_store
@@ -49,11 +51,21 @@ def resolve_turn_budgets(thread_id: str | None = None) -> dict[str, Any]:
         logger.warning("[long_task] could not read agent.max_iterations", exc_info=True)
         mi = _DEFAULT_ITER
     mi = max(_MIN_ITER, min(_MAX_ITER, mi))
-    from kazma_core.agent.task_runtime_config import baseline_recursion_limit
+    from kazma_core.agent.task_runtime_config import (
+        baseline_recursion_limit,
+        task_recursion_limit,
+    )
 
+    hops = baseline_recursion_limit(mi)
+    if thread_id:
+        from kazma_core.agent.task_preset import chat_preset
+
+        preset_hops = task_recursion_limit(preset=chat_preset(thread_id))
+        if preset_hops:
+            hops = max(hops, int(preset_hops))
     return {
         "max_iterations": mi,
-        "recursion_limit": baseline_recursion_limit(mi),
+        "recursion_limit": hops,
         "mode": "budget",
         "mission_hard_rounds": 0,
     }

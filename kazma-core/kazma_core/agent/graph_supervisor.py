@@ -2195,11 +2195,14 @@ async def supervisor_node(
     _call_cost = float(response.cost_usd or 0.0)
     _cost_known = bool(getattr(response, "cost_known", True))
     _exempt_cost_breaker = False
+    _under_steps = False
     if _task_runtime_on and _active_task_ledger is not None:
-        def _record_task_spend() -> bool:
+        def _record_task_spend() -> tuple[bool, bool]:
+            from kazma_core.agent.task_check import _task_under_step_budget
+
             led = _get_ledger_store().active_for(_steer_tid)
             if led is None or not led.task_id:
-                return False
+                return False, False
             led.spend["steps"] = int(led.spend.get("steps") or 0) + 1
             led.spend["tokens"] = int(led.spend.get("tokens") or 0) + _call_tokens
             led.spend["cost_usd"] = float(led.spend.get("cost_usd") or 0.0) + _call_cost
@@ -2208,12 +2211,18 @@ async def supervisor_node(
             led.touch()
             _get_ledger_store().save(led)
             max_cap = float((led.budget or {}).get("max_cost_usd") or 0.0)
-            return max_cap > 0.0 and float(led.spend["cost_usd"]) <= max_cap
+            exempt = max_cap > 0.0 and float(led.spend["cost_usd"]) <= max_cap
+            return exempt, _task_under_step_budget(led)
 
-        _exempt_cost_breaker = await asyncio.to_thread(_record_task_spend)
+        _exempt_cost_breaker, _under_steps = await asyncio.to_thread(_record_task_spend)
     if not _exempt_cost_breaker:
         cost_breaker.record_cost(response.cost_usd)
-    breaker_reset = {**breaker_reset, "turn_tokens": _turn_tokens_used, "task_check_nudge": False}
+    breaker_reset = {
+        **breaker_reset,
+        "turn_tokens": _turn_tokens_used,
+        "task_check_nudge": False,
+        "task_under_step_budget": _under_steps,
+    }
 
     # Per-call ledger (observability §A): durable record of the success,
     # including failover attribution (failover_from = primary model).
@@ -2642,7 +2651,8 @@ async def supervisor_node(
     # tool result and route to RESPOND ourselves, so the chain stays valid
     # AND the model is told its calls were discarded by budget, not lost.
     _soft_max = int(state.get("max_iterations") or 15)
-    _budget_divert = _next_iter >= _soft_max
+    # A task under its step budget is not cut off at Settings' cap.
+    _budget_divert = _next_iter >= _soft_max and not _under_steps
     if _budget_divert:
         logger.warning(
             "[Supervisor] Iteration %d == max_iterations — answering %d tool "

@@ -53,6 +53,20 @@ _NO_RE = re.compile(
 )
 
 
+def _task_under_step_budget(ledger: TaskLedger | None) -> bool:
+    """True when *ledger* is a live task that has not spent its steps.
+
+    Settings ``max_iterations`` is not a stop while this is true. The
+    task's own ``max_steps`` is the stop, in :func:`_budget_exceeded_reason`.
+    """
+    if ledger is None or not ledger.task_id or ledger.task_state in ("done", "stopped", "failed"):
+        return False
+    max_steps = int((ledger.budget or {}).get("max_steps") or 0)
+    if max_steps <= 0:
+        return False
+    return int((ledger.spend or {}).get("steps") or 0) < max_steps
+
+
 def _is_arabic_text(text: str) -> bool:
     return any("\u0600" <= ch <= "\u06FF" for ch in str(text or ""))
 
@@ -76,7 +90,7 @@ def _ends_with_question(text: str) -> bool:
     return stripped.endswith("?") or stripped.endswith("؟")
 
 
-def _resolve_exit_cause(state: dict[str, Any]) -> str:
+def _resolve_exit_cause(state: dict[str, Any], *, ignore_settings_cap: bool = False) -> str:
     """Derive the canonical ``exit_cause`` from *state*.
 
     Honors explicit router/node ``exit_cause`` first, then failure/budget/breaker
@@ -95,10 +109,11 @@ def _resolve_exit_cause(state: dict[str, Any]) -> str:
     for tr in state.get("tool_calls_done") or []:
         if isinstance(tr, dict) and tr.get("outcome") == "terminal":
             return "terminal"
-    iteration = int(state.get("iteration", 0) or 0)
-    max_iter = int(state.get("max_iterations", 15) or 15)
-    if iteration >= max_iter:
-        return "max_iter"
+    if not ignore_settings_cap:
+        iteration = int(state.get("iteration", 0) or 0)
+        max_iter = int(state.get("max_iterations", 15) or 15)
+        if iteration >= max_iter:
+            return "max_iter"
     if state.get("force_synthesis"):
         return "model_done"
     # Infer model_done ONLY when the latest non-system message is an assistant
@@ -569,6 +584,15 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     if ledger is None or not ledger.task_id or ledger.task_state in ("done", "stopped", "failed"):
         return await _route_without_task(ledger, state, messages, exit_cause, user_text, assistant_text)
 
+    # Settings' iteration count is not this task's stop while steps remain.
+    # A real answer is still model_done, so the summary step can close.
+    if (
+        exit_cause == "max_iter"
+        and not str(state.get("exit_cause") or "").strip()
+        and _task_under_step_budget(ledger)
+    ):
+        exit_cause = _resolve_exit_cause(state, ignore_settings_cap=True)
+
     # Verify any pending completion claims.
     any_accepted, refusal_notes = _verify_pending_claims(ledger, state)
     if exit_cause == "model_done":
@@ -604,8 +628,14 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         await _save_ledger(ledger)
         return _back_to_supervisor(messages, task_check_nudge=False, exit_cause="")
 
-    # Hard exit causes stop the task honestly.
-    if exit_cause in _STOP_CAUSES:
+    # Hard exit causes stop the task honestly. Settings' iteration cap and
+    # a turn that ended on a tool result are not that stop while the task
+    # has its own step budget: under the budget the task continues, and at
+    # the budget the reason below is the step budget.
+    _owns_step_stop = exit_cause in ("max_iter", "terminal") and (
+        _task_under_step_budget(ledger) or bool(_budget_exceeded_reason(ledger))
+    )
+    if exit_cause in _STOP_CAUSES and not _owns_step_stop:
         ledger.spend["running_since"] = 0.0
         ledger.task_state = "stopped"
         ledger.stop_reason = exit_cause

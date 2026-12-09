@@ -30,6 +30,11 @@ not lift a turn's wall clock or token budget (§31).
   word. The next message is a new turn (`agent/turn_token_budget.py`).
 - **A budget preset never lowers the Settings baseline** (2026-11-15):
   `/long on` set 40 tool rounds where the live chat had 100
-  (`agent.max_iterations`). Gate: `tests/test_long_task.py`
-  (`test_long_on_never_lowers_the_installs_baseline`).
+  (`agent.max_iterations`). The tool-round count stays that setting.
+  The hop count is the chat's task preset when that count is higher
+  (`task_recursion_limit`). A running task is not stopped for
+  `max_iter` while it is under its own step budget; the step budget
+  is the stop. Gate: `tests/test_long_task.py`
+  (`test_long_on_never_lowers_the_installs_baseline`),
+  `tests/test_task_turn_caps.py`.
 
