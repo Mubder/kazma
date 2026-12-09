@@ -494,16 +494,21 @@ def _forgotten_from_its_turn(conn: sqlite3.Connection, tenant_id: str | None, se
 
 
 def _own_source(conn: sqlite3.Connection, tenant_id: str | None, session: str | None, turn: int | None,
-                question: str | None, method: str, recorded: float) -> tuple[str | None, dict[str, Any]]:
-    """The question hash of the write's turn (``forget.turn_question_sha``)
-    and the write's own source as a day's source records it."""
-    from kazma_core.memory.forget import TURN_SHA, turn_question_sha
+                question: str | None, method: str, recorded: float,
+                uid: str | None = None) -> tuple[str | None, str, dict[str, Any]]:
+    """The question hash of the write's turn (``forget.turn_question_sha``),
+    its id (*uid*, kept only for a write that names a turn) and the write's
+    own source as a day's source records it."""
+    from kazma_core.memory.forget import TURN_SHA, TURN_UID, turn_question_sha
 
     turn_sha = turn_question_sha(conn, tenant_id=tenant_id, session=session, turn=turn, question=question)
+    turn_uid = str(uid or "") if turn else ""
     own = {"session": session, "turn": turn, "method": method, "at": recorded}
     if turn_sha:
         own[TURN_SHA] = turn_sha
-    return turn_sha, own
+    if turn_uid:
+        own[TURN_UID] = turn_uid
+    return turn_sha, turn_uid, own
 
 
 def mutate_belief(
@@ -669,13 +674,8 @@ def mutate_belief(
     now = recorded if now is None else float(now)
 
     result: dict[str, Any] | None = None
-    turn_sha, own = _own_source(primary_conn, tenant_id, source_session, source_turn, source_question,
-                                extraction_method, recorded)
-    from kazma_core.memory.forget import TURN_UID
-
-    turn_uid = str(source_turn_uid or "") if source_turn else ""
-    if turn_uid:
-        own[TURN_UID] = turn_uid
+    turn_sha, turn_uid, own = _own_source(primary_conn, tenant_id, source_session, source_turn, source_question,
+                                          extraction_method, recorded, source_turn_uid)
     tokens = _bind_write_context(said_by, started, happened, planned, own, day_source, day_sure)
     sha_token = _TURN_SHA.set(turn_sha)
     uid_token = _TURN_UID.set(turn_uid)

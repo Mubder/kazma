@@ -587,6 +587,7 @@ def _ledger_keyed_by_turn_uid(conn: Any) -> None:
     if "turn_uid" in {r[1] for r in conn.execute("PRAGMA table_info(memory_forgotten)")}:
         return
     conn.execute("BEGIN IMMEDIATE")
+    committed = False
     try:
         if "turn_uid" not in {r[1] for r in conn.execute("PRAGMA table_info(memory_forgotten)")}:
             conn.execute("DROP TABLE IF EXISTS tmp_memory_forgotten")
@@ -604,9 +605,10 @@ def _ledger_keyed_by_turn_uid(conn: Any) -> None:
             conn.execute("DROP TABLE memory_forgotten")
             conn.execute("ALTER TABLE tmp_memory_forgotten RENAME TO memory_forgotten")
         conn.execute("COMMIT")
-    except BaseException:
-        conn.execute("ROLLBACK")
-        raise
+        committed = True
+    finally:
+        if not committed:
+            conn.execute("ROLLBACK")
 
 
 def ensure_primary_schema(conn: Any) -> None:

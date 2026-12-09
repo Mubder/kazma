@@ -153,7 +153,7 @@ def test_control_an_id_with_no_space_wrote_the_turn_for_the_first_space_only(mem
 
     real = dual_write.episode_ids
 
-    def plain_only(session_id, turn, content, tenant_id=None):
+    def plain_only(session_id, turn, content, tenant_id=None, uid=""):
         plain = real(session_id, turn, content, OWNER_SPACE_ID)[0]
         return (plain, plain)
 

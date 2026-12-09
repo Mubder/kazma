@@ -172,7 +172,7 @@ def chat_detail(keys: list[str], turns: list[tuple[int, str, str]]) -> str:
     return json.dumps(data)
 
 
-def entry_turns(e: Entry) -> list[tuple[int, str, str]]:
+def _entry_turns(e: Entry) -> list[tuple[int, str, str]]:
     """The turns a ``chat`` entry recorded (:func:`chat_detail`); [] for an
     entry from before 2026-12."""
     try:
@@ -373,7 +373,7 @@ def _apply(conn: sqlite3.Connection, e: Entry) -> None:
         forget.replay_rewind(conn, e)
     elif e.kind == "chat":
         out = forget.forget_chat(e.session_key, tenant_id=e.tenant_id, conn=conn, journal=False,
-                                 keys=entry_keys(e), turns=entry_turns(e), at=e.at)
+                                 keys=entry_keys(e), turns=_entry_turns(e), at=e.at)
         if not out.get("ok") and out.get("error") != "chat required":
             raise RuntimeError(f"forget of chat {e.session_key} failed: {out}")
     elif e.kind in ("keep_out", "remember"):

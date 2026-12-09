@@ -70,6 +70,17 @@ def _turn_uid() -> str:
     return running_uid(get_current_session_messages() or [])
 
 
+def _with_turn_uid(meta: dict[str, Any], turn: int) -> dict[str, Any]:
+    """A note's chat metadata with its turn's id (``forget.TURN_UID``): a
+    forget of the turn takes the note by it, whatever its number."""
+    uid = _turn_uid() if turn else ""
+    if uid:
+        from kazma_core.memory.forget import TURN_UID
+
+        meta[TURN_UID] = uid
+    return meta
+
+
 def _turn_question() -> str:
     """The running turn's latest user message: the question its facts and
     notes are stamped with (``forget.TURN_SHA``)."""
@@ -829,7 +840,7 @@ def register_memory_tools(registry: Any) -> None:
                 source_session=thread or None,
                 source_turn=turn or None,
                 source_question=_turn_question(),
-                source_turn_uid=_turn_uid() if turn else None,
+                source_turn_uid=_turn_uid(),
                 replaces_users_fact=False,
                 said_by=people.said_by(asker),
             )
@@ -1030,13 +1041,7 @@ def register_memory_tools(registry: Any) -> None:
             people, asker = _speakers_here(_tenant)
             if people.entry_for(asker) is None:
                 return _NO_SPEAKER
-            note_meta = {"chat": thread, "chat_turn": turn} if thread else {}
-            if thread and turn and _turn_uid():
-                from kazma_core.memory.forget import TURN_UID
-
-                # Which turn it is, whatever its number (2026-12): a forget of
-                # the turn takes the note by it.
-                note_meta[TURN_UID] = _turn_uid()
+            note_meta = _with_turn_uid({"chat": thread, "chat_turn": turn}, turn) if thread else {}
             question = _turn_question() if thread and turn else ""
             if question:
                 from kazma_core.memory.forget import TURN_SHA, question_sha
@@ -1092,7 +1097,7 @@ def register_memory_tools(registry: Any) -> None:
                             source_session=thread or None,
                             source_turn=turn or None,
                             source_question=_turn_question(),
-                            source_turn_uid=_turn_uid() if turn else None,
+                            source_turn_uid=_turn_uid(),
                             cfg=None,
                             replaces_users_fact=False,
                             said_by=people.said_by(asker),
@@ -1119,7 +1124,7 @@ def register_memory_tools(registry: Any) -> None:
                         source_session=thread or None,
                         source_turn=turn or None,
                         source_question=_turn_question(),
-                        source_turn_uid=_turn_uid() if turn else None,
+                        source_turn_uid=_turn_uid(),
                         cfg=None,
                         said_by=people.said_by(asker),
                     )
