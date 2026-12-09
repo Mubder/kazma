@@ -1821,7 +1821,7 @@ def _expire_waiting_cards(space: str, threads: list[str]) -> int:
 
 
 def _write_settings(space: str, settings: dict[str, Any], people: _Import) -> int:
-    from kazma_core.config_store import get_config_store
+    from kazma_core.config_store import carrying_stored_pointers, get_config_store
 
     store = get_config_store()
     for key, held in settings.items():
@@ -1840,9 +1840,11 @@ def _write_settings(space: str, settings: dict[str, Any], people: _Import) -> in
                 holder[space] = value[space]
                 return current
 
-            store.atomic_update(key, _add, category)
+            with carrying_stored_pointers():  # the bundle's pointers, as its install stored them
+                store.atomic_update(key, _add, category)
         else:
-            store.set(key, value, category)
+            with carrying_stored_pointers():
+                store.set(key, value, category)
     return len(settings)
 
 

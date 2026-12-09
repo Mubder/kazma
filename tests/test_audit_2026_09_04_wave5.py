@@ -73,22 +73,28 @@ def test_m19_config_store_vault_resolution(tmp_path):
     mock_vault = MagicMock()
     mock_vault.retrieve.return_value = "decrypted_secret"
 
+    # Pointers name the setting's own secrets (``cfg:<path>``): since
+    # 2026-12-09 a pointer to another setting's secret reads as nothing
+    # (tests/test_vault_pointer_place.py).
     with patch("kazma_core.config_store._try_get_vault", return_value=mock_vault):
         # 1. Direct pointer
-        assert store._resolve_vault_value("k1", "vault://sec1") == "decrypted_secret"
+        assert store._resolve_vault_value("k1", "vault://cfg:k1") == "decrypted_secret"
 
         # 2. Nested dict
-        nested = {"token": "vault://sec2", "sub": {"secret": "vault://sec3"}}
+        nested = {"token": "vault://cfg:k2.token", "sub": {"secret": "vault://cfg:k2.sub.secret"}}
         resolved = store._resolve_vault_value("k2", nested)
         assert resolved["token"] == "decrypted_secret"
         assert resolved["sub"]["secret"] == "decrypted_secret"
 
         # 3. List
-        lst = ["vault://sec4", "plain", 42]
+        lst = ["vault://cfg:k3.0", "plain", 42]
         resolved_lst = store._resolve_vault_value("k3", lst)
         assert resolved_lst[0] == "decrypted_secret"
         assert resolved_lst[1] == "plain"
         assert resolved_lst[2] == 42
+
+        # 4. Another setting's secret is not resolved here
+        assert store._resolve_vault_value("k1", "vault://cfg:k2.token") is None
     store.close()
 
 

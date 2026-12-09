@@ -27,6 +27,8 @@ from fastapi.responses import JSONResponse
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "caller_chat",
+    "caller_thread",
     "chats_by_thread",
     "owned_threads",
     "owned_threads_async",
@@ -103,8 +105,8 @@ async def require_thread_owned(thread_id: str, *, store: Any = None) -> JSONResp
     return None
 
 
-async def resolve_caller_thread(session_id: str, thread_id: str, *, store: Any = None) -> str:
-    """The thread a chat control request may act on, or ``""`` if none is the caller's.
+def caller_thread(session_id: str, thread_id: str = "", *, store: Any = None) -> str:
+    """The thread a request may act on, or ``""`` if none is the caller's.
 
     An explicit ``thread_id`` must be owned. Otherwise ``session_id`` is looked
     up in the caller's tenant. A session the tenant does not have used to fall
@@ -112,27 +114,52 @@ async def resolve_caller_thread(session_id: str, thread_id: str, *, store: Any =
     ``/api/chat/abort`` could write into any thread it was handed. That
     fallback remains only for an id that is itself an owned thread (a session
     whose thread id doubles as its session id).
+
+    Blocking (the session store); :func:`resolve_caller_thread` is the same
+    answer off the event loop.
     """
     thread_id = (thread_id or "").strip()
     session_id = (session_id or "").strip()
     if thread_id:
-        owned = await owned_threads_async([thread_id], store=store)
-        return thread_id if owned else ""
+        return thread_id if owned_threads([thread_id], store=store) else ""
     if not session_id:
         return ""
-
-    def _from_session() -> str:
+    try:
         sessions = _store(store)
         session = sessions.get(session_id)
         thread = (session.thread_id or session_id) if session is not None else ""
-        return thread if thread and sessions.thread_is_exclusive(thread) else ""
-
-    try:
-        resolved = await asyncio.to_thread(_from_session)
+        resolved = thread if thread and sessions.thread_is_exclusive(thread) else ""
     except Exception:
         logger.warning("[ownership] session lookup failed — denying", exc_info=True)
         return ""
     if resolved:
         return resolved
-    owned = await owned_threads_async([session_id], store=store)
-    return session_id if owned else ""
+    return session_id if owned_threads([session_id], store=store) else ""
+
+
+def caller_chat(chat_id: str, *, store: Any = None) -> bool:
+    """Whether the chat *chat_id* (its session or thread id) is the caller's
+    to act on: a chat of the caller's session store (:func:`caller_thread`),
+    or a thread whose record puts it in the caller's space
+    (``spaces.threads``: recorded, and :func:`~kazma_core.spaces.threads.thread_refusal`
+    does not refuse it). An id with neither answer is not the caller's.
+    Whose chat it is inside a shared space (its opener, the space's owner)
+    is the route's next question (``memory.speakers``). Blocking; a store
+    that cannot be read denies."""
+    if caller_thread(chat_id, store=store):
+        return True
+    from kazma_core.spaces import threads
+
+    try:
+        return bool(chat_id) and threads.recorded_home(chat_id)[1] and threads.thread_refusal(chat_id) is None
+    except Exception:
+        logger.warning("[ownership] thread record lookup failed — denying", exc_info=True)
+        return False
+
+
+async def resolve_caller_thread(session_id: str, thread_id: str, *, store: Any = None) -> str:
+    """:func:`caller_thread` off the event loop (it may query the session DB).
+
+    ``asyncio.to_thread`` copies the context, so the request's tenant travels.
+    """
+    return await asyncio.to_thread(caller_thread, session_id, thread_id, store=store)

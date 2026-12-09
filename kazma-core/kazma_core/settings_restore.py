@@ -974,8 +974,11 @@ def _apply_restore(plan: RestorePlan, store: Any) -> int:
     :func:`_plan_undo`. Returns how many settings were written."""
     if not plan.writes:
         return 0
+    from kazma_core.config_store import carrying_stored_pointers
+
     before, _ = _stored_rows(store)
-    written = store.batch_set(plan.writes)
+    with carrying_stored_pointers():  # the backup's own pointers, as stored
+        written = store.batch_set(plan.writes)
     after, _ = _stored_rows(store)
     record = {
         "at": _now(),
@@ -1086,7 +1089,10 @@ def _plan_undo(store: Any) -> UndoPlan | None:
 
 def _apply_undo(plan: UndoPlan, store: Any) -> int:
     """Put back what the last restore changed; the record is then spent."""
-    done = store.batch_set(plan.reverts) if plan.reverts else 0
+    from kazma_core.config_store import carrying_stored_pointers
+
+    with carrying_stored_pointers():  # what the keys held, as stored
+        done = store.batch_set(plan.reverts) if plan.reverts else 0
     for key in plan.deletes:
         if store.delete(key):
             done += 1

@@ -312,7 +312,8 @@ def test_real_store_category_snapshot_and_atomic_account_change(tmp_path, monkey
         store.batch_set([('proxy.username', 'account-two', 'proxy'), ('proxy.password', 'secret-two', 'proxy')])
         url = pc.get_active_proxy_url()
         assert 'account-two' in url and 'secret-two' in url and 'account-one' not in url
-        store.set('proxy.password', 'vault://unavailable', category='proxy')
+        # The setting's own pointer, its secret unavailable (no vault here).
+        store.set('proxy.password', 'vault://cfg:proxy.password', category='proxy')
         with pytest.raises(AcquisitionError):
             pc.get_active_proxy_url()
     finally:

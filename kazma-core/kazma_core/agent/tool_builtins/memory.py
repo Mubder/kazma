@@ -1011,9 +1011,12 @@ def register_memory_tools(registry: Any) -> None:
             # review: an unstamped note laundered a page into memory).
             note_meta.update(_note_stamp(method))
             # Episode (raw text snapshot) — always keep diary trail
+            # Filed under the tool's own name, never a chat the call's
+            # arguments name: the chat it came from is ``note_meta`` above,
+            # read from the call itself.
             eid = mirror_episode(
-                session_id=str(meta.get("session_id", "memory_store")),
-                turn_number=int(meta.get("turn", 0)),
+                session_id="memory_store",
+                turn_number=turn,
                 user_text=text,
                 source="memory_store_tool",
                 tenant_id=_tenant,

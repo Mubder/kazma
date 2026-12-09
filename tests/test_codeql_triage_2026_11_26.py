@@ -318,10 +318,12 @@ def test_the_fallback_still_reads_the_vault(tmp_path, monkeypatch) -> None:
     store = ConfigStore(db_path=str(tmp_path / "settings.db"), yaml_path=str(tmp_path / "none.yaml"))
     try:
         monkeypatch.setattr("kazma_core.config_store._try_get_vault", lambda: held)
-        assert store._resolve_vault_value("x.key", "vault://x-name") == "demo-settings-value"
-        held.retrieve.assert_called_with("x-name")
+        # The setting's own pointer (``cfg:<key>``): another name is never
+        # resolved here (tests/test_vault_pointer_place.py).
+        assert store._resolve_vault_value("x.key", "vault://cfg:x.key") == "demo-settings-value"
+        held.retrieve.assert_called_with("cfg:x.key")
         held.retrieve.return_value = None
-        assert store._resolve_vault_value("x.key", "vault://x-name") is None
+        assert store._resolve_vault_value("x.key", "vault://cfg:x.key") is None
     finally:
         store.close()
 

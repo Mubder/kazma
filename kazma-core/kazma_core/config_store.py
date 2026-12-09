@@ -17,6 +17,7 @@ Concurrency model:
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import copy
 import dataclasses
 import functools
@@ -51,9 +52,10 @@ from kazma_core.security.url_credentials import (
     url_has_credentials,
     url_password_is_masked,
 )
+from kazma_core.settings_validation import SettingRejected, base_key
 from kazma_core.spaces.row_work import install_statements
 
-__all__ = ["CONFIG_STORE_MIGRATIONS", "ChangeListener", "ConfigStore", "ConfigStoreProtocol", "MigrationRunner", "SettingsSnapshot", "apply_sqlite_pragmas", "apply_sqlite_pragmas_async", "get_config_store", "get_kazma_secret", "get_or_create_disclosure_key", "get_validated_config", "is_masked_secret_placeholder", "is_sensitive_config_key", "is_vault_ref", "reset_config_store", "run_config_store_migrations", "set_config_store"]
+__all__ = ["CONFIG_STORE_MIGRATIONS", "ChangeListener", "ConfigStore", "ConfigStoreProtocol", "ForeignVaultPointer", "MigrationRunner", "SettingsSnapshot", "apply_sqlite_pragmas", "apply_sqlite_pragmas_async", "carrying_stored_pointers", "get_config_store", "get_kazma_secret", "get_or_create_disclosure_key", "get_validated_config", "is_masked_secret_placeholder", "is_sensitive_config_key", "is_vault_ref", "reset_config_store", "run_config_store_migrations", "set_config_store"]
 
 logger = logging.getLogger(__name__)
 
@@ -330,6 +332,86 @@ def _vault_entry_name(key: str) -> str:
 
 def _vault_ref_for_key(key: str) -> str:
     return f"{_VAULT_REF_PREFIX}{_vault_entry_name(key)}"
+
+
+class ForeignVaultPointer(SettingRejected):
+    """A ``vault://`` pointer written where the settings store did not put it.
+
+    ``message`` is the sentence a page is answered with
+    (``errors.refusal_message``)."""
+
+    def __init__(self) -> None:
+        self.message = "A value here cannot start with vault://."
+        super().__init__(self.message)
+
+
+#: Set while restore or a space's move writes the pointers a bundle carries
+#: (:func:`carrying_stored_pointers`); nothing else may write a pointer the
+#: store did not make for that place.
+_CARRIED_POINTERS: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "kazma_config_carried_pointers", default=False
+)
+
+
+@contextmanager
+def carrying_stored_pointers() -> Iterator[None]:
+    """Let the writes inside keep the ``vault://`` pointers they carry.
+
+    For settings restore and a space's move only: their values are pointers
+    this store wrote before, read back from a bundle the owner chose. Every
+    other write keeps a pointer only at the place it was made for
+    (:meth:`ConfigStore._kept_pointer`).
+    """
+    token = _CARRIED_POINTERS.set(True)
+    try:
+        yield
+    finally:
+        _CARRIED_POINTERS.reset(token)
+
+
+def _pointer_target(name: str) -> str | None:
+    """The settings path a vault name the store writes stands for
+    (``cfg:<path>`` / ``cfg-url:<path>``), or None for any other name."""
+    for prefix in (URL_SECRET_PREFIX, _VAULT_NAME_PREFIX):
+        if name.startswith(prefix):
+            return name[len(prefix):]
+    return None
+
+
+def _pointer_made_here(name: str, path: str) -> bool:
+    """True when the store's own write at *path* makes the vault name *name*.
+
+    ``cfg:<path>`` or ``cfg-url:<path>``; for a space's row
+    (``tenant.<id>.<key>``) also the name without the space's prefix, which
+    the vault keeps in that space (MCP servers' secrets) -- never an install
+    secret's name, which the vault would answer in any space.
+    """
+    if _pointer_target(name) == path:
+        return True
+    own = base_key(path)
+    if own == path or _pointer_target(name) != own:
+        return False
+    from kazma_core.security.vault import is_install_scoped_secret
+
+    return not is_install_scoped_secret(name)
+
+
+def _pointer_belongs_to(name: str, root: str) -> bool:
+    """True when a pointer read in the setting *root* names one of that
+    setting's own secrets: ``<root>`` or a path under it (or, for a space's
+    row, the same without the space's prefix and not an install secret).
+    A pointer naming any other setting's secret is never resolved there."""
+    target = _pointer_target(name)
+    if target is None:
+        return False
+    if target == root or target.startswith(root + "."):
+        return True
+    own = base_key(root)
+    if own == root or not (target == own or target.startswith(own + ".")):
+        return False
+    from kazma_core.security.vault import is_install_scoped_secret
+
+    return not is_install_scoped_secret(name)
 
 
 def _store_config_secret(vault: Any, vname: str, value: str) -> bool:
@@ -1705,7 +1787,7 @@ class ConfigStore(_ChangeNotices):
         return result
 
     def _resolve_vault_value(
-        self, key: str, val: Any, *, migrate: bool = True
+        self, key: str, val: Any, *, migrate: bool = True, root: str | None = None
     ) -> Any:
         """Resolve vault:// pointers; optionally migrate plaintext secrets into vault.
 
@@ -1715,20 +1797,32 @@ class ConfigStore(_ChangeNotices):
         ``api_key`` as the same synthetic key ``providers.list.api_key``,
         ping-ponging ``vault.store`` on every read and pinning the SSE
         event loop (2026-09-08 live ``_No response received._``).
+
+        A pointer is resolved only when it names a secret of the setting
+        being read (*root*, the key asked for; :func:`_pointer_belongs_to`).
+        Any other is answered as nothing, with a WARNING.
         """
+        root = key if root is None else root
         if isinstance(val, dict):
             return {
                 sub_k: self._resolve_vault_value(
-                    f"{key}.{sub_k}" if key else sub_k, sub_v, migrate=False
+                    f"{key}.{sub_k}" if key else sub_k, sub_v, migrate=False, root=root
                 )
                 for sub_k, sub_v in val.items()
             }
         if isinstance(val, list):
             return [
-                self._resolve_vault_value(key, item, migrate=False) for item in val
+                self._resolve_vault_value(key, item, migrate=False, root=root) for item in val
             ]
 
         if is_vault_ref(val):
+            name = str(val)[len(_VAULT_REF_PREFIX):]
+            if not _pointer_belongs_to(name, root):
+                logger.warning(
+                    "[ConfigStore] %s holds a vault pointer that is not one of its own "
+                    "secrets; it is read as nothing", key,
+                )
+                return None
             vault = _try_get_vault()
             if vault is None:
                 logger.warning(
@@ -1736,7 +1830,6 @@ class ConfigStore(_ChangeNotices):
                     key,
                 )
                 return None
-            name = str(val)[len(_VAULT_REF_PREFIX):]
             # Scoped resolve, not a bare retrieve. This used to be
             # `vault.retrieve(name)` with no tenant, which sees ONLY global
             # rows — so every context-less caller (cron, a background loop,
@@ -2128,7 +2221,9 @@ class ConfigStore(_ChangeNotices):
                 )
                 return existing
             return value
-        if is_vault_ref(value) or is_masked_secret_placeholder(value):
+        if is_vault_ref(value):
+            return self._kept_pointer(value, path, existing)
+        if is_masked_secret_placeholder(value):
             return value
         # A credential-named leaf, or a URL with a password at any path
         # (``providers.list[].base_url`` with ``user:pw@``).
@@ -2148,6 +2243,24 @@ class ConfigStore(_ChangeNotices):
         except Exception as exc:
             self._note_plaintext_fallback(path, vault_off=False, exc=exc)
             return value
+
+    @staticmethod
+    def _kept_pointer(value: str, path: str, existing: Any) -> str:
+        """*value*, a ``vault://`` pointer about to be stored at *path*, when
+        the store itself made it for that place; else :class:`ForeignVaultPointer`.
+
+        Kept: the pointer already stored there (a read-modify-write hands the
+        stored value back), the name this store's own write at *path* makes
+        (:func:`_pointer_made_here`), or a pointer carried by restore or a
+        space's move (:func:`carrying_stored_pointers`). Any other text that
+        looks like a pointer is refused: it would be resolved on the next read.
+        """
+        if value == existing or _CARRIED_POINTERS.get():
+            return value
+        if _pointer_made_here(value[len(_VAULT_REF_PREFIX):], path):
+            return value
+        logger.warning("[ConfigStore] refused a vault pointer at %r that this store did not write there", path)
+        raise ForeignVaultPointer()
 
     @staticmethod
     def _secret_to_vault(vault: Any, vname: str, value: str, migration: PlaintextMove | None) -> str:
@@ -2264,6 +2377,9 @@ class ConfigStore(_ChangeNotices):
             # UI re-saved a masked field — keep existing secret untouched.
             return _VETO_MASKED
 
+        if is_vault_ref(value):
+            return self._kept_pointer(value, key, self._stored_raw(key))
+
         if not _is_sensitive_config_value(key, value):
             if isinstance(value, (dict, list)):
                 return self._encrypt_nested_sensitive(
@@ -2298,9 +2414,6 @@ class ConfigStore(_ChangeNotices):
                     key,
                 )
                 return _VETO_BLANKING
-            return value
-
-        if is_vault_ref(value):
             return value
 
         if isinstance(value, (dict, list)):

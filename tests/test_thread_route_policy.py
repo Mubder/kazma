@@ -6,7 +6,8 @@ the replay reads and deletes, the chat stop/steer/abort controls, and the
 dashboard's list/delete/clear-all — did not, and nothing compared them.
 
 So this gate enumerates every route handler in the web and gateway packages
-that takes a ``thread_id`` (path, query or body) and requires an entry in
+that takes a ``thread_id`` (path, query or body) or a ``chat_id`` (a chat
+named by its session or thread id) and requires an entry in
 ``POLICY``. A new thread-taking route fails here until someone decides, in
 writing, which rule it follows:
 
@@ -33,6 +34,8 @@ _OWNER_CHECKS = {
     "require_thread_owned",
     "_require_thread_owned",
     "resolve_caller_thread",
+    "caller_thread",
+    "caller_chat",
     "owned_threads",
     "owned_threads_async",
     "get_by_thread_id",
@@ -43,6 +46,7 @@ SSE = "kazma-ui/kazma_ui/sse_chat/__init__.py"
 REPLAY = "kazma-ui/kazma_ui/replay_routes.py"
 MISC = "kazma-ui/kazma_ui/routes_direct/misc.py"
 DASH = "kazma-ui/kazma_ui/dashboard.py"
+MEMORY = "kazma-ui/kazma_ui/memory_api.py"
 
 POLICY: dict[tuple[str, str, str], tuple[str, str]] = {
     ("POST", "/api/chat/sessions", SSE): (
@@ -91,6 +95,15 @@ POLICY: dict[tuple[str, str, str], tuple[str, str]] = {
         "session archives and ends nothing",
     ),
     ("POST", "/api/sessions/clear-all", DASH): ("admin", ""),
+    # A chat kept out of memory: forgetting it also clears the chat's steps,
+    # task record and queued work, all keyed by the chat (2026-12-09).
+    ("GET", "/api/memory/v2/chats/{chat_id}/memory", MEMORY): (
+        "session",
+        "reads only the caller's tenant's memory rows of the chat (a count and "
+        "the kept-out mark, both held to the tenant); touches no store keyed "
+        "by the chat",
+    ),
+    ("PUT", "/api/memory/v2/chats/{chat_id}/memory", MEMORY): ("owner", ""),
     ("DELETE", "/api/chat/sessions/{session_id}", SSE): (
         "session",
         "looks the session up in the caller's tenant and deletes its thread's "
@@ -129,7 +142,8 @@ def _takes_a_thread(fn: ast.AST, paths: list[tuple[str, str]]) -> bool:
         "thread_id" in params
         or "thread_id" in names
         or "thread_id" in strings
-        or any("{thread_id}" in p for _, p in paths)
+        or "chat_id" in params
+        or any("{thread_id}" in p or "{chat_id}" in p for _, p in paths)
         or ("session_id" in params and any(method == "WEBSOCKET" for method, _ in paths))
     )
 
@@ -219,15 +233,27 @@ async def new_thing(body: dict):
 async def owned(thread_id: str):
     if (denied := await require_thread_owned(thread_id)) is not None:
         return denied
+
+@router.put("/api/memory/v2/chats/{chat_id}/memory")
+async def set_chat_memory(chat_id: str, request: Request):
+    return await asyncio.to_thread(_set_chat_memory_sync, chat_id, await _read_json(request))
+
+@router.get("/api/memory/v2/chats/{chat_id}/memory")
+def chat_memory(chat_id: str):
+    if not caller_thread(chat_id):
+        return _not_callers_chat()
 '''
     found = thread_routes({"x.py": source})
     policy = {
         ("GET", "/api/replay/snapshots/{thread_id}", "x.py"): ("owner", ""),
         ("GET", "/api/owned/{thread_id}", "x.py"): ("owner", ""),
         ("GET", "/api/removed", "x.py"): ("owner", ""),
+        ("GET", "/api/memory/v2/chats/{chat_id}/memory", "x.py"): ("owner", ""),
+        ("PUT", "/api/memory/v2/chats/{chat_id}/memory", "x.py"): ("owner", ""),
     }
     assert policy_violations(found, policy) == [
         "declared owner but never checks ownership: GET /api/replay/snapshots/{thread_id} x.py",
         "undeclared: POST /api/new/thing x.py",
+        "declared owner but never checks ownership: PUT /api/memory/v2/chats/{chat_id}/memory x.py",
         "stale entry (route gone or no longer takes a thread): GET /api/removed x.py",
     ]

@@ -37,11 +37,12 @@ __all__ = ["create_nav_menu_router"]
 def _save(account: str, layout: Any) -> JSONResponse:
     """Keep *layout* as *account*'s menu. Blocking."""
     from kazma_core.config_availability import ConfigStoreUnavailableError
+    from kazma_core.config_store import ForeignVaultPointer
     from kazma_core.errors import described_error, refusal_message
 
     try:
         kept = nav_menu.save_layout(account, layout)
-    except nav_menu.LayoutRejected as exc:
+    except (nav_menu.LayoutRejected, ForeignVaultPointer) as exc:
         return JSONResponse({"ok": False, "error": refusal_message(exc), "code": "bad_layout"},
                             status_code=400)
     except (ConfigStoreUnavailableError, sqlite3.Error, OSError, RuntimeError) as exc:
