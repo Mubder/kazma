@@ -16,6 +16,13 @@ world). Reem's turn runs or waits in her chat. Through the real routes:
 * A new message (and a voice utterance) from Omar while Reem's turn runs is
   refused with a line saying the chat is answering her: it would cancel her
   turn. Reem's own new message supersedes it, as before.
+* Reem's long task is hers (2026-12): a task names the person whose turn
+  made it, and only she steers it or answers its question, whichever way
+  the message comes -- a web message or a voice utterance with no turn
+  running in this process (the window before a cut turn resumes), a chat
+  app's plain message in a group bound to the space, a "done" or a "yes"
+  read by the task's question. Omar is told whose task it is, in his
+  language, and his message neither enters her task nor starts a turn.
 
 Each with today's code as its control; nothing changes while the install
 does not enforce Spaces.
@@ -36,6 +43,7 @@ from tests.test_approvals_reach_the_asker import (  # noqa: F401 -- team is the 
     chat_paused,
     team,
 )
+from tests.test_chat_turn_control_per_person import _said, world  # noqa: F401 -- the chat apps' world
 
 pytestmark = pytest.mark.real_features
 
@@ -407,3 +415,289 @@ def test_with_spaces_off_anyone_stops_as_before(team, monkeypatch) -> None:
         with _client(world, _NotPaused()) as client:
             got = client.post("/api/chat/stop", json={"session_id": world.session}, headers=_as(team, "omar"))
     assert got.json()["cancelled"] is True and turn.cancels == 1
+
+
+# ── a long task is its person's: its steer and its questions (2026-12) ──
+
+
+@pytest.fixture
+def tasks_on(tmp_path):
+    """The long-task runtime on, its records in a file of this test's own."""
+    from kazma_core.agent import task_ledger
+    from kazma_core.config_store import get_config_store
+
+    store = get_config_store()
+    store.set("agent.task_runtime.enabled", True, "agent")
+    task_ledger.reset_ledger_store(tmp_path / "task_ledgers.db")
+    try:
+        yield task_ledger
+    finally:
+        store.delete("agent.task_runtime.enabled")
+        task_ledger.reset_ledger_store()
+
+
+def _task_of(space: str, asker: str, thread: str, *, waiting: dict[str, Any] | None = None) -> Any:
+    """The task *asker*'s turn makes on *thread* (the real ``task_plan``
+    create), running, or waiting on *waiting*."""
+    from kazma_core.agent import task_plan_tool
+    from kazma_core.agent.task_ledger import get_ledger_store
+
+    with bind_scope(space, asker):
+        task_plan_tool._apply_task_plan(
+            thread, "create", steps=[{"title": "write the notes", "kind": "read"}], after="", step_id="",
+            into=None, call_id="", output="", reason="", offset=0, preset=None, current_iter=0)
+        store = get_ledger_store()
+        led = store.active_for(thread)
+        if waiting is not None:
+            led.task_state, led.waiting_on = "waiting", dict(waiting)
+            store.save(led)
+        return store.active_for(thread)
+
+
+def _task_now(space: str, asker: str, thread: str) -> Any:
+    from kazma_core.agent.task_ledger import get_ledger_store
+
+    with bind_scope(space, asker):
+        return get_ledger_store().active_for(thread)
+
+
+def _nobody_asked(monkeypatch: Any) -> None:
+    """Today's code: whose task it is is never asked."""
+    from kazma_core.agent import task_ledger
+
+    monkeypatch.setattr(task_ledger, "another_persons_task", lambda *_a, **_k: "")
+
+
+_READ_ONLY = {"kind": "answer", "ref": "read_only"}
+_UNKNOWN = {"kind": "effect_uncertain", "ref": "e1", "tool": "file_write", "step_id": "s1"}
+
+
+def test_a_task_names_the_person_whose_turn_made_it(team, tasks_on) -> None:
+    with chat_paused(team) as world:
+        led = _task_of(team.space, team.accounts["reem"], world.thread)
+    assert led.asker == team.accounts["reem"], "the task's person was not recorded"
+
+
+def test_a_new_task_on_the_chat_is_its_makers(team, tasks_on) -> None:
+    """The chat's record outlives its tasks: Omar's task after Reem's is his."""
+    with chat_paused(team) as world:
+        first = _task_of(team.space, team.accounts["reem"], world.thread)
+        with bind_scope(team.space, team.accounts["reem"]):
+            first.task_state = "done"
+            tasks_on.get_ledger_store().save(first)
+        led = _task_of(team.space, team.accounts["omar"], world.thread)
+    assert led.asker == team.accounts["omar"]
+
+
+# The web chat and voice, with no turn running in this process.
+
+
+def _web_say(team: Any, who: str, monkeypatch: Any, text: str, *,
+             waiting: dict[str, Any] | None = None) -> tuple[str, Any, list[str], list]:
+    """*who*'s message on the chat while Reem's task runs (or waits) and no
+    turn of hers runs in this process: the stream's text, her task after,
+    the saved rows, the turns it started."""
+    from kazma_ui import sse_chat
+
+    monkeypatch.setattr(sse_chat, "_key_is_usable", lambda _key: True)
+    with chat_paused(team) as world:
+        _task_of(team.space, team.accounts["reem"], world.thread, waiting=waiting)
+        with _client(world, _NotPaused()) as client:
+            got = client.post("/api/chat/stream", json={"message": text, "session_id": world.session},
+                              headers=_as(team, who))
+        assert got.status_code == 200, got.text
+        after = _task_now(team.space, team.accounts["reem"], world.thread)
+        return got.text, after, _messages(team, world), list(world.resumed)
+
+
+@pytest.mark.parametrize("text, line", [
+    ("and use bullets", "answering reem-s205"),
+    ("واستخدم النقاط من فضلك في الملاحظات", "هذه المحادثة تجيب reem-s205"),
+], ids=["en", "ar"])
+def test_another_members_message_never_steers_her_task(team, tasks_on, monkeypatch, text, line) -> None:
+    said, task, saved, turns = _web_say(team, "omar", monkeypatch, text)
+    assert "event: error" in said and line in said, said
+    assert task.steer_inbox == [], "Omar's message went into Reem's task"
+    assert all(text not in m for m in saved) and turns == [], (saved, turns)
+    said, task, _saved, _turns = _web_say(team, "reem", monkeypatch, text)
+    assert '"steered"' in said and task.steer_inbox == [text], said
+
+
+def test_control_today_another_members_message_steers_her_task(team, tasks_on, monkeypatch) -> None:
+    _nobody_asked(monkeypatch)
+    said, task, _saved, _turns = _web_say(team, "omar", monkeypatch, "and use bullets")
+    assert '"steered"' in said and task.steer_inbox == ["and use bullets"], said
+
+
+@pytest.mark.parametrize("waiting, answer", [(_READ_ONLY, "yes"), (_UNKNOWN, "done"), (_UNKNOWN, "تم")],
+                         ids=["read_only", "unknown_outcome", "unknown_outcome_ar"])
+def test_another_member_never_starts_a_turn_on_her_waiting_task(team, tasks_on, monkeypatch,
+                                                                waiting, answer) -> None:
+    said, task, saved, turns = _web_say(team, "omar", monkeypatch, answer, waiting=waiting)
+    assert "event: error" in said and "reem-s205" in said, said
+    assert turns == [] and task.task_state == "waiting" and task.waiting_on == waiting, (turns, task)
+    assert all(answer not in m for m in saved)
+
+
+def test_control_today_another_member_starts_a_turn_on_her_waiting_task(team, tasks_on, monkeypatch) -> None:
+    """The route saves the message that opens a turn right before it runs."""
+    _nobody_asked(monkeypatch)
+    said, _task, saved, _turns = _web_say(team, "omar", monkeypatch, "done", waiting=_UNKNOWN)
+    assert "reem-s205" not in said and "done" in saved, (said, saved)
+
+
+def _voice_say(team: Any, who: str, text: str) -> tuple[Any, Any]:
+    from kazma_ui.voice_turn import run_voice_user_turn
+
+    with chat_paused(team) as world:
+        _task_of(team.space, team.accounts["reem"], world.thread)
+        with bind_scope(team.space, team.accounts[who]):
+            result = asyncio.run(run_voice_user_turn(graph=_NotPaused(), session=None, thread_id=world.thread,
+                                                     session_id=world.session, user_text=text))
+        return result, _task_now(team.space, team.accounts["reem"], world.thread)
+
+
+def test_another_members_utterance_never_steers_her_task(team, tasks_on) -> None:
+    result, task = _voice_say(team, "omar", "and use bullets")
+    assert result.error and "answering reem-s205" in result.error and task.steer_inbox == [], result
+    result, task = _voice_say(team, "reem", "and use bullets")
+    assert "Added to the running task" in result.text and task.steer_inbox == ["and use bullets"], result
+
+
+def test_control_today_another_members_utterance_steers_her_task(team, tasks_on, monkeypatch) -> None:
+    _nobody_asked(monkeypatch)
+    result, task = _voice_say(team, "omar", "and use bullets")
+    assert not result.error and task.steer_inbox == ["and use bullets"], result
+
+
+# The answers the task's question reads.
+
+
+def _answer(team: Any, who: str, waiting: dict[str, Any], words: str) -> tuple[Any, Any]:
+    from kazma_core.agent.task_check import apply_read_only_answer
+    from kazma_core.agent.task_parking import _apply_effect_uncertain_answer
+
+    with chat_paused(team) as world:
+        led = _task_of(team.space, team.accounts["reem"], world.thread, waiting=waiting)
+        with bind_scope(team.space, team.accounts[who]):
+            if waiting is _READ_ONLY:
+                return apply_read_only_answer(led, words), led
+            return _apply_effect_uncertain_answer(led, words), led
+
+
+@pytest.mark.parametrize("words, decided", [("done", "done"), ("تم", "done"), ("retry", "retry")])
+def test_only_she_answers_her_tasks_unknown_outcome(team, tasks_on, words, decided) -> None:
+    outcome, led = _answer(team, "omar", _UNKNOWN, words)
+    assert outcome is None and led.waiting_on == _UNKNOWN and led.task_state == "waiting", outcome
+    outcome, led = _answer(team, "reem", _UNKNOWN, words)
+    assert outcome == decided and led.task_state == "running", outcome
+
+
+@pytest.mark.parametrize("words", ["yes", "نعم", "also check the dates"])
+def test_only_she_answers_her_tasks_read_only_question(team, tasks_on, words) -> None:
+    outcome, led = _answer(team, "omar", _READ_ONLY, words)
+    assert outcome == "another_persons" and led.waiting_on == _READ_ONLY and led.steer_inbox == [], outcome
+    outcome, _led = _answer(team, "reem", _READ_ONLY, words)
+    assert outcome in ("keep_read_only", "steer"), outcome
+
+
+def test_control_today_another_member_answers_her_tasks_question(team, tasks_on, monkeypatch) -> None:
+    _nobody_asked(monkeypatch)
+    outcome, _led = _answer(team, "omar", _UNKNOWN, "done")
+    assert outcome == "done"
+    outcome, _led = _answer(team, "omar", _READ_ONLY, "no")
+    assert outcome == "clear_read_only"
+
+
+# Whose task a task from before is, and before Spaces.
+
+
+def test_a_task_from_before_its_person_was_recorded_is_the_chats_openers(team, tasks_on) -> None:
+    from kazma_core.agent.task_ledger import TaskOfAnotherPerson, get_ledger_store, steer_running_task
+
+    with chat_paused(team) as world:
+        led = _task_of(team.space, team.accounts["reem"], world.thread)
+        with bind_scope(team.space, team.accounts["reem"]):
+            led.asker = ""
+            get_ledger_store().save(led)
+        with bind_scope(team.space, team.accounts["omar"]), pytest.raises(TaskOfAnotherPerson) as refused:
+            steer_running_task(world.thread, "and use bullets")
+        assert refused.value.asker == team.accounts["reem"]
+        with bind_scope(team.space, team.accounts["reem"]):
+            assert steer_running_task(world.thread, "and use bullets") is True
+
+
+def test_with_spaces_off_anyone_steers_a_task_as_before(team, tasks_on, monkeypatch) -> None:
+    from kazma_core.agent.task_ledger import steer_running_task
+
+    with chat_paused(team) as world:
+        _task_of(team.space, team.accounts["reem"], world.thread)
+        monkeypatch.setattr(scope, "_enforced", False)
+        with bind_scope(team.space, team.accounts["omar"]):
+            assert steer_running_task(world.thread, "and use bullets") is True
+
+
+# A chat app's group bound to the space: the plain message.
+
+
+async def _gateway_task(w: Any, platform: str, *, waiting: dict[str, Any] | None = None) -> str:
+    """Rami's message opens the group's chat in Garden; Dana's task runs
+    (or waits) on it, with no turn of hers running. Returns the thread."""
+    await _said(w, platform, "dana", "/space Garden")
+    await _said(w, platform, "rami", "hello, which beds need water?")
+    thread = w.graph.runs[-1][1]
+    _task_of(w.garden["id"], w.who["dana"], thread, waiting=waiting)
+    return thread
+
+
+def _inbox(w: Any, thread: str) -> list[str]:
+    return list(_task_now(w.garden["id"], w.who["dana"], thread).steer_inbox)
+
+
+@pytest.mark.parametrize("platform", ["telegram", "discord", "slack"])
+def test_another_members_plain_message_never_steers_her_task(world, tasks_on, platform) -> None:  # noqa: F811
+    async def run() -> None:
+        thread = await _gateway_task(world, platform)
+        runs = len(world.graph.runs)
+        said = await _said(world, platform, "rami", "use roses in the east beds")
+        assert "is answering dana-" in said and "your message was not sent" in said, said
+        assert _inbox(world, thread) == [] and len(world.graph.runs) == runs, "Rami's message reached her task"
+        said = await _said(world, platform, "dana", "use roses in the east beds")
+        assert "Added to the running task" in said, said
+        assert _inbox(world, thread) == ["use roses in the east beds"]
+
+    asyncio.run(run())
+
+
+def test_the_chat_apps_refusal_is_in_his_language(world, tasks_on) -> None:  # noqa: F811
+    async def run() -> None:
+        thread = await _gateway_task(world, "telegram")
+        said = await _said(world, "telegram", "rami", "استخدم الورد الجوري في الأحواض الشرقية من فضلك")
+        assert "هذه المحادثة تجيب" in said and _inbox(world, thread) == [], said
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("waiting, answer", [(_READ_ONLY, "no"), (_UNKNOWN, "done"), (_UNKNOWN, "تم")],
+                         ids=["read_only", "unknown_outcome", "unknown_outcome_ar"])
+def test_another_members_answer_never_reaches_her_waiting_task(world, tasks_on, waiting, answer) -> None:  # noqa: F811
+    async def run() -> None:
+        thread = await _gateway_task(world, "telegram", waiting=waiting)
+        runs = len(world.graph.runs)
+        said = await _said(world, "telegram", "rami", answer)
+        assert "dana-" in said and len(world.graph.runs) == runs, (said, "Rami's answer started a turn")
+        led = _task_now(world.garden["id"], world.who["dana"], thread)
+        assert led.task_state == "waiting" and led.waiting_on == waiting
+
+    asyncio.run(run())
+
+
+def test_control_today_another_members_plain_message_steers_her_task(world, tasks_on, monkeypatch) -> None:  # noqa: F811
+    _nobody_asked(monkeypatch)
+
+    async def run() -> None:
+        thread = await _gateway_task(world, "telegram")
+        said = await _said(world, "telegram", "rami", "use roses in the east beds")
+        assert "Added to the running task" in said and _inbox(world, thread) == ["use roses in the east beds"]
+
+    asyncio.run(run())
