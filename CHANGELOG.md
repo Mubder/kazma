@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Sign-in limits and members' mail servers (2026-12-09)
+
+- Wrong passwords for a member's account could be spread past its limit of 30 per 15 minutes: thousands of sign-ins with made-up names, which cost nothing, pushed the account's count out of a full table. The account limit now holds real accounts only and never drops one near its limit; a made-up name is paused the same way in a table of its own, so the answers still never say which names exist, and a request with no password counts nowhere.
+- The invitation pages, open before sign-in, were limited per cookie the visitor sent, so not at all; one IPv6 network counted every address on its own; and a flood of anonymous requests pushed people's own rate windows out, a member's limit on paid calls included. Every route open before sign-in is now limited per address, an IPv6 network by its /64, people's and spaces' windows are out of a flood's reach, and a bogus invitation link writes nothing.
+- A mail account added in a member's space could point at any host and port, this machine and its network included, and each failure said its own reason (a port scanner). Outside the owner's space a mail server must now be a public one on a mail port, every refusal says the same thing, and every IMAP, POP and SMTP connection goes to the address that was checked. The owner's space keeps a local mail bridge.
+
 ## Memory: every chat turn has an id, and forgetting keys on it (2026-12-09)
 
 - A turn was named by its number, a count of the user messages in whichever list a writer held, and its question. So a question asked twice in one chat could be written back after one of them was forgotten (in the chat and in a fork of it), a forget took the facts of another turn with the same number and words, and a later turn asking a forgotten question was refused for good. Every turn now gets an id when its message is accepted (the web chat, voice, the chat apps, the CLI, A2A, scheduled tasks), kept on its stored row and on every memory it leaves: the episode, facts, changes, notes, lessons and Time Travel steps. The forget ledger, the writers' check, turn reconcile, forks, the convergence pass and the restore journal name a turn by its id; rows from before keep the question rule. The id never reaches a model.
