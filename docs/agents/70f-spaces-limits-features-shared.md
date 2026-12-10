@@ -268,8 +268,7 @@
     Spaces). A scheduled fire is refused `asker_left` (EN/AR), a swarm
     task's worker does not run, a booked X post is refused as work of no
     space, a crawl is not resumed (`asker_left`), and a document job's stage
-    fails `asker_left` (`identity.asker_left`; the owner's own space never,
-    whose older jobs name principals that are no accounts). The space's own
+    fails `asker_left`. The space's own
     account may still cancel or reject such a task
     (`single_operator._acts_for`). Gate:
     `tests/test_departed_members_work_refused.py` (the rule of before, which
@@ -321,6 +320,26 @@
     stub model calling `file_read` in a loop, taken out and disabled; every
     send or push recipient path asks the rule, read from the source, with
     planted paths and the rule of before as the controls).
+  - **A start and an expiry ask the rule too (2026-12).** A departure is
+    heard in memory only, and the start pass and the approval watchdog
+    asked membership alone (`identity.asker_left`), so a disabled person's
+    cut turn and running long task went on at a start (tools refused, model
+    calls run), and a departed asker's task with a started effect was
+    parked and its question sent to their chat. `identity.asker_left` is
+    the rule now (`left_here`, the owner's own space included: a principal
+    that never was a person still goes on). The start pass
+    (`turn_resume._resume_runtime_tasks`) stops a task whose asker may no
+    longer act first, running or waiting, with its children
+    (`task_stop.stop_task_and_children`, `asker_left`), bound to the task's
+    space; it is never parked, asked about, re-attached or continued. A
+    task's notices (the paused notice, the unknown-outcome question, a child
+    run's end note) reach its chat only while its person may act there
+    (`task_parking.notices_reach_person`). Gates:
+    `tests/test_departed_work_does_not_resume.py` (disabled, taken out,
+    deleted, a space being erased; the person who still acts, and Spaces
+    off, as controls), `tests/test_task_resume_gates.py` (every caller of
+    the rule driven, the rule over every kind of departure with membership
+    alone as the control, every notice sender asks, the departed first).
   - **Development per person (piece 3).** In a shared space with a project
     folder `spaces.tools.host_allowance` gives Development to each person
     who holds it (`identity.holds_development`, turned on per person on

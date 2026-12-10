@@ -465,6 +465,18 @@ async def test_resume_ledger_writes_run_as_the_asker(tmp_path, monkeypatch):
         return real_park(*args, **kwargs)
 
     monkeypatch.setattr(tp, "_park_task_effect_uncertain", _spy_park)
+    # An asker who may no longer act has the task stopped with its children
+    # (2026-12), through the one stop: watched there, as the asker.
+    from kazma_core.agent import task_stop
+
+    real_stop_all = task_stop.stop_task_and_children
+
+    async def _spy_stop_all(thread_id: str, *, reason: str = "cancelled", **kwargs: Any):
+        bound = scope_mod.current_scope()
+        seen.append((f"stop:{thread_id}:{reason}", None if bound is None else (bound.space_id, bound.asker)))
+        return await real_stop_all(thread_id, reason=reason, **kwargs)
+
+    monkeypatch.setattr(task_stop, "stop_task_and_children", _spy_stop_all)
     ej._EffectJournal(tmp_path / "tool_effects.db").begin("eff-bind", "hash-bind", "t-bind-uncertain", "email_send")
 
     alice = GateWhose(space_id=space_a, asker="alice", tools=())
