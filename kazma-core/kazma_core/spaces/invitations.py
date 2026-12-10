@@ -165,8 +165,14 @@ def accept(token: str, name: str, password: str) -> dict[str, Any]:
     open (``invitation_closed``, one answer for one that never was, ran out,
     was used, revoked or is being used), and every refusal of
     ``people.create_person`` (a name taken, a short password, the
-    preconditions)."""
+    preconditions).
+
+    A token that opens no invitation is refused on a plain read, before the
+    claim: anyone may post one before sign-in, and each did one settings
+    write (2026-12). The claim still checks again inside its update."""
     now = time.time()
+    if _live(token, now) is None:
+        raise PeopleRefused("invitation_closed", 410, "This invitation does not work any more.")
     digest = _digest(token)
     claimed: dict[str, Any] = {}
 

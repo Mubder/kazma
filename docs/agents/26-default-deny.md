@@ -80,8 +80,17 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
 - **Gates judge `request_path.judged_path`**, the path the router serves,
   never `request.url.path` (a decoded `%3F`/`%23` cut it short); a decoded
   `?` or `#` in a path is refused (`tests/test_gates_judge_the_routed_path.py`).
-  The login throttle groups IPv6 by /64 and keeps 4,096 keys at most; every
-  refused local sign-in costs one full PBKDF2. `.local`, `.lan` and `.test`
+  The login throttle groups IPv6 by /64 (`rate_limit.address_key`) and
+  keeps 4,096 keys a table at most; every refused local sign-in costs one
+  full PBKDF2. Since 2026-12 (`tests/test_login_tables_bounded.py`): a read
+  of a window never adds a key; a full table drops stale keys, then keys
+  below half their limit, and never one at or near it (the new key is
+  refused instead, `_reserve`); a request with no password and no secret
+  counts nowhere; a name is counted only with a password. The per-account
+  window holds real accounts only (`platform_rbac.get_user`), and a name
+  with no account is counted alike in a decoy table, so made-up names can
+  neither erase a member's window nor tell which names exist. Every
+  `len(...)` against a MAX on the sign-in path is declared there with why. `.local`, `.lan` and `.test`
   names are this machine only when `KAZMA_AUTOLOGIN_HOSTS` lists them.
 
 **B. HITL default-denies.**

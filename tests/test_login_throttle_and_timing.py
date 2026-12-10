@@ -72,8 +72,8 @@ def test_the_tables_stay_bounded(app, monkeypatch):
     monkeypatch.setattr(login_routes, "LOGIN_TABLE_MAX", 20)
     by_address, by_user = _failure_tables(app)
     for i in range(60):
-        # A username with the secret field: counted per username@address,
-        # with no password hashed.
+        # A username with the secret field: counted per address only (a name
+        # is counted with a password to check, since 2026-12).
         body = json.dumps({"username": f"user{i}", "secret": "wrong"}).encode()
         call(app, "POST", "/api/auth/login", body=body, headers=JSON, client=(f"2001:db8:{i:x}::1", 1))
     assert len(by_address) <= 20 and len(by_user) <= 20

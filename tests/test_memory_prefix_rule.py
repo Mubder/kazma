@@ -57,6 +57,7 @@ DECLARED: dict[tuple[str, str], str] = {
     (_M + "clause_subject.py", "_classify"): _AND + " (the clause tables' words)",
     (_M + "clause_subject.py", "_third_person_pronoun"): _AND + " (the pronouns)",
     (_M + "clause_subject.py", "_negates"): _AND + " (the negations)",
+    (_M + "clause_subject.py", "_plain_word"): _AND + " (the tense words, the words of the present again)",
     (_M + "event_text.py", "_says_one_of"): _AND + " (the words asked for)",
     (_M + "event_text.py", "_denies_value"): _AND + " (the denials)",
     (_M + "event_text.py", "_and_then"): _AND + " (a value's own words, 'and' joining two)",

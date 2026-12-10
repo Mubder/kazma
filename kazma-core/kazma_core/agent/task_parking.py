@@ -294,14 +294,25 @@ def _park_task_effect_uncertain(
     return led, _format_effect_uncertain_question(led, tool_name=tool_name, effect_id=effect_id)
 
 
-def _apply_effect_uncertain_answer(ledger: TaskLedger, user_text: str) -> str | None:
+def _apply_effect_uncertain_answer(ledger: TaskLedger, user_text: str, *,
+                                   caller: str | None = None) -> str | None:
     """Interpret the human's answer to an ``effect_uncertain`` park.
 
     Returns ``"retry"``, ``"done"``, or ``"skip"`` when *user_text* answers the
     question (mutating *ledger* in place), or ``None`` when *user_text* is
     unrelated steering (leaving the wait in place).
+
+    Only the task's own person answers it (2026-12: another member's "done"
+    in a shared chat answered it): *caller*, the account bound now when
+    None, is asked about first, and anyone else's words leave the task as it
+    is (``None``). Blocking (the thread record, for a task made before its
+    person was recorded).
     """
     if not isinstance(ledger.waiting_on, dict) or ledger.waiting_on.get("kind") != "effect_uncertain":
+        return None
+    from kazma_core.agent.task_ledger import another_persons_task
+
+    if another_persons_task(ledger, caller):
         return None
     text = str(user_text or "").strip()
     if not text:

@@ -43,7 +43,8 @@
     window (`kazma_ui.rate_limit`) is keyed by the person the tenant
     middleware bound, wherever they sign in from, and each request also
     counts in its space's window of `SPACE_WINDOW_FACTOR` (2) people's
-    worth: both admit it or neither counts it.
+    worth: both admit it or neither counts it. These windows are in a map
+    of their own, out of reach of anonymous callers (2026-12).
   - Gates: `tests/test_space_fairness.py` (turns through the real
     `run_agent_turn` and graph, the scheduler's real poll on a real store,
     real document claims, the real memory claim, the real rate dependency;

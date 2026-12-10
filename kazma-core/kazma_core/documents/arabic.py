@@ -62,6 +62,7 @@ __all__ = [
     "spelling_pattern",
     "to_logical",
     "fold_for_search",
+    "fold_keeping_word_ends",
     "folded_otherwise",
     "strip_bidi_controls",
     "isolate_ltr_runs",
@@ -372,27 +373,51 @@ def fold_for_search(text: str) -> str:
     whitespace → casefold (a no-op for Arabic, correct for the Latin that
     shares the field).
     """
+    return _fold_stable(text, _SEARCH_TRANSLATE)
+
+
+def _fold_stable(text: str, table: dict[int, Any]) -> str:
     if not text:
         return ""
-    folded = _fold_once(text)
+    folded = _fold_once(text, table)
     # Folded until stable: a fold of a fold is the fold. Removing a mark can
     # leave two characters NFKC then composes, so one pass was not a fixed
     # point -- "a" + tatweel + combining acute folded to "á", and again
     # to "á" -- and the index and the query fold separately (found by
     # fuzz/fuzz_arabic_text.py, 2026-11-16).
     for _ in range(4):
-        again = _fold_once(folded)
+        again = _fold_once(folded, table)
         if again == folded:
             break
         folded = again
     return folded
 
 
-def _fold_once(text: str) -> str:
+def _fold_once(text: str, table: dict[int, Any]) -> str:
     folded = unicodedata.normalize("NFKC", text)
     folded = _HARAKAT_RE.sub("", folded)
-    folded = folded.translate(_SEARCH_TRANSLATE)
+    folded = folded.translate(table)
     return _WS_RE.sub(" ", folded).strip().casefold()
+
+
+#: The search fold without alef maqsura and taa marbuta: what
+#: :func:`fold_keeping_word_ends` folds inside a word only.
+_LIGHT_TRANSLATE = {k: v for k, v in _SEARCH_TRANSLATE.items() if k not in (ord("ى"), ord("ة"))}
+#: Alef maqsura or taa marbuta inside a word, where neither ends one.
+_INNER_ENDS_RE = re.compile(r"[ىة](?=\w)")
+
+
+def fold_keeping_word_ends(text: str) -> str:
+    """:func:`fold_for_search`, except that a word's last letter keeps ى apart
+    from ي and ة apart from ه: the search fold makes "على" (on) the name
+    "علي", "مني" (from me) the name "منى", "رحمه" (his mercy) the name "رحمة".
+
+    For telling one-word values apart, never for search: an index and its
+    query fold with :func:`fold_for_search`, and the search fold of this
+    fold is the search fold (2026-12: a name planted by outside text was
+    held by the user's "على")."""
+    folded = _fold_stable(text, _LIGHT_TRANSLATE)
+    return _INNER_ENDS_RE.sub(lambda m: "ي" if m.group(0) == "ى" else "ه", folded)
 
 
 # Where the characters that fold are: the Arabic blocks, their presentation
