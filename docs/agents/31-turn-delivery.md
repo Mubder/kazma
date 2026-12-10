@@ -311,6 +311,10 @@ its chat with a line saying so (`make_continue_resumer`, in their language).
 One whose tool effect is unknown waits for the owner: listed by
 `runs_chat_turn` (native `cut`) with **Continue** and **Close**; Continue
 resumes it, and the effect journal still refuses to repeat the unknown call.
+A turn or long task whose asker may no longer act in its space (taken out,
+disabled, deleted, the space being erased) never goes on: its task is
+stopped `asker_left` with its children before anything else, and nobody is
+asked (§70 (6), 2026-12; `tests/test_departed_work_does_not_resume.py`).
 The listing reads every checkpoint first and each state after (SQLite's
 saver holds its connection while it lists: reading a state inside the
 listing waited for good). It lists through the `CheckpointManager` the app
