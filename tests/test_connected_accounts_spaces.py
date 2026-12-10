@@ -320,6 +320,8 @@ async def _callback_while_identity_fails(matrix: Matrix, monkeypatch) -> Any:
         raise identity.IdentityUnavailable("the identity store could not be read: PoolTimeout")
 
     monkeypatch.setattr(identity, "is_member", unreadable)
+    # The callback asks who may act (2026-12): the same store, as unreadable.
+    monkeypatch.setattr(identity, "may_act_here", unreadable)
     monkeypatch.setattr(availability, "note_failure", lambda kind, exc=None, **kwargs: True)
     app = FastAPI()
     app.include_router(email_api.router)

@@ -174,10 +174,13 @@ def _find_step(led: TaskLedger, step_id: str) -> tuple[int, LedgerStep]:
 
 
 def _current_asker() -> str:
-    from kazma_core.spaces.scope import current_scope
+    """The account whose turn makes the task: the bound scope's asker
+    (``""`` with none bound). It read a field ``Scope`` does not have, so
+    every task's asker was empty and nothing knew whose task it was
+    (2026-12)."""
+    from kazma_core.spaces.scope import bound_asker
 
-    scope = current_scope()
-    return str(getattr(scope, "account_id", "") or "") if scope is not None else ""
+    return bound_asker() or ""
 
 
 def _act_read_goal(led: TaskLedger, offset: int) -> str:
@@ -242,7 +245,9 @@ def _act_create(
         "running_since": now,
     }
     led.counters = {"no_progress": 0, "no_plan_bounce": 0, "refused": {}, "severed": {}}
-    led.asker = led.asker or _current_asker()
+    # A new task is its maker's: the chat's record outlives its tasks, and
+    # an earlier task's person must not carry over to this one.
+    led.asker = _current_asker()
     led.task_created_at = now
     new_steps = [
         LedgerStep(

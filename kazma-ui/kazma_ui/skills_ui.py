@@ -28,6 +28,50 @@ logger = logging.getLogger(__name__)
 __all__ = ["create_skills_router"]
 
 
+def _host_path(text: str) -> bool:
+    """Whether *text* names a place on the machine (an absolute path)."""
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    text = (text or "").strip()
+    return bool(text) and (PureWindowsPath(text).is_absolute() or PurePosixPath(text).is_absolute()
+                           or text.startswith("~"))
+
+
+def _without_host_paths(entry: dict[str, Any]) -> dict[str, Any]:
+    """*entry* as a person other than the admin sees it: the skill's name and
+    state, never where it is on the machine (2026-12: a member read the
+    absolute skill paths here and opened them with ``file_read``). The
+    folder, an install source that is a local folder, and any text that
+    quotes the folder are left out."""
+    shown = dict(entry)
+    where = str(shown.pop("location", "") or "")
+    if _host_path(str(shown.get("source") or "")):
+        shown.pop("source", None)
+    if _host_path(str(shown.get("author") or "")):
+        shown["author"] = "agent-skills"
+    if not where:
+        return shown
+    folder = where[: -len("SKILL.md")].rstrip("\\/") if where.endswith("SKILL.md") else where
+    name = str(shown.get("name") or "")
+
+    def scrub(value: Any) -> Any:
+        if isinstance(value, str):
+            return value.replace(where, name).replace(folder, name) if folder else value
+        if isinstance(value, list):
+            return [scrub(item) for item in value]
+        return value
+
+    return {key: scrub(value) for key, value in shown.items()}
+
+
+def _plain_skill_name(ref: str) -> bool:
+    """A skill's name (or ``native:<name>``), never a path: what a person
+    other than the admin may check. A path made Validate answer 404 or 400
+    by whether a folder of the machine exists (2026-12)."""
+    name = ref.removeprefix("native:").strip()
+    return bool(name) and not any(ch in name for ch in "/\\:") and not name.startswith((".", "~"))
+
+
 def create_skills_router(agent: KazmaAgent, templates: Jinja2Templates) -> APIRouter:
     """Create the skills management router."""
 
@@ -43,6 +87,13 @@ def create_skills_router(agent: KazmaAgent, templates: Jinja2Templates) -> APIRo
         if decision == "unauthorized":
             return JSONResponse({"status": "error", "error": "Unauthorized"}, status_code=401)
         return JSONResponse({"status": "error", "error": "Admin role required"}, status_code=403)
+
+    def _is_admin(request: Request) -> bool:
+        """Whether the caller is the admin, who sees where each skill is on
+        the machine (blocking: the sign-in settings)."""
+        from kazma_ui.auth import admin_decision
+
+        return admin_decision(request) == "ok"
 
     def _localize_skill_desc(name: str, description: str, lang: str) -> str:
         """Prefer skill.desc.{name} i18n when present."""
@@ -167,7 +218,7 @@ def create_skills_router(agent: KazmaAgent, templates: Jinja2Templates) -> APIRo
             for m in manifests
         ]
 
-    async def _get_installed_skills(lang: str = "en") -> list[dict[str, Any]]:
+    async def _get_installed_skills(lang: str = "en", *, admin: bool = False) -> list[dict[str, Any]]:
         """Get list of installed skills: built-in, from the hub, Agent Skills.
 
         Only real skill bundles are shown -- low-level built-in tools
@@ -175,7 +226,8 @@ def create_skills_router(agent: KazmaAgent, templates: Jinja2Templates) -> APIRo
         to the agent's base toolset, not user-facing skills. A name already
         shown by an earlier source is not repeated. The manifests, the
         switches and the integrity checks read files and settings: in threads
-        (they ran on the server's loop until 2026-10-02).
+        (they ran on the server's loop until 2026-10-02). Only the *admin*
+        sees where an Agent Skill is on the machine (:func:`_without_host_paths`).
         """
         sources: list[list[dict[str, Any]]] = []
         try:
@@ -198,7 +250,7 @@ def create_skills_router(agent: KazmaAgent, templates: Jinja2Templates) -> APIRo
                 if entry["name"] in seen_names:
                     continue
                 seen_names.add(entry["name"])
-                skills.append(entry)
+                skills.append(entry if admin else _without_host_paths(entry))
         return skills
 
     async def _search_hub(query: str = "") -> list[dict[str, Any]]:
@@ -232,7 +284,8 @@ def create_skills_router(agent: KazmaAgent, templates: Jinja2Templates) -> APIRo
     @router.get("/skills", response_class=HTMLResponse)
     async def skills_page(request: Request) -> HTMLResponse:
         """Render the skills management page."""
-        installed = await _get_installed_skills(lang=_request_lang(request))
+        installed = await _get_installed_skills(
+            lang=_request_lang(request), admin=await asyncio.to_thread(_is_admin, request))
         return templates.TemplateResponse(
             request,
             "skills.html",
@@ -246,8 +299,10 @@ def create_skills_router(agent: KazmaAgent, templates: Jinja2Templates) -> APIRo
 
     @router.get("/api/skills")
     async def api_list_skills(request: Request) -> list[dict[str, Any]]:
-        """List installed skills (descriptions localized to UI language)."""
-        return await _get_installed_skills(lang=_request_lang(request))
+        """List installed skills (descriptions localized to UI language); the
+        folder each is in for the admin only."""
+        return await _get_installed_skills(
+            lang=_request_lang(request), admin=await asyncio.to_thread(_is_admin, request))
 
     @router.get("/api/skills/hub/search")
     async def api_search_hub(request: Request, q: str = "") -> list[dict[str, Any]]:
@@ -472,6 +527,10 @@ def create_skills_router(agent: KazmaAgent, templates: Jinja2Templates) -> APIRo
         working directory: every skill the install had failed or was refused,
         a missing folder scored 70/100, and the refusals came back 200 with a
         field the page did not show. A refusal is a 4xx with a code now.
+
+        A person other than the admin checks a skill by its name only, and
+        is not told where it is (2026-12): a path answered 404 or 400 by
+        whether that folder of the machine exists.
         """
         from kazma_core.agent_skills.checkup import SkillNotFound, check_skill
 
@@ -483,12 +542,16 @@ def create_skills_router(agent: KazmaAgent, templates: Jinja2Templates) -> APIRo
             if isinstance(body, dict) else ""
         if not ref:
             return JSONResponse({"ok": False, "error": "no_skill"}, status_code=400)
+        admin = await asyncio.to_thread(_is_admin, request)
+        if not admin and not _plain_skill_name(ref):
+            return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
         try:
             # Discovery walks the skill folders and reads files: off the loop.
-            return {"ok": True, **await asyncio.to_thread(check_skill, ref)}
+            found = await asyncio.to_thread(check_skill, ref)
         except SkillNotFound:
             return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
         except ValueError:
             return JSONResponse({"ok": False, "error": "outside_skill_folders"}, status_code=400)
+        return {"ok": True, **(found if admin else _without_host_paths(found))}
 
     return router

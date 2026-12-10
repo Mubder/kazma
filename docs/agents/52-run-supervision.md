@@ -66,7 +66,10 @@ press. Plan and evidence: `docs/plans/RUN_SUPERVISION_PLAN.md`; guide:
   another space, its space erased, the chat store's limit -- calls
   `end_chat_runs` (from the loop, BEFORE the state goes), `chat_went_away`
   (the store's own removals, from a thread) or `end_space_runs` (a space's
-  erase, before any of its rows go, so the run is recorded in that space): a
+  erase, before any of its rows go, so the run is recorded in that space);
+  a person who may no longer act in a space (taken out, left, disabled,
+  deleted) has their turns there ended by `end_person_runs` (`asker_left`,
+  from `spaces.departure_ends`, 2026-12; the chat stays): a
   running turn is cancelled and waited for with a bound (`cancel_and_wait`,
   §69; from a thread the cancel is handed to the turn's loop) -- except on
   archive, which ends only what WAITS and lets a running answer finish and

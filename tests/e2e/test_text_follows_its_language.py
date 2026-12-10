@@ -216,10 +216,10 @@ _OLD_TOOL_ROWS_JS = (
 @pytest.fixture
 def harness() -> Iterator[Harness]:
     with unified_turn_server(_Turns(steps=[], final=R1)) as h:
-        Path(h.data_dir, "notes-ar.md").write_text(NOTE_AR, encoding="utf-8")
+        Path(h.workspace, "notes-ar.md").write_text(NOTE_AR, encoding="utf-8")
         h.script.steps[:] = [
             # cron.db sits in the data dir: the SQL tools refuse it in English.
-            Step(tool="sqlite_query", args={"query": "SELECT 1", "db_path": "cron.db"}),
+            Step(tool="sqlite_query", args={"query": "SELECT 1", "db_path": str(Path(h.data_dir, "cron.db"))}),
             Step(tool="file_read", args={"path": "notes-ar.md"}),
         ]
         yield h

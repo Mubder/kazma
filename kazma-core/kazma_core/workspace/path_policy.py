@@ -124,6 +124,14 @@ def _looks_like_store_token(token: str) -> bool:
     return name.endswith(_DB_SUFFIXES)
 
 
+def _names_a_folder(token: str) -> bool:
+    """A token that names a place by its folders (``a/b``, ``C:\\x``): it is
+    resolved and asked :func:`_is_control_plane_store` whatever its name.
+    Since 2026-12 every file under the data dir and Kazma's home is Kazma's
+    (an archive of the stores is a ``.zip``), so a name alone no longer says."""
+    return "/" in token or "\\" in token
+
+
 def _is_env_name(token: str) -> bool:
     """An env-file name (``.env``, ``.env.local``): Kazma's only where it
     sits, never by name alone (a project's own ``.env`` is the user's)."""
@@ -142,12 +150,14 @@ def control_plane_store_targeted(
 
     Absolute paths, paths relative to *cwd*, and a store basename resolved
     under ``data_dir()`` all count. A user's ``workspace/project.db`` does
-    not: that tree is excluded by :func:`_is_control_plane_store`.
+    not: that tree is excluded by :func:`_is_control_plane_store`. A token
+    with a store's name or a folder in it (:func:`_names_a_folder`) is
+    resolved; a bare word with neither is no store.
     """
     text = (token or "").strip()
     if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
         text = text[1:-1].strip()
-    if not text or text.startswith("-") or not _looks_like_store_token(text):
+    if not text or text.startswith("-") or not (_looks_like_store_token(text) or _names_a_folder(text)):
         return None
     if remote_path_reason(text):
         # A network path is no store of this install, and resolving it below
@@ -161,8 +171,9 @@ def control_plane_store_targeted(
     elif cwd is not None:
         candidates.append(Path(cwd) / text)
     # ``.env`` means the file where the command runs; the data dir's own
-    # copies are reached by their path (``backups/.../.env``).
-    if not raw.is_absolute() and not _is_env_name(text):
+    # copies are reached by their path (``backups/.../.env``). A token named
+    # only by its folders is where the command runs, never the data dir's.
+    if not raw.is_absolute() and not _is_env_name(text) and _looks_like_store_token(text):
         try:
             from kazma_core.paths import data_dir
 
@@ -281,7 +292,9 @@ def code_mentions_control_plane(code: str) -> str | None:
             # relative ``.env`` is that folder's; the server's own working
             # directory is not where it runs.
             hit = control_plane_store_targeted(token, cwd=bases[-1])
-        elif _strip_db_sidecars(Path(token).name).endswith(_DB_SUFFIXES):
+        elif _strip_db_sidecars(Path(token).name).endswith(_DB_SUFFIXES) or _names_a_folder(token):
+            # A database by its name, or any file by its folders (the
+            # universal backup's archive in the data dir: 2026-12).
             hit = next(
                 (h for h in (control_plane_store_targeted(token, cwd=b) for b in bases) if h),
                 None,

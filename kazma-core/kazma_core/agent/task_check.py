@@ -421,11 +421,20 @@ def _read_only_question_due(state: dict[str, Any], ledger: TaskLedger) -> bool:
     )
 
 
-def apply_read_only_answer(ledger: TaskLedger, user_text: str) -> str:
+def apply_read_only_answer(ledger: TaskLedger, user_text: str, *, caller: str | None = None) -> str:
     """Apply the user's answer when ``waiting_on.ref == 'read_only'``.
 
-    Returns ``"keep_read_only"``, ``"clear_read_only"``, or ``"steer"``.
+    Returns ``"keep_read_only"``, ``"clear_read_only"``, or ``"steer"``; or
+    ``"another_persons"``, the ledger untouched, when *caller* (the account
+    bound now when None) is not the task's person: only they answer it or
+    add to it (2026-12: another member's yes/no in a shared chat answered
+    it). Blocking (the thread record, for a task made before its person was
+    recorded).
     """
+    from kazma_core.agent.task_ledger import another_persons_task
+
+    if another_persons_task(ledger, caller):
+        return "another_persons"
     text = str(user_text or "").strip()
     if _YES_RE.match(text):
         ledger.constraints["read_only"] = True

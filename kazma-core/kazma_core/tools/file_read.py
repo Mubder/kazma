@@ -25,7 +25,6 @@ from pathlib import Path
 # Shared workspace configuration (re-exported for convenience so callers
 # can import ``configure_workspace`` from either module).
 import kazma_core.tools.file_write as _fw
-from kazma_core.workspace.binding import resolve_tool_path
 
 __all__ = ["MAX_CHARS", "MAX_READ_BUDGET", "clear_read_cache", "enter_read_scope", "file_read", "leave_read_scope"]
 
@@ -226,24 +225,6 @@ def _content_digest(p: Path, size: int) -> bytes:
     return h.digest()
 
 
-def _resolve_for_read(path: str) -> tuple[Path, str | None]:
-    """Where *path* points, and the refusal to answer with (None: allowed).
-
-    The workspace, the grants and the skill folders are read here (stores):
-    ``file_read`` runs this in a worker thread.
-    """
-    from kazma_core.agent.tool_scope import _is_under_agent_skill_dir
-    from kazma_core.workspace.path_policy import check_path_access, denied_message
-
-    p = resolve_tool_path(path)
-    access = check_path_access(p, "read")
-    # Agent Skills resources (SKILL.md scripts/references) are readable too,
-    # never a Kazma store or secret file placed among them.
-    if access.allowed or (access.via != "store" and _is_under_agent_skill_dir(p)):
-        return p, None
-    return p, denied_message(path, "read", result=access)
-
-
 async def file_read(path: str, offset: int = 0, limit: int = 500) -> str:
     """Read a file and return its contents with line numbers.
 
@@ -261,8 +242,13 @@ async def file_read(path: str, offset: int = 0, limit: int = 500) -> str:
     # ── Safety check FIRST (workspace + path grants + allow_absolute) ──
     # Reordered (M31/H16): a cached read must never bypass a grant
     # revocation — validate access BEFORE serving per-turn dedup content.
-    # The workspace lookup and the check read stores: in a worker thread.
-    p, refusal = await asyncio.to_thread(_resolve_for_read, path)
+    # The one rule of every file tool (``tool_scope``, in a worker thread):
+    # the workspace, the grants, and the skill folders outside a sandboxed
+    # space. file_read kept a second copy that read the machine's skill
+    # folders from a sandboxed space too (2026-12).
+    from kazma_core.agent.tool_scope import resolve_in_scope
+
+    p, refusal = await resolve_in_scope(path, "reads")
     if refusal:
         return refusal
 

@@ -31,6 +31,7 @@ __all__ = [
     "update_session",
     "start_deep_research",
     "cancel_session",
+    "cancel_sessions_of",
     "archive_session",
     "delete_session",
     "subscribe_progress",
@@ -840,6 +841,21 @@ def cancel_session(session_id: str) -> ResearchSession | None:
         # No execution owner exists in this process (for example an unstarted
         # row). This does not resume work or repeat effects after a restart.
         return _complete_cancellation(session_id)
+
+
+def cancel_sessions_of(space_id: str, asker: str) -> int:
+    """Cancel every session *asker* runs in *space_id* in this process: they
+    may no longer act there (``spaces.departure_ends``, 2026-12). Returns
+    how many were asked to stop. Blocking."""
+    with _RUNNING_LOCK:
+        running = list(_RUNNING)
+    asked = 0
+    for session_id in running:
+        sess = get_session(session_id)
+        if sess is not None and sess.tenant_id == space_id and sess.asker == asker:
+            cancel_session(session_id)
+            asked += 1
+    return asked
 
 
 def _complete_cancellation(session_id: str) -> ResearchSession | None:

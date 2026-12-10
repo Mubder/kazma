@@ -1255,6 +1255,15 @@ async def supervisor_node(
     from kazma_core.skills.switches import offered
 
     effective_tool_definitions = await asyncio.to_thread(offered, effective_tool_definitions)
+    # The skill catalog in the base prompt names the machine's skill folders.
+    # A call offered no skill tool (a sandboxed space has none) is not shown
+    # it: every call carried the owner's skill paths (2026-12).
+    from kazma_core.agent_skills.catalog import offers_skills, without_catalog
+
+    if not offers_skills(effective_tool_definitions):
+        _no_catalog = without_catalog(system_prompt)
+        if _no_catalog != system_prompt:
+            messages = _ensure_base_prompt(messages, _no_catalog, daily_note=_daily)
     # Ledger clarify-lock: an unresolved continuation must cost a QUESTION,
     # not an action — with zero tools available the only sensible reply is
     # the clarifying question the ledger block demands.

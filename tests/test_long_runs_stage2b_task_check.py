@@ -628,7 +628,7 @@ async def test_recursion_limit_presets_and_unrestricted_owner_gate(tmp_path, mon
         from kazma_core.spaces import scope as sp_scope
 
         monkeypatch.setattr(sp_scope, "spaces_enforced", lambda: True)
-        monkeypatch.setattr(sp_scope, "current_scope", lambda: type("S", (), {"account_id": "member1", "space_id": "sp1"})())
+        monkeypatch.setattr(sp_scope, "current_scope", lambda: sp_scope.Scope(space_id="sp1", asker="member1"))
         monkeypatch.setattr(sp_id, "owns_space", lambda acc, sp: False)
         refused = apply_capacity_command("t-member-unres", "/unrestricted", actor="member1")
         assert refused.action == "error"

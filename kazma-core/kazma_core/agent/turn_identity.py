@@ -108,7 +108,10 @@ def open_turn(graph_input: Any) -> str:
 
     A new turn reaches the graph as a state whose messages end with the
     user's message: that message keeps the id its surface gave it, or gets
-    one, and the state's ``turn_uid`` field is set to it. Anything else -- an
+    one, and the state's ``turn_uid`` field is set to it. It also names who
+    sent it, the account the turn's entry bound
+    (``message_authors.stamp_author``, 2026-12: in a shared chat another
+    member's message counted as the asker's own). Anything else -- an
     approval's resume (a ``Command``), a state with no messages, one that does
     not end with a user message -- opens no turn: ``""``, nothing changed.
     """
@@ -120,7 +123,10 @@ def open_turn(graph_input: Any) -> str:
     last = messages[-1]
     if not isinstance(last, dict) or last.get("role") != "user":
         return ""
+    from kazma_core.agent.message_authors import stamp_author
+
     uid = uid_of(last) or new_turn_uid()
     stamp(last, uid)
+    stamp_author(last)
     graph_input[KEY] = uid
     return uid

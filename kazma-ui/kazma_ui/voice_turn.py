@@ -157,7 +157,7 @@ async def run_voice_user_turn(
 
     # A card waiting on another member (Spaces S2-05 review): the utterance
     # would drop it. Refused, nothing saved, as the typed message is.
-    from kazma_ui.sse_chat import _card_waits_on_someone_else, _turn_control, _waiting_text
+    from kazma_ui.sse_chat import _card_waits_on_someone_else, _steer_chat_task, _turn_control, _waiting_text
 
     waiting_on = await _card_waits_on_someone_else(thread_id, graph)
     if waiting_on is not None:
@@ -188,9 +188,15 @@ async def run_voice_user_turn(
             from kazma_core.bounded_cancel import cancel_and_wait
 
             await cancel_and_wait(stale, what=f"stale voice turn of {thread_id[:12]}")
-    from kazma_core.agent.task_ledger import steer_running_task, steered_ack_text
+    from kazma_core.agent.task_ledger import steered_ack_text
 
-    if await asyncio.to_thread(steer_running_task, thread_id, user_text):
+    # Only the task's own person, with or without a turn in this process
+    # (2026-12): another member's utterance is refused, nothing saved.
+    steered = await _steer_chat_task(thread_id, user_text, "message")
+    if isinstance(steered, dict):
+        result.error = steered["message"]
+        return result
+    if steered:
         logger.info("[voice] steered running task thread=%s", thread_id[:12])
         result.text = steered_ack_text(user_text)
         return result

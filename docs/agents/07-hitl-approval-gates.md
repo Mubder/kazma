@@ -205,6 +205,26 @@ and `_SENTINEL_RE` is linear. Hosts from search results still count as named
 (the owner's call). Gates: `tests/test_outside_text_delegation.py`,
 `tests/test_fence_marker_variants.py`, `tests/test_regexes_stay_linear.py`.
 
+**Another member's message is not the asker's own text** (2026-12: in a
+shared chat a host one member named was fetched in another member's later
+turn with no card). The graph's copy of each user message names its author
+(`agent/message_authors.py`, `AUTHOR`, the stored row's key), stamped when
+the turn opens (`turn_identity.open_turn`) and kept by the history and the
+trim (`turn_input.normalize_history_messages`, the skeleton). In a turn, a
+message another member said (`said_by_another`, once Spaces is enforced)
+counts as outside text read and names no host
+(`_messages_hold_outside_text`, `_history_named_hosts`), is never the
+person's latest message (`plan_fence.latest_person_text`), and reaches the
+model as attributed, fenced data at the LLM boundary
+(`source_grounding.with_source_grounding` -> `others_as_data`; the history
+itself is unchanged). A message that names no author (from before, or
+Kazma's own prompt) is the asker's. The key never reaches a provider
+(`without_authors` in `LLMProvider._chat_payload`). Gate:
+`tests/test_shared_chat_authors.py` (a real graph: a host another member
+named asks, EN and AR; an all-asker history as the control; every reader of
+a user message in `outside_text_fetch` asks who said it, with a planted
+control).
+
 **A draft is published only after the user has seen it, on a card that says
 it publishes** (2026-10-16, the same incident: "check the metrics" saved a
 draft and asked to post it 2 s later, in that turn, and the card was approved

@@ -1581,6 +1581,7 @@ def _with_conversation_skeleton(
     were gone. These are the conversation the user sees, kept in order
     between the anchors and the latest message.
     """
+    from kazma_core.agent.message_authors import carry_author
     from kazma_core.agent.turn_identity import carry
     from kazma_core.summarizer import estimate_tokens
 
@@ -1600,7 +1601,9 @@ def _with_conversation_skeleton(
         text = content if len(content) <= _SKELETON_MAX_CHARS else (
             content[:_SKELETON_MAX_CHARS] + " …[shortened by the context trim]"
         )
-        kept = carry(m, {"role": role, "content": text})  # the turn's id stays
+        # The turn's id stays, and so does who said it: another member's
+        # message must not read as the asker's (message_authors).
+        kept = carry_author(m, carry(m, {"role": role, "content": text}))
         cost = estimate_tokens([kept])
         if cost > budget_left:
             break
@@ -1665,7 +1668,9 @@ def contentful_turn_count(msgs: list[dict[str, Any]]) -> int:
 
 def normalize_history_messages(raw: list[Any] | None) -> list[dict[str, Any]]:
     """Project UI/session rows into graph-safe message dicts. A user row keeps
-    its turn's id (``agent/turn_identity.py``; never sent to a model)."""
+    its turn's id (``agent/turn_identity.py``) and its author
+    (``agent/message_authors.py``); neither is sent to a model."""
+    from kazma_core.agent.message_authors import AUTHOR
     from kazma_core.agent.turn_identity import KEY as TURN_UID
 
     if not raw:
@@ -1689,7 +1694,7 @@ def normalize_history_messages(raw: list[Any] | None) -> list[dict[str, Any]]:
         row = {
             k: v
             for k, v in m.items()
-            if k in ("role", "content", "tool_calls", "tool_call_id", "name", TURN_UID)
+            if k in ("role", "content", "tool_calls", "tool_call_id", "name", TURN_UID, AUTHOR)
         }
         out.append(row)
     try:

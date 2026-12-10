@@ -33,8 +33,9 @@ location rule, migration exporter, importer) — the bundle silently left
   or a `CONTEXT_FEEDERS` entry; no note excuses it. Adding a write-tier or
   danger tool without an entry fails CI.
 - **One predicate, every door, and the refusal names the reader.**
-  `is_kazma_store()` (any SQLite file under the data dir except the
-  `workspace/` sandbox; `vault.db` / `hitl_gates.db` by name anywhere) is
+  `is_kazma_store()` (every file under the data dir and Kazma's home but a
+  person's own folders there, since 2026-12, below; `vault.db` /
+  `hitl_gates.db` and a migration bundle by name anywhere) is
   what the SQL tools, the file tools (reads AND writes — reads were open
   until this), `python_exec`, `shell_exec`, the commitment exec resolver
   (before the approval card), the card disclosure and every IDE read (the
@@ -145,6 +146,37 @@ location rule, migration exporter, importer) — the bundle silently left
   live edit goes through). Not covered: a path a program builds at runtime on
   the host; an MCP tool whose path or write the MCP gate does not read as one
   (`mcp/manager._path_arguments`, `_mcp_path_mode`).
+- **Kazma's folders are Kazma's whole, archives of the stores are stores**
+  (2026-12). Under the data dir only a database counted, so the universal
+  backup's download archive (`backups/universal/<ts>.zip`: the vault and its
+  key) was any file: after one approved `shell_exec unzip` card that named
+  only the `.zip`, `file_read` printed the extracted `.env` and the SQL tools
+  opened the extracted `settings.db`; `cp <zip> research/x.zip` and a
+  `request_path_access` card for `kazma-data` (live 2026-12-06) were open
+  too. Now `is_kazma_store` claims every file and folder under the data dir
+  and Kazma's home (`_in_kazmas_folders`) except a person's own folders: the
+  coding sandbox and a space's `files/` (theirs whole), the folders of what
+  Kazma made for them (`spaces.files.FOLDER_KINDS`: their files; a database
+  there is still Kazma's), Kazma's configuration there for a read (section
+  62), and the home's skill folders for a read. `STORE_ARCHIVES` declares
+  the universal backup's folder and the migration bundles (`kazma-bundle-*.zip`,
+  by name anywhere); their refusal says what they hold. An archive is also
+  judged by what it holds: `shell_exec` refuses `unzip` (but its listings),
+  `tar --extract`/`--get` and `gunzip`/`gzip -d` of one whose member carries
+  Kazma's name (`store_registry.kazma_member`: a secret file or the vault, a
+  store whose name is Kazma's alone or a copy of one, a bundle;
+  `shell_paths._archive_refusal`, before the card and where it runs). The
+  text checks (`python_exec`, the exec check before the card) resolve every
+  token with a folder in it, not only a store's name
+  (`path_policy._names_a_folder`). No folder grant reaches Kazma's folders,
+  and no card offers one: `path_grants.grant_refusal` is asked before the
+  card (`call_preflight`), by `request_path_access` and by the Settings'
+  extra folders; `grant_session_path` stays the low-level writer, and a grant
+  written there still opens no store. Gates in `tests/test_store_registry.py`
+  (11: a planted `<ts>.zip` holding `.env` and `settings.db` refused at every
+  door, copies outside the data dir never extracted, every caller of
+  `grant_session_path` asks `grant_refusal`; the old location rule and a
+  user's own archive as negative controls).
 - **Not covered:** a store named only by a variable (a command that builds
   the path at runtime passes the text checks — the tools' own path rules and
   the operator's card remain the control); per-tenant isolation of a store

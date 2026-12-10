@@ -14,12 +14,48 @@ from kazma_core.agent_skills.discovery import AgentSkill, discover_skills
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "CATALOG_SOURCE",
+    "SKILL_TOOLS",
     "activation_integrity",
     "build_catalog_prompt",
     "format_skill_activation",
     "list_skill_summaries",
+    "offers_skills",
     "skill_integrity",
+    "without_catalog",
 ]
+
+#: The data fence the agent's base prompt carries the catalog in
+#: (``agent_runner``).
+CATALOG_SOURCE = "agent_skills_catalog"
+
+#: The tools that use what the catalog lists. A model call offered none of
+#: them is not shown the catalog (:func:`offers_skills`).
+SKILL_TOOLS = frozenset({"activate_skill", "list_agent_skills"})
+
+
+def offers_skills(tool_definitions: list[dict[str, Any]] | None) -> bool:
+    """Whether a model call offered *tool_definitions* can use a skill.
+
+    The catalog names each skill's folder on the machine. A sandboxed space
+    has no skill tool (``spaces.tools``: the skill folders are Development's)
+    and reads no skill folder, yet every call carried the catalog, with the
+    owner's absolute paths (2026-12). The supervisor cuts it from a call
+    with no skill tool (:func:`without_catalog`)."""
+    for definition in tool_definitions or []:
+        if not isinstance(definition, dict):
+            continue
+        name = str((definition.get("function") or {}).get("name") or definition.get("name") or "")
+        if name in SKILL_TOOLS:
+            return True
+    return False
+
+
+def without_catalog(prompt: str) -> str:
+    """*prompt* without the fenced skill catalog (unchanged when it holds none)."""
+    from kazma_core.safety.prompt_fence import without_whole_fences
+
+    return without_whole_fences(prompt, source=CATALOG_SOURCE)
 
 
 def list_skill_summaries(
