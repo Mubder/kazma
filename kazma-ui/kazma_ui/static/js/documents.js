@@ -843,7 +843,7 @@ function documentsPage() {
       if (!target) return;
       const here = this._spaceHere();
       const takingOut = !!(here && !here.personal);
-      const name = (target.name || kazmaT("spaces.personal", "My space")).toString();
+      const name = (target.name || kazmaT("spaces.personal", "My Space")).toString();
       const proceed = await window.kazmaConfirm({
         title: takingOut
           ? kazmaT("documents.files.take_out_title", "Take this file out of {space}?", { space: (here && here.name) || "" })
@@ -903,7 +903,7 @@ function documentsPage() {
       if (!target) return;
       const here = this._spaceHere();
       const takingOut = !!(here && !here.personal);
-      const name = (target.name || kazmaT("spaces.personal", "My space")).toString();
+      const name = (target.name || kazmaT("spaces.personal", "My Space")).toString();
       const proceed = await window.kazmaConfirm({
         title: takingOut
           ? kazmaT("documents.take_out_title", "Take this document out of {space}?", { space: (here && here.name) || "" })

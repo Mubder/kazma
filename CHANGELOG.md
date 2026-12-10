@@ -7,6 +7,10 @@
 - A chat-app card that cut a command said "Do NOT approve this from chat" and its Approve worked: it now offers Deny only, a press is refused on the live card, and the swarm bus never posts such a card. A character a card would not draw, or would draw in another order (a right-to-left override showed `~/txt.sh` as `~/hs.txt`), is shown as a mark on every card, in English and Arabic.
 - An Approve that named no card answered whatever card was live, so a retry approved the next one: it is refused on the web and in the chat apps. A scheduling question (which asks about no tool) granted any tool the request named; it now grants nothing, and "allow this tool" grants only the calls approved.
 
+## The header's personal space reads "My Space" (2026-12-10)
+
+- The space switcher's word for a person's own space was "My space", the one header label not in title case. It is now "My Space" in the catalog and in the Documents page's fallback; the Arabic word is unchanged (Arabic has no case), so the two languages stay paired.
+
 ## Chats, research and sign-in sessions: another's id is not found (2026-12-10)
 
 - Renaming, archiving, restoring, pinning and unpinning a chat acted only on the caller's own chat store, so another space's chat was never changed, but its id was answered with 200 and an English "Session not found". Once Spaces is enforced these routes ask the one ownership check first and answer another space's chat, by its session or its thread id, as one that does not exist: 404, in the reader's language, the same answer as an id nobody has. With Spaces off they answer as before. Keeping a chat out of memory now gives the same not-found answer, in the reader's language too.
