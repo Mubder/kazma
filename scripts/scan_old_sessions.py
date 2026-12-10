@@ -164,18 +164,22 @@ def load_sessions(
 
 def extract_turn_pairs(messages: list[dict[str, Any]]) -> list[tuple[str, str]]:
     """Extract (user_text, assistant_text) pairs from a message list."""
-    return [(user, answer) for user, answer, _author in extract_turns(messages)]
+    return [(user, answer) for user, answer, _author, _uid in extract_turns(messages)]
 
 
-def extract_turns(messages: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
-    """Extract (user_text, assistant_text, author) from a message list: the
-    account that asked, as the chat store recorded it (Spaces S1-08), or "".
+def extract_turns(messages: list[dict[str, Any]]) -> list[tuple[str, str, str, str]]:
+    """Extract (user_text, assistant_text, author, turn id) from a message
+    list: the account that asked, as the chat store recorded it (Spaces
+    S1-08), or ""; the id its user row carries (``agent/turn_identity.py``,
+    2026-12), or "" for a row from before ids.
 
     Groups consecutive user→assistant turns. Skips slash commands and
     system/tool messages.
     """
-    turns: list[tuple[str, str, str]] = []
-    user_text = author = ""
+    from kazma_core.agent.turn_identity import uid_of
+
+    turns: list[tuple[str, str, str, str]] = []
+    user_text = author = uid = ""
     for msg in messages:
         role = msg.get("role", "")
         content = msg.get("content", "")
@@ -195,14 +199,15 @@ def extract_turns(messages: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
                 continue
             user_text = content
             author = str(msg.get("author") or "")
+            uid = uid_of(msg)
         elif role == "assistant" and user_text:
-            turns.append((user_text, content, author))
-            user_text = author = ""
+            turns.append((user_text, content, author, uid))
+            user_text = author = uid = ""
     return turns
 
 
-def turns_said_here(session: dict[str, Any], copied: dict[str, float]) -> list[tuple[int, str, str, str]]:
-    """``(turn number, user text, assistant text, author)`` of the session's
+def turns_said_here(session: dict[str, Any], copied: dict[str, float]) -> list[tuple[int, str, str, str, str]]:
+    """``(turn number, user text, assistant text, author, turn id)`` of the session's
     turns. A chat copied here from another space (Spaces S2-12; *copied*:
     ``threads.copied_threads``) gives only the turns asked since, as turn
     reconcile does: the rest was said there."""
@@ -224,8 +229,10 @@ def run_heuristic_extraction(
     turn: int,
     tenant_id: str,
     said_by: str | None = None,
+    turn_uid: str = "",
 ) -> int:
-    """Run heuristic belief extraction on one turn. Returns count of beliefs extracted."""
+    """Run heuristic belief extraction on one turn (named by its id,
+    *turn_uid*, when its stored row has one). Returns count of beliefs extracted."""
     try:
         from kazma_core.memory.belief_extractor import extract_and_apply_beliefs_sync
 
@@ -236,6 +243,7 @@ def run_heuristic_extraction(
             assistant_text,
             session_id=session_id,
             turn=turn,
+            turn_uid=turn_uid,
             tenant_id=tenant_id,
             said_by=said_by,
             extraction_method="retroactive_scan",
@@ -257,8 +265,10 @@ async def run_llm_extraction(
     tenant_id: str,
     said_by: str | None = None,
     ignore_filler: bool = False,
+    turn_uid: str = "",
 ) -> int:
-    """Run LLM belief extraction on one turn. Returns count of beliefs extracted."""
+    """Run LLM belief extraction on one turn (named by its id, as
+    :func:`run_heuristic_extraction`). Returns count of beliefs extracted."""
     try:
         from kazma_core.memory.belief_extractor import extract_and_apply_beliefs
 
@@ -269,6 +279,7 @@ async def run_llm_extraction(
             assistant_text,
             session_id=session_id,
             turn=turn,
+            turn_uid=turn_uid,
             tenant_id=tenant_id,
             said_by=said_by,
             extraction_method="retroactive_scan",
@@ -315,7 +326,7 @@ async def scan_session(
 
     total_beliefs = 0
     keys: list[str] | None = None
-    for turn_idx, user_text, assistant_text, author in turns:
+    for turn_idx, user_text, assistant_text, author, uid in turns:
         binding = _binding(space, author)
         if binding.dropped or binding.wait:
             logger.info("  a turn of %s is left out: %s", session["session_id"][:12], binding.dropped or binding.wait)
@@ -324,16 +335,21 @@ async def scan_session(
             keys = keys if keys is not None else chat_keys(session["session_id"])
             # A turn the user forgot, or a chat they keep out of memory, gives
             # no facts -- the snapshots and transcripts still hold the words
-            # (Memory audit M08; Time Travel TT-05).
+            # (Memory audit M08; Time Travel TT-05). A stored turn with an id
+            # is asked by it (2026-12): a question asked again after the first
+            # was forgotten is a turn of its own.
             if refuses_write(primary_conn, tenant_id=space, session_id=session["session_id"],
-                             turn_number=turn_idx, user_text=user_text, keys=keys):
+                             turn_number=turn_idx, user_text=user_text, keys=keys, turn_uid=uid):
                 continue
             # Skip already-scanned turns that actually produced beliefs
             # (idempotency), in this space: the same id elsewhere is another's.
+            # A turn with an id by it, whatever number it was scanned under.
             existing = primary_conn.execute(
-                "SELECT COUNT(*) FROM beliefs WHERE tenant_id=? AND source_session=? AND source_turn=? "
-                "AND extraction_method='retroactive_scan'",
-                (space, session["session_id"], turn_idx),
+                "SELECT COUNT(*) FROM beliefs WHERE tenant_id=? AND source_session=? "
+                "AND extraction_method='retroactive_scan' AND (CASE WHEN ? != '' THEN "
+                "COALESCE(json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json END, '$.turn_uid'), "
+                "'') = ? ELSE source_turn = ? END)",
+                (space, session["session_id"], uid, uid, turn_idx),
             ).fetchone()[0]
             if existing > 0:
                 continue
@@ -341,13 +357,13 @@ async def scan_session(
                 total_beliefs += await run_llm_extraction(
                     primary_conn, ops_conn, user_text, assistant_text,
                     session_id=session["session_id"], turn=turn_idx, tenant_id=space,
-                    said_by=author or None, ignore_filler=ignore_filler,
+                    said_by=author or None, ignore_filler=ignore_filler, turn_uid=uid,
                 )
             else:
                 total_beliefs += run_heuristic_extraction(
                     primary_conn, ops_conn, user_text, assistant_text,
                     session_id=session["session_id"], turn=turn_idx, tenant_id=space,
-                    said_by=author or None,
+                    said_by=author or None, turn_uid=uid,
                 )
 
     return {"turns": len(turns), "beliefs": total_beliefs}

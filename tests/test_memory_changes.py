@@ -639,7 +639,7 @@ def test_control_a_note_chosen_by_tenant_alone_is_spent_by_another_thread(mem, m
     hears of the change."""
     _turn(mem, monkeypatch, first="Paris", then="Moved to Rotterdam last month.",
           model=[_fact("lives_in", "rotterdam")])
-    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key: ["s1"])
+    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key, **_: ["s1"])
     assert _notes(asyncio.run(_model_sees(monkeypatch, "cron-job-7")))
     assert _notes(asyncio.run(_model_sees(monkeypatch, "s1"))) == []
 

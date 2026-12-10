@@ -48,7 +48,7 @@ def mem(tmp_path, monkeypatch):
     monkeypatch.setenv("KAZMA_MEMORY_OPS_DB", str(tmp_path / "memory_ops.db"))
     monkeypatch.setattr("kazma_core.memory.embedder.get_embedder", lambda: None)
     monkeypatch.setattr("kazma_core.memory.embedder.encode_text_to_blob", lambda text: None)
-    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key: [key] if key else [])
+    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key, **_: [key] if key else [])
     get_config_store().delete(identity.REGISTRY_KEY)
     for space_id in (A, B):
         identity.create_space(space_id.title(), created_by=OWNER_ACCOUNT_ID, space_id=space_id)

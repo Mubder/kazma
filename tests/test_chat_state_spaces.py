@@ -104,14 +104,34 @@ def test_control_a_chat_store_with_one_space_shows_every_chat(matrix, monkeypatc
     _fails("GET /api/chat/sessions", matrix)
 
 
+def _steps_store_holds_nothing(monkeypatch) -> None:
+    """The steps' store as it was before 2026-12: every key it is handed."""
+    from kazma_core import time_travel
+
+    monkeypatch.setattr(time_travel, "keys_of_space",
+                        lambda keys, space_id=None: [str(k) for k in dict.fromkeys(keys or ()) if k])
+
+
 def test_control_without_the_refusal_a_chat_delete_takes_anothers_steps(matrix, monkeypatch) -> None:
     """Time Travel steps are kept by id alone. A delete of an id the space's
-    store does not hold went on to delete the steps saved under it."""
+    store does not hold went on to delete the steps saved under it. Since
+    2026-12 the steps' store holds its keys to the space itself too
+    (``threads.keys_of_space``), so both are taken out here."""
     from kazma_ui import sse_chat
 
     CASES["DELETE /api/chat/sessions/{session_id}"].run(matrix)
     monkeypatch.setattr(sse_chat, "_not_this_spaces_chat", lambda session_id: False)
+    _steps_store_holds_nothing(monkeypatch)
     _fails("DELETE /api/chat/sessions/{session_id}", matrix)
+
+
+def test_without_the_route_refusal_the_steps_store_keeps_anothers_steps(matrix, monkeypatch) -> None:
+    """The second layer (2026-12): with the route's refusal out, the steps'
+    store still deletes nothing of another space's chat."""
+    from kazma_ui import sse_chat
+
+    monkeypatch.setattr(sse_chat, "_not_this_spaces_chat", lambda session_id: False)
+    CASES["DELETE /api/chat/sessions/{session_id}"].run(matrix)
 
 
 def test_control_without_the_plan_guard_a_plan_is_read_and_replaced(matrix, monkeypatch) -> None:

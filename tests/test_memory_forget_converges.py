@@ -142,7 +142,7 @@ def test_l05_a_forget_cut_short_finishes_its_summary_when_asked_again(mem, monke
     from kazma_core.memory import topic_summaries as ts
 
     monkeypatch.setattr("kazma_core.memory.task_queue.enqueue_task", lambda *a, **k: "t")
-    monkeypatch.setattr(forget, "chat_keys", lambda key: [key] if key else [])
+    monkeypatch.setattr(forget, "chat_keys", lambda key, **_: [key] if key else [])
     _ship_week(mem)
     key, start, end = _week()
     assert asyncio.run(ts.summarize_period("default", key, start, end, chat=_fake_chat))

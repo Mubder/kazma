@@ -199,8 +199,12 @@ def entry_keys(e: Entry) -> list[str]:
         if isinstance(data, dict) and isinstance(data.get("keys"), list):
             recorded = [str(k) for k in data["keys"] if k]
     from kazma_core.memory.forget import chat_keys
+    from kazma_core.spaces.scope import space_of_record
 
-    return list(dict.fromkeys([*recorded, *chat_keys(e.session_key), e.session_key]))
+    # The entry's own space's copies (2026-12): another space's chat under
+    # the same id is not this forget's.
+    return list(dict.fromkeys([*recorded, *chat_keys(e.session_key, tenant_id=space_of_record(e.tenant_id)),
+                               e.session_key]))
 
 
 def _entries(*, kinds: tuple[str, ...] = KINDS, since: float = 0.0) -> list[Entry]:

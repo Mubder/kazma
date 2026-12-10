@@ -911,6 +911,8 @@ KEEPOUT_READERS = {
     ("kazma-core/kazma_core/memory/forget.py", "fact_kept_out"): "the writer's question: is this fact kept out",
     ("kazma-core/kazma_core/memory/forget.py", "_keep_facts_out"): "writes them",
     ("kazma-core/kazma_core/memory/forget.py", "_inherit_fact_keepouts"): "a fork's share",
+    ("kazma-core/kazma_core/memory/schema_v2.py", "_keepouts_keyed_by_turn_uid"):
+        "rebuilds the keep-outs with their turn ids",
 }
 
 
