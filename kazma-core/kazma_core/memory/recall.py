@@ -1812,6 +1812,14 @@ def _pg_primary_beliefs(
     by_words = [bid for bid, _rank in _one_per_event(_by_words, _hydrated, limit * 3)]
     wanted = [*by_words, *sims]
     rows = _hydrated(list(dict.fromkeys(wanted)))
+    # What this install forgot is never read back from the shared copy
+    # (2026-12): its turns were checked against the local forgets, its facts
+    # were not, so a fact whose tombstone had not reached Postgres was
+    # recalled as current.
+    gone = _facts_forgotten_here(rows, tenant_id=tenant_id)
+    rows = {bid: row for bid, row in rows.items() if bid not in gone}
+    sims = {bid: sim for bid, sim in sims.items() if bid not in gone}
+    dense_pairs = [(bid, sim) for bid, sim in dense_pairs if str(bid) not in gone]
     rows = _primary_belief_rows(rows, local, tenant_id)
     lookup = getattr(backend, "similarities", None)
     unscored = [bid for bid in rows if bid not in sims]
@@ -1843,6 +1851,74 @@ def _pg_primary_beliefs(
     hits = _with_the_rest(_finish_beliefs(ranked, rows, sources if explain else None), rows, limit)
     _add_local_methods(hits, tenant_id=tenant_id)
     return hits
+
+
+def _facts_forgotten_here(rows: dict[str, dict[str, Any]], *, tenant_id: str) -> set[str]:
+    """Ids among the shared store's fact *rows* this install forgot
+    (2026-12), as :func:`_locally_forgotten` answers for its turns: the
+    local copy is a tombstone (a forgotten fact keeps no subject, predicate
+    or value), or the forget ledger names the fact's turn -- by the turn's id
+    (``metadata.turn_uid``, also on a fact only the shared store holds), or,
+    for a fact from before ids, by its chat and question as long as it was
+    written by the time of that forget -- before the convergence pass empties
+    the copy. The local database is the truth for what the user took back."""
+    if not rows:
+        return set()
+    import json
+
+    from kazma_core.memory.forget import TURN_SHA, TURN_UID
+    from kazma_core.memory.tenant_view import ledger_reach
+    from kazma_core.paths import primary_memory_db
+
+    def _meta(raw: Any) -> dict[str, Any]:
+        if isinstance(raw, dict):
+            return raw
+        try:
+            meta = json.loads(raw or "{}")
+        except (TypeError, ValueError):
+            return {}
+        return meta if isinstance(meta, dict) else {}
+
+    gone: set[str] = set()
+    conn = None
+    try:
+        conn = _connect_existing(primary_memory_db())
+        if conn is None:
+            return gone
+        ids = list(rows)
+        marks = ",".join("?" for _ in ids)
+        here = {str(r[0]): tuple(r) for r in conn.execute(
+            "SELECT id, subject, predicate, object, source_session, ingested_at, metadata_json FROM beliefs "
+            f"WHERE +tenant_id = ? AND id IN ({marks})", (tenant_id, *ids))}
+        reach = ledger_reach(tenant_id)
+        uids: dict[str, str] = {}
+        for bid, row in rows.items():
+            local = here.get(bid)
+            meta = _meta(local[6] if local is not None else _field(row, "metadata_json"))
+            if local is not None and (not (local[1] or local[2] or local[3]) or "forgotten" in meta):
+                gone.add(bid)
+                continue
+            uid, sha = str(meta.get(TURN_UID) or ""), str(meta.get(TURN_SHA) or "")
+            if uid:
+                uids[bid] = uid
+            elif local is not None and local[4] and sha and conn.execute(
+                    "SELECT 1 FROM memory_forgotten WHERE tenant_id IN (?, ?) AND session_key = ? "
+                    "AND question_sha = ? AND turn_uid = '' AND forgotten_at >= ? LIMIT 1",
+                    (*reach, str(local[4]), sha, float(local[5] or 0))).fetchone():
+                gone.add(bid)
+        if uids:
+            wanted = sorted(set(uids.values()))
+            held = {str(r[0]) for r in conn.execute(
+                f"SELECT DISTINCT turn_uid FROM memory_forgotten WHERE tenant_id IN (?, ?) "
+                f"AND turn_uid IN ({','.join('?' for _ in wanted)})", (*reach, *wanted))}
+            gone |= {bid for bid, uid in uids.items() if uid in held}
+    except sqlite3.Error:
+        logger.warning("[recall] could not check the shared store's facts against this install's forgets",
+                       exc_info=True)
+    finally:
+        if conn is not None:
+            conn.close()
+    return gone
 
 
 def _primary_belief_rows(rows: dict[str, Any], local: sqlite3.Connection | None,

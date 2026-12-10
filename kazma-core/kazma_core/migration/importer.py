@@ -501,6 +501,10 @@ def _import_bundle(
             install_failures.append(arc_name)
             swap_tmp.unlink(missing_ok=True)
             continue
+        if not _keep_newer_copy(arc_name, swap_tmp, dest, report, _log):
+            install_failures.append(arc_name)
+            swap_tmp.unlink(missing_ok=True)
+            continue
         try:
             os.replace(swap_tmp, dest)
         except OSError as exc:
@@ -783,6 +787,35 @@ def _restore_data_dir_files(
             f"{len(failures)} file(s) could not be restored: " + ", ".join(failures[:10])
         )
     return failures
+
+
+def _keep_newer_copy(arc_name: str, incoming: Path, dest: Path, report: ImportReport,
+                     log: Callable[[str], object]) -> bool:
+    """Before the bundle's copy of a store an older copy never takes back
+    (``store_registry.newer_kept_stores``: the forget journal) replaces the
+    one in place, keep in it what the one in place holds beyond it
+    (``backup.newer_kept``, 2026-12): a bundle made before a forget brought
+    the journal back without it, and the forgotten turns returned with the
+    bundle's memory, with nothing said. False when it could not be kept: the
+    import installs nothing then (the caller rolls back)."""
+    from kazma_core.backup.newer_kept import keep_newer
+    from kazma_core.store_registry import newer_kept_stores
+
+    if arc_name not in newer_kept_stores():
+        return True
+    try:
+        kept = keep_newer(arc_name, incoming, dest)
+    except Exception as exc:  # noqa: BLE001 - said, and the import stops
+        report.error(f"could not keep this install's later entries in the bundle's {arc_name} "
+                     f"({type(exc).__name__}); nothing was changed")
+        return False
+    if kept:
+        message = (f"{kept} entr{'y' if kept == 1 else 'ies'} of this install's {arc_name} newer than the "
+                   "bundle kept: the forgets made here since the bundle are applied to its memory when "
+                   "Kazma starts")
+        report.warn(message)
+        log(f"  {message}")
+    return True
 
 
 def _dest_for_bundle_db(

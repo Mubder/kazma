@@ -18,7 +18,11 @@ location rule, migration exporter, importer) — the bundle silently left
   holds and how it crosses machines (`bundle` / `settings` / `documents` /
   `rebuilt` / `machine` / `legacy`, with a reason when not `bundle`).
   Runtime-named files are `STORE_FAMILIES` + `DYNAMIC_NAME_SITES`. The
-  migration exporter and importer derive their lists from it.
+  migration exporter and importer derive their lists from it. A store marked
+  `newer_kept` (the forget journal) is one an older copy never takes back: the
+  universal restore and the migration import keep in the copy they put in
+  place what the one in place holds beyond it (`backup/newer_kept.py`, one
+  keeper per store, both ways; §15 I).
 - **`DATA_DIR_ENTRIES` declares everything else in the data dir** (2026-10-01):
   the registry and templates JSON, the asset folders, the install id, logs,
   caches, the migration's own folders, with the same dispositions; anything

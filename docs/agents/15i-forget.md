@@ -367,6 +367,22 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   failed (`forget_remote_pending`, also in the journal file). The writer's
   ledger check and insert are one `BEGIN IMMEDIATE`, and it pushes the row
   as it is now to the mirror and the remote index, never its arguments.
+  **One pass applies every pending entry, and no older copy of the journal
+  takes back a newer one** (2026-12): `apply_pending` tried 200 a pass, so a
+  restored copy answered with what the user had taken back for a 15-minute
+  pass per 200 forgets, and a universal restore or a migration import put
+  the backup's or bundle's journal in place, without every forget made since
+  -- the memory restored with it held those turns whole, and nothing said
+  so. Both now keep in the older journal what the one in place holds beyond
+  it (`forget_journal.keep_later_forgets`, asked through `backup.newer_kept`
+  for every store `store_registry` marks `newer_kept`), in order and with
+  their numbers when the copy is the journal's own beginning; the restore's
+  step "newer entries kept" and the import's report say how many, and a
+  journal that cannot be kept fails the restore and installs nothing in the
+  import. Gate: `tests/test_forget_journal_outlives_restores.py` (EN/AR
+  turns; the old pass limit, restore and import as negative controls; the
+  registry and the keepers both ways; every path that lays out or swaps
+  stores asks the keeper).
   Recovery and `scripts/scan_old_sessions.py` ask the ledger. The scan files
   a chat's facts in the chat's own space, under its speaker (2026-11-25: it
   put every space's under one `--tenant-id`, the owner's): the chats through
