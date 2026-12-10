@@ -12,9 +12,23 @@ apart (``store_registry.SPACE_RULES``). This module acts on it:
   is refused (:class:`SpaceDataRefused` ``unknown_table``): an erase never
   skips a table it cannot read, and ``tests/test_space_export_erase.py`` fails
   on one;
+* every table of Kazma's Postgres (``db.pg_backup.KAZMA_PG_TABLES``: chats,
+  checkpoints, swarm tasks, documents, memory's copy), memory's copy where it
+  is a database of its own, and pgvector's table: a table's rows are found by
+  its rule in ``db.row_security.RULES`` -- the one answer to whose row it is,
+  which the second lock enforces too -- or the table is kept, with why
+  (:data:`PG_KEPT`); a table with neither is refused like a SQLite one. Each
+  database's rows go in one transaction, as the tables' owner. The SQLite
+  stores a Postgres install still keeps (memory, scheduling, Knowledge, the
+  thread records, the vault...) are walked as on any install;
+* memory's Neo4j copy, when one is configured: the space's edges and the
+  nodes they leave alone are deleted by its tenant (an erase is refused
+  before anything changes while Neo4j cannot be reached);
 * the settings (``tenant.<id>.`` keys, the mappings kept by space, a chat's
-  state keyed by its thread) and the vault's secrets (the space's rows and
-  names) through their own stores, so a cache never serves a deleted value;
+  state keyed by its thread), read as stored (:func:`space_settings`, never
+  resolved: an export writes a secret as ``{"secret": true}``), and the
+  vault's secrets (the space's rows and names), through their own stores, so
+  a cache never serves a deleted value;
 * the space's folders (``spaces.files``) and its documents' files;
 * its Knowledge libraries through ``knowledge_lifecycle.delete_library``,
   which also drops their vectors and fetched pages;
@@ -26,13 +40,9 @@ space (never a word of them); :func:`export_space` writes them to a zip;
 (``kazma_ui.spaces_api``): the admin counts, the space's owner exports and
 erases, the admin erases the closed space of a deleted person (plan 4.10).
 
-**Not yet:** the shared-state tables of a Postgres install (chats,
-checkpoints, settings, swarm tasks, documents, the memory mirror;
-``db.pg_backup.KAZMA_PG_TABLES``), and memory's Postgres copy, which never
-deletes a row only it holds. On such an install every call refuses
-(``postgres_not_yet``) rather than act on half of a space. The owner's
-personal space is never erased (it holds the install's own data, and rows
-written before Spaces with no space at all).
+The owner's personal space is never erased (it holds the install's own data,
+and rows written before Spaces with no space at all). Moving a space to
+another install (``spaces.space_move``) is not done on a Postgres install yet.
 
 Blocking: call it off the event loop.
 """
@@ -59,12 +69,14 @@ from kazma_core.spaces.scope import OWNER_SPACE_ID, valid_space_id
 from kazma_core.workspace.real_paths import is_linked
 
 __all__ = [
+    "PG_KEPT",
     "SpaceDataRefused",
     "TABLE_RULES",
     "count_space",
     "erase_space",
     "export_space",
     "forget_chat_state",
+    "space_settings",
     "store_paths",
 ]
 
@@ -288,8 +300,10 @@ def _select(conn: sqlite3.Connection, table: str, sql: str, params: tuple[Any, .
     return [str(row[0]) for row in conn.execute(sql, params)]
 
 
-def _context(space: str, stores: list[tuple[str, Path]]) -> _Context:
-    """The ids rows of other tables are found by, read before any delete."""
+def _context(space: str, stores: list[tuple[str, Path]], parts: list[_PgPart] | None = None) -> _Context:
+    """The ids rows of other tables are found by, read before any delete:
+    from the SQLite *stores*, and from the Postgres *parts* (None: this
+    install's, :func:`_pg_parts`)."""
     ctx = _Context(space=space)
     for key in ("threads", "summaries", "memory_rows", "commitments", "jobs", "swarm_tasks", "libraries"):
         ctx.ids[key] = []
@@ -320,6 +334,12 @@ def _context(space: str, stores: list[tuple[str, Path]]) -> _Context:
             from kazma_core.db.sqlite_session import connect_read_only
             with closing(connect_read_only(path)) as conn:
                 ctx.ids[key].extend(_select(conn, table, sql, (space,)))
+    # A Postgres install keeps the swarm's tasks there: the rows that hang
+    # from a task (its pipeline log) are found by those ids too.
+    for part in _pg_parts() if parts is None else parts:
+        for key, (table, column) in _PG_PARENTS.items():
+            if table in part.tables:
+                ctx.ids[key].extend(_pg_ids(part, table, column, ctx))
     return ctx
 
 
@@ -343,20 +363,27 @@ def _where(rule: TableRule, ctx: _Context) -> list[tuple[str, tuple[Any, ...]]]:
 @dataclass
 class _Found:
     store: str
-    path: Path
+    #: The SQLite file; None for a Postgres table (:attr:`part`).
+    path: Path | None
     table: str
     rule: TableRule
     rows: int = 0
+    #: The Postgres database the table is in; None for a SQLite table.
+    part: _PgPart | None = None
+    #: A Postgres table's columns, as the walk read them.
+    columns: frozenset[str] = frozenset()
 
 
 def _walk(space: str, earlier: _Context | None = None) -> tuple[_Context, list[_Found]]:
-    """Every table of every row store, its rule and how many of the space's
-    rows it holds. Raises ``unknown_table`` for a table with no rule.
+    """Every table of every row store, and of every Postgres database Kazma
+    keeps a space's rows in (:func:`_pg_parts`), its rule and how many of the
+    space's rows it holds. Raises ``unknown_table`` for a table with no rule.
 
     *earlier*: the ids a walk before a delete found, kept: a deleted library
     is no longer in its table, and the rows that name it must still be found."""
     stores = store_paths()
-    ctx = _context(space, stores)
+    parts = _pg_parts()
+    ctx = _context(space, stores, parts)
     if earlier is not None:
         for key, values in earlier.ids.items():
             ctx.ids[key] = sorted(set(ctx.ids.get(key, [])) | set(values))
@@ -375,7 +402,306 @@ def _walk(space: str, earlier: _Context | None = None) -> tuple[_Context, list[_
                     item.rows += conn.execute(
                         f'SELECT COUNT(*) FROM "{table}" WHERE {clause}', params).fetchone()[0]
                 found.append(item)
+    for part in parts:
+        found.extend(_pg_found(part, ctx))
     return ctx, found
+
+
+# ── Kazma's Postgres ────────────────────────────────────────────────────
+
+#: Each table of ``db.pg_backup.KAZMA_PG_TABLES`` that holds no space's rows
+#: for the walk to find by a rule, and why. Every other table is found by its
+#: rule in ``db.row_security.RULES`` (a space's: its space column, or a field
+#: of its JSON), the rule the second lock puts on it: one answer to whose row
+#: it is. ``tests/test_space_data_postgres.py`` holds every table of the list
+#: to one of the two.
+PG_KEPT: dict[str, str] = {
+    "checkpoint_migrations": "LangGraph's schema version: the install's",
+    "kazma_settings": "the settings: a space's keys are read and erased through the settings store's own "
+                      "code (space_settings), so no cache serves a deleted value",
+    "kazma_swarm_worker_metrics": "counts per worker; workers are the install's",
+    "kazma_platform_users": "the install's sign-ins of before Spaces: no code reads or writes it",
+    "kazma_web_sessions": "no code reads or writes it",
+    "document_intake_mutex": "the intake admission's one lock row: no words",
+}
+
+#: The memory copy's own tables, where memory's state is a database of its own.
+_MIRROR_TABLES = ("kazma_episodes", "kazma_beliefs")
+
+#: The ids :func:`_context` reads from a Postgres table: ``key`` -> (the
+#: table, its id column). The swarm's tasks are there on a Postgres install,
+#: and a task's pipeline log hangs from its id (``TABLE_RULES``).
+_PG_PARENTS: dict[str, tuple[str, str]] = {"swarm_tasks": ("kazma_swarm_tasks", "id")}
+
+#: Said when a Postgres database the space's rows are in cannot be read.
+_DATABASE_AWAY = "Kazma's database cannot be reached right now. Try again in a few minutes."
+
+
+@dataclass(frozen=True)
+class _PgPart:
+    """One Postgres database a space's rows are in: Kazma's own (*dsn* empty,
+    through its pool), or memory's copy or pgvector's at an address of their
+    own. *name* is the store the count and the export say."""
+
+    name: str
+    tables: tuple[str, ...]
+    dsn: str = ""
+
+
+def _pg_errors() -> tuple[type[BaseException], ...]:
+    """What reaching a Postgres database can fail with: the driver's errors,
+    a pool that is not there or did not open (``RuntimeError``), the network,
+    a driver that is not installed."""
+    try:
+        import psycopg
+    except ImportError:
+        return (RuntimeError, OSError, ImportError)
+    return (psycopg.Error, RuntimeError, OSError, ImportError)
+
+
+def _own_database(dsn: str) -> bool:
+    """Whether *dsn* reaches Kazma's own database (its pool walks it then).
+    Refused when that cannot be told now: the walk would read it twice, or
+    not at all."""
+    from kazma_core.db.availability import kazma_database
+
+    answer = kazma_database(dsn)
+    if answer is None:
+        raise SpaceDataRefused("database_unavailable", 503, _DATABASE_AWAY)
+    return answer
+
+
+def _pg_parts() -> list[_PgPart]:
+    """The Postgres databases this install keeps a space's rows in: Kazma's
+    own when it is the backend; memory's copy and pgvector's table, in it or
+    at an address of their own. None on an install with no Postgres."""
+    from kazma_core.db.backend import is_postgres
+    from kazma_core.db.pg_backup import KAZMA_PG_TABLES
+    from kazma_core.memory.backends import get_backends_cfg, pgvector_table
+    from kazma_core.memory.state_backend import mirrors_to_postgres
+
+    cfg = get_backends_cfg()
+    shared = is_postgres()
+    own: list[str] = list(KAZMA_PG_TABLES) if shared else []
+    elsewhere: list[_PgPart] = []
+    if mirrors_to_postgres(cfg):
+        url = str((cfg.get("state") or {}).get("url") or "").strip()
+        if not (shared and _own_database(url)):
+            elsewhere.append(_PgPart("postgres-memory", _MIRROR_TABLES, url))
+    vectors = pgvector_table(cfg)
+    if vectors:
+        url = str((cfg.get("vector") or {}).get("url") or "").strip()
+        if shared and _own_database(url):
+            own.append(vectors)
+        else:
+            elsewhere.append(_PgPart("postgres-vectors", (vectors,), url))
+    return ([_PgPart("postgres", tuple(own))] if own else []) + elsewhere
+
+
+def _pg_run(part: _PgPart, work: Callable[[Any], Any]) -> Any:
+    """*work* on one connection to *part*'s database, in one transaction
+    (committed when *work* returns), as the tables' owner: the walk finds a
+    space's rows by its own WHERE, and the space role may not delete an
+    append-only table's rows. A database that cannot be reached refuses,
+    with nothing changed there."""
+    from kazma_core.spaces.row_work import install_statements
+
+    try:
+        with install_statements("one space's count, export or erase, by its own WHERE, as the tables' owner"):
+            if not part.dsn:
+                from kazma_core.db.pg_helpers import get_pool
+
+                with get_pool().connection() as conn:
+                    done = work(conn)
+                    conn.commit()
+                    return done
+            import psycopg
+
+            with psycopg.connect(part.dsn, connect_timeout=10) as conn:
+                done = work(conn)
+                conn.commit()
+                return done
+    except _pg_errors() as exc:
+        logger.warning("[spaces] Postgres (%s) could not be read for a space's data", part.name, exc_info=True)
+        raise SpaceDataRefused("database_unavailable", 503, _DATABASE_AWAY) from exc
+
+
+def _pg_table_rule(table: str, columns: set[str] | frozenset[str], rules: dict[str, Any]) -> TableRule | None:
+    """How a space's rows of a Postgres *table* are found: kept
+    (:data:`PG_KEPT`), else by its space rule in *rules*
+    (``row_security.rules``) -- a column, or a field of a JSON column -- else,
+    when the table has no such column (a checkpoint table the second lock
+    has not reached), by its thread. None when it says none of these."""
+    if table in PG_KEPT:
+        return _keep(PG_KEPT[table])
+    rule = rules.get(table)
+    if rule is None or rule.kind != "space":
+        return None
+    column, arrow, key = (part.strip() for part in rule.space.partition("->>"))
+    if column in columns:
+        return _json(column, key.strip("'")) if arrow else TableRule("column", column=column)
+    return TableRule("thread") if "thread_id" in columns else None
+
+
+def _pg_where(item: _Found, ctx: _Context) -> tuple[str, tuple[Any, ...]] | None:
+    """One WHERE (with its parameters) that finds the space's rows of a
+    Postgres table; None for a kept one. A table with a thread column is also
+    found by the space's threads: a row written before its space column was
+    there carries none, and a thread is one space's only."""
+    rule = item.rule
+    clauses: list[str] = []
+    params: list[Any] = []
+    if rule.how == "column":
+        clauses.append(f'"{rule.column}" = %s')
+        params.append(ctx.space)
+    elif rule.how == "json":
+        clauses.append(f'"{rule.column}" ->> %s = %s')
+        params += [rule.path, ctx.space]
+    elif rule.how != "thread":
+        return None
+    if "thread_id" in item.columns and ctx.ids["threads"]:
+        clauses.append('"thread_id" = ANY(%s)')
+        params.append(list(ctx.ids["threads"]))
+    if not clauses:
+        return None
+    return " OR ".join(f"({clause})" for clause in clauses), tuple(params)
+
+
+def _pg_ids(part: _PgPart, table: str, column: str, ctx: _Context) -> list[str]:
+    """The *column* of the space's rows of one Postgres *table* (found by its
+    rule), none when the table is not there."""
+    from kazma_core.db import row_security
+
+    def _work(conn: Any) -> list[str]:
+        from psycopg.rows import dict_row
+
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT column_name::text AS name FROM information_schema.columns "
+                        "WHERE table_schema = 'public' AND table_name = %s", (table,))
+            columns = frozenset(str(row["name"]) for row in cur.fetchall())
+            rule = _pg_table_rule(table, columns, row_security.RULES) if columns else None
+            where = _pg_where(_Found(part.name, None, table, rule, part=part, columns=columns), ctx) if rule else None
+            if where is None:
+                return []
+            cur.execute(f'SELECT "{column}"::text AS id FROM public."{table}" WHERE {where[0]}', where[1])  # nosec B608 - names from the rules, values as parameters
+            return [str(row["id"]) for row in cur.fetchall()]
+
+    return list(_pg_run(part, _work))
+
+
+def _pg_found(part: _PgPart, ctx: _Context) -> list[_Found]:
+    """Each of *part*'s tables there is, its rule and how many of the space's
+    rows it holds."""
+    from kazma_core.db import row_security
+
+    rules = row_security.rules(next((t for t in part.tables if t not in row_security.RULES), None))
+
+    def _work(conn: Any) -> list[_Found]:
+        from psycopg.rows import dict_row
+
+        out: list[_Found] = []
+        with conn.cursor(row_factory=dict_row) as cur:
+            for table in part.tables:
+                cur.execute("SELECT pg_catalog.to_regclass(%s) IS NOT NULL AS here", (f'public."{table}"',))
+                if not cur.fetchone()["here"]:
+                    continue
+                cur.execute("SELECT column_name::text AS name FROM information_schema.columns "
+                            "WHERE table_schema = 'public' AND table_name = %s", (table,))
+                columns = frozenset(str(row["name"]) for row in cur.fetchall())
+                rule = _pg_table_rule(table, columns, rules)
+                if rule is None:
+                    raise SpaceDataRefused(
+                        "unknown_table", 500,
+                        f"The table {table!r} of Kazma's Postgres does not say how a space's rows are found.")
+                item = _Found(part.name, None, table, rule, part=part, columns=columns)
+                where = _pg_where(item, ctx)
+                if where is not None:
+                    cur.execute(f'SELECT count(*) AS n FROM public."{table}" WHERE {where[0]}', where[1])  # nosec B608 - names from the rules, values as parameters
+                    item.rows = int(cur.fetchone()["n"])
+                out.append(item)
+        return out
+
+    return _pg_run(part, _work)
+
+
+def _pg_rows(item: _Found, ctx: _Context) -> list[dict[str, Any]]:
+    """The space's rows of one Postgres table."""
+    where = _pg_where(item, ctx)
+    if where is None or item.part is None:
+        return []
+
+    def _work(conn: Any) -> list[dict[str, Any]]:
+        from psycopg.rows import dict_row
+
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(f'SELECT * FROM public."{item.table}" WHERE {where[0]}', where[1])  # nosec B608 - names from the rules, values as parameters
+            return [{key: _jsonable(value) for key, value in row.items()} for row in cur.fetchall()]
+
+    return _pg_run(item.part, _work)
+
+
+def _pg_erase(items: list[_Found], ctx: _Context) -> int:
+    """Delete the space's rows of one database's tables, in one transaction.
+    The document audit's guard lets a delete through only in a transaction
+    that says so (``kazma_document_audit_guard``): the erase is the one
+    deliberate removal of a space's rows, and the setting ends with it."""
+    part = items[0].part
+    if part is None:
+        return 0
+
+    def _work(conn: Any) -> int:
+        gone = 0
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_catalog.set_config('kazma.document_audit_prune', 'on', true)")
+            for item in items:
+                where = _pg_where(item, ctx)
+                if where is not None:
+                    cur.execute(f'DELETE FROM public."{item.table}" WHERE {where[0]}', where[1])  # nosec B608 - names from the rules, values as parameters
+                    gone += max(cur.rowcount, 0)
+        return gone
+
+    return int(_pg_run(part, _work))
+
+
+# ── memory's Neo4j copy ─────────────────────────────────────────────────
+
+#: Said when memory's Neo4j copy cannot be reached or cleared.
+_GRAPH_AWAY = "Memory's graph (Neo4j) cannot be reached, so the space's facts there are not deleted yet. Try again."
+
+
+def _graph_copy() -> Any | None:
+    """Memory's Neo4j copy when one is configured (``neo4j_target``), else
+    None. Refused while it cannot be reached, or its driver is missing: an
+    erase would leave the space's facts there."""
+    from kazma_core.memory.graph_backend import neo4j_target
+
+    neo, state, _target = neo4j_target()
+    if state in ("not_configured", "needs_url"):
+        return None
+    if neo is None or not neo.reachable()[0]:
+        raise SpaceDataRefused("graph_unavailable", 503, _GRAPH_AWAY)
+    return neo
+
+
+def _erase_graph(space: str) -> int:
+    """Delete the space's edges from memory's Neo4j copy, and the nodes they
+    leave alone (``clear_tenant_edges``: this install's and Kazma's), then
+    read the copy again: an edge of Kazma's that is still there refuses."""
+    from kazma_core.memory.graph_backend import GraphUnavailable, GraphWriteRefused, this_install
+
+    neo = _graph_copy()
+    if neo is None:
+        return 0
+    cleared = int(neo.clear_tenant_edges(tenant_id=space) or 0)
+    mine = {None, "", this_install()}
+    try:
+        left = [edge for edge in neo.iter_tenant_edges(space) if edge.get("bid") and edge.get("install") in mine]
+    except (GraphUnavailable, GraphWriteRefused) as exc:
+        raise SpaceDataRefused("graph_unavailable", 503, _GRAPH_AWAY) from exc
+    if left:
+        logger.warning("[spaces] %d edges of space %s stay in Neo4j after the clear", len(left), space)
+        raise SpaceDataRefused("graph_unavailable", 503, _GRAPH_AWAY)
+    return cleared
 
 
 # ── settings and secrets ────────────────────────────────────────────────
@@ -416,38 +742,65 @@ def forget_chat_state(thread_id: str) -> int:
     return len(keys)
 
 
-def _settings_keys(space: str, threads: list[str]) -> list[str]:
-    """The settings keys of the space: its own (``tenant.<id>.``) and its
-    chats' state (a key that names one of its threads). Read through the
-    settings store's own listing."""
+def space_settings(space: str, threads: list[str]) -> dict[str, dict[str, Any]]:
+    """The space's settings as they are stored: ``{key: {"category": ...,
+    "value": ...}}``, by key.
+
+    Its own keys (``tenant.<id>.``), its chats' state (a key that names one of
+    *threads*), the rows that record it (``_SPACE_RECORDING_PREFIXES``) and
+    its entry of each mapping kept by space (the value ``{space: entry}``).
+    Read from the settings store's own listing, never through its resolving
+    ``get``: a ``vault://`` pointer stays a pointer, and no secret is read.
+    The one read of a space's settings for its count, its export, its erase
+    and its move (2026-12: the export read each key through ``get``, and the
+    token of an account a member connected was written into ``settings.json``
+    in plain text, for the space's owner to download). Blocking."""
     from kazma_core.config_store import get_config_store
 
     wanted = set(threads)
-    keys: list[str] = []
-    for group in get_config_store().get_all().values():
+    mappings = dict(_BY_SPACE_MAPPINGS)
+    found: dict[str, dict[str, Any]] = {}
+    for category, group in get_config_store().get_all().items():
         for key, value in group.items():
-            if key.startswith(f"tenant.{space}."):
-                keys.append(key)
-            elif _is_chat_state(key, wanted):
-                keys.append(key)
-            elif (key.startswith(_SPACE_RECORDING_PREFIXES) and isinstance(value, dict)
-                  and str(value.get("space") or "") == space):
-                keys.append(key)
-    return sorted(keys)
+            if key in mappings:
+                holder = value
+                for step in mappings[key]:
+                    holder = holder.get(step) if isinstance(holder, dict) else None
+                if isinstance(holder, dict) and space in holder:
+                    found[key] = {"category": category, "value": {space: holder[space]}}
+            elif (key.startswith(f"tenant.{space}.") or _is_chat_state(key, wanted)
+                  or (key.startswith(_SPACE_RECORDING_PREFIXES) and isinstance(value, dict)
+                      and str(value.get("space") or "") == space)):
+                found[key] = {"category": category, "value": value}
+    return dict(sorted(found.items()))
+
+
+def _settings_keys(space: str, threads: list[str]) -> list[str]:
+    """The settings keys of the space but its mapping entries
+    (:func:`space_settings`)."""
+    mappings = dict(_BY_SPACE_MAPPINGS)
+    return [key for key in space_settings(space, threads) if key not in mappings]
 
 
 def _mapping_entries(space: str) -> list[str]:
-    from kazma_core.config_store import get_config_store
+    """The mappings kept by space that hold an entry of the space."""
+    mappings = dict(_BY_SPACE_MAPPINGS)
+    return [key for key in space_settings(space, []) if key in mappings]
 
-    store = get_config_store()
-    found = []
-    for key, inside in _BY_SPACE_MAPPINGS:
-        holder = store.get(key)
-        for step in inside:
-            holder = holder.get(step) if isinstance(holder, dict) else None
-        if isinstance(holder, dict) and space in holder:
-            found.append(key)
-    return found
+
+def _withheld(value: Any, key: str = "") -> Any:
+    """*value* with each secret in it written as ``{"secret": true}``: a
+    ``vault://`` pointer, and a text kept under a secret's name (one the
+    vault was not there to take). *key* is where *value* is, for the name."""
+    from kazma_core.config_store import is_sensitive_config_key, is_vault_ref
+
+    if isinstance(value, str):
+        return {"secret": True} if is_vault_ref(value) or (key and is_sensitive_config_key(key)) else value
+    if isinstance(value, dict):
+        return {name: _withheld(inner, f"{key}.{name}" if key else str(name)) for name, inner in value.items()}
+    if isinstance(value, list):
+        return [_withheld(inner, key) for inner in value]
+    return value
 
 
 def _vault_rows(space: str) -> list[tuple[str, str | None]]:
@@ -550,7 +903,6 @@ def _file_count(folders: list[Path]) -> int:
 
 def _checked(space: str) -> dict[str, Any]:
     """The space's registry entry, after the refusals every call shares."""
-    from kazma_core.db.backend import is_postgres
     from kazma_core.spaces import identity
 
     if not valid_space_id(space):
@@ -559,13 +911,6 @@ def _checked(space: str) -> dict[str, Any]:
         raise SpaceDataRefused(
             "owners_space", 409, "The owner's personal space holds the install's own data; it is backed up "
             "with the install, never exported or erased on its own.")
-    from kazma_core.memory.state_backend import mirrors_to_postgres
-
-    # Postgres holds shared state (and, as memory's copy, rows only it keeps:
-    # the mirror never deletes those), which this module does not walk yet.
-    if is_postgres() or mirrors_to_postgres():
-        raise SpaceDataRefused(
-            "postgres_not_yet", 409, "Counting, exporting and erasing a space is not done on a Postgres install yet.")
     found = identity.read_registry()["spaces"].get(space)
     if found is None:
         raise SpaceDataRefused("no_such_space", 404, "There is no such space.")
@@ -589,7 +934,7 @@ def count_space(space: str) -> dict[str, Any]:
         "space": space,
         "stores": stores,
         "rows": sum(stores.values()),
-        "settings": len(_settings_keys(space, ctx.ids["threads"])) + len(_mapping_entries(space)),
+        "settings": len(space_settings(space, ctx.ids["threads"])),
         "secrets": len(_vault_rows(space)),
         "workspaces": len(_workspace_rows(space)),
         "files": _file_count(folders),
@@ -602,12 +947,15 @@ def count_space(space: str) -> dict[str, Any]:
 
 
 def _jsonable(value: Any) -> Any:
-    if isinstance(value, bytes):
-        return {"base64": base64.b64encode(value).decode("ascii")}
+    if isinstance(value, bytes | memoryview):  # Postgres gives a bytea as a memoryview
+        return {"base64": base64.b64encode(bytes(value)).decode("ascii")}
     return value
 
 
 def _rows(item: _Found, ctx: _Context) -> Iterator[dict[str, Any]]:
+    if item.path is None:
+        yield from _pg_rows(item, ctx)
+        return
     from kazma_core.db.sqlite_session import connect_read_only
     with closing(connect_read_only(item.path)) as conn:
         conn.row_factory = sqlite3.Row
@@ -618,10 +966,11 @@ def _rows(item: _Found, ctx: _Context) -> Iterator[dict[str, Any]]:
 
 def export_space(space: str, target: Path, *, password: str | None = None) -> dict[str, Any]:
     """Write the space to the zip *target*: every store's rows of the space
-    (``stores/<store>/<table>.jsonl``), its settings (``settings.json``), the
-    names of its secrets (``secrets.json``: never a value), its files
-    (``files/...``) and ``manifest.json`` with the counts. Returns the
-    manifest.
+    (``stores/<store>/<table>.jsonl``; a Postgres database's under
+    ``stores/postgres/``), its settings as stored (``settings.json``, each
+    secret in them as ``{"secret": true}``), the names of its secrets
+    (``secrets.json``: never a value), its files (``files/...``) and
+    ``manifest.json`` with the counts. Returns the manifest.
 
     With *password* the zip is sealed with it (``security.sealed_zip``):
     the plain zip is written beside *target* and removed once sealed."""
@@ -641,10 +990,8 @@ def export_space(space: str, target: Path, *, password: str | None = None) -> di
     if not file_moves.quiet(space) or file_moves.holds(space):  # a file being moved is where it belongs first
         raise SpaceDataRefused("files_moving", 503, _FILES_MOVING)
     ctx, found = _walk(space)
-    from kazma_core.config_store import get_config_store
     from kazma_core.spaces.files import own_files
 
-    store = get_config_store()
     manifest: dict[str, Any] = {"space": space, "made_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                                 "tables": {}, "files": 0}
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -654,16 +1001,12 @@ def export_space(space: str, target: Path, *, password: str | None = None) -> di
             if not item.rows:
                 continue
             lines = [json.dumps(row, ensure_ascii=False, default=str) for row in _rows(item, ctx)]
-            folder = item.path.name if "*" in item.store else item.store
+            folder = item.path.name if item.path is not None and "*" in item.store else item.store
             name = f"stores/{folder}/{item.table}.jsonl"
             zipped.writestr(name, "\n".join(lines) + "\n")
             manifest["tables"][f"{folder}:{item.table}"] = len(lines)
-        settings = {key: store.get(key) for key in _settings_keys(space, ctx.ids["threads"])}
-        for key in _mapping_entries(space):
-            holder = store.get(key)
-            for step in dict(_BY_SPACE_MAPPINGS)[key]:
-                holder = holder.get(step, {})
-            settings[key] = {space: holder.get(space)}
+        settings = {key: _withheld(held["value"], key)
+                    for key, held in space_settings(space, ctx.ids["threads"]).items()}
         zipped.writestr("settings.json", json.dumps(settings, ensure_ascii=False, indent=1, default=str))
         zipped.writestr("workspaces.json", json.dumps(_workspace_rows(space), indent=1, default=str))
         zipped.writestr("secrets.json", json.dumps(
@@ -706,10 +1049,16 @@ def _lift_delete_guards(conn: sqlite3.Connection, tables: set[str]) -> list[str]
 
 
 def _erase_rows(found: list[_Found], ctx: _Context) -> int:
+    """Delete the space's rows: each SQLite file's in one transaction, then
+    each Postgres database's in one."""
     erased = 0
     by_path: dict[Path, list[_Found]] = {}
+    by_part: dict[str, list[_Found]] = {}
     for item in found:
-        by_path.setdefault(item.path, []).append(item)
+        if item.path is None:
+            by_part.setdefault(item.store, []).append(item)
+        else:
+            by_path.setdefault(item.path, []).append(item)
     for path, items in by_path.items():
         with closing(sqlite3.connect(str(path), timeout=30)) as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -736,6 +1085,8 @@ def _erase_rows(found: list[_Found], ctx: _Context) -> int:
                 # stopped is run again (the space stays closed meanwhile).
                 if not committed:
                     conn.execute("ROLLBACK")
+    for items in by_part.values():
+        erased += _pg_erase(items, ctx)
     return erased
 
 
@@ -816,6 +1167,11 @@ def erase_space(space: str, *, by: str, chats_gone: Callable[[], None] = lambda:
 
         if get_vault() is None:  # refused before anything is changed
             raise SpaceDataRefused("vault_unavailable", 503, "The vault cannot be opened; nothing was erased.")
+    # Each Postgres database and memory's Neo4j copy can be reached: refused
+    # before anything is changed.
+    for part in _pg_parts():
+        _pg_run(part, lambda _conn: None)
+    _graph_copy()
     from kazma_core.spaces import file_moves, people
     from kazma_core.spaces.files import moving_dir
 
@@ -852,6 +1208,7 @@ def erase_space(space: str, *, by: str, chats_gone: Callable[[], None] = lambda:
     by_library = sum(item.rows for item in first) - sum(item.rows for item in found)
     erased = {
         "rows": by_library + _erase_rows(found, ctx),
+        "graph": _erase_graph(space),
         "settings": _erase_settings(space, ctx.ids["threads"]),
         "secrets": _erase_secrets(space),
         "workspaces": _erase_workspaces(space),

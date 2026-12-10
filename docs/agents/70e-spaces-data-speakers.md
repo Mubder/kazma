@@ -1,8 +1,45 @@
 <!-- AGENTS.md, piece 70e-spaces-data-speakers. The index is in AGENTS.md; scripts/agents_md.py joins the pieces. -->
 - **Count, export and erase one space (S1-27, 2026-11-20).** Only once
   Spaces is enforced (409 `spaces_off`); never the owner's personal space
-  (`owners_space`); not yet on Postgres or with memory's Postgres copy
-  (`postgres_not_yet`).
+  (`owners_space`).
+  - **On Postgres too (2026-12).** Until then every call refused on an
+    install whose shared state, or only memory's copy, is in Postgres
+    (`postgres_not_yet`): a member could not export their space, and a
+    deleted person's data could never be erased. The walk now reads every
+    table of `db.pg_backup.KAZMA_PG_TABLES` by its rule in
+    `db.row_security.RULES` (a space column, a field of a JSON column: the
+    rule the second lock enforces, one answer to whose row it is) or keeps
+    it with why (`space_data.PG_KEPT`: the settings table goes through the
+    settings store's own code); a table with neither refuses
+    (`unknown_table`). A table with a thread column is also found by the
+    space's threads (a checkpoint table the second lock has not reached has
+    no space column). Memory's copy and pgvector's table are walked in
+    Kazma's database, or at their own address (`space_data._pg_parts`).
+    Each database's rows go in one transaction (`_pg_run`), as the tables'
+    owner in the install's door (the space role may not delete an
+    append-only table's rows), the document audit's guard told by
+    `kazma.document_audit_prune`. The swarm's task ids are read there too,
+    so a task's pipeline log is found. Memory's Neo4j copy loses the
+    space's edges by tenant (`clear_tenant_edges`, then read again). A
+    database or Neo4j that cannot be reached refuses (`database_unavailable`,
+    `graph_unavailable`), the erase before it closes the space. The SQLite
+    stores a Postgres install keeps are walked as on any install. Moving a
+    space to or from another install stays refused there
+    (`space_move._postgres_install`). Gates: `tests/test_space_data_postgres.py`
+    (every table has a rule, a planted table and an unkept one as controls;
+    on a throwaway Postgres, a word planted for two spaces and a person's in
+    every table, the person deleted and their space erased, every text
+    column of both databases scanned), and an unreachable copy changes
+    nothing (`tests/test_space_export_erase.py`).
+  - **A space's settings are read as stored (2026-12).** The export read
+    each through the settings store's resolving `get`: the token of an
+    account a member connected came out in `settings.json` in plain text.
+    `space_data.space_settings` is the one read for the count, the export,
+    the erase and the move (never resolved); the export writes a `vault://`
+    pointer, and a text under a secret's name, as `{"secret": true}`. Gate:
+    `tests/test_space_export_secrets.py` (an English and an Arabic secret
+    in no entry of the zip; every settings read in `space_data` and
+    `space_move` declared, the export of before as the control).
   - `kazma_core/spaces/space_data.py` walks every table of every `row` store
     (`store_registry.SPACE_RULES`) and finds the space's rows by its rule:
     `TABLE_RULES`, else a space column (`tenant_id`, `tenant`, `space`,
@@ -70,7 +107,8 @@
   - Gates: `tests/test_space_export_erase.py` (a word planted in every table
     of A and of B; A's export holds A's only; erasing A leaves no column or
     file holding A's word, B whole; yesterday's erase that misses a store, a
-    table with no rule and a Postgres copy of memory as controls),
+    table with no rule and a Postgres copy of memory that cannot be reached
+    as controls),
     `tests/test_sealed_zip.py` (7-Zip and bsdtar open it with the password
     only, ZIP64 too; a big-endian counter as the control),
     `tests/e2e/test_people_page_browser.py` (EN and AR, by the sidebar).

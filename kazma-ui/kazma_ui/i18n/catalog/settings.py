@@ -3733,8 +3733,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "مساحة المسؤول الخاصة تحوي بيانات التثبيت: تُنسخ احتياطيًا معه، ولا تُصدَّر ولا تُحذف وحدها.",
     },
     "settings.space_data_err.postgres_not_yet": {
-        "en": "Exporting and deleting a space is not done on a Postgres install yet.",
-        "ar": "لا يتم تصدير المساحة أو حذفها بعد في تثبيت يعمل على Postgres.",
+        "en": "Moving a space to or from another install is not done on a Postgres install yet. Exporting and deleting it are.",
+        "ar": "لا يتم بعد نقل مساحة إلى تثبيت آخر أو منه في تثبيت يعمل على Postgres. أما تصديرها وحذفها فممكنان.",
+    },
+    "settings.space_data_err.database_unavailable": {
+        "en": "Kazma's database cannot be reached right now. Try again in a few minutes.",
+        "ar": "يتعذّر الوصول إلى قاعدة بيانات Kazma الآن. حاول مجددًا بعد دقائق.",
+    },
+    "settings.space_data_err.graph_unavailable": {
+        "en": "Memory's graph (Neo4j) cannot be reached, so this space's facts there are not deleted yet. Try again later.",
+        "ar": "يتعذّر الوصول إلى رسم الذاكرة (Neo4j)، فلم تُحذف حقائق هذه المساحة فيه بعد. حاول لاحقًا.",
     },
     "settings.space_data_err.no_such_space": {"en": "There is no such space.", "ar": "لا توجد مساحة كهذه."},
     "settings.space_data_err.personal_space_lives": {

@@ -75,6 +75,9 @@ MADE: dict[str, str] = {
         "own sign-in: the upgrade counts every table before and after, as the owner",
     "kazma-core/kazma_core/postgres_upgrade.py::copy_database":
         "own sign-in: the upgrade copies the whole database to the new server, as the owner",
+    "kazma-core/kazma_core/spaces/space_data.py::_pg_run":
+        "own sign-in: one space's count, export or erase reads memory's copy or pgvector at an address "
+        "of their own, as the tables' owner",
     "kazma-core/kazma_core/runtime_ownership.py::_PostgresRuntimeLease.acquire":
         "own sign-in: the one writer's lease, an advisory lock held for the life of the process",
     "kazma-skills/kazma_skills/native/database_client/remote_reads.py::read_postgres":
@@ -173,6 +176,9 @@ CHECKOUTS: dict[str, tuple[str, ...]] = {
     ),
     "kazma-core/kazma_core/security/service_exposure.py": (
         "_role_answer",
+    ),
+    "kazma-core/kazma_core/spaces/space_data.py": (
+        "_pg_run",
     ),
     "kazma-core/kazma_core/swarm/task_store.py": (
         "TaskStore._init_db", "TaskStore._upsert", "TaskStore.clear", "TaskStore.delete_task",
