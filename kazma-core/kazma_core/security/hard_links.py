@@ -29,7 +29,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["LinkRoot", "forget_indexes", "link_count", "other_names"]
+__all__ = ["LinkRoot", "link_count", "other_names"]
 
 #: A folder to look in for the other names (POSIX), and whether to look
 #: below its own files.
@@ -201,7 +201,7 @@ def _add_file(path: Path, index: dict[tuple[int, int], list[Path]]) -> None:
         index.setdefault((info.st_dev, info.st_ino), []).append(path)
 
 
-def forget_indexes() -> None:
+def _forget_indexes() -> None:
     """Drop every kept index (tests; a fresh look after a folder changed)."""
     with _lock:
         _indexes.clear()

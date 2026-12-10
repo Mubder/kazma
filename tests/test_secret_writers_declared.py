@@ -100,7 +100,7 @@ def install(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "installed_project_root", lambda: root)
     monkeypatch.setattr(paths, "get_project_root", lambda: root)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
-    hard_links.forget_indexes()
+    hard_links._forget_indexes()
     return tmp_path
 
 

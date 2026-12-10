@@ -10,7 +10,7 @@ secrets in each form (and an Arabic credential phrase), shows none of them,
 and an ordinary command line is shown as it is. Gate: every call in a tool's
 code that reads a process's command line or environment (psutil's
 ``cmdline()`` / ``environ()``) is an argument of the one redactor
-(``shown_command_line``), or declared; a planted bare read is the negative
+(``_shown_command_line``), or declared; a planted bare read is the negative
 control.
 """
 
@@ -82,20 +82,20 @@ async def test_the_process_table_hides_every_secret(monkeypatch):
 
 def test_an_ordinary_command_line_is_shown_as_it_is():
     """Negative control: nothing secret, nothing changed (but the cut)."""
-    from kazma_skills.native.system_health_monitor.tools import shown_command_line
+    from kazma_skills.native.system_health_monitor.tools import _shown_command_line
 
     argv = ["uvicorn", "kazma_ui.app:create_app", "--factory", "--port", "9090"]
-    assert shown_command_line(argv, width=200) == " ".join(argv)
-    assert shown_command_line(["x"] * 100).endswith("...")
-    assert len(shown_command_line(["x"] * 100)) == 60
+    assert _shown_command_line(argv, width=200) == " ".join(argv)
+    assert _shown_command_line(["x"] * 100).endswith("...")
+    assert len(_shown_command_line(["x"] * 100)) == 60
 
 
 def test_the_mask_comes_before_the_cut():
     """A token cut by the width before the masks ran was no longer a token."""
-    from kazma_skills.native.system_health_monitor.tools import shown_command_line
+    from kazma_skills.native.system_health_monitor.tools import _shown_command_line
 
     argv = ["node", "a" * 40, SECRETS[3]]
-    shown = shown_command_line(argv)
+    shown = _shown_command_line(argv)
     assert SECRETS[3][:10] not in shown, shown
 
 
@@ -111,7 +111,7 @@ _TOOL_DIRS = (
 _READS = frozenset({"cmdline", "environ"})
 
 #: The one redactor.
-_REDACTOR = "shown_command_line"
+_REDACTOR = "_shown_command_line"
 
 #: Reads declared as never shown, with why: (file, function) -> reason.
 DECLARED: dict[tuple[str, str], str] = {}
@@ -175,5 +175,5 @@ def test_control_the_old_table_row_is_found():
         "        env = p.environ()\n"
     )
     assert [f for f, _ in bare_reads(old)] == ["list_active_processes", "list_active_processes"]
-    new = "async def f():\n    cmdline = shown_command_line(p.cmdline() or [])\n"
+    new = "async def f():\n    cmdline = _shown_command_line(p.cmdline() or [])\n"
     assert bare_reads(new) == []

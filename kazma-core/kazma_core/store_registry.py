@@ -2076,7 +2076,7 @@ def _store_link_roots() -> list[tuple[Path, bool]]:
 
 def _is_store_here(resolved: Path, write: bool) -> bool:
     """:func:`is_kazma_store` for this one name of the file."""
-    if _is_secret_here(resolved):
+    if is_kazma_secret_file(resolved):
         return True
     if write and is_kazma_config_file(resolved):
         return True

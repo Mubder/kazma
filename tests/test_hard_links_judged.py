@@ -40,9 +40,9 @@ def mode(request, monkeypatch):
 
     if request.param == "indexed":
         monkeypatch.setattr(hard_links, "_windows_names", lambda _p: None)
-    hard_links.forget_indexes()
+    hard_links._forget_indexes()
     yield request.param
-    hard_links.forget_indexes()
+    hard_links._forget_indexes()
 
 
 @pytest.fixture()
@@ -144,7 +144,7 @@ def test_an_index_that_cannot_finish_refuses(install, monkeypatch, caplog):
     _base, _files, links = install
     monkeypatch.setattr(hard_links, "_windows_names", lambda _p: None)
     monkeypatch.setattr(hard_links, "INDEX_BUDGET", 1)
-    hard_links.forget_indexes()
+    hard_links._forget_indexes()
     with caplog.at_level(logging.WARNING, logger="kazma_core.security.hard_links"):
         assert is_kazma_store(links["mine"])
     assert any("stopped indexing" in r.getMessage() for r in caplog.records), caplog.text

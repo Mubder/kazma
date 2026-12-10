@@ -41,7 +41,7 @@ plaintext, and maskers missed token shapes Kazma itself holds.
   alone as the user name too). Every function that reads a remote's address
   from git is declared, and the one that shows it masks it
   (`tests/test_remote_urls_masked.py`). A process's command line in a tool
-  goes through `system_health_monitor.tools.shown_command_line` (masks
+  goes through `system_health_monitor.tools._shown_command_line` (masks
   first, then the cut; `tests/test_process_lines_masked.py`).
 - **A URL password goes to the vault under any key**
   (`config_store._vault_entry_for`: `cfg:<key>` when install-scoped, else

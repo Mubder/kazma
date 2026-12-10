@@ -98,7 +98,7 @@ async def list_active_processes() -> str:
                 status = p.status()
                 cpu = p.cpu_percent(interval=None)
                 mem = p.memory_info().rss / (1024 * 1024)  # MB
-                cmdline = shown_command_line(p.cmdline() or [])
+                cmdline = _shown_command_line(p.cmdline() or [])
                 report.append(f"| `{pid}` | `{name}` | {status} | {cpu:.1f}% | {mem:.1f} | `{cmdline or '-'}` |")
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
@@ -114,7 +114,7 @@ async def list_active_processes() -> str:
 _COMMAND_LINE_WIDTH = 60
 
 
-def shown_command_line(argv: list[str], width: int = _COMMAND_LINE_WIDTH) -> str:
+def _shown_command_line(argv: list[str], width: int = _COMMAND_LINE_WIDTH) -> str:
     """*argv* as the process table shows it to the model: every secret hidden
     FIRST, then cut to *width*. A child's command line can carry a key (an
     MCP server started with ``--api-key``, a URL with a password, a token on
