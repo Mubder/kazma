@@ -1445,7 +1445,7 @@ def _card_space_for_presser(thread: str) -> str:
     if not home or home == bound.space_id:
         return ""
     try:
-        return home if identity.is_member(bound.asker, home) else ""
+        return home if identity.may_act_here(bound.asker, home) else ""
     except identity.IdentityUnavailable:
         return ""
 
