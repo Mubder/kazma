@@ -247,10 +247,14 @@ def latest_person_text(messages: list[dict[str, Any]] | None) -> str:
     anchors to it, the task check reads its asks and its language from it.
     A graph prompt after the model's answer (the task check's continue, the
     plan-only execute) was read as the person's words: an Arabic task
-    stopped with an English summary (live burn-in, 2026-12-08).
+    stopped with an English summary (live burn-in, 2026-12-08). In a shared
+    chat, another member's message is not the person's either
+    (``message_authors.said_by_another``, 2026-12).
     """
+    from kazma_core.agent.message_authors import said_by_another
+
     for m in reversed(messages or []):
-        if not isinstance(m, dict) or m.get("role") != "user":
+        if not isinstance(m, dict) or m.get("role") != "user" or said_by_another(m):
             continue
         c = m.get("content")
         if isinstance(c, list):  # multimodal parts

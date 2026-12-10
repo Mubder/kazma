@@ -62,6 +62,8 @@ __all__ = [
     "MAX_STEPS",
     "TaskLedger",
     "TaskLedgerStore",
+    "TaskOfAnotherPerson",
+    "another_persons_task",
     "extract_next_action",
     "format_ledger_block",
     "get_ledger_store",
@@ -920,10 +922,62 @@ def steered_ack_text(user_text: str) -> str:
     return "Added to the running task."
 
 
-def steer_running_task(thread_id: str, text: str) -> bool:
+class TaskOfAnotherPerson(Exception):
+    """A person's message reached a chat whose task -- running, or waiting on
+    its person's answer -- is someone else's (2026-12). It neither steers the
+    task nor starts a turn that would answer or continue it: the caller tells
+    the sender whose task it is. :attr:`asker` is that person's account
+    (``"?"`` when it could not be read)."""
+
+    def __init__(self, asker: str) -> None:
+        super().__init__("the chat's task is another person's")
+        self.asker = asker
+
+
+def _task_person(led: TaskLedger) -> str:
+    """Whose task *led* is: the account whose turn made it (``asker``); for
+    a task made before the asker was recorded (2026-12), the chat's opener,
+    as a turn that binds no one runs (``threads.scope_for_turn``); ``""``
+    when neither is known. Blocking (the thread record)."""
+    if led.asker:
+        return led.asker
+    from kazma_core.spaces.threads import record_of
+
+    record = record_of(led.thread_id)
+    return record.opener if record is not None else ""
+
+
+def another_persons_task(led: TaskLedger, caller: str | None = None) -> str:
+    """The account whose task *led* is, when that is not *caller* (the
+    account bound now when None); ``""`` when the caller may steer it or
+    answer its question. Once Spaces is enforced (else ``""``, nothing
+    read). A task whose person is not known refuses nobody; one whose person
+    cannot be read is someone else's (``"?"``). Blocking."""
+    from kazma_core.spaces.scope import bound_asker, spaces_enforced
+
+    if not spaces_enforced():
+        return ""
+    person = caller if caller is not None else (bound_asker() or "")
+    try:
+        whose = _task_person(led)
+    except (sqlite3.Error, OSError):
+        logger.warning("[task-ledger] whose task %s is could not be read; refused",
+                       str(led.thread_id)[:12], exc_info=True)
+        return "?"
+    return whose if whose and whose != person else ""
+
+
+def steer_running_task(thread_id: str, text: str, *, caller: str | None = None) -> bool:
     """Append *text* to a running task's durable ``steer_inbox`` instead of
     cancelling the turn (Spec section 7, second bullet). Blocking; call off
-    the event loop. Returns True when steered, False otherwise."""
+    the event loop. Returns True when steered, False otherwise.
+
+    Only the task's own person steers it, whichever channel the message came
+    through (2026-12: a member's plain message in a shared group chat, or a
+    web message while no turn ran in this process, went into another
+    member's task). *caller* is the sender, the account bound now when None.
+    Raises :class:`TaskOfAnotherPerson` when the chat's task, running or
+    waiting on its person, is someone else's."""
     from kazma_core.agent.task_runtime_config import task_runtime_enabled
 
     if not task_runtime_enabled():
@@ -934,7 +988,12 @@ def steer_running_task(thread_id: str, text: str) -> bool:
         return False
     store = get_ledger_store()
     led = store.active_for(tid)
-    if led is None or not led.task_id or led.task_state != "running":
+    if led is None or not led.task_id or led.task_state not in ("running", "waiting"):
+        return False
+    other = another_persons_task(led, caller)
+    if other:
+        raise TaskOfAnotherPerson(other)
+    if led.task_state != "running":
         return False
     led.steer_inbox.append(msg[:2000])
     led.touch()

@@ -201,10 +201,10 @@ def apply_capacity_command(
                 )
 
             if spaces_enforced():
+                # The bound scope's asker and space (it read fields Scope
+                # does not have, so every owner was refused too, 2026-12).
                 _scope = current_scope()
-                _acc = str(getattr(_scope, "account", None) or getattr(_scope, "account_id", "") or "")
-                _sp = str(getattr(_scope, "space", None) or getattr(_scope, "space_id", "") or "")
-                if _scope is None or not owns_space(_acc, _sp):
+                if _scope is None or not owns_space(_scope.asker, _scope.space_id):
                     return CapacityCommandResult(
                         handled=True,
                         action="error",

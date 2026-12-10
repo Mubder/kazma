@@ -260,6 +260,24 @@ def _whole_chat_refusal_sync(session_id: str) -> JSONResponse | None:
     return _whole_chat_answer({"reason": code, "message": _turn_line("", "reset", code, name)})
 
 
+async def _steer_chat_task(thread_id: str, text: str, action: str) -> bool | dict[str, Any]:
+    """``task_ledger.steer_running_task`` for the person sending now: True
+    when the chat's running task took *text*, False when there is none to
+    take it, or the refusal (``{"ok": False, "reason", "message"}``) when
+    the chat's task, running or waiting, is another person's -- whether or
+    not a turn runs in this process (2026-12). *action* (``message`` or
+    ``steer``) chooses the line."""
+    from kazma_core.agent.task_ledger import TaskOfAnotherPerson, steer_running_task
+    from kazma_ui.hitl_answerers import task_refusal
+
+    try:
+        return await asyncio.to_thread(steer_running_task, thread_id, text)
+    except TaskOfAnotherPerson as other:
+        code, name = await asyncio.to_thread(task_refusal, other.asker, action)
+        logger.info("[SSE] %s on thread=%s refused: the task is another person's", action, thread_id[:12])
+        return {"ok": False, "reason": code, "message": _turn_line(text, action, code, name)}
+
+
 async def _hard_steer_whose(thread_id: str, text: str = "") -> Any:
     """Whose turn a steer goes into (``hitl_answerers.whose_turn``; a hard
     steer's resume binds it), or the route's refusal (a dict with its line)
@@ -1181,9 +1199,19 @@ def create_sse_chat_router(
                 from kazma_core.bounded_cancel import cancel_and_wait
 
                 await cancel_and_wait(_stale, what=f"stale turn of {thread_id[:12]}")
-        from kazma_core.agent.task_ledger import steer_running_task, steered_ack_text
+        from kazma_core.agent.task_ledger import steered_ack_text
 
-        if await asyncio.to_thread(steer_running_task, thread_id, user_message):
+        # Only the task's own person steers it, with or without a turn in
+        # this process (2026-12): another member is told whose task it is,
+        # nothing saved, and starts no turn that would answer or continue it.
+        _steered = await _steer_chat_task(thread_id, user_message, "message")
+        if isinstance(_steered, dict):
+            return StreamingResponse(
+                iter([_sse_frame("error", {"content": _steered["message"]})]),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+        if _steered:
             logger.info(
                 "[SSE] Steered running task for thread=%s (mid-task user message)",
                 thread_id[:12],
@@ -2650,9 +2678,10 @@ def create_sse_chat_router(
             logger.debug("[SSE] persist steer transcript failed", exc_info=True)
 
         if mode == "soft" or (_paused and not is_turn_running(thread_id)):
-            from kazma_core.agent.task_ledger import steer_running_task
-
-            if not (await asyncio.to_thread(steer_running_task, thread_id, text)):
+            _taken = await _steer_chat_task(thread_id, text, "steer")
+            if isinstance(_taken, dict):
+                return _taken
+            if not _taken:
                 push_soft_steer(thread_id, text)
             logger.info(
                 "[SSE] soft steer queued thread=%s paused=%s demoted=%s",

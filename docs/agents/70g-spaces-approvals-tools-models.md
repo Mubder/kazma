@@ -149,6 +149,28 @@
     (`identity_unavailable`). Gate: `tests/test_turn_control_per_person.py`
     (through the real routes; the routes without the check, and the
     newest-row rule, as the controls).
+  - **A long task is its person's** (2026-12: a member's plain message in a
+    shared group chat went into another member's running task, a web or
+    voice message did too while no turn ran in this process, and another
+    member's "done" or "yes" answered the task's question). A task names the
+    person whose turn made it (`task_ledgers.asker`, from the bound scope's
+    `asker`; a new task on the chat is its maker's); a task from before has
+    the chat's opener. The rule sits where the
+    task is changed, `task_ledger.another_persons_task`, asked by
+    `steer_running_task` (it raises `TaskOfAnotherPerson` while another
+    person's task runs or waits, so their message neither enters it nor
+    starts a turn on it) and by both answer readers
+    (`task_parking._apply_effect_uncertain_answer`,
+    `task_check.apply_read_only_answer`: anyone else's words leave the task
+    as it is). Each channel catches the refusal and says whose task it is in
+    the sender's language (`hitl_answerers.task_refusal`): the gateway's
+    plain message and `/steer`, the web chat's message and
+    `/api/chat/steer`, a voice utterance. Gates:
+    `tests/test_turn_control_per_person.py` (web and voice with no turn in
+    flight, the three group chat apps, EN and AR; today's code as the
+    control) and `tests/test_task_person_gates.py` (every use of the steer
+    catches the refusal, every reader of a person's words into a task asks,
+    no read of a field `Scope` lacks; each with a planted control).
   - **The long-task record is each person's** (`task_preset._record_key`,
     `grant_holder.holder`): one member's `/long` or `/unrestricted` never
     reaches another's turns.

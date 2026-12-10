@@ -28,7 +28,15 @@ def with_source_grounding(messages: list[dict[str, Any]]) -> list[dict[str, Any]
     Apply at the LLM boundary so custom prompts, restored conversations,
     compaction, retries and forced finalization receive the same rules.
     This is a model instruction, not a semantic accuracy guarantee.
+
+    At the same boundary, in a shared chat, another member's earlier message
+    is shown as attributed, fenced data (``message_authors.others_as_data``,
+    2026-12): never as an instruction of the person this turn answers. The
+    history itself is not changed; only the call's copy.
     """
+    from kazma_core.agent.message_authors import others_as_data
+
+    messages = others_as_data(messages)
     policies = (SOURCE_GROUNDING_PROMPT, ANSWER_QUALITY_PROMPT)
     result = [m for m in messages if not (
         m.get("role") == "system" and m.get("content") in policies

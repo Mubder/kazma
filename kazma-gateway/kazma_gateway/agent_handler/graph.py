@@ -1206,7 +1206,7 @@ def create_graph_handler(
 
         from kazma_core.spaces.identity import IdentityUnavailable
         from kazma_ui.active_turns import is_turn_running
-        from kazma_ui.hitl_answerers import turn_control_refusal, turn_lines
+        from kazma_ui.hitl_answerers import turn_control_refusal
 
         if active is None:
             active = is_turn_running(thread_id) or isinstance(await _check_graph_interrupt(
@@ -1221,13 +1221,38 @@ def create_graph_handler(
             return False
         code, name = refusal
         logger.info("[agent-handler] %s on thread=%s refused: %s", action, thread_id[:12], code)
+        await _say_turn_refusal(msg, action, code, name)
+        return True
+
+    async def _say_turn_refusal(msg: IncomingMessage, action: str, code: str, name: str) -> None:
+        """Tell the sender why *action* was refused, in their language."""
+        from kazma_ui.hitl_answerers import turn_lines
+
         english, arabic = turn_lines(action, code, name)
         ctx = msg.context_metadata
         out_text, out_ctx = _prepare_tg_outbound(
             msg, "⛔ " + language_lock.in_their_language(msg.text or "", english, arabic), ctx)
         await manager.send(OutboundMessage(
             target_id=_build_target_id(msg.platform, ctx), text=out_text, context_metadata=out_ctx))
-        return True
+
+    async def _steer_task(msg: IncomingMessage, thread_id: str, text: str, action: str) -> bool | None:
+        """``task_ledger.steer_running_task`` for the sender: True when the
+        chat's running task took *text*, False when there is none to take it,
+        None when the task, running or waiting, is another person's (2026-12:
+        a member's plain message steered another member's task, or answered
+        its question) -- the sender was told whose it is (*action*
+        ``message`` or ``steer`` says which line)."""
+        from kazma_core.agent.task_ledger import TaskOfAnotherPerson, steer_running_task
+        from kazma_ui.hitl_answerers import task_refusal
+
+        try:
+            return await asyncio.to_thread(steer_running_task, thread_id, text)
+        except TaskOfAnotherPerson as other:
+            code, name = await asyncio.to_thread(task_refusal, other.asker, action)
+            logger.info("[agent-handler] %s on thread=%s refused: the task is another person's",
+                        action, thread_id[:12])
+            await _say_turn_refusal(msg, action, code, name)
+            return None
 
     async def _handler_body(msg: IncomingMessage, thread_id: str, chat_key: str = "") -> None:
         """Inner handler body (typing keepalive wraps this). *chat_key* is the
@@ -1721,9 +1746,10 @@ def create_graph_handler(
                 return
 
             if _steer_kind == "soft":
-                from kazma_core.agent.task_ledger import steer_running_task
-
-                if not (await asyncio.to_thread(steer_running_task, thread_id, _steer_text)):
+                _taken = await _steer_task(msg, thread_id, _steer_text, "steer")
+                if _taken is None:
+                    return
+                if not _taken:
                     push_soft_steer(thread_id, _steer_text)
                 logger.info("[agent-handler] /steer soft thread=%s", thread_id[:12])
                 _ok, _ok_ctx = _prepare_tg_outbound(
@@ -2053,10 +2079,16 @@ def create_graph_handler(
         # When the long-task runtime is on and this chat has a running task,
         # append the message (including short greetings) to durable steer_inbox
         # instead of answering via Majlis fast-path or blocking on thread_lock.
+        # Only the task's own person: another member is told whose task it
+        # is, and their message starts no turn that would answer or continue
+        # it (2026-12).
         if msg.text and not _is_hitl_decision(msg.text):
-            from kazma_core.agent.task_ledger import steer_running_task, steered_ack_text
+            from kazma_core.agent.task_ledger import steered_ack_text
 
-            if await asyncio.to_thread(steer_running_task, thread_id, msg.text):
+            _steered = await _steer_task(msg, thread_id, msg.text, "message")
+            if _steered is None:
+                return
+            if _steered:
                 ctx = await _store.get(thread_id) or msg.context_metadata
                 _ack_txt, _ack_ctx = _prepare_tg_outbound(msg, steered_ack_text(msg.text), ctx)
                 await manager.send(
