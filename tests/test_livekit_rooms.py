@@ -29,7 +29,8 @@ rule collides on the gate's own inputs, and the old mint cut a long room.
 from __future__ import annotations
 
 import hashlib
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import jwt
 import pytest

@@ -188,6 +188,17 @@
   default) never has a host tool, for anyone, the admin too. A space with a
   project folder (`host`) works in that folder (its first workspace row,
   made before the space is recorded and dropped if the record fails).
+  - **Nothing of the owner's machine on its Development routes** (2026-12):
+    the extra roots and every folder grant are the owner's space's alone
+    (`path_grants.machine_folders_refusal`, asked by the extra-roots routes,
+    `set_durable_roots`, `grant_refusal` -- the check before the card -- and
+    `request_path_access`); the folder suggestions are refused to a person
+    other than the admin (`HostAllowance.member`); the tree of a shared space
+    is `resolve_active_root`, never the install's selected path; a bookmark
+    is its space's (`stores/bookmarks.py`, `space_id`, the WorkspaceStore
+    rule, no owner fallback). Gate: `tests/test_shared_space_machine_folders.py`
+    (every Development GET route walked as a member, the owner's things
+    planted; the old rules as the control).
   - **The folder's rules are one module** (`kazma_core/spaces/project_folder.py`,
     codes `PROBLEMS`, worded `settings.people_err.folder_<code>`): an
     existing absolute local folder (a share or device path refused on its

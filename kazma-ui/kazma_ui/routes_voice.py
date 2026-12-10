@@ -11,13 +11,13 @@ import asyncio
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
+from kazma_core.http_tls import shared_ssl_context
 from pydantic import BaseModel
 
 from kazma_ui.rate_limit import rate_limit
 from kazma_ui.upload_limits import MAX_STT_BYTES
-from kazma_core.http_tls import shared_ssl_context
 
 logger = logging.getLogger(__name__)
 
@@ -452,8 +452,8 @@ async def _discover_groq_stt_models() -> list[str]:
     key = os.environ.get("GROQ_API_KEY")
     if not key:
         try:
-            from kazma_core.model_registry import ModelRegistry
             from kazma_core.config_store import get_config_store
+            from kazma_core.model_registry import ModelRegistry
 
             entry = ModelRegistry(get_config_store()).get_provider("groq")
             if entry:

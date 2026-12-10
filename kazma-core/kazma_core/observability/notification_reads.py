@@ -26,7 +26,7 @@ under :data:`READ_BY_KEY` (``{account: {id: when}}``), at most :data:`KEEP`
 each. Until then one install list held everyone's: a member marking 500 ids
 pushed the owner's marks out, and marking a notice id they knew marked it
 read for the owner. Work with no account bound reads none and marks none
-(:class:`NoReader`), never the owner's. Before Spaces nothing changes.
+(:class:`NoReaderError`), never the owner's. Before Spaces nothing changes.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ __all__ = [
     "MAX_IDS",
     "READ_BY_KEY",
     "READ_KEY",
-    "NoReader",
+    "NoReaderError",
     "bell_reader",
     "clean_ids",
     "mark_read",
@@ -59,7 +59,7 @@ MAX_IDS = 200
 _MAX_ID_LEN = 200
 
 
-class NoReader(LookupError):
+class NoReaderError(LookupError):
     """Spaces is enforced and the work bound names no account: there is no
     bell whose marks it could read or write."""
 
@@ -75,7 +75,7 @@ def _store(store: Any = None) -> Any:
 def bell_reader() -> str:
     """The account whose bell the work bound now reads: the owner's while
     Spaces is not enforced (one bell, as before), else the bound account's.
-    Raises :class:`NoReader` when none is bound -- never the owner's then.
+    Raises :class:`NoReaderError` when none is bound -- never the owner's then.
     No I/O (the bound scope)."""
     from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, bound_asker, spaces_enforced
 
@@ -83,7 +83,7 @@ def bell_reader() -> str:
         return OWNER_ACCOUNT_ID
     asker = bound_asker()
     if not asker:
-        raise NoReader("no account is bound to this work")
+        raise NoReaderError("no account is bound to this work")
     return str(asker)
 
 

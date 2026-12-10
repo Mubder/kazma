@@ -30,10 +30,10 @@ from kazma_core.security import platform_rbac
 from kazma_core.security.web_sessions import SESSION_COOKIE, create_session
 from kazma_core.spaces import scope
 from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, OWNER_SPACE_ID, bind_scope
-from starlette.middleware import Middleware
-
 from kazma_ui import space_binding
 from kazma_ui.route_scopes import ACCOUNT, scope_of
+from starlette.middleware import Middleware
+
 from tests._secured_app import call, secured_app
 from tests._space_matrix import Matrix
 from tests.test_route_scopes import served_routes
@@ -112,11 +112,11 @@ def test_before_spaces_one_bell_as_before(store) -> None:
 
 
 def test_no_account_bound_reads_and_marks_no_one_s(store, enforced) -> None:
-    with pytest.raises(nr.NoReader):
+    with pytest.raises(nr.NoReaderError):
         nr.bell_reader()
-    with pytest.raises(nr.NoReader):
+    with pytest.raises(nr.NoReaderError):
         nr.mark_read(["x"], store=store)
-    with pytest.raises(nr.NoReader):
+    with pytest.raises(nr.NoReaderError):
         nr.read_ids(store)
     assert store.get(nr.READ_KEY) is None and store.get(nr.READ_BY_KEY) is None
 

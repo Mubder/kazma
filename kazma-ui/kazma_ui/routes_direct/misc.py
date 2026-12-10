@@ -446,12 +446,12 @@ def register_misc_routes(self: Any) -> None:
             incidents = []
         from kazma_core.observability.alerts import FALLBACK_PAGE, alert_link
         from kazma_core.db.pg_helpers import store_errors
-        from kazma_core.observability.notification_reads import NoReader, read_ids
+        from kazma_core.observability.notification_reads import NoReaderError, read_ids
 
         try:
             # The reader's own marks once Spaces is enforced (2026-12).
             read = read_ids()
-        except NoReader:  # no account bound: no one's marks, never the owner's
+        except NoReaderError:  # no account bound: no one's marks, never the owner's
             read = set()
         except store_errors() as exc:  # a store that cannot answer: everything counts as unread
             logger.warning("[alerts] the read notifications could not be read: %s", type(exc).__name__)
@@ -495,7 +495,7 @@ def register_misc_routes(self: Any) -> None:
         (kazma_core.observability.notification_reads). The bell sends it when
         one is opened and for "Mark all as read". Once Spaces is enforced the
         marks are the signed-in person's own (2026-12)."""
-        from kazma_core.observability.notification_reads import NoReader, bell_reader, clean_ids, mark_read
+        from kazma_core.observability.notification_reads import NoReaderError, bell_reader, clean_ids, mark_read
 
         try:
             body = await read_json(request)
@@ -510,7 +510,7 @@ def register_misc_routes(self: Any) -> None:
                                  status_code=400)
         try:
             reader = bell_reader()
-        except NoReader:
+        except NoReaderError:
             return _JSONResponse({"ok": False, "error": "This sign-in is no account: it has no bell.",
                                   "code": "no_account"}, status_code=403)
         marked = await asyncio.to_thread(mark_read, ids, account=reader)
