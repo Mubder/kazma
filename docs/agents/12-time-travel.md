@@ -164,7 +164,9 @@ Gate: `test_every_approval_resume_is_keyed_by_its_interrupt`.
 (`sse_chat` delete route), forgetting a chat (`forget_chat`), a user's Forget
 of a memory (`forget_episode`, by "user": the chat's steps from that turn on,
 under every key) and `/replay clear` on every surface go through
-`forget_thread_snapshots` / `forget_turn_snapshots`; a rewind's own
+`forget_thread_snapshots` / `forget_turn_snapshots` (the store deletes only
+threads of the work's space, `threads.keys_of_space`, and a forget names
+its space: 2026-12); a rewind's own
 `forget_episode(by="rewind")` leaves the steps to the restore. Registered in
 `memory_stores.EXTERNAL_STORES`. `snapshots.db` is `machine` in
 `store_registry` (not carried in a bundle) and in `NOT_BACKED_UP` (the

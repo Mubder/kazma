@@ -91,6 +91,7 @@ __all__ = [
 ]
 
 from kazma_core.spaces.scope import space_of_state
+from kazma_core.spaces.threads import keys_of_space
 
 logger = logging.getLogger(__name__)
 
@@ -533,9 +534,15 @@ class SnapshotStore:
             ).fetchall()
         return [_row_to_record(r) for r in rows]
 
-    def clear_threads(self, thread_ids: list[str]) -> int:
-        """Delete every snapshot of these threads. Returns rows deleted."""
-        ids = [t for t in dict.fromkeys(thread_ids) if t]
+    def clear_threads(self, thread_ids: list[str], *, space_id: str | None = None) -> int:
+        """Delete every snapshot of these threads. Returns rows deleted.
+
+        Only threads of the work's space (*space_id*, else the bound one):
+        a step is kept by its thread's id alone, and a thread of another
+        space handed here is left as it is (``threads.keys_of_space``;
+        2026-12, a forget by another space's chat id deleted that chat's
+        steps)."""
+        ids = keys_of_space(thread_ids, space_id=space_id)
         if not ids:
             return 0
         marks = ",".join("?" for _ in ids)
@@ -544,17 +551,19 @@ class SnapshotStore:
                 f"DELETE FROM snapshots WHERE thread_id IN ({marks})", ids
             ).rowcount
 
-    def clear_thread(self, thread_id: str) -> int:
+    def clear_thread(self, thread_id: str, *, space_id: str | None = None) -> int:
         """Delete all snapshots for a thread.  Returns count deleted."""
-        return self.clear_threads([thread_id])
+        return self.clear_threads([thread_id], space_id=space_id)
 
-    def delete_turns_from(self, thread_ids: list[str], turn_index: int, turn_uid: str = "") -> int:
+    def delete_turns_from(self, thread_ids: list[str], turn_index: int, turn_uid: str = "", *,
+                          space_id: str | None = None) -> int:
         """Delete the snapshots of these threads holding turn *turn_index* or
         later (a snapshot holds every message before it), and every one that
         holds the turn named *turn_uid* (``agent/turn_identity.py``): a
         trimmed state counts its turns from a lower number, and a later step
-        that still held the forgotten question was kept."""
-        ids = [t for t in dict.fromkeys(thread_ids) if t]
+        that still held the forgotten question was kept. Only threads of
+        the work's space, as :meth:`clear_threads`."""
+        ids = keys_of_space(thread_ids, space_id=space_id)
         if not ids:
             return 0
         marks = ",".join("?" for _ in ids)
@@ -566,8 +575,11 @@ class SnapshotStore:
                 (*ids, int(turn_index), uid, uid),
             ).rowcount
 
-    def delete_after(self, thread_id: str, seq: int) -> int:
-        """Delete *thread_id*'s snapshots captured after *seq* (a rewind)."""
+    def delete_after(self, thread_id: str, seq: int, *, space_id: str | None = None) -> int:
+        """Delete *thread_id*'s snapshots captured after *seq* (a rewind).
+        Nothing for a thread of another space, as :meth:`clear_threads`."""
+        if not keys_of_space([thread_id], space_id=space_id):
+            return 0
         with self._conn_lock:
             return self._conn.execute(
                 "DELETE FROM snapshots WHERE thread_id = ? AND seq > ?", (thread_id, int(seq))
@@ -904,29 +916,34 @@ class SnapshotRecorder:
         thread_id: str,
         *,
         db_path: str | Path | None = None,
+        space_id: str | None = None,
     ) -> int:
         """Delete every snapshot of a thread. Returns rows deleted."""
-        return self.forget_threads([thread_id], db_path=db_path)
+        return self.forget_threads([thread_id], db_path=db_path, space_id=space_id)
 
-    def forget_threads(self, thread_ids: list[str], *, db_path: str | Path | None = None) -> int:
-        """Delete every snapshot of these thread keys. Returns rows deleted."""
+    def forget_threads(self, thread_ids: list[str], *, db_path: str | Path | None = None,
+                       space_id: str | None = None) -> int:
+        """Delete every snapshot of these thread keys -- those of the work's
+        space (*space_id*, else the bound one). Returns rows deleted."""
         try:
-            return self._get_store(db_path).clear_threads(list(thread_ids))
+            return self._get_store(db_path).clear_threads(list(thread_ids), space_id=space_id)
         except sqlite3.Error as exc:
             raise SnapshotStoreError(f"snapshot store unwritable: {exc}") from exc
 
-    def forget_turns(self, thread_ids: list[str], turn_index: int, turn_uid: str = "") -> int:
+    def forget_turns(self, thread_ids: list[str], turn_index: int, turn_uid: str = "", *,
+                     space_id: str | None = None) -> int:
         """Delete the snapshots holding turn *turn_index* or later, or the
-        turn named *turn_uid*."""
+        turn named *turn_uid*, of the work's space's threads."""
         try:
-            return self._get_store().delete_turns_from(list(thread_ids), turn_index, turn_uid)
+            return self._get_store().delete_turns_from(list(thread_ids), turn_index, turn_uid,
+                                                       space_id=space_id)
         except sqlite3.Error as exc:
             raise SnapshotStoreError(f"snapshot store unwritable: {exc}") from exc
 
-    def forget_after(self, thread_id: str, seq: int) -> int:
+    def forget_after(self, thread_id: str, seq: int, *, space_id: str | None = None) -> int:
         """Delete *thread_id*'s snapshots captured after *seq*."""
         try:
-            return self._get_store().delete_after(thread_id, seq)
+            return self._get_store().delete_after(thread_id, seq, space_id=space_id)
         except sqlite3.Error as exc:
             raise SnapshotStoreError(f"snapshot store unwritable: {exc}") from exc
 
@@ -1105,14 +1122,17 @@ def process_recorder() -> SnapshotRecorder:
         return _process_recorder
 
 
-def forget_thread_snapshots(thread_keys: list[str], *, recorder: SnapshotRecorder | None = None) -> int:
+def forget_thread_snapshots(thread_keys: list[str], *, recorder: SnapshotRecorder | None = None,
+                            space_id: str | None = None) -> int:
     """Delete every snapshot of a conversation, under every key it has
-    (TT-05): chat delete, forgetting the chat, ``/replay clear``."""
+    (TT-05): chat delete, forgetting the chat, ``/replay clear``. Only keys
+    of the work's space (*space_id*, else the bound one; a forget names it):
+    the store holds them to ``threads.keys_of_space``."""
     keys = [str(k) for k in dict.fromkeys(thread_keys or []) if k]
     if not keys:
         return 0
     rec = recorder or process_recorder()
-    n = rec.forget_threads(keys)
+    n = rec.forget_threads(keys, space_id=space_id)
     if n:
         logger.info("[TimeTravel] deleted %d snapshot(s) of %s", n, ",".join(k[:12] for k in keys))
     return n
@@ -1120,17 +1140,18 @@ def forget_thread_snapshots(thread_keys: list[str], *, recorder: SnapshotRecorde
 
 def forget_turn_snapshots(
     thread_keys: list[str], turn_index: int, *, recorder: SnapshotRecorder | None = None,
-    turn_uid: str = "",
+    turn_uid: str = "", space_id: str | None = None,
 ) -> int:
     """Delete the snapshots holding a forgotten turn: every snapshot of the
     conversation from that turn on (TT-05; a snapshot holds the whole
     conversation up to its step), and every one holding the turn named
-    *turn_uid*."""
+    *turn_uid*. Only keys of the work's space, as
+    :func:`forget_thread_snapshots`."""
     keys = [str(k) for k in dict.fromkeys(thread_keys or []) if k]
     if not keys or int(turn_index) < 1:
         return 0
     rec = recorder or process_recorder()
-    n = rec.forget_turns(keys, int(turn_index), turn_uid)
+    n = rec.forget_turns(keys, int(turn_index), turn_uid, space_id=space_id)
     if n:
         logger.info("[TimeTravel] deleted %d snapshot(s) holding turn %d of %s",
                     n, int(turn_index), ",".join(k[:12] for k in keys))

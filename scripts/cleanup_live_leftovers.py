@@ -371,10 +371,12 @@ def _apply_memory(plan: Plan) -> dict[str, Any]:
             if forget.retire_copy(copy_id, original_id=original, conn=mem).get("ok"))
         restored = 0
         for row in plan.mirror_restore:
+            # A copy with a turn id is asked by it (2026-12), as the live writer asks.
             if forget.refuses_write(mem, tenant_id=row.get("tenant_id") or "default",
                                     session_id=row.get("session_id") or "",
                                     turn_number=int(row.get("turn_number") or 0),
-                                    user_text=row.get("user_text")):
+                                    user_text=row.get("user_text"),
+                                    turn_uid=forget.turn_uid_of(row.get("metadata_json"))):
                 continue
             meta = json.loads(row.get("metadata_json") or "{}") if isinstance(row.get("metadata_json"), str) else {}
             meta = meta if isinstance(meta, dict) else {}

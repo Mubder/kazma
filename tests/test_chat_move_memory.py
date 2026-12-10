@@ -372,8 +372,8 @@ def test_the_scan_of_old_sessions_takes_the_same_cut(chat) -> None:
     copied = threads.copied_threads()
     (session,) = scan.load_sessions(chat.store().db_path)
     assert session["thread_id"] == chat.thread
-    assert [(n, user) for n, user, _a, _by in scan.turns_said_here(session, copied)] == [(3, "I play the oud.")]
-    assert [n for n, _u, _a, _by in scan.turns_said_here(session, {})] == [1, 2, 3], "an ordinary chat is read whole"
+    assert [(n, user) for n, user, _a, _by, _uid in scan.turns_said_here(session, copied)] == [(3, "I play the oud.")]
+    assert [n for n, _u, _a, _by, _uid in scan.turns_said_here(session, {})] == [1, 2, 3], "an ordinary chat is read whole"
     # A saved step's messages name no time: none is known to have been said here.
     step = {"session_id": chat.thread, "thread_id": chat.thread, "messages": [
         {"role": "user", "content": "I live in Lisbon."}, {"role": "assistant", "content": "Noted."}]}

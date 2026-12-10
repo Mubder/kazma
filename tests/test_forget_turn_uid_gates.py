@@ -8,12 +8,14 @@ number is a count of the user messages of whatever list a writer holds, and
 repeats inside one chat. Three ways back to the number, each read from the
 git-listed source:
 
-1. a row written into the ledger without the turn's id: the writer that
-   asks by id then lets the turn back in;
-2. a reader or a take of one turn by its number (the ledger's rows, a
-   turn's facts, notes, changes, archived copies) in code that never names
-   the id: two turns of one number are one turn there;
-3. a writer call that hands memory a turn's number and not its id.
+1. a row written into the ledger, or a fact keep-out of a forget by text,
+   without the turn's id: the writer that asks by id then lets the turn (or
+   its forgotten fact) back in;
+2. a reader or a take of one turn by its number (the ledger's rows, the
+   keep-outs, a turn's facts, notes, changes, archived copies) in code that
+   never names the id: two turns of one number are one turn there;
+3. a writer call that hands memory a turn's number and not its id -- the
+   maintenance scripts that read stored chats included.
 
 What still goes by number and question is a row from before ids, and every
 such path names the id too (to keep its take to rows without one).
@@ -55,7 +57,7 @@ def _sources() -> list[tuple[str, str]]:
 
 # ── 1. every row written into the ledger carries the turn's id ────────────
 
-_INTO_LEDGER = re.compile(r"INTO\s+memory_forgotten\b", re.IGNORECASE)
+_INTO_LEDGER = re.compile(r"INTO\s+memory_(?:forgotten|fact_keepouts)\b", re.IGNORECASE)
 #: The whole-chat row (turn 0, no question) names no turn.
 _WHOLE_CHAT = re.compile(r"VALUES\s*\(\?,\s*\?,\s*0,\s*''", re.IGNORECASE)
 
@@ -75,7 +77,7 @@ def _ledger_rows_without_the_id(source: str, path: str) -> list[str]:
 def test_every_ledger_row_is_written_with_its_turns_id():
     found = []
     for rel, source in _sources():
-        if "memory_forgotten" in source:
+        if "memory_forgotten" in source or "memory_fact_keepouts" in source:
             found += _ledger_rows_without_the_id(source, rel)
     assert found == [], f"a ledger row written without the turn's id (a writer asking by id lets it back): {found}"
 
@@ -99,10 +101,22 @@ def keep_chat_out(conn, rows):
     assert _ledger_rows_without_the_id(planted, "planted") == ["planted:4"]
 
 
+def test_the_ledger_row_gate_sees_a_keep_out_written_without_the_id():
+    """Negative control: the fact keep-out as a forget by text wrote it
+    before 2026-12, by number and question alone."""
+    planted = '''
+def _keep_facts_out(conn, rows):
+    conn.executemany(
+        "INSERT OR REPLACE INTO memory_fact_keepouts (tenant_id, session_key, turn_number, fact_key, "
+        "question_sha, forgotten_at) VALUES (?, ?, ?, ?, ?, ?)", rows)
+'''
+    assert _ledger_rows_without_the_id(planted, "planted") == ["planted:4"]
+
+
 # ── 2. every reader of the ledger and every take of one turn names the id ─
 
 #: A statement that reads the ledger, or takes one turn's rows by number.
-_READS_LEDGER = re.compile(r"\b(?:FROM|JOIN|UPDATE)\s+memory_forgotten\b", re.IGNORECASE)
+_READS_LEDGER = re.compile(r"\b(?:FROM|JOIN|UPDATE)\s+memory_(?:forgotten|fact_keepouts)\b", re.IGNORECASE)
 _BY_NUMBER = re.compile(r"source_turn'?\)? = |chat_turn'\) = |source_turn = f\.turn_number|"
                         r"turn_number = \?|turn_number = f\.turn_number")
 #: Functions that read the ledger or a turn by number and take nothing of
@@ -115,8 +129,6 @@ EXEMPT = {
     ("kazma-core/kazma_core/memory/forget.py", "_turn_text"):
         "the question of a fact's turn when its writer gave none (a fact from before ids): no take",
     ("kazma-core/kazma_core/memory/schema_v2.py", "_ledger_keyed_by_turn_uid"): "copies the ledger whole",
-    ("kazma-core/kazma_core/memory/forget.py", "fact_kept_out"):
-        "a forget by text's keep-outs (memory_fact_keepouts), by number and question: not the ledger",
 }
 _READER_MODULES = ("kazma-core/kazma_core/", "kazma-ui/kazma_ui/", "kazma-gateway/kazma_gateway/")
 #: Where a forget takes one turn's rows (by number for a row from before ids).
@@ -140,7 +152,8 @@ def _unnamed_takes(source: str, path: str, *, takes: bool = True) -> list[str]:
 def test_every_reader_of_the_ledger_and_take_of_a_turn_names_the_turns_id():
     found = []
     for rel, source in _sources():
-        if rel.startswith(_READER_MODULES) and "memory_forgotten" in source or rel in _TAKE_MODULES:
+        reads = "memory_forgotten" in source or "memory_fact_keepouts" in source
+        if rel.startswith(_READER_MODULES) and reads or rel in _TAKE_MODULES:
             found += _unnamed_takes(source, rel, takes=rel in _TAKE_MODULES)
     assert found == [], f"a ledger read or a take of one turn by its number alone: {found}"
 
@@ -196,11 +209,17 @@ _WRITERS = {
     "_apply_beliefs_to_v2": ("turn", "turn_uid"),
     "_v2_extract_sync": ("turn", "turn_uid"),
     "forget_lessons_from": (None, "turn_uid"),
+    "fact_kept_out": ("turn", "turn_uid"),
 }
 #: Modules whose turns no stored chat holds: the benchmarks seed synthetic
-#: turns, and the maintenance scripts read chats from before ids by their
-#: question (``refuses_write`` at any number).
-_NO_CHAT_TURNS = ("kazma-core/kazma_core/memory/benchmark", "scripts/")
+#: turns, each its own (no id to name). The maintenance scripts that read
+#: stored chats (the scan of old chats, the live cleanup) name each stored
+#: turn's id like every other writer (2026-12).
+_NO_CHAT_TURNS = (
+    "kazma-core/kazma_core/memory/benchmark",
+    "scripts/groupmembench_bench.py", "scripts/locomo_bench.py", "scripts/longmemeval_facts_pilot.py",
+    "scripts/memory_scale_speed.py", "scripts/memory_soak.py",
+)
 
 
 def _writer_calls_without_the_id(source: str, path: str) -> list[str]:
@@ -247,3 +266,33 @@ def a(conn):
 '''
     assert _writer_calls_without_the_id(planted, "planted") == [
         "planted:3 mutate_belief", "planted:4 refuses_write", "planted:5 keep_turn_out"]
+
+
+def test_the_writer_gate_reads_the_scripts_that_read_stored_chats():
+    """Negative control: the old-session scan as it asked before 2026-12
+    (number and question alone) is caught; it is no longer exempt."""
+    planted = '''
+def scan_session(conn, session, turn_idx, user_text, keys):
+    if refuses_write(conn, tenant_id="default", session_id=session, turn_number=turn_idx,
+                     user_text=user_text, keys=keys):
+        return 0
+    return extract_and_apply_beliefs_sync(conn, None, user_text, "", session_id=session, turn=turn_idx,
+                                          tenant_id="default")
+'''
+    assert not "scripts/scan_old_sessions.py".startswith(_NO_CHAT_TURNS)
+    assert not "scripts/cleanup_live_leftovers.py".startswith(_NO_CHAT_TURNS)
+    assert _writer_calls_without_the_id(planted, "scripts/scan_old_sessions.py") == [
+        "scripts/scan_old_sessions.py:3 refuses_write", "scripts/scan_old_sessions.py:6 extract_and_apply_beliefs_sync"]
+
+
+def test_the_take_gate_reads_the_keep_outs():
+    """Negative control: the keep-out reader before 2026-12 -- by number and
+    question, no id -- is caught now that its exemption is gone."""
+    planted = '''
+def fact_kept_out(conn, tenant, session, turn):
+    return conn.execute("SELECT fact_key, question_sha FROM memory_fact_keepouts WHERE tenant_id = ? "
+                        "AND session_key = ? AND turn_number = ?", (tenant, session, turn)).fetchall()
+'''
+    assert ("kazma-core/kazma_core/memory/forget.py", "fact_kept_out") not in EXEMPT
+    assert _unnamed_takes(planted, "kazma-core/kazma_core/memory/forget.py") == [
+        "kazma-core/kazma_core/memory/forget.py:fact_kept_out"]

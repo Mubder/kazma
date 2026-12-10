@@ -44,7 +44,7 @@ from kazma_core.memory.memory_stores import MEMORY_TABLES
 
 from kazma_core.memory.tenant_view import ledger_reach, narrowed_to, sees_every_tenant
 from kazma_core.spaces.row_work import install_statements
-from kazma_core.spaces.scope import space_named_or_bound, space_of_record
+from kazma_core.spaces.scope import OWNER_SPACE_ID, space_named_or_bound, space_of_record
 
 logger = logging.getLogger(__name__)
 
@@ -168,7 +168,7 @@ def _question_key(text: str | None) -> str:
     return question_key(text)
 
 
-def chat_keys(key: str) -> list[str]:
+def chat_keys(key: str, *, tenant_id: str | None = None) -> list[str]:
     """Every id the chat *key* is stored under: its session id and its thread id.
 
     Writers use either (the live path the session's, turn reconcile the
@@ -176,10 +176,15 @@ def chat_keys(key: str) -> list[str]:
     no copy -- a deleted chat, a chat before its first message, or one the
     store cannot read. Reads the ids only, never the messages: the episode
     writer asks on every write.
+
+    *tenant_id*: the space a forget, a keep-out or a rewind acts for; only
+    that space's stored copies name ids (``chat_history.ids_of``, once Spaces
+    is enforced, 2026-12). What the keys reach of the stores kept by chat is
+    held to the space again where it is kept (``threads.keys_of_space``).
     """
     from kazma_core.memory.chat_history import ids_of
 
-    return ids_of(key)
+    return ids_of(key, tenant_id=tenant_id)
 
 
 _schema_ready: set[str] = set()
@@ -395,10 +400,10 @@ def set_chat_remembered(
     recorded (its replay: a chat deleted since has no copy to name them).
     *at*: when it happened (the journal's time on a replay; now otherwise).
     """
-    keys = list(dict.fromkeys([*(keys or []), *chat_keys(key)]))
+    tid = space_named_or_bound(tenant_id)
+    keys = list(dict.fromkeys([*(keys or []), *chat_keys(key, tenant_id=tid)]))
     if not keys:
         return {"ok": False, "error": "chat required"}
-    tid = space_named_or_bound(tenant_id)
     from kazma_core.memory import forget_journal
 
     seq = (forget_journal.append("remember" if remembered else "keep_out", tenant_id=tid, session_key=key,
@@ -456,7 +461,7 @@ def _said_while_kept_out(key: str, keys: list[str], *, conn: sqlite3.Connection,
     since = row[0] if row else None
     if since is None:
         return []
-    copies = [c for k in dict.fromkeys([key, *keys]) for c in conversations_for(k, strict=True)]
+    copies = [c for k in dict.fromkeys([key, *keys]) for c in conversations_for(k, strict=True, tenant_id=tenant_id)]
     said: dict[tuple[int, str, str], None] = {}
     for copy in copies:
         for turn, question, when, uid in stored_turns(copy.get("messages") or []):
@@ -512,7 +517,7 @@ def forget_episode(
         owner = space_of_record(row["tenant_id"])
         turn = int(row["turn_number"] or 0)
         session = str(row["session_id"] or "")
-        keys = chat_keys(session)
+        keys = chat_keys(session, tenant_id=owner)
         already = row["tier"] == FORGOTTEN_TIER
         sha = _ledger_sha(conn, eid) if already else question_sha(row["user_text"])
         # Its turn's id (2026-12): the ledger and every take below name the
@@ -535,25 +540,26 @@ def forget_episode(
             # the forgotten turn on goes (TT-05), and every step holding the
             # turn's id. A rewind leaves this to the restore, which drops the
             # steps after the restored one.
-            out["snapshots_deleted"] = _forget_snapshots(keys or [session], turn=turn, uid=uid)
+            out["snapshots_deleted"] = _forget_snapshots(keys or [session], turn=turn, uid=uid, space=owner)
         return out
     finally:
         if own:
             conn.close()
 
 
-def _forget_snapshots(keys: list[str], *, turn: int | None, uid: str = "") -> int:
+def _forget_snapshots(keys: list[str], *, turn: int | None, uid: str = "", space: str | None) -> int:
     """Delete the chat's Time Travel steps that hold what was forgotten: from
     *turn* on and every one holding the turn named *uid*, or all of them
-    (*turn* None). Never raises -- the memory forget is done; a step left
-    behind is a WARNING (snapshots.db is not backed up, so nothing restores
-    one later)."""
+    (*turn* None). Only steps of the forget's own *space*'s threads (the
+    store keeps them by thread id alone: ``threads.keys_of_space``). Never
+    raises -- the memory forget is done; a step left behind is a WARNING
+    (snapshots.db is not backed up, so nothing restores one later)."""
     from kazma_core.time_travel import SnapshotStoreError, forget_thread_snapshots, forget_turn_snapshots
 
     try:
         if turn is None:
-            return forget_thread_snapshots(list(keys))
-        return forget_turn_snapshots(list(keys), int(turn), turn_uid=uid) if int(turn) > 0 else 0
+            return forget_thread_snapshots(list(keys), space_id=space)
+        return forget_turn_snapshots(list(keys), int(turn), turn_uid=uid, space_id=space) if int(turn) > 0 else 0
     except (SnapshotStoreError, sqlite3.Error, OSError):
         logger.warning("[forget] the Time Travel steps of %s were NOT deleted", ",".join(keys), exc_info=True)
         return -1
@@ -699,6 +705,7 @@ def _forget_turn_steps(
 
         scrub_ledger_for_forget(
             thread_ids=keys,
+            tenant_id=owner,
             reason="forgotten",
             runtime_only=not task_runtime_enabled(),
         )
@@ -1428,7 +1435,7 @@ def _ledgered_days(conn: sqlite3.Connection) -> int:
                     given.add((space_of_record(tenant), str(source["session"]), int(source["turn"])))
     taken = 0
     for tenant, key, turn, uid in sorted(named):
-        keys = list(dict.fromkeys([key, *chat_keys(key)]))
+        keys = list(dict.fromkeys([key, *chat_keys(key, tenant_id=tenant)]))
         if uid in forgotten_turn_uids(conn, tenant_id=tenant, keys=keys):
             token = _OF_TURN.set(uid)
             try:
@@ -1437,7 +1444,7 @@ def _ledgered_days(conn: sqlite3.Connection) -> int:
             finally:
                 _OF_TURN.reset(token)
     for tenant, key, turn in sorted(given):
-        keys = list(dict.fromkeys([key, *chat_keys(key)]))
+        keys = list(dict.fromkeys([key, *chat_keys(key, tenant_id=tenant)]))
         until = _ledger_until(conn, tenant_id=tenant, keys=keys, turn=turn)
         if until:
             taken += len(_forget_given_days(conn, tenant_id=tenant, keys=keys, turn=turn, until=until))
@@ -1477,10 +1484,11 @@ def _redacted(text: str | None) -> str | None:
     return json.dumps({"redacted": "forgotten", "sha256": digest})
 
 
-def _scrub_ops(fact_ids: list[str], *, keys: list[str], turn: int | None) -> dict[str, int]:
+def _scrub_ops(fact_ids: list[str], *, keys: list[str], turn: int | None, space: str | None) -> dict[str, int]:
     """The operations database's copies: the audit log keeps each event and
     loses the forgotten values (their hash stays, so an event still matches
-    its own record); a queued turn the user forgot loses its text."""
+    its own record); a queued turn the user forgot loses its text -- one of
+    the forget's own *space* (:func:`_scrub_queue`)."""
     import os
 
     from kazma_core.paths import memory_ops_db
@@ -1491,7 +1499,7 @@ def _scrub_ops(fact_ids: list[str], *, keys: list[str], turn: int | None) -> dic
     ops = sqlite3.connect(path, check_same_thread=False, timeout=30)
     try:
         audit = _redact_audit(ops, fact_ids)
-        queue = _scrub_queue(ops, keys=keys, turn=turn)
+        queue = _scrub_queue(ops, keys=keys, turn=turn, space=space)
         ops.commit()
         return {"audit": audit, "queue": queue}
     except sqlite3.OperationalError as exc:
@@ -1539,11 +1547,23 @@ def _redact_audit(ops: sqlite3.Connection, fact_ids: list[str]) -> int:
 _TURN_TEXT_TASKS = ("post_turn_memory",)
 
 
-def _scrub_queue(ops: sqlite3.Connection, *, keys: list[str], turn: int | None) -> int:
+#: The space a queued task belongs to: the tenant its payload names, the
+#: owner's when it names none (N19).
+_QUEUED_SPACE_SQL = f"COALESCE(NULLIF(json_extract(payload_json, '$.tenant_id'), ''), '{OWNER_SPACE_ID}')"
+
+
+def _scrub_queue(ops: sqlite3.Connection, *, keys: list[str], turn: int | None, space: str | None = None) -> int:
     """A queued turn (pending or kept after it ran) loses its question and
-    answer; the ledger already refuses its write."""
+    answer; the ledger already refuses its write.
+
+    Only a queued turn of the forget's own space (*space*, else the bound
+    one; ``threads.acting_space``): the queue keeps every space's turns by
+    chat id, and a forget by another space's chat id emptied that space's
+    queued turn (2026-12). With Spaces off, every tenant's, as before."""
     if not keys:
         return 0
+    from kazma_core.spaces.threads import acting_space
+
     marks = ",".join("?" for _ in keys)
     kinds = ",".join("?" for _ in _TURN_TEXT_TASKS)
     sql = (
@@ -1551,6 +1571,10 @@ def _scrub_queue(ops: sqlite3.Connection, *, keys: list[str], turn: int | None) 
         f"AND json_valid(payload_json) AND json_extract(payload_json, '$.session_id') IN ({marks})"
     )
     params: list[Any] = [*_TURN_TEXT_TASKS, *keys]
+    own = acting_space(space)
+    if own is not None:
+        sql += f" AND {_QUEUED_SPACE_SQL} = ?"
+        params.append(own)
     if turn is not None:
         sql += " AND json_extract(payload_json, '$.turn') = ?"
         params.append(int(turn))
@@ -1706,7 +1730,7 @@ def _after_facts(
         )
     } if every else {}
     remote = [_delete_remote_vector(conn, bid, tenants.get(bid, space_of_record(owner))) for bid in every]
-    _scrub_ops(every, keys=keys, turn=turn)
+    _scrub_ops(every, keys=keys, turn=turn, space=owner)
     return remote
 
 
@@ -1771,7 +1795,7 @@ def forget_belief_source(belief_id: str, *, tenant_id: str) -> dict[str, Any]:
         session, turn = str(row["source_session"] or ""), row["source_turn"]
         source: list[str] = []
         if session and turn is not None:
-            keys = chat_keys(session) or [session]
+            keys = chat_keys(session, tenant_id=owner) or [session]
             marks = ",".join("?" * len(keys))
             # The turn that told the fact: by its id when the fact names one
             # (2026-12; whatever number its memory was written under). Else
@@ -1848,36 +1872,54 @@ def _turn_text(conn: sqlite3.Connection, tenant: str, session: str, turn: int) -
 
 
 def fact_kept_out(conn: sqlite3.Connection, *, tenant_id: str, session: str | None, turn: int | None,
-                  subject: str, predicate: str, obj: str = "", turn_sha: str | None = None) -> bool:
+                  subject: str, predicate: str, obj: str = "", turn_sha: str | None = None,
+                  turn_uid: str = "") -> bool:
     """Whether a forget by text kept this fact out of this turn: the turn
     held a form the person chose, and any fact from it holding one of those
     forms -- in its subject, name or value, as an id or as words -- is not
     written again (the deep pass, turn reconcile, a scan of old chats ask
-    first; §15 I). Bound to the turn it kept: under a turn number an undo
+    first; §15 I).
+
+    **Bound to the turn it kept, by the turn's id** (*turn_uid*,
+    ``agent/turn_identity.py``, 2026-12): a keep-out of that id holds the
+    write whatever number either was counted under (the deep pass counts
+    the state, reconcile the stored chat), and a keep-out of another id is
+    another turn's, whatever their numbers and words. A keep-out from before
+    ids, and every keep-out asked by a write with no id (a stored row from
+    before ids), go by number and question: under a turn number an undo
     reused, another question, nothing is kept out (the recall fixes'
     recheck: only the exact subject and name were, and with no bound)."""
     if not session or turn is None:
         return False
+    uid = str(turn_uid or "")
     rows = _ledger_rows(
         conn,
-        "SELECT fact_key, COALESCE(question_sha, '') FROM memory_fact_keepouts WHERE tenant_id IN (?, ?) "
-        "AND session_key = ? AND turn_number = ?",
-        (*ledger_reach(tenant_id), str(session), int(turn)),
+        "SELECT fact_key, COALESCE(question_sha, ''), turn_uid, turn_number FROM memory_fact_keepouts "
+        "WHERE tenant_id IN (?, ?) AND session_key = ? AND (turn_number = ? OR (? != '' AND turn_uid = ?))",
+        (*ledger_reach(tenant_id), str(session), int(turn), uid, uid),
     )
     if not rows:
         return False
     from kazma_core.memory.forget_by_text import fact_marks
 
-    # Which turn of that number the write is: its question hash (*turn_sha*,
-    # from the writer), else the newest memory of the number.
-    text = _turn_text(conn, tenant_id, str(session), int(turn))
+    # Which turn of that number the write is, for a keep-out the id cannot
+    # answer: its question hash (*turn_sha*, from the writer), else the
+    # newest memory of the number.
+    text = _turn_text(conn, tenant_id, str(session), int(turn)) if any(
+        not (uid and row_uid) for _key, _sha, row_uid, _turn in rows) else ""
 
-    def this_turn(sha: str) -> bool:
+    def by_question(sha: str) -> bool:
         if not sha or (not turn_sha and not text):
             return True
         return sha == turn_sha or _names_question(sha, text) if turn_sha else _names_question(sha, text)
 
-    marks = {str(key) for key, sha in rows if this_turn(str(sha))}
+    def this_turn(sha: str, row_uid: str, row_turn: int) -> bool:
+        if uid and row_uid:
+            return row_uid == uid
+        return int(row_turn) == int(turn) and by_question(sha)
+
+    marks = {str(key) for key, sha, row_uid, row_turn in rows
+             if this_turn(str(sha), str(row_uid or ""), int(row_turn))}
     sizes = {int(m[1:m.index(":")]) for m in marks if m.startswith("w") and ":" in m and m[1:m.index(":")].isdigit()}
     return bool(marks & fact_marks((subject, predicate, obj), sizes=sizes, salt=tenant_id))
 
@@ -1944,15 +1986,17 @@ def _inherit_fact_keepouts(conn: sqlite3.Connection, source: list[str], targets:
     from kazma_core.memory import forget_journal
 
     marks = ",".join("?" for _ in source)
+    # Each keep-out keeps its turn's id: the fork's transcript holds the
+    # source's turns under the same ids.
     rows = _ledger_rows(
         conn,
-        "SELECT DISTINCT tenant_id, turn_number, COALESCE(question_sha, ''), fact_key "  # nosec B608 - only "?" marks
-        f"FROM memory_fact_keepouts WHERE session_key IN ({marks}) ORDER BY tenant_id, turn_number, fact_key",
+        "SELECT DISTINCT tenant_id, turn_number, COALESCE(question_sha, ''), fact_key, turn_uid "  # nosec B608 - only "?" marks
+        f"FROM memory_fact_keepouts WHERE session_key IN ({marks}) ORDER BY tenant_id, turn_number, fact_key, turn_uid",
         source)
     by_tenant: dict[str, list[list[Any]]] = {}
-    for tenant, turn, sha, key in rows:
+    for tenant, turn, sha, key, uid in rows:
         by_tenant.setdefault(space_of_record(tenant), []).extend(
-            [k, int(turn), str(sha), str(key)] for k in targets)
+            [k, int(turn), str(sha), str(key), str(uid or "")] for k in targets)
     for tid, keep_out in by_tenant.items():
         seq = forget_journal.append("mentions", tenant_id=tid, detail=json.dumps({"keep_out": keep_out}))
         _keep_facts_out(conn, tid, keep_out, now=now)
@@ -1981,8 +2025,8 @@ def keep_turn_out(session_key: str, turn: int, question: str, *, tenant_id: str,
         return False
     from kazma_core.memory import forget_journal
 
-    keys = chat_keys(session_key) or [session_key]
     owner = space_named_or_bound(tenant_id)
+    keys = chat_keys(session_key, tenant_id=owner) or [session_key]
     seq = forget_journal.append("turn", tenant_id=owner, session_key=session_key, turn_number=int(turn),
                                 question_sha=sha, turn_uid=turn_uid, detail=forget_journal.keys_detail(keys))
     conn = _open()
@@ -2084,8 +2128,11 @@ def forget_mentions(text: str, *, tenant_id: str, forms: object = None, approved
     from kazma_core.agent.task_ledger import scrub_ledger_for_forget
     from kazma_core.agent.task_runtime_config import task_runtime_enabled
 
+    # The needle reads text as a forget does (folded: its pattern alone
+    # never matched a capital or a vowel mark, so a task record holding
+    # "Zephyrine" kept it, 2026-12), its chosen forms only.
     scrub_ledger_for_forget(
-        text_matcher=needle.pattern.search,
+        text_matcher=needle.in_text,
         tenant_id=caller,
         reason="forgotten",
         runtime_only=not task_runtime_enabled(),
@@ -2114,9 +2161,11 @@ def forget_mentions(text: str, *, tenant_id: str, forms: object = None, approved
 
 def _keep_outs(conn: sqlite3.Connection, seen: Any, needle: Any, fact_ids: list[str],
                tenant: str) -> list[list[Any]]:
-    """``[chat key, turn, question hash, form mark]`` for every chosen form
-    that reached a forgotten fact a turn taught, under every key of its chat
-    (:func:`fact_kept_out`; ``forget_by_text.form_mark``: never the words)."""
+    """``[chat key, turn, question hash, form mark, turn id]`` for every
+    chosen form that reached a forgotten fact a turn taught, under every key
+    of its chat (:func:`fact_kept_out`; ``forget_by_text.form_mark``: never
+    the words). The turn id is the fact's own (``""`` for a fact from before
+    ids, or an archived one whose copy names none)."""
     from kazma_core.memory.forget_by_text import form_mark
 
     wanted = set(fact_ids)
@@ -2130,18 +2179,27 @@ def _keep_outs(conn: sqlite3.Connection, seen: Any, needle: Any, fact_ids: list[
         if source is None or not marks.get(fid):
             continue
         session, turn = source
-        # The fact's own turn (its question hash), else the newest memory of
-        # that number.
-        held = conn.execute(f"SELECT {_FACT_TURN_SHA} FROM beliefs WHERE id = ? AND tenant_id = ?",
-                            (fid, tenant)).fetchone()
+        # The fact's own turn: its id and question hash, else the newest
+        # memory of that number.
+        held = conn.execute(f"SELECT {_FACT_TURN_SHA}, {_FACT_TURN_UID} FROM beliefs WHERE id = ? AND tenant_id = ?",
+                            (fid, tenant)).fetchone() or _archived_turn(conn, fid, tenant)
+        uid = str(held[1] or "") if held else ""
         text = "" if held and held[0] else _turn_text(conn, tenant, session, turn)
         sha = str(held[0]) if held and held[0] else (question_sha(text) if text else "")
-        for key in dict.fromkeys([session, *(chat_keys(session) or [])]):
+        for key in dict.fromkeys([session, *(chat_keys(session, tenant_id=tenant) or [])]):
             for mark in sorted(marks[fid]):
-                entry = [key, int(turn), sha, mark]
+                entry = [key, int(turn), sha, mark, uid]
                 if entry not in out:
                     out.append(entry)
     return out
+
+
+def _archived_turn(conn: sqlite3.Connection, fid: str, tenant: str) -> tuple[str, str] | None:
+    """``(question hash, turn id)`` an archived fact's copy names, or None."""
+    return conn.execute(
+        f"SELECT {_ARCHIVED_TURN_SHA}, {_ARCHIVED_TURN_UID} FROM beliefs_archive "  # nosec B608 - constants only
+        "WHERE id = ? AND COALESCE(tenant_id, 'default') = ? AND json_valid(original_belief_json)",
+        (fid, tenant)).fetchone()
 
 
 def _owners_tenant(tenant: str) -> bool:
@@ -2212,22 +2270,25 @@ def _apply_mentions(conn: sqlite3.Connection, *, tenant: str, found: dict[str, A
     conn.commit()
     _remirror_facts(conn, changed)
     remote = [_delete_remote_vector(conn, bid, tenant) for bid in facts]
-    _scrub_ops_ids(facts, list(found.get("queue") or []))
+    _scrub_ops_ids(facts, list(found.get("queue") or []), space=tenant)
     return {"facts": changed, "remote_deleted": all(remote)}
 
 
 def _keep_facts_out(conn: sqlite3.Connection, tenant: str, keep_out: Iterable[Any], *, now: float) -> int:
     """Write the keep-outs of the facts a forget by text forgot from turns it
     kept (``memory_fact_keepouts``, never the forget ledger: a turn there is
-    a forgotten turn, and the convergence would forget its other facts)."""
-    rows = [(tenant, str(k[0]), int(k[1]), str(k[3]), str(k[2]), now)
-            for k in keep_out if isinstance(k, list) and len(k) == 4]
+    a forgotten turn, and the convergence would forget its other facts).
+    Each names its turn's id (a fifth item; a journal entry from before ids
+    has four, and its keep-out none)."""
+    rows = [(tenant, str(k[0]), int(k[1]), str(k[3]), str(k[2]), now, str(k[4] or "") if len(k) == 5 else "")
+            for k in keep_out if isinstance(k, list) and len(k) in (4, 5)]
     if rows:
         # The turn's question as it is now: a turn number reused after an
-        # undo is another turn, its keep-out the newer one's.
+        # undo is another turn, its keep-out the newer one's (a turn from
+        # before ids; one with an id has its own row).
         conn.executemany(
             "INSERT OR REPLACE INTO memory_fact_keepouts (tenant_id, session_key, turn_number, fact_key, "
-            "question_sha, forgotten_at) VALUES (?, ?, ?, ?, ?, ?)", rows)
+            "question_sha, forgotten_at, turn_uid) VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
     return len(rows)
 
 
@@ -2262,9 +2323,10 @@ def _scrub_legacy_ids(conn: sqlite3.Connection, episode_ids: list[str], entity_i
                      f"WHERE id IN ({','.join('?' for _ in entity_ids)})", entity_ids)
 
 
-def _scrub_ops_ids(fact_ids: list[str], queue_ids: list[str]) -> None:
+def _scrub_ops_ids(fact_ids: list[str], queue_ids: list[str], *, space: str | None) -> None:
     """The operations database: the audit log loses the facts' values, and
-    each queued turn holding what is forgotten loses its text."""
+    each queued turn holding what is forgotten loses its text -- one of the
+    forget's own *space* (as :func:`_scrub_queue`)."""
     import os
 
     from kazma_core.paths import memory_ops_db
@@ -2275,8 +2337,14 @@ def _scrub_ops_ids(fact_ids: list[str], queue_ids: list[str]) -> None:
     ops = sqlite3.connect(path, check_same_thread=False, timeout=30)
     try:
         _redact_audit(ops, fact_ids)
+        from kazma_core.spaces.threads import acting_space
+
+        own = acting_space(space)
         for qid in queue_ids:
-            row = ops.execute("SELECT payload_json FROM memory_task_queue WHERE id = ?", (qid,)).fetchone()
+            row = ops.execute(
+                f"SELECT payload_json FROM memory_task_queue WHERE id = ? AND (? IS NULL OR {_QUEUED_SPACE_SQL} = ?)",
+                (qid, own, own),
+            ).fetchone()
             if row is None:
                 continue
             try:
@@ -2308,7 +2376,8 @@ def replay_mentions(conn: sqlite3.Connection, entry: Any) -> None:
         detail = {}
     found: dict[str, Any] = {k: [str(x) for x in (v or [])] for k, v in detail.items()
                              if isinstance(v, list) and k != "keep_out"}
-    found["keep_out"] = [k for k in detail.get("keep_out") or [] if isinstance(k, list) and len(k) == 4]
+    # Four items before turn ids, five since (the turn's id: 2026-12).
+    found["keep_out"] = [k for k in detail.get("keep_out") or [] if isinstance(k, list) and len(k) in (4, 5)]
     for eid in found.get("episodes") or []:
         row = conn.execute("SELECT tier FROM episodes WHERE id = ? AND COALESCE(tenant_id, 'default') = ?",
                            (eid, tenant)).fetchone()
@@ -2563,21 +2632,21 @@ def forget_chat(
     write it back from the chat store. Raises when the chat store cannot be
     read: a forget that cannot name the chat's turns would leave them to
     come back."""
-    keys = list(dict.fromkeys([*(keys or []), *chat_keys(key)]))
+    caller = space_named_or_bound(tenant_id)
+    keys = list(dict.fromkeys([*(keys or []), *chat_keys(key, tenant_id=caller)]))
     if not keys:
         return {"ok": False, "error": "chat required"}
     if turns is None:
-        turns = _chat_turns(key, keys)
+        turns = _chat_turns(key, keys, tenant_id=caller)
     seq = None
     if journal:
         from kazma_core.memory import forget_journal
 
-        seq = forget_journal.append("chat", tenant_id=space_named_or_bound(tenant_id), session_key=key,
+        seq = forget_journal.append("chat", tenant_id=caller, session_key=key,
                                     detail=forget_journal.chat_detail(keys, turns))
     own = conn is None
     conn = conn or _open()
     try:
-        caller = space_named_or_bound(tenant_id)
         when = time.time() if at is None else float(at)
         conn.executemany(
             "INSERT OR IGNORE INTO memory_forgotten "
@@ -2609,6 +2678,7 @@ def forget_chat(
 
         scrub_ledger_for_forget(
             thread_ids=keys,
+            tenant_id=caller,
             reason="forgotten",
             runtime_only=not task_runtime_enabled(),
         )
@@ -2662,7 +2732,7 @@ def forget_chat(
         forget_journal.mark_applied(conn, seq)
         conn.commit()
         # Forgetting the chat takes its Time Travel steps too (TT-05).
-        snapshots = _forget_snapshots(keys, turn=None)
+        snapshots = _forget_snapshots(keys, turn=None, space=caller)
         return {"ok": True, "forgotten": len(ids) + len(notes),
                 "facts_forgotten": facts + len(chat_facts), "days_taken_back": taken_back + len(days), "chat_keys": keys,
                 "lessons_removed": lessons, "snapshots_deleted": snapshots}
@@ -2671,16 +2741,17 @@ def forget_chat(
             conn.close()
 
 
-def _chat_turns(key: str, keys: list[str]) -> list[tuple[int, str, str]]:
+def _chat_turns(key: str, keys: list[str], *, tenant_id: str | None) -> list[tuple[int, str, str]]:
     """``(turn, question hash, turn id)`` of every turn the chat store holds
-    for the chat (the id ``""`` for a row from before ids). Raises when the
-    chat store cannot be read."""
+    for the chat in the space *tenant_id* (the id ``""`` for a row from
+    before ids; ``chat_history.conversations_for``). Raises when the chat
+    store cannot be read."""
     from kazma_core.memory.chat_history import conversations_for
     from kazma_core.memory.turn_reconcile import stored_turns
 
     said: dict[tuple[int, str, str], None] = {}
     for k in dict.fromkeys([key, *keys]):
-        for copy in conversations_for(k, strict=True):
+        for copy in conversations_for(k, strict=True, tenant_id=tenant_id):
             for turn, question, _when, uid in stored_turns(copy.get("messages") or []):
                 said[(turn, question_sha(question), uid)] = None
     return list(said)
@@ -2718,7 +2789,7 @@ def _forget_rewound_turns(
     from kazma_core.memory import forget_journal
     from kazma_core.memory.consolidator import extract_turn_texts
 
-    keys = chat_keys(thread_id) or ([thread_id] if thread_id else [])
+    keys = chat_keys(thread_id, tenant_id=tenant_id) or ([thread_id] if thread_id else [])
     if not keys or from_turn < 1:
         return {"ok": False, "error": "chat required"}
     # The questions of the rewound turns, as memory records them, and each
@@ -2778,7 +2849,8 @@ def replay_rewind(conn: sqlite3.Connection, entry: Any) -> int:
     caller marks the entry applied. Returns the turns taken back."""
     from kazma_core.memory import forget_journal
 
-    keys = chat_keys(entry.session_key) or ([entry.session_key] if entry.session_key else [])
+    own = space_of_record(entry.tenant_id)
+    keys = chat_keys(entry.session_key, tenant_id=own) or ([entry.session_key] if entry.session_key else [])
     from_turn = int(entry.turn_number or 0)
     if not keys or from_turn < 1:
         return 0
@@ -2799,7 +2871,6 @@ def replay_rewind(conn: sqlite3.Connection, entry: Any) -> int:
         # back what another space remembers of a chat of the same key.
         from kazma_core.spaces.scope import spaces_enforced
 
-        own = space_of_record(entry.tenant_id)
         within = " AND tenant_id = ?" if spaces_enforced() else ""
         spaces = (own,) if within else ()
         # A turn with an id is taken back by it; by position, only what was
@@ -2850,6 +2921,7 @@ def replay_rewind(conn: sqlite3.Connection, entry: Any) -> int:
 
             scrub_ledger_for_forget(
                 thread_ids=keys,
+                tenant_id=own,
                 reason="rewound",
                 runtime_only=not task_runtime_enabled(),
             )
@@ -2953,7 +3025,7 @@ def enforce_ledger(conn: sqlite3.Connection, *, limit: int = 200) -> dict[str, i
         f"WHERE f.turn_number > 0 AND f.turn_uid != '' AND b.object != '' AND {fact_uid} = f.turn_uid LIMIT ?",
         (limit,),
     ).fetchall():
-        keys = list(dict.fromkeys([str(key), *chat_keys(str(key))]))
+        keys = list(dict.fromkeys([str(key), *chat_keys(str(key), tenant_id=space_of_record(tenant))]))
         named = _OF_TURN.set(str(uid))
         try:
             facts += len(_forget_turn_facts(conn, tenant_id=space_of_record(tenant), keys=keys, turn=int(turn),
@@ -2972,8 +3044,8 @@ def enforce_ledger(conn: sqlite3.Connection, *, limit: int = 200) -> dict[str, i
         "AND (b.ingested_at <= f.forgotten_at OR b.valid_from <= f.forgotten_at) LIMIT ?",
         (limit,),
     ).fetchall():
-        keys = list(dict.fromkeys([str(key), *chat_keys(str(key))]))
         owner = space_of_record(tenant)
+        keys = list(dict.fromkeys([str(key), *chat_keys(str(key), tenant_id=owner)]))
         question = _SPARED.set(_spared_questions(conn, owner=owner, keys=keys, turn=int(turn), sha=str(sha or "")))
         try:
             facts += len(_forget_turn_facts(

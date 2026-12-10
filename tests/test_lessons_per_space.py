@@ -558,7 +558,7 @@ def memory_db(env):
     ensure_ops_schema(ops)
     ops.commit()
     ops.close()
-    env.mp.setattr("kazma_core.memory.forget.chat_keys", lambda key: [key] if key else [])
+    env.mp.setattr("kazma_core.memory.forget.chat_keys", lambda key, **_: [key] if key else [])
     dual_write._reset_mirror()
     yield
     dual_write._reset_mirror()
