@@ -1068,6 +1068,24 @@ PAIRS: list[Pair] = [
          "What do you think about this text?\nI live in Dubai.", "ما رأيك في هذا النص؟\nأنا ساكن في دبي.", _facts, []),
     Pair("own_words_asked_what_someone_thinks_kept_out", (M + "memory/own_words.py",),
          "Do you know what Ali thinks? I live in Dubai.", "شنو يعتقد علي؟ أنا ساكن في دبي.", _facts, []),
+    # A label or a received head that ends its line takes the lines under
+    # it; Arabic reports, suppositions, mail headers and numbered roles are
+    # read as their English twins (2026-12: each Arabic one, and the labels
+    # in both languages, filed a fact as the user's).
+    *(Pair(f"own_words_{name}", (M + "memory/own_words.py", M + "memory/arabic_verbs.py"), en, ar, _facts, [])
+      for name, en, ar in (
+          ("label_on_its_own_line_kept_out", "Dana:\nMy name is Dana.", "دانة:\nاسمي دانة."),
+          ("received_head_kept_out", "I got this message:\nI live in Oslo.", "وصلتني هالرسالة:\nأسكن في أوسلو."),
+          ("someone_thinks_kept_out", "Ali thinks I live in Lyon.", "علي يحسب إني أسكن في ليون."),
+          ("told_me_kept_out", "Dana told me I live in Oslo.", "دانة خبرتني إني أسكن في أوسلو."),
+          ("verb_before_its_subject_kept_out", "Ali says I live in Lyon.", "يقول علي إني أسكن في ليون."),
+          ("lets_say_kept_out", "Let's say I live in Lyon.", "لنفترض أني أسكن في ليون."),
+          ("mail_headers_kept_out", "From: Dana\nSubject: Hi\n\nMy name is Dana.", "من: دانة\nالموضوع: مرحبا\n\nاسمي دانة."),
+          ("numbered_role_kept_out", "Customer 1: I live in Oslo.", "العميل رقم ١: أسكن في أوسلو."),
+          ("want_you_to_translate_kept_out", "I want you to translate into French: My name is Pierre.",
+           "أريد أن تترجم إلى الفرنسية: اسمي بيير."))),
+    Pair("own_words_from_now_on_kept", (M + "memory/own_words.py",),
+         "From now on: I live in Dubai.", "من الحين: أسكن في دبي.", _facts, [("user", "lives_in")]),
     Pair("an_event_in_the_question_asked", (M + "memory/event_text.py", M + "memory/own_words.py"),
          ("Do you think I should fertilize the plant I received in the mail?", "a plant in the mail"),
          ("تعتقد لازم أسمد النبتة اللي وصلتني بالبريد؟", "نبتة بالبريد"), _an_event_of_the_users, True),

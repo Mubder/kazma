@@ -54,7 +54,7 @@ from typing import Any
 from kazma_core.memory.clause_subject import _NEGATIONS, OTHER, asserted, subjects
 from kazma_core.memory.time_words import present_ar_words
 
-__all__ = ["extract_arabic_facts", "favourite_kind_words"]
+__all__ = ["extract_arabic_facts", "favourite_kind_words", "first_person_words"]
 
 #: A word, or one punctuation mark or line break of its own: a line break
 #: ends a sentence (``clause_subject``) and a value.
@@ -141,6 +141,23 @@ _I = {"انا", "وانا", "احنا", "نحن"}
 _HAVE = {"عندي", "لدي"}
 _ALLERGY = {"حساسيه"}
 _ALLERGY_PREPS = {"من", "ضد", "علي", "تجاه"}
+
+
+#: Every word that says the user speaks of themself: the pronouns and every
+#: trigger the quick pass reads as the user's.
+_FIRST_PERSON = frozenset(_I | _MARKED | _UNMARKED | _NAME_TRIGGERS | _HOME_TRIGGERS | _WORK_TRIGGERS
+                          | _MOVE_TRIGGERS | _SETTLE_TRIGGERS | _MOVE_HOME_TRIGGERS | _LIKE_TRIGGERS
+                          | _USE_TRIGGERS | _HAVE)
+
+
+def first_person_words() -> frozenset[str]:
+    """Every word, folded, that says the writer speaks of themself: "أنا",
+    "اسمي", and every trigger this pass reads as the user's ("أسكن", "نسكن",
+    "أقيم", "مقيمة", "شغالة"). ``own_words`` asks it whether a quote or a
+    label speaks in the first person: one list (2026-12: its own copy lacked
+    "نسكن", "أقيم", "مقيمة", "عايشة", "شغالة", so a quote of them stayed the
+    user's)."""
+    return _FIRST_PERSON
 
 
 def favourite_kind_words(kind: str) -> tuple[str, ...]:

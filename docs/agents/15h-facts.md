@@ -567,7 +567,24 @@
   (`_MORE_FILLERS`), "Per Ali", "In Dana's words", "Her reply was",
   "مكتوب", "ردها كان", "Dana said" ending its line; not statements: a
   conditional, "I never said", "Is it correct to say"
-  (`_supposes_or_asks_to_say`). The best effort the main session asked for:
+  (`_supposes_or_asks_to_say`). **2026-12, the two languages as equals**:
+  a label that ends its line ("Dana:", "دانة:", "My sister:", "Message from
+  Dana:") takes the lines under it to the next blank line
+  (`_without_speaker_lines`); a head saying a text came to the user ("I got
+  this message:", "Someone sent me this.", "وصلتني هالرسالة:", "دانة بعثتلي
+  هالرسالة:", `_received_at`) takes the rest of its paragraph, never a
+  shipment ("وصلتني الشحنة"); the Arabic verbs of saying and thinking are
+  built from each verb in their person, number, gender and "told me" forms
+  (`memory/arabic_verbs.py`: "يحسب", "يظنون", "خبرتني", "قالتلي"), and a
+  verb before its subject reports when "that I" follows ("يقول علي إني
+  ..."); "لنفترض", "لنقل", "خلنا نقول", "في حال" and "in case" suppose; an
+  Arabic mail's header line counts with a second one under it ("من:" is
+  everyday Arabic); Arabic numbered roles ("العميل رقم ١"); "I want you to
+  translate:" and "أريد أن تترجم:" are the instruction. The first-person
+  words are the quick pass's own list (`arabic_facts.first_person_words`),
+  never a copy. A gate holds every English table of `own_words` to its
+  Arabic twin or a stated reason (`EN_ONLY` in the test), with a planted
+  negative control. The best effort the main session asked for:
   the threat is text the user pasted, and the change log is the net. The
   quick pass (`extract_beliefs_heuristic`),
   `is_remember_request` and `provenance.agent_write_source` read through
