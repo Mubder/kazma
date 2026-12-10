@@ -278,7 +278,7 @@ def forget_account_devices(account_id: str) -> None:
                        exc_info=True)
 
 
-class PushNotSent(OSError):
+class _PushNotSent(OSError):
     """The pinned send failed before a push service answered (refused
     address, no connection, timeout). The text names no address."""
 
@@ -308,6 +308,8 @@ class _PinnedPushSession:
              headers: dict[str, Any] | None = None, **_unused: Any) -> _PushAnswer:
         import concurrent.futures
 
+        import httpx
+
         from kazma_core.security.pinned_request import pinned_request
 
         body = data if isinstance(data, bytes) else (str(data).encode("utf-8") if data is not None else b"")
@@ -322,9 +324,10 @@ class _PinnedPushSession:
             raise  # the address was refused (SSRFError is a ValueError)
         except (concurrent.futures.TimeoutError, TimeoutError) as exc:
             sent.cancel()
-            raise PushNotSent("the push service did not answer in time") from exc
-        except Exception as exc:  # noqa: BLE001 -- httpx and the resolver's own errors
-            raise PushNotSent(f"the push could not be sent ({type(exc).__name__})") from exc
+            raise _PushNotSent("the push service did not answer in time") from exc
+        except (httpx.HTTPError, OSError, RuntimeError) as exc:
+            # httpx's transport errors, the resolver's OSError, a closed loop.
+            raise _PushNotSent(f"the push could not be sent ({type(exc).__name__})") from exc
         return _PushAnswer(answer.status_code, answer.reason_phrase or "", answer.text,
                            dict(answer.headers))
 
