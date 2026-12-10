@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Memory in a shared space: the Memory page keeps each member's facts theirs (2026-12-10)
+
+- In a shared space the Memory page's link filed "I" under one entry with no author, so every member read the fact as their own. Its edit let any member rewrite another member's own fact, which then still read as that member's words, and its forget, unlink, clear and hygiene let any member close one. A page write is now filed as every person's write is: under the writer's own entry, naming them, and labelled as their words about another member when it is about someone else. Only the member and the space's owner edit, move or forget a fact about that member; anyone else is told so in their language. An owner's edit or confirmed change of a member's fact is kept as the owner's words and never replaces the member's own. An edit's undo now puts back the fact's label and author too. Nothing is merged into a member's entry, and memory refuses any fact filed under no one in a shared space. With Spaces off, or in a personal space, the page works as before.
+- Questions a member asks about themself in Arabic were read as about everyone, so they were shown every member's facts: "and I" joined to the question ("وأنا وين ساكن؟"), a short "my" ("من هي أمي؟", "مين أخي؟") and "I" in the past ("وين سكنت قبل؟", "وين كنت أمس؟"). These are now read as the asker's own, except where the question names another person or member.
+
 ## Chats, research and sign-in sessions: another's id is not found (2026-12-10)
 
 - Renaming, archiving, restoring, pinning and unpinning a chat acted only on the caller's own chat store, so another space's chat was never changed, but its id was answered with 200 and an English "Session not found". Once Spaces is enforced these routes ask the one ownership check first and answer another space's chat, by its session or its thread id, as one that does not exist: 404, in the reader's language, the same answer as an id nobody has. With Spaces off they answer as before. Keeping a chat out of memory now gives the same not-found answer, in the reader's language too.

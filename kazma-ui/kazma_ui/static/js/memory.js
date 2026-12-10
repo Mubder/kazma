@@ -25,6 +25,11 @@ function memoryPage() {
     not_found: ["memory.err.not_found", "Not found: it may have been changed or removed meanwhile"],
     protected: ["memory.err.protected", "This entity is protected"],
     hygiene_partial: ["memory.page.hygiene_partial", "Some hygiene actions failed"],
+    // A shared space: whose fact it is, and who writes (2026-12).
+    not_theirs: ["memory.err.not_theirs", "This is another member's fact; only they or the space's owner decides on it"],
+    identity_unavailable: ["memory.err.identity_unavailable", "Who may decide this could not be read right now. Nothing changed; try again"],
+    no_member: ["memory.err.no_member", "Sign in as a member of this space to write to its memory. Nothing was saved"],
+    member_entry: ["memory.err.member_entry", "A member's entry holds only what they say; no other entity is merged into it"],
   };
   function errText(key, fallback, d) {
     const code = d && (d.code || d.error);
@@ -593,6 +598,11 @@ function memoryPage() {
               { author: note.author || "" }), "info");
           }
         });
+        // Another member's own facts were left as they are (2026-12): said.
+        if (d.refused) {
+          toast(tx("memory.page.some_refused",
+            "Some were kept: another member's facts, which only they or the space's owner can forget"), "warning");
+        }
         await this.loadBeliefs();
         await this.loadSummary();
         await refreshGraph();

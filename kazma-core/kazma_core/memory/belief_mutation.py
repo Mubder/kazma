@@ -512,6 +512,41 @@ def _own_source(conn: sqlite3.Connection, tenant_id: str | None, session: str | 
     return turn_sha, turn_uid, own
 
 
+#: ``mutate_belief``'s refusal of a fact naming the hub ``user`` in a shared
+#: space, and of any write naming it when the space's people cannot be read.
+HUB_IN_A_SHARED_SPACE = "hub_in_a_shared_space"
+PEOPLE_UNREAD = "people_unread"
+
+
+def _the_hub_in_a_shared_space(sub: str, obj: object, tenant_id: str) -> str | None:
+    """Why a fact naming the hub ``user`` (its subject or object) is not
+    written in *tenant_id*, else None. In a shared space ``user`` is nobody:
+    every member reads a fact filed there as their own (2026-12: the Memory
+    page's link wrote one, with no author). A writer files "I" under the
+    speaker's entry (``speakers.Room.writing``); one that did not is refused
+    here. A personal space, and every space while Spaces is not enforced,
+    writes as it always did. The space's people unread: refused too, never
+    filed on a guess. Blocking (the identity store, only for a fact naming
+    the hub outside the owner's space): asked before the mutation lock."""
+    from kazma_core.memory.speakers import USER, room
+
+    if USER not in (sub, obj):
+        return None
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    try:
+        shared = room(tenant_id).shared
+    except IdentityUnavailable:
+        logger.warning("[belief_mutate] the people of space %s could not be read: a fact naming the hub "
+                       "was not written", tenant_id)
+        return PEOPLE_UNREAD
+    if shared:
+        logger.warning("[belief_mutate] a fact naming the hub 'user' in shared space %s was not written: "
+                       "it would read as every member's own", tenant_id)
+        return HUB_IN_A_SHARED_SPACE
+    return None
+
+
 def mutate_belief(
     primary_conn: sqlite3.Connection,
     subject: str,
@@ -656,6 +691,12 @@ def mutate_belief(
                 "rejected": "empty_subject"}
     sub = subject_id if subject_id else _slug(subject)
     sub, obj = _canonical_ids(primary_conn, sub, obj, tenant_id=tenant_id)
+    # The hub is no one in a shared space (speakers.Room.writing files "I"
+    # under the speaker's entry): asked here, before the mutation lock, for
+    # a writer that did not ask.
+    hub = _the_hub_in_a_shared_space(sub, obj, tenant_id)
+    if hub:
+        return {"action": "noop", "belief_id": "", "superseded_id": None, "rejected": hub}
     # Re-check after slugify (spaces → underscores)
     try:
         from kazma_core.memory.hygiene import is_blocked_belief_subject

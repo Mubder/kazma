@@ -68,6 +68,8 @@
     not_yours: ['memory.err.not_yours', "This is another member's; only they or the space's owner can forget it"],
     not_theirs: ['memory.err.not_theirs', "This is another member's fact; only they or the space's owner decides on it"],
     identity_unavailable: ['memory.err.identity_unavailable', 'Who may decide this could not be read right now. Nothing changed; try again'],
+    no_member: ['memory.err.no_member', 'Sign in as a member of this space to write to its memory. Nothing was saved'],
+    member_entry: ['memory.err.member_entry', "A member's entry holds only what they say; no other entity is merged into it"],
     about_too_long: ['memory.err.about_too_long', 'About me would pass its limit: shorten it in Settings first'],
     no_account: ['memory.err.no_account', 'Sign in to add to your own About me'],
   };

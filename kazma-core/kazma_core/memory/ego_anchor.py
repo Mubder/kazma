@@ -268,6 +268,17 @@ def anchor_leaf_subject(
         return {"action": "noop", "reason": "not_anchorable"}
     if subject_reaches_hub(conn, subject, tenant_id=tenant_id):
         return {"action": "noop", "reason": "already_linked"}
+    # A shared space has no one hub: ``user`` there is nobody, and a link
+    # from it reads as every member's own (``speakers``; mutate_belief
+    # refuses it too). Its subjects stay unanchored, quietly.
+    from kazma_core.memory.speakers import room
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    try:
+        if room(tenant_id).shared:
+            return {"action": "noop", "reason": "shared_space"}
+    except IdentityUnavailable:
+        return {"action": "noop", "reason": "people_unread"}
 
     from kazma_core.memory.belief_mutation import mutate_belief
 

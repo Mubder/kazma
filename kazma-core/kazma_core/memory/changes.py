@@ -137,27 +137,43 @@ def _not_theirs_to_decide(row: dict[str, Any], tenant_id: str) -> None:
     that cannot answer refuses (``identity_unavailable``), never a 500.
     Asked BEFORE the memory mutation lock (``_decided_before_the_lock``):
     the identity store is no call to wait on under it (§15 D2; the second
-    review of the stage 3 fixes). Blocking (the identity store)."""
-    from kazma_core.spaces.scope import bound_asker, spaces_enforced
-
-    if not spaces_enforced():
-        return
-    from kazma_core.memory.speakers import account_of_entry
-
-    member = account_of_entry(row.get("subject"))
-    if member is None:
-        return
-    person = bound_asker() or ""
-    if person == member:
-        return
-    from kazma_core.spaces.identity import IdentityUnavailable, owns_space
+    review of the stage 3 fixes). Blocking (the identity store). The rule is
+    ``speakers.may_change_fact``'s, the one answer the Memory page's edit
+    and forget ask too."""
+    from kazma_core.memory.speakers import may_change_fact
+    from kazma_core.spaces.identity import IdentityUnavailable
+    from kazma_core.spaces.scope import bound_asker
 
     try:
-        owner = bool(person) and owns_space(person, tenant_id)
+        allowed = may_change_fact(tenant_id, bound_asker(), row.get("subject"))
     except IdentityUnavailable as exc:
         raise ChangeRefusedError("identity_unavailable") from exc
-    if not owner:
+    if not allowed:
         raise ChangeRefusedError("not_theirs")
+
+
+def _confirmed_as_said(tenant_id: str, subject: str, value: str) -> Any:
+    """The confirm as the person bound now says it (``speakers.Room
+    .writing``): in a shared space it names them (``said_by``), and an
+    owner's confirm of a member's change is the owner's words about that
+    member (``member_stated``), which never replaces the member's own
+    (N34; 2026-12: the confirm wrote ``user_explicit`` with no author, as if
+    the member had said it). A personal space writes as it always did.
+    Refuses ``identity_unavailable`` when the space's people cannot be read,
+    and ``not_written`` when the room files it under no one (a departed
+    member's entry, the hub with no member bound). Blocking (the identity
+    store): asked before the write, outside the mutation lock."""
+    from kazma_core.memory.speakers import room
+    from kazma_core.spaces.identity import IdentityUnavailable
+    from kazma_core.spaces.scope import bound_asker
+
+    try:
+        written = room(tenant_id).writing(subject, value, "user_explicit", bound_asker())
+    except IdentityUnavailable as exc:
+        raise ChangeRefusedError("identity_unavailable") from exc
+    if written is None:
+        raise ChangeRefusedError("not_written")
+    return written
 
 
 def _decided_before_the_lock(conn: sqlite3.Connection, change_id: str, tenant_id: str) -> None:
@@ -415,11 +431,13 @@ def confirm(
     from kazma_core.memory.fact_names import users_names
 
     subject, predicate = users_names(row["subject"], row["predicate"])  # recorded so already; one rule
+    written = _confirmed_as_said(tenant, str(subject), str(row["new_value"]))
     result = mutate_belief(
-        conn, subject, predicate, row["new_value"], predicate_type="functional",
-        confidence=1.0, importance=4, extraction_method="user_explicit", tenant_id=tenant,
+        conn, written.subject, predicate, written.obj, predicate_type="functional",
+        confidence=1.0, importance=4, extraction_method=written.method, tenant_id=tenant,
         source_session=row["source_session"], source_turn=row["source_turn"],
         source_turn_uid=row["source_turn_uid"] or None, confirms_change=(change_id, actor), private=private,
+        said_by=written.said_by,
     )
     if result.get("blocked") or result.get("rejected") or result.get("error"):
         raise ChangeRefusedError("not_written")

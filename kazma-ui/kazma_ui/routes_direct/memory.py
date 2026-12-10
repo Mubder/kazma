@@ -60,6 +60,23 @@ def _every_word_match(query: str) -> str:
     return " AND ".join(groups)
 
 
+def _clear_refusal(tid: str) -> str | None:
+    """Why the person bound now may not clear space *tid*'s facts, else
+    None: a member's entry among them that is not theirs to close
+    (``speakers.may_change_fact``, asked through ``memory_api
+    ._change_refusal``). Blocking."""
+    from kazma_ui.memory_api import _change_refusal
+
+    conn = open_memory_db()
+    try:
+        entries = [str(r[0]) for r in conn.execute(
+            "SELECT DISTINCT subject FROM beliefs WHERE tenant_id = ? AND valid_until IS NULL "
+            "AND invalidated_at IS NULL AND subject LIKE 'member\\_%' ESCAPE '\\'", (tid,))]
+    finally:
+        conn.close()
+    return next((code for entry in entries if (code := _change_refusal(tid, entry))), None)
+
+
 __all__ = ["register_memory_routes"]
 
 
@@ -187,7 +204,13 @@ def register_memory_routes(self: Any) -> None:
                     {"error": f"Forbidden: cannot clear memory for tenant '{tid}'"},
                     status_code=403,
                 )
-
+        # In a shared space each member's own facts are theirs and the space
+        # owner's to close (speakers.may_change_fact, 2026-12): a clear that
+        # holds one the person bound now may not close is refused whole.
+        refused = _clear_refusal(tid)
+        if refused:
+            return JSONResponse({"error": refused, "code": refused},
+                                status_code=503 if refused == "identity_unavailable" else 403)
 
         conn = None
         ops = None
@@ -753,12 +776,23 @@ def register_memory_routes(self: Any) -> None:
     def _memory_v2_belief_invalidate(belief_id: str):
         """Soft-invalidate the caller's belief and best-effort remove its Neo4j edge.
 
-        Another tenant's id reads as not found. A plain ``def``: the write
-        is SQLite, and it ran on the event loop.
+        Another tenant's id reads as not found. In a shared space another
+        member's own fact is theirs and the space owner's to close
+        (``speakers.may_change_fact``: ``not_theirs``, 2026-12). A plain
+        ``def``: the write is SQLite, and it ran on the event loop.
         """
         from kazma_core.memory.hygiene import invalidate_belief
+        from kazma_ui.memory_api import _belief_change_refusal
 
-        return invalidate_belief(belief_id, remove_graph=True, tenant_id=_mem_tid())
+        tid = _mem_tid()
+        conn = open_memory_db()
+        try:
+            refused = _belief_change_refusal(conn, belief_id, tid)
+        finally:
+            conn.close()
+        if refused:
+            return {"ok": False, "error": refused, "code": refused, "belief_id": belief_id}
+        return invalidate_belief(belief_id, remove_graph=True, tenant_id=tid)
     @self.app.get("/api/memory/v2/entity-merges")
     def _memory_v2_entity_merges(limit: int = 50, offset: int = 0):
         """Pending entity merge quarantine list."""
