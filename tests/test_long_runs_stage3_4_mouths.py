@@ -75,6 +75,9 @@ _STOP_FILES = {
     "kazma-ui/kazma_ui/sse_chat/__init__.py": "web",
     "kazma-gateway/kazma_gateway/agent_handler/graph.py": "gateway",
     "kazma-core/kazma_core/spaces/departure_ends.py": "departure",
+    # The start pass stops the task of an asker who may no longer act
+    # (2026-12; tests/test_departed_work_does_not_resume.py).
+    "kazma-ui/kazma_ui/turn_resume.py": "departure",
 }
 
 _PACKAGES = (

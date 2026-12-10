@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Long tasks: notices reach their chat, and a departed person's task does not resume (2026-12-10)
+
+- A long task's paused notice, its question about an outcome a restart left unknown, and a child run's end note were meant for the chat app the task was asked in, but which chat that was had never been written down, so none of them reached Telegram, Discord or Slack. A task now keeps its chat from the turn that made it, and each notice reaches that chat in the task's own language, English or Arabic. A task asked on the web tells no chat app; its page shows it.
+- At start, a disabled person's cut turn and running long task went on (their tools refused, their model calls run), because only membership was checked. A turn or task now goes on only while its person may still act in its space: someone taken out, disabled or deleted, or a space being erased, has the task stopped with its research, swarm and crawl work instead, and an approval that expires no longer goes on as them. A task waiting on such a person is stopped too.
+- A departed person's task cut while a send was under way was parked and its question sent to their chat. It is now stopped first and nobody is asked; and no notice of a space's work reaches a person who may no longer act in it.
+
 ## Chats, research and sign-in sessions: another's id is not found (2026-12-10)
 
 - Renaming, archiving, restoring, pinning and unpinning a chat acted only on the caller's own chat store, so another space's chat was never changed, but its id was answered with 200 and an English "Session not found". Once Spaces is enforced these routes ask the one ownership check first and answer another space's chat, by its session or its thread id, as one that does not exist: 404, in the reader's language, the same answer as an id nobody has. With Spaces off they answer as before. Keeping a chat out of memory now gives the same not-found answer, in the reader's language too.

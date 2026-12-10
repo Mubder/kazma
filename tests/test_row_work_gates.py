@@ -40,7 +40,8 @@ INSTALL: dict[str, str] = {
     "kazma-ui/kazma_ui/turn_resume.py::_find_cut_turns":
         "lists every space's newest checkpoints at a start; each turn goes on as its own",
     "kazma-ui/kazma_ui/turn_resume.py::_resume_runtime_tasks":
-        "lists every space's running long tasks at a start; each task resumes as its asker in its own space",
+        "lists every space's open long tasks at a start; each task is stopped, waits or resumes as its asker "
+        "in its own space",
     "kazma-core/kazma_core/checkpoints_pg.py::open_postgres_checkpointer":
         "the checkpoint tables are made once, for every space",
     "kazma-core/kazma_core/config_store.py::ConfigStore._pg_access":
