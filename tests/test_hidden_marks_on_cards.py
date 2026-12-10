@@ -21,13 +21,15 @@ import unicodedata
 import pytest
 from kazma_ui.i18n import t
 
-RLO, PDF, ZWSP, ALM, RLM = "‮", "‬", "​", "؜", "‏"
+# Code points, never literal characters: a source file holding bidi controls
+# is the Trojan Source hazard (Bandit B613).
+RLO, PDF, ZWSP, ALM, RLM = chr(0x202E), chr(0x202C), chr(0x200B), chr(0x061C), chr(0x200F)
 TRICK = f"rm -rf ~/{RLO}txt.sh{PDF} notes"
 
 
 def _raw_hidden(text: str) -> list[str]:
     return [f"U+{ord(c):04X}" for c in text if unicodedata.category(c) == "Cf"
-            and c != "⁠"]  # the card's own cut mark (WORD JOINER) is Kazma's
+            and c != chr(0x2060)]  # the card's own cut mark (WORD JOINER) is Kazma's
 
 
 # ── the one rule ─────────────────────────────────────────────────────────

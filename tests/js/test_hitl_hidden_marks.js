@@ -54,7 +54,7 @@ function kazmaBidi() {
 }
 
 function hasRaw(html) {
-  return /[​-‏‪-‮⁦-⁩﻿]/.test(html);
+  return /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(html);
 }
 
 function pageWindow(lang, withBidi) {

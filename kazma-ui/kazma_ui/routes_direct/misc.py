@@ -891,7 +891,18 @@ def register_misc_routes(self: Any) -> None:
                         refusal_for_card, thread_id, "", _sampling_card)
                     if _not_theirs:
                         return _not_yours_response(thread_id, _not_theirs, _sampling_card)
-                if _sampling_card is not None and resolve_sampling_hitl(thread_id, approved):
+                # The request the answer names, and no other (2026-12): no
+                # id, no approve -- a retry approved the thread's next request.
+                _named_request = _body_interrupt_id(body)
+                if _sampling_card is not None and approved and not _named_request:
+                    from kazma_ui.i18n import current_language
+                    from kazma_ui.i18n import t as _t
+
+                    return _JSONResponse(
+                        {"ok": False, "status": "refused", "thread_id": thread_id, "sampling": True,
+                         "reason": "names_no_card", "error": _t("chat.approve_names_no_card", current_language())},
+                        status_code=409)
+                if _sampling_card is not None and resolve_sampling_hitl(thread_id, approved, _named_request):
                     return _JSONResponse(
                         {
                             "status": "ok",

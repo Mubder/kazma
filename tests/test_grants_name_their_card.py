@@ -24,6 +24,7 @@ from kazma_core.spaces.scope import bind_scope
 from kazma_ui.i18n import t
 
 import tests.test_approvals_reach_the_asker as asker_world
+from tests._source_segment import source_segment
 from tests.test_approvals_reach_the_asker import _as, _state, chat_paused, team  # noqa: F401 -- team is the fixture
 from tests.test_no_card_no_approve import _typed
 
@@ -213,7 +214,7 @@ def _granting_functions(sources: dict[str, str]) -> dict[str, str]:
             if around:
                 inner = max(around, key=lambda f: f.lineno)
                 if inner.name not in GRANTERS:
-                    found[f"{name}:{inner.name}"] = ast.get_source_segment(text, inner) or ""
+                    found[f"{name}:{inner.name}"] = source_segment(text, inner) or ""
     return found
 
 

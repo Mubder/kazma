@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock
 import pytest
 from kazma_ui.i18n import t
 
+from tests._source_segment import source_segment
 from tests.test_approvals_reach_the_asker import _as, _state, chat_paused, team  # noqa: F401 -- team is the fixture
 
 REPO = Path(__file__).resolve().parents[1]
@@ -59,6 +60,54 @@ def test_a_deny_may_name_no_card(team) -> None:
         got = _post(world, team, {"action": "deny"})
         assert got.status_code == 200, got.text
         assert _state(world.gates, world.gate) != "pending"
+
+
+# ── an MCP server's sampling request ─────────────────────────────────────
+
+
+@pytest.mark.real_features
+def test_a_sampling_approve_names_its_request(team, monkeypatch) -> None:
+    """A sampling request waits on the thread; an Approve naming none is
+    refused, one naming another request answers nothing, and its own name
+    answers it. A Deny may name none."""
+    from tests.test_approvals_review_fixes import _Sampling, _sampling_card
+
+    with chat_paused(team) as world, _Sampling(card := _sampling_card(team, world.thread)) as waiting:
+        bare = _post(world, team, {"action": "approve"})
+        assert bare.status_code == 409 and bare.json()["reason"] == "names_no_card", bare.text
+        assert not waiting.future.done()
+        _post(world, team, {"action": "approve", "interrupt_id": "sampling-another-request"})
+        assert not waiting.future.done(), "an answer to another request answers nothing"
+        named = _post(world, team, {"action": "approve", "interrupt_id": card["interrupt_id"]})
+        assert named.status_code == 200 and named.json().get("sampling") is True, named.text
+        assert waiting.future.result() is True
+    with chat_paused(team) as world, _Sampling(_sampling_card(team, world.thread)) as waiting:
+        assert _post(world, team, {"action": "deny"}).status_code == 200
+        assert waiting.future.result() is False
+
+
+def test_every_sampling_request_carries_its_own_id(monkeypatch) -> None:
+    import kazma_core.mcp.spec_client as sc
+
+    monkeypatch.setenv("KAZMA_MCP_SAMPLING", "1")
+    monkeypatch.setenv("KAZMA_MCP_SAMPLING_TIMEOUT", "5")
+    monkeypatch.setattr("kazma_core.safety.hitl.get_current_thread_id", lambda: "sampling-thread")
+
+    async def one() -> str:
+        task = asyncio.create_task(sc.handle_mcp_server_request("sampling/createMessage", {}, server_name="x"))
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            pending = sc.list_sampling_pending()
+            if pending:
+                iid = str(pending[0].get("interrupt_id") or "")
+                assert not sc.resolve_sampling_hitl("sampling-thread", True, "sampling-not-this-one")
+                assert sc.resolve_sampling_hitl("sampling-thread", False, iid)
+                await task
+                return iid
+        raise AssertionError("no sampling card")
+
+    first, second = asyncio.run(one()), asyncio.run(one())
+    assert first.startswith("sampling-") and second.startswith("sampling-") and first != second
 
 
 # ── a bus-bridge gate (a ``kazma mcp`` client waiting on the registry) ──
@@ -232,7 +281,7 @@ def _deciders(sources: dict[str, str]) -> dict[str, str]:
             around = [f for f in functions if f.lineno <= node.lineno <= (f.end_lineno or f.lineno)]
             if around:
                 inner = max(around, key=lambda f: f.lineno)
-                found[f"{name}:{inner.name}"] = ast.get_source_segment(text, inner) or ""
+                found[f"{name}:{inner.name}"] = source_segment(text, inner) or ""
     return found
 
 

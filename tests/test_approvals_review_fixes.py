@@ -80,7 +80,9 @@ def _sampling_card(team: Any, thread: str, who: str = "reem") -> dict[str, Any]:
 
     card = {"type": "hitl_approval", "kind": "mcp_sampling", "tool": "mcp_sampling",
             "tool_name": "mcp_sampling", "thread_id": thread,
-            "args": {"server": "notes", "preview": "hello"}, "message": "sample?"}
+            "args": {"server": "notes", "preview": "hello"}, "message": "sample?",
+            # The card's own id, as spec_client gives every request (2026-12).
+            "interrupt_id": f"sampling-{thread}"}
     with bind_scope(team.space, team.accounts[who]):
         card.update(spec_client._sampling_card_who())
     return card
@@ -113,12 +115,15 @@ def test_a_sampling_card_names_its_asker(team) -> None:
 
 
 def _sampling_answered_by_omar(team: Any) -> tuple[Any, bool]:
-    with chat_paused(team) as world, _Sampling(_sampling_card(team, world.thread)) as waiting:
-        got = world.client.post(f"/api/approve/{world.thread}", json={"action": "approve"},
+    card = None
+    with chat_paused(team) as world, _Sampling(card := _sampling_card(team, world.thread)) as waiting:
+        # Each answer names its card (2026-12: no id, no approve).
+        named = {"action": "approve", "interrupt_id": str(card.get("interrupt_id") or "")}
+        got = world.client.post(f"/api/approve/{world.thread}", json=named,
                                 headers=_as(team, "omar"))
         decided = waiting.future.done()
         if not decided:
-            mine = world.client.post(f"/api/approve/{world.thread}", json={"action": "approve"},
+            mine = world.client.post(f"/api/approve/{world.thread}", json=named,
                                      headers=_as(team, "reem"))
             assert mine.status_code == 200 and mine.json().get("sampling") is True, mine.text
             assert waiting.future.result() is True
@@ -667,11 +672,13 @@ def _bridge_gate(team: Any, world: Any) -> str:
 def test_the_bridge_gate_is_answered_only_by_its_asker(team) -> None:
     with chat_paused(team) as world:
         thread = _bridge_gate(team, world)
-        omars = world.client.post(f"/api/approve/{thread}", json={"action": "approve"},
+        # Each answer names its gate (2026-12: no id, no approve).
+        named = {"action": "approve", "gate_id": f"g-{thread}"}
+        omars = world.client.post(f"/api/approve/{thread}", json=named,
                                   headers=_as(team, "omar"))
         assert omars.status_code == 403 and omars.json()["code"] == "not_yours", omars.text
         assert _state(world.gates, f"g-{thread}") == "pending"
-        reems = world.client.post(f"/api/approve/{thread}", json={"action": "approve"},
+        reems = world.client.post(f"/api/approve/{thread}", json=named,
                                   headers=_as(team, "reem"))
         assert reems.status_code == 200 and reems.json().get("bridge") is True, reems.text
 
@@ -682,7 +689,7 @@ def test_control_the_bridge_gate_without_the_rule(team, monkeypatch) -> None:
     monkeypatch.setattr(hitl_answerers, "refusal_for_card", lambda *_a, **_k: (None, None))
     with chat_paused(team) as world:
         thread = _bridge_gate(team, world)
-        omars = world.client.post(f"/api/approve/{thread}", json={"action": "approve"},
+        omars = world.client.post(f"/api/approve/{thread}", json={"action": "approve", "gate_id": f"g-{thread}"},
                                   headers=_as(team, "omar"))
         assert omars.status_code == 200, omars.text
 

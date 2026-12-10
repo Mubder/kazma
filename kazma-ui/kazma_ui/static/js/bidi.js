@@ -359,7 +359,7 @@
   // hyphen, a tag) or would draw in another order (a right-to-left
   // override): every format character (Cf) and the blank Hangul fillers.
   // The server's twin is security/approval_args.visible_marks.
-  var HIDDEN_RE = /[\p{Cf}ᅟᅠㅤﾠ]/gu;
+  var HIDDEN_RE = /[\p{Cf}\u115F\u1160\u3164\uFFA0]/gu;
 
   /**
    * *text* with each such character written as a visible mark, and how many
