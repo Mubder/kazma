@@ -1861,7 +1861,8 @@ def _tell(primary: Any, ops: Any, client: _ScriptedClient, reply: Callable[[list
         said_on=said_on or said_on_iso(at, UTC), previous=previous, held=held))
     if raw:
         _apply_beliefs_to_v2(raw, primary, ops, stats=stats, session_id=session, turn=number,
-                             tenant_id=BENCH_TENANT, now=at, private=True, user_text=user, held=held)
+                             tenant_id=BENCH_TENANT, now=at, private=True, user_text=user, held=held,
+                             answer_text="", previous=previous)
 
 
 #: The changes waiting for the user in a private database, oldest first: the

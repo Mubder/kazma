@@ -83,6 +83,13 @@ Outside-workspace paths are **denied by default**. To open a folder with permiss
    install or data (its keys, its stores); the page says which rule a
    refused path broke.
 
+With Spaces on, folders outside the workspace and folder grants belong to the
+admin's personal space only. In any other space the file tools work in the
+space's own folder alone, so the card is not shown there and the agent asks
+for no grant. A person with Development in a shared space does not see the
+admin's folders, cannot list this machine's folders, and the space's bookmarks
+are its own.
+
 Session grants TTL ~1 hour; durable roots persist until removed. Read grants
 do not allow writes. See `kazma_core.workspace.path_policy`.
 

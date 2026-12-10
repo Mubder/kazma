@@ -1770,6 +1770,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تعذّرت الآن معرفة من يقرر في هذا. لم يتغيّر شيء؛ حاول مرة أخرى",
         "en": "Who may decide this could not be read right now. Nothing changed; try again",
     },
+    # 2026-12: a write on the Memory page names who said it in a shared space.
+    "memory.err.no_member": {
+        "ar": "سجّل الدخول بحسابك كعضو في هذه المساحة لتكتب في ذاكرتها. لم يُحفظ شيء",
+        "en": "Sign in as a member of this space to write to its memory. Nothing was saved",
+    },
+    "memory.err.member_entry": {
+        "ar": "مدخل العضو لا يحمل إلا ما يقوله هو؛ لا يُدمج فيه كيان آخر",
+        "en": "A member's entry holds only what they say; no other entity is merged into it",
+    },
+    "memory.page.some_refused": {
+        "ar": "بقي بعضها: معلومات عضو آخر لا ينساها إلا هو أو مالك المساحة",
+        "en": "Some were kept: another member's facts, which only they or the space's owner can forget",
+    },
     "memory.shared_notice": {
         "ar": "الذاكرة هنا مشتركة مع {names}.",
         "en": "Memory here is shared with {names}.",

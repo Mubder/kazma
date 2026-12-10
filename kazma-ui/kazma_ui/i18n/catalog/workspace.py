@@ -826,6 +826,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لا تستخدم أدوات الملفات في Kazma إلا مساحة العمل النشطة. والمجلد المدرج هنا يمكنها استخدامه أيضًا دون استئذان في كل مرة: قراءة فقط، أو قراءة وكتابة. وفي المحادثة يستأذن الوكيل لأي مجلد آخر.",
         "en": "Kazma's file tools use only the active workspace. A folder listed here they may use too, without asking each time: read only, or read and write. In chat, the agent asks for any other folder.",
     },
+    "workspace.extra_roots_not_here": {
+        "ar": "المجلدات خارج مساحة العمل خاصة بالمساحة الشخصية للمسؤول. في هذه المساحة لا تعمل أدوات الملفات إلا في مجلد المساحة نفسها.",
+        "en": "Folders outside the workspace belong to the admin's personal space. In this space the file tools work only in the space's own folder.",
+    },
+    "workspace.folders_not_yours": {
+        "ar": "لا يختار مجلدات هذا الجهاز إلا المسؤول.",
+        "en": "Only the admin chooses among this machine's folders.",
+    },
     "workspace.extra_roots_none": {
         "ar": "لا توجد مجلدات خارج مساحة العمل.",
         "en": "No folders outside the workspace.",

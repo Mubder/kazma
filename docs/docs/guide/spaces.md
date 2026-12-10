@@ -104,6 +104,12 @@ those of the spaces they are a member of only:
 - a finished answer's push notification, which goes to the devices of the
   person whose chat it is.
 
+In a shared space, memory keeps each member's facts about themselves apart
+too. What you tell Kazma about yourself, in a chat or on the Memory page, is
+filed as yours and names you. Only you and the space's owner can edit or
+forget a fact about you. What another member says about you is kept as
+their words, and never replaces your own.
+
 The admin's own Settings, `/config` and the agent's `config_read` show the
 install's settings and their own space's, never another space's, and none
 of Kazma's own records.
@@ -209,6 +215,12 @@ their own pages need: the model picker, the Skills list, their Dashboard,
 the Documents engines' status, the swarm's workflow check, and their own
 spaces' counts, members, export and leaving. The research readiness check
 and the crawl journal show each space its own jobs only.
+
+An API token below admin never acts as the owner inside a space either:
+once Spaces is on, it is refused every space's routes and live
+connections (chats, memory, files, approvals) and the person's own routes,
+and keeps only the A2A endpoint. Use an admin token for a script that
+works in your space.
 
 A password reset is never silent: it is recorded in the identity store's
 record, which cannot be edited without the edit showing, and the person is

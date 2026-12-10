@@ -207,7 +207,9 @@ API tokens are stored as SHA-256 hashes. The raw token is only returned once at 
 Each token acts with the role chosen when it was made (viewer, operator or
 admin; operator by default), and that role is enforced on every request
 whether or not the install has platform users. A token made before tokens
-had a role acts as an operator.
+had a role acts as an operator. Once Spaces is on, a token below admin is
+refused every space's routes and sockets and the person's own routes
+(`own_sign_in_only`), except the A2A endpoint.
 
 ## Password hashing
 

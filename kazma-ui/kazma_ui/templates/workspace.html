@@ -775,8 +775,9 @@
 
     <!-- Folders outside the workspace: durable path grants. The agent can
          use a folder listed here without asking; the API existed and the
-         docs pointed at a Settings control that did not (2026-09-28). -->
-    <div class="card ws-card">
+         docs pointed at a Settings control that did not (2026-09-28).
+         Only in the admin's own space: anywhere else none applies (2026-12). -->
+    <div class="card ws-card" x-show="extraRootsHere" x-cloak>
       <div class="card-header">
         <h3 class="card-title"><span class="ki" data-icon="folder-open" aria-hidden="true"></span> {{ t('workspace.extra_roots_title') }}</h3>
       </div>
@@ -964,6 +965,7 @@ function workspaceApp() {
     extraRootsLoaded: false,
     extraRootsSaving: false,
     extraRootsError: '',
+    extraRootsHere: true,
     newExtraRoot: { path: '', mode: 'read', label: '' },
 
     // What init() starts and destroy() ends (audit 2026-10-26 AUD-030).
@@ -1052,6 +1054,8 @@ function workspaceApp() {
 
     async loadExtraRoots() {
       const data = await window.kazmaGetJson('/api/workspace/extra-roots');
+      // Outside the admin's own space no extra folder applies: no card.
+      this.extraRootsHere = !(data && data.here === false);
       if (data && Array.isArray(data.extra_roots)) {
         this.extraRoots = data.extra_roots.map((r) => ({ path: r.path, mode: r.mode, label: r.label || '' }));
         this.extraRootsError = '';

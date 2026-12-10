@@ -90,17 +90,28 @@ def mint_livekit_token(
     ttl_seconds: int = 3600,
     config: LiveKitConfig | None = None,
 ) -> str:
-    """HS256 LiveKit access token (PyJWT). Raises ValueError if duplex is off."""
+    """HS256 LiveKit access token (PyJWT). Raises ValueError if duplex is off,
+    or when *identity* or *room* is not already a LiveKit name
+    (:func:`sanitize_room_name` would change it): the token is for exactly
+    the room and participant the caller names and returns, never a cut or
+    changed one (2026-12: a long room was cut here a second time, and the
+    room the route returned was not the token's). Each token has its own
+    ``jti``."""
     cfg = config or get_livekit_config()
     if not cfg.enabled:
         raise ValueError("LiveKit duplex is not configured")
-    ident = sanitize_room_name(identity) or "user"
-    room_name = sanitize_room_name(room)
+    ident = str(identity or "")
+    room_name = str(room or "")
+    for what, value in (("identity", ident), ("room", room_name)):
+        if sanitize_room_name(value) != value:
+            raise ValueError(f"the {what} is not a LiveKit name as given")
+    import secrets
+
     now = int(time.time())
     claims: dict[str, Any] = {
         "iss": cfg.api_key,
         "sub": ident,
-        "jti": ident,
+        "jti": secrets.token_hex(16),
         "name": (name or ident)[:64],
         "nbf": now - 10,
         "exp": now + max(60, int(ttl_seconds)),

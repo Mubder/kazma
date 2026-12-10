@@ -55,6 +55,7 @@ __all__ = [
     "forget_belief_source",
     "forget_chat",
     "forget_episode",
+    "forget_fact",
     "finish_old_tombstones",
     "APPROVED_FORGET",
     "fact_kept_out",
@@ -1406,10 +1407,10 @@ def _forget_given_days(conn: sqlite3.Connection, *, tenant_id: str | None, keys:
     return changed
 
 
-def _ledgered_days(conn: sqlite3.Connection) -> int:
+def _ledgered_days(conn: sqlite3.Connection) -> list[str]:
     """The days turns the ledger forgot gave to facts still held, taken back
     (:func:`enforce_ledger`): a fact pass that read its turn before the forget
-    landed wrote one after it."""
+    landed wrote one after it. Returns the ids of the facts it changed."""
     from kazma_core.memory.fact_days import metadata_of
 
     given: set[tuple[str, str, int]] = set()
@@ -1433,23 +1434,23 @@ def _ledgered_days(conn: sqlite3.Connection) -> int:
                                str(source[TURN_UID])))
                 else:
                     given.add((space_of_record(tenant), str(source["session"]), int(source["turn"])))
-    taken = 0
+    taken: list[str] = []
     for tenant, key, turn, uid in sorted(named):
         keys = list(dict.fromkeys([key, *chat_keys(key, tenant_id=tenant)]))
         if uid in forgotten_turn_uids(conn, tenant_id=tenant, keys=keys):
             token = _OF_TURN.set(uid)
             try:
-                taken += len(_forget_given_days(conn, tenant_id=tenant, keys=keys, turn=turn))
-                taken += len(_reopen_replaced(conn, tenant_id=tenant, keys=keys, turn=turn))
+                taken += _forget_given_days(conn, tenant_id=tenant, keys=keys, turn=turn)
+                taken += _reopen_replaced(conn, tenant_id=tenant, keys=keys, turn=turn)
             finally:
                 _OF_TURN.reset(token)
     for tenant, key, turn in sorted(given):
         keys = list(dict.fromkeys([key, *chat_keys(key, tenant_id=tenant)]))
         until = _ledger_until(conn, tenant_id=tenant, keys=keys, turn=turn)
         if until:
-            taken += len(_forget_given_days(conn, tenant_id=tenant, keys=keys, turn=turn, until=until))
-            taken += len(_reopen_replaced(conn, tenant_id=tenant, keys=keys, turn=turn, until=until))
-    return taken
+            taken += _forget_given_days(conn, tenant_id=tenant, keys=keys, turn=turn, until=until)
+            taken += _reopen_replaced(conn, tenant_id=tenant, keys=keys, turn=turn, until=until)
+    return list(dict.fromkeys(taken))
 
 
 #: The full-text indexes over memory text (``memory_stores``: erase "index").
@@ -1734,6 +1735,26 @@ def _after_facts(
     return remote
 
 
+def _facts_gone_everywhere(conn: sqlite3.Connection, owners: dict[str, str]) -> list[bool]:
+    """After the commit, what facts forgotten by id -- not by their turn or
+    chat (:func:`_after_facts`) -- left outside the memory database: the
+    Postgres mirror gets the tombstone, the remote vector index loses each
+    fact's vector (retried each pass when it fails), and the audit log loses
+    their values (``_redact_audit``, the event kept). For the facts the
+    convergence pass sweeps late, a member's entry forgotten and old
+    tombstones finished: each emptied the row alone, and the audit log and
+    the remote index kept the value (2026-12). *owners*: each fact's id and
+    the space it was read in by its caller (its remote vector is deleted
+    there). Returns whether each remote delete went."""
+    if not owners:
+        return []
+    ids = list(owners)
+    _remirror_facts(conn, ids)
+    remote = [_delete_remote_vector(conn, bid, owners[bid]) for bid in ids]
+    _scrub_ops(ids, keys=[], turn=None, space=None)
+    return remote
+
+
 def _delete_remote_vector(conn: sqlite3.Connection, eid: str, tenant_id: str) -> bool:
     """The vector a remote index holds for the memory. The local copy went with
     the tombstone (``embedding = NULL``)."""
@@ -1826,6 +1847,53 @@ def forget_belief_source(belief_id: str, *, tenant_id: str) -> dict[str, Any]:
     return {"ok": all(r.get("ok", True) for r in results), "episodes_forgotten": episodes,
             "source_turn": source, "repeated_value": [e for e in episodes if e not in source],
             "chat": session, "turn": int(turn) if turn is not None else None}
+
+
+def forget_fact(belief_id: str, *, tenant_id: str) -> dict[str, Any]:
+    """Forget one fact the user asked to forget, by its id, as a forgotten
+    turn's facts go: no longer current and without its subject, predicate,
+    value, vector or edit history, its archived copy and its changes too;
+    after the commit the full-text index, the mirror, the remote vector
+    index and the audit log follow (:func:`_apply_mentions`).
+
+    For "forget this fact" in chat (``memory_invalidate`` with
+    ``forget_source_turn``): the tool ended the fact
+    (``hygiene.invalidate_belief``) and forgot the turn it came from, so a
+    fact with no source turn -- a note, a link, an import -- kept its value,
+    vector, index words and audit rows (2026-12). Whatever its turn, the
+    fact itself now goes.
+
+    Journaled first as a forget by ids (kind ``mentions``: the fact's id,
+    never its text), so a restore of an older memory database forgets it
+    again. Idempotent. *tenant_id* is the caller's: another space's fact
+    reads as not found."""
+    from kazma_core.memory import forget_journal
+
+    bid = (belief_id or "").strip()
+    if not bid:
+        return {"ok": False, "error": "belief_id required"}
+    caller = space_named_or_bound(tenant_id)
+    conn = _open()
+    try:
+        only = narrowed_to(caller)  # the caller's own fact, in the statement (Spaces S1-35)
+        row = conn.execute(
+            "SELECT tenant_id FROM beliefs WHERE id = ? AND (? IS NULL OR tenant_id = ?)", (bid, only, only),
+        ).fetchone()
+        if row is None or (not sees_every_tenant(caller) and space_of_record(row["tenant_id"]) != caller):
+            return {"ok": False, "error": "not_found"}
+        owner = space_of_record(row["tenant_id"])
+        archived = [str(r[0]) for r in conn.execute(
+            "SELECT id FROM beliefs_archive WHERE id = ? AND tenant_id = ?", (bid, owner))]
+        found: dict[str, Any] = {"facts": [bid], "archived": archived, "keep_out": []}
+        seq = forget_journal.append("mentions", tenant_id=owner, detail=json.dumps(_journal_detail(
+            {**found, "entities": []}, owner)))
+        applied = _apply_mentions(conn, tenant=owner, found=found)
+        forget_journal.mark_applied(conn, seq)
+        conn.commit()
+    finally:
+        conn.close()
+    logger.info("[forget] fact %s of %s forgotten by its id", bid, owner)
+    return {"ok": True, "fact_forgotten": bid, "remote_pending": not applied["remote_deleted"]}
 
 
 def mention_too_short(text: str | None) -> int | None:
@@ -2110,8 +2178,10 @@ def forget_mentions(text: str, *, tenant_id: str, forms: object = None, approved
     found["keep_out"] = keep_out
     about_me = seen.about_me_holds(needle)
     if not any(v for k, v in found.items() if k != "keep_out") and not lessons_found:
+        # Memory holds none of it; a task record still may, and is read the
+        # same (2026-12: this returned first, and the record kept the words).
         return {"ok": False, "error": "nothing_holds_it", "lessons_removed": 0, "about_me_holds_it": about_me,
-                "own_only": seen.own_only}
+                "own_only": seen.own_only, "task_records": _scrub_task_records(needle, caller)}
     seq = forget_journal.append("mentions", tenant_id=caller,
                                 detail=json.dumps({**_journal_detail(found, caller), "project_parts": project_parts}))
     memory_results = [forget_episode(eid, tenant_id=caller, by="user") for eid in found["episodes"]]
@@ -2125,18 +2195,7 @@ def forget_mentions(text: str, *, tenant_id: str, forms: object = None, approved
     from kazma_core.skills.self_improvement import forget_lessons
 
     lessons = forget_lessons(lessons_found, tenant_id=caller)
-    from kazma_core.agent.task_ledger import scrub_ledger_for_forget
-    from kazma_core.agent.task_runtime_config import task_runtime_enabled
-
-    # The needle reads text as a forget does (folded: its pattern alone
-    # never matched a capital or a vowel mark, so a task record holding
-    # "Zephyrine" kept it, 2026-12), its chosen forms only.
-    scrub_ledger_for_forget(
-        text_matcher=needle.in_text,
-        tenant_id=caller,
-        reason="forgotten",
-        runtime_only=not task_runtime_enabled(),
-    )
+    task_records = _scrub_task_records(needle, caller)
     logger.info("[forget] mentions: %d memor%s, %d fact(s), %d summar%s and %d entit%s forgotten for "
                 "tenant %s", len(found["episodes"]), "y" if len(found["episodes"]) == 1 else "ies",
                 len(found["facts"]) + len(found["archived"]), len(found["summaries"]),
@@ -2156,7 +2215,29 @@ def forget_mentions(text: str, *, tenant_id: str, forms: object = None, approved
         "remote_pending": not applied["remote_deleted"],
         "about_me_holds_it": about_me,
         "own_only": seen.own_only,
+        "task_records": task_records,
     }
+
+
+def _scrub_task_records(needle: Any, caller: str) -> int:
+    """Empty every task record of *caller*'s space that holds a chosen form of
+    *needle*, whatever memory held (``task_ledger.scrub_ledger_for_forget``;
+    its child runs are asked to stop). The needle reads text as a forget
+    does (folded: its pattern alone never matched a capital or a vowel mark,
+    so a task record holding "Zephyrine" kept it, 2026-12), its chosen forms
+    only. A record's values are items, one to a line, not prose: a capital
+    that starts one is the word in its own case, never a sentence's start (a
+    finding that was the name alone was read as "^Zephyrine", a form no
+    forget chose by default). Returns how many records it emptied."""
+    from kazma_core.agent.task_ledger import scrub_ledger_for_forget
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+    return scrub_ledger_for_forget(
+        text_matcher=lambda text: needle.in_text(text, prose=False),
+        tenant_id=caller,
+        reason="forgotten",
+        runtime_only=not task_runtime_enabled(),
+    )
 
 
 def _keep_outs(conn: sqlite3.Connection, seen: Any, needle: Any, fact_ids: list[str],
@@ -2397,17 +2478,18 @@ def finish_old_tombstones(conn: sqlite3.Connection, *, limit: int = 500) -> int:
     (the memory framework audit's F5): empty them, archived copies too. A
     maintenance step (``converge``); with none left, two SELECTs."""
     rows = conn.execute(
-        "SELECT id FROM beliefs WHERE object = '' AND (subject != '' OR predicate != '') "
+        "SELECT id, tenant_id FROM beliefs WHERE object = '' AND (subject != '' OR predicate != '') "
         "AND json_valid(metadata_json) AND json_extract(metadata_json, '$.forgotten') IS NOT NULL LIMIT ?",
         (int(limit),),
     ).fetchall()
     ids = [str(r[0]) for r in rows]
+    owners = {str(r[0]): space_of_record(r[1]) for r in rows}
     if ids:
         marks = ",".join("?" for _ in ids)
         conn.execute(f"UPDATE beliefs SET subject = '', predicate = '' WHERE id IN ({marks})", ids)  # nosec B608 - placeholders only
     archived = _rows_or_none(
         conn,
-        "SELECT id, original_belief_json FROM beliefs_archive WHERE json_valid(original_belief_json) "
+        "SELECT id, original_belief_json, tenant_id FROM beliefs_archive WHERE json_valid(original_belief_json) "
         "AND json_extract(original_belief_json, '$.object') = '' "
         "AND (json_extract(original_belief_json, '$.subject') != '' "
         "OR json_extract(original_belief_json, '$.predicate') != '') "
@@ -2415,11 +2497,12 @@ def finish_old_tombstones(conn: sqlite3.Connection, *, limit: int = 500) -> int:
         f"LIMIT {int(limit)}",
     )
     scrubbed = _scrub_archived_rows(conn, archived, now=time.time()) if archived else []
+    owners.update({str(r[0]): space_of_record(r[2]) for r in archived if str(r[0]) in scrubbed})
     if not ids and not scrubbed:
         return 0
     purge_search_index(conn)
     conn.commit()
-    _remirror_facts(conn, ids)
+    _facts_gone_everywhere(conn, owners)
     logger.info("[forget] %d older forgotten fact(s) lost their subject and predicate", len(ids) + len(scrubbed))
     return len(ids) + len(scrubbed)
 
@@ -2462,7 +2545,7 @@ def forget_entry(entry_id: str, *, tenant_id: str, conn: sqlite3.Connection | No
             "WHERE tenant_id = ? AND subject = ?",
             (owner, entry_id),
         ).fetchall()
-        changed = _forget_fact_rows(conn, rows, now=now)
+        _forget_fact_rows(conn, rows, now=now)
         archived = conn.execute(
             "UPDATE beliefs_archive SET original_belief_json = '{}' WHERE tenant_id = ? "
             "AND json_extract(original_belief_json, '$.subject') = ?",
@@ -2471,11 +2554,16 @@ def forget_entry(entry_id: str, *, tenant_id: str, conn: sqlite3.Connection | No
         # The entry itself: no fact is filed under it now. A member who comes
         # back starts from nothing.
         conn.execute("DELETE FROM entities WHERE tenant_id = ? AND id = ?", (owner, entry_id))
+        if rows:
+            # FTS5 keeps a changed row's words until a merge (2026-12: an
+            # entry's forget left them in the index).
+            purge_search_index(conn)
         if seq is not None:
             forget_journal.mark_applied(conn, seq)
         conn.commit()
-        _remirror_facts(conn, changed)
-        remote = [_delete_remote_vector(conn, bid, owner) for bid in [str(r["id"]) for r in rows]]
+        # The mirror, the remote vectors and the audit log's values (2026-12:
+        # the audit log kept them).
+        remote = _facts_gone_everywhere(conn, {str(r["id"]): owner for r in rows})
         logger.info("[forget] entry %s of %s: %d fact(s) forgotten", entry_id, owner, len(rows))
         return {"ok": True, "facts": [str(r["id"]) for r in rows], "archived": int(archived or 0),
                 "remote_pending": not all(remote)}
@@ -2671,17 +2759,6 @@ def forget_chat(
             facts += int(one.get("facts_forgotten") or 0)
             taken_back += int(one.get("days_taken_back") or 0)
             lessons += int(one.get("lessons_removed") or 0)
-        # Scrub task_ledgers.db content columns for every key of this chat
-        # (Spec section 8: forgotten text never leaks back through the ledger).
-        from kazma_core.agent.task_ledger import scrub_ledger_for_forget
-        from kazma_core.agent.task_runtime_config import task_runtime_enabled
-
-        scrub_ledger_for_forget(
-            thread_ids=keys,
-            tenant_id=caller,
-            reason="forgotten",
-            runtime_only=not task_runtime_enabled(),
-        )
         # What the agent noted during the chat in turns that left no memory of
         # their own, and every fact naming the chat whatever its turn.
         # Declared: None follows sees_every_tenant. Before Spaces is enforced the
@@ -2722,6 +2799,19 @@ def forget_chat(
             for note in notes:
                 _delete_remote_vector(conn, note, note_tenants.get(note, caller))
         _after_facts(conn, owner=owner, changed=[*chat_facts, *days, *reopened], keys=keys, turn=None)
+        # Scrub task_ledgers.db content columns for every key of this chat
+        # (Spec section 8: forgotten text never leaks back through the
+        # ledger), and stop the work it still runs. After the commit: it asks
+        # each running child to stop, never under the memory write lock.
+        from kazma_core.agent.task_ledger import scrub_ledger_for_forget
+        from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+        scrub_ledger_for_forget(
+            thread_ids=keys,
+            tenant_id=caller,
+            reason="forgotten",
+            runtime_only=not task_runtime_enabled(),
+        )
         # Every lesson the chat taught, a turn with no memory of its own
         # included (roadmap theme 5); before the entry is marked applied.
         from kazma_core.skills.self_improvement import forget_lessons_from
@@ -3015,7 +3105,7 @@ def enforce_ledger(conn: sqlite3.Connection, *, limit: int = 200) -> dict[str, i
     # fact pass that read the turn before its forget landed (audit
     # 2026-10-26 AUD-010). The episode sweep above never looked at facts.
     # Never one the turn that took its number after an undo stated.
-    facts = 0
+    swept: dict[str, str] = {}  # each fact swept, and the space it was read in
     # A fact of a turn with an id: that id's, whenever it was written (a fact
     # pass that read the turn before its forget landed writes it after).
     fact_uid = _FACT_TURN_UID.replace("metadata_json", "b.metadata_json")
@@ -3028,8 +3118,9 @@ def enforce_ledger(conn: sqlite3.Connection, *, limit: int = 200) -> dict[str, i
         keys = list(dict.fromkeys([str(key), *chat_keys(str(key), tenant_id=space_of_record(tenant))]))
         named = _OF_TURN.set(str(uid))
         try:
-            facts += len(_forget_turn_facts(conn, tenant_id=space_of_record(tenant), keys=keys, turn=int(turn),
-                                            now=time.time()))
+            swept.update(dict.fromkeys(_forget_turn_facts(
+                conn, tenant_id=space_of_record(tenant), keys=keys, turn=int(turn), now=time.time()),
+                space_of_record(tenant)))
         finally:
             _OF_TURN.reset(named)
     # A fact of a turn from before ids: of that number, with no id; one
@@ -3048,10 +3139,10 @@ def enforce_ledger(conn: sqlite3.Connection, *, limit: int = 200) -> dict[str, i
         keys = list(dict.fromkeys([str(key), *chat_keys(str(key), tenant_id=owner)]))
         question = _SPARED.set(_spared_questions(conn, owner=owner, keys=keys, turn=int(turn), sha=str(sha or "")))
         try:
-            facts += len(_forget_turn_facts(
+            swept.update(dict.fromkeys(_forget_turn_facts(
                 conn, tenant_id=owner, keys=keys, turn=int(turn), now=time.time(),
                 until=_ledger_until(conn, tenant_id=owner, keys=keys, turn=int(turn)),
-            ))
+            ), owner))
         finally:
             _SPARED.reset(question)
     days = _ledgered_days(conn)
@@ -3062,11 +3153,19 @@ def enforce_ledger(conn: sqlite3.Connection, *, limit: int = 200) -> dict[str, i
         (FORGOTTEN_TIER,),
     )]
     summaries = on_turns_forgotten(conn, stale, only_active=True) if stale else []
+    if swept or days:
+        purge_search_index(conn)
     conn.commit()
+    # After the commit, what a swept fact left outside this database: its
+    # remote vector and its value in the audit log (2026-12: the sweep
+    # emptied the row alone), and the mirror of every fact it changed.
+    _facts_gone_everywhere(conn, swept)
+    _remirror_facts(conn, days)
+    facts = len(swept)
     if forgotten or summaries or facts or days:
         logger.warning("[forget] the ledger refused %d stored memorie(s), %d fact(s), %d day(s) given to a fact and "
-                       "%d active summarie(s): applied", forgotten, facts, days, len(summaries))
-    return {"memories": forgotten, "facts": facts + days, "summaries": len(summaries)}
+                       "%d active summarie(s): applied", forgotten, facts, len(days), len(summaries))
+    return {"memories": forgotten, "facts": facts + len(days), "summaries": len(summaries)}
 
 
 @install_statements("forget convergence: every space's pending forgets; each row in its own space")

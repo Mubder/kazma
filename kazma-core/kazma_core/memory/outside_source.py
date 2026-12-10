@@ -53,6 +53,7 @@ __all__ = [
     "episode_sources",
     "memory_tag",
     "turn_sources",
+    "text_holds",
     "users_words_hold",
     "holds_outside",
     "holds_outside_memory",
@@ -563,11 +564,20 @@ def users_words_hold(value: str | None, text: str | None, *, names: object = ())
     tail."""
     from kazma_core.memory.own_words import own_words
 
+    return text_holds(value, own_words(_users_words(text)), names=names)
+
+
+def text_holds(value: str | None, text: str | None, *, names: object = ()) -> bool:
+    """Whether *text*, as it is written -- a reply, a quote, a fence and all
+    -- holds *value*, by :func:`users_words_hold`'s rule (written alike, or
+    most of its content words; a one-word Arabic value whole). Where a value
+    the model read came from when the user's own words do not hold it
+    (``belief_extractor._said_by_the_user``, 2026-12)."""
     value = str(value or "").strip()
-    if not value:
+    if not value or not text:
         return False
     known = _name_words(names)
-    mine = own_words(_users_words(text))
+    mine = str(text)
     if _one_arabic_word(value):
         return _holds_one_word(value, mine, known)
     if _written_alike(_compact(value), mine, known):

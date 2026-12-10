@@ -85,7 +85,13 @@
   at most 500, the oldest read dropped), the list says `read` per item, the
   badge counts the unread, read news (a success or information) leaves the
   bell and a read problem stays dimmed until it is fixed; "Mark all as read"
-  marks the rest. Gates: `tests/test_notification_reads.py`, the store's half
+  marks the rest. Once Spaces is enforced the marks are each person's own
+  (2026-12): the owner's under that key, every other account's under
+  `system.notifications.read_by`, at most 500 each, none for work with no
+  account bound; one install list let a member push the owner's marks out.
+  Gate: `tests/test_bell_reads_per_person.py` (every own route a member
+  writes through, declared with where it keeps that person's own).
+  Gates: `tests/test_notification_reads.py`, the store's half
   in `tests/js/test_bell_links.js` (the old count as the control), the
   browser walk in `tests/e2e/test_bell_opens_the_page.py`.
 - **The side menu is one catalog, arranged by each person** (2026-12-04, the

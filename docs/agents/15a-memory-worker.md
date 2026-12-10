@@ -180,6 +180,20 @@ turn path and dropped them. Gate: `tests/test_memory_io_outside_locks.py`
 finds the database free and no memory lock held; one embedding per write; the
 forget race; a gate on local upserts; each with its negative control).
 
+**D3. Every task the memory package starts is a `spawn_background` task**
+(2026-12): the queue's poll loop (`memory-queue-worker`) and lease renewal
+(`memory-queue-lease-renewal`), each handler it runs (`memory-task:<type>:<id>`)
+and every scheduler `start_memory_worker` starts (`memory-scheduler:*`). They
+were bare `create_task` calls kept in module sets: the stop's
+`drain_background` never saw them, a dying scheduler said so only when its
+task was collected, and none had a name. Now the drain cancels the loops
+before `stop_memory_worker` runs (no row is claimed during the rest of the
+stop) and waits its bound for a running handler. Gate:
+`tests/test_memory_tasks_are_retained.py` (each one in `background_tasks()`
+under its name and ended by the drain; no `create_task` or `ensure_future`
+anywhere in `kazma_core/memory`, the old worker's lines as the negative
+control).
+
 **E. The split-DB design is load-bearing.** `memory_state.db` (hot reads:
 beliefs, episodes, entities, procedural DAGs) is isolated from
 `memory_ops.db` (cold writes: task queue, audit log) precisely so background

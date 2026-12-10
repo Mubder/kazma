@@ -26,6 +26,7 @@ from pydantic import BaseModel
 from kazma_core.errors import described_error, refusal_message, safe_error, validation_error
 from kazma_core.http_tls import shared_ssl_context
 from kazma_core.security.child_env import tool_child_env
+from kazma_core.security.url_credentials import mask_url_userinfo
 
 logger = logging.getLogger(__name__)
 
@@ -364,10 +365,14 @@ async def github_status() -> JSONResponse:
 
     slug_info = parse_github_slug(remote_url)
     if not slug_info:
+        # A remote the repository wrote may carry a password or a token in
+        # its address; it is shown without either (2026-12: a remote that
+        # failed the GitHub pattern was echoed whole).
+        shown = mask_url_userinfo(remote_url)
         return JSONResponse({
             "is_github": False,
-            "remote_url": remote_url,
-            "error": f"Failed to parse GitHub owner/repo from remote URL: {remote_url}"
+            "remote_url": shown,
+            "error": f"Failed to parse GitHub owner/repo from remote URL: {shown}"
         })
 
     owner, repo = slug_info

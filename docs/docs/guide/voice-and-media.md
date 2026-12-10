@@ -82,6 +82,11 @@ cancellation — **not** a server media plane and not a second brain; the
 LangGraph `/ws/voice` loop still owns the conversation. Telegram / Discord /
 Slack are still voice notes.
 
+Each room is yours alone: its name is made from the space, your account and
+the chat, so nobody else -- in another space or in a space you share -- can
+ask for it. The participant is your account (the page cannot choose another
+name), and a room token can be used to join for five minutes.
+
 The LiveKit browser client ships with Kazma (`livekit-client` 2.23.0, Apache-2.0,
 in `kazma-ui/kazma_ui/static/vendor/livekit/`, its version, source and SHA-256 in
 `vendored.json`; rebuilt with `scripts/vendor_livekit.py`): nothing is loaded

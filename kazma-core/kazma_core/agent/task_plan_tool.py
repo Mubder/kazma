@@ -46,8 +46,17 @@ _PLAN_WRITE = threading.Lock()
 
 
 def _persist(store: Any, led: TaskLedger) -> None:
-    """Save the ledger, then tell the mouth that is showing the plan."""
-    store.save(led)
+    """Save the ledger, then tell the mouth that is showing the plan.
+
+    A save the store refuses -- the task was forgotten, stopped or aborted
+    after this copy was read (``TaskLedgerStore.save`` is False) -- wrote
+    nothing, and the call says so (:class:`RefusedBeforeEffect`). The model
+    was told ``ok: true`` and went on planning a task that no longer
+    existed (2026-12)."""
+    if not store.save(led):
+        raise RefusedBeforeEffect(
+            "Error: this task was stopped or forgotten while the plan was being changed; nothing was "
+            "written. Do not continue it: answer the user, or start again only if they ask.")
     from kazma_core.agent.plan_card import notify_plan
 
     notify_plan(led.thread_id)

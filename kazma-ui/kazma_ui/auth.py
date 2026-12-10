@@ -1473,6 +1473,17 @@ TOKEN_MAY_ASK: dict[tuple[str, str], str] = {
 }
 
 
+#: A space's routes (``route_scopes`` SPACE) an API token below admin may
+#: still ask once Spaces is enforced, with why. Every API token is the
+#: owner's account, so on a space's route it read and wrote the owner's
+#: chats, memory and files, and answered the owner's approval cards as the
+#: owner (2026-12); only another agent's own endpoint is left to it.
+TOKEN_MAY_ASK_IN_SPACE: dict[tuple[str, str], str] = {
+    ("POST", "/api/a2a"): "another agent's request (A2A), which the A2A guide gives a token for: one "
+    "read-only turn with read tools only, nothing written to memory, no approval card",
+}
+
+
 def token_below_admin(principal: dict[str, Any] | None) -> bool:
     """Whether *principal* is an API token below admin. Every API token is the
     owner's account (``space_binding.account_of``), so such a one never acts
@@ -1483,30 +1494,37 @@ def token_below_admin(principal: dict[str, Any] | None) -> bool:
 
 def token_acts_for_the_owner(principal: dict[str, Any] | None, path: str, method: str = "GET") -> bool:
     """Whether *principal* is an API token below admin asking a route of the
-    signed-in person's own account (``route_scopes`` ACCOUNT), once Spaces
-    is enforced (the stage 3 review's account-route class).
+    signed-in person's own account (``route_scopes`` ACCOUNT) or of a space
+    (SPACE, a socket included), once Spaces is enforced (the stage 3
+    review's account-route class; the space routes since 2026-12).
 
     Every API token is the owner's account (``space_binding.account_of``),
     so on these routes a token acts as the owner whatever its role: an
     operator token -- one handed to another agent for A2A, say -- linked a
     chat app as the admin (H1), marked the owner's notices read, subscribed
     its own endpoint to the owner's answers and approval cards, cleared the
-    owner's bell. Only a person's own sign-in (a browser session), the
-    shared secret and an admin token act there; a route in
-    :data:`TOKEN_MAY_ASK` is excepted. Before Spaces nothing changes. Reads
-    nothing but memory."""
+    owner's bell; on a space's routes it read the owner's chats and memory,
+    ran turns with the owner's host tools and approved their cards as the
+    owner. Only a person's own sign-in (a browser session), the shared
+    secret and an admin token act there; a route in :data:`TOKEN_MAY_ASK`
+    or :data:`TOKEN_MAY_ASK_IN_SPACE` is excepted. Before Spaces nothing
+    changes. Reads nothing but memory."""
     if not token_below_admin(principal):
         return False
     from kazma_core.spaces.scope import spaces_enforced
 
     if not spaces_enforced():
         return False
-    from kazma_ui.route_scopes import ACCOUNT, scope_of
+    from kazma_ui.route_scopes import ACCOUNT, SPACE, scope_of
 
     verb = (method or "GET").upper()
-    if scope_of(verb, path) != ACCOUNT:
-        return False
-    return (verb, path.rstrip("/") or "/") not in TOKEN_MAY_ASK
+    asked = (verb, path.rstrip("/") or "/")
+    route_scope = scope_of(verb, path)
+    if route_scope == ACCOUNT:
+        return asked not in TOKEN_MAY_ASK
+    if route_scope == SPACE:
+        return asked not in TOKEN_MAY_ASK_IN_SPACE
+    return False
 
 
 #: The install's routes (``route_scopes`` INSTALL) a principal below admin
@@ -1608,11 +1626,11 @@ def _role_refusal(principal: dict[str, Any] | None, path: str, method: str, *,
     if principal_allows(who, path, method):
         return None
     if token_acts_for_the_owner(who, path, method):
-        logger.warning("[RBAC] an API token (role=%s) was refused on the person's own route %s %s",
-                       who.get("role") or "viewer", method, path)
+        logger.warning("[RBAC] an API token (role=%s) was refused on a person's own or a space's "
+                       "route %s %s", who.get("role") or "viewer", method, path)
         return Response(
-            content=('{"ok":false,"error":"own_sign_in_only","message":"This is the signed-in '
-                     'person\'s own account: it answers their own sign-in, never a token."}'),
+            content=('{"ok":false,"error":"own_sign_in_only","message":"This answers a person\'s '
+                     'own sign-in, never an API token below admin."}'),
             status_code=403,
             media_type="application/json",
         )
