@@ -43,6 +43,7 @@ secrets/
 **/*.key
 **/*.token
 **/meta.env
+**/.kazma-pg-upgrade.json
 # Keys, a migration bundle (the vault and its key), the owner's local
 # configuration, a data folder at any depth and the memory repair copies
 # (store_registry.REPAIR_COPY_SUFFIXES): .gitignore keeps each out of git,

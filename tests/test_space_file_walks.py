@@ -536,6 +536,7 @@ REVIEWED: dict[str, frozenset[str]] = {
         "kazma-core/kazma_core/documents/retention.py::DocumentGarbageCollector._sweep_scratch",
     }),
     "another folder: a database's, the engine's, a package's, Kazma's own code": frozenset({
+        "kazma-core/kazma_core/store_registry.py::_secret_folders",
         "kazma-cli/kazma_cli/setup.py::_holds_files",
         "kazma-cli/kazma_cli/update.py::_cleanup_broken_distributions",
         "kazma-cli/kazma_cli/update.py::_vector_memory_data_present",
@@ -555,6 +556,12 @@ REVIEWED: dict[str, frozenset[str]] = {
     }),
     "the admin's folder picker: the names of one folder": frozenset({
         "kazma-core/kazma_core/backup/folder_copy.py::browse",
+        # A person other than the admin is refused before it (2026-12).
+        "kazma-gateway/kazma_gateway/routers/workspace.py::create_workspace_select_router.suggest_dirs",
+    }),
+    "the workspace tree: names and sizes; every entry's real path is checked inside the root, so a "
+    "link out of it is skipped, never entered or named": frozenset({
+        "kazma-gateway/kazma_gateway/routers/workspace.py::_scan_tree",
     }),
     "the projects folder's own folders, one level: a linked folder is skipped, never entered or named":
         frozenset({

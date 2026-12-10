@@ -262,6 +262,15 @@
     the owner's notices and could subscribe its endpoint to the owner's
     answers. Gate: `tests/test_account_routes_own_sign_in.py` (every
     ACCOUNT route of the built app; the rule taken out as the control).
+  - **No API token acts as the owner in a space** (2026-12, the same rule):
+    every SPACE route and every socket (`space_binding.space_for_socket`)
+    refuses an API token below admin too; `auth.TOKEN_MAY_ASK_IN_SPACE`
+    declares the one left, `POST /api/a2a`, with why. An operator token
+    read the owner's chats and memory, ran turns with the owner's host
+    tools and answered the owner's cards as the owner. Gate:
+    `tests/test_space_routes_refuse_tokens.py` (every SPACE route and socket
+    of the built app; an open page shell must answer a caller with no
+    credential the same; the rule taken out as the controls).
   - **The switch adopts only what was the owner** (M1,
     `chat_links.owner_link_plan`, `_was_the_owner`): a known id passes the
     sender rule of before (on the allowlist; with none set, the known ids

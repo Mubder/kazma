@@ -1157,6 +1157,9 @@ async def extract_and_apply_beliefs(
         extraction_method=extraction_method,
         user_text=user_text,
         said_by=said_by,
+        # The turn's reply; no turn before is known here.
+        answer_text=assistant_text,
+        previous=None,
     )
 
 
@@ -1340,6 +1343,61 @@ def _tells_an_undated_event(clean: dict[str, Any], named: str, user_text: str) -
     return clean["predicate_type"] == "set" and not _SAYS_A_NAME_RE.search((user_text or "").replace("’", "'"))
 
 
+def _about_a_person(clean: dict[str, Any]) -> tuple[bool, str]:
+    """``(whether *clean* is about the user or a member, the words that must
+    be theirs)``: its value, or its subject when the value is the person
+    ("dana sister_of user": "dana")."""
+    from kazma_core.memory.speakers import is_member_entry
+
+    subject, value = str(clean.get("subject") or ""), str(clean.get("object") or "")
+
+    def _person(name: str) -> bool:
+        return name == "user" or is_member_entry(name)
+
+    probe = subject.replace("_", " ") if _person(value) and not _person(subject) else value
+    return _person(subject) or _person(value), probe
+
+
+def _said_by_the_user(clean: dict[str, Any], method: str, user_text: str, stats: dict[str, Any],
+                      names: Any = (), *, answer_text: str | None = None,
+                      previous: tuple[str, str] | None = None) -> str | None:
+    """*method*, or None when the model pass's fact about the user or a
+    member is not filed (2026-12).
+
+    The outside stamp is a turn's own, one turn back for the deep pass: a
+    later turn whose reply repeats a page the chat read earlier ("the page
+    says you live in Paris") was unstamped, and the model's reading of the
+    reply was filed as a fact about the user. The model pass's fact about a
+    person (not an event, not an ending, which file no new value) is filed
+    when the user's own words of this turn or the one before hold its value
+    (``outside_source.users_words_hold``: own words, whole words, the prefix
+    rule, in either language); never when only Kazma's replies hold it --
+    this turn's (*answer_text*) or the turn before's (*previous*: its message
+    and reply; ``outside_source.text_holds``). A value neither holds is the
+    model's reading of the user's own words ("I'm diabetic": diabetes), filed
+    as before. Asked on a turn that read no outside text (a stamped turn is
+    :func:`_outside_method`'s); the quick pass reads the user's words only,
+    and is not asked."""
+    from kazma_core.memory.event_text import is_event_name
+    from kazma_core.memory.outside_source import text_holds, users_words_hold
+    from kazma_core.memory.provenance import LLM_INFERRED
+
+    if method != LLM_INFERRED or clean.get("ended") or clean.get("event"):
+        return method
+    if clean.get("predicate_type") == "set" and is_event_name(str(clean.get("predicate") or "")):
+        return method
+    about, probe = _about_a_person(clean)
+    if not about:
+        return method
+    before, before_answer = previous or ("", "")
+    if users_words_hold(probe, user_text, names=names) or users_words_hold(probe, before, names=names):
+        return method
+    if any(text_holds(probe, text, names=names) for text in (answer_text, before_answer)):
+        stats["not_the_users_words"] = stats.get("not_the_users_words", 0) + 1
+        return None
+    return method
+
+
 def _outside_method(clean: dict[str, Any], method: str, user_text: str, stats: dict[str, Any],
                     sources: list[str] | None = None, names: Any = ()) -> str | None:
     """The source *clean* is filed with when its turn read outside text, or
@@ -1352,20 +1410,14 @@ def _outside_method(clean: dict[str, Any], method: str, user_text: str, stats: d
     the user's own words hold its value (``users_words_hold``); a fact about
     the user or a member they do not hold is not filed, whatever the model
     read, and any other fact is ``outside_text``. An unstamped turn is as
-    before. *names*: the space's people's names (a word that is one of them
-    is never a prefix and a tail, ``outside_source.users_words_hold``)."""
+    before (its model-pass facts are :func:`_said_by_the_user`'s). *names*:
+    the space's people's names (a word that is one of them is never a prefix
+    and a tail, ``outside_source.users_words_hold``)."""
     from kazma_core.memory.outside_source import OUTSIDE_TEXT, holds_outside, users_words_hold
-    from kazma_core.memory.speakers import is_member_entry
 
     if not sources and not holds_outside(user_text):
         return method
-    subject, value = str(clean.get("subject") or ""), str(clean.get("object") or "")
-
-    def _person(name: str) -> bool:
-        return name == "user" or is_member_entry(name)
-
-    about_user = _person(subject) or _person(value)
-    probe = subject.replace("_", " ") if _person(value) and not _person(subject) else value
+    about_user, probe = _about_a_person(clean)
     if users_words_hold(probe, user_text, names=names):
         return method
     if about_user:
@@ -1376,7 +1428,8 @@ def _outside_method(clean: dict[str, Any], method: str, user_text: str, stats: d
 
 def _filed(clean: dict[str, Any], named: str, method: str, *, people: Any, said_by: str | None, user_text: str,
            now: float | None, held: list[dict[str, Any]] | None, stats: dict[str, Any],
-           outside: list[str] | None = None) -> str | None:
+           outside: list[str] | None = None, answer_text: str | None = None,
+           previous: tuple[str, str] | None = None) -> str | None:
     """*clean* as it is filed: with its day, under *named* (Kazma's name for
     it) unless it is an event, in the user's spelling and -- in a shared
     space -- under the member it is about. The source it is filed with, or
@@ -1392,9 +1445,15 @@ def _filed(clean: dict[str, Any], named: str, method: str, *, people: Any, said_
     from kazma_core.memory import fact_days
     from kazma_core.memory.event_text import is_event_name
     from kazma_core.memory.fact_names import users_predicate
+    from kazma_core.memory.outside_source import holds_outside
     from kazma_core.memory.speakers import is_member_entry
 
     method = _outside_method(clean, method, user_text, stats, outside, names=people.all_names())
+    if method is not None and not outside and not holds_outside(user_text):
+        # A turn that read no outside text: the model's fact about a person
+        # only Kazma's replies hold is not filed (2026-12).
+        method = _said_by_the_user(clean, method, user_text, stats, people.all_names(), answer_text=answer_text,
+                                   previous=previous)
     if method is None:
         return None
     _read_days(clean, now, user_text)
@@ -1466,8 +1525,15 @@ def _apply_beliefs_to_v2(
     not_again: set[tuple[str, ...]] | None = None,
     held: list[dict[str, Any]] | None = None,
     outside: list[str] | None = None,
+    answer_text: str | None = None,
+    previous: tuple[str, str] | None = None,
 ) -> dict[str, Any]:
     """Sync helper: fence + entity-resolve + mutate a list of raw beliefs.
+
+    *answer_text* is the turn's reply and *previous* the turn before (its
+    message and reply), which the deep pass was shown: the model's fact
+    about a person only the replies hold, never the user's own words, is not
+    filed (``_said_by_the_user``).
 
     *held* is the numbered facts the deep pass was shown (``memory.held_facts``):
     a fact that says it ``replaces`` one about the same subject goes by its
@@ -1552,7 +1618,7 @@ def _apply_beliefs_to_v2(
         # beside the user's "lives_in" (``fact_names``, F4).
         clean["subject"], named = users_names(clean.get("subject"), clean["predicate"])
         _method = _filed(clean, named, _method, people=people, said_by=said_by, user_text=user_text, now=now,
-                         outside=outside,
+                         outside=outside, answer_text=answer_text, previous=previous,
                          held=held, stats=stats)
         if _method is None:
             stats["rejected"] += 1

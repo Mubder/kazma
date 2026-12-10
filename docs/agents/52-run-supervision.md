@@ -100,6 +100,13 @@ press. Plan and evidence: `docs/plans/RUN_SUPERVISION_PLAN.md`; guide:
   source and fails unless
   it ends the runs first or is declared with why (planted removals, an ender
   after the state, a store method that ends nothing as controls).
+  The chat's task record (2026-12): a chat deleted, cleared, erased with
+  its space or removed by the store's limit loses its whole record whatever
+  ran (`chat_runs_end.RECORD_GOES`; the end returned before the scrub when
+  no turn was live, and a chat app's next chat on the same thread got the
+  old goal as its task note), and a clear of every chat scrubs every idle
+  chat's record too; a chat that stays loses its runtime task's when
+  something ran. Gate: `tests/test_task_record_ends_with_its_chat.py`.
   `scripts/deploy_live.py`'s test turn denies a card it raises through
   `/api/approve` before it deletes its chat.
   **The review's Lows** (2026-11-27, `tests/test_chat_gone_race_lows.py`):

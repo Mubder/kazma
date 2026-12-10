@@ -156,6 +156,13 @@ def space_for_socket(principal: dict[str, Any] | None, websocket: Any) -> Bindin
     """
     from kazma_core.tenant_isolation import principal_tenant_id
 
+    from kazma_ui.auth import token_acts_for_the_owner
+
+    if token_acts_for_the_owner(principal, str(websocket.url.path), "GET"):
+        # A socket is a space's route: an API token below admin is the
+        # owner's account, and acted as the owner there (2026-12).
+        raise SpaceRefused("own_sign_in_only", 403,
+                           "This answers a person's own sign-in, never an API token below admin.")
     legacy = principal_tenant_id(principal) or OWNER_SPACE_ID
     named = named_space(websocket.headers, websocket.query_params)
     try:

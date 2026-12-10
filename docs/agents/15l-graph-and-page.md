@@ -16,7 +16,19 @@ drawing, the rest by extraction.
   the merged name becomes a shell with `metadata.merged_into`, and the
   target gains the name's alias hash. The ledger row named an entity that
   did not exist, so under `ensure_primary_schema`'s foreign keys every
-  auto-merge raised (logged at DEBUG) and created a duplicate. Quarantine
+  auto-merge raised (logged at DEBUG) and created a duplicate. **An
+  automatic merge goes with the last memory that says its name** (2026-12,
+  `entity_retire.retire_forgotten_merges`): a forgotten turn's merged name
+  stayed as the shell's id and name, among the target's aliases and in the
+  merge ledger (its facts are filed under the target). Once no remembered
+  turn, note or fact says the name in any form, the shell, its `auto_merged`
+  ledger rows and the name with its alias hash on the target go -- at once
+  when a forget empties a fact of the target (`retire_empty_entities` asks
+  first), otherwise on the "entity count repair" pass; an operator's merge,
+  a shell holding anything else and a name still said stay. Gate:
+  `tests/test_forgotten_turn_takes_its_merges.py` (EN/AR through the deep
+  pass's writer and the forget; the retire without it as the negative
+  control). Quarantine
   creates the new entity before its ledger row for the same reason. The
   extractor files a fact under the id a name resolved onto. The merge bar
   (`entity_vector_merge_threshold`, 0.12) is on bge-m3's scale and read on

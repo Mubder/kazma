@@ -459,7 +459,10 @@ async def test_chat_end_at_step_3_cancels_the_child(tmp_path, monkeypatch, lang:
         child = _real_session()
         _plant_task(store, real, _GOALS[lang], child)
         await end_chat_runs(real, reason="chat_deleted")
-        _assert_stopped(store, real, steps_kept=True)
+        # A deleted chat takes its whole record (2026-12: it kept the goal and
+        # steps, and the next chat on the thread got them as its task note).
+        _assert_stopped(store, real, steps_kept=False)
+        assert _row(store, real).steps == [] and _row(store, real).goal == ""
         await _late(child, sent)
     finally:
         _shutdown()

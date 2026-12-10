@@ -831,11 +831,12 @@ def test_a_negated_remember_is_no_request(message, asks):
 
 
 def test_control_without_the_negations_dont_remember_asks_to_remember(monkeypatch):
+    """Since 2026-12 the negations are held by the clause rule (a request
+    opens its clause: "Don't" and "I don't" before it are no opener); without
+    it they ask again."""
     from kazma_core.memory import remember_request
 
-    old = re.compile(r"(?<![\w'])(?<!do you )(?<!did you )(?:" + "|".join(
-        re.escape(p) for p in remember_request._ENGLISH) + r")(?![\w'])")
-    monkeypatch.setattr(remember_request, "_ENGLISH_RE", old)
+    monkeypatch.setattr(remember_request, "_opens", lambda lead, openers, asking: False)
     assert is_remember_request("Don't remember this: my code is ZX-41")
     assert is_remember_request("I don't remember my password")
 

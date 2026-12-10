@@ -351,6 +351,80 @@ def _belief_tenant_ok(conn: sqlite3.Connection, bid: str) -> bool:
     return _row_tenant_ok(conn, "beliefs", bid)
 
 
+# ── Whose fact it is (Spaces S1-11; 2026-12) ─────────────────────────────
+#
+# In a shared space each member's facts are filed under their own entry
+# (``memory/speakers.py``). The page's link filed "I" under the one ``user``
+# entry with no author -- every member then read it as their own -- and its
+# edit and forget let any member rewrite or close another member's own fact,
+# which then still read as that member's words. A write here is filed as
+# every person's write is (``speakers.Room.writing``), and a change or a close
+# asks the one rule (``speakers.may_change_fact``).
+
+#: The refusal when a shared space's write has no member bound to say it.
+NO_MEMBER = "no_member"
+
+
+def _change_refusal(tenant: str, subject: object) -> str | None:
+    """Why the person bound now may not edit or close a fact of *tenant*
+    filed under *subject* (``speakers.may_change_fact``): ``not_theirs``, or
+    ``identity_unavailable`` when the space's people cannot be read (nothing
+    is changed on a guess); None when they may. Blocking."""
+    from kazma_core.memory.speakers import may_change_fact
+    from kazma_core.spaces.identity import IdentityUnavailable
+    from kazma_core.spaces.scope import bound_asker
+
+    try:
+        return None if may_change_fact(tenant, bound_asker(), subject) else "not_theirs"
+    except IdentityUnavailable:
+        logger.warning("[memory_api] who may change a fact of space %s could not be read; nothing changed", tenant)
+        return "identity_unavailable"
+
+
+def _belief_change_refusal(conn: sqlite3.Connection, bid: str, tenant: str) -> str | None:
+    """:func:`_change_refusal` for the caller's fact *bid*; None when there is
+    no such fact (the route's own ``not_found`` answers that)."""
+    only = narrowed_to(tenant)
+    row = conn.execute(
+        "SELECT subject FROM beliefs WHERE id = ? AND (? IS NULL OR tenant_id = ?)", (bid, only, only)
+    ).fetchone()
+    return _change_refusal(tenant, row[0]) if row is not None else None
+
+
+def _filed_as_said(tenant: str, subject: str, obj: str) -> Any:
+    """``(people, writing)`` for the person bound now stating ``subject ->
+    obj`` on this page (``user_explicit``, ``speakers.Room.writing``), or a
+    refusal code: ``no_member`` in a shared space with no member bound, or
+    one that files it under no one; ``identity_unavailable`` when the
+    space's people cannot be read. Blocking (the identity store)."""
+    from kazma_core.memory.speakers import room
+    from kazma_core.spaces.identity import IdentityUnavailable
+    from kazma_core.spaces.scope import bound_asker
+
+    asker = bound_asker()
+    try:
+        people = room(tenant)
+    except IdentityUnavailable:
+        logger.warning("[memory_api] the people of space %s could not be read; nothing written", tenant)
+        return "identity_unavailable"
+    if people.shared and people.entry_for(asker) is None:
+        return NO_MEMBER
+    writing = people.writing(subject, obj, extraction_method="user_explicit", speaker=asker)
+    return (people, writing) if writing is not None else NO_MEMBER
+
+
+def _shown_as(people: Any, eid: str) -> dict[str, str]:
+    """The name and type an entity row made for *eid* gets: a member's
+    entry is a person under the member's name, as the memory tools make it;
+    anything else is named by its own text."""
+    from kazma_core.memory.speakers import account_of_entry
+
+    member = account_of_entry(eid)
+    if member is not None:
+        return {"name": people.display_name(member) or eid, "etype": "person"}
+    return {"name": eid}
+
+
 def _belief_count_sql() -> str:
     """Canonical active-belief count for an ``entities e`` row.
 
@@ -1117,6 +1191,11 @@ def _merge_entities_sync(payload: Any) -> dict[str, Any]:
     # Protection (entity_protection): the hub, the agent, the owner's own
     # names -- which may still go INTO the hub -- and the per-row flag.
     kind = _merge_refusal(conn, source_id, target_id, src_tid or _memory_tenant_id())
+    if kind == "member_entry":
+        # A member's entry (a shared space's hub too) takes facts only as
+        # their speaker says them: a merge would make others' words theirs.
+        conn.close()
+        return {"ok": False, "error": kind, "code": kind, "protected": kind}
     if kind:
         conn.close()
         return {"ok": False, "error": f"cannot merge protected source {source_id}", "protected": kind}
@@ -1232,7 +1311,8 @@ def _entity_slug(text: str) -> str:
         return ""
 
 
-def _ensure_entity_row(conn: sqlite3.Connection, eid: str, *, name: str | None = None) -> None:
+def _ensure_entity_row(conn: sqlite3.Connection, eid: str, *, name: str | None = None,
+                       etype: str = "concept") -> None:
     """The caller's own entity row *eid*, made when it has none (entities are
     keyed by ``(tenant_id, id)``, Memory audit M21: another tenant's row of the
     same id is that tenant's)."""
@@ -1247,8 +1327,8 @@ def _ensure_entity_row(conn: sqlite3.Connection, eid: str, *, name: str | None =
     conn.execute(
         """INSERT OR IGNORE INTO entities
            (id, tenant_id, type, name, aliases_json, is_high_stakes, metadata_json)
-           VALUES (?, ?, 'concept', ?, '[]', 0, '{}')""",
-        (eid, tid, display[:120]),
+           VALUES (?, ?, ?, ?, '[]', 0, '{}')""",
+        (eid, tid, etype, display[:120]),
     )
 
 
@@ -1267,8 +1347,15 @@ async def link_entities(request: Request) -> dict[str, Any]:
 
 
 def _link_entities_sync(body: Any) -> dict[str, Any]:
-    """Blocking half of :func:`link_entities` — runs off the event loop."""
+    """Blocking half of :func:`link_entities` — runs off the event loop.
+
+    The person's own statement (``user_explicit``), filed as every person's
+    write is (``speakers.Room.writing``): in a shared space "user" is their
+    own entry, a member's name is that member's (their words about another
+    member are ``member_stated``), and the fact names who said it. With no
+    member bound there nothing is written (``no_member``)."""
     from kazma_core.memory.fact_names import users_names
+    from kazma_core.memory.speakers import is_member_entry
 
     # The user's facts go by Kazma's names, as from every other writer.
     subject, predicate = users_names(str((body or {}).get("subject") or "").strip(),
@@ -1284,6 +1371,13 @@ def _link_entities_sync(body: Any) -> dict[str, Any]:
         return {"ok": False, "error": "source and target must differ"}
     if not predicate:
         predicate = "related_to"
+    filed = _filed_as_said(_memory_tenant_id(), subject, obj)
+    if isinstance(filed, str):
+        return {"ok": False, "error": filed, "code": filed}
+    people, writing = filed
+    subject, obj = writing.subject, writing.obj
+    if subject == obj:
+        return {"ok": False, "error": "source and target must differ"}
     try:
         from kazma_core.memory.belief_mutation import mutate_belief
         from kazma_core.memory.schema_v2 import ensure_ops_schema
@@ -1313,22 +1407,25 @@ def _link_entities_sync(body: Any) -> dict[str, Any]:
                 (subject, caller, subject, caller, subject, caller),
             ).fetchone()
         )
-        if subject_is_node and len(subject) <= 200:
+        # A member's entry is the speaker rules' id: kept verbatim, never
+        # slugged into another.
+        pinned = subject_is_node or is_member_entry(subject)
+        if pinned and len(subject) <= 200:
             # Promote: use the exact node id verbatim, and ensure a real entity
             # row so the canvas renders it as a connected real node (not a
             # virtual fact). The display name is the id itself when it's text.
             sub_id = subject
-            _ensure_entity_row(primary, sub_id, name=subject)
+            _ensure_entity_row(primary, sub_id, **_shown_as(people, subject))
         else:
             sub_id = _entity_slug(subject)
-            _ensure_entity_row(primary, sub_id, name=subject)
+            _ensure_entity_row(primary, sub_id, **_shown_as(people, subject))
         obj_id = obj.strip()
         # Ensure target shell when it looks like an entity id (graph node).
         # Long free-text objects still work as belief object without a row.
         if len(obj_id) <= 120:
-            _ensure_entity_row(primary, obj_id, name=obj_id)
+            _ensure_entity_row(primary, obj_id, **_shown_as(people, obj_id))
             slug_obj = _entity_slug(obj_id)
-            if slug_obj != obj_id and len(slug_obj) <= 80:
+            if slug_obj != obj_id and len(slug_obj) <= 80 and not is_member_entry(obj_id):
                 _ensure_entity_row(primary, slug_obj, name=obj_id)
         primary.commit()
 
@@ -1341,11 +1438,14 @@ def _link_entities_sync(body: Any) -> dict[str, Any]:
             predicate_type="set",
             confidence=0.9,
             importance=3,
-            extraction_method="user_explicit",
+            # The person's own words, or a member's about another member
+            # (member_stated), naming who said them (speakers.Room.writing).
+            extraction_method=writing.method,
             tenant_id=_memory_tenant_id(),
             # When the operator clicked an existing node, pin the subject id
             # verbatim so the edge attaches to that node (no slug divergence).
-            subject_id=sub_id if subject_is_node else None,
+            subject_id=sub_id if pinned else None,
+            said_by=writing.said_by,
         )
         ops.close()
         primary.close()
@@ -1430,6 +1530,15 @@ def _unlink_entities_sync(payload: Any) -> dict[str, Any]:
     # 1) Direct id path. Another tenant's id reads as not found, and the
     # triple path below is scoped the same way.
     if belief_id:
+        # Another member's own fact is theirs and the space owner's to
+        # close (speakers.may_change_fact).
+        conn = _conn()
+        try:
+            refused = _belief_change_refusal(conn, belief_id, tid)
+        finally:
+            conn.close()
+        if refused:
+            return {"ok": False, "error": refused, "code": refused, "belief_id": belief_id}
         r = invalidate_belief(belief_id, remove_graph=True, tenant_id=tid)
         if r.get("ok") or r.get("already"):
             return {
@@ -1495,6 +1604,13 @@ def _unlink_entities_sync(payload: Any) -> dict[str, Any]:
                 "object": obj,
             }
         bid = str(row["id"] if isinstance(row, sqlite3.Row) else row[0])
+        conn = _conn()
+        try:
+            refused = _belief_change_refusal(conn, bid, tid)
+        finally:
+            conn.close()
+        if refused:
+            return {"ok": False, "error": refused, "code": refused, "belief_id": bid}
         r = invalidate_belief(bid, remove_graph=True, tenant_id=tid)
         if not r.get("ok"):
             # Idempotent: already soft-deleted counts as success
@@ -1529,7 +1645,16 @@ async def edit_belief(belief_id: str, request: Request) -> dict[str, Any]:
 
 
 def _edit_belief_sync(belief_id: str, payload: Any) -> dict[str, Any]:
-    """Blocking half of :func:`edit_belief` -- runs off the event loop."""
+    """Blocking half of :func:`edit_belief` -- runs off the event loop.
+
+    An edit is the editor's own statement. In a shared space a fact under a
+    member's entry is that member's and the space owner's to edit, before it
+    and after it (``speakers.may_change_fact``: ``not_theirs``); the edited
+    fact is filed as the editor says it (``speakers.Room.writing``: "user"
+    is their own entry, the owner's words about a member are
+    ``member_stated``) and names them (``said_by``). It kept the other
+    member's author and read as their own words (2026-12). A personal space
+    edits as it always did."""
     from kazma_core.spaces.scope import space_of_record  # a fact naming no tenant: the owner's (N19)
 
     bid = (belief_id or "").strip()
@@ -1568,7 +1693,7 @@ def _edit_belief_sync(belief_id: str, payload: Any) -> dict[str, Any]:
         only = narrowed_to(_memory_tenant_id())
         row = conn.execute(
             "SELECT id, tenant_id, subject, predicate, predicate_type, object, "
-            "valid_until, invalidated_at, metadata_json "
+            "valid_until, invalidated_at, metadata_json, extraction_method "
             "FROM beliefs WHERE id=? AND (? IS NULL OR tenant_id = ?)",
             (bid, only, only),
         ).fetchone()
@@ -1589,6 +1714,23 @@ def _edit_belief_sync(belief_id: str, payload: Any) -> dict[str, Any]:
             conn.close()
             return {"ok": False, "error": "field too long"}
 
+        # Whose fact it is, and whose it would be (speakers): asked before
+        # anything is written.
+        tid = _memory_tenant_id()
+        refused = _change_refusal(tid, row["subject"])
+        filed = refused or _filed_as_said(tid, subject, obj)
+        if isinstance(filed, str):
+            conn.close()
+            return {"ok": False, "error": filed, "code": filed}
+        people, writing = filed
+        subject, obj = writing.subject, writing.obj
+        # Nor is a fact moved onto another member's entry by someone else.
+        refused = _change_refusal(tid, subject) if subject != str(row["subject"]) else None
+        if refused:
+            conn.close()
+            return {"ok": False, "error": refused, "code": refused}
+        method = writing.method  # user_explicit, or member_stated for another member's entry
+
         object_changed = obj != str(row["object"])
         try:
             meta = json.loads(row["metadata_json"] or "{}")
@@ -1596,6 +1738,9 @@ def _edit_belief_sync(belief_id: str, payload: Any) -> dict[str, Any]:
             meta = {}
         if not isinstance(meta, dict):
             meta = {}
+        # What an undo puts back: the row's words, label and metadata as they were.
+        prior_meta = row["metadata_json"]
+        prior_method = row["extraction_method"]
         meta["operator_edit"] = {
             "at": time.time(),
             "previous": {
@@ -1605,13 +1750,19 @@ def _edit_belief_sync(belief_id: str, payload: Any) -> dict[str, Any]:
                 "predicate_type": row["predicate_type"],
             },
         }
+        if people.shared:
+            # The editor's words: a shared space's fact names who said it.
+            meta["operator_edit"]["previous"].update(
+                {"extraction_method": prior_method, "said_by": meta.get("said_by")})
+            if writing.said_by:
+                meta["said_by"] = writing.said_by
 
         # Null embedding when payload text changes so stale vectors don't rank.
         if object_changed:
             conn.execute(
                 """UPDATE beliefs
                    SET subject=?, predicate=?, object=?, predicate_type=?,
-                       extraction_method='user_explicit',
+                       extraction_method=?,
                        metadata_json=?,
                        embedding=NULL
                    WHERE id=? AND (? IS NULL OR tenant_id = ?)""",
@@ -1620,6 +1771,7 @@ def _edit_belief_sync(belief_id: str, payload: Any) -> dict[str, Any]:
                     predicate,
                     obj,
                     ptype,
+                    method,
                     json.dumps(meta, ensure_ascii=False),
                     bid,
                     only,
@@ -1630,7 +1782,7 @@ def _edit_belief_sync(belief_id: str, payload: Any) -> dict[str, Any]:
             conn.execute(
                 """UPDATE beliefs
                    SET subject=?, predicate=?, object=?, predicate_type=?,
-                       extraction_method='user_explicit',
+                       extraction_method=?,
                        metadata_json=?
                    WHERE id=? AND (? IS NULL OR tenant_id = ?)""",
                 (
@@ -1638,6 +1790,7 @@ def _edit_belief_sync(belief_id: str, payload: Any) -> dict[str, Any]:
                     predicate,
                     obj,
                     ptype,
+                    method,
                     json.dumps(meta, ensure_ascii=False),
                     bid,
                     only,
@@ -1662,6 +1815,10 @@ def _edit_belief_sync(belief_id: str, payload: Any) -> dict[str, Any]:
             "object": str(row["object"]),
             "predicate_type": str(row["predicate_type"] or "set"),
             "had_embedding_null": object_changed,
+            # An undo is the fact as it was, its label and author too: the
+            # edit's label kept on the old words made them the editor's.
+            "extraction_method": prior_method,
+            "metadata_json": prior_meta,
         }
         conn.close()
 
@@ -1685,13 +1842,16 @@ def _edit_belief_sync(belief_id: str, payload: Any) -> dict[str, Any]:
             c = _conn()
             # The tenant the edit was made in: an undo runs in a later request.
             c.execute(
-                "UPDATE beliefs SET subject=?, predicate=?, object=?, predicate_type=? "
+                "UPDATE beliefs SET subject=?, predicate=?, object=?, predicate_type=?, "
+                "extraction_method=?, metadata_json=? "
                 "WHERE id=? AND (? IS NULL OR tenant_id = ?)",
                 (
                     prior["subject"],
                     prior["predicate"],
                     prior["object"],
                     prior["predicate_type"],
+                    prior["extraction_method"],
+                    prior["metadata_json"],
                     bid,
                     only,
                     only,
@@ -1820,6 +1980,10 @@ def _invalidate_batch_sync(wanted: list[str]) -> dict[str, Any]:
         # M-05: an id from another tenant is reported as not found, and it
         # never reaches the orphan warning, which names its beliefs' endpoints.
         owned = {bid for bid in wanted if _belief_tenant_ok(conn, bid)}
+        # Another member's own fact is theirs and the space owner's to close
+        # (speakers.may_change_fact): refused, and left out of the warning.
+        refused = {bid: code for bid in owned if (code := _belief_change_refusal(conn, bid, tid))}
+        owned -= set(refused)
         # F3: the warning is computed BEFORE the invalidations -- once the rows
         # are soft-deleted the "which endpoints would be stranded" query can
         # no longer see them as active.
@@ -1833,6 +1997,10 @@ def _invalidate_batch_sync(wanted: list[str]) -> dict[str, Any]:
     results = []
     invalidated_ids: list[str] = []
     for bid in wanted:
+        if bid in refused:
+            results.append({"ok": False, "updated": 0, "error": refused[bid], "code": refused[bid],
+                            "belief_id": bid})
+            continue
         if bid not in owned:
             results.append({"ok": False, "updated": 0, "error": "not_found", "belief_id": bid})
             continue
@@ -1876,7 +2044,7 @@ def _invalidate_batch_sync(wanted: list[str]) -> dict[str, Any]:
         )
 
     # F3: warn_orphaned is computed above (before the invalidations).
-    return {
+    out: dict[str, Any] = {
         "ok": True,
         "invalidated": len(invalidated_ids),
         "results": results,
@@ -1886,6 +2054,14 @@ def _invalidate_batch_sync(wanted: list[str]) -> dict[str, Any]:
         # Spaces S1-11, N33: worded by the page in its language.
         "notes": notes,
     }
+    if refused:
+        # Said, never silent: how many were another member's, and why (the
+        # page words the code). Nothing done at all is a refusal.
+        code = next(iter(refused.values()))
+        out.update({"refused": len(refused), "code": code})
+        if not invalidated_ids:
+            out.update({"ok": False, "error": code})
+    return out
 
 
 # ── Graph groupings (view-only associations; never touch beliefs) ────────
@@ -2265,10 +2441,12 @@ def hygiene_preview() -> dict[str, Any]:
                 (only, only),
             ).fetchall()
         ]
-        # Near-dup noted (same first 160 normalized chars)
+        # Near-dup noted (same first 160 normalized chars), of one subject:
+        # two members' notes of the same words are two notes, never one's
+        # copy of the other's (a shared space files each under its member).
         noted = conn.execute(
             f"""
-            SELECT id, object, valid_from FROM beliefs
+            SELECT id, subject, object, valid_from FROM beliefs
             WHERE valid_until IS NULL AND invalidated_at IS NULL
               AND predicate = 'noted'{b_scope}
             ORDER BY valid_from DESC
@@ -2276,16 +2454,16 @@ def hygiene_preview() -> dict[str, Any]:
             """,
             tparams,
         ).fetchall()
-        groups: dict[str, list[sqlite3.Row]] = {}
+        groups: dict[tuple[str, str], list[sqlite3.Row]] = {}
         import re
 
         for r in noted:
             key = re.sub(r"\s+", " ", (r["object"] or "").strip().lower())[:160]
             if not key:
                 continue
-            groups.setdefault(key, []).append(r)
+            groups.setdefault((str(r["subject"] or ""), key), []).append(r)
         near_dups = []
-        for key, members in groups.items():
+        for (_subject, key), members in groups.items():
             if len(members) <= 1:
                 continue
             members = sorted(
@@ -2343,12 +2521,19 @@ def _purge_empty_entities_sync() -> dict[str, Any]:
 
 
 def _invalidate_owned(belief_ids: list[str]) -> int:
-    """Invalidate the caller's beliefs among *belief_ids*; how many flipped."""
+    """Invalidate the caller's beliefs among *belief_ids* that the person
+    bound now may close (``speakers.may_change_fact``: in a shared space
+    another member's own note is theirs); how many flipped."""
     from kazma_core.memory.hygiene import invalidate_belief
 
     tid = _memory_tenant_id()
+    conn = _conn()
+    try:
+        theirs = [bid for bid in belief_ids if _belief_change_refusal(conn, bid, tid) is None]
+    finally:
+        conn.close()
     return sum(
-        1 for bid in belief_ids if invalidate_belief(bid, remove_graph=True, tenant_id=tid).get("ok")
+        1 for bid in theirs if invalidate_belief(bid, remove_graph=True, tenant_id=tid).get("ok")
     )
 
 

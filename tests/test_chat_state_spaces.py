@@ -895,13 +895,17 @@ def test_not_enforced_the_checkpoint_store_takes_the_bound_tenants_file(matrix, 
     tt.run(run())
 
 
-def test_the_owners_room_keeps_its_name(matrix) -> None:
+def test_every_space_s_room_carries_its_mark_the_owners_too(matrix) -> None:
+    """Until 2026-12 the owner's rooms kept a bare name (``kazma-<chat>``),
+    so a chat id of ``<a member's mark>-<their chat>`` asked in the owner's
+    space was that member's room. Every space's room is now a digest of the
+    space, the person and the chat (tests/test_livekit_rooms.py)."""
     from kazma_core.voice.livekit import sanitize_room_name
     from kazma_ui.routes_voice import _livekit_room
 
-    assert _livekit_room("abc", sanitize_room_name) == "kazma-abc"
     with scope.bind_scope(OWNER_SPACE_ID, OWNER_ACCOUNT_ID):
-        assert _livekit_room("abc", sanitize_room_name) == "kazma-abc"
+        owners = _livekit_room("abc", sanitize_room_name)
     with matrix.as_a():
         room = _livekit_room("abc", sanitize_room_name)
-    assert room != "kazma-abc" and room.endswith("-abc")
+    assert owners != "kazma-abc" and room != owners
+    assert sanitize_room_name(owners) == owners and sanitize_room_name(room) == room

@@ -27,7 +27,6 @@ from typing import Any
 
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
-
 from kazma_core.errors import safe_error
 from kazma_core.workspace.project_files import GENERATED_DIRS
 
@@ -255,9 +254,19 @@ def create_workspace_router() -> APIRouter:
     # Settings control that did not exist.
     @router.get("/extra-roots")
     def get_extra_roots() -> Any:
-        """List durable extra roots the agent may access outside the workspace."""
-        from kazma_core.workspace.path_grants import list_durable_roots
+        """List durable extra roots the agent may access outside the workspace.
 
+        Outside the owner's own space none applies (``path_grants.
+        machine_folders_refusal``): the answer lists none and says so
+        (``here: false``), and the page leaves the card out. Until 2026-12 a
+        person with Development in a shared space read the owner's list."""
+        from kazma_core.workspace.path_grants import list_durable_roots, machine_folders_refusal
+
+        if machine_folders_refusal():
+            from kazma_ui.i18n import current_language, t
+
+            return {"ok": True, "extra_roots": [], "here": False,
+                    "note": t("workspace.extra_roots_not_here", current_language())}
         try:
             roots = [g.to_dict() for g in list_durable_roots()]
         except Exception as exc:
@@ -274,8 +283,15 @@ def create_workspace_router() -> APIRouter:
         A new root must be a full path to an existing folder that is not a
         whole drive and holds none of Kazma's own files; a 400 says why not.
         """
-        from kazma_core.workspace.path_grants import set_durable_roots
+        from kazma_core.workspace.path_grants import machine_folders_refusal, set_durable_roots
 
+        if machine_folders_refusal():
+            # Never written into the owner's list from another space (2026-12).
+            from kazma_ui.i18n import current_language, t
+
+            return JSONResponse(status_code=403, content={
+                "ok": False, "code": "not_in_this_space",
+                "error": t("workspace.extra_roots_not_here", current_language())})
         raw = body.get("extra_roots") if isinstance(body, dict) else None
         if not isinstance(raw, list):
             return JSONResponse(
