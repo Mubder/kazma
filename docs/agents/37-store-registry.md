@@ -177,6 +177,17 @@ location rule, migration exporter, importer) — the bundle silently left
   door, copies outside the data dir never extracted, every caller of
   `grant_session_path` asks `grant_refusal`; the old location rule and a
   user's own archive as negative controls).
+- **A hard link is the file it names** (2026-12). Resolving a path never
+  follows a hard link, and a probe read a store through one made in the
+  workspace. `is_kazma_store`, `is_kazma_secret_file` and
+  `is_kazma_install_path` judge a file with more than one name by every name
+  (`_by_another_name`, `security/hard_links.py`: Windows lists the names;
+  elsewhere an index of the multiply-linked files under Kazma's folders, kept
+  a minute; an index cut short by its budget refuses, said in a warning). An
+  ordinary file costs one `stat`. Gate: `tests/test_hard_links_judged.py`
+  (both ways of finding the names; every public path predicate asks every
+  name or is declared; a link between the user's own files and the check
+  turned off as controls).
 - **Not covered:** a store named only by a variable (a command that builds
   the path at runtime passes the text checks — the tools' own path rules and
   the operator's card remain the control); per-tenant isolation of a store

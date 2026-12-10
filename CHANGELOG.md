@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Secret files, remote addresses, process lines and hard links (2026-12-10)
+
+- Two secret files Kazma writes owner-only could still be read by the agent's file tools: the Postgres upgrade's journal beside the compose file (it keeps the container's password) and the container engine's client key. Both are refused now, with a restore drill's scratch folder, a migration bundle being written and a `scripts/backup_kazma.py` archive; every place Kazma writes a secret file is declared with the files it writes, each checked against every tool.
+- A git remote whose address carried a password or a token was echoed whole by the GitHub status page, the git tool and `kazma update`'s refusal when it was not a GitHub address. The address is shown without its credential.
+- The process list showed each child's command line as it was, a key passed with `--api-key` included, and cut it to 60 characters before anything was hidden. Secrets are hidden first now, in every form the product knows, English and Arabic phrases included.
+- A hard link made to one of Kazma's stores, secret files, configuration or code is judged as that file by every door, not as an ordinary file by its own name.
+
 ## Chats, research and sign-in sessions: another's id is not found (2026-12-10)
 
 - Renaming, archiving, restoring, pinning and unpinning a chat acted only on the caller's own chat store, so another space's chat was never changed, but its id was answered with 200 and an English "Session not found". Once Spaces is enforced these routes ask the one ownership check first and answer another space's chat, by its session or its thread id, as one that does not exist: 404, in the reader's language, the same answer as an id nobody has. With Spaces off they answer as before. Keeping a chat out of memory now gives the same not-found answer, in the reader's language too.

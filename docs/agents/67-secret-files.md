@@ -23,6 +23,26 @@ plaintext, and maskers missed token shapes Kazma itself holds.
   (`ExportRefused`). `kazma migrate export` writes to `~/kazma-bundles` by
   default, never inside a git checkout, and says the bundle holds the vault
   key; `kazma-bundle-*.zip` is ignored by git.
+- **Every secret writer is declared, and its files refused** (2026-12). Owner-only
+  keeps out other accounts, not the agent: the tools run as the owner. The
+  Postgres upgrade's journal (`.kazma-pg-upgrade.json`, the kept container's
+  password, beside the compose file) and the container engine's client key
+  (`~/.docker/kazma-engine/key.pem`) were written owner-only and opened to
+  `file_read`. Now the journal is in `SECRET_FILE_NAMES`; every file in the
+  engine's client folder and in a restore drill's scratch folder
+  (`SECRET_SCRATCH_PREFIXES`) is a secret by place; a bundle and a
+  `scripts/backup_kazma.py` archive are `STORE_ARCHIVES` while written too.
+  Gate: `tests/test_secret_writers_declared.py` (every call to
+  `write_private`, `copy_private`, `create_private` or a restriction, with the
+  files it writes planted where the code puts them and refused, or why a tool
+  may read it; a planted writer and a project's own `key.pem` as controls).
+- **A remote's address is shown without its credential** (2026-12):
+  `url_credentials.mask_url_userinfo` hides a URL's whole userinfo (a token
+  alone as the user name too). Every function that reads a remote's address
+  from git is declared, and the one that shows it masks it
+  (`tests/test_remote_urls_masked.py`). A process's command line in a tool
+  goes through `system_health_monitor.tools.shown_command_line` (masks
+  first, then the cut; `tests/test_process_lines_masked.py`).
 - **A URL password goes to the vault under any key**
   (`config_store._vault_entry_for`: `cfg:<key>` when install-scoped, else
   the install-scoped `cfg-url:<key>`, so background readers find it, §38;
