@@ -20,6 +20,7 @@ from unittest.mock import MagicMock
 import pytest
 from kazma_core.observability import llm_ledger
 from kazma_core.observability.correlation import bind_turn_id, reset_turn_id
+from tests._ledger_here import ledger_store_in
 
 
 @pytest.fixture
@@ -156,6 +157,7 @@ def test_the_done_frame_reports_the_whole_turn(ledger, tmp_path, monkeypatch):
     segment's call, because segment 1 was charged when it ended."""
     # data_dir takes create=: a turn opens thread_scopes.db through it.
     monkeypatch.setattr("kazma_core.paths.data_dir", lambda *, create=True: tmp_path)
+    ledger_store_in(tmp_path, monkeypatch)
     from kazma_ui.session_manager import get_session_manager, reset_session_manager
     from kazma_ui.sse_chat import _stream_langgraph_events
 
@@ -223,6 +225,7 @@ def test_negative_control_without_the_ledger_the_last_call_is_all_there_is(
     the behaviour the totals replace, shown so the test above means something."""
     # data_dir takes create=: a turn opens thread_scopes.db through it.
     monkeypatch.setattr("kazma_core.paths.data_dir", lambda *, create=True: tmp_path)
+    ledger_store_in(tmp_path, monkeypatch)
     monkeypatch.setattr(llm_ledger, "turn_usage",
                         lambda turn_id, since="": {"calls": 0, "tokens": 0, "cost": 0.0})
     from kazma_ui.session_manager import reset_session_manager

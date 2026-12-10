@@ -36,6 +36,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
+from tests._ledger_here import ledger_store_in
 
 ANSWER = "The meeting is on Thursday at ten, in the small room."
 WORDS = [{"content": w + " "} for w in ANSWER.split()]
@@ -419,6 +420,7 @@ def _turn(tmp_path, monkeypatch, *, shown: bool, name: str = "deepseek reasoning
     recorded *name* (or each of *calls*, a tool run between two); *crash*:
     the graph fails after them. ``(frames, stored assistant row)``."""
     monkeypatch.setattr("kazma_core.paths.data_dir", lambda *, create=True: tmp_path)
+    ledger_store_in(tmp_path, monkeypatch)
     monkeypatch.setattr("kazma_core.agent.show_thinking.show_thinking", lambda: shown)
     from kazma_core.llm_stream import invoke_llm_chat
     from kazma_core.observability import llm_ledger

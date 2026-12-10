@@ -244,19 +244,18 @@ async def test_the_owner_of_a_space_turns_unrestricted_on(tmp_path, monkeypatch)
     """Spaces enforced, the bound person owns the space: ``/unrestricted`` is
     not refused (it read ``account_id`` and refused every owner)."""
     from kazma_core import config_store as cs_mod
-    from kazma_core.agent import task_ledger
     from kazma_core.agent.capacity_commands import apply_capacity_command
     from kazma_core.spaces import identity
     from kazma_core.spaces import scope as sp_scope
+
+    from tests._ledger_here import ledger_store_in
 
     # This test's own settings and task records; the process's ledger store
     # is put back exactly as it was (tests/conftest.py's folder check).
     monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
     cs_mod.reset_config_store()
     cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
-    monkeypatch.setattr(task_ledger, "_store", task_ledger.TaskLedgerStore(tmp_path / "task_ledgers.db"))
-    monkeypatch.setattr(task_ledger, "_store_pinned", True)
-    monkeypatch.setattr(task_ledger, "_store_named", task_ledger._store_named)
+    ledger_store_in(tmp_path, monkeypatch)
     asked: list[tuple[str, str]] = []
 
     def owns(account: str, space: str) -> bool:

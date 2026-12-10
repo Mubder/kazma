@@ -422,17 +422,16 @@ def test_with_spaces_off_anyone_stops_as_before(team, monkeypatch) -> None:
 
 @pytest.fixture
 def tasks_on(tmp_path, monkeypatch):
-    """The long-task runtime on, its records in a file of this test's own.
-    The process's store is put back exactly as it was (a reset would leave
-    the next test to find the folder again: tests/conftest.py's check)."""
+    """The long-task runtime on, its records in a file of this test's own
+    (the process's store put back exactly as it was: tests/_ledger_here.py)."""
     from kazma_core.agent import task_ledger
     from kazma_core.config_store import get_config_store
 
+    from tests._ledger_here import ledger_store_in
+
     store = get_config_store()
     store.set("agent.task_runtime.enabled", True, "agent")
-    monkeypatch.setattr(task_ledger, "_store", task_ledger.TaskLedgerStore(tmp_path / "task_ledgers.db"))
-    monkeypatch.setattr(task_ledger, "_store_pinned", True)
-    monkeypatch.setattr(task_ledger, "_store_named", task_ledger._store_named)
+    ledger_store_in(tmp_path, monkeypatch)
     try:
         yield task_ledger
     finally:
