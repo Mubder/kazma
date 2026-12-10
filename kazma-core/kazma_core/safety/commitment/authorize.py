@@ -359,9 +359,11 @@ def _effective_mode(cfg: dict[str, Any] | None, thread_id: str | None) -> str:
         get_commitment_config().get("mode", "balanced"))
     if mode != "yolo" and thread_id:
         try:
-            from kazma_core.safety.yolo import is_yolo_active
+            # A window that holds for the person now: one a person with
+            # approvers opened themself does not (hitl.yolo_holds, N4).
+            from kazma_core.safety.hitl import yolo_holds
 
-            if is_yolo_active(thread_id):
+            if yolo_holds(thread_id):
                 return "yolo"
         except Exception:
             logger.debug("[commitment] yolo bridge check failed", exc_info=True)

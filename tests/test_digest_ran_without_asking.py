@@ -321,8 +321,8 @@ def test_the_swarm_bus_says_it_in_the_same_line(grant, by, caplog):
 # -- every gate that skips a card on a standing approval says so -----------
 
 #: The functions that read a standing approval to let a call run unasked.
-_READERS = {"is_yolo_active", "has_task_grant", "has_tool_grant", "_grant_task",
-            "_grant_tool", "standing_approval", "approval_need"}
+_READERS = {"is_yolo_active", "has_task_grant", "has_tool_grant", "yolo_holds",
+            "standing_approval", "approval_need"}
 
 #: Functions that read one and are not where a call skips its card, with why.
 DECLARED = {
@@ -331,9 +331,8 @@ DECLARED = {
     "safety/hitl.py:approval_need": "returns the standing approval; the chat graph says it",
     "safety/hitl.py:requires_approval": "a predicate over approval_need",
     "safety/hitl.py:standing_approval": "the answer itself",
+    "safety/hitl.py:yolo_holds": "the answer for a YOLO window (approvers read now)",
     "safety/hitl_grants.py:list_grants": "lists the grants for a page",
-    "swarm/safety.py:_grant_tool": "a wrapper; _allowed_without_asking says it",
-    "swarm/safety.py:_grant_task": "a wrapper; _allowed_without_asking says it",
     "safety/commitment/authorize.py:_effective_mode": "YOLO relaxes the semantic "
     "checks (remind, cancel), never an approval card",
     "agent/capacity_commands.py:_flags": "shows the chat's YOLO state",

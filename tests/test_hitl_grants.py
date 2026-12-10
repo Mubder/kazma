@@ -186,8 +186,9 @@ def test_a_batch_card_grants_its_tools_never_its_label():
     # One tool: its own name, named again or not.
     assert tools_to_grant([], "file_write", "file_write") == ["file_write"]
     assert tools_to_grant([], "file_write") == ["file_write"]
-    # Nothing known about the question: the named tool, never a label.
-    assert tools_to_grant([], "", "file_write") == ["file_write"]
+    # A question that asked about no tool (a scheduling card) grants none,
+    # whatever the request names (2026-12: it granted the named tool).
+    assert tools_to_grant([], "", "file_write") == []
     assert tools_to_grant([], "3 tools", "3 tools") == []
     assert not _is_tool_batch_label("file_write") and not _is_tool_batch_label("tools")
 

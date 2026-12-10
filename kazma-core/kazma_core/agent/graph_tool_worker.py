@@ -249,11 +249,15 @@ def _commitment_resolve_gate(
     pending: list[PendingToolCall],
     *,
     allow_interrupt: bool = True,
+    asked: list[int] | None = None,
 ) -> tuple[list[PendingToolCall], list[ToolResult]]:
     """Phase 2.5 (SRP): the semantic commitment gate, extracted from
     tool_worker_node for independent testing + cleaner separation of policy
     (resolve) from execution. Runs authorize_effect per semantic tool, rewrites
     args, holds clarify/confirm (interrupt()), blocks deny.
+
+    *asked* counts the interrupts it makes (``asked[0]``): the step reads
+    the answer to its approval card at the next index (``_card_answer``).
     """
     from langgraph.types import interrupt  # not imported at module level
     semantic_blocked: list[ToolResult] = []
@@ -525,6 +529,8 @@ def _commitment_resolve_gate(
             }
             # Who answers it (Spaces S2-05): this function runs in a thread.
             _sem_payload.update(_whose_card(_tc["name"] for _tc, _ in semantic_hold))
+            if asked is not None:
+                asked[0] += 1
             _sem_choice = interrupt(_sem_payload)
             _choice_map = (_sem_choice if isinstance(_sem_choice, dict)
                            else {str(semantic_hold[0][0].get("id") or ""): _sem_choice})
@@ -727,6 +733,78 @@ def _approved_forget(tc: Any, approval: Any) -> Any:
             APPROVED_FORGET.reset(token)
 
     return bound()
+
+
+# ── An answered card decides the calls it showed ──────────────────────────
+#
+# A resume runs the step again from its start, and LangGraph hands the
+# person's answer to the step's next interrupt(). The step used to classify
+# its calls again first: a standing approval made while the card waited (a
+# /yolo in that chat, an "allow this tool" answer naming other calls of the
+# card) moved the call to the calls that run unasked, interrupt() was never
+# reached, and a Deny -- or the watchdog's expiry -- was never read: the call
+# ran and the record said "denied" (2026-12). The answer is read first now,
+# and it decides every call its card showed.
+
+
+def _card_answer(asked: int) -> dict[str, Any] | None:
+    """The answer a person gave to this step's approval card, when the step
+    runs again to carry it out; None on a first run, outside a graph run, or
+    when what waits is not a security card's answer (a semantic choice).
+
+    Read without taking it: the ``interrupt()`` below takes it. *asked* is
+    how many interrupts this run of the step has made before (the semantic
+    gate's): the answer for the next one is LangGraph's resume value at that
+    index, or the one sent unkeyed.
+    """
+    try:
+        from langgraph.config import get_config
+
+        configurable = get_config().get("configurable") or {}
+    except RuntimeError:  # not inside a graph run
+        return None
+    try:
+        from langgraph._internal._constants import CONFIG_KEY_SCRATCHPAD as _PAD_KEY
+    except ImportError:  # pragma: no cover - the key's name in langgraph 1.x
+        _PAD_KEY = "__pregel_scratchpad"  # noqa: N806 - LangGraph's constant
+    pad = configurable.get(_PAD_KEY)
+    if pad is None:
+        return None
+    resumed = list(getattr(pad, "resume", None) or [])
+    if asked < len(resumed):
+        value = resumed[asked]
+    else:
+        peek = getattr(pad, "get_null_resume", None)
+        value = peek(False) if callable(peek) else None
+    return value if isinstance(value, dict) and "approved" in value else None
+
+
+def _calls_answered(answer: dict[str, Any] | None) -> set[str] | None:
+    """The call ids the answered card showed (``commitment.resume`` carries
+    them from the card); None when the answer does not name them (an older
+    build's, a resume built by hand), and the floor decides which calls the
+    card held."""
+    calls = answer.get("calls") if isinstance(answer, dict) else None
+    if not isinstance(calls, list) or not calls:
+        return None
+    return {str(c) for c in calls if str(c or "")}
+
+
+def _not_on_the_card(tc: PendingToolCall) -> ToolResult:
+    """A call that asks now but was not on the card the person answered:
+    the answer is not about it, so nothing runs and the model may ask."""
+    return ToolResult(
+        tool_call_id=str(tc.get("id") or ""),
+        name=str(tc.get("name") or ""),
+        content=(
+            f"Tool '{tc.get('name')}' was not on the approval card the user answered, so it was "
+            "not run. Call it again and the user will be asked about it."
+        ),
+        is_error=True,
+        duration_ms=0.0,
+        outcome="policy",
+        refused=True,
+    )
 
 
 async def tool_worker_node(
@@ -1041,8 +1119,9 @@ async def tool_worker_node(
         # interrupt(), which reads the node's config from the context
         # to_thread copies -- the way a sync node's interrupt runs in a
         # worker thread -- and its GraphInterrupt propagates through the await.
+        _asked = [0]  # the interrupts this run made before the approval card
         pending, semantic_blocked = await asyncio.to_thread(
-            _commitment_resolve_gate, state, pending, allow_interrupt=allow_interrupt
+            _commitment_resolve_gate, state, pending, allow_interrupt=allow_interrupt, asked=_asked
         )
         semantic_blocked = [*preflight_refused, *semantic_blocked]
 
@@ -1122,6 +1201,28 @@ async def tool_worker_node(
 
             return tc["name"] in _ALWAYS or _tc_is_git_write(tc) or str(tc.get("id") or "") in _tainted
 
+        # A card this step showed, answered: its answer decides every call
+        # the card showed, before -- and whatever -- the classification below
+        # says now (a standing approval made while it waited never answers
+        # it; 2026-12). The calls are the ones the answer names
+        # (``commitment.resume``), else every call the floor cards.
+        _answer = _card_answer(_asked[0]) if hitl_config is not None and allow_interrupt else None
+        _named = _calls_answered(_answer)
+        _on_card: set[str] = set()
+        if _answer is not None and _named is not None:
+            _on_card = {str(tc.get("id") or "") for tc in pending} & _named
+        elif _answer is not None:
+            from kazma_core.safety.hitl import approval_floor
+
+            def _floor() -> set[str]:
+                return {
+                    str(tc.get("id") or "") for tc in pending
+                    if _always_asks(tc) or approval_floor(tc["name"], hitl_config or {})
+                    or fetch_needs_card(tc["name"], tc.get("arguments") or {}, _seen, _user_text)
+                }
+
+            _on_card = await asyncio.to_thread(_floor)  # settings reads
+
         # What this step's calls were written after: a task a call starts
         # (a sub-agent, a swarm task, a scheduled task) carries it.
         _turn_seen = _seen.copy()
@@ -1142,7 +1243,9 @@ async def tool_worker_node(
             # The approval floor and the tool grants are settings reads (audit 2026-10-26 AUD-111).
             _needs_card = await asyncio.to_thread(_split)
             for tc, (_card, _unasked_by, _host, _host_by) in zip(pending, _needs_card):
-                if _card or _tc_is_git_write(tc) or str(tc.get("id") or "") in _tainted:
+                if str(tc.get("id") or "") in _on_card:
+                    danger_tools.append(tc)
+                elif _card or _tc_is_git_write(tc) or str(tc.get("id") or "") in _tainted:
                     danger_tools.append(tc)
                 elif _host and not _host_by:
                     danger_tools.append(tc)
@@ -1160,10 +1263,17 @@ async def tool_worker_node(
                         )
         else:
             for tc in pending:
-                if _always_asks(tc):
+                if _always_asks(tc) or str(tc.get("id") or "") in _on_card:
                     danger_tools.append(tc)
                 else:
                     safe_tools.append(tc)
+        if _named is not None:
+            # A call that asks now but was not on the answered card: the
+            # answer is not about it (an Approve never covers a call it did
+            # not show). Refused; called again, it gets its own card.
+            semantic_blocked.extend(
+                _not_on_the_card(tc) for tc in danger_tools if str(tc.get("id") or "") not in _on_card)
+            danger_tools = [tc for tc in danger_tools if str(tc.get("id") or "") in _on_card]
 
         async def _exec_one(tc: PendingToolCall) -> ToolResult:
             start = time.monotonic()
@@ -1477,7 +1587,9 @@ async def tool_worker_node(
         # it would without YOLO. It was refused here as a disabled gate,
         # telling the model to "re-enable safety.hitl.enabled" (2026-11-01).
         _yolo_window = bool(hitl_config) and bool(hitl_config.get("yolo"))
-        if danger_tools and not (_hitl_active or _yolo_window):
+        # An answered card's calls are decided by the answer, even when the
+        # gate was turned off while it waited.
+        if danger_tools and not (_hitl_active or _yolo_window or _answer is not None):
             for tc in danger_tools:
                 results.append(ToolResult(
                     tool_call_id=str(tc.get("id") or ""),
@@ -1728,12 +1840,16 @@ async def tool_worker_node(
 
             # Defense-in-depth: requires_approval() already filtered YOLO/grants
             # when splitting safe/danger above. Re-check here in case grants
-            # were applied mid-turn (e.g. YOLO enabled just before resume).
-            from kazma_core.safety.yolo import is_yolo_active
+            # were applied mid-turn (e.g. YOLO enabled just before resume) --
+            # never over a card already answered: its answer decides it, and
+            # a window opened while it waited is no answer to it (2026-12).
+            # The window holds only as hitl.yolo_holds says (N4: approvers).
+            from kazma_core.safety.hitl import yolo_holds
 
             current_thread = get_current_thread_id() or state.get("thread_id") or ""
             _always = [tc for tc in danger_tools if _always_asks(tc)]
-            if current_thread and not _always and await asyncio.to_thread(is_yolo_active, str(current_thread)):
+            if (current_thread and not _always and _answer is None
+                    and await asyncio.to_thread(yolo_holds, str(current_thread))):
                 for tc in danger_tools:
                     note_ran_without_asking(tc["name"], str(current_thread), BY_YOLO)
                 approved = True

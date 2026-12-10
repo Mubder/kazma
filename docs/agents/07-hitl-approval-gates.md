@@ -304,6 +304,49 @@ classified, the shipped catalog equal to the script's rendering, hostile path
 values, the sign-in end to end with another browser refused, the old
 Disconnect's empty write as the control).
 
+**A standing approval holds only as the approvers say, on every gate**
+(2026-12). `standing_approval` read the approvers (N4), but the graph's live
+config turned the gate off on the YOLO window alone (`get_hitl_config`), its
+re-check before a card approved on it, the swarm bus read YOLO and the
+grants itself, and the commitment gate's mode read the window too: a window
+or grant a person made before the admin gave them approvers kept skipping
+their cards on two of three gates. `hitl.yolo_holds` is the one answer for
+a YOLO window and `standing_approval` for every standing approval; the
+graph, the bus (`_allowed_without_asking`), the MCP gate and the
+commitment gate (`authorize._effective_mode`) ask them. Gate:
+`tests/test_approvers_hold_on_every_gate.py` (every function that reads a
+window or a grant raw is one of the two or declared; a planted reader as
+the control).
+
+**A cut command is Deny only from chat; a card shows what it cannot draw**
+(2026-12). A chat-app card cut at its budget for a tool that runs a command
+or code (`approval_args.deny_only_when_cut`: effect EXEC in
+`side_effects`) said "Do NOT approve this from chat" while its Approve
+worked. Its card now offers Deny alone and says why
+(`gateway.hitl.command_cut`), a press or typed approve on it is refused on
+the live card (`_payload_command_cut`, `gateway.hitl.command_cut_refused`),
+and the swarm bus never posts such a card (`approval_card.render_arguments`
+`complete` False). A character a card would not draw, or would draw in
+another order (format characters such as a zero-width space or a
+right-to-left override), is shown as `⟨U+XXXX⟩` with a note
+(`chat.hitl_hidden_marks`, EN/AR): on the chat-app card
+(`approval_args.visible_marks`), the swarm card, the web chat card and the
+approvals panel (`KazmaBidi.markHidden`). Measured in Chromium before the
+fix: `rm -rf ~/<RLO>txt.sh` drew as `rm -rf ~/hs.txt`. Gates:
+`tests/test_cut_command_deny_only.py`, `tests/test_hidden_marks_on_cards.py`,
+`tests/js/test_hitl_hidden_marks.js`.
+
+**A standing approval needs a card that asked about a tool** (2026-12).
+`tools_to_grant` granted the tool a request named when the card listed none,
+and a scheduling question (`semantic_clarify`/`semantic_confirm`) lists
+none: its answerer could grant any tool for the chat, around
+`KAZMA_ALLOW_YOLO=0`. Now a card that asked about no tool grants nothing,
+the approve route answers a scheduling card with scope "once", a chat app's
+"approve for task" on one is refused (`gateway.hitl.no_tool_to_grant`), and
+"allow this tool" grants only the tools of the calls the answer approved
+(`approved_ids`). Gate: `tests/test_grants_name_their_card.py` (every
+grant written from a card goes through `tools_to_grant` or is declared).
+
 **Danger tool list SoT (must stay one list):**
 - **Canonical:** `kazma_core.safety.hitl.CANONICAL_DANGER_TOOLS`
 - **YAML:** `kazma.yaml` `safety.hitl.require_approval_for` (parity-tested by

@@ -39,11 +39,14 @@
       patches = args.patches;
     }
     if (!patches || !patches.length) {
+      var text;
       try {
-        return '<pre>' + escapeHtml(JSON.stringify(args || {}, null, 2)) + '</pre>';
+        text = JSON.stringify(args || {}, null, 2);
       } catch (e) {
-        return '<pre>' + escapeHtml(String(args)) + '</pre>';
+        text = String(args);
       }
+      var shown = cardMarks(text);
+      return hiddenMarksNote(shown[1]) + '<pre>' + escapeHtml(shown[0]) + '</pre>';
     }
     // AUD-120: the count is said in its plural form, in the page's language
     // ("3 file(s):" was English on every page); the header is its own row.
@@ -66,10 +69,11 @@
         out.push('+ ' + ln);
       });
     });
-    return '<div class="hitl-diff" role="region" aria-label="' +
+    var marked = cardMarks(out.join('\n'));
+    return hiddenMarksNote(marked[1]) + '<div class="hitl-diff" role="region" aria-label="' +
       escapeHtml(t('dashboard.hitl_patch_preview', 'Patch preview')) + '">' +
       '<div class="hitl-diff-file">' + escapeHtml(header) + '</div>' +
-      out.join('\n').split('\n').map(function (ln) {
+      marked[0].split('\n').map(function (ln) {
         var cls = 'hitl-diff-ctx';
         if (/^\d+\.\s/.test(ln)) cls = 'hitl-diff-file';
         else if (/^(\+\+\+|---|@@|diff )/.test(ln)) cls = 'hitl-diff-meta';
@@ -85,6 +89,20 @@
   function receivedLoginLines(loginLines) {
     if (typeof loginLines !== 'string' || !loginLines) return null;
     return loginLines;
+  }
+
+  // A card's text with each character it would not draw, or would draw in
+  // another order (a right-to-left override), as a mark (KazmaBidi.
+  // markHidden): "rm -rf ~/<RLO>txt.sh" read "rm -rf ~/hs.txt" (2026-12).
+  function cardMarks(text) {
+    var kb = window.KazmaBidi;
+    return (kb && typeof kb.markHidden === 'function') ? kb.markHidden(text) : [String(text == null ? '' : text), 0];
+  }
+
+  function hiddenMarksNote(count) {
+    if (!count) return '';
+    return '<p class="hitl-hidden-marks" dir="auto">' + escapeHtml(t('chat.hitl_hidden_marks',
+      'The arguments hold invisible characters that can change how the text reads; each is shown as ⟨U+…⟩.')) + '</p>';
   }
 
   function t(key, fallback) {

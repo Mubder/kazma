@@ -40,7 +40,15 @@ knows that is not the live interrupt answers 409 (`gate_names_interrupt`);
 the gate-less "security resume" fallback is gone on the web and the
 gateway (2026-10-14, Time Travel audit TT-02: after a restore wrote a
 mid-turn step, a still-live card resumed it and ran a call the human had
-denied). A missing row or id can still reach the live interrupt
+denied). **No id, no approve** (2026-12): an Approve that names no card
+answered whatever card was live, so a retry from a TUI, a script or a lost
+200 approved the next card, one nobody had read. The route answers 409
+`names_no_card` (catalog `chat.approve_names_no_card`, EN/AR) before
+anything is claimed, and a chat app's typed `/hitl approve` naming no card
+is refused (`gateway.hitl.approve_names_no_card`,
+`hitl._approves_no_named_card`); a Deny may still name none. Gate:
+`tests/test_no_card_no_approve.py`. An id the registry has no row for can
+still reach the live interrupt
 for legacy dashboard/TUI/platform clients, but execution now requires
 `record_gate_decision(..., require_durable=True)` (2026-10-05). It backfills
 the verified gate, strictly claims it once and records resuming before any
@@ -54,6 +62,27 @@ the question the human had never seen (approved `file_write`, authorized
 `shell_exec`). The 409 translates registry words into client words:
 `claimed`/`resuming` leave as `inflight`, because chat.js converges on
 that and paints an ERROR on anything else.
+
+**B2b. An answered card decides the calls it showed** (2026-12). A resume
+runs the tool worker's step again from its start; the step classified its
+calls again first, so a standing approval made while the card waited --
+`/yolo` in that chat, an "allow this tool" answer, a grant for a call the
+answer left out (`approved_ids`) -- moved the call to the ones that run
+unasked, `interrupt()` was never reached, and a Deny or the watchdog's
+expiry was never read: the call ran and the record said `denied`/`timeout`.
+Now every security resume names the card's calls (`commitment.resume`
+`card_calls`, from the live payload), and the step reads the waiting answer
+before any classification (`graph_tool_worker._card_answer`, LangGraph's
+resume value at the step's next interrupt index, counted past the semantic
+gate's): those calls are decided by it, the YOLO re-check never answers it,
+and a call that asks now but was not on the card is refused, never approved
+unseen (`_not_on_the_card`). An answer that names no calls binds every call
+the floor cards. "Allow this tool" grants only the approved calls' tools.
+Gate: `tests/test_answered_card_decides_its_calls.py` (a real graph; YOLO,
+a tool grant and a left-out call while the card waits; Deny, expiry and
+Approve; the step without the binding as the control; every resume built
+from a card's payload and every interrupt before the card counted, from the
+source, with planted controls).
 
 **B3. A click on a pending card waits for the segment that showed it**
 (2026-10-01). A segment journals its approval card and THEN finishes (the

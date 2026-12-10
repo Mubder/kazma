@@ -9,7 +9,10 @@ arguments, so what is approved can be checked against what runs (the gate
 registry keeps the call as this card shows it, ``GateRow.args_json``, and the
 hash of the real call, ``GateRow.args_digest``). A call whose argument
 names cannot all be shown is refused from chat cards (``complete`` False):
-the operator cannot read what they would approve.
+the operator cannot read what they would approve. So is a command or code
+the card would cut (``approval_args.deny_only_when_cut``, 2026-12), and a
+character a chat app would not draw -- or would draw in another order -- is
+shown as a mark (``approval_args.visible_marks``).
 
 Every card also links to the request on the Web dashboard (:func:`web_link`,
 the Swarm page's approval panel), where the whole call is shown with the same
@@ -47,12 +50,18 @@ class CardArguments:
 
 
 def _value(raw: Any) -> str:
+    """A value as the card shows it: a character a chat app would not draw,
+    or would draw in another order (a bidi override), as a mark (2026-12,
+    ``approval_args.visible_marks``)."""
+    from kazma_core.security.approval_args import visible_marks
+
     if isinstance(raw, str):
-        return raw
+        return visible_marks(raw)[0]
     try:
-        return json.dumps(raw, ensure_ascii=False, default=str)
+        text = json.dumps(raw, ensure_ascii=False, default=str)
     except (TypeError, ValueError):
-        return str(raw)
+        text = str(raw)
+    return visible_marks(text)[0]
 
 
 def _lines(pairs: list[tuple[str, str]], budget: int) -> list[str]:
@@ -106,7 +115,7 @@ def render_arguments(tool_args: str | None, *, tool: str = "") -> CardArguments:
         listed = describe_x_card(str(tool or ""), parsed)
     if listed is not None:
         footer = f"arguments sha256: {digest}"
-        text = listed + "\n" + footer
+        text = _value(listed) + "\n" + footer
         # The login list is the decision. Shown whole when it fits a chat
         # card; when it does not, the card is incomplete so chat cannot
         # approve a cut list. The web card shows the same words.
@@ -117,10 +126,19 @@ def render_arguments(tool_args: str | None, *, tool: str = "") -> CardArguments:
         return CardArguments(text=f"(no arguments)\n{footer}", digest=digest, complete=True)
 
     # The largest value budget whose whole block fits, never below the minimum.
+    from kazma_core.security.approval_args import deny_only_when_cut
+
     budget = max(len(v) for _n, v in pairs)
     while True:
         text = "\n".join([*_lines(pairs, budget), footer])
         if len(text) <= _LIMIT:
+            if deny_only_when_cut(tool) and any(len(v) > budget for _n, v in pairs):
+                # A command or code cut on the card: the hidden tail of a
+                # chained command is the difference between a copy and a
+                # wipe, so no chat card offers it (2026-12).
+                return CardArguments(
+                    text=f"{tool}: the command is too long to show whole on a chat card",
+                    digest=digest, complete=False)
             return CardArguments(text=text, digest=digest, complete=True)
         if budget <= _MIN_VALUE:
             return CardArguments(

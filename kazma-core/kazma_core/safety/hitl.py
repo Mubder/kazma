@@ -37,6 +37,7 @@ __all__ = [
     "approval_need",
     "requires_approval",
     "standing_approval",
+    "yolo_holds",
     "set_current_thread_id",
     "reset_current_thread_id",
     "get_current_thread_id",
@@ -532,14 +533,13 @@ def get_hitl_config(raw_config: dict[str, Any] | None = None) -> dict[str, Any]:
     )
     auto_deny_on_timeout = hitl.get("auto_deny_on_timeout", True)
 
-    # Check YOLO mode for thread ID override
+    # Check YOLO mode for thread ID override: a window that holds for the
+    # person now (:func:`yolo_holds` reads their approvers, N4).
     yolo_on = False
     tid = get_current_thread_id()
     if tid:
         try:
-            from kazma_core.safety.yolo import is_yolo_active
-
-            yolo_on = bool(is_yolo_active(tid))
+            yolo_on = yolo_holds(tid)
         except Exception as exc:
             logger.warning("YOLO check failed in get_hitl_config: %s", exc)
 
@@ -733,9 +733,7 @@ def standing_approval(thread_id: str | None, tool_name: str) -> str | None:
         return only_by is None or by in only_by
 
     try:
-        from kazma_core.safety.yolo import is_yolo_active, yolo_by
-
-        if is_yolo_active(thread_id) and made_by_an_approver(yolo_by(thread_id)):
+        if yolo_holds(thread_id, only_by):
             return BY_YOLO
     except Exception as exc:
         logger.warning("YOLO check failed in requires_approval: %s", exc)
@@ -754,6 +752,35 @@ def standing_approval(thread_id: str | None, tool_name: str) -> str | None:
     except Exception as exc:
         logger.warning("Tool grant check failed in requires_approval: %s", exc)
     return None
+
+
+#: ``yolo_holds``'s "read the approvers now" (a sentinel: None is an answer).
+_READ_NOW: Any = object()
+
+
+def yolo_holds(thread_id: str | None, only_by: Any = _READ_NOW) -> bool:
+    """Whether *thread_id*'s YOLO window skips cards now: open, and -- for a
+    person whose cards go to approvers (N4) -- opened by one of them, read
+    now (*only_by*: ``approvals.approvers_now()``'s answer when the caller
+    already has it).
+
+    The one answer for every reader that lets a YOLO window turn a card off:
+    the graph's live config (:func:`get_hitl_config`), its re-check before
+    a card, :func:`standing_approval` (and so the swarm bus and the MCP
+    gate) and the commitment gate's mode. Two of the three gates read the
+    window alone (2026-12), so a window a person opened before the admin
+    gave them approvers kept skipping their cards. A settings and identity
+    read: async callers use ``asyncio.to_thread``.
+    """
+    from kazma_core.safety.yolo import is_yolo_active, yolo_by
+
+    if not thread_id or not is_yolo_active(thread_id):
+        return False
+    if only_by is _READ_NOW:
+        from kazma_core.spaces.approvals import approvers_now
+
+        only_by = approvers_now()
+    return only_by is None or yolo_by(thread_id) in only_by
 
 
 def approval_floor(tool_name: str, hitl_config: dict[str, Any]) -> bool:

@@ -376,7 +376,7 @@ def _live_hitl_interrupt(snapshot: Any) -> tuple[str, dict[str, Any] | None, int
 def _apply_scope_grants(
     thread_id: str, approved: bool, scope: str, actor: str,
     pending_tools: list[Any], pending_tool_name: str, requested_tool: str,
-    person: str | None = None,
+    person: str | None = None, approved_ids: Any = None,
 ) -> str:
     """Apply longer-lived grants only after a durable claim; run off the loop.
 
@@ -384,6 +384,11 @@ def _apply_scope_grants(
     asked, and are not "ran without asking" (``safety.unasked``). Once Spaces
     is enforced the grant is *person*'s -- the card's asker, whose cards it
     skips, whoever answered (S2-06) -- and nobody else's in the chat.
+
+    "Allow this tool" grants the tools of the calls the answer approved
+    (*approved_ids*, all of the card's when it names none) and nothing when
+    the card asked about no tool; the scope answered is then "once"
+    (``hitl_grants.tools_to_grant``, 2026-12).
     """
     from kazma_core.safety.unasked import card_answered
 
@@ -402,7 +407,12 @@ def _apply_scope_grants(
         try:
             from kazma_core.safety.hitl_grants import grant_tool, tools_to_grant
 
-            for name in tools_to_grant(pending_tools, pending_tool_name, requested_tool):
+            granted = tools_to_grant(pending_tools, pending_tool_name, requested_tool, approved_ids)
+            if not granted:
+                logger.warning("[HITL] an 'allow this tool' answer on thread=%s named no tool its card "
+                               "asked about; approved once, nothing granted", thread_id)
+                return "once"
+            for name in granted:
                 grant_tool(thread_id, name, actor=actor, person=person)
         except Exception:
             logger.exception("[HITL] failed to apply tool grant")
@@ -976,6 +986,12 @@ def register_misc_routes(self: Any) -> None:
                 )
             pending_tool_name = str(_live_payload.get("tool") or "")
             pending_tools = list(_live_payload.get("tools") or [])
+            from kazma_core.safety.commitment.resume import is_semantic_kind
+
+            if is_semantic_kind(_live_payload):
+                # A scheduling question asks about no tool: its answer is for
+                # this question only, never a standing approval (2026-12).
+                scope = "once"
 
             # The card goes to its asker and nobody else answers it (Spaces
             # S2-05, decisions N4 and N21): another member of the same space
@@ -1090,6 +1106,24 @@ def register_misc_routes(self: Any) -> None:
             # to reconcile, which is what plan S7 asks for in those
             # words -- not handed a fresh resume.
             _req_gate = _body_interrupt_id(body)
+            if approved and not _req_gate:
+                # No id, no approve (2026-12): an Approve that names no card
+                # answered whatever card was live, so a retry -- a TUI, a
+                # script, a lost 200 -- approved the next card, one nobody
+                # had read. A Deny may still name none: it runs nothing.
+                from kazma_ui.i18n import current_language
+                from kazma_ui.i18n import t as _t
+
+                logger.warning("[HITL] an approve naming no card on thread=%s refused; nothing approved",
+                               thread_id[:12])
+                return _JSONResponse(
+                    await asyncio.to_thread(_attach_hitl_view,
+                        {"ok": False, "status": "refused", "thread_id": thread_id, "running": False,
+                         "reason": "names_no_card", "hitl_state": "pending",
+                         "error": _t("chat.approve_names_no_card", current_language())},
+                        thread_id, "", state_hint="pending"),
+                    status_code=409,
+                )
             _already = await _gate_not_pending(thread_id, _req_gate)
             if _already:
                 logger.info(
@@ -1358,6 +1392,7 @@ def register_misc_routes(self: Any) -> None:
                     _apply_scope_grants, thread_id, approved, scope, actor,
                     pending_tools, pending_tool_name, body.get("tool") or body.get("grant_tool") or "",
                     _whose.asker if _whose is not None and _whose.asker else None,
+                    body.get("approved_ids") if isinstance(body.get("approved_ids"), list) else None,
                 )
                 if isinstance(resume_cmd.resume, dict) and "scope" in resume_cmd.resume:
                     resume_cmd.resume["scope"] = scope

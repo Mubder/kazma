@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Approvals: an answer decides the card it answered, and a card shows what it hides (2026-12-10)
+
+- A Deny or an expiry did not hold when a standing approval arrived while the card waited (`/yolo` in that chat, an "allow this tool" answer, a grant for a call the answer left out): the resumed step classified its calls again, never read the answer, and ran the call while the record said "denied". Every resume now names the card's calls, and the step reads the answer before anything else: those calls are decided by it, and a call that was not on the card is never approved unseen.
+- A YOLO window or grant a person made before the admin gave them approvers still skipped their cards on the chat graph, its re-check, the swarm bus and the commitment gate. One answer (`yolo_holds`, `standing_approval`) reads the approvers for every gate.
+- A chat-app card that cut a command said "Do NOT approve this from chat" and its Approve worked: it now offers Deny only, a press is refused on the live card, and the swarm bus never posts such a card. A character a card would not draw, or would draw in another order (a right-to-left override showed `~/txt.sh` as `~/hs.txt`), is shown as a mark on every card, in English and Arabic.
+- An Approve that named no card answered whatever card was live, so a retry approved the next one: it is refused on the web and in the chat apps. A scheduling question (which asks about no tool) granted any tool the request named; it now grants nothing, and "allow this tool" grants only the calls approved.
+
 ## Chats, research and sign-in sessions: another's id is not found (2026-12-10)
 
 - Renaming, archiving, restoring, pinning and unpinning a chat acted only on the caller's own chat store, so another space's chat was never changed, but its id was answered with 200 and an English "Session not found". Once Spaces is enforced these routes ask the one ownership check first and answer another space's chat, by its session or its thread id, as one that does not exist: 404, in the reader's language, the same answer as an id nobody has. With Spaces off they answer as before. Keeping a chat out of memory now gives the same not-found answer, in the reader's language too.

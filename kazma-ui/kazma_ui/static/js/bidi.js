@@ -355,7 +355,31 @@
     return 'ltr';
   }
 
+  // Characters an approval card would not draw (a zero-width space, a soft
+  // hyphen, a tag) or would draw in another order (a right-to-left
+  // override): every format character (Cf) and the blank Hangul fillers.
+  // The server's twin is security/approval_args.visible_marks.
+  var HIDDEN_RE = /[\p{Cf}ᅟᅠㅤﾠ]/gu;
+
+  /**
+   * *text* with each such character written as a visible mark, and how many
+   * there were: [marked, count]. An approval card showed
+   * "rm -rf ~/<RLO>txt.sh" as "rm -rf ~/hs.txt" (2026-12); the card shows
+   * the marks, what runs is the call's own text.
+   */
+  function markHidden(text) {
+    var count = 0;
+    var marked = String(text == null ? '' : text).replace(HIDDEN_RE, function (ch) {
+      count += 1;
+      var hex = ch.codePointAt(0).toString(16).toUpperCase();
+      while (hex.length < 4) hex = '0' + hex;
+      return '⟨U+' + hex + '⟩';
+    });
+    return [marked, count];
+  }
+
   window.KazmaBidi = {
+    markHidden: markHidden,
     hasArabic: hasArabic,
     isArabicDominant: isArabicDominant,
     blockDir: blockDir,
