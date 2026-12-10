@@ -40,7 +40,9 @@ def _post(world: Any, team: Any, body: dict[str, Any]) -> Any:
 def test_an_approve_naming_no_card_is_refused_and_the_card_waits(team, monkeypatch, lang) -> None:
     import kazma_ui.i18n as i18n
 
-    monkeypatch.setattr(i18n, "_install_lang", lang)
+    # The page's language, as the route asks it (a request language another
+    # test left in the context must not decide it).
+    monkeypatch.setattr(i18n, "current_language", lambda: lang)
     with chat_paused(team) as world:
         got = _post(world, team, {"action": "approve", "scope": "once"})
         assert got.status_code == 409, got.text
