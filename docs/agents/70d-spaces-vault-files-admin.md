@@ -131,6 +131,15 @@
     so every door refuses a path inside `spaces/<other>/` (the machine's
     workspace can hold the data folder: on live it does). A database or
     `.env` in a person's `files/` is theirs (`_a_persons_files`).
+    **A space's files outside `spaces/` are another space's too (2026-12):**
+    the document store's `spaces/<folder>/` (its root can be outside the
+    data folder: `documents.storage_root`) and a library's fetched pages
+    (`knowledge_provenance/<library>`, by the space mark of the library's id,
+    `knowledge.library_of_space`); the owner's `file_read` opened them with
+    no card. Every data-folder entry `SPACE_RULES` keeps apart is in
+    `files.SPACE_PLACES` or `files.OWNERS_FOLDERS`
+    (`tests/test_space_erase_leftovers.py`, a planted entry and the
+    predicate of before as controls).
   - An upload or shared-file id resolves only in the space that holds the
     file. `python_exec` never uses the machine's own Python in a sandboxed
     space (`local_exec_forbidden`). The install's one browser page belongs

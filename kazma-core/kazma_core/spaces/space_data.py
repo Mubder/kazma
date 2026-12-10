@@ -7,7 +7,8 @@ apart (``store_registry.SPACE_RULES``). This module acts on it:
   space (:data:`TABLE_RULES`, else a space column, else its thread): by a
   space column (``tenant_id``, ``tenant``, ``space``, ``space_id``), by the
   space's threads (``thread_scopes.db``), by a field of a JSON column, by the
-  ids of rows found before it (a summary's sources, a job's events), or kept
+  ids of rows found before it (a summary's sources, a job's events), by the
+  space's chat-app chats (a chat app's waiting messages and replies), or kept
   with the reason it holds no space's data. A table that says none of these
   is refused (:class:`SpaceDataRefused` ``unknown_table``): an erase never
   skips a table it cannot read, and ``tests/test_space_export_erase.py`` fails
@@ -23,7 +24,8 @@ apart (``store_registry.SPACE_RULES``). This module acts on it:
   thread records, the vault...) are walked as on any install;
 * memory's Neo4j copy, when one is configured: the space's edges and the
   nodes they leave alone are deleted by its tenant (an erase is refused
-  before anything changes while Neo4j cannot be reached);
+  before anything changes while Neo4j cannot be reached); memory's remote
+  vector index (Qdrant) the same way, by the space each point names;
 * the settings (``tenant.<id>.`` keys, the mappings kept by space, a chat's
   state keyed by its thread), read as stored (:func:`space_settings`, never
   resolved: an export writes a secret as ``{"secret": true}``), and the
@@ -33,6 +35,11 @@ apart (``store_registry.SPACE_RULES``). This module acts on it:
 * its Knowledge libraries through ``knowledge_lifecycle.delete_library``,
   which also drops their vectors and fetched pages;
 * last, the space and its memberships leave the identity store, recorded.
+
+An erase that stopped half way is run again (the space stays closed): the
+rows found by a thread or by another store's ids go before the store that
+lists them, the thread records last (:func:`_erase_order`), so a second run
+still finds them.
 
 :func:`count_space` answers how many rows and files each store holds for the
 space (never a word of them); :func:`export_space` writes them to a zip;
@@ -118,8 +125,12 @@ class TableRule:
     among the space's threads), ``json`` (*path* of the JSON in *column* =
     the space id), ``ids`` (*column* among the ids :func:`_context` found
     under *ids*), ``follows`` (an FTS5 index kept by its table's triggers:
-    nothing to find, its words are purged after), ``keep`` (holds no space's
-    data; *why* says so).
+    nothing to find, its words are purged after), ``chat`` (a chat-app
+    store's row: *column* is the SQL of the row's chat, ``<platform>:<chat>``,
+    found among the space's chats; *sender*, when set, the column of the
+    sender's chat-app account, found among the space's person's; *stamp*,
+    when set, the JSON column a reply of a person's work names its space in,
+    at *path*), ``keep`` (holds no space's data; *why* says so).
     """
 
     how: str
@@ -127,6 +138,8 @@ class TableRule:
     path: str = ""
     ids: str = ""
     why: str = ""
+    sender: str = ""
+    stamp: str = ""
 
 
 def _keep(why: str) -> TableRule:
@@ -140,6 +153,15 @@ def _ids(column: str, ids: str) -> TableRule:
 def _json(column: str, path: str) -> TableRule:
     return TableRule("json", column=column, path=path)
 
+
+def _chat(chat: str, *, sender: str = "", stamp: str = "", path: str = "") -> TableRule:
+    return TableRule("chat", column=chat, sender=sender, stamp=stamp, path=path)
+
+
+#: The chat a message the inbox keeps came in: its platform and the chat its
+#: context names (a Telegram chat, a Discord or Slack channel).
+_INBOX_CHAT = ("\"platform\" || ':' || CASE WHEN json_valid(\"context\") THEN COALESCE("
+               "json_extract(\"context\", '$.chat_id'), json_extract(\"context\", '$.channel_id')) END")
 
 #: The tables a space column or a thread id does not answer. ``*`` for every
 #: store that holds the table.
@@ -184,18 +206,22 @@ TABLE_RULES: dict[tuple[str, str], TableRule] = {
     # X: the reply bot answers the owner's account (the admin's)
     ("x_replies.db", "x_closed_threads"): _keep("the reply bot's closed conversations; the bot is the owner's"),
     ("x_replies.db", "x_mentions_cursor"): _keep("the reply bot's place in the mentions; the bot is the owner's"),
-    ("x_posts.db", "x_posts"): _keep(
-        "the X post ledger, by account handle: no space column. A space's posts are public on X; "
-        "their first words stay here (S1-27 left this)"),
-    ("x_audit.db", "x_audit_log"): _keep(
-        "the X API's call record, by endpoint: no space column (S1-27 left this)"),
+    # The X post ledger and the X API's call record are found by their space
+    # column (``tenant_id``, added to both): until 2026-12 a "no space column"
+    # rule kept them, and a space's post texts and its calls' whole request
+    # and response bodies outlived its erase.
     ("documents.db", "document_audit_gc_control"): _keep("the audit prune's own switch"),
     ("*", "document_intake_mutex"): _keep("the intake admission's one lock row: no words"),
-    # the chat apps are the owner's until they are linked to spaces (stage 3)
-    ("chat_inbox.db", "inbox"): _keep("messages to the chat apps' bots, the owner's until stage 3"),
-    ("chat_outbox.db", "outbox"): _keep("replies through the chat apps' bots, the owner's until stage 3"),
-    ("chat_outbox.db", "owed_notices"): _keep("the chat apps' chats owed a late-delivery notice: the owner's until stage 3"),
-    ("callbacks.db", "callbacks"): _keep("button tokens of the chat apps, the owner's until stage 3"),
+    # The chat apps' rows are the space's chats' (stage 3: each person links
+    # their own chat app, a group is bound to one shared space): until
+    # 2026-12 they were kept as "the owner's until stage 3", and a deleted
+    # person's waiting messages and replies outlived the erase of their space.
+    ("chat_inbox.db", "inbox"): _chat(_INBOX_CHAT, sender="sender_id"),
+    ("chat_outbox.db", "outbox"): _chat('"target_id"', stamp="payload", path="$.context_metadata.kazma_turn_of[0]"),
+    ("chat_outbox.db", "owed_notices"): _chat('"target_id"'),
+    ("callbacks.db", "callbacks"): _keep(
+        "button tokens and what each stands for: an action and an approval's or a task's id, no words; "
+        "each is gone a day after it was made"),
     ("vault.db", "vault_meta"): _keep("the vault's own salt and version"),
 }
 
@@ -272,6 +298,78 @@ class _Context:
     ids: dict[str, list[str]] = field(default_factory=dict)
 
 
+#: The ids each store gives the walk (``_context``): ``key`` -> (the table,
+#: the statement that reads the space's ids from it). The rows of other
+#: tables are found by them (``TABLE_RULES`` ``ids``), so a store here is
+#: erased after the stores whose rows hang from it (:func:`_erase_order`).
+_ID_SOURCES: dict[str, list[tuple[str, str, str]]] = {
+    "memory_state.db": [
+        ("summaries", "memory_summaries", "SELECT id FROM memory_summaries WHERE tenant_id = ?"),
+        ("memory_rows", "episodes", "SELECT id FROM episodes WHERE tenant_id = ?"),
+        ("memory_rows", "beliefs", "SELECT id FROM beliefs WHERE tenant_id = ?"),
+    ],
+    "memory_ops.db": [
+        ("commitments", "commitments", "SELECT commitment_id FROM commitments WHERE tenant_id = ?"),
+    ],
+    "cron.db": [("jobs", "cron_jobs", "SELECT job_id FROM cron_jobs WHERE tenant_id = ?")],
+    "swarm_tasks.db": [
+        ("swarm_tasks", "swarm_tasks",
+         "SELECT id FROM swarm_tasks WHERE json_extract(metadata, '$.tenant_id') = ?"),
+    ],
+    "knowledge.db": [
+        ("libraries", "knowledge_libraries", "SELECT id FROM knowledge_libraries WHERE tenant_id = ?"),
+    ],
+}
+
+#: The store of the thread records (``spaces.threads``): every row found by
+#: its thread, and every chat's state in the settings, is found by the
+#: threads it lists, so it is erased last of the rows.
+_THREAD_RECORDS = "thread_scopes.db"
+
+
+def _marked_libraries(path: Path, space: str) -> list[str]:
+    """The space's libraries named by the rows that hang from them, whose own
+    row may be gone: an erase deletes the libraries first, and one that
+    stopped then and was run again found none, and left their rows. Each
+    library id carries its space's mark (``knowledge.library_of_space``)."""
+    from kazma_core.db.sqlite_session import connect_read_only
+    from kazma_core.stores.knowledge import library_of_space
+
+    found: set[str] = set()
+    with closing(connect_read_only(path)) as conn:
+        for table, _virtual in _tables(conn):
+            if table == "knowledge_libraries" or "library_id" not in _columns(conn, table):
+                continue
+            found |= {str(row[0]) for row in conn.execute(f'SELECT DISTINCT "library_id" FROM "{table}"')
+                      if row[0] and library_of_space(str(row[0]), space)}
+    return sorted(found)
+
+
+def _space_chats(space: str) -> tuple[list[str], list[str]]:
+    """The chat-app chats whose rows are the space's (``<platform>:<chat>``)
+    and the chat-app accounts whose messages are (``<platform>:<user>``).
+
+    A personal space's: its person's direct chats and accounts, linked now
+    or unlinked (what still waits for an unlinked or deleted person's chat,
+    S3-07, ``identity.retire_links``). Any space's: every group a member
+    bound to it (S3-03). A direct chat working in a shared space is its
+    person's: its rows go with their personal space. Blocking (the identity
+    store and the settings)."""
+    from kazma_core.spaces import chat_apps, chat_links, identity
+
+    registry = identity.read_registry()
+    person = str(((registry.get("spaces") or {}).get(space) or {}).get("personal_of") or "")
+    chats: set[str] = set(chat_apps.groups_bound_to(space))
+    senders: set[str] = set()
+    if person:
+        for link in [*(registry.get("links") or ()), *(registry.get("unlinked") or ())]:
+            if isinstance(link, dict) and link.get("account") == person:
+                chats |= chat_links.chats_of_link(link)
+                if link.get("platform") and link.get("user_id"):
+                    senders.add(f"{link['platform']}:{link['user_id']}")
+    return sorted(chats), sorted(senders)
+
+
 def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
     return {row[1] for row in conn.execute(f'PRAGMA table_info("{table}")')}
 
@@ -311,29 +409,14 @@ def _context(space: str, stores: list[tuple[str, Path]], parts: list[_PgPart] | 
 
     own, listed = threads.space_threads(space)
     ctx.ids["threads"] = list(listed) if own else []
-    by_store: dict[str, list[tuple[str, str, str]]] = {
-        "memory_state.db": [
-            ("summaries", "memory_summaries", "SELECT id FROM memory_summaries WHERE tenant_id = ?"),
-            ("memory_rows", "episodes", "SELECT id FROM episodes WHERE tenant_id = ?"),
-            ("memory_rows", "beliefs", "SELECT id FROM beliefs WHERE tenant_id = ?"),
-        ],
-        "memory_ops.db": [
-            ("commitments", "commitments", "SELECT commitment_id FROM commitments WHERE tenant_id = ?"),
-        ],
-        "cron.db": [("jobs", "cron_jobs", "SELECT job_id FROM cron_jobs WHERE tenant_id = ?")],
-        "swarm_tasks.db": [
-            ("swarm_tasks", "swarm_tasks",
-             "SELECT id FROM swarm_tasks WHERE json_extract(metadata, '$.tenant_id') = ?"),
-        ],
-        "knowledge.db": [
-            ("libraries", "knowledge_libraries", "SELECT id FROM knowledge_libraries WHERE tenant_id = ?"),
-        ],
-    }
+    ctx.ids["chats"], ctx.ids["chat_senders"] = _space_chats(space)
     for name, path in stores:
-        for key, table, sql in by_store.get(name, []):
+        for key, table, sql in _ID_SOURCES.get(name, []):
             from kazma_core.db.sqlite_session import connect_read_only
             with closing(connect_read_only(path)) as conn:
                 ctx.ids[key].extend(_select(conn, table, sql, (space,)))
+        if name == "knowledge.db":
+            ctx.ids["libraries"] = sorted({*ctx.ids["libraries"], *_marked_libraries(path, space)})
     # A Postgres install keeps the swarm's tasks there: the rows that hang
     # from a task (its pipeline log) are found by those ids too.
     for part in _pg_parts() if parts is None else parts:
@@ -357,7 +440,27 @@ def _where(rule: TableRule, ctx: _Context) -> list[tuple[str, tuple[Any, ...]]]:
             (f'"{column}" IN ({", ".join("?" * len(part))})', tuple(part))
             for part in (values[i:i + _CHUNK] for i in range(0, len(values), _CHUNK))
         ]
+    if rule.how == "chat":
+        return _chat_where(rule, ctx)
     return []
+
+
+def _chat_where(rule: TableRule, ctx: _Context) -> list[tuple[str, tuple[Any, ...]]]:
+    """One WHERE for a chat-app store's row (``chat``): its chat is one of
+    the space's, its sender one of the space's person's, or the reply names
+    the space's work. One clause, so a row it finds three ways is counted
+    once; a space has a few chats, never thousands."""
+    terms: list[str] = []
+    params: list[Any] = []
+    for expression, values in ((rule.column, ctx.ids.get("chats") or []),
+                               (rule.sender and f'"{rule.sender}"', ctx.ids.get("chat_senders") or [])):
+        if expression and values:
+            terms.append(f'({expression}) IN ({", ".join("?" * len(values))})')
+            params += values
+    if rule.stamp:
+        terms.append(f"(CASE WHEN json_valid(\"{rule.stamp}\") THEN json_extract(\"{rule.stamp}\", ?) END) = ?")
+        params += [rule.path, ctx.space]
+    return [(" OR ".join(terms), tuple(params))] if terms else []
 
 
 @dataclass
@@ -704,6 +807,68 @@ def _erase_graph(space: str) -> int:
     return cleared
 
 
+# ── memory's remote vector index ────────────────────────────────────────
+
+#: Said when memory's remote vector index cannot be reached or cleared.
+_VECTORS_AWAY = ("Memory's vector index cannot be reached, so the space's vectors there are not deleted yet. "
+                 "Try again.")
+
+
+def _remote_vectors() -> Any | None:
+    """Memory's remote vector index when it holds the space's vectors and is
+    no Postgres table (pgvector's is walked with Kazma's Postgres,
+    :func:`_pg_parts`): Qdrant. None when vectors are local only.
+
+    Refused while it cannot be reached, and when it is an index the walk
+    cannot find a space's points in: an erase would answer done over the
+    space's vectors (2026-12: a Qdrant index was neither erased nor
+    refused). Blocking (one probe)."""
+    from kazma_core.memory.backends import get_remote_vector_backend
+
+    remote = get_remote_vector_backend()
+    if remote is None or getattr(remote, "name", "") == "pgvector":
+        return None
+    if not callable(getattr(remote, "tenant_points", None)) or not callable(getattr(remote, "erase_tenant", None)):
+        raise SpaceDataRefused(
+            "vectors_unknown", 500,
+            f"Memory's vector index ({getattr(remote, 'name', '?')}) does not say how a space's vectors are found.")
+    if remote.probe(force=True) != "reachable":
+        raise SpaceDataRefused("vectors_unavailable", 503, _VECTORS_AWAY)
+    return remote
+
+
+def _vector_points(space: str) -> int:
+    """How many of the space's vectors memory's remote index holds (0 with
+    none); refused when it cannot say."""
+    remote = _remote_vectors()
+    if remote is None:
+        return 0
+    try:
+        return int(remote.tenant_points(space))
+    except (RuntimeError, OSError, ValueError) as exc:
+        logger.warning("[spaces] memory's vector index could not count a space's vectors", exc_info=True)
+        raise SpaceDataRefused("vectors_unavailable", 503, _VECTORS_AWAY) from exc
+
+
+def _erase_vectors(space: str) -> int:
+    """Delete the space's vectors from memory's remote index by its space,
+    then count them again: one that stays refuses, and the erase is run
+    again."""
+    remote = _remote_vectors()
+    if remote is None:
+        return 0
+    try:
+        gone = int(remote.erase_tenant(space))
+        left = int(remote.tenant_points(space))
+    except (RuntimeError, OSError, ValueError) as exc:
+        logger.warning("[spaces] memory's vector index could not erase a space's vectors", exc_info=True)
+        raise SpaceDataRefused("vectors_unavailable", 503, _VECTORS_AWAY) from exc
+    if left:
+        logger.warning("[spaces] %d vectors of space %s stay in memory's vector index", left, space)
+        raise SpaceDataRefused("vectors_unavailable", 503, _VECTORS_AWAY)
+    return gone
+
+
 # ── settings and secrets ────────────────────────────────────────────────
 
 #: Chat-state keys that name their chat's thread (settings_scope SPACE rules).
@@ -935,6 +1100,9 @@ def count_space(space: str) -> dict[str, Any]:
         "stores": stores,
         "rows": sum(stores.values()),
         "settings": len(space_settings(space, ctx.ids["threads"])),
+        # Made from its rows, so not counted with them: a remote index's
+        # points of the space (Qdrant; pgvector's are a Postgres table above).
+        "vectors": _vector_points(space),
         "secrets": len(_vault_rows(space)),
         "workspaces": len(_workspace_rows(space)),
         "files": _file_count(folders),
@@ -1048,45 +1216,71 @@ def _lift_delete_guards(conn: sqlite3.Connection, tables: set[str]) -> list[str]
     return lifted
 
 
-def _erase_rows(found: list[_Found], ctx: _Context) -> int:
-    """Delete the space's rows: each SQLite file's in one transaction, then
-    each Postgres database's in one."""
-    erased = 0
-    by_path: dict[Path, list[_Found]] = {}
-    by_part: dict[str, list[_Found]] = {}
-    for item in found:
-        if item.path is None:
-            by_part.setdefault(item.store, []).append(item)
-        else:
-            by_path.setdefault(item.path, []).append(item)
-    for path, items in by_path.items():
-        with closing(sqlite3.connect(str(path), timeout=30)) as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            committed = False
-            try:
-                here = 0
-                guards = _lift_delete_guards(conn, {item.table for item in items})
-                for item in items:
-                    for clause, params in _where(item.rule, ctx):
-                        here += conn.execute(f'DELETE FROM "{item.table}" WHERE {clause}', params).rowcount
-                for sql in guards:
-                    conn.execute(sql)
-                virtual = [table for table, is_fts in _tables(conn) if is_fts]
-                if virtual and any(i.rows for i in items):
-                    from kazma_core.db.fts5_purge import purge_deleted_rows
+def _gives_ids(items: list[_Found]) -> int:
+    """Where one database's rows go in the erase (:func:`_erase_order`): 2
+    for the thread records, 1 for a database other tables' rows are found by
+    (:data:`_ID_SOURCES`, :data:`_PG_PARENTS`), 0 for the rest."""
+    store = items[0].store
+    if store == _THREAD_RECORDS:
+        return 2
+    if store in _ID_SOURCES or any(item.table in {t for t, _c in _PG_PARENTS.values()} for item in items):
+        return 1
+    return 0
 
-                    for table in virtual:
-                        purge_deleted_rows(conn, table)
-                conn.execute("COMMIT")
-                committed = True
-                erased += here
-            finally:
-                # One file's rows go together or not at all; an erase that
-                # stopped is run again (the space stays closed meanwhile).
-                if not committed:
-                    conn.execute("ROLLBACK")
-    for items in by_part.values():
-        erased += _pg_erase(items, ctx)
+
+def _erase_order(found: list[_Found]) -> list[list[_Found]]:
+    """The space's tables, one list per database, in the order the erase
+    deletes them: first the databases whose rows are found by another's ids
+    or by a thread, then those that give ids, the thread records last.
+
+    An erase that stopped half way is run again, and finds the space's rows
+    by the ids it reads then (2026-12: the thread records went first, so a
+    second run found no threads, answered done, and left every row and every
+    chat's setting found by a thread). In this order each id is read again
+    until the last row found by it has gone."""
+    by_db: dict[tuple[str, str], list[_Found]] = {}
+    for item in found:
+        key = ("pg", item.store) if item.path is None else ("sqlite", str(item.path))
+        by_db.setdefault(key, []).append(item)
+    return sorted(by_db.values(), key=_gives_ids)
+
+
+def _erase_file(path: Path, items: list[_Found], ctx: _Context) -> int:
+    """Delete the space's rows of one SQLite file, in one transaction."""
+    with closing(sqlite3.connect(str(path), timeout=30)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        committed = False
+        try:
+            here = 0
+            guards = _lift_delete_guards(conn, {item.table for item in items})
+            for item in items:
+                for clause, params in _where(item.rule, ctx):
+                    here += conn.execute(f'DELETE FROM "{item.table}" WHERE {clause}', params).rowcount
+            for sql in guards:
+                conn.execute(sql)
+            virtual = [table for table, is_fts in _tables(conn) if is_fts]
+            if virtual and any(i.rows for i in items):
+                from kazma_core.db.fts5_purge import purge_deleted_rows
+
+                for table in virtual:
+                    purge_deleted_rows(conn, table)
+            conn.execute("COMMIT")
+            committed = True
+            return here
+        finally:
+            # One file's rows go together or not at all; an erase that
+            # stopped is run again (the space stays closed meanwhile).
+            if not committed:
+                conn.execute("ROLLBACK")
+
+
+def _erase_rows(found: list[_Found], ctx: _Context) -> int:
+    """Delete the space's rows, each database's in one transaction, in
+    :func:`_erase_order`."""
+    erased = 0
+    for items in _erase_order(found):
+        path = items[0].path
+        erased += _pg_erase(items, ctx) if path is None else _erase_file(path, items, ctx)
     return erased
 
 
@@ -1172,6 +1366,7 @@ def erase_space(space: str, *, by: str, chats_gone: Callable[[], None] = lambda:
     for part in _pg_parts():
         _pg_run(part, lambda _conn: None)
     _graph_copy()
+    _remote_vectors()
     from kazma_core.spaces import file_moves, people
     from kazma_core.spaces.files import moving_dir
 
@@ -1204,12 +1399,16 @@ def erase_space(space: str, *, by: str, chats_gone: Callable[[], None] = lambda:
     for library in before.ids["libraries"]:
         delete_library(library)
     ctx, found = _walk(space, before)
-    # The rows the library delete took, then the rest.
+    # The rows the library delete took, then the rest. Its chats' settings
+    # go before the thread records that find them (_erase_order): an erase
+    # run again reads the threads again.
     by_library = sum(item.rows for item in first) - sum(item.rows for item in found)
+    settings = _erase_settings(space, ctx.ids["threads"])
     erased = {
         "rows": by_library + _erase_rows(found, ctx),
         "graph": _erase_graph(space),
-        "settings": _erase_settings(space, ctx.ids["threads"]),
+        "vectors": _erase_vectors(space),
+        "settings": settings,
         "secrets": _erase_secrets(space),
         "workspaces": _erase_workspaces(space),
         "libraries": len(ctx.ids["libraries"]),

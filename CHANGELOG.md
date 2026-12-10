@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## Spaces: erasing a space leaves nothing behind, and an ended sign-in ends what it held open (2026-12-10)
+
+- Erasing a space kept its X post ledger and X API record, and every chat-app inbox, outbox and owed notice of its chats, as "the owner's". They are now counted, exported and erased with the space: an X row by its space, a chat-app row by the space's bound groups and its person's linked chats (retired links included), and an outbox reply by the turn that wrote it. A gate holds every kept table that has a space column to a stated reason.
+- An erase stopped part-way (a database, Neo4j or the vector store failing) and run again found less: the long-task records' settings and a library's index rows were reached only through rows the first run had already removed. Settings are now erased before rows, each database's records that name other rows go last, and a library is also found by its space's mark, so a second run erases what the first left.
+- Memory's vectors in Qdrant were never counted or erased with a space. The count now says how many points a space has there, the erase removes them and counts again, and an unreachable Qdrant, or a vector store the erase cannot reach by space, refuses the erase before anything changes, in English and Arabic.
+- A deleted person's tool and feature grants read as "no grants" rather than "left": work they had queued could still ask a tool. Their grants now refuse as a person who left, in both languages.
+- Ending a person's sign-ins (their sessions ended or their password reset) left their open chat sockets and streams running until they closed. The sockets now close as signed out and the streams stop; ending one other session leaves the person's current stream alone.
+- A file of another space's documents, kept under a document folder outside Kazma's data folder, was not refused to tools. Every place a space keeps files is now declared, and another space's documents and pages are refused wherever the document folder is.
+
 ## Chats, research and sign-in sessions: another's id is not found (2026-12-10)
 
 - Renaming, archiving, restoring, pinning and unpinning a chat acted only on the caller's own chat store, so another space's chat was never changed, but its id was answered with 200 and an English "Session not found". Once Spaces is enforced these routes ask the one ownership check first and answer another space's chat, by its session or its thread id, as one that does not exist: 404, in the reader's language, the same answer as an id nobody has. With Spaces off they answer as before. Keeping a chat out of memory now gives the same not-found answer, in the reader's language too.

@@ -288,6 +288,19 @@
     membership check every request passes. Gate:
     `tests/test_departed_connections_closed.py` (the store that does not say
     as the control).
+  - **An ended sign-in ends what it held open (2026-12).** Ending a person's
+    sessions or resetting their password removed the records only: an open
+    socket went on working. Every function of `security/web_sessions` that
+    ends a person's sessions tells `departures.signed_out` whose they were
+    (`_tell_signed_out`, by `sessions_of_account`'s answer): their sockets
+    close in every space (4401 `signed_out`; a page whose session stands
+    connects again) and their streams end, unless a session of theirs was
+    kept (`departures.signed_out_since`). A deleted person's grants are
+    refused everywhere (`features._former_person`: `left`, and their
+    background work is no longer read as Kazma's own). Gates:
+    `tests/test_space_erase_leftovers.py` (the sign-out of before; every
+    session-ending function read from the source; every account check of
+    `features`).
   - **One rule of who may act here, and a departure ends everything
     (2026-12).** A member taken out kept their long task running in the
     space (one graph run, every tool call still in it, up to its budget) and

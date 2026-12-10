@@ -370,9 +370,12 @@ def _sign_ins(reg: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def end_sessions(account_id: str, *, by: str) -> int:
     """End every open session of a person: they sign in again on each
-    device. Recorded, and the person is told at their next sign-in. Refused:
-    the owner (their own sessions are ended in My account). Returns how
-    many were ended."""
+    device, and what those sessions hold open -- a socket, a stream -- is
+    closed with them (``web_sessions.revoke_user_sessions`` tells
+    ``departures.signed_out``; 2026-12: only the records went, and an open
+    socket went on working). Recorded, and the person is told at their next
+    sign-in. Refused: the owner (their own sessions are ended in My
+    account). Returns how many were ended."""
     _require_enforced()
     if account_id == OWNER_ACCOUNT_ID:
         raise PeopleRefused("owner_in_my_account", 409, "Your own sessions are ended in My account.")
@@ -960,8 +963,9 @@ def create_person(name: str, password: str, *, by: str) -> dict[str, Any]:
 
 
 def reset_password(account_id: str, password: str, *, by: str) -> None:
-    """Set a person's password, end their sessions, and record it: they are
-    told at their next sign-in (:func:`notices_for`)."""
+    """Set a person's password, end their sessions -- and what they hold
+    open, as :func:`end_sessions` does -- and record it: they are told at
+    their next sign-in (:func:`notices_for`)."""
     _require_enforced()
     password_hash = _password_hash(_checked_password(password))
 

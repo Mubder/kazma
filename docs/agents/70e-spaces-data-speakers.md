@@ -31,6 +31,27 @@
     every table, the person deleted and their space erased, every text
     column of both databases scanned), and an unreachable copy changes
     nothing (`tests/test_space_export_erase.py`).
+  - **What an erase left behind (2026-12).** The X post ledger and the X
+    API's call record are found by their space column (a "no space column"
+    keep had outlived the column), and the chat apps' waiting messages,
+    replies and owed notices by the space's chats (`_space_chats`: a
+    personal space's person's direct chats and chat-app accounts, linked or
+    retired with them; the groups bound to the space; a reply stamped with
+    the space's work, `kazma_turn_of`): a `chat` rule. Button tokens stay
+    kept (ids only, a day). The gate: no kept table holds a person's words
+    (`SPACE_RULES` content) or has a space or thread column unless declared
+    (`memory_graph_outbox`: ids the graph sync needs). **An erase run again
+    finds what the first left**: the rows found by a thread or by another
+    database's ids go before that database, the thread records last
+    (`space_data._erase_order`), the space's chat settings before the rows,
+    and a library whose row went is still found by the space mark of the
+    ids hanging from it (`_marked_libraries`). A remote vector index
+    (Qdrant) is counted and erased by the space each point names
+    (`tenant_points`, `erase_tenant`), refused while away
+    (`vectors_unavailable`) or of a kind the walk cannot read
+    (`vectors_unknown`). Gates: `tests/test_space_erase_leftovers.py` (an
+    erase stopped at every database and run again; the order of before, the
+    keep rules of before, the erase of before as controls).
   - **A space's settings are read as stored (2026-12).** The export read
     each through the settings store's resolving `get`: the token of an
     account a member connected came out in `settings.json` in plain text.

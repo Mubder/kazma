@@ -2219,6 +2219,7 @@ async def _sse_attach_stream(
     whose = current_scope() if spaces_enforced() else None
     asker, space = (whose.asker, whose.space_id) if whose is not None else (None, None)
     watched = stream_watched(asker, space, queue, SHUTDOWN_WAKE, chat=thread_id)
+    attached_at = time.monotonic()
     watched.__enter__()
     try:
         frames, gap, head = broker.resume(thread_id, after_seq)
@@ -2262,9 +2263,11 @@ async def _sse_attach_stream(
 
         idle_ticks = 0
         while True:
-            if departures.departed(asker, space) or is_gone(thread_id):
-                # Their person left the space, or the chat moved to another
-                # (Spaces S2-12): nothing more is sent.
+            if (departures.departed(asker, space) or departures.signed_out_since(asker, attached_at)
+                    or is_gone(thread_id)):
+                # Their person left the space, their sessions were ended
+                # (2026-12), or the chat moved to another (Spaces S2-12):
+                # nothing more is sent.
                 return
             if is_shutting_down():
                 # Kazma is restarting: the page re-attaches when it is back
