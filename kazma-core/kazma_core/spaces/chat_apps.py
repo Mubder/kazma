@@ -67,6 +67,7 @@ __all__ = [
     "chat_app_work",
     "chat_is_the_askers",
     "chat_place",
+    "groups_bound_to",
     "is_space_command",
     "space_command",
 ]
@@ -186,6 +187,15 @@ def _bindings() -> dict[str, dict[str, dict[str, Any]]]:
             if isinstance(table, dict):
                 out[part] = {str(k): dict(v) for k, v in table.items() if isinstance(v, dict)}
     return out
+
+
+def groups_bound_to(space_id: str) -> list[str]:
+    """Every group (``<platform>:<chat>``) a member bound to *space_id*, as
+    the bindings hold it, whether or not the binding still counts: what a
+    group said and was sent there is that space's (its count, export and
+    erase, ``space_data``). Blocking (the settings)."""
+    return sorted(key for key, entry in _bindings()["group"].items()
+                  if str(entry.get("space") or "") == str(space_id or ""))
 
 
 def _bind(part: str, key: str, entry: dict[str, Any] | None) -> None:

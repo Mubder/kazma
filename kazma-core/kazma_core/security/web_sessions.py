@@ -495,16 +495,48 @@ def revoke_user_sessions(*, user_id: str = "", username: str = "", keep: str | N
     from kazma_core.config_store import get_config_store
 
     kept = f"{SESSION_KEY_PREFIX}{_hash(str(keep).strip())}" if keep else ""
-    ended = 0
+    ended: list[dict[str, Any]] = []
     for key, payload in _live_records():
         if key == kept or not _belongs_to(payload, user_id=user_id, username=username, actors=actors):
             continue
         _cache_evict(key, revoked=True)
         get_config_store().delete(key)
-        ended += 1
+        ended.append(payload)
     if ended:
-        logger.info("[web_sessions] ended %d other session(s) of one user", ended)
-    return ended
+        logger.info("[web_sessions] ended %d other session(s) of one user", len(ended))
+    _tell_signed_out(ended, kept=bool(kept))
+    return len(ended)
+
+
+def _tell_signed_out(ended: list[dict[str, Any]], *, kept: bool) -> None:
+    """Tell ``spaces.departures`` whose sessions *ended* were: what those
+    sessions hold open -- a socket, a stream -- goes with them (2026-12: the
+    records went, and an open socket or stream went on working). *kept*: a
+    session of theirs stays. Whose a session is, is :func:`sessions_of_account`'s
+    answer, asked for each account. Only once Spaces is enforced: only then
+    is a socket or stream watched by its person. Blocking (the identity
+    store)."""
+    from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, spaces_enforced
+
+    if not ended or not spaces_enforced():
+        return
+    from kazma_core.spaces import departures, identity
+
+    try:
+        accounts = [OWNER_ACCOUNT_ID, *identity.read_registry()["accounts"]]
+    except identity.IdentityUnavailable:
+        logger.warning("[web_sessions] sessions were ended, but whose cannot be read: their open "
+                       "connections stay until they close or their person leaves")
+        return
+    whose: set[str] = set()
+    for account in dict.fromkeys(accounts):
+        try:
+            found = sessions_of_account(account)
+        except (LookupError, identity.IdentityUnavailable):
+            continue
+        if any(_belongs_to(payload, **found) for payload in ended):
+            whose.add(account)
+    departures.signed_out(whose, kept=kept)
 
 
 #: How the owner's auto-login sessions came by the peer address alone (the
@@ -523,7 +555,7 @@ def end_peer_trust_sessions() -> int:
     install's secret stays (it holds the key). Returns how many ended."""
     from kazma_core.config_store import get_config_store
 
-    ended = 0
+    ended: list[dict[str, Any]] = []
     for key, payload in _live_records():
         if str(payload.get("actor") or "") not in OWNER_SESSION_ACTORS:
             continue
@@ -531,10 +563,13 @@ def end_peer_trust_sessions() -> int:
             continue
         _cache_evict(key, revoked=True)
         get_config_store().delete(key)
-        ended += 1
+        ended.append(payload)
     if ended:
-        logger.warning("[web_sessions] ended %d auto-login session(s): everyone signs in now", ended)
-    return ended
+        logger.warning("[web_sessions] ended %d auto-login session(s): everyone signs in now", len(ended))
+    # The owner's sign-in with the secret may stand: their sockets connect
+    # again with it, and their streams go on.
+    _tell_signed_out(ended, kept=True)
+    return len(ended)
 
 
 def end_one_session(session_label_: str, *, user_id: str = "", username: str = "",
@@ -556,5 +591,8 @@ def end_one_session(session_label_: str, *, user_id: str = "", username: str = "
         _cache_evict(key, revoked=True)
         get_config_store().delete(key)
         logger.info("[web_sessions] ended one session of one user")
+        # Their other sessions may stand: their sockets connect again with
+        # those, and their streams go on.
+        _tell_signed_out([payload], kept=True)
         return True
     return False

@@ -769,15 +769,26 @@ class Grants:
         return not self.disabled and not self.unreadable and feature in self.on
 
 
+def _former_person(registry: dict[str, Any], account_id: str) -> bool:
+    """Whether *account_id* is no account now but was a person of this
+    install (a deleted account, named by the record of account changes):
+    nothing is theirs to use, anywhere (2026-12: a deleted person's grants
+    were empty, not refused, and a tool of no feature ran for them). Pure."""
+    from kazma_core.spaces import identity
+
+    return account_id not in (registry.get("accounts") or {}) and identity.left_here(registry, "", account_id)
+
+
 def grants_of(registry: dict[str, Any], account_id: str) -> Grants:
-    """What *account_id* has, read from *registry* (no I/O)."""
+    """What *account_id* has, read from *registry* (no I/O). A deleted
+    person has nothing, and may act nowhere (``left``)."""
     account_id = str(account_id or "")
     accounts = registry.get("accounts") or {}
     policy = (registry.get("policies") or {}).get(account_id) or {}
     policy = policy if isinstance(policy, dict) else {}
     held_development = policy.get("development")
     if account_id not in accounts:
-        return Grants(account_id, frozenset())
+        return Grants(account_id, frozenset(), left=_former_person(registry, account_id))
     admin = account_id == OWNER_ACCOUNT_ID or str((accounts.get(account_id) or {}).get("role")) == "admin"
     if admin:
         on = set(FEATURES)
@@ -1017,9 +1028,10 @@ def work_refusal(feature: str, account: str | None) -> str | None:
 
     registry = identity.read_registry()
     if str(account) not in (registry.get("accounts") or {}):
-        # Not a person: Kazma's own work, or a record made before Spaces
-        # (a document's "operator"); the space's own rules decide it.
-        return None
+        # A deleted person's work runs no more; anything else is no person:
+        # Kazma's own work, or a record made before Spaces (a document's
+        # "operator"), which the space's own rules decide.
+        return _left_refusal() if _former_person(registry, str(account)) else None
     grants = grants_of(registry, account)
     if grants.has(feature):
         return None
@@ -1050,7 +1062,7 @@ def tool_work_refusal(tool: str, account: str | None, lang: str = "both") -> str
 
     registry = identity.read_registry()
     if str(account) not in (registry.get("accounts") or {}):
-        return None
+        return _left_refusal(lang) if _former_person(registry, str(account)) else None
     grants = grants_of(registry, account)
     if grants.disabled:
         return _disabled_refusal(lang)

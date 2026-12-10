@@ -307,6 +307,16 @@ MOVE_RULES: dict[tuple[str, str], MoveRule] = {
     ("x_publications.db", "x_composer_history"): _moves(work="actor"),
     ("x_publications.db", "x_threads"): _stopped(work="actor"),
     ("x_publications.db", "x_thread_events"): _out(_LEDGER),
+    # The X post ledger counts posts against the X account's limits on the
+    # old install; the API's call record is a ledger. Both are the space's
+    # rows (its count, export and erase), and neither travels.
+    ("x_posts.db", "x_posts"): _out("the old install's count of posts against the X account's limits"),
+    ("x_audit.db", "x_audit_log"): _out(_LEDGER),
+    # The chat apps' waiting messages and replies are the old install's
+    # bots' (the space's rows there: its count, export and erase).
+    ("chat_inbox.db", "inbox"): _out("messages the old install's chat-app bots kept while its database was away"),
+    ("chat_outbox.db", "outbox"): _out("replies the old install's chat-app bots were still sending"),
+    ("chat_outbox.db", "owed_notices"): _out("notices the old install's chat-app bots owed its chats"),
     # Knowledge
     ("knowledge.db", "knowledge_libraries"): _moves(),
     ("knowledge.db", "knowledge_chunks"): _moves(),

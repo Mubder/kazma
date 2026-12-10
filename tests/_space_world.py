@@ -57,7 +57,34 @@ def _make_stores() -> list[str]:
     from kazma_core.spaces import chat_moves
 
     chat_moves._connection().close()
+    made += _make_kept_stores()
     return made
+
+
+def _make_kept_stores() -> list[str]:
+    """The stores a moved space never lands in (``row_stores.NOT_MADE_HERE``)
+    whose rows are still a space's, each made by its own code: the X post
+    ledger and API record (found by their space column), the chat apps'
+    inbox, outbox and buttons (found by the space's chats, 2026-12)."""
+    from kazma_core.x_api.audit import XAuditLog
+    from kazma_core.x_api.ledger import XPostLedger
+    from kazma_gateway.adapters import callback_store
+    from kazma_gateway.chat_outbox import ChatOutbox
+    from kazma_ui import read_only_mode
+
+    data = paths.data_dir()
+    XPostLedger(data / "x_posts.db")
+    XAuditLog(data / "x_audit.db")
+    ChatOutbox(data / "chat_outbox.db")._connect().close()
+    read_only_mode._inbox().close()
+    with closing(sqlite3.connect(str(data / "callbacks.db"))) as conn:
+        callback_store._ensure_schema(conn)
+    return ["x_posts.db", "x_audit.db", "chat_outbox.db", "chat_inbox.db", "callbacks.db"]
+
+
+def group_of(space: str) -> str:
+    """The chat-app group (``<platform>:<chat>``) the world binds to *space*."""
+    return f"telegram:-100{space[-6:].encode().hex()}"
 
 
 # ── planting ────────────────────────────────────────────────────────────
@@ -114,6 +141,16 @@ def _plant_table(conn: sqlite3.Connection, store: str, table: str, rule: space_d
         row[rule.column] = json.dumps({"tenant_id": space, "w": word})
     elif rule.how == "ids":
         row[rule.column] = parents[rule.ids]
+    elif rule.how == "chat":
+        # A chat-app store's row of the group bound to the space: an
+        # outbox's chat, a kept message's chat in its context.
+        group = group_of(space)
+        if "target_id" in row or any(r[1] == "target_id" for r in info):
+            row["target_id"] = group
+        if any(r[1] == "context" for r in info):
+            row["platform"], chat = group.split(":", 1)
+            row["context"] = json.dumps({"chat_id": chat, "w": word})
+            row["sender_id"] = "telegram:1"
     if table in ("checkpoints", "writes"):
         row["type"] = "bytes"  # how LangGraph says a value is kept as it is
     if table in _PARENTS:
@@ -131,6 +168,9 @@ def _plant(space: str, word: str) -> list[str]:
     its secrets and its files. Returns ``store:table`` planted."""
     thread = f"thread-{space}-{uuid.uuid4().hex[:6]}"
     threads.record_thread(thread, space, OWNER_ACCOUNT_ID)
+    from kazma_core.spaces import chat_apps
+
+    chat_apps._bind("group", group_of(space), {"space": space, "by": OWNER_ACCOUNT_ID, "at": "2026-12-10"})
     parents = {key: f"{key}-{space}-{uuid.uuid4().hex[:6]}" for key in
                ("summaries", "commitments", "jobs", "swarm_tasks", "libraries")}
     # As this space makes one: a bundle carrying any other is refused.
