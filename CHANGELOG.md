@@ -7,6 +7,10 @@
 - The process list showed each child's command line as it was, a key passed with `--api-key` included, and cut it to 60 characters before anything was hidden. Secrets are hidden first now, in every form the product knows, English and Arabic phrases included.
 - A hard link made to one of Kazma's stores, secret files, configuration or code is judged as that file by every door, not as an ordinary file by its own name.
 
+## The header's personal space reads "My Space" (2026-12-10)
+
+- The space switcher's word for a person's own space was "My space", the one header label not in title case. It is now "My Space" in the catalog and in the Documents page's fallback; the Arabic word is unchanged (Arabic has no case), so the two languages stay paired.
+
 ## Chats, research and sign-in sessions: another's id is not found (2026-12-10)
 
 - Renaming, archiving, restoring, pinning and unpinning a chat acted only on the caller's own chat store, so another space's chat was never changed, but its id was answered with 200 and an English "Session not found". Once Spaces is enforced these routes ask the one ownership check first and answer another space's chat, by its session or its thread id, as one that does not exist: 404, in the reader's language, the same answer as an id nobody has. With Spaces off they answer as before. Keeping a chat out of memory now gives the same not-found answer, in the reader's language too.
