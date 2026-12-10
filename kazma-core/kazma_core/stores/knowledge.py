@@ -73,6 +73,7 @@ __all__ = [
     "KnowledgeSpaceLibraryLimit",
     "library_ceiling",
     "library_name_part",
+    "library_of_space",
     "reset_knowledge_store",
     "validate_web_url",
 ]
@@ -236,6 +237,21 @@ def library_name_part(library_id: str) -> str:
     part = "".join(c if c.isalnum() or c in "-_" + _SPACE_MARK else "_" for c in str(library_id))
     part = part[:80]
     return part if part.strip(_SPACE_MARK) else "library"
+
+
+def library_of_space(library_id: str, space_id: str | None) -> bool:
+    """Whether the library *library_id* (or the folder named by it,
+    :func:`library_name_part`) is *space_id*'s, by the space mark its id
+    carries (:func:`_library_id_in_space`): the owner's space has none, every
+    other space its own. Never a space's when *space_id* is none. Pure."""
+    from kazma_core.spaces.scope import OWNER_SPACE_ID
+
+    if not space_id:
+        return False
+    text = str(library_id or "")
+    if space_id == OWNER_SPACE_ID:
+        return _SPACE_MARK not in text
+    return text.endswith(_SPACE_MARK + _space_suffix(space_id))
 
 
 def validate_web_url(url: str, *, allow_empty: bool = False) -> str:

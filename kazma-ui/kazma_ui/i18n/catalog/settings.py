@@ -3744,6 +3744,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Memory's graph (Neo4j) cannot be reached, so this space's facts there are not deleted yet. Try again later.",
         "ar": "يتعذّر الوصول إلى رسم الذاكرة (Neo4j)، فلم تُحذف حقائق هذه المساحة فيه بعد. حاول لاحقًا.",
     },
+    "settings.space_data_err.vectors_unavailable": {
+        "en": "Memory's vector index cannot be reached, so this space's vectors there are not deleted yet. Try again later.",
+        "ar": "يتعذّر الوصول إلى فهرس متجهات الذاكرة، فلم تُحذف متجهات هذه المساحة فيه بعد. حاول لاحقًا.",
+    },
+    "settings.space_data_err.vectors_unknown": {
+        "en": "Kazma cannot find this space's vectors in memory's vector index, so nothing was deleted.",
+        "ar": "لا يستطيع Kazma إيجاد متجهات هذه المساحة في فهرس متجهات الذاكرة، فلم يُحذف شيء.",
+    },
     "settings.space_data_err.no_such_space": {"en": "There is no such space.", "ar": "لا توجد مساحة كهذه."},
     "settings.space_data_err.personal_space_lives": {
         "en": "A personal space is erased once its person is deleted.",

@@ -8,11 +8,11 @@ a bundle's. :func:`make_row_stores` makes each one that holds a space's rows,
 in this install's data folder, the way the store makes itself; making a
 store that is there changes nothing.
 
-The stores no space's rows live in are not made here: the chat apps' inbox,
-outbox and buttons (the owner's until their chats are bound to spaces), the
-X post ledger and API record (no space column), the operator's X datasets,
-and the vault and the settings (their own code reads and writes a space's
-part: ``SecretVault``, ``ConfigStore``). ``tests/test_space_bundle_round_trip.py``
+The stores a moved space's rows never land in are not made here: the chat
+apps' inbox, outbox and buttons (the old install's bots'), the X post
+ledger and API record (the old install's count and ledger), the operator's
+X datasets, and the vault and the settings (their own code reads and writes
+a space's part: ``SecretVault``, ``ConfigStore``). ``tests/test_space_bundle_round_trip.py``
 holds the list to the registry both ways.
 
 Blocking (every store is SQLite here): call it off the event loop. Some
@@ -36,12 +36,12 @@ __all__ = ["NOT_MADE_HERE", "make_row_stores"]
 NOT_MADE_HERE: dict[str, str] = {
     "chat_sessions_spool.db": "made with the chat store it spools for (the chat sessions' manager)",
     "documents-jobs-fallback.db": "the document job queue's fallback, made only when its backend falls back",
-    "x_posts.db": "the X post ledger: no space column, never part of a space's rows",
-    "x_audit.db": "the X API's call record: no space column",
+    "x_posts.db": "the X post ledger: a space's count of posts on this install; it never travels",
+    "x_audit.db": "the X API's call record: a ledger, which never travels",
     "x_datasets.db": "the operator's X annotation collections: the install's",
-    "callbacks.db": "the chat apps' button tokens: the owner's until stage 3 binds chats",
-    "chat_inbox.db": "messages to the chat apps' bots: the owner's",
-    "chat_outbox.db": "replies through the chat apps' bots: the owner's",
+    "callbacks.db": "the chat apps' button tokens: ids only, gone after a day",
+    "chat_inbox.db": "messages this install's chat-app bots kept: they never travel",
+    "chat_outbox.db": "replies this install's chat-app bots are sending: they never travel",
     "vault.db": "the vault's own code takes a space's secrets (SecretVault.import_space_sealed)",
     "settings.db": "the settings store's own code takes a space's settings",
 }
