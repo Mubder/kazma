@@ -203,7 +203,12 @@ def test_negative_control_a_listed_place_holds_its_prefixed_word(monkeypatch):
 
     monkeypatch.setattr(query_terms, "SHORT_PLACES",
                         frozenset("دبي قطر مصر جده مكه عدن".split()), raising=False)
-    assert all(users_words_hold(value, said) for value, said in PREFIX_WORDS)
+    # Since 2026-12 a one-word value's last letter is compared too
+    # (``documents.arabic.fold_keeping_word_ends``): "وجده" holds no "جدة"
+    # whatever the list says. The list alone is shown with the place
+    # written as the user's word ends ("جده"); the ة stays refused.
+    assert all(users_words_hold(value.replace("ة", "ه"), said) for value, said in PREFIX_WORDS)
+    assert not any(users_words_hold(value, said) for value, said in PREFIX_WORDS if value.endswith("ة"))
 
 
 def test_negative_control_three_letters_left_lets_a_word_hold_its_tail(monkeypatch):

@@ -24,6 +24,14 @@ call-site-local normalization.
   search time (`knowledge.py:fts_search`). A fold on one side only is worse
   than none. SQLite's `unicode61` treats harakat (`Mn`) as separators, so
   vocalized Arabic indexes as single letters without this.
+- **`fold_keeping_word_ends` tells one-word values apart, never searches**
+  (2026-12). It is the search fold except that a word's last ى stays apart
+  from ي and its last ة from ه: the search fold makes "على" (on) the name
+  "علي" and "مني" (from me) the name "منى". Memory asks it where a one-word
+  value must be the same word (`outside_source.users_words_hold`,
+  `arabic_facts._written_as_name`); an index and its query still fold with
+  `fold_for_search`, and the search fold of this fold is the search fold
+  (`tests/test_memory_word_ends.py`).
 - **PDF lines with right-to-left script are re-read glyph by glyph**
   (`parsers/pdf_rtl.py`, 2026-10-13). PyMuPDF reverses such a line
   character by character, which turned numbers drawn left to right around

@@ -69,7 +69,16 @@ name, file a planted سام beside "صديقي وسام" or "بسام", a plante
 are left off the list as often words too. Reversible if the owner wants
 recall over safety;
 `tests/test_paired_languages.py::test_a_prefix_before_a_short_place_is_a_deliberate_exception_to_parity`
-asserts both outcomes, not parity. A fact about the user or a
+asserts both outcomes, not parity. **A one-word Arabic value keeps its
+last letter** (2026-12): it is compared with
+`documents.arabic.fold_keeping_word_ends` as well, so "على" (on) never
+holds a planted "علي", "مني" (from me) never "منى", "رحمه" (his mercy)
+never "رحمة", and a function word of `outside_source._NEVER_HOLD_WORDS`
+("أبي": I want) holds nothing. The decided cost, security first: a user
+who types a final ة as ه ("اسمي نوره") does not hold the model's "نورة"
+on a turn that read outside text
+(`tests/test_paired_languages.py::test_a_final_taa_written_as_haa_is_a_deliberate_exception_to_parity`;
+gate: `tests/test_memory_word_ends.py`). A fact about the user or a
 member they do not hold is not filed (`stats["outside_text"]`), any other is
 `outside_text` (`provenance.OUTSIDE_TEXT`, trust 0.5, under `llm_inferred`).
 `agent_write_source(..., read_outside=)` labels a tool write by the running
