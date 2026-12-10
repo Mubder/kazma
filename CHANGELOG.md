@@ -7,6 +7,10 @@
 - In a shared space with a project folder, a person with Development saw the owner's folders outside the workspace, could list any folder of the machine, saw the owner's workspace as the space's files when the space had none of its own, and listed and deleted the owner's bookmarks; a folder grant asked there was added to the owner's list. Folders outside the workspace and folder grants now belong to the admin's personal space only, choosing a machine folder is the admin's, a shared space's files are its own folder, and each space has its own bookmarks.
 - A live-voice room (LiveKit) was named by the space and the chat only, and the owner's rooms by the chat alone: the owner's space could reach a member's room, and two members of one space could share one. A room is now one person's, in one space, for one chat; the participant is the person asking, not a name the page sends; and a room token can be used to join for five minutes.
 
+## The header's personal space reads "My Space" (2026-12-10)
+
+- The space switcher's word for a person's own space was "My space", the one header label not in title case. It is now "My Space" in the catalog and in the Documents page's fallback; the Arabic word is unchanged (Arabic has no case), so the two languages stay paired.
+
 ## Chats, research and sign-in sessions: another's id is not found (2026-12-10)
 
 - Renaming, archiving, restoring, pinning and unpinning a chat acted only on the caller's own chat store, so another space's chat was never changed, but its id was answered with 200 and an English "Session not found". Once Spaces is enforced these routes ask the one ownership check first and answer another space's chat, by its session or its thread id, as one that does not exist: 404, in the reader's language, the same answer as an id nobody has. With Spaces off they answer as before. Keeping a chat out of memory now gives the same not-found answer, in the reader's language too.
