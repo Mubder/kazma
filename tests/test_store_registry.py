@@ -1364,14 +1364,15 @@ def test_control_the_old_location_rule_missed_the_archive(data):
 
 
 def test_a_migration_bundle_is_a_store_wherever_it_is(data):
-    from kazma_core.store_registry import carries_kazma_name, is_kazma_store, kazma_member
+    from kazma_core.store_registry import is_kazma_store, kazma_member
 
     bundle = _plant_zip(data.parent / "kazma-bundles" / f"kazma-bundle-{_TS}.zip", {"meta.env": b"K=v"})
     assert is_kazma_store(bundle)
     assert _shell(f"unzip {bundle} -d out", data.parent)
-    assert carries_kazma_name("x/vault.db") and carries_kazma_name("memory_state.db.pre_relabel")
-    assert carries_kazma_name("kazma-bundle-1.zip") and carries_kazma_name("restic.pass")
-    assert not carries_kazma_name("sessions.db") and not carries_kazma_name(".env.example")
+    for kazmas in ("x/vault.db", "memory_state.db.pre_relabel", "kazma-bundle-1.zip", "restic.pass"):
+        assert kazma_member([kazmas]) == kazmas
+    for anyones in ("sessions.db", ".env.example"):
+        assert kazma_member([anyones]) is None
     assert kazma_member(["a/readme.md", "b/.env", "c/settings.db"]) == "b/.env"
     assert kazma_member(["a/readme.md"]) is None
 

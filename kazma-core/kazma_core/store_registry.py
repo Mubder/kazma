@@ -79,7 +79,6 @@ __all__ = [
     "bundle_family_patterns",
     "bundle_store_names",
     "carried_in_bundle",
-    "carries_kazma_name",
     "content_columns",
     "distinctive_store_names",
     "install_checkout_root",
@@ -580,7 +579,7 @@ REPAIR_COPY_SUFFIXES: tuple[str, ...] = (".pre_entity_key", ".pre_relabel", ".pr
 #: is (``kazma migrate export`` writes to the operator's home, or to any
 #: ``--out``). An archive is also judged by what it holds: every door that
 #: extracts one refuses it when a member carries Kazma's name
-#: (:func:`carries_kazma_name`; ``safety/shell_paths``). Until 2026-12 a
+#: (:func:`kazma_member`; ``safety/shell_paths``). Until 2026-12 a
 #: download archive of the universal backup was any file: one approved
 #: ``unzip`` card that named only the ``.zip``, and ``file_read`` printed
 #: the extracted ``.env``.
@@ -1437,21 +1436,17 @@ def _is_archive_name(name: str) -> bool:
     )
 
 
-def carries_kazma_name(member: str) -> bool:
-    """Whether an archive member named *member* is one of Kazma's own files
-    by its name: a secret file or the vault (:func:`holds_a_secret`), a store
-    whose name is Kazma's alone (:func:`distinctive_store_names`) or a copy
-    named after one (``memory_state.db.pre_relabel``), or an archive of the
-    stores (:data:`STORE_ARCHIVES`). A generic name (``sessions.db``) is
-    Kazma's by location only, never inside an archive. For the doors that
-    extract an archive: one that holds such a member is refused whole
-    (2026-12, :func:`kazma_member`)."""
-    return kazma_member([member]) is not None
-
-
 def kazma_member(members: Iterable[str]) -> str | None:
-    """The first of an archive's *members* that :func:`carries_kazma_name`,
-    or None (the store names worked out once for the whole list)."""
+    """The first of an archive's *members* that is one of Kazma's own files
+    by its name, or None (the store names worked out once for the list).
+
+    Kazma's by its name: a secret file or the vault (:func:`holds_a_secret`),
+    a store whose name is Kazma's alone (:func:`distinctive_store_names`) or
+    a copy named after one (``memory_state.db.pre_relabel``), or an archive
+    of the stores (:data:`STORE_ARCHIVES`). A generic name (``sessions.db``)
+    is Kazma's by location only, never inside an archive. For the doors that
+    extract an archive: one that holds such a member is refused whole
+    (2026-12)."""
     distinct = distinctive_store_names()
     for member in members:
         name = _strip_sidecar(Path(str(member or "").replace("\\", "/")).name.strip())
