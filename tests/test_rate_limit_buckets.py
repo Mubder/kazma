@@ -28,9 +28,9 @@ from kazma_ui.ide_api import create_ide_router
 def _force_limiter_on(monkeypatch: pytest.MonkeyPatch):
     """The limiter self-disables without KAZMA_SECRET / in demo mode."""
     monkeypatch.setattr(rl, "_enabled", lambda: True)
-    rl._windows.clear()
+    rl.clear()
     yield
-    rl._windows.clear()
+    rl.clear()
 
 
 def _documents_app() -> FastAPI:

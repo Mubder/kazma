@@ -89,7 +89,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 BASELINE = {
     # except Exception / except BaseException / bare except, any body.
     # 3289 since 2026-12-09: stage 6 removed the progress sender's handlers.
-    "blind_except": 3289,
+    "blind_except": 3288,
     # ...whose body is only `pass` (or a docstring): the error vanishes.
     # 364 since 2026-12-09: the progress sender and the YOLO slide are gone.
     "silent_except": 364,
