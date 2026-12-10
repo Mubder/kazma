@@ -295,11 +295,21 @@ def test_control_one_browser_page_for_everyone_shows_the_others_page(matrix, mon
 
 def test_control_the_journal_for_everyone_shows_another_spaces_job(matrix, monkeypatch) -> None:
     _case("GET /api/research/acquisition")(matrix)
-    from kazma_ui.research_panel import routes
+    from kazma_core.web_acquire import crawl_jobs
 
-    monkeypatch.setattr(routes, "_jobs_of_this_space", lambda: None)
+    # The rule moved to the core in 2026-12 (crawl_jobs.jobs_here).
+    monkeypatch.setattr(crawl_jobs, "jobs_here", lambda: None)
     with pytest.raises(AssertionError):
         _case("GET /api/research/acquisition")(matrix)
+
+
+def test_control_the_readiness_tool_for_everyone_reads_another_spaces_job(matrix, monkeypatch) -> None:
+    _case("tool:research_readiness")(matrix)
+    from kazma_core.web_acquire import crawl_jobs
+
+    monkeypatch.setattr(crawl_jobs, "jobs_here", lambda: None)
+    with pytest.raises(AssertionError):
+        _case("tool:research_readiness")(matrix)
 
 
 def test_control_the_machines_report_folders_show_another_spaces_report(matrix, monkeypatch) -> None:

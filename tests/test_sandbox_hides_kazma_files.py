@@ -292,12 +292,19 @@ COPIES = (
     "research_sessions.db.bak-2026-08-14-flood",
     "cron.sqlite3~",
 )
+#: Readable for a read: Kazma's configuration (section 62), a person's own
+#: files. Since 2026-12 any other file in the data dir is Kazma's, a
+#: database or not (``tests/test_store_registry.py``, the archive of the
+#: stores): the operator's stray copy and the install id moved to
+#: ``KAZMAS_NOT_DATABASES``.
 NOT_STORES = (
-    "kazma_settings_contaminated_2026-08-14.json",
     "swarm_registry.json",
-    "install_id",
     "workspace/x.db",
     "workspace/copy.db.bak",
+)
+KAZMAS_NOT_DATABASES = (
+    "kazma_settings_contaminated_2026-08-14.json",
+    "install_id",
 )
 
 
@@ -320,6 +327,9 @@ def test_a_copy_of_a_store_is_a_store(install):
         else:
             (data / name).write_text("{}", encoding="utf-8")
         assert not is_kazma_store(data / name), name
+    for name in KAZMAS_NOT_DATABASES:
+        (data / name).write_text("{}", encoding="utf-8")
+        assert is_kazma_store(data / name), name
 
 
 def test_the_old_suffix_rule_missed_the_copies():

@@ -204,7 +204,8 @@
   "x_delete_post",
   "x_post",
   "x_schedule_post",
-  "x_schedule_repost"
+  "x_schedule_repost",
+  "x_upload_media"
  ],
  "skills.auto_discover": true,
  "skills.path": "kazma-skills/manifests/",

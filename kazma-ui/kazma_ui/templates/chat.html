@@ -209,6 +209,8 @@ function setupWall() {
   return {
     show: false,
     async init() {
+      // Setting a model up is the admin's (/setup): a member is never sent there.
+      if (typeof kazmaInstallSettings === "function" && !kazmaInstallSettings()) { this.show = false; return; }
       try {
         const r = await fetch("/api/setup/status");
         if (!r.ok) { this.show = false; return; }

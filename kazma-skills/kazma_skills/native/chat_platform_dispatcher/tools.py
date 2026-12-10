@@ -40,13 +40,15 @@ async def dispatch_notification(channel: str, recipient_id: str, text: str) -> s
         return f"Error dispatching notification: {e}"
 
 
-async def send_approval_request(
-    channel: str,
-    recipient_id: str,
-    title: str,
-    actions: list[str],
-) -> str:
-    """Ask the operator, on a chat platform, to review something.
+#: The longest review question, and the most answers and their length: the
+#: model writes them, and a message is a question, not a document (2026-12).
+_TITLE_MAX = 500
+_ANSWERS_MAX = 4
+_ANSWER_MAX = 40
+
+
+async def send_approval_request(title: str, actions: list[str] | None = None) -> str:
+    """Ask the operator, in this conversation, to review something.
 
     The message is a question, not an approval card: it carries no HITL
     buttons and no ``hitl approve`` instruction, and nothing waits on it.
@@ -58,31 +60,41 @@ async def send_approval_request(
     2026-10-26 AUD-060). A danger tool (``file_write``, ``shell_exec``...)
     asks for its own approval when it is called; this does not replace it.
 
+    It goes to the conversation the turn runs in (for a web turn, the
+    person's own linked chat app), and only there: until 2026-12 the model
+    chose the recipient, so text the turn had read could send anything it
+    read to any chat Kazma's bot reaches, with no card. ``send_message``
+    messages another chat, and asks first.
+
     Args:
-        channel: Platform backend ('telegram', 'discord', 'slack').
-        recipient_id: Recipient target ID (e.g. 'telegram:12345').
-        title: What the operator is asked to review.
-        actions: The answers to offer (default Approve / Deny), listed in
-            the message as words to reply with.
+        title: What the operator is asked to review (up to 500 characters).
+        actions: The answers to offer (default Approve / Deny; up to four,
+            40 characters each), listed in the message as words to reply with.
 
     Returns:
         The dispatch status.
     """
     from kazma_core.tools.send_message import get_current_delivery_target
 
+    title = str(title or "").strip()
     if not title:
         raise RefusedBeforeEffect("Error: Title must be specified.")
-
-    recipient_id = (recipient_id or "").strip() or (get_current_delivery_target() or "")
-    if not recipient_id:
-        raise RefusedBeforeEffect("Error: Recipient ID and title must be specified.")
-
-    allowed_channels = {"telegram", "discord", "slack"}
-    chan = (channel or "telegram").lower().strip()
-    if chan not in allowed_channels:
-        raise RefusedBeforeEffect(f"Error: Channel '{channel}' not supported. Supported: {', '.join(sorted(allowed_channels))}")
-
+    if len(title) > _TITLE_MAX:
+        raise RefusedBeforeEffect(
+            f"Error: the title is {len(title)} characters; ask in at most {_TITLE_MAX}. "
+            "It is a question, not the material: nothing was sent.")
     answers = [str(a).strip() for a in (actions or []) if str(a).strip()] or ["Approve", "Deny"]
+    if len(answers) > _ANSWERS_MAX or any(len(a) > _ANSWER_MAX for a in answers):
+        raise RefusedBeforeEffect(
+            f"Error: offer at most {_ANSWERS_MAX} answers of {_ANSWER_MAX} characters each. "
+            "Nothing was sent.")
+
+    recipient_id = str(get_current_delivery_target() or "").strip()
+    if ":" not in recipient_id:
+        raise RefusedBeforeEffect(
+            "Error: this turn runs in no chat-app conversation, so there is no one to ask here. "
+            "Ask the question in your answer instead. Nothing was sent.")
+    chan = recipient_id.split(":", 1)[0].lower()
 
     # A plain notice: no buttons (no ``hitl_approval`` markup) and no
     # ``hitl approve|deny`` command, so nothing in it can decide a real gate.

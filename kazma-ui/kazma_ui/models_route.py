@@ -14,8 +14,10 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel
+
+from kazma_ui.rate_limit import rate_limit
 
 logger = logging.getLogger(__name__)
 
@@ -129,11 +131,16 @@ def create_models_router(config_store: Any = None) -> APIRouter:
 
         return await check_ollama_health()
 
-    @r.post("/api/ollama/pull")
-    async def ollama_pull(req: OllamaPullRequest) -> dict[str, Any]:
+    # A few a minute, and one at a time (pull_ollama_model): each pull is a
+    # process that fills the disk with a model, and until 2026-12 any
+    # signed-in role started as many as it asked for. The admin's route once
+    # Spaces is enforced (auth.kept_from_the_install).
+    @r.post("/api/ollama/pull", dependencies=[Depends(rate_limit("ollama_pull", 3))])
+    async def ollama_pull(req: OllamaPullRequest) -> Any:
         """Pull a model via `ollama pull` in the background.
 
-        Does not block the event loop — spawns an async subprocess.
+        Does not block the event loop — spawns an async subprocess. A pull
+        asked while another runs is refused (409, ``status: busy``).
 
         Request body:
             {"model": "llama3.2"}
@@ -149,6 +156,10 @@ def create_models_router(config_store: Any = None) -> APIRouter:
         from kazma_core.models.discovery import pull_ollama_model
 
         result = await pull_ollama_model(req.model)
+        if result.get("status") == "busy":
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse(result, status_code=409)
 
         if result.get("status") == "pulling":
             _pull_tasks[req.model] = result

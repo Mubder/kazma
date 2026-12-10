@@ -227,7 +227,7 @@ def test_turns_read_through_a_cut_stream_paint_whole(page, harness: Harness) -> 
             arg=n,
             timeout=90000,
         )
-        assert (Path(harness.data_dir) / "notes" / "scaffold.md").read_text() == "# notes"
+        assert (Path(harness.workspace) / "notes" / "scaffold.md").read_text() == "# notes"
 
     bubbles = page.evaluate(_BUBBLES_JS)
     assert len(bubbles) == 2, f"two turns, {len(bubbles)} blocks: {bubbles}"

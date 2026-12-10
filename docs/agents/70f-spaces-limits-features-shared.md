@@ -288,6 +288,39 @@
     membership check every request passes. Gate:
     `tests/test_departed_connections_closed.py` (the store that does not say
     as the control).
+  - **One rule of who may act here, and a departure ends everything
+    (2026-12).** A member taken out kept their long task running in the
+    space (one graph run, every tool call still in it, up to its budget) and
+    its chat-app answer reached them; a disabled account kept its Web Push
+    and approval pushes, its approvers and owners were still asked, and its
+    sockets stayed open: a disable changed no membership, so no departure
+    fired. `identity.may_act_here` (pure `_acts_in`, `left_here` for bound
+    work) is the one rule: the account exists and is enabled, it is a member,
+    the space is not being erased. `is_member` is membership only; every
+    other product call asks the rule (declared: a forget replay's
+    `_still_a_member`, and a signed-in request's door,
+    `space_binding.space_for_request`, as a disabled account holds no
+    session). The OAuth callbacks are open routes, so finishing a sign-in
+    asks the rule (`oauth_sign_in.attempt_scope`). `departures.note` computes over the pairs that may act,
+    so a disable, a deletion and a space closed for erasing are departures
+    too. `spaces.departure_ends`, installed on the server's loop at start
+    (`app._on_startup`), ends that person's work there:
+    `chat_runs_end.end_person_runs` (each turn cancelled with a bound, its
+    task stopped `asker_left` with its children, its approvals ended, the
+    run recorded ended, `runs.ended.asker_left` EN/AR), their other long
+    tasks (`task_stop`), swarm tasks and research sessions
+    (`research_session.cancel_sessions_of`); a space being erased is left to
+    its erase. Backstops in every process: a tool call bound to a person who
+    may no longer act is refused (`features.Grants.left`,
+    `features._left_refusal` EN/AR), a chat-app reply of their work is
+    dropped, sent now or waiting in the outbox (the gateway stamps the bound
+    scope, `TURN_OF_KEY`, and asks `left_here`), Web Push asks the rule
+    (`push._recipient`, `_approval_plan`), and approvals skip a disabled
+    approver or owner and an asker who may no longer act, for the admin.
+    Gate: `tests/test_departure_ends_everything.py` (a runtime task with a
+    stub model calling `file_read` in a loop, taken out and disabled; every
+    send or push recipient path asks the rule, read from the source, with
+    planted paths and the rule of before as the controls).
   - **Development per person (piece 3).** In a shared space with a project
     folder `spaces.tools.host_allowance` gives Development to each person
     who holds it (`identity.holds_development`, turned on per person on
@@ -325,6 +358,21 @@
     declared there. Gate: `tests/test_member_runs_no_project_code.py`
     (planted tools and the allowance of before as controls; real hooks on a
     real repository, the admin's hooks running as the control).
+  - **The admin's MCP servers ask outside the admin's own space**
+    (2026-12). In a shared space with a project folder, text another member
+    wrote could steer the admin's turn to `mcp_read_resource` (read tier) on
+    every install-wide server and bring what it read into the shared chat,
+    with no card. No server is opted into a space, so outside the admin's
+    personal space the four MCP read tools (`spaces.tools.MCP_SERVER_TOOLS`)
+    and every `mcp__` tool ask on a card, per call, whatever the tier, the
+    MCP allowlist or a server's `trusted` say (`spaces.tools.mcp_asks_here`,
+    asked by `hitl.approval_floor` and the MCP branch of
+    `UnifiedToolExecutor`). The admin's personal space is unchanged. Each
+    Development tool under the admin in a shared space is refused, carded,
+    or declared the space's own (`MEMBER_DEVELOPMENT`, or the test's
+    `ADMIN_SHARED_OWN`). Gate: `tests/test_member_runs_no_project_code.py`
+    (the rule of before and a planted reader as controls; a real graph and
+    a scripted model: the card is raised before the server is read).
   - Gates: `tests/test_development_per_person.py` (S1-20's rule and the
     flow without the interim refusal as the controls; N21 over every
     always-ask tool, enumerated from `safety.hitl.ALWAYS_HITL_TOOLS`, at the

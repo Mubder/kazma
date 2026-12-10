@@ -375,14 +375,16 @@ class KazmaAgent:
         # descriptions are parsed from untrusted SKILL.md frontmatter, so the
         # whole block is fenced as untrusted data (same defense as env_context /
         # self-improvement). The full body is additionally fenced + integrity-
-        # verified at activation (catalog.format_skill_activation).
+        # verified at activation (catalog.format_skill_activation). A model
+        # call offered no skill tool is not shown it: the supervisor cuts it
+        # (catalog.without_catalog; it names the machine's skill folders).
         try:
-            from kazma_core.agent_skills.catalog import build_catalog_prompt
+            from kazma_core.agent_skills.catalog import CATALOG_SOURCE, build_catalog_prompt
             from kazma_core.safety.prompt_fence import format_untrusted_block
 
             skills_block = build_catalog_prompt()
             if skills_block and skills_block not in self.system_prompt:
-                fenced = format_untrusted_block(skills_block, source="agent_skills_catalog")
+                fenced = format_untrusted_block(skills_block, source=CATALOG_SOURCE)
                 self.system_prompt = self.system_prompt.rstrip() + "\n\n" + fenced
             elif not skills_block:
                 # Still teach install path when catalog is empty

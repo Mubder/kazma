@@ -259,37 +259,6 @@ def _set_archived(task_id: str, archived: bool) -> JSONResponse:
     return JSONResponse({"ok": True, "task_id": task_id, "archived": archived})
 
 
-def _jobs_of_this_space() -> set[str] | None:
-    """The ids of the crawl-journal jobs that are the caller's space's, once
-    Spaces is enforced; None while it is not (the journal is the install's,
-    S1-13). A research job is its space's by the working folder it was
-    started in -- a sandboxed space's folder is its own alone -- and a
-    Knowledge crawl by its library. Blocking."""
-    from kazma_core.spaces.scope import spaces_enforced
-
-    if not spaces_enforced():
-        return None
-    from kazma_core.stores.knowledge import get_knowledge_store
-    from kazma_core.web_acquire.crawl_jobs import inspect_jobs
-    from kazma_core.workspace.binding import resolve_active_root
-
-    here = resolve_active_root().resolve()
-    libraries = {lib["id"] for lib in get_knowledge_store().list_libraries(include_archived=True)}
-    mine: set[str] = set()
-    for row in inspect_jobs():
-        full = inspect_jobs(row['job_id']) or {}
-        folder = (full.get('policy') or {}).get('workspace')
-        if isinstance(folder, str) and folder:
-            try:
-                if Path(folder).resolve() == here:
-                    mine.add(row['job_id'])
-            except (OSError, RuntimeError):
-                continue
-        elif row.get('library_id') in libraries:
-            mine.add(row['job_id'])
-    return mine
-
-
 def create_research_router() -> APIRouter:
     """Create the research API router."""
     router = APIRouter(tags=["research"])
@@ -332,8 +301,10 @@ def create_research_router() -> APIRouter:
         """Industry preflight: search backends, proxy, optional live probe."""
         try:
             from kazma_core.tools.research_readiness import research_readiness
+            from kazma_core.web_acquire.crawl_jobs import jobs_here
 
-            report = research_readiness(probe_search=bool(live))
+            # The bound space's jobs only: it listed every space's until 2026-12.
+            report = research_readiness(probe_search=bool(live), within=jobs_here())
             return JSONResponse({"ok": True, **report})
         except Exception as exc:
             logger.exception("[research] ready probe failed")
@@ -344,23 +315,18 @@ def create_research_router() -> APIRouter:
 
     @router.get("/api/research/acquisition", dependencies=[Depends(rate_limit("research", 10))])
     def acquisition_status(language: str = "en", job_id: str | None = None) -> JSONResponse:
+        from kazma_core.web_acquire import crawl_jobs
         from kazma_core.web_acquire.operations import cached_status, format_cached_status
         try:
-            mine = _jobs_of_this_space()
-            if job_id and mine is not None and job_id not in mine:
-                # Another space's job answers as an unknown one (S1-19).
-                raise AcquisitionError(FetchErrorCode.INVALID_URL,
-                                       'Retained acquisition job was not found; check its ID or retention.')
-            report = cached_status(job_id)
-            listed = (report.get('acquisition') or {}).get('crawl_jobs')
-            if mine is not None and isinstance(listed, list):
-                report['acquisition']['crawl_jobs'] = [row for row in listed if row.get('job_id') in mine]
+            # The bound space's journal jobs only; another space's id answers
+            # as an unknown one (S1-19; the rule is the core's since 2026-12).
+            mine = crawl_jobs.jobs_here()
+            report = cached_status(job_id, within=mine)
             report_url = None
             if job_id:
-                from kazma_core.web_acquire import crawl_jobs
                 from kazma_core.tools.research_pipeline import resolve_report_file
                 from urllib.parse import quote
-                row = crawl_jobs._read()[1].get(job_id)
+                row = crawl_jobs.inspect_jobs(job_id, within=mine)
                 if row and row.get('kind') == 'research_pipeline':
                     path = row['policy']['output'].rstrip('/') + '/report.md'
                     # Resolve a stored absolute path against its original workspace.
@@ -376,11 +342,11 @@ def create_research_router() -> APIRouter:
     async def acquisition_credits(language: str = "en") -> JSONResponse:
         from kazma_core.web_acquire.credits import refresh_firecrawl_balance
         from kazma_core.web_acquire.operations import cached_status, format_cached_status
-        from kazma_core.web_acquire.crawl_jobs import call
+        from kazma_core.web_acquire.crawl_jobs import call, jobs_here
         from kazma_core.web_acquire.result import AcquisitionError
         try:
             await refresh_firecrawl_balance()
-            report = await call(cached_status)
+            report = await call(cached_status, within=await call(jobs_here))
             return JSONResponse({"ok": True, "report": report, "text": format_cached_status(report, language=language)})
         except AcquisitionError as exc:
             return JSONResponse({"ok": False, "error": validation_error(exc), "error_code": str(exc.code)}, status_code=400)

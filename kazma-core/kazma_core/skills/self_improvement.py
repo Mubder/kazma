@@ -1104,24 +1104,13 @@ def without_baked_soul(prompt: str) -> str:
     its close: the cut runs on every install, and a base prompt that names
     the fence in passing, or an opener with no close, is left as it is.
     The blocks are the one fence reader's (``prompt_fence.whole_fences``;
-    its own scan was a second copy: the recheck of 7edff6f32).
+    its own scan was a second copy: the recheck of 7edff6f32), and so is the
+    cut (``prompt_fence.without_whole_fences``, which the skill catalog's cut
+    shares).
     """
-    from kazma_core.safety.prompt_fence import whole_fences
+    from kazma_core.safety.prompt_fence import without_whole_fences
 
-    text = prompt or ""
-    kept: list[str] = []
-    at = 0
-    for start, end in whole_fences(text, source="self_improvement"):
-        if start > 0 and text[start - 1] != "\n":  # inside a line: named, not a block
-            continue
-        part = text[at:start]
-        kept.append(part.strip() if kept else part.rstrip())
-        at = end
-    if not kept:
-        return prompt
-    rest = text[at:].strip()
-    joined = "\n\n".join(part for part in (*kept, rest) if part)
-    return joined
+    return without_whole_fences(prompt, source="self_improvement")
 
 
 def space_lessons_note(space: str) -> str:

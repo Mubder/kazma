@@ -28,6 +28,7 @@ __all__ = [
     "AccessMode",
     "PathGrant",
     "clear_session_grants",
+    "grant_refusal",
     "grant_session_path",
     "list_durable_roots",
     "list_session_grants",
@@ -148,7 +149,53 @@ def list_durable_roots() -> list[PathGrant]:
     return out
 
 
-def _extra_root_problem(path: str) -> str | None:
+def _granted_folder(resolved: Path) -> Path:
+    """The folder a grant for *resolved* covers: a file's (or a name with a
+    suffix that is not there yet) is its parent, as both writers do."""
+    if resolved.is_file() or (not resolved.exists() and resolved.suffix):
+        return resolved.parent
+    return resolved
+
+
+def grant_refusal(path: str, mode: str = "read") -> str | None:
+    """Why no grant of *mode* may be made for *path*, or None (an empty or
+    unreadable path is the tool's to answer).
+
+    A folder inside Kazma's own -- its data folder, its home, another
+    space's folder -- is refused to every file tool file by file
+    (``store_registry.is_kazma_store``): a grant there opens nothing, and a
+    card that offers one asks the owner to approve access to Kazma's own data
+    (live 2026-12-06: a ``request_path_access`` card offered read access to
+    ``kazma-data``). Asked before the card (``safety.call_preflight``), by
+    ``request_path_access`` itself, and by the Settings' extra folders
+    (:func:`set_durable_roots`). Blocking (the workspace store, the
+    filesystem)."""
+    raw = (path or "").strip()
+    if not raw or remote_path_reason(raw):
+        return None  # nothing to check, or refused on its text before anything resolves it
+    from kazma_core.store_registry import in_another_spaces_folder, is_kazma_store, store_refusal
+    from kazma_core.workspace.binding import resolve_tool_path
+
+    try:
+        resolved = resolve_tool_path(raw)
+    except (OSError, ValueError):
+        return None
+    write = _normalize_mode(mode) == "write"
+    for target in dict.fromkeys((resolved, _granted_folder(resolved))):
+        if not is_kazma_store(target, write=write):
+            continue
+        if in_another_spaces_folder(target):
+            return store_refusal(target, door="a folder grant")
+        return (
+            f"{target} is in Kazma's own folders (its data, backups and secrets): no file tool "
+            "opens anything there, so no grant is made and none is asked for. Nothing in it is "
+            "meant for you to read; tell the user what you need instead of looking for another "
+            "way in."
+        )
+    return None
+
+
+def _extra_root_problem(path: str, mode: str = "read") -> str | None:
     """Why *path* cannot be a durable extra root, or None when it can.
 
     An absolute path to an existing folder that is neither a whole drive nor
@@ -184,7 +231,7 @@ def _extra_root_problem(path: str) -> str | None:
                 f"{resolved} holds Kazma's own files ({own}); "
                 "choose a folder that does not contain them."
             )
-    return None
+    return grant_refusal(str(resolved), mode)
 
 
 def set_durable_roots(entries: list[dict[str, Any]]) -> list[PathGrant]:
@@ -211,7 +258,7 @@ def set_durable_roots(entries: list[dict[str, Any]]) -> list[PathGrant]:
         except OSError:
             normalized = path
         if normalized not in kept:
-            problem = _extra_root_problem(path)
+            problem = _extra_root_problem(path, str(item.get("mode") or "read"))
             if problem:
                 raise ValueError(problem)
         path = normalized
@@ -240,7 +287,12 @@ def grant_session_path(
     ttl_seconds: int | None = None,
     actor: str = "user",
 ) -> PathGrant:
-    """Grant session access to a path (or its parent directory)."""
+    """Grant session access to a path (or its parent directory).
+
+    The writer behind ``request_path_access``, which asks
+    :func:`grant_refusal` (and so does the check before its card). A grant
+    written here for one of Kazma's folders still opens none of its files:
+    ``check_path_access`` asks ``is_kazma_store`` before any grant."""
     if not thread_id or not path:
         raise ValueError("thread_id and path required")
     try:
