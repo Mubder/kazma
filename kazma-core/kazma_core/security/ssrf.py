@@ -244,6 +244,76 @@ def _resolve_host_ips(host: str) -> list[str]:
     return ips
 
 
+#: The ports a mail account may use outside the owner's space: SMTP (25,
+#: 465, 587, 2525), IMAP (143, 993) and POP (110, 995).
+MAIL_PORTS = frozenset({25, 465, 587, 2525, 143, 993, 110, 995})
+
+#: The one answer to every mail server refused outside the owner's space,
+#: whatever the reason: a different answer for a closed port, a private
+#: address or a name that does not resolve made the mail settings a port
+#: scanner of the owner's machine and network (2026-12).
+MAIL_HOST_REFUSED = "This mail server cannot be used from this space."
+
+
+class MailHostRefused(SSRFError):
+    """A mail server this space may not connect to. Its message is always
+    :data:`MAIL_HOST_REFUSED`."""
+
+    def __init__(self) -> None:
+        super().__init__(MAIL_HOST_REFUSED)
+
+
+def checked_mail_address(host: str, port: int) -> str:
+    """The address to open a mail connection (IMAP, POP, SMTP) to *host* on
+    *port*, resolved once. Blocking (DNS).
+
+    In the owner's space (``spaces.scope.in_owners_space``) any host and
+    port is the owner's own choice -- a mail bridge on this machine, a server
+    on the LAN -- and *host* is returned as it is. Anywhere else the port must
+    be one of :data:`MAIL_PORTS` and every address the name resolves to must
+    be public (:func:`_is_blocked_ip`); the first of them is returned, and
+    the caller connects to it, keeping *host* for TLS, so a second lookup
+    cannot point the socket elsewhere. Every refusal is
+    :class:`MailHostRefused`, one sentence whatever the reason (2026-12: a
+    member's mail account reached any host and port, the owner's loopback
+    and LAN included).
+    """
+    from kazma_core.spaces.scope import in_owners_space
+
+    if in_owners_space():
+        return host
+    name = str(host or "").strip().strip("[]")
+    try:
+        number = int(port)
+    except (TypeError, ValueError):
+        raise MailHostRefused() from None
+    if not name or number not in MAIL_PORTS:
+        raise MailHostRefused()
+    try:
+        ips = [ipaddress.ip_address(name.split("%", 1)[0])]
+    except ValueError:
+        if name.lower().rstrip(".") in _INTERNAL_HOSTS or name.lower().endswith(".localhost"):
+            raise MailHostRefused() from None
+        try:
+            ips = [ipaddress.ip_address(str(raw).split("%", 1)[0]) for raw in _resolve_host_ips(name)]
+        except ValueError:
+            raise MailHostRefused() from None
+    if not ips or any(_is_blocked_ip(ip) for ip in ips):
+        raise MailHostRefused()
+    return str(ips[0])
+
+
+def mail_host_refusal(host: str, port: Any) -> str | None:
+    """Why this space may not use the mail server *host* on *port* (always
+    :data:`MAIL_HOST_REFUSED`), or None. Blocking (DNS). For a save: a
+    connection asks :func:`checked_mail_address` itself."""
+    try:
+        checked_mail_address(host, port)
+    except MailHostRefused as exc:
+        return str(exc)
+    return None
+
+
 def validate_url(url: str, *, block_unresolved: bool = False, allow_private: bool = False) -> tuple[str, ...]:
     """Validate that *url* points at a public, externally reachable host.
 
@@ -499,4 +569,9 @@ __all__: list[str] = [
     "peer_ip_from_response",
     "assert_peer_public",
     "public_host_problem",
+    "MAIL_HOST_REFUSED",
+    "MAIL_PORTS",
+    "MailHostRefused",
+    "checked_mail_address",
+    "mail_host_refusal",
 ]

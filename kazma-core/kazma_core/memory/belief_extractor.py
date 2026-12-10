@@ -24,6 +24,7 @@ import logging
 import re
 import sqlite3
 import time
+from collections.abc import Callable
 from typing import Any
 
 from kazma_core.memory.own_words import own_words
@@ -979,6 +980,25 @@ def _kazmas_reading(belief: dict[str, Any]) -> bool:
     return bool(belief.get("reading"))
 
 
+def _said_now(text: str) -> Callable[[int], bool]:
+    """Whether the word at a character offset of *text* is said of the
+    present (``clause_subject.asserted``, the test the Arabic pass asks
+    too): "I wish I live in Dubai" filed Dubai until 2026-12."""
+    from bisect import bisect_right
+
+    from kazma_core.memory.clause_subject import _TOKEN_RE, asserted
+
+    tokens = list(_TOKEN_RE.finditer(text))
+    starts = [t.start() for t in tokens]
+    stated = asserted([t.group(0) for t in tokens])
+
+    def said(at: int) -> bool:
+        k = bisect_right(starts, at) - 1
+        return k < 0 or stated[k]
+
+    return said
+
+
 def extract_beliefs_heuristic(user_text: str) -> list[dict[str, Any]]:
     """Cheap offline belief extraction (no LLM call).
 
@@ -1017,8 +1037,9 @@ def extract_beliefs_heuristic(user_text: str) -> list[dict[str, Any]]:
                     r"|[\u0621-\u064a\u0671-\u06d3]+(?:\s+[\u0621-\u064a\u0671-\u06d3]+){0,2})", re.IGNORECASE), "prefers"),
         (re.compile(r"\b[Ii](?:'m| am) allergic to\s+([a-z][a-zA-Z]+(?:\s+[a-z][a-zA-Z]+){0,2})", re.IGNORECASE), "allergy"),
     ]
+    said_now = _said_now(text)
     for pat, kind in patterns:
-        m = pat.search(text)
+        m = next((found for found in pat.finditer(text) if said_now(found.start())), None)
         if not m:
             continue
         if kind == "name":

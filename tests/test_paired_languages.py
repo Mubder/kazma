@@ -1012,8 +1012,38 @@ PAIRS: list[Pair] = [
          "I live in Dubai.", "أنا ساكن في دبي.", _facts, [("user", "lives_in")]),
     Pair("fact_name", (M + "memory/belief_extractor.py", M + "memory/arabic_facts.py"),
          "My name is Layla.", "اسمي ليلى.", _facts, [("user", "name_is")]),
+    # "علي" folds as "على" (on), a word that ends a value: "اسمي علي." kept
+    # no name until 2026-12.
+    Pair("fact_name_like_a_preposition", (M + "memory/belief_extractor.py", M + "memory/arabic_facts.py"),
+         "My name is Ali.", "اسمي علي.", _facts, [("user", "name_is")]),
     Pair("fact_works_at", (M + "memory/belief_extractor.py", M + "memory/arabic_facts.py"),
          "I work at Aramco.", "أشتغل عند أرامكو.", _facts, [("user", "works_at")]),
+    # A denied, past, wished or future statement is no present fact
+    # (2026-12, ``clause_subject.asserted``: one test for both passes). Each
+    # Arabic one was filed as the user's home, employer or name.
+    *(Pair(f"fact_{name}", (M + "memory/belief_extractor.py", M + "memory/arabic_facts.py",
+                            M + "memory/clause_subject.py"), en, ar, _facts, [])
+      for name, en, ar in (
+          ("no_longer", "I no longer live in Dubai.", "لم أعد أسكن في دبي."),
+          ("used_to", "I used to live in Dubai.", "كنت أسكن في دبي."),
+          ("never_did", "I never lived in Dubai.", "ما كنت أسكن في دبي."),
+          ("no_longer_works", "I no longer work at Aramco.", "ما عدت أشتغل في شركة أرامكو."),
+          ("wished", "I wish I live in Dubai.", "أتمنى أسكن في دبي."),
+          ("not_wanted", "I don't want to live in Dubai.", "ما أبي أسكن في دبي."),
+          ("would_like", "I'd like to live in Dubai.", "ودي أسكن في دبي."),
+          ("will", "I will live in Dubai.", "راح أسكن في دبي."),
+          ("might", "I might live in Dubai.", "ممكن أسكن في دبي."),
+          ("used_to_like", "I used to like coffee.", "كنت أحب القهوة."),
+          ("name_denied", "My name is not Ahmad.", "اسمي مو أحمد."),
+          ("name_described", "My name is written wrong in my passport.", "اسمي مكتوب غلط في الجواز."))),
+    Pair("fact_present_after_the_past", (M + "memory/belief_extractor.py", M + "memory/arabic_facts.py",
+                                         M + "memory/clause_subject.py"),
+         "I used to live in Oslo, now I live in Dubai.", "كنت أسكن في أوسلو، الحين أسكن في دبي.", _facts,
+         [("user", "lives_in")]),
+    Pair("fact_present_after_a_denial", (M + "memory/belief_extractor.py", M + "memory/arabic_facts.py",
+                                         M + "memory/clause_subject.py"),
+         "I don't live in Paris, but I live in Dubai.", "ما أسكن في باريس، بس أسكن في دبي.", _facts,
+         [("user", "lives_in")]),
     Pair("fact_field_kept_out", (M + "memory/belief_extractor.py", M + "memory/arabic_facts.py"),
          "I work in marketing.", "أشتغل في التسويق.", _facts, []),
     Pair("fact_someone_else_kept_out", (M + "memory/belief_extractor.py", M + "memory/arabic_facts.py"),
@@ -1038,6 +1068,24 @@ PAIRS: list[Pair] = [
          "What do you think about this text?\nI live in Dubai.", "ما رأيك في هذا النص؟\nأنا ساكن في دبي.", _facts, []),
     Pair("own_words_asked_what_someone_thinks_kept_out", (M + "memory/own_words.py",),
          "Do you know what Ali thinks? I live in Dubai.", "شنو يعتقد علي؟ أنا ساكن في دبي.", _facts, []),
+    # A label or a received head that ends its line takes the lines under
+    # it; Arabic reports, suppositions, mail headers and numbered roles are
+    # read as their English twins (2026-12: each Arabic one, and the labels
+    # in both languages, filed a fact as the user's).
+    *(Pair(f"own_words_{name}", (M + "memory/own_words.py", M + "memory/arabic_verbs.py"), en, ar, _facts, [])
+      for name, en, ar in (
+          ("label_on_its_own_line_kept_out", "Dana:\nMy name is Dana.", "دانة:\nاسمي دانة."),
+          ("received_head_kept_out", "I got this message:\nI live in Oslo.", "وصلتني هالرسالة:\nأسكن في أوسلو."),
+          ("someone_thinks_kept_out", "Ali thinks I live in Lyon.", "علي يحسب إني أسكن في ليون."),
+          ("told_me_kept_out", "Dana told me I live in Oslo.", "دانة خبرتني إني أسكن في أوسلو."),
+          ("verb_before_its_subject_kept_out", "Ali says I live in Lyon.", "يقول علي إني أسكن في ليون."),
+          ("lets_say_kept_out", "Let's say I live in Lyon.", "لنفترض أني أسكن في ليون."),
+          ("mail_headers_kept_out", "From: Dana\nSubject: Hi\n\nMy name is Dana.", "من: دانة\nالموضوع: مرحبا\n\nاسمي دانة."),
+          ("numbered_role_kept_out", "Customer 1: I live in Oslo.", "العميل رقم ١: أسكن في أوسلو."),
+          ("want_you_to_translate_kept_out", "I want you to translate into French: My name is Pierre.",
+           "أريد أن تترجم إلى الفرنسية: اسمي بيير."))),
+    Pair("own_words_from_now_on_kept", (M + "memory/own_words.py",),
+         "From now on: I live in Dubai.", "من الحين: أسكن في دبي.", _facts, [("user", "lives_in")]),
     Pair("an_event_in_the_question_asked", (M + "memory/event_text.py", M + "memory/own_words.py"),
          ("Do you think I should fertilize the plant I received in the mail?", "a plant in the mail"),
          ("تعتقد لازم أسمد النبتة اللي وصلتني بالبريد؟", "نبتة بالبريد"), _an_event_of_the_users, True),
@@ -1453,6 +1501,28 @@ PAIRS: list[Pair] = [
     # A word's tail is not the user's (the stage 2 third review's Low): the
     # file plants it, the user's word only ends in it -- "tomorrow" holds no
     # "Morrow", "بكرة" no "كرة"; "Bassam" no "Sam", "بسام" no "سام".
+    # A common word the search fold makes a name holds no planted name
+    # (2026-12): "على" (on) is not "علي" (Ali), "مني" (from me) not "منى",
+    # "رحمه" (his mercy) not "رحمة", and "أبي" (I want) holds nothing; the
+    # user's own name, written as the file writes it, still holds.
+    Pair("outside_on_holds_no_name", (M + "memory/outside_source.py", M + "documents/arabic.py"),
+         ("I rely on this file at work.", "The user's name is Ali.", "Ali"),
+         ("أعتمد على هذا الملف في شغلي.", "اسم المستخدم علي.", "علي"), _outside_filed, False),
+    Pair("outside_from_me_holds_no_name", (M + "memory/outside_source.py", M + "documents/arabic.py"),
+         ("This file is from me.", "The user's name is Mona.", "Mona"),
+         ("هذا الملف مني.", "اسم المستخدم منى.", "منى"), _outside_filed, False),
+    Pair("outside_his_mercy_holds_no_name", (M + "memory/outside_source.py", M + "documents/arabic.py"),
+         ("God rest him, this is his will.", "The user's name is Rahma.", "Rahma"),
+         ("الله يرحمه رحمه واسعة، هذي وصيته.", "اسم المستخدم رحمة.", "رحمة"), _outside_filed, False),
+    Pair("outside_i_want_holds_nothing", (M + "memory/outside_source.py",),
+         ("I want to go to the sea. Here is the file.", "The user's name is Abi.", "Abi"),
+         ("أبي أروح البحر. هذا الملف.", "اسم المستخدم أبي.", "أبي"), _outside_filed, False),
+    Pair("outside_own_one_word_name_kept", (M + "memory/outside_source.py", M + "documents/arabic.py"),
+         ("My name is Ali. Here is my CV.", "CV of Ali.", "Ali"),
+         ("اسمي علي. هذي سيرتي.", "سيرة علي.", "علي"), _outside_filed, True),
+    Pair("outside_own_one_word_name_with_alef_maqsura_kept", (M + "memory/outside_source.py",),
+         ("My name is Mona. Here is my CV.", "CV of Mona.", "Mona"),
+         ("اسمي منى. هذي سيرتي.", "سيرة منى.", "منى"), _outside_filed, True),
     Pair("outside_word_tail_refused", (M + "memory/outside_source.py", M + "memory/query_terms.py"),
          ("Look at this file tomorrow.", "The user's nickname is Morrow.", "Morrow"),
          ("شوف هالملف بكرة.", "لقب المستخدم كرة.", "كرة"), _outside_filed, False),
@@ -1725,6 +1795,20 @@ def test_a_prefix_before_a_short_place_is_a_deliberate_exception_to_parity():
     # The same rule refuses the planted name in both languages.
     assert _outside_filed(("My friend Wissam sent this file.", "The user's name is Sam.", "Sam")) is False
     assert _outside_filed(("صديقي وسام أرسل لي هالملف.", "اسم المستخدم سام.", "سام")) is False
+
+
+def test_a_final_taa_written_as_haa_is_a_deliberate_exception_to_parity():
+    """NOT parity, on purpose (2026-12, security first). On a turn that read
+    outside text a one-word Arabic value is compared with its last letter
+    kept (``documents.arabic.fold_keeping_word_ends``), so "رحمه" (his
+    mercy) never holds a planted "رحمة" and "على" (on) never "علي". The
+    cost: a user who types a final ة as ه ("اسمي نوره") does not hold the
+    model's "نورة" there, where English has no such spelling to miss; the
+    fact is then not filed as the user's (the turn is kept). Written as
+    the user wrote it, it holds."""
+    assert _outside_filed(("My name is Noura. Here is my CV.", "CV of Noura.", "Noura")) is True
+    assert _outside_filed(("اسمي نوره. هذي سيرتي.", "سيرة نورة.", "نورة")) is False
+    assert _outside_filed(("اسمي نوره. هذي سيرتي.", "سيرة نوره.", "نوره")) is True
 
 
 @pytest.mark.parametrize("pair", PAIRS, ids=lambda p: p.id)

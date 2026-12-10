@@ -105,6 +105,26 @@ class World:
         return asyncio.run(as_them())
 
 
+#: The public address every ``*.example`` mail server of these cases has:
+#: a member's mail host must resolve to public addresses only (2026-12,
+#: ``ssrf.checked_mail_address``), and a test asks no real DNS.
+PUBLIC_MAIL_IP = "93.184.216.34"
+
+
+@contextmanager
+def public_mail_names() -> Iterator[None]:
+    """Every ``*.example`` name resolves to :data:`PUBLIC_MAIL_IP` (any other
+    to nothing) for the block, with no DNS lookup."""
+    import pytest
+
+    from kazma_core.security import ssrf
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(ssrf, "_resolve_host_ips",
+                   lambda host: [PUBLIC_MAIL_IP] if str(host).endswith(".example") else [])
+        yield
+
+
 def _plant(who_scope: Any, mark: str) -> None:
     """A space's connections, through the product's own writers."""
     from kazma_skills.native.calendar.credentials import persist_google_tokens
@@ -137,7 +157,7 @@ def world(matrix: Matrix, *, plant_a: bool = True) -> Iterator[World]:
 
     people = {"a": matrix.principal_a, "b": matrix.principal_b}
     ran_in: list[Any] = []
-    with pytest.MonkeyPatch.context() as patch, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    with pytest.MonkeyPatch.context() as patch, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp,             public_mail_names():
         patch.setattr(scope, "_enforced", True)
         patch.setenv("KAZMA_VAULT_KEY", "k" * 64)
         patch.setenv("KAZMA_PUBLIC_URL", _ORIGIN)  # where a provider sends a sign-in back

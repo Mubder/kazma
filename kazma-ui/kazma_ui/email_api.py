@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request
@@ -627,8 +628,12 @@ def _login_refusal(exc: BaseException, kind: str, cfg: dict[str, str]) -> str:
     import ssl
 
     from kazma_core.errors import described_error, validation_error
+    from kazma_core.security.ssrf import MAIL_HOST_REFUSED, MailHostRefused
     from kazma_skills.native.email_manager.backends.imap_smtp import MailboxRefused
 
+    if isinstance(exc, MailHostRefused):
+        # One answer, whatever was refused, before any connection (2026-12).
+        return MAIL_HOST_REFUSED
     server_said = (imaplib.IMAP4.error, poplib.error_proto, smtplib.SMTPException, OSError, MailboxRefused)
     if not isinstance(exc, server_said):
         return described_error("The login could not be tried", exc)
@@ -659,6 +664,21 @@ def _login_refusal(exc: BaseException, kind: str, cfg: dict[str, str]) -> str:
         )
         return f"{host} refused the address and password ({said}).{hint}"
     return f"The login did not work: {said}"
+
+
+def _mail_hosts_refusal(backend: Any) -> str | None:
+    """Why the space may not use one of the mail servers *backend* would
+    connect to (``ssrf.mail_host_refusal``), else None. Blocking (DNS)."""
+    from kazma_core.security.ssrf import mail_host_refusal
+
+    for host_field, port_field in (("imap_host", "imap_port"), ("pop_host", "pop_port"),
+                                   ("smtp_host", "smtp_port")):
+        host = getattr(backend, host_field, None)
+        if isinstance(host, str) and host:
+            refused = mail_host_refusal(host, getattr(backend, port_field, None))
+            if refused is not None:
+                return refused
+    return None
 
 
 @protected_router.post("/accounts", dependencies=[Depends(_verify_same_origin)])
@@ -693,6 +713,15 @@ async def email_account_add(body: _AccountAddBody) -> JSONResponse:
     cfg.update({k: str(v) for k, v in hosts.items()})
     try:
         backend = backend_for_account(alias, cfg)
+    except EmailNotConnectedError as exc:
+        return JSONResponse({"ok": False, "error": exc.hint}, status_code=400)
+    # Every server the account would use, as the backend will use it (the
+    # SMTP one too, which the trial login below never opens): outside the
+    # owner's space only public mail servers on mail ports (2026-12).
+    refused = await asyncio.to_thread(_mail_hosts_refusal, backend)
+    if refused is not None:
+        return JSONResponse({"ok": False, "error": refused}, status_code=400)
+    try:
         await asyncio.wait_for(backend.list_messages(ListQuery(limit=1)), timeout=45)
     except EmailNotConnectedError as exc:
         return JSONResponse({"ok": False, "error": exc.hint}, status_code=400)
