@@ -783,7 +783,8 @@ change itself; you do, by saying it in your own words or with the buttons.
 In Telegram, Discord, Slack and WhatsApp, `/memory changes` lists them with
 a short id, and `/memory undo`, `/memory confirm` or `/memory dismiss` with
 that id decides one. Through the API, an operator's API token may confirm
-one too: it can already edit your facts directly. If a reply fails, the note
+one too while Spaces is off: it can already edit your facts directly (with
+Spaces on, only your own sign-in or an admin token). If a reply fails, the note
 is not used up; the next reply tells it.
 
 A question you leave unanswered is let go after 30 days. Forgetting the

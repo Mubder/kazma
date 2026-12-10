@@ -210,6 +210,12 @@ the Documents engines' status, the swarm's workflow check, and their own
 spaces' counts, members, export and leaving. The research readiness check
 and the crawl journal show each space its own jobs only.
 
+An API token below admin never acts as the owner inside a space either:
+once Spaces is on, it is refused every space's routes and live
+connections (chats, memory, files, approvals) and the person's own routes,
+and keeps only the A2A endpoint. Use an admin token for a script that
+works in your space.
+
 A password reset is never silent: it is recorded in the identity store's
 record, which cannot be edited without the edit showing, and the person is
 told the next time they open Kazma.
