@@ -124,6 +124,27 @@
     decision whose work needs a feature the person lacks is dropped).
     Refusals name the feature as People does (`features.NAMES`, held equal
     to the catalog) in the message's language.
+  - **A request for work that is off is said, never stood in for**
+    (2026-12-05, live: Research off, Web on, "research the history of
+    Muscat's port" -- the intent engine's plan note sent the model to search
+    and read by hand, ~800k tokens). `features.INTENT_ACTS` maps the intent
+    engine's acts to features; when the person lacks one, the supervisor
+    (`_feature_off_decision`) reads the primary act with
+    `features.intent_feature_plan`: only work that would really start (deep
+    research, an act at or above `EXECUTE_MIN`, the feature's command) is
+    said to be off -- first, in the person's language, one quick web search
+    offered when Web is on, nothing started; plain research with Web on gets
+    "one quick search is fine"; a loose word ("multi-agent", "the bee
+    swarm") only loses the plan (review of b8814f3ce, H1: new members were
+    told "Swarm is off ... Then stop"). Arabic research asks are found as
+    English ones are (`research_policy`, paired, M2). The hints that push
+    research -- the R4 route hint, the pipeline and more-sources nudges --
+    take a required `research_on` and say nothing without Research (M3;
+    every caller is held by `tests/test_feature_off_says_so.py`). People says
+    what each switch covers (`settings.feature_means.<id>`, EN and AR, one
+    per feature: Web's says Research off alone leaves web lookups on).
+    Gate: `tests/test_feature_off_says_so.py` (a real turn; the person with
+    the feature and the old supervisor as controls).
   - **Checked where the work is admitted** (the S2-11 review):
     `features.ADMISSIONS` names, per feature, the functions every door to
     its work passes -- research's `research_runtime._frozen`, X's
@@ -167,6 +188,17 @@
   default) never has a host tool, for anyone, the admin too. A space with a
   project folder (`host`) works in that folder (its first workspace row,
   made before the space is recorded and dropped if the record fails).
+  - **Nothing of the owner's machine on its Development routes** (2026-12):
+    the extra roots and every folder grant are the owner's space's alone
+    (`path_grants.machine_folders_refusal`, asked by the extra-roots routes,
+    `set_durable_roots`, `grant_refusal` -- the check before the card -- and
+    `request_path_access`); the folder suggestions are refused to a person
+    other than the admin (`HostAllowance.member`); the tree of a shared space
+    is `resolve_active_root`, never the install's selected path; a bookmark
+    is its space's (`stores/bookmarks.py`, `space_id`, the WorkspaceStore
+    rule, no owner fallback). Gate: `tests/test_shared_space_machine_folders.py`
+    (every Development GET route walked as a member, the owner's things
+    planted; the old rules as the control).
   - **The folder's rules are one module** (`kazma_core/spaces/project_folder.py`,
     codes `PROBLEMS`, worded `settings.people_err.folder_<code>`): an
     existing absolute local folder (a share or device path refused on its
@@ -247,8 +279,7 @@
     Spaces). A scheduled fire is refused `asker_left` (EN/AR), a swarm
     task's worker does not run, a booked X post is refused as work of no
     space, a crawl is not resumed (`asker_left`), and a document job's stage
-    fails `asker_left` (`identity.asker_left`; the owner's own space never,
-    whose older jobs name principals that are no accounts). The space's own
+    fails `asker_left`. The space's own
     account may still cancel or reject such a task
     (`single_operator._acts_for`). Gate:
     `tests/test_departed_members_work_refused.py` (the rule of before, which
@@ -267,6 +298,72 @@
     membership check every request passes. Gate:
     `tests/test_departed_connections_closed.py` (the store that does not say
     as the control).
+  - **An ended sign-in ends what it held open (2026-12).** Ending a person's
+    sessions or resetting their password removed the records only: an open
+    socket went on working. Every function of `security/web_sessions` that
+    ends a person's sessions tells `departures.signed_out` whose they were
+    (`_tell_signed_out`, by `sessions_of_account`'s answer): their sockets
+    close in every space (4401 `signed_out`; a page whose session stands
+    connects again) and their streams end, unless a session of theirs was
+    kept (`departures.signed_out_since`). A deleted person's grants are
+    refused everywhere (`features._former_person`: `left`, and their
+    background work is no longer read as Kazma's own). Gates:
+    `tests/test_space_erase_leftovers.py` (the sign-out of before; every
+    session-ending function read from the source; every account check of
+    `features`).
+  - **One rule of who may act here, and a departure ends everything
+    (2026-12).** A member taken out kept their long task running in the
+    space (one graph run, every tool call still in it, up to its budget) and
+    its chat-app answer reached them; a disabled account kept its Web Push
+    and approval pushes, its approvers and owners were still asked, and its
+    sockets stayed open: a disable changed no membership, so no departure
+    fired. `identity.may_act_here` (pure `_acts_in`, `left_here` for bound
+    work) is the one rule: the account exists and is enabled, it is a member,
+    the space is not being erased. `is_member` is membership only; every
+    other product call asks the rule (declared: a forget replay's
+    `_still_a_member`, and a signed-in request's door,
+    `space_binding.space_for_request`, as a disabled account holds no
+    session). The OAuth callbacks are open routes, so finishing a sign-in
+    asks the rule (`oauth_sign_in.attempt_scope`). `departures.note` computes over the pairs that may act,
+    so a disable, a deletion and a space closed for erasing are departures
+    too. `spaces.departure_ends`, installed on the server's loop at start
+    (`app._on_startup`), ends that person's work there:
+    `chat_runs_end.end_person_runs` (each turn cancelled with a bound, its
+    task stopped `asker_left` with its children, its approvals ended, the
+    run recorded ended, `runs.ended.asker_left` EN/AR), their other long
+    tasks (`task_stop`), swarm tasks and research sessions
+    (`research_session.cancel_sessions_of`); a space being erased is left to
+    its erase. Backstops in every process: a tool call bound to a person who
+    may no longer act is refused (`features.Grants.left`,
+    `features._left_refusal` EN/AR), a chat-app reply of their work is
+    dropped, sent now or waiting in the outbox (the gateway stamps the bound
+    scope, `TURN_OF_KEY`, and asks `left_here`), Web Push asks the rule
+    (`push._recipient`, `_approval_plan`), and approvals skip a disabled
+    approver or owner and an asker who may no longer act, for the admin.
+    Gate: `tests/test_departure_ends_everything.py` (a runtime task with a
+    stub model calling `file_read` in a loop, taken out and disabled; every
+    send or push recipient path asks the rule, read from the source, with
+    planted paths and the rule of before as the controls).
+  - **A start and an expiry ask the rule too (2026-12).** A departure is
+    heard in memory only, and the start pass and the approval watchdog
+    asked membership alone (`identity.asker_left`), so a disabled person's
+    cut turn and running long task went on at a start (tools refused, model
+    calls run), and a departed asker's task with a started effect was
+    parked and its question sent to their chat. `identity.asker_left` is
+    the rule now (`left_here`, the owner's own space included: a principal
+    that never was a person still goes on). The start pass
+    (`turn_resume._resume_runtime_tasks`) stops a task whose asker may no
+    longer act first, running or waiting, with its children
+    (`task_stop.stop_task_and_children`, `asker_left`), bound to the task's
+    space; it is never parked, asked about, re-attached or continued. A
+    task's notices (the paused notice, the unknown-outcome question, a child
+    run's end note) reach its chat only while its person may act there
+    (`task_parking.notices_reach_person`). Gates:
+    `tests/test_departed_work_does_not_resume.py` (disabled, taken out,
+    deleted, a space being erased; the person who still acts, and Spaces
+    off, as controls), `tests/test_task_resume_gates.py` (every caller of
+    the rule driven, the rule over every kind of departure with membership
+    alone as the control, every notice sender asks, the departed first).
   - **Development per person (piece 3).** In a shared space with a project
     folder `spaces.tools.host_allowance` gives Development to each person
     who holds it (`identity.holds_development`, turned on per person on
@@ -304,6 +401,21 @@
     declared there. Gate: `tests/test_member_runs_no_project_code.py`
     (planted tools and the allowance of before as controls; real hooks on a
     real repository, the admin's hooks running as the control).
+  - **The admin's MCP servers ask outside the admin's own space**
+    (2026-12). In a shared space with a project folder, text another member
+    wrote could steer the admin's turn to `mcp_read_resource` (read tier) on
+    every install-wide server and bring what it read into the shared chat,
+    with no card. No server is opted into a space, so outside the admin's
+    personal space the four MCP read tools (`spaces.tools.MCP_SERVER_TOOLS`)
+    and every `mcp__` tool ask on a card, per call, whatever the tier, the
+    MCP allowlist or a server's `trusted` say (`spaces.tools.mcp_asks_here`,
+    asked by `hitl.approval_floor` and the MCP branch of
+    `UnifiedToolExecutor`). The admin's personal space is unchanged. Each
+    Development tool under the admin in a shared space is refused, carded,
+    or declared the space's own (`MEMBER_DEVELOPMENT`, or the test's
+    `ADMIN_SHARED_OWN`). Gate: `tests/test_member_runs_no_project_code.py`
+    (the rule of before and a planted reader as controls; a real graph and
+    a scripted model: the card is raised before the server is read).
   - Gates: `tests/test_development_per_person.py` (S1-20's rule and the
     flow without the interim refusal as the controls; N21 over every
     always-ask tool, enumerated from `safety.hitl.ALWAYS_HITL_TOOLS`, at the

@@ -91,7 +91,41 @@ in the vault and does **not** automatically feed Calendar.
   (every refreshing backend, enumerated from source, main and extra, with
   nothing / a disconnect / a new sign-in in between).
 
+- **Mail analysis runs on the turn's model, fenced, and says a failure**
+  (2026-12-03). `email_analyze` (`email_manager/analyze.py`) built its own
+  client from `get_active_profile()`: the install's default, with the
+  masked key (`***`), so every keyed provider answered 401 and the keyword
+  heuristic answered silently. It asks
+  `runtime.running_model.running_client()` (the turn's model, the key the
+  registry resolves) and calls it through `resilient_chat` (the daily
+  limit, the ledger's row). The mail reaches the model inside
+  `format_untrusted_block`; the tool's answer fences the summary and action
+  items (the heuristic quotes the body). A failed call or unreadable answer
+  is said in the result (`tool.email_analysis_model_failed`, EN and AR)
+  outside the fence, and logged at WARNING with its code. Gates:
+  `tests/test_email_analysis_model.py` (behaviour),
+  `tests/test_model_input_fenced_and_keyed.py` (no client from a profile's
+  key; every tool module that calls a model fences, or is declared).
+
+- **A member's mail servers are public ones on mail ports** (2026-12). An
+  IMAP account at `127.0.0.1:5432` made Settings -> Email a port scanner of
+  the owner's machine and LAN (each failure said its own reason), and the
+  SMTP host and port were free. Outside the owner's space
+  (`spaces.scope.in_owners_space`) `ssrf.checked_mail_address` allows only
+  `MAIL_PORTS` and addresses `_is_blocked_ip` passes, resolved once, and
+  every refusal is one sentence (`MAIL_HOST_REFUSED`). `POST
+  /api/email/accounts` checks every server the backend would use (SMTP
+  too) before the trial login; `connect_protocol` before it saves; every
+  IMAP, POP and SMTP client is a `security.ssrf_mail.Checked*` class, whose
+  socket goes to the checked address with the name kept for TLS. The owner's
+  space keeps any host (a local mail bridge). Gates:
+  `tests/test_mail_host_refusal.py` (a member at a listening local port: 400,
+  zero connections; one answer for every refusal; the owner's bridge),
+  `tests/test_mail_sockets_checked.py` (every `IMAP4*`, `POP3*`, `SMTP*`,
+  `create_connection` in the product is a checked client or declared).
+
 Tests: `tests/test_calendar_connector.py`, `tests/test_connector_health.py`,
 `tests/test_email_extra_accounts.py`, `tests/test_refreshed_grants.py`,
-`tests/test_calendar_disconnect.py`, `tests/test_calendar_card_providers.py`.
+`tests/test_calendar_disconnect.py`, `tests/test_calendar_card_providers.py`,
+`tests/test_email_analysis_model.py`, `tests/test_model_input_fenced_and_keyed.py`.
 

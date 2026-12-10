@@ -83,6 +83,7 @@ def build_supervisor_graph(
     model_router: Any | None = None,
     personality_prompt: str | None = None,
     snapshot_recorder: SnapshotRecorder | None = None,
+    task_runtime_on: bool = False,
 ) -> Any:
     """Build and compile the Supervisor StateGraph.
 
@@ -129,7 +130,7 @@ def build_supervisor_graph(
         try:
             from kazma_core.agent.supervisor_watchdog import record_heartbeat
 
-            record_heartbeat(str(state.get("thread_id", "")))
+            record_heartbeat(str(state.get("thread_id", "")), phase="supervisor")
         except Exception:
             pass
         # Clear prior turn's explain so we don't leak across concurrent tasks
@@ -164,13 +165,20 @@ def build_supervisor_graph(
         # long turn, and stamping nothing when the write failed (TT-11).
         from kazma_core.time_travel import capture_after_supervisor
 
-        return await capture_after_supervisor(snapshot_recorder, state, result)
+        out = await capture_after_supervisor(snapshot_recorder, state, result)
+        if _use_task_check:
+            import asyncio as _asyncio
+
+            from kazma_core.agent.task_runtime_config import task_runtime_enabled as _refresh_rt
+
+            await _asyncio.to_thread(_refresh_rt)
+        return out
 
     async def _tool_worker(state: SupervisorState) -> dict[str, Any]:
         try:
             from kazma_core.agent.supervisor_watchdog import record_heartbeat
 
-            record_heartbeat(str(state.get("thread_id", "")))
+            record_heartbeat(str(state.get("thread_id", "")), phase="tool_worker")
         except Exception:
             pass
         allow_interrupt = (checkpointer is not None) and not (hitl_config and hitl_config.get("auto_deny"))
@@ -185,23 +193,47 @@ def build_supervisor_graph(
             )
             _hitl_cfg = dict(hitl_config)
             _hitl_cfg["auto_deny"] = True
-            return await tool_worker_node(
+            out = await tool_worker_node(
                 state,
                 tool_executor=tool_executor,
                 tracer=tracer,
                 hitl_config=_hitl_cfg,
                 allow_interrupt=False,
             )
-        return await tool_worker_node(
-            state,
-            tool_executor=tool_executor,
-            tracer=tracer,
-            hitl_config=hitl_config,
-            allow_interrupt=allow_interrupt,
-        )
+        else:
+            out = await tool_worker_node(
+                state,
+                tool_executor=tool_executor,
+                tracer=tracer,
+                hitl_config=hitl_config,
+                allow_interrupt=allow_interrupt,
+            )
+        if _use_task_check:
+            import asyncio as _asyncio
+
+            from kazma_core.agent.task_runtime_config import task_runtime_enabled as _refresh_rt
+
+            await _asyncio.to_thread(_refresh_rt)
+        return out
+
+    async def _task_check(state: SupervisorState) -> dict[str, Any]:
+        from kazma_core.agent.task_check import task_check_node
+        from kazma_core.spaces.daily_limits import hold_to_own_keys
+
+        hold_to_own_keys(state)
+        return await task_check_node(state)
 
     async def _respond(state: SupervisorState) -> dict[str, Any]:
         return await respond_node(state, llm=llm)
+
+    _use_task_check = bool(task_runtime_on)
+
+    def _active_exit_target() -> str:
+        if not _use_task_check:
+            return NodeName.RESPOND
+        from kazma_core.agent.task_runtime_config import cached_task_runtime_enabled
+
+        return NodeName.TASK_CHECK if cached_task_runtime_enabled() else NodeName.RESPOND
 
     # ── Routing function ────────────────────────────────────────────
     def _route(state: SupervisorState) -> str:
@@ -210,40 +242,14 @@ def build_supervisor_graph(
         iteration = state.get("iteration", 0)
         max_iter = state.get("max_iterations", 15)
 
-        # Force respond on max iterations — unless mission mode still has
-        # hard-wall budget left (wave extend / high mission ceiling).
-        if iteration >= max_iter:
-            _allow_mission_continue = False
-            try:
-                from kazma_core.agent.long_task import (
-                    is_mission_mode,
-                    mission_hard_rounds,
-                )
-
-                _tid = str(state.get("thread_id") or "") or None
-                if _tid and is_mission_mode(_tid):
-                    _used = int(state.get("mission_rounds_used") or 0) + int(iteration or 0)
-                    _hard = int(
-                        state.get("mission_hard_rounds") or mission_hard_rounds()
-                    )
-                    # Mission max_iterations is normally the hard wall; if a
-                    # soft wave is smaller, still allow tool_worker under wall.
-                    # Supervisor will wave-extend on the next entry.
-                    if _used < _hard and next_node == NodeName.TOOL_WORKER:
-                        _allow_mission_continue = True
-            except Exception:
-                logger.debug("[Router] mission check failed", exc_info=True)
-
-            if not _allow_mission_continue:
-                logger.warning(
-                    "[Router] Max iterations (%d) hit — forcing respond", max_iter
-                )
-                return NodeName.RESPOND
-            logger.info(
-                "[Router] Mission under hard wall — allowing %s past soft max %d",
-                next_node,
-                max_iter,
+        # Force respond on max iterations. A task that still has step
+        # budget is not stopped here: the supervisor sets
+        # ``task_under_step_budget`` and the task's own max_steps stops it.
+        if iteration >= max_iter and not state.get("task_under_step_budget"):
+            logger.warning(
+                "[Router] Max iterations (%d) hit — forcing respond", max_iter
             )
+            return _active_exit_target()
 
         if next_node == NodeName.SUPERVISOR:
             # Auto-continue path: supervisor returned a continuation message
@@ -253,7 +259,7 @@ def build_supervisor_graph(
             return NodeName.SUPERVISOR
         if next_node == NodeName.TOOL_WORKER:
             return NodeName.TOOL_WORKER
-        return NodeName.RESPOND
+        return _active_exit_target()
 
     def _route_from_worker(state: SupervisorState) -> str:
         """Route from Tool Worker — no mid-turn summarize; always back to supervisor.
@@ -261,40 +267,58 @@ def build_supervisor_graph(
         Oversized context is handled inside supervisor via deterministic trim.
         """
         next_n = state.get("next_node")
+        if _use_task_check and state.get("exit_cause") == "claim_check":
+            return _active_exit_target()
         if next_n == NodeName.RESPOND or state.get("circuit_breaker_tripped") or (state.get("consecutive_tool_failures", 0) >= 3):
-            return NodeName.RESPOND
+            return _active_exit_target()
         return state.get("next_node", NodeName.SUPERVISOR)
+
+    def _route_from_check(state: SupervisorState) -> str:
+        if state.get("next_node") == NodeName.SUPERVISOR:
+            return NodeName.SUPERVISOR
+        return NodeName.RESPOND
 
     # ── Build the graph ─────────────────────────────────────────────
     graph = StateGraph(SupervisorState)
 
     graph.add_node(NodeName.SUPERVISOR, _supervisor)
     graph.add_node(NodeName.TOOL_WORKER, _tool_worker)
+    if _use_task_check:
+        graph.add_node(NodeName.TASK_CHECK, _task_check)
     graph.add_node(NodeName.RESPOND, _respond)
 
     # Entry: START → supervisor (no LLM summarize path)
     graph.set_entry_point(NodeName.SUPERVISOR)
 
-    # Supervisor → {supervisor (auto-continue), tool_worker, respond}
-    graph.add_conditional_edges(
-        NodeName.SUPERVISOR,
-        _route,
-        {
-            NodeName.SUPERVISOR: NodeName.SUPERVISOR,
-            NodeName.TOOL_WORKER: NodeName.TOOL_WORKER,
-            NodeName.RESPOND: NodeName.RESPOND,
-        },
-    )
+    # Supervisor → {supervisor (auto-continue), tool_worker, task_check/respond}
+    _sup_edges = {
+        NodeName.SUPERVISOR: NodeName.SUPERVISOR,
+        NodeName.TOOL_WORKER: NodeName.TOOL_WORKER,
+        NodeName.RESPOND: NodeName.RESPOND,
+    }
+    if _use_task_check:
+        _sup_edges[NodeName.TASK_CHECK] = NodeName.TASK_CHECK
+    graph.add_conditional_edges(NodeName.SUPERVISOR, _route, _sup_edges)
 
-    # Tool Worker → Supervisor / Respond
-    graph.add_conditional_edges(
-        NodeName.TOOL_WORKER,
-        _route_from_worker,
-        {
-            NodeName.SUPERVISOR: NodeName.SUPERVISOR,
-            NodeName.RESPOND: NodeName.RESPOND,
-        },
-    )
+    # Tool Worker → Supervisor / Task Check / Respond
+    _worker_edges = {
+        NodeName.SUPERVISOR: NodeName.SUPERVISOR,
+        NodeName.RESPOND: NodeName.RESPOND,
+    }
+    if _use_task_check:
+        _worker_edges[NodeName.TASK_CHECK] = NodeName.TASK_CHECK
+    graph.add_conditional_edges(NodeName.TOOL_WORKER, _route_from_worker, _worker_edges)
+
+    if _use_task_check:
+        # Task Check → Supervisor / Respond
+        graph.add_conditional_edges(
+            NodeName.TASK_CHECK,
+            _route_from_check,
+            {
+                NodeName.SUPERVISOR: NodeName.SUPERVISOR,
+                NodeName.RESPOND: NodeName.RESPOND,
+            },
+        )
 
     # Respond → END
     graph.add_edge(NodeName.RESPOND, END)

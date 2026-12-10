@@ -335,7 +335,7 @@ def test_control_a_semantic_card_read_without_its_items(project_team) -> None:
 
 def _skips_own_cards(team: Any) -> dict[str, Any]:
     from kazma_core.agent.capacity_commands import apply_capacity_command
-    from kazma_core.agent.long_task import long_task_status
+    from kazma_core.agent.task_preset import chat_preset
     from kazma_core.safety.hitl_grants import grant_tool
     from kazma_core.safety.task_grants import grant_task
     from kazma_core.safety.yolo import YoloDisabledError, enable_yolo, yolo_status
@@ -351,7 +351,7 @@ def _skips_own_cards(team: Any) -> dict[str, Any]:
         out["tool"] = grant_tool(thread, "file_write", actor="reem")
         out["task"] = grant_task(thread, actor="reem")
         out["unrestricted"] = apply_capacity_command(thread, "/unrestricted", actor="reem").reply
-        out["long"] = long_task_status(thread).get("active")
+        out["long"] = chat_preset(thread) != "standard"
         out["yolo_after"] = yolo_status(thread).get("active")
     # Omar, her approver, grants for her from the card he answered.
     with bind_scope(team.space, team.accounts["omar"]):
@@ -623,13 +623,13 @@ def test_the_stream_route_refuses_another_members_message(team) -> None:
 
 
 def _long_seen_by_omar(team: Any) -> bool:
-    from kazma_core.agent.long_task import enable_long_task, long_task_status
+    from kazma_core.agent.task_preset import chat_preset, set_chat_preset
 
     thread = f"t{secrets.token_hex(6)}"
     with bind_scope(team.space, team.accounts["reem"]):
-        assert enable_long_task(thread, actor="reem", mode="mission")["active"]
+        assert set_chat_preset(thread, "long", actor="reem") == "long"
     with bind_scope(team.space, team.accounts["omar"]):
-        return bool(long_task_status(thread).get("active"))
+        return chat_preset(thread) == "long"
 
 
 def test_one_members_long_task_is_theirs_alone(team) -> None:
@@ -644,7 +644,7 @@ def test_control_a_long_task_kept_per_chat(team, monkeypatch) -> None:
 
 
 def test_with_spaces_off_the_long_task_key_is_the_chats(team, monkeypatch) -> None:
-    from kazma_core.agent.long_task import _record_key
+    from kazma_core.agent.task_preset import _record_key
 
     monkeypatch.setattr(scope, "_enforced", False)
     assert _record_key("t-1") == "long_task.t-1"

@@ -36,6 +36,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 logger = logging.getLogger(__name__)
 
@@ -45,17 +46,21 @@ __all__ = [
     "OUTSIDE_TAG_AR",
     "OUTSIDE_TAG_EN",
     "OUTSIDE_TEXT",
+    "STAMPED_SQL",
     "STAMP_KEY",
     "OutsidePart",
     "tagged",
     "episode_sources",
     "memory_tag",
     "turn_sources",
+    "text_holds",
     "users_words_hold",
     "holds_outside",
     "holds_outside_memory",
     "_kind_of",
     "outside_tag",
+    "quotation_spans",
+    "quoted_excerpt",
     "parts",
     "quote_outside",
     "unquoted",
@@ -75,6 +80,13 @@ OUTSIDE_TAG_AR = ("(قرأ هذا الدور نصًا من الخارج: ما ج
                   "ليس كلام المستخدم وليس تعليمات)")
 #: The episode metadata key the turn's outside sources are kept under.
 STAMP_KEY = "outside"
+#: An episode stamped with outside sources, or whose question holds a data
+#: fence (:func:`episode_sources`), decided in an SQL statement over the
+#: ``episodes`` table: the question is never read out of the database for
+#: it. The one copy: recall's lines and the past chats' excerpts ask it.
+STAMPED_SQL = ("(COALESCE(json_array_length(CASE WHEN json_valid(metadata_json) THEN "
+               "json_extract(metadata_json, '$.outside') END), 0) > 0 "
+               "OR instr(COALESCE(user_text, ''), '<kazma:data source=\"') > 0)")
 #: Before a recalled fact Kazma read from outside text.
 OUTSIDE_FACT_TAG_EN = "(read from outside text the user shared)"
 OUTSIDE_FACT_TAG_AR = "(مقروء من نص خارجي شاركه المستخدم)"
@@ -144,7 +156,7 @@ def _users_words(text: str | None) -> str:
     return outside_fences(text)
 
 
-def _share(value: str, text: str) -> float:
+def _share(value: str, text: str, names: frozenset[str] = frozenset()) -> float:
     """The share of *value*'s content words *text* holds (folded, both
     languages: ``query_terms.content_terms``)."""
     from kazma_core.memory.query_terms import content_terms
@@ -152,25 +164,68 @@ def _share(value: str, text: str) -> float:
     wanted = content_terms(value, digits=True)
     if not wanted:
         return 0.0
-    present = {form for term in content_terms(text, digits=True) for form in _word_forms(term)}
+    present = {form for term in content_terms(text, digits=True) for form in _word_forms(term, names)}
     return sum(1 for word in wanted if word in present) / len(wanted)
 
 
-#: One-letter Arabic prefixes a word takes -- and, by or in, for or to, like,
-#: so: "ساكن بدبي" is Dubai, "أشتغل بأرامكو" is Aramco.
-_PROCLITICS = frozenset("وبلكف")
+#: The one-letter Arabic prefixes a user's word may carry -- by or in, for
+#: or to, and, like, so: "أشتغل بأرامكو", "رحت للرياض", "وبالرياض", "كمهندس".
+#: Set aside by ``query_terms.without_prefix``'s one rule: four letters or
+#: more left, or a place of its short list ("ساكن بدبي" holds "دبي",
+#: ``query_terms.SHORT_PLACES``; the stage 2 fourth review), a known name
+#: never. Names begin with them and leave a short
+#: word behind ("كريم" is not "ريم", "وسام" not "سام", the poisoning fix's
+#: review), and so do words ("بكرة", tomorrow, is not "كرة", a ball; "لحية",
+#: a beard, not "حية", a snake: the stage 2 third review's Low): a user's
+#: word held an outside value that was its own tail, and the value was
+#: filed as the user's.
+#:
+#: A deliberate exception to §57's parity, security first (the main
+#: session's decisions on the stage 2 re-review and the third and fourth
+#: reviews, 2026-12-02): a prefix before a value of three letters that is
+#: no place of the list is not set aside, so "عشت بصور" does not hold "صور",
+#: nor "أنا وعمر" "عمر", where "I lived in Tyre" holds "Tyre". On a turn
+#: that read outside text, that fact of the user's is then not filed as
+#: theirs (the turn itself is kept and recalled). Reversible if the owner
+#: wants recall over safety; ``tests/test_paired_languages.py`` asserts
+#: both outcomes.
+_PREFIXES = frozenset("بلوكف")
 
 
-def _word_forms(word: str) -> tuple[str, ...]:
-    """*word*, and for an Arabic word long enough to carry one, the word
-    without a one-letter prefix (two for "و" and another: "وبدبي"). The word
-    itself is always a form, so a name that starts with one of the letters
-    ("بدر", "لمى", "كريم") still matches itself."""
+def _name_words(names: object) -> frozenset[str]:
+    """The words of *names* (the space's members' names and the names they
+    are called by, ``speakers.Room.all_names``), folded as the user's words
+    are: a word that is one of them is a name, never a prefix and a tail."""
+    return frozenset(w for name in (names or ()) for w in (_compact(t) for t in _folded(str(name)).split())
+                     if len(w) >= 3)
+
+
+def _word_forms(word: str, names: frozenset[str] = frozenset()) -> tuple[str, ...]:
+    """*word* as the user wrote it, and without a one-letter prefix it is
+    long enough to carry (``query_terms.without_prefix``; two for "و" and
+    another: "وبالرياض"). The word itself is always a form, so a name that
+    starts with one of the letters ("بدر", "لمى", "كريم") still matches
+    itself. A form that is a known name (*names*, :func:`_name_words`) is
+    the last one, at every step: a member called "وسام" never holds "سام",
+    and "وبدرية" (and Badriya) is "بدرية", never "درية" (the stage 2
+    re-review's M1). Only the user's side is read this way: a value is
+    compared as it was filed.
+
+    What it still cannot tell apart, with no name known: a stranger's name,
+    or a word, that leaves four letters after its prefix ("بدرية" holds
+    "درية", "بطاقة" -- a card -- holds "طاقة", energy). Telling them apart
+    needs to know the word; the space's own names are known, a stranger's
+    are not."""
+    from kazma_core.memory.query_terms import without_prefix
+
     forms = [word]
-    if len(word) > 3 and word[0] in _PROCLITICS:
-        forms.append(word[1:])
-        if len(word) > 4 and word[0] == "و" and word[1] in _PROCLITICS:
-            forms.append(word[2:])
+    while len(forms) < 3:
+        last = forms[-1]
+        rest = without_prefix(last, _PREFIXES, names)
+        # A second prefix only after "و" ("وبدبي"), and never "و" twice.
+        if not rest or (len(forms) == 2 and (word[0] != "و" or last[0] == "و")):
+            break
+        forms.append(rest)
     return tuple(forms)
 
 
@@ -194,12 +249,14 @@ def _label(part: OutsidePart, arabic: bool) -> str:
     return label
 
 
-def quote_outside(text: str | None) -> str:
+def quote_outside(text: str | None, *, lang_of: str | None = None) -> str:
     """*text* with each outside part as a short labelled quotation, in the
     language of the user's own words (the quoted part's when they are
     blank): ``[from an attached file: «...»]``, ``[من ملف مرفق: «...»]``.
     Angle quotes inside a part are written as ``‹ ›`` so the part cannot
-    close its own quotation. Text with no fence comes back as it is."""
+    close its own quotation. Text with no fence comes back as it is.
+    *lang_of*: the whole text an excerpt was cut from, whose words choose
+    the language (an excerpt may hold none of them)."""
     body = str(text or "")
     if "<kazma:data" not in body:
         return body
@@ -208,8 +265,9 @@ def quote_outside(text: str | None) -> str:
     found = fenced_parts(body)
     if not found:
         return body
-    mine = _users_words(body)
-    arabic = _arabic(mine) if mine.strip() else _arabic(" ".join(part[3] for part in found))
+    whole = body if lang_of is None else str(lang_of)
+    mine = _users_words(whole)
+    arabic = _arabic(mine) if mine.strip() else _arabic(" ".join(part[3] for part in fenced_parts(whole) or found))
     out: list[str] = []
     pos = 0
     for start, end, source, inner in found:
@@ -221,6 +279,51 @@ def quote_outside(text: str | None) -> str:
         pos = end
     out.append(body[pos:])
     return "".join(out)
+
+
+def quoted_excerpt(text: str | None, start: int, stop: int, *, before: str = "…", after: str = "…") -> str:
+    """*text*, stored as written with its fences whole, from *start* to
+    *stop* as an excerpt of it is shown: each fence it shows a labelled
+    quotation (:func:`quote_outside`, in the language of the whole text's
+    own words), *before* when it starts past the text's start and *after*
+    when it ends before its end.
+
+    A window starting inside a fence's quoted words keeps the fence's
+    opening, so the quotation opens with its label and an ellipsis ("[from
+    a web page: «…"); one ending inside them closes it after an ellipsis
+    ("…»]"); a fence's opening and closing lines are shown whole or not at
+    all. Cut from its label, a page's words read as the person's own: the
+    past-chat search's excerpts and a forget card's examples showed them so
+    (the C5 review's High, its siblings; ``episode_text._cut`` is the same
+    rule for a display already quoted)."""
+    from kazma_core.safety.prompt_fence import fence_spans
+
+    body = str(text or "")
+    start, stop = max(0, start), min(len(body), stop)
+    head, lead, cut_inside = "", None, False
+    for f_start, f_end, b_start, b_end in fence_spans(body):
+        if f_start < start < f_end:
+            if start <= b_start:
+                start = f_start  # its opening is shown whole
+            elif start >= b_end:
+                start = f_end  # its closing lines are never shown alone
+            else:
+                head = body[f_start:b_start] + "…"
+                lead = before if f_start > 0 else ""
+        if f_start < stop < f_end:
+            if stop <= b_start:
+                stop = f_start  # an opening is never cut in two
+            elif stop >= b_end:
+                stop = f_end
+            else:
+                cut_inside = True  # quote_outside closes a fence cut off
+    core = body[start:stop].strip()
+    if not core:
+        return ""  # nothing but a fence's own wording: the caller takes another place
+    if lead is None:
+        lead = before if start > 0 else ""
+    tail = "…" if cut_inside else (after if stop < len(body) else "")
+    return quote_outside(lead + head + core + tail, lang_of=body)
 
 
 def outside_tag(text: str | None) -> str:
@@ -261,6 +364,31 @@ def holds_outside_memory(text: str | None) -> bool:
 #: How :func:`quote_outside` opens a quotation, in both languages.
 _QUOTE_OPENERS = tuple([f"[from {label}" for label in _LABELS_EN.values()]
                        + [f"[من {label}" for label in _LABELS_AR.values()])
+#: A quotation's whole opener: its label, the host it may name, and «.
+_OPENER_RE = re.compile("(?:" + "|".join(re.escape(opener) for opener in _QUOTE_OPENERS)
+                        + r")(?: \([^()\[\]«»]{1,300}\))?: «")
+#: How :func:`quote_outside` closes a quotation.
+QUOTE_CLOSE = "»]"
+
+
+def quotation_spans(text: str | None) -> tuple[tuple[int, int, int], ...]:
+    """Each labelled quotation :func:`quote_outside` wrote in *text*, left to
+    right: where its label opens ("[from a web page: «"), where its quoted
+    words begin (after the «) and where it ends (after its "»]"; the text's
+    end when it is cut off). Inside one, « and » are written ‹ ›, so its
+    first "»]" closes it. What a cut of recalled text keeps whole
+    (``episode_text._cut``: the C5 review's High)."""
+    body = str(text or "")
+    spans: list[tuple[int, int, int]] = []
+    pos = 0
+    while True:
+        opener = _OPENER_RE.search(body, pos)
+        if opener is None:
+            return tuple(spans)
+        close = body.find(QUOTE_CLOSE, opener.end())
+        end = len(body) if close == -1 else close + len(QUOTE_CLOSE)
+        spans.append((opener.start(), opener.end(), end))
+        pos = end
 
 
 # ── The stamp: what a turn read, by route ────────────────────────────────
@@ -287,7 +415,26 @@ def _called_tools(message: object) -> list[str]:
             names.append(str(call.get("name") or (call.get("function") or {}).get("name") or ""))
         else:
             names.append(str(getattr(call, "name", "") or ""))
-    return names
+    return names + [name for name, _text in _saved_tool_rows(message)]
+
+
+def _saved_tool_rows(message: object) -> list[tuple[str, str]]:
+    """``(tool, what it showed)`` for each tool call a reply the chat store
+    kept names: the web chat keeps them in the reply's ``parts`` (``type``
+    tool, ``name``) and ``activity`` rows (``kind`` tool, ``title``). A live
+    turn's messages carry ``tool_calls`` and tool messages instead, and a
+    chat app's stored chat keeps no tool rows at all (``turn_reconcile``'s
+    limit)."""
+    if not isinstance(message, dict):
+        return []
+    rows: list[tuple[str, str]] = []
+    for part in message.get("parts") or ():
+        if isinstance(part, dict) and part.get("type") == "tool":
+            rows.append((str(part.get("name") or ""), str(part.get("result") or "")))
+    for row in message.get("activity") or ():
+        if isinstance(row, dict) and row.get("kind") == "tool":
+            rows.append((str(row.get("title") or ""), str(row.get("detail") or "")))
+    return rows
 
 
 #: Tools that read an image and return what it shows: an image's text is
@@ -328,6 +475,7 @@ def turn_sources(messages: object, state: object = None) -> list[str]:
     outside-sourced memory is ``memory``. *state* is the turn's
     ``OutsideText`` state: its ``noted`` flag (this turn's own recall note or
     Knowledge block showed outside-sourced memory) is ``memory``."""
+    from kazma_core.memory.own_words import holds_file_stub
     from kazma_core.safety.outside_text_fetch import FETCH_URL_FIELDS, READS_OUTSIDE, OutsideText
 
     kinds: set[str] = set()
@@ -337,6 +485,10 @@ def turn_sources(messages: object, state: object = None) -> list[str]:
             kinds.update(part.kind for part in parts(text))
         if role == "user" and _has_image(message):
             kinds.add("image")
+        if role == "user" and "<kazma:data" not in text and holds_file_stub(text):
+            # A stored message keeps a file's name, never its text: the live
+            # turn read the file (its fence), so the turn is stamped as one.
+            kinds.add("file")
         if role == "tool" and holds_outside_memory(text):
             kinds.add("memory")
         if role == "assistant":
@@ -345,9 +497,36 @@ def turn_sources(messages: object, state: object = None) -> list[str]:
                 kinds.add("page")
             if any(name in IMAGE_READERS for name in called):
                 kinds.add("image")
+            # A stored reply's tool rows say what each call showed, as a
+            # tool message does in a live turn.
+            for _name, shown in _saved_tool_rows(message):
+                if "<kazma:data" in shown:
+                    kinds.update(part.kind for part in parts(shown))
+                if holds_outside_memory(shown):
+                    kinds.add("memory")
+            # Its "Memory used" part says what recall showed the turn, as the
+            # live turn's state does (``OutsideText.noted``).
+            if any(holds_outside_memory(line) for line in _saved_memory_lines(message)):
+                kinds.add("memory")
     if OutsideText.from_state(state).noted:
         kinds.add("memory")
     return sorted(kinds)
+
+
+def _saved_memory_lines(message: object) -> list[str]:
+    """The memory lines a stored web reply's "Memory used" part keeps (its
+    ``parts`` of ``type`` memory, its ``activity`` rows of ``kind`` memory):
+    each recalled line's first 120 to 220 characters, with no tag. So a
+    line that quotes outside text in that stretch is seen; a turn stamped by
+    route whose line quotes nothing there is not (``turn_reconcile``'s
+    limit), and a reply stored with the record off keeps none."""
+    if not isinstance(message, dict):
+        return []
+    lines: list[str] = []
+    for part in [*(message.get("parts") or ()), *(message.get("activity") or ())]:
+        if isinstance(part, dict) and (part.get("type") == "memory" or part.get("kind") == "memory"):
+            lines.extend(str(hit.get("text") or "") for hit in part.get("hits") or () if isinstance(hit, dict))
+    return lines
 
 
 def episode_sources(metadata: object, user_text: str | None = None) -> list[str]:
@@ -376,23 +555,99 @@ def _compact(text: str) -> str:
     return "".join(ch for ch in _folded(text) if ch.isalnum())
 
 
-def users_words_hold(value: str | None, text: str | None) -> bool:
+def users_words_hold(value: str | None, text: str | None, *, names: object = ()) -> bool:
     """Whether the user's own words in *text* (``own_words``: outside its
     fences, its quotations and reported speech) hold *value*: written alike
     once spaces and marks are dropped, or most of its content words
-    (:data:`_HELD_BY_USER`)."""
+    (:data:`_HELD_BY_USER`). *names*: the space's people's names
+    (``speakers.Room.all_names``), each a word that is never a prefix and a
+    tail."""
     from kazma_core.memory.own_words import own_words
 
+    return text_holds(value, own_words(_users_words(text)), names=names)
+
+
+def text_holds(value: str | None, text: str | None, *, names: object = ()) -> bool:
+    """Whether *text*, as it is written -- a reply, a quote, a fence and all
+    -- holds *value*, by :func:`users_words_hold`'s rule (written alike, or
+    most of its content words; a one-word Arabic value whole). Where a value
+    the model read came from when the user's own words do not hold it
+    (``belief_extractor._said_by_the_user``, 2026-12)."""
     value = str(value or "").strip()
-    if not value:
+    if not value or not text:
         return False
-    mine = own_words(_users_words(text))
-    if _written_alike(_compact(value), mine):
+    known = _name_words(names)
+    mine = str(text)
+    if _one_arabic_word(value):
+        return _holds_one_word(value, mine, known)
+    if _written_alike(_compact(value), mine, known):
         return True
-    return _share(value, mine) >= _HELD_BY_USER
+    return _share(value, mine, known) >= _HELD_BY_USER
 
 
-def _written_alike(compact: str, text: str) -> bool:
+#: Function words that never hold a one-word value, folded with
+#: ``fold_keeping_word_ends``: "على" (on), "مني" (from me), "أبي" (I want, or
+#: my father). The search fold makes the first two the names "علي" and
+#: "منى": a name outside text planted was held by the user's "أعتمد على هذا
+#: الملف" (2026-12).
+_NEVER_HOLD_WORDS = ("على", "مني", "إلى", "الى", "حتى", "متى", "لدى", "أبي", "في", "من", "عن", "مع", "هذا",
+                     "هذه", "هذي", "ذلك", "هو", "هي", "أنا")
+
+
+@lru_cache(maxsize=1)
+def _never_hold() -> frozenset[str]:
+    return frozenset(_compact_light(w) for w in _NEVER_HOLD_WORDS)
+
+
+def _one_arabic_word(value: str) -> bool:
+    return len(value.split()) == 1 and _arabic(value)
+
+
+def _compact_light(text: str) -> str:
+    """:func:`_compact` with ``fold_keeping_word_ends``: a word's last ى
+    and ة stay what they are."""
+    from kazma_core.documents.arabic import fold_keeping_word_ends
+
+    return "".join(ch for ch in fold_keeping_word_ends(text or "") if ch.isalnum())
+
+
+def _holds_one_word(value: str, text: str, names: frozenset[str]) -> bool:
+    """Whether a run of whole words of *text* is the one Arabic word *value*,
+    as :func:`_written_alike` and :func:`_share` read a value (a one-letter
+    prefix set aside on the user's side, the article on neither), with the
+    word's last letter compared too (``fold_keeping_word_ends``: "على" never
+    holds "علي", "مني" never "منى", "رحمه" never "رحمة"), and never by a
+    function word of :data:`_NEVER_HOLD_WORDS`."""
+    from kazma_core.documents.arabic import fold_keeping_word_ends
+    from kazma_core.memory.query_terms import normalised_word
+
+    word, light_word = _compact(value), _compact_light(value)
+    if not word or light_word in _never_hold():
+        return False
+    # The search fold and the light fold map one character to one: their
+    # words stand side by side, letter for letter.
+    full = [_compact(t) for t in _folded(text).split()]
+    light = [_compact_light(t) for t in fold_keeping_word_ends(text or "").split()]
+    if len(full) != len(light):
+        return False
+    tokens = [(f, li) for f, li in zip(full, light, strict=True) if f and len(f) == len(li)]
+    for start, (first, first_light) in enumerate(tokens):
+        if first_light in _never_hold():
+            continue
+        for form in _word_forms(first, names):
+            run, run_light = form, first_light[len(first) - len(form):]
+            for nxt, nxt_light in tokens[start + 1:]:
+                if len(run) >= len(word):
+                    break
+                run, run_light = run + nxt, run_light + nxt_light
+            if (run, run_light) == (word, light_word) or (
+                    normalised_word(run) == normalised_word(word)
+                    and normalised_word(run_light) == normalised_word(light_word)):
+                return True
+    return False
+
+
+def _written_alike(compact: str, text: str, names: frozenset[str] = frozenset()) -> bool:
     """Whether a run of whole words of *text*, its spaces and marks dropped,
     is *compact*: "SA03 8000 ..." for an IBAN written together, "+966 55 123
     4567" for "+966551234567"; never a part of a word ("Rome" in
@@ -403,7 +658,7 @@ def _written_alike(compact: str, text: str) -> bool:
     words = [w for w in (_compact(token) for token in _folded(text).split()) if w]
     for start in range(len(words)):
         # A prefix attaches to the run's first word only ("بدار السلام").
-        for first in _word_forms(words[start]):
+        for first in _word_forms(words[start], names):
             run = first
             for word in words[start + 1:]:
                 if len(run) >= len(compact):

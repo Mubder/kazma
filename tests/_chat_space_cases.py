@@ -29,6 +29,7 @@ from kazma_core.spaces import scope, threads
 from kazma_ui import auth, space_binding
 from starlette.websockets import WebSocketDisconnect
 
+from tests._refusal import refused_code
 from tests._space_matrix import Matrix, case
 
 ITEM = "S1-08"
@@ -740,7 +741,7 @@ def _boundary(method: str, path: str, **kwargs: Any) -> Callable[[Matrix], None]
             patch.setattr(scope, "_enforced", True)
             with matrix.requests_as("a") as client:
                 refused = client.request(method, path, headers=matrix.headers_b, **kwargs)
-                assert refused.status_code == 403 and refused.json()["code"] == "not_a_member"
+                assert refused.status_code == 403 and refused_code(refused) == "not_a_member"
                 assert client.reached == []  # type: ignore[attr-defined]
                 unnamed = client.request(method, path, **kwargs)
                 assert unnamed.status_code == 200 and unnamed.json()["space"] == Matrix.SPACE_A
@@ -962,27 +963,87 @@ def tool_update_scratchpad(matrix: Matrix) -> None:
         assert marks.b not in mine
 
 
-@case("tool:task_ledger_update", ITEM)
-def tool_task_ledger_update(matrix: Matrix) -> None:
+@case("tool:task_plan", ITEM)
+def tool_task_plan(matrix: Matrix) -> None:
     from kazma_core.agent.task_ledger import get_ledger_store
     from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+    from kazma_core.config_store import get_config_store
 
-    marks = matrix.plant("plan")
-    with _enforced():
-        thread_a, thread_b = _thread_of(matrix, "a"), _thread_of(matrix, "b")
-        with matrix.as_b(), _turn(thread_b):
-            _call("task_ledger_update", goal=f"goal {marks.b}")
-        with matrix.as_a(), _turn(thread_b):
-            with pytest.raises(RefusedBeforeEffect):
-                _call("task_ledger_update", goal=f"goal {marks.a}", complete=True)
-            assert get_ledger_store().active_for(thread_b) is None
-            assert get_ledger_store().history(thread_b) == []
-        with matrix.as_b(), _turn(thread_b):
-            plan = get_ledger_store().active_for(thread_b)
-            assert plan is not None and plan.goal == f"goal {marks.b}"
-        with matrix.as_a(), _turn(thread_a):
-            _call("task_ledger_update", goal=f"goal {marks.a}")
-            assert get_ledger_store().active_for(thread_a).goal == f"goal {marks.a}"
+    marks = matrix.plant("task_plan")
+    cs = get_config_store()
+    prev = cs.get("agent.task_runtime.enabled", False)
+    cs.set("agent.task_runtime.enabled", True, "agent")
+    try:
+        with _enforced():
+            thread_a, thread_b = _thread_of(matrix, "a"), _thread_of(matrix, "b")
+            with matrix.as_b(), _turn(thread_b):
+                _call(
+                    "task_plan",
+                    action="create",
+                    steps=[{"title": f"step {marks.b}", "kind": "read"}],
+                )
+            with matrix.as_a(), _turn(thread_b):
+                with pytest.raises(RefusedBeforeEffect):
+                    _call("task_plan", action="read_goal", offset=0)
+                with pytest.raises(RefusedBeforeEffect):
+                    _call(
+                        "task_plan",
+                        action="add",
+                        after="s1",
+                        steps=[{"title": f"step {marks.a}", "kind": "read"}],
+                    )
+                assert get_ledger_store().active_for(thread_b) is None
+                assert get_ledger_store().history(thread_b) == []
+            with matrix.as_b(), _turn(thread_b):
+                plan = get_ledger_store().active_for(thread_b)
+                assert plan is not None and any(marks.b in s.title for s in plan.steps)
+            with matrix.as_a(), _turn(thread_a):
+                _call(
+                    "task_plan",
+                    action="create",
+                    steps=[{"title": f"step {marks.a}", "kind": "read"}],
+                )
+                plan_a = get_ledger_store().active_for(thread_a)
+                assert plan_a is not None and any(marks.a in s.title for s in plan_a.steps)
+    finally:
+        cs.set("agent.task_runtime.enabled", prev, "agent")
+
+
+@case("tool:wait_for_child_run", ITEM)
+def tool_wait_for_child_run(matrix: Matrix) -> None:
+    from kazma_core.agent.task_ledger import get_ledger_store
+    from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+    from kazma_core.config_store import get_config_store
+    from kazma_core.tools import research_session as rs
+
+    marks = matrix.plant("wait_for_child_run")
+    cs = get_config_store()
+    prev = cs.get("agent.task_runtime.enabled", False)
+    cs.set("agent.task_runtime.enabled", True, "agent")
+    try:
+        with _enforced():
+            thread_a, thread_b = _thread_of(matrix, "a"), _thread_of(matrix, "b")
+            with matrix.as_b(), _turn(thread_b):
+                sess_b = rs.create_session(f"topic {marks.b}")
+                rs.update_session(sess_b.id, status="done", summary=f"summary {marks.b}")
+            with matrix.as_a(), _turn(thread_a):
+                # A wait refuses until a runtime task is active. Plant one so
+                # the space check below is the refusal, not the missing task.
+                led = get_ledger_store().get_or_create(thread_a)
+                led.task_id = f"task-{marks.a}"
+                led.task_state = "running"
+                get_ledger_store().save(led)
+                # Space A cannot read Space B's research session.
+                with pytest.raises(RefusedBeforeEffect):
+                    _call("wait_for_child_run", kind="research", id=sess_b.id, timeout_s=0)
+                sess_a = rs.create_session(f"topic {marks.a}")
+                rs.update_session(sess_a.id, status="done", summary=f"summary {marks.a}")
+                out_a = _call("wait_for_child_run", kind="research", id=sess_a.id, timeout_s=0)
+                assert marks.a in out_a and marks.b not in out_a
+                led_a = get_ledger_store().active_for(thread_a)
+                assert led_a is not None and any(c.get("id") == sess_a.id for c in led_a.child_runs)
+    finally:
+        cs.set("agent.task_runtime.enabled", prev, "agent")
 
 
 def _session_messages_case(tool: str, **arguments: Any) -> Callable[[Matrix], None]:
@@ -1010,6 +1071,40 @@ def _session_messages_case(tool: str, **arguments: Any) -> Callable[[Matrix], No
             assert marks.b not in contextvars.copy_context().run(as_a)
 
     return run
+
+
+@chat_case("tool:read_my_chats")
+def tool_read_my_chats(w: World) -> None:
+    """Reading one's own chats from any surface (2026-12-07): space A's
+    person lists and reads A's chats only; B's chat is never listed or read,
+    by title or by id."""
+    from kazma_ui.session_manager import get_session_manager
+
+    marks = w.matrix.plant("mychats")
+    made: dict[str, tuple[str, str]] = {}
+    for who, mark in (("a", marks.a), ("b", marks.b)):
+        session_id, thread_id = f"s{secrets.token_hex(8)}", f"t{secrets.token_hex(8)}"
+        with w.as_(who):
+            store = get_session_manager()
+            session = store.get_or_create(session_id, thread_id=thread_id)
+            session.add_message("user", f"question {mark}", author=w.account(who))
+            session.add_message("assistant", f"answer {mark}")
+            session.title = f"title {mark}"
+            store.put(session)
+            threads.record_thread(thread_id, w.space_of(who), w.account(who))
+        made[who] = (session_id, f"title {mark}")
+    with _enforced(), w.as_("a"):
+        listed = _call("read_my_chats")
+        by_title = _call("read_my_chats", chat=made["b"][1])
+        by_id = _call("read_my_chats", chat=made["b"][0])
+        own = _call("read_my_chats", chat=made["a"][1])
+    # The list and a read by id carry nothing of B's; a read by B's title
+    # may echo the title asked for ("no chat titled ..."), never B's words.
+    for answer in (listed, by_id):
+        assert marks.b not in answer, answer[:300]
+    assert f"question {marks.b}" not in by_title and f"answer {marks.b}" not in by_title, by_title[:300]
+    # The control: the case can see a chat it is allowed to read.
+    assert f"question {marks.a}" in own, own[:300]
 
 
 case("tool:export_session", ITEM)(_session_messages_case("export_session", format="json"))

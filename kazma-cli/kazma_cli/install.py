@@ -44,7 +44,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from kazma_cli.memory_model_setup import MemoryModelChoice, say_no_download
 from kazma_cli.port_setup import PortChoice, PortRefused, choose_for_install, keep, still_pointing_at
+from kazma_cli.workspace_setup import WorkspaceFolderChoice, WorkspaceFolderRefused
 from kazma_cli.setup import (
     _SYSTEM_ATTEMPTS,
     _SYSTEM_RETRY_WAIT_S,
@@ -145,6 +147,14 @@ def add_install_parser(sub) -> None:
     install.add_argument("--no-browser", action="store_true", help="do not open the browser at the end")
     install.add_argument("--port", type=int, metavar="N",
                          help="the port Kazma's page listens on (a first install asks; Enter keeps the default)")
+    install.add_argument("--workspace-folder", metavar="FOLDER",
+                         help="Kazma's projects folder, where it creates and clones your projects; outside "
+                              "Kazma's install (asked once; Enter keeps ~/kazma-workspace)")
+    install.add_argument("--memory-model", choices=("standard", "light"), type=str.lower,
+                         help="Kazma's memory model: standard (bge-m3, best quality, about 2.4 GB of RAM) or "
+                              "light (IBM Granite 97M, for smaller PCs, about 1.2 GB of RAM). A first install "
+                              "asks, saying what each costs and loses and which suits this PC; one that asks "
+                              "nothing keeps standard; a model chosen before is kept")
     install.add_argument("--docker", choices=("kazma", "desktop"), default="kazma",
                          help="Windows, when a container part is chosen: kazma (default: Kazma's own engine, "
                               "starts with Windows, no sign-in needed) or desktop (Docker Desktop, waits for a "
@@ -260,6 +270,10 @@ class Machine:
     env_path: Path | None = None
     #: Windows' file check (``kazma_core.windows_trust.check``).
     file_check: Callable[[], object] | None = None
+    #: The projects folder's module (``kazma_core.workspace.projects_folder``).
+    projects: object | None = None
+    #: The memory models' module (``kazma_core.memory.embedding_profiles``).
+    profiles: object | None = None
 
 
 def _docker_argv(machine: Machine, args: list[str]) -> list[str] | None:
@@ -300,12 +314,19 @@ def _extras_present() -> set[str]:
     return {extra for extra, markers in _EXTRA_MARKERS.items() if any(_module_available(m) for m in markers)}
 
 
-def _embedding_model_downloaded() -> bool:
-    """The meaning-search model on disk, read from the local cache only."""
+def _embedding_model_downloaded(model: str = "") -> bool:
+    """The meaning-search model on disk, read from the local cache only:
+    *model*, the one this run chose (:func:`_choose_memory_model`), or the
+    one the install's settings name. With a remote embedder there is no
+    local model: the part is in place (the 36be7d968 review)."""
     try:
         from kazma_core.memory.embedder import local_model_downloaded
+        from kazma_core.memory.embedding_profiles import install_model
 
-        return local_model_downloaded()
+        local = model or install_model()
+        if not local:  # a remote embedder: no local model to look for or download
+            return True
+        return local_model_downloaded(local)
     except ImportError:  # the rag packages are not here: the part says so first
         return False
 
@@ -400,10 +421,13 @@ def _engine_check(machine: Machine):
     return check(machine.run)
 
 
-def _check_parts(parts, machine: Machine, platform, docker: str = "system") -> tuple[dict[str, PartState], list]:
+def _check_parts(parts, machine: Machine, platform, docker: str = "system",
+                 memory_model: str = "") -> tuple[dict[str, PartState], list]:
     """Each part as found, and the system dependencies as ``kazma setup
     system`` sees them. With *docker* ``kazma`` (Windows) the Docker part is
-    Kazma's own engine: a Docker Desktop on the machine is not it."""
+    Kazma's own engine: a Docker Desktop on the machine is not it. The
+    meaning-search part is *memory_model* on disk (this run's choice; the
+    settings' model when none)."""
     from kazma_core import container_services
     from kazma_core.system_deps import DepState, check_all
 
@@ -431,8 +455,8 @@ def _check_parts(parts, machine: Machine, platform, docker: str = "system") -> t
         if part.id == "meaning_search":
             # Its packages alone are not the part: the model comes on first use,
             # and the server's first start waited for it (4.3 GB, 5.5 min).
-            ok, detail = (True, "installed, model downloaded") if _embedding_model_downloaded() else (
-                False, "the bge-m3 model is not downloaded")
+            ok, detail = (True, "installed, model downloaded") if _embedding_model_downloaded(memory_model) else (
+                False, f"the memory model ({memory_model or 'the one the settings name'}) is not downloaded")
         elif part.id == "neural_ocr":
             from kazma_core.documents.ocr.neural_models import verify_model_directory
 
@@ -592,8 +616,11 @@ def _extras_step(missing: list[str], machine: Machine):
 
 
 def build_plan(parts, found: dict[str, PartState], states, machine: Machine, platform,
-               readiness=None, docker: str = "system") -> list[PlannedStep]:
+               readiness=None, docker: str = "system", memory_model: str | None = "") -> list[PlannedStep]:
     """The steps that put in what *found* says is missing, in table order.
+    *memory_model* None: the settings could not tell which memory model
+    this install chose, so the meaning-search part downloads none
+    (kazma.yaml's bge-m3 is not the model a Light install chose).
     With *docker* ``kazma`` (Windows) a container part brings Kazma's own
     engine, never Docker Desktop (docs/plans/CONTAINERS_WITHOUT_A_SIGN_IN_PLAN.md)."""
     from kazma_core import container_services
@@ -635,10 +662,9 @@ def build_plan(parts, found: dict[str, PartState], states, machine: Machine, pla
     root = machine.root
     python = machine.python
     if "meaning_search" in todo_ids:
-        plan.append(PlannedStep("meaning_search", Step(
-            "download the meaning-search model (bge-m3, about 4 GB)",
-            (python, "-P", "-c", "from kazma_core.memory.embedder import download_local_model; download_local_model()")),
-            attempts=_SYSTEM_ATTEMPTS))
+        download = _memory_model_step(python, memory_model, machine.profiles)
+        if download is not None:  # None: a remote embedder, no local model to download
+            plan.append(PlannedStep("meaning_search", download, attempts=_SYSTEM_ATTEMPTS))
     if "neural_ocr" in todo_ids and root is not None and (root / "scripts" / "ocr_models.py").is_file():
         plan.append(PlannedStep("neural_ocr", Step("install the neural OCR models (downloaded and checked)",
                                                    (python, "-P", str(root / "scripts" / "ocr_models.py"), "install")),
@@ -919,7 +945,7 @@ def _run_planned(item: PlannedStep, machine: Machine, env_path: Path, log) -> tu
         step = type(step)(step.title, tuple(argv), admin=step.admin)
     if step.action or step.dep:
         return run_system_step(step, which=machine.which, run=machine.run, log=log,
-                               house_font=machine.finders.get("house_font"))
+                               house_font=machine.finders.get("house_font"), clamav=machine.finders.get("clamav"))
     return _run_step(step, [], run=machine.run, cwd=item.cwd, log=log)
 
 
@@ -1002,7 +1028,7 @@ def _select_parts(options, recorded: dict, machine: Machine, say, os_name: str =
     return mode, parts, without
 
 
-def _check_every_part(mode: str, parts, machine: Machine, platform, docker: str, show):
+def _check_every_part(mode: str, parts, machine: Machine, platform, docker: str, show, memory_model: str = ""):
     """The chosen parts as found, the parts not chosen that are here anyway,
     the parts left out, and the system dependencies; each said to *show*.
 
@@ -1015,7 +1041,7 @@ def _check_every_part(mode: str, parts, machine: Machine, platform, docker: str,
     from kazma_core.install_components import COMPONENTS, full_ids
 
     not_chosen = [c for c in COMPONENTS if c.id not in {p.id for p in parts}]
-    every, states = _check_parts([*parts, *not_chosen], machine, platform, docker)
+    every, states = _check_parts([*parts, *not_chosen], machine, platform, docker, memory_model)
     found = {p.id: every[p.id] for p in parts}
     here_anyway = [c for c in not_chosen if every[c.id].ok]
     left_out = [c for c in not_chosen if not every[c.id].ok]
@@ -1039,7 +1065,7 @@ def _show_parts(parts, found: dict[str, PartState], say) -> None:
 
 
 def _short_title(title: str) -> str:
-    """A part's name without the brackets: "Meaning search (bge-m3)" -> "Meaning search"."""
+    """A part's name without the brackets: "Meaning search (the memory model: ...)" -> "Meaning search"."""
     return title.split(" (", 1)[0]
 
 
@@ -1239,6 +1265,12 @@ def install(options, machine: Machine | None = None) -> int:
     except PortRefused as exc:
         say(f"Port {options.port} cannot be Kazma's: {exc}.", "warn")
         return 2
+    try:
+        projects_folder = _choose_workspace_folder(options, machine, say)
+    except WorkspaceFolderRefused as exc:
+        say(f"{options.workspace_folder} cannot be Kazma's projects folder: {exc}.", "warn")
+        return 2
+    memory_model = _choose_memory_model(options, machine, say, parts)
     # --check and --dry-run are for reading: every part's state, what each
     # part left out lacks, every step's command. An install shows a summary
     # and keeps all of that in its log.
@@ -1246,14 +1278,16 @@ def install(options, machine: Machine | None = None) -> int:
     show = say if detailed else log.write
     say(f"Checking {count_noun(len(full_ids()), 'part')} ({len(parts)} in {mode.capitalize()})...")
     found, here_anyway, left_out, states = _check_every_part(mode, parts, machine, platform,
-                                                             _docker_choice(options, platform), show)
+                                                             _docker_choice(options, platform), show,
+                                                             memory_model.model)
     pre = _preflight(parts, found, machine, platform, mode, options, say)
     folder, move_step = _data_folder_choice(options, machine, platform, pre, say)
     if folder == "":
         return 2
     todo = [p for p in parts if found[p.id].ok is False and p.id not in pre.blocked]
     plan = build_plan(todo, found, states, machine, platform, pre.readiness,
-                      _docker_choice(options, platform)) if todo else []
+                      _docker_choice(options, platform), memory_model.plan_model) if todo else []
+    say_no_download(memory_model, todo, say)
     if move_step is not None:
         plan.append(move_step)
     admin_short = (platform.os == "windows" and any(item.step.admin for item in plan)
@@ -1276,6 +1310,8 @@ def install(options, machine: Machine | None = None) -> int:
     if not plan:
         if not options.dry_run:
             _keep_port(port, env_path, found, machine, say, reload_now=True)
+            _keep_workspace_folder(projects_folder, machine, say)
+            _keep_memory_model(memory_model, machine, say)
         return _nothing_to_do(mode, parts, found, pre, machine, options, say, without)
     show("The plan:")
     for number, item in enumerate(plan, 1):
@@ -1298,6 +1334,8 @@ def install(options, machine: Machine | None = None) -> int:
 
         data_folder.record_choice(folder, machine.record_path)
         say(f"-> {folder} recorded as Kazma's data folder")
+    _keep_workspace_folder(projects_folder, machine, say)
+    _keep_memory_model(memory_model, machine, say)
     if options.packages_only:
         plan = [item for item in plan if item.step.title.startswith("install Kazma's packages")]
     elif _keep_port(port, env_path, found, machine, say, reload_now=False) and not any(
@@ -1307,7 +1345,8 @@ def install(options, machine: Machine | None = None) -> int:
         plan.append(_reload_step(machine))
     not_done, restart_needed = _execute(plan, machine, platform, say, log.write)
     return _conclude(mode, parts, pre, machine, platform, options, say, not_done=not_done,
-                     restart_needed=restart_needed, log_only=log.write, without=without)
+                     restart_needed=restart_needed, log_only=log.write, without=without,
+                     memory_model=memory_model.model)
 
 
 def _choose_port(options, recorded: dict, machine: Machine, env_path: Path, say) -> PortChoice:
@@ -1330,6 +1369,102 @@ def _choose_port(options, recorded: dict, machine: Machine, env_path: Path, say)
         interactive=not (options.yes or reading or options.packages_only) and machine.interactive(),
         ask=lambda question: _ask(machine.ask, question), say=say,
         problem=machine.port_problem or port_problem)
+
+
+def _choose_workspace_folder(options, machine: Machine, say) -> WorkspaceFolderChoice:
+    """The projects folder for this run (``workspace_setup.choose_for_install``):
+    asked once with what it is for, in English and Arabic, after the port; a
+    folder chosen before is kept and never asked about again. Nothing is
+    asked by a run that only reads, ``-y`` or ``--packages-only``; a
+    packages-only run keeps a ``--workspace-folder`` it was given and
+    chooses no default (the next run that asks does)."""
+    from kazma_cli.workspace_setup import choose_for_install as choose_folder
+
+    reading = options.check or options.dry_run
+    told = getattr(options, "workspace_folder", None)
+    if reading or (options.packages_only and not told):
+        return WorkspaceFolderChoice("", False)
+    return choose_folder(
+        getattr(options, "workspace_folder", None),
+        interactive=not (options.yes or options.packages_only) and machine.interactive(),
+        ask=lambda question: _ask(machine.ask, question), say=say, projects=machine.projects)
+
+
+def _keep_workspace_folder(choice: WorkspaceFolderChoice, machine: Machine, say) -> None:
+    """Keep the chosen projects folder (the setting ``workspace.home``, made
+    on disk) after the go-ahead; never fatal to the install. A packages-only
+    run chose one only when it was told it (:func:`_choose_workspace_folder`),
+    and keeps it: what it says kept is kept (the 538b42073 review, L6)."""
+    from kazma_cli.workspace_setup import keep as keep_folder
+
+    keep_folder(choice, say, projects=machine.projects)
+
+
+def _choose_memory_model(options, machine: Machine, say, parts=()) -> MemoryModelChoice:
+    """The memory model for this run (``memory_model_setup.choose_for_install``):
+    after the projects folder, said with what each model costs and loses
+    and which suits this computer, in English and Arabic, and asked once; a
+    model chosen before is kept and never asked about again. A run that only
+    reads asks nothing and checks the model the settings name; ``-y`` and
+    ``--packages-only`` ask nothing and keep Standard unless
+    ``--memory-model`` says Light (a packages-only run keeps only a model it
+    was told). A Custom install without meaning search is not asked: nothing
+    would use the model (it is asked when the part is added)."""
+    from kazma_cli.memory_model_setup import choose_for_install as choose_model
+
+    told = getattr(options, "memory_model", None)
+    searching = any(getattr(p, "id", "") == "meaning_search" for p in parts)
+    if options.check or options.dry_run or (not told and (options.packages_only or not searching)):
+        return MemoryModelChoice("", "", False)
+    return choose_model(
+        told, interactive=not (options.yes or options.packages_only) and machine.interactive(),
+        ask=lambda question: _ask(machine.ask, question), say=say, profiles=machine.profiles)
+
+
+def _keep_memory_model(choice: MemoryModelChoice, machine: Machine, say) -> None:
+    """Keep the chosen memory model (the ``embedding.*`` setting) after the
+    go-ahead, before the model is downloaded; never fatal to the install."""
+    from kazma_cli.memory_model_setup import keep as keep_model
+
+    keep_model(choice, say, profiles=machine.profiles)
+
+
+def _memory_model_step(python: str, model: str | None, profiles=None) -> object | None:
+    """The meaning-search part's download: *model* (this run's choice, or the
+    settings' when none), at the commit the server loads, with its size.
+    None when the install runs a remote embedder: there is no local model,
+    and bge-m3 was downloaded in its place (the 947b806b0 review). A model
+    that cannot be told yet (the rag packages come in an earlier step) is
+    read when the step runs, and a remote one downloads nothing then either."""
+    from kazma_core.postgres_service import Step
+
+    if model is None:  # the settings could not tell which model was chosen
+        return None
+    if not model:
+        try:
+            if profiles is None:
+                from kazma_core.memory import embedding_profiles as profiles
+            local = profiles.install_model()
+        except ImportError:
+            local = None
+        if local == "":
+            return None
+        model = local or ""
+    size = ""
+    try:
+        from kazma_core.memory.embedding_profiles import PROFILES
+    except ImportError:  # the rag packages come in an earlier step of this plan
+        PROFILES = {}
+    profile = next((p for p in PROFILES.values() if p.model == model), None)
+    if profile is not None:
+        size = f"{profile.label}, about {profile.disk_gb:g} GB"
+    call = (f"download_local_model({model!r})" if model else
+            "local = install_model(); download_local_model(local) if local else "
+            "print('A remote memory model: nothing to download.')")
+    imports = "from kazma_core.memory.embedder import download_local_model; " \
+              "from kazma_core.memory.embedding_profiles import install_model; "
+    return Step(f"download the memory model ({size or model or 'the one the settings name'})",
+                (python, "-P", "-c", imports + call))
 
 
 def _reload_step(machine: Machine) -> PlannedStep:
@@ -1406,7 +1541,8 @@ def _nothing_to_do(mode: str, parts, found: dict[str, PartState], pre: _Prefligh
 
 
 def _conclude(mode: str, parts, pre: _Preflight, machine: Machine, platform, options, say, *,
-              not_done: list[str], restart_needed: bool, log_only=None, without: list[str] | None = None) -> int:
+              not_done: list[str], restart_needed: bool, log_only=None, without: list[str] | None = None,
+              memory_model: str = "") -> int:
     """Check every part again, record it, and say what Kazma lacks for now.
 
     A best-effort part this computer cannot have is said, with what Kazma
@@ -1416,7 +1552,7 @@ def _conclude(mode: str, parts, pre: _Preflight, machine: Machine, platform, opt
     else is missing."""
     from kazma_core.system_deps import record_system
 
-    after, after_states = _check_parts(parts, machine, platform, _docker_choice(options, platform))
+    after, after_states = _check_parts(parts, machine, platform, _docker_choice(options, platform), memory_model)
     for cid, reason in pre.blocked.items():
         after[cid] = PartState(False, reason)
     record_system(after_states, machine.record_path)

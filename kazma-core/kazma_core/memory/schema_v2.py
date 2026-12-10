@@ -240,6 +240,9 @@ CREATE INDEX IF NOT EXISTS idx_entity_merges_archive_tenant
 -- conversations, so every writer that rebuilds memory from it reads this.
 -- turn_number 0 with an empty question_sha is the whole chat. A chat has two
 -- keys (its session id and its thread id), and a row is written for each.
+-- turn_uid names the turn (agent/turn_identity.py, 2026-12): two turns of one
+-- chat may share a number and a question, never an id; '' for a turn from
+-- before ids, named by its question.
 CREATE TABLE IF NOT EXISTS memory_forgotten (
   tenant_id     TEXT NOT NULL DEFAULT 'default',
   session_key   TEXT NOT NULL,
@@ -247,7 +250,30 @@ CREATE TABLE IF NOT EXISTS memory_forgotten (
   question_sha  TEXT NOT NULL DEFAULT '',
   episode_id    TEXT,
   forgotten_at  REAL NOT NULL,
-  PRIMARY KEY (tenant_id, session_key, turn_number, question_sha)
+  turn_uid      TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (tenant_id, session_key, turn_number, question_sha, turn_uid)
+);
+
+-- What a forget by text forgot from a turn it kept (memory/forget.py
+-- fact_kept_out): the turn held the words in a form the person did not
+-- choose, so it stays, and no writer may learn a fact holding a chosen form
+-- from it again. Never a forgotten turn: the ledger above is, and every
+-- reader of it would forget the kept turn's other facts. fact_key marks a
+-- chosen form (forget_by_text.form_mark: an id's salted hash, or the number
+-- and hash of a text form's words), never the words; turn_uid the kept
+-- turn's id (agent/turn_identity.py, 2026-12), which names it whatever
+-- number a writer counts; question_sha the turn's question then, for a
+-- keep-out from before ids (a turn number reused after an undo is another
+-- turn).
+CREATE TABLE IF NOT EXISTS memory_fact_keepouts (
+  tenant_id     TEXT NOT NULL DEFAULT 'default',
+  session_key   TEXT NOT NULL,
+  turn_number   INTEGER NOT NULL,
+  fact_key      TEXT NOT NULL,
+  forgotten_at  REAL NOT NULL,
+  question_sha  TEXT NOT NULL DEFAULT '',
+  turn_uid      TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (tenant_id, session_key, turn_number, fact_key, turn_uid)
 );
 
 -- Which entries of the forget journal (memory_forget_journal.db, outside
@@ -551,6 +577,83 @@ CREATE TABLE IF NOT EXISTS memory_incidents (
 # ── Schema initialization ─────────────────────────────────────────────────
 
 
+_LEDGER_COLUMNS = "tenant_id, session_key, turn_number, question_sha, episode_id, forgotten_at"
+
+
+def _ledger_keyed_by_turn_uid(conn: Any) -> None:
+    """Give the forget ledger its turn id, in its primary key (2026-12).
+
+    Two turns of one chat forgotten under the same number and question were
+    one row (``INSERT OR IGNORE``): the second turn's id was never written,
+    and a writer asking by id let it back in. A column added to the table
+    could not join the key, so a ledger from before is rebuilt once, in one
+    transaction, its rows kept as they were (``turn_uid`` ''). Another
+    process that rebuilt it first is seen inside the transaction."""
+    if "turn_uid" in {r[1] for r in conn.execute("PRAGMA table_info(memory_forgotten)")}:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    committed = False
+    try:
+        if "turn_uid" not in {r[1] for r in conn.execute("PRAGMA table_info(memory_forgotten)")}:
+            conn.execute("DROP TABLE IF EXISTS tmp_memory_forgotten")
+            conn.execute(
+                "CREATE TABLE tmp_memory_forgotten ("
+                " tenant_id TEXT NOT NULL DEFAULT 'default', session_key TEXT NOT NULL,"
+                " turn_number INTEGER NOT NULL DEFAULT 0, question_sha TEXT NOT NULL DEFAULT '',"
+                " episode_id TEXT, forgotten_at REAL NOT NULL, turn_uid TEXT NOT NULL DEFAULT '',"
+                " PRIMARY KEY (tenant_id, session_key, turn_number, question_sha, turn_uid))"
+            )
+            conn.execute(
+                f"INSERT INTO tmp_memory_forgotten ({_LEDGER_COLUMNS}) "
+                f"SELECT {_LEDGER_COLUMNS} FROM memory_forgotten"
+            )
+            conn.execute("DROP TABLE memory_forgotten")
+            conn.execute("ALTER TABLE tmp_memory_forgotten RENAME TO memory_forgotten")
+        conn.execute("COMMIT")
+        committed = True
+    finally:
+        if not committed:
+            conn.execute("ROLLBACK")
+
+
+_KEEPOUT_COLUMNS = "tenant_id, session_key, turn_number, fact_key, forgotten_at, question_sha"
+
+
+def _keepouts_keyed_by_turn_uid(conn: Any) -> None:
+    """Give the fact keep-outs of a forget by text their turn's id, in their
+    primary key (2026-12), as :func:`_ledger_keyed_by_turn_uid` did the
+    ledger's: two turns of one chat under one number each keep their own
+    forms out, and a writer asks by the id. An older table is rebuilt once,
+    in one transaction, its rows kept as they were (``turn_uid`` '': the
+    number and question rule holds them). Runs after the table has its
+    ``question_sha``."""
+    if "turn_uid" in {r[1] for r in conn.execute("PRAGMA table_info(memory_fact_keepouts)")}:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    committed = False
+    try:
+        if "turn_uid" not in {r[1] for r in conn.execute("PRAGMA table_info(memory_fact_keepouts)")}:
+            conn.execute("DROP TABLE IF EXISTS tmp_memory_fact_keepouts")
+            conn.execute(
+                "CREATE TABLE tmp_memory_fact_keepouts ("
+                " tenant_id TEXT NOT NULL DEFAULT 'default', session_key TEXT NOT NULL,"
+                " turn_number INTEGER NOT NULL, fact_key TEXT NOT NULL, forgotten_at REAL NOT NULL,"
+                " question_sha TEXT NOT NULL DEFAULT '', turn_uid TEXT NOT NULL DEFAULT '',"
+                " PRIMARY KEY (tenant_id, session_key, turn_number, fact_key, turn_uid))"
+            )
+            conn.execute(
+                f"INSERT INTO tmp_memory_fact_keepouts ({_KEEPOUT_COLUMNS}) "
+                f"SELECT {_KEEPOUT_COLUMNS} FROM memory_fact_keepouts"
+            )
+            conn.execute("DROP TABLE memory_fact_keepouts")
+            conn.execute("ALTER TABLE tmp_memory_fact_keepouts RENAME TO memory_fact_keepouts")
+        conn.execute("COMMIT")
+        committed = True
+    finally:
+        if not committed:
+            conn.execute("ROLLBACK")
+
+
 def ensure_primary_schema(conn: Any) -> None:
     """Create all primary cognitive-state tables on a sync connection.
 
@@ -562,6 +665,7 @@ def ensure_primary_schema(conn: Any) -> None:
     apply_sqlite_pragmas(conn)
     conn.executescript(PRIMARY_DDL)
     conn.executescript(RECONCILE_STATE_DDL)
+    _ledger_keyed_by_turn_uid(conn)
     # ── Idempotent column additions for embeddings ───────────────────
     # The VectorEngine reads episode embeddings from a dedicated BLOB
     # column (NOT metadata_json — bytes are not JSON-serializable and
@@ -570,7 +674,15 @@ def ensure_primary_schema(conn: Any) -> None:
     add_missing_columns(conn, "episodes", (("embedding", "BLOB"),))
     # The user's other list entries an update closed with the replaced fact
     # (a JSON list of ids): an undo reopens them all (memory/changes.py).
-    add_missing_columns(conn, "memory_changes", (("also_closed", "TEXT NOT NULL DEFAULT '[]'"),))
+    add_missing_columns(conn, "memory_changes", (("also_closed", "TEXT NOT NULL DEFAULT '[]'"),
+                                                 # The id of the turn that made the change
+                                                 # (agent/turn_identity.py, 2026-12): a forget
+                                                 # of that turn takes it, whatever its number.
+                                                 ("source_turn_uid", "TEXT NOT NULL DEFAULT ''")))
+    # The kept turn's question, for a keep-out (forget.fact_kept_out), and
+    # its id in the key (2026-12).
+    add_missing_columns(conn, "memory_fact_keepouts", (("question_sha", "TEXT NOT NULL DEFAULT ''"),))
+    _keepouts_keyed_by_turn_uid(conn)
     # A summary's level: week, or a month or project roll-up (topic_rollups).
     add_missing_columns(conn, "memory_summaries", (("level", "TEXT NOT NULL DEFAULT 'week'"),))
     add_missing_columns(

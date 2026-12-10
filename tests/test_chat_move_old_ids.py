@@ -298,8 +298,8 @@ def test_plan_mode_holds_the_move_until_it_is_over(world) -> None:
 
 
 def _plant_chat_state(w: World, space: str, thread: str, tmp_path: Path) -> None:
-    from kazma_core.agent.long_task import enable_long_task
     from kazma_core.agent.steer import push_soft_steer
+    from kazma_core.agent.task_preset import set_chat_preset
     from kazma_core.safety.hitl_grants import grant_tool
     from kazma_core.safety.task_grants import grant_task
     from kazma_core.safety.yolo import enable_yolo
@@ -311,7 +311,7 @@ def _plant_chat_state(w: World, space: str, thread: str, tmp_path: Path) -> None
         grant_task(thread, actor="reem")
         enable_yolo(thread, actor="reem", force=True)
         grant_session_path(thread, str(tmp_path), actor="reem")
-        enable_long_task(thread, actor="reem")
+        set_chat_preset(thread, "long", actor="reem")
     push_soft_steer(thread, "shorter please")
     get_turn_broker()._journal.append(thread, {"type": "token", "data": {"content": "x"}})
 

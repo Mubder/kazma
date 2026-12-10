@@ -208,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if args.command == "vectors":
         return _cmd_vectors()
     return _cmd_run(args.real, args.json)

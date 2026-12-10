@@ -22,7 +22,6 @@ __all__ = [
     "enable_yolo",
     "standing_grant_reason",
     "is_yolo_active",
-    "slide_yolo_expiry",
     "try_enable_yolo",
     "yolo_allowed",
     "yolo_block_reason",
@@ -191,29 +190,6 @@ def enable_yolo(
         " (unified clock)" if ttl_seconds is not None else "",
     )
     return yolo_status(thread_id, person)
-
-
-def slide_yolo_expiry(thread_id: str, expires_at: float, person: str | None = None) -> None:
-    """Move a unified YOLO grant's expiry (quiet refresh — no log spam).
-
-    Called from long_task.consume_long_task_turn so the YOLO window and the
-    mission budget always expire as ONE clock under /unrestricted. No-op for
-    missing/non-unified grants (a standalone /yolo keeps its own TTL).
-    """
-    key = _yolo_key(thread_id, person)
-    if not key:
-        return
-    try:
-        from kazma_core.config_store import get_config_store
-
-        cs = get_config_store()
-        raw = cs.get(key)
-        if not isinstance(raw, dict) or not raw.get("enabled") or not raw.get("unified"):
-            return
-        raw["expires_at"] = float(expires_at)
-        cs.set(key, raw, category="safety")
-    except Exception:
-        logger.debug("[yolo] slide_yolo_expiry failed", exc_info=True)
 
 
 def disable_yolo(thread_id: str, *, actor: str = "unknown", person: str | None = None) -> None:

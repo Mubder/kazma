@@ -219,7 +219,7 @@ def test_the_name_gate_sees_a_missing_name_inside_a_try():
         "def partial(thread):\n"
         "    try:\n"
         "        from kazma_core.agent.long_task import (\n"
-        "            pause_long_task,\n"
+        "            record_long_task_event,\n"
         "            record_budget_exhausted,\n"
         "        )\n"
         "    except Exception:\n"

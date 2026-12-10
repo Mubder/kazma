@@ -58,6 +58,7 @@ def _project(message: dict[str, Any]) -> dict[str, Any]:
         activity_of,
         hydrate_message,
         text_of,
+        _thinking_of,
     )
 
     hydrated = hydrate_message(message)
@@ -76,6 +77,8 @@ def _project(message: dict[str, Any]) -> dict[str, Any]:
             if p.get("type") == "hitl"
         ],
         "activity": activity_of(parts),
+        # The model's thinking text, drawn apart from the answer.
+        "thinking": _thinking_of(parts),
     }
 
 

@@ -169,7 +169,16 @@ def test_a_departed_persons_document_job_is_refused_in_the_real_worker(team, tmp
 
 
 def test_work_of_the_owners_own_space_is_never_refused_so(team) -> None:
+    """The owner's own work, and a principal that never was a person (work
+    from before Spaces), go on in the owner's space. A person who may not act
+    there -- the space is the owner's alone -- is refused there as in any
+    space (2026-12: ``asker_left`` asks the one rule, ``identity.left_here``;
+    ``work_scope`` and the tool refusal already refused them there, while a
+    cut turn of theirs went on with every tool refused)."""
     from kazma_core.spaces.scope import OWNER_SPACE_ID
 
     assert not identity.asker_left(OWNER_SPACE_ID, "operator")
-    assert not identity.asker_left(OWNER_SPACE_ID, team["reem"])
+    assert not identity.asker_left(OWNER_SPACE_ID, OWNER_ACCOUNT_ID)
+    assert identity.asker_left(OWNER_SPACE_ID, team["reem"])
+    with pytest.raises(identity.AskerLeft):
+        identity.work_scope(OWNER_SPACE_ID, team["reem"])

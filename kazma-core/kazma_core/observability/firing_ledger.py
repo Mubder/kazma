@@ -44,6 +44,7 @@ import asyncio
 import functools
 import logging
 import re
+import sys
 import time
 from collections import Counter
 from collections.abc import Mapping
@@ -870,7 +871,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--quiet", action="store_true", help="do not send an alert")
     args = ap.parse_args(argv)
 
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(message)s", handlers=[logging.StreamHandler(sys.__stderr__)])
     report = (scan_log(args.hours, args.log) if args.log
               else run_weekly_sweep(args.hours, notify=not args.quiet))
     title, body = render(report)

@@ -66,7 +66,10 @@ press. Plan and evidence: `docs/plans/RUN_SUPERVISION_PLAN.md`; guide:
   another space, its space erased, the chat store's limit -- calls
   `end_chat_runs` (from the loop, BEFORE the state goes), `chat_went_away`
   (the store's own removals, from a thread) or `end_space_runs` (a space's
-  erase, before any of its rows go, so the run is recorded in that space): a
+  erase, before any of its rows go, so the run is recorded in that space);
+  a person who may no longer act in a space (taken out, left, disabled,
+  deleted) has their turns there ended by `end_person_runs` (`asker_left`,
+  from `spaces.departure_ends`, 2026-12; the chat stays): a
   running turn is cancelled and waited for with a bound (`cancel_and_wait`,
   §69; from a thread the cancel is handed to the turn's loop) -- except on
   archive, which ends only what WAITS and lets a running answer finish and
@@ -97,6 +100,13 @@ press. Plan and evidence: `docs/plans/RUN_SUPERVISION_PLAN.md`; guide:
   source and fails unless
   it ends the runs first or is declared with why (planted removals, an ender
   after the state, a store method that ends nothing as controls).
+  The chat's task record (2026-12): a chat deleted, cleared, erased with
+  its space or removed by the store's limit loses its whole record whatever
+  ran (`chat_runs_end.RECORD_GOES`; the end returned before the scrub when
+  no turn was live, and a chat app's next chat on the same thread got the
+  old goal as its task note), and a clear of every chat scrubs every idle
+  chat's record too; a chat that stays loses its runtime task's when
+  something ran. Gate: `tests/test_task_record_ends_with_its_chat.py`.
   `scripts/deploy_live.py`'s test turn denies a card it raises through
   `/api/approve` before it deletes its chat.
   **The review's Lows** (2026-11-27, `tests/test_chat_gone_race_lows.py`):

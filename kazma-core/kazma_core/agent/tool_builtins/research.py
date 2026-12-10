@@ -15,6 +15,26 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+def _install_keys_here() -> bool:
+    """Whether the work bound now may make an explicit call with the
+    install's own provider key (a balance refresh): always while Spaces is
+    not enforced; once it is, the admin's work only. Blocking (the identity
+    store); a store that cannot say: no."""
+    from kazma_core.spaces.scope import current_scope, spaces_enforced
+
+    if not spaces_enforced():
+        return True
+    bound = current_scope()
+    if bound is None or not bound.asker:
+        return False
+    from kazma_core.spaces import identity
+
+    try:
+        return identity.is_admin_account(bound.asker)
+    except (identity.IdentityUnavailable, identity.IdentityError):
+        return False
+
+
 def register_research_tools(registry: Any) -> None:
     """Register the research tools onto *registry*."""
 
@@ -84,15 +104,25 @@ def register_research_tools(registry: Any) -> None:
         category="research",
     )
     async def research_readiness(probe_search: bool = False, job_id: str = "", refresh_credits: bool = False) -> str:
+        if refresh_credits and not await asyncio.to_thread(_install_keys_here):
+            # Firecrawl's balance is asked with the install's key: the
+            # admin's once Spaces is enforced, as its routes are (2026-12).
+            from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+
+            raise RefusedBeforeEffect(
+                "Error: refreshing the Firecrawl balance is the admin's; read the cached balance instead.")
         try:
             if refresh_credits:
                 from kazma_core.web_acquire.credits import refresh_firecrawl_balance
 
                 await refresh_firecrawl_balance()
             from kazma_core.tools.research_readiness import research_readiness as _ready
-            import asyncio
+            from kazma_core.web_acquire.crawl_jobs import jobs_here
 
-            report = await asyncio.to_thread(_ready, probe_search=bool(probe_search), job_id=job_id or None)
+            # The bound space's jobs only: another space's id is an unknown one.
+            within = await asyncio.to_thread(jobs_here)
+            report = await asyncio.to_thread(_ready, probe_search=bool(probe_search), job_id=job_id or None,
+                                             within=within)
             return json.dumps(report, ensure_ascii=False, indent=2, default=str)
         except Exception as exc:
             return f"Error: readiness check failed — {exc}"

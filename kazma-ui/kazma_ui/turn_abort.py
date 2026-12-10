@@ -15,6 +15,7 @@ that was cut and memory does not keep it as asked (M09).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -85,14 +86,25 @@ async def abort_turn(thread_id: str, graph_inst: Any, *, session_id: str = "") -
     cancelled = cancel_turn(thread_id) is not None
 
     try:
+        # Stop the long task before the rewind. The rewind scrubs the ledger
+        # (memory forget, a turn taken back), and Stop only cancels children
+        # of a row that is still active. Gateway /stop already stops first.
+        from kazma_core.agent.task_stop import stop_task_and_children
+
+        await stop_task_and_children(thread_id, reason="cancelled", settle_gates=False)
         # The marker and the memory rewind, under the thread's lock.
         await _write_abandoned(graph_inst, thread_id)
         from kazma_ui.turn_runtime import close_aborted_turn
 
         await close_aborted_turn(thread_id)  # never raises
-        from kazma_core.agent.long_task import pause_long_task_for_abort
+        from kazma_core.agent.task_ledger import scrub_ledger_for_forget
 
-        await pause_long_task_for_abort(thread_id)  # never raises
+        await asyncio.to_thread(
+            scrub_ledger_for_forget,
+            thread_ids=[thread_id],
+            reason="aborted",
+            runtime_only=True,
+        )
         try:
             from kazma_ui.hitl_gate_bridge import abort_thread_hitl
 

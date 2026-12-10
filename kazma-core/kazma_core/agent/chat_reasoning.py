@@ -100,3 +100,22 @@ async def chat_reasoning_kwargs(client: Any) -> dict[str, Any]:
     """The chat level's keyword for a model call on *client*, read off the loop."""
     level = await asyncio.to_thread(_chat_reasoning_level)
     return _reasoning_kwargs_for(client, level)
+
+
+def _nudge_level(level: str) -> str:
+    """The level for a long task's nudge hop: the chat level turned down,
+    never up and never into another mode (spec 4.2).
+
+    ``off`` stays off and ``default`` stays the provider's choice; ``high``
+    and ``max`` go to ``low``. A fixed ``low`` turned DeepSeek's thinking ON
+    in a turn that ran with it off, and DeepSeek then refused the call: the
+    turn's earlier answers carried no reasoning to pass back (live burn-in,
+    2026-12-08).
+    """
+    return "low" if level in ("high", "max") else level
+
+
+async def nudge_reasoning_kwargs(client: Any) -> dict[str, Any]:
+    """The nudge hop's keyword for a model call on *client* (``_nudge_level``)."""
+    level = await asyncio.to_thread(_chat_reasoning_level)
+    return _reasoning_kwargs_for(client, _nudge_level(level))

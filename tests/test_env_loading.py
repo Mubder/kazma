@@ -209,6 +209,10 @@ ENV_FREE_ENTRY_POINTS: dict[str, str] = {
         ".venv into the checkout's own .kazma; it reads no Kazma setting, and a data folder "
         "an .env names does not change where the record goes"
     ),
+    "scripts/vault_key_judge.py": (
+        "judges a vault file -- usually a copy of another install's -- with the key the operator "
+        "puts in its environment for that run; an install's .env would judge it with the wrong key"
+    ),
     "scripts/postgres_suite.py": (
         "lists the tests each Postgres CI job must run and reads their JUnit report; "
         "it reads no Kazma setting (its one import is the XML parser for untrusted input)"
@@ -322,6 +326,10 @@ ENV_FREE_ENTRY_POINTS: dict[str, str] = {
     "scripts/small_store_offsets.py": "reads the benchmark's recorded vectors only; no store, no setting",
     "scripts/memory_threshold_sweep.py": (
         "asks the retrieval benchmark's private temp stores with recorded vectors; reads no install"
+    ),
+    "scripts/embedder_compare.py": (
+        "asks the memory benchmark's private temp stores with each compared model's vectors; public models "
+        "from Hugging Face, no key, reads no install"
     ),
     "scripts/memory_rerank_calibrate.py": (
         "fits the reranker's calibration on the retrieval benchmark's private temp store with recorded "

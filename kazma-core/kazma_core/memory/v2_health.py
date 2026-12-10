@@ -44,7 +44,8 @@ def count_current_facts(tenant_id: str | None = None) -> int | None:
         sql += " AND tenant_id = ?"
         params = (tenant_id,)
     try:
-        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+        from kazma_core.db.sqlite_session import connect_read_only
+        conn = connect_read_only(path)
     except sqlite3.Error:
         logger.debug("[v2_health] memory database unreadable", exc_info=True)
         return None

@@ -57,8 +57,12 @@ its length.
 from __future__ import annotations
 
 import re
+import unicodedata
 
-__all__ = ["is_plain", "last_words", "own_words"]
+from kazma_core.memory.arabic_facts import first_person_words
+from kazma_core.memory.arabic_verbs import saying_forms, thinking_forms
+
+__all__ = ["holds_file_stub", "is_plain", "last_words", "message_words", "own_words"]
 
 #: "[Attached: ...]", "[Full document at: ...]" and "[Forwarded message ...]"
 #: lines: a file's name, or who forwarded something, is not the user's
@@ -94,10 +98,9 @@ _WORD_RE = re.compile(r"[^\W\d_](?:[\w'’-]*+)")
 _FIRST_PERSON_EN = frozenset({"i", "i'm", "im", "i've", "i'd", "i'll", "me", "my", "mine", "myself",
                               "we", "we're", "we've", "our", "ours", "us"})
 #: Folded: a pronoun, "my name", "I have", and the quick pass's
-#: first-person verbs and participles.
-_FIRST_PERSON_AR = frozenset({"انا", "احنا", "نحن", "اسمي", "عندي", "لدي", "ساكن", "ساكنه", "اسكن",
-                              "اعيش", "اشتغل", "اعمل", "احب", "انتقلت", "انتقلنا", "شغال", "موظف",
-                              "موظفه"})
+#: first-person verbs and participles -- the quick pass's own list
+#: (``arabic_facts.first_person_words``), never a copy.
+_FIRST_PERSON_AR = first_person_words()
 
 #: Words before an instruction's verb: courtesy, and calling Kazma by name.
 _POLITE_EN = ("please", "pls", "plz", "kindly", "can you", "could you", "would you", "will you",
@@ -105,7 +108,10 @@ _POLITE_EN = ("please", "pls", "plz", "kindly", "can you", "could you", "would y
               # A reminder to do something: "Don't forget to translate: ..." is
               # the instruction "translate" (the third review of F1, item 2).
               "don't forget to", "dont forget to", "do not forget to", "remember to", "make sure to",
-              "be sure to")
+              "be sure to",
+              # "I want you to translate: ..." is the instruction "translate"
+              # (2026-12, with its Arabic twin "أريد أن تترجم").
+              "i want you to", "i'd like you to", "i need you to", "we want you to", "we need you to")
 #: Verbs that only ever work on a text, and the labels of a text that is not
 #: the user speaking: the head may stop at a colon.
 _TEXT_VERBS_EN = ("translate", "proofread", "rephrase", "paraphrase", "summarise", "summarize",
@@ -229,27 +235,29 @@ _WRITTEN_THINGS_AR = frozenset({"رساله", "الرساله", "ايميل", "�
 _TEXT_WORK_AR = frozenset({"ترجمه", "تلخيص", "تدقيق", "صياغه"})
 _POLITE_AR = frozenset({"ممكن", "لو", "سمحت", "رجاء", "رجاءا", "من", "فضلك", "يا", "ريت", "تكفى",
                         "تكفي", "ابيك", "ابغاك", "ودي", "هلا", "مرحبا", "طيب", "اوكي", "الحين",
-                        "كازما"})
+                        "كازما", "اريد", "اريدك", "نريد", "ان"})
 #: Never "كتبت": it is "I wrote" and "she wrote" alike, and what follows
 #: "كتبت:" is a written text either way, never a statement of self.
 _I_AR = frozenset({"انا", "احنا", "نحن", "قلت", "قلنا"})
 #: Arabic heads that hand over or ask about a text ("هذا المقال:", "وش
 #: معنى هذا:", "هل هذي الجملة صحيحة:").
-_HANDS_OVER_AR = frozenset({"هذا", "هذي", "هذه", "هاذا", "هاذي", "التالي"})
+_HANDS_OVER_AR = frozenset({"هذا", "هذي", "هذه", "هاذا", "هاذي", "التالي", "اليك", "اليكم", "اليكي"})
 _ASKS_ABOUT_AR = frozenset({"هل", "وش", "شنو", "شو", "ايش", "شوف", "شيك", "تاكد", "اشرح", "معنى", "معني"})
 #: "قلت لي" / "قلتلي": "you told me" (the "قلت" of "I said" takes no "لي").
 _YOU_TOLD_ME_AR = frozenset({"قلتلي", "كتبتلي"})
-_SAID_AR = frozenset({"قال", "قالت", "قالوا", "قالو", "يقول", "تقول", "يقولون", "كتب", "كتبت",
-                      "كتبو", "كتبوا", "يكتب", "تكتب", "رد", "ردت", "سال", "سالت"})
-#: The Gulf participles of saying and writing ("أختي كاتبة إني ساكن في دبي":
-#: my sister has written that I live in Dubai) and the verbs of thinking or
-#: claiming. "أنا كاتبة" (I'm a writer) stays the user's: the user is its
-#: subject.
-_THINKING_AR = frozenset({"كاتب", "كاتبه", "كاتبين", "قايل", "قايله", "قايلين", "يعتقد", "تعتقد",
-                          "يظن", "تظن", "يدعي", "تدعي", "يزعم", "تزعم"})
+#: Verbs of saying, telling and writing, and of thinking and claiming, in
+#: their person, number, gender and "told me" forms, built from each verb
+#: (``arabic_verbs``): "يحسب", "يظنون", "خبرتني", "أخبرتني", "قالتلي",
+#: "يذكر" were missing until 2026-12, so "علي يحسب إني أسكن في ليون" was
+#: the user's own statement where "Ali thinks I live in Lyon" was not. The
+#: Gulf participles too ("أختي كاتبة إني ساكن في دبي": my sister has
+#: written that I live in Dubai); "أنا كاتبة" (I'm a writer) stays the
+#: user's: the user is its subject.
+_SAID_AR = saying_forms()
+_THINKING_AR = thinking_forms()
 _REPORTING_AR = _SAID_AR | _THINKING_AR
 #: A part to play or a world to imagine ("تخيل إنك أنا وقل: ...").
-_HYPOTHETICAL_AR = frozenset({"تخيل", "تخيلي", "افترض", "افترضي", "تقمص", "تقمصي"})
+_HYPOTHETICAL_AR = frozenset({"تخيل", "تخيلي", "افترض", "افترضي", "تقمص", "تقمصي", "تظاهر", "تظاهري"})
 #: An example before a colon ("مثلا: ساكن في دبي").
 _EXAMPLE_HEADS_AR = ("مثلا", "مثال", "على سبيل المثال", "كمثال", "مثلا يعني")
 #: Someone else's text named before a colon: a text noun with "his", "her"
@@ -801,6 +809,76 @@ def _reported_end(body: str, at: int) -> int:
     return len(body)
 
 
+#: A head saying a text came to the user, whole, lower-cased: "I got this
+#: message", "We received the following", "Someone sent me this", "My
+#: sister forwarded me this", "This came in". The text under it -- the
+#: rest of its paragraph -- is someone else's (2026-12: it was the user's).
+_SENT_THING_EN = (r"(?:this|these|that|it|the following|(?:this|these|a|an|the) (?:message|messages|text|texts|mail"
+                  r"|email|e-mail|dm|note|letter|reply|comment|post|tweet|whatsapp|voice note))")
+_SENT_TAIL_EN = r"(?: (?:from|by) [\w' -]{1,40}?)?(?: (?:today|yesterday|earlier|just now|this morning))?"
+_RECEIVED_EN_RE = re.compile(
+    r"(?:(?:i|we)(?:'ve| have| just)? )?(?:just )?(?:got|received|was sent|were sent|have been sent|been sent) "
+    + _SENT_THING_EN + _SENT_TAIL_EN
+    + r"|(?!(?:i|we) )[\w'-]+(?: [\w'-]+){0,2} (?:just )?(?:sent|forwarded|texted|emailed|messaged) (?:me|us)"
+    + r"(?: " + _SENT_THING_EN + r")?" + _SENT_TAIL_EN
+    + r"|this (?:just )?(?:came in|arrived|was sent to (?:me|us)|was forwarded to (?:me|us))" + _SENT_TAIL_EN)
+#: Arabic, folded: a text reached the user ("وصلتني هالرسالة", "جاني هالمسج")
+#: or someone sent it ("أحد أرسل لي هذا", "دانة بعثتلي هالرسالة") -- always
+#: before the text it names, never a shipment ("وصلتني الشحنة").
+_RECEIVED_AR = frozenset({"وصلتني", "وصلني", "وصلتنا", "وصلنا", "جاتني", "جاني", "جتني", "جاتنا", "جانا",
+                          "استلمت", "استلمنا", "تلقيت", "تلقينا", "ارسللي", "ارسلتلي", "ارسلولي", "بعثلي",
+                          "بعتلي", "بعثتلي", "بعتتلي", "بعثولي", "بعتولي", "طرشلي", "طرشتلي"})
+#: The same, written apart from its "لي" ("أرسل لي", "بعثت لي").
+_SENT_TO_ME_AR = frozenset({"ارسل", "ارسلت", "ارسلوا", "ارسلو", "بعث", "بعثت", "بعت", "بعتت", "بعثوا", "بعتوا"})
+_RECEIVED_THINGS_AR = (_HANDS_OVER_AR | _TEXT_NOUNS_AR | _PASTED_THINGS_AR
+                       | {"نص", "النص", "الكلام", "رسايل", "الرسايل", "رسالتين"})
+
+
+def _receives_en(head: str) -> bool:
+    lowered = " ".join(head.lower().replace("’", "'").strip(" .:!").split())
+    words = lowered.split()
+    while words and words[0] in _LEAD_INS_EN:
+        words = words[1:]
+    return _RECEIVED_EN_RE.fullmatch(" ".join(words)) is not None
+
+
+def _receives_ar(head: str) -> bool:
+    words = [w for w in _ar_words(head) if w not in _LEAD_INS_AR]
+    if not 1 <= len(words) <= 8 or any(w in _I_AR for w in words):
+        return False
+    for k, word in enumerate(words[:4]):
+        if word in _RECEIVED_AR:
+            after = words[k + 1:]
+        elif word in _SENT_TO_ME_AR and words[k + 1:k + 2] == ["لي"]:
+            after = words[k + 2:]
+        else:
+            continue
+        return bool(after) and after[0] in _RECEIVED_THINGS_AR
+    return False
+
+
+def _received_at(body: str, start: int) -> int:
+    """Where a head that says a text came to the user ends, when one starts
+    at *start* -- after its colon, or its sentence ("Someone sent me this.
+    I live in Oslo.") -- else 0."""
+    eol = body.find("\n", start)
+    line = body[start:eol if eol >= 0 else len(body)][:_HEAD_MAX + 1]
+    cut = len(line)
+    for i, ch in enumerate(line):
+        if ch in ":：" or (ch in _SENTENCE_ENDS and (i + 1 == len(line) or line[i + 1] in " \t")):
+            cut = i
+            break
+    head = line[:cut]
+    if not head.strip() or not (_receives_en(head) or _receives_ar(head)):
+        return 0
+    return start + min(cut + 1, len(line))
+
+
+def _paragraph_end(body: str, at: int) -> int:
+    end = body.find("\n\n", at)
+    return end if end >= 0 else len(body)
+
+
 def _without_addresses(window: str) -> str:
     """*window* with each web address's characters blanked: an address's
     ":" and "?" end no head ("Summarize https://x.y?ref=1 and ...")."""
@@ -834,6 +912,13 @@ def _cut_open(body: str) -> tuple[str, bool]:
         i += 1
         if start < pos:
             continue  # inside text already dropped
+        received = _received_at(body, start)
+        if received:
+            # "I got this message:", "Someone sent me this.": the rest of
+            # the paragraph is the text that came.
+            kept.append(body[pos:start] + " ")
+            pos = _paragraph_end(body, received)
+            continue
         window = _without_addresses(body[start:start + _HEAD_MAX + 1])
         stops = [p for p in (window.find(":"), window.find("："), window.find("\n"), window.find("?"),
                              window.find("؟")) if p > 0]
@@ -952,10 +1037,25 @@ def _names_a_role(words: list[str]) -> bool:
     return False
 
 
+#: "العميل رقم ١", "المستخدم 2", "الشخص أ": a numbered role in Arabic
+#: (folded), with or without "رقم" (number). 2026-12: read as the user.
+_NUMBERED_ROLES_AR = frozenset({"مستخدم", "المستخدم", "شخص", "الشخص", "متحدث", "المتحدث", "مشارك", "المشارك",
+                                "عميل", "العميل", "زبون", "الزبون", "ضيف", "الضيف", "متصل", "المتصل", "طالب",
+                                "الطالب", "عضو", "العضو"})
+#: The letters a numbered side is called by in Arabic, folded ("أ" is "ا").
+_AR_SIDE_LETTERS = frozenset("ابجدهوزحطيكلمنسعفصقرشتثخذضظغ")
+
+
 def _numbered_role(label: str) -> bool:
     parts = label.split()
-    return (len(parts) == 2 and parts[0].lower() in _NUMBERED_ROLES_EN
-            and (parts[1].isdigit() or (len(parts[1]) == 1 and parts[1].isalpha() and parts[1].isupper())))
+    if (len(parts) == 2 and parts[0].lower() in _NUMBERED_ROLES_EN
+            and (parts[1].isdigit() or (len(parts[1]) == 1 and parts[1].isalpha() and parts[1].isupper()))):
+        return True
+    folded = _fold(label).split()
+    if not folded or folded[0] not in _NUMBERED_ROLES_AR:
+        return False
+    rest = folded[2:] if folded[1:2] == ["رقم"] else folded[1:]
+    return len(rest) == 1 and (rest[0].isdigit() or rest[0] in _AR_SIDE_LETTERS)
 
 
 def _bare_label(label: str) -> str:
@@ -976,9 +1076,18 @@ def _names_a_speaker(label: str) -> bool:
     ("dana_92"), a role ("the customer", "my sister"), or a single
     lower-case name ("dana"). Never the user, one of the user's own labels or
     a form field, a greeting ("Good morning"), a heading ("Random thought",
-    "Step 2"), a phrase in lower case ("just saying"), or a head of its own
-    (an instruction, someone reported)."""
-    label = label.strip()
+    "Step 2"), a phrase in lower case ("just saying"), a head of its own
+    (an instruction, someone reported), or a request to remember ("سجّل:",
+    "دوّن عندك:", "Remember:").
+
+    Read without its marks (2026-12): a shadda split "سجّل" into two words
+    the verb check never knew, so "سجّل: موعدي الأحد" and "صحّح: اسمي أحمد"
+    were someone else's line and the user's request was dropped."""
+    from kazma_core.memory.remember_request import asks_to_remember
+
+    label = "".join(ch for ch in label.strip() if not unicodedata.combining(ch))
+    if asks_to_remember(label + ":"):
+        return False  # the user asking Kazma to keep what follows
     if _PHONE_RE.fullmatch(label) and sum(ch.isdigit() for ch in label) >= 7:
         return True  # "+965 9999 1234:": a contact an export shows by number
     if label in _SIDES:
@@ -1022,9 +1131,19 @@ def _copied_label(match: re.Match[str]) -> bool:
 def _without_speaker_lines(body: str) -> str:
     """*body* without the lines of a pasted chat or transcript: who spoke,
     then a colon, at a line's start ("Dana: My name is Dana", "[12:01,
-    18/11/2026] Dana: ...", "نورة: اسمي نورة")."""
+    18/11/2026] Dana: ...", "نورة: اسمي نورة"). A label that ends its line
+    ("Dana:", "دانة:", "My sister:", "Message from Dana:") heads the lines
+    under it, to the next blank line: they are what was said (2026-12: only
+    the label's own line was taken out, and "Dana:\nMy name is Dana" was the
+    user's name)."""
     out = []
+    under_a_label = False
     for line in body.split("\n"):
+        if under_a_label:
+            if line.strip():
+                out.append("")
+                continue
+            under_a_label = False
         lead = _LABEL_LEAD_RE.match(line.lstrip(" \t"))
         bare = line.lstrip(" \t")[lead.end():] if lead else line
         match = _SPEAKER_LINE_RE.match(bare)
@@ -1032,6 +1151,7 @@ def _without_speaker_lines(body: str) -> str:
         spoken = (match is not None and (_copied_label(match) or _names_a_speaker(match.group(2)))) or (
             angle is not None and _names_a_speaker(angle.group(1)))
         out.append("" if spoken else line)
+        under_a_label = spoken and match is not None and not bare[match.end():].strip()
     return "\n".join(out)
 
 
@@ -1222,7 +1342,12 @@ def _reports_on_the_user_at(folded: list[str], k: int) -> bool:
     if nxt >= len(folded):
         return False
     word = folded[nxt]
-    return word in _FIRST_PERSON_EN or word in _FIRST_PERSON_AR or word in _THAT_I_AR
+    if word in _FIRST_PERSON_EN or word in _FIRST_PERSON_AR or word in _THAT_I_AR:
+        return True
+    # An Arabic verb before its subject: "يقول علي إني أسكن في ليون" (Ali
+    # says I live in Lyon), "قالت لي أختي إني ..." -- "that I" within the
+    # next words (2026-12).
+    return not folded[k].isascii() and any(w in _THAT_I_AR for w in folded[k + 1:k + 6])
 
 
 #: Reporting verbs that are nouns too: before a comma they report nothing.
@@ -1290,7 +1415,14 @@ _NEGATIONS = frozenset({"never", "not", "didn't", "didnt", "don't", "dont", "doe
                         "wouldn't", "can't", "cant", "cannot", "ما", "لم", "مو", "ابد", "ابدا"})
 #: Where a hypothetical starts: "If I live in Oslo, ...", "لو كنت ساكن ...".
 _SUPPOSING = frozenset({"if", "suppose", "supposing", "assuming", "imagine", "hypothetically",
-                        "اذا", "لو", "فرضا", "افترض", "تخيل"})
+                        "اذا", "لو", "فرضا", "افترض", "تخيل", "لنفترض", "لنفرض", "نفترض", "افرض", "لنقل",
+                        "بحال", "فرضنا"})
+#: Two words that suppose, at a sentence's start: "Let's say" and "in case"
+#: in Arabic ("خلنا نقول", "في حال"), and "in case" in English (2026-12).
+_SUPPOSING_PAIRS = frozenset({("خلنا", "نقول"), ("خلينا", "نقول"), ("خلنا", "نفترض"), ("خلينا", "نفترض"),
+                              ("في", "حال"), ("في", "حاله"), ("in", "case")})
+#: "لو سمحت" / "لو تكرمت" (please): courtesy, not the "if" of a hypothetical.
+_COURTESY_AFTER_LAW = frozenset({"سمحت", "سمحتي", "سمحتو", "سمحتم", "تكرمت", "تكرمتي", "تكرمتم"})
 _LETS_SUPPOSE = frozenset({"say", "suppose", "assume", "imagine", "pretend", "just"})
 #: Asking how to say something: "Is it correct to say I live in Oslo".
 _ASKS_TO_SAY_EN = ("is it correct to say", "is it right to say", "is it ok to say", "is it okay to say",
@@ -1300,6 +1432,11 @@ _ASKS_TO_SAY_AR = ("هل صحيح اقول", "هل يصح اقول", "هل يص�
                    "شلون اكتب", "كيف اكتب")
 
 
+def _courteous(words: list[str]) -> bool:
+    """Whether folded *words* open with "لو سمحت" / "لو تكرمت" (please)."""
+    return tuple(words[:2]) in {("لو", w) for w in _COURTESY_AFTER_LAW}
+
+
 def _supposes_or_asks_to_say(sentence: str) -> bool:
     """Whether *sentence* is a hypothetical ("If I live in Oslo, ...") or
     asks how to say something ("Is it correct to say I live in Oslo"): it
@@ -1307,9 +1444,13 @@ def _supposes_or_asks_to_say(sentence: str) -> bool:
     lowered = [w.lower().replace("’", "'") for w in _WORD_RE.findall(sentence)]
     lowered = [w for w in lowered if w not in _LEAD_INS_EN] or [""]
     folded = [_fold(w) for w in _WORD_RE.findall(sentence) if _fold(w) not in _LEAD_INS_AR] or [""]
+    if _courteous(folded):
+        folded, lowered = folded[2:] or [""], lowered[2:] or [""]  # "لو سمحت": please, never "if"
     if lowered[0] in ("let's", "lets") and lowered[1:2] and lowered[1] in _LETS_SUPPOSE:
         return True  # "Let's say I live in Oslo", never "Let's add The Daily Grind"
     if lowered[0] in _SUPPOSING or folded[0] in _SUPPOSING or lowered[:2] in (["what", "if"], ["even", "if"]):
+        return True
+    if tuple(lowered[:2]) in _SUPPOSING_PAIRS or tuple(folded[:2]) in _SUPPOSING_PAIRS:
         return True
     said = " ".join(lowered)
     if any(said == p or said.startswith(p + " ") for p in _ASKS_TO_SAY_EN):
@@ -1353,17 +1494,34 @@ def _from_someone(line: str) -> bool:
     return bool(name) and _names_a_speaker(name)
 
 
+#: An Arabic mail's header word at a line's start, folded ("من: دانة",
+#: "الموضوع: مرحبا", "إلى: ..."). "من:" is everyday Arabic too, so a header
+#: counts only with a second header line under it (2026-12: a pasted Arabic
+#: mail was the user's statement where its English twin was not).
+_MAIL_HEADER_AR_RE = re.compile(r"(?:من|الي|الموضوع|التاريخ|نسخه|المرسل|المستلم|المرسل اليه)[ \t]{0,2}+[:：]")
+#: How many lines under an Arabic header line the second one may stand.
+_MAIL_HEADER_GAP = 3
+
+
+def _mail_header_ar(lines: list[str], at: int) -> bool:
+    """Whether line *at* of *lines* is an Arabic mail header line with a
+    second one in the lines under it."""
+    def header(line: str) -> bool:
+        return _MAIL_HEADER_AR_RE.match(_fold(line.lstrip(" \t>-*_"))) is not None
+
+    return header(lines[at]) and any(header(line) for line in lines[at + 1:at + 1 + _MAIL_HEADER_GAP])
+
+
 def _without_forwarded(body: str) -> str:
     """*body* up to a forwarded message's header line."""
+    lines = body.split("\n")
     start = 0
-    while start <= len(body):
-        end = body.find("\n", start)
-        line = body[start:end if end >= 0 else len(body)][:120].lstrip(" \t>-*_")
-        if line and (_starts_with(line, _FORWARD_EN, _FORWARD_AR) or _from_someone(line)):
+    for at, raw in enumerate(lines):
+        line = raw[:120].lstrip(" \t>-*_")
+        if line and (_starts_with(line, _FORWARD_EN, _FORWARD_AR) or _from_someone(line)
+                     or _mail_header_ar(lines, at)):
             return body[:start]
-        if end < 0:
-            return body
-        start = end + 1
+        start += len(raw) + 1
     return body
 
 
@@ -1493,6 +1651,32 @@ def _sentence_start(body: str, at: int) -> int | None:
         if body[i - 1] == "\n" or (body[i - 1] in " \t" and body[i - 2] in _SENTENCE_ENDS):
             return i
     return None
+
+
+#: A file's stub in a stored message: the web chat's "[Attached file: x]", a
+#: chat app's "[Attached: x]" or "[Full document at: ...]".
+_FILE_STUB_RE = re.compile(r"\[(?:Attached|Full document at)\b")
+
+
+def holds_file_stub(text: str | None) -> bool:
+    """Whether a stored message names a file it carried: the chat keeps the
+    name, the model read the file's text (``outside_source.turn_sources``
+    stamps such a stored turn ``file``)."""
+    return bool(_FILE_STUB_RE.search(str(text or "")))
+
+
+def message_words(text: str | None) -> str:
+    """The words a person typed in a message, as every surface stores or
+    sends it: outside its data fences, up to the web chat's file stub, other
+    stubs ("[Attached: ...]") taken out, stripped. A message of a file alone
+    is its text outside fences (the stub names the turn). One key for the
+    same turn (``limits.turn_key``)."""
+    words = " ".join(_STUB_RE.sub(" ", _message_body(text)).split())
+    if words:
+        return words
+    from kazma_core.safety.prompt_fence import outside_fences
+
+    return " ".join(outside_fences(str(text or "")).split())
 
 
 def _message_body(text: str | None) -> str:

@@ -64,10 +64,12 @@ def worker_iteration_budget(thread_id: str | None = None) -> int:
     if is_unrestricted():
         return UNRESTRICTED_WORKER_ROUNDS
     try:
-        from kazma_core.agent.long_task import PRESETS, resolve_turn_budgets
+        from kazma_core.agent.long_task import resolve_turn_budgets
 
+        # Research's old 40-round ceiling. A worker must not inherit a
+        # Settings value above it (a 100-round chat times every worker).
         n = int(resolve_turn_budgets(thread_id)["max_iterations"])
-        return max(5, min(int(PRESETS["research"]), n))
+        return max(5, min(40, n))
     except Exception:
         return 20
 
@@ -286,6 +288,40 @@ class InProcessWorker(SwarmWorker):
         """Return the UI-facing worker type label."""
         return "in-process"
 
+    def _own_ref(self, registry: Any, client: Any) -> str:
+        """The worker's own model as a reference, from the client it runs
+        on: its provider row (the client's, else the one the registry built
+        it for, else the worker's) and its model (the client's, else the
+        worker's). "" when no model is known: nothing is pinned."""
+        from kazma_core.model_refs import format_ref
+
+        model = (str(getattr(getattr(client, "config", None), "model", "") or "").strip()
+                 or str(self.model or "").strip())
+        if not model:
+            return ""
+        named = getattr(client, "provider_name", "")
+        provider = named if isinstance(named, str) and named else ""
+        if not provider:
+            lookup = getattr(registry, "provider_for_client", None)
+            try:
+                provider = str(lookup(client) or "") if callable(lookup) else ""
+            except Exception as exc:  # noqa: BLE001 - a peek; the worker's own provider stands in
+                logger.warning("[InProcessWorker:%s] could not read its client's provider (%s); "
+                               "pinning its own provider name", self.name, type(exc).__name__)
+        return format_ref(provider or self.provider or "", model)
+
+    def _answering_ref(self, response: Any, client: Any) -> str:
+        """The model that answered *response* as a reference: the name the
+        provider answered with, else the client's model, else the worker's
+        own; with the worker's provider when it has one (the resolver finds
+        the provider row of a bare name)."""
+        from kazma_core.model_refs import format_ref
+
+        model = (str(getattr(response, "model", "") or "").strip()
+                 or str(getattr(client, "model", "") or "").strip()
+                 or str(self.model or "").strip())
+        return format_ref(self.provider or "", model)
+
     async def _handoff(
         self,
         offer: Any,
@@ -372,6 +408,18 @@ class InProcessWorker(SwarmWorker):
         from kazma_core.tools.file_read import enter_read_scope, leave_read_scope
 
         read_scope = enter_read_scope(task_id)
+        # The model this worker's tools report as "the model I run on"
+        # (context_info, config_read("model")): the worker's own answering
+        # model, never the parent chat's pin or the install's default.
+        from kazma_core.runtime.turn_model import (
+            bind_answered_model,
+            pin_turn_model,
+            reset_answered_model,
+            reset_turn_model,
+        )
+
+        answered_token = None
+        pin_token = None
 
         # Initialize variables before try block so exception handler can access them safely
         total_tokens = 0
@@ -428,6 +476,15 @@ class InProcessWorker(SwarmWorker):
 
             if provider is None:
                 return {"worker": self.name, "task_id": task_id, "status": "error", "output": "", "error": "No provider available"}
+
+            # The worker's own model is this run's pin: the parent chat's pin
+            # rode in with the context (detached_context), so its tools' own
+            # model calls (running_client: mail analysis, research,
+            # translation) went to the chat's model -- a worker on a local
+            # model for a private task sent the mail to the chat's cloud
+            # provider (the recheck of f13357c70). get_client, running_model
+            # and running_client now agree on the worker's model.
+            pin_token = pin_turn_model(self._own_ref(registry, provider))
 
             # NOTE: do NOT mutate provider.config.timeout here. The provider is a
             # process-wide cached singleton shared by the main agent, every other
@@ -597,13 +654,19 @@ class InProcessWorker(SwarmWorker):
                     label=f"InProcessWorker:{self.name}",
                 )
                 _note_progress(context, "worker_model_reply")
+                reset_answered_model(answered_token)
+                answered_token = bind_answered_model(self._answering_ref(response, provider))
 
                 # Accumulate token/cost across all iterations.
                 # Sum ONLY prompt_tokens + completion_tokens — NOT
                 # total_tokens (which equals their sum, causing ~2x
                 # over-counting if summed alongside them).
-                usage = getattr(response, "usage", {}) or {}
-                total_tokens += int(usage.get("prompt_tokens", 0)) + int(usage.get("completion_tokens", 0))
+                # The one reading (token_counts): Gemini's thinking is beside
+                # its completion and billed as output.
+                from kazma_core.token_usage import token_counts
+
+                counts = token_counts(getattr(response, "usage", {}) or {})
+                total_tokens += counts.prompt + counts.completion
                 total_cost += getattr(response, "cost_usd", 0.0) or 0.0
 
                 # No tool calls → final response
@@ -833,7 +896,10 @@ class InProcessWorker(SwarmWorker):
                     )
                     final_output = _final_resp.content or last_content or "Max tool-use iterations reached without a final answer."
                     _final_usage = getattr(_final_resp, "usage", {}) or {}
-                    total_tokens += int(_final_usage.get("prompt_tokens", 0)) + int(_final_usage.get("completion_tokens", 0))
+                    from kazma_core.token_usage import token_counts
+
+                    _final_counts = token_counts(_final_usage)
+                    total_tokens += _final_counts.prompt + _final_counts.completion
                     total_cost += getattr(_final_resp, "cost_usd", 0.0) or 0.0
                 except Exception as exc:
                     logger.warning(
@@ -879,4 +945,6 @@ class InProcessWorker(SwarmWorker):
                 "duration_seconds": time.monotonic() - dispatch_started,
             }
         finally:
+            reset_answered_model(answered_token)
+            reset_turn_model(pin_token)
             leave_read_scope(read_scope)

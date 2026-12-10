@@ -173,7 +173,9 @@ resume. Readers ask `ended_fate`: the daily digest counts `not_run` / `cut`
 apart from approvals (never `approve` for a call that did not run), a denial
 as a denial and an expiry as an expiry; a chat app's late tap is told what
 became of the call; the chat page shows the 409's words and paints the card
-settled. Gates: `tests/test_chat_gone_race_lows.py` -- the real approve route
+settled, and the Dashboard's approvals panel says them too (its card's status
+and a toast; it said nothing and dropped the card, 2026-12-06).
+Gates: `tests/test_chat_gone_race_lows.py` -- the real approve route
 with the delete in the step before its drive and with an archive between the
 claim and the stamp, the chat app's real drive with the delete in its
 checkpoint read, the Approve landing inside the end for every way a chat goes
@@ -189,6 +191,29 @@ deny or expiry x with or without the TTL sweep), `KAZMA_RACE_RUNS` runs each,
 and the late-register chat app as its control. `/abort` (Stop) still settles
 every live gate `aborted`, overwriting a person's decision: Stop is no chat
 going away, and it is declared there.
+
+**A chat app's approval words are the catalog's, in the reader's language**
+(2026-12-06, the race review's Low; its review's M1, M2): the card, its
+buttons, a late tap, a refused press, the chat gone, an expiry -- everything
+`agent_handler/hitl.py` sends, and every word of the adapters' approval
+builders and press answers -- come from `gateway.hitl.*` and
+`gateway.press.*` (`i18n/catalog/chat_app_approvals.py`) and the web card's
+own keys (`chat.decision_chat_gone`, `chat.hitl_public_<tool>`,
+`runs.gate_fate.<fate>`) through `kazma_gateway/approval_words.py`. The card
+and what reaches the asker's chat are in the card's `card_lang`; a press by
+someone else (an approver, a member the card refuses) in the presser's own
+account language (`hitl._presser_language`, `spaces.account_language`); no
+language known: both, Arabic first, each language its own line (the gate
+row's two-language message too). A button holds one language, and an
+adapter's own answer to a press (Telegram's pop-up, the admin refusal) is in
+the install's: neither knows the reader. They were English for everyone. A
+server text in two languages is drawn a line per block, each taking its own
+direction (`hitl_approval.js` `linesHtml`; UI 1). Gates:
+`tests/test_chat_app_approval_words.py` -- no English word, a sentence or a
+lone capitalised one, in `hitl.py` or the adapters' approval and press
+functions outside the catalog; every key named in both languages; every
+worded helper called with its language (each with a planted control);
+`tests/js/test_hitl_approval_chat_gone.js`.
 
 **E2. An approval that expires is said for what it is, in the chat it was
 asked in** (2026-10-18). Live on Telegram: the watchdog auto-denied a
@@ -270,7 +295,24 @@ its module's own helpers that returns one, followed to any depth (2026-10-31:
 missed) -- and on a
 `raise RefusedBeforeEffect` that the tool's own `except Exception` would turn
 back into a returned error (pass it through with `except RefusedBeforeEffect:
-raise`). An error returned from a handler (the action raised) stays uncertain;
+raise`). **A limit that refuses before anything is written is a refusal too,
+even when it is caught in a handler** (the many-spaces soak S4-09,
+2026-12-04: `schedule_task` at the per-space job cap returned the
+scheduler's `CronLimitError` as `{"ok": false}`, and the turn ended "effects
+unknown"). `tests/test_limit_refusals_keep_the_turn.py` declares every
+exception a limit refuses with (`LIMIT_REFUSALS`, read from the source by
+name: "before" anything is written, or why it comes after) and fails on
+every place a tool that changes something, or its delegate, reaches a
+function that raises a "before" one -- directly, through a function of its
+own, through a function it imports by name (read on its own source, three
+calls deep: `knowledge_ingest_url` -> `ingest_url` -> `_ensure_library`, the
+review's sibling), or through a helper that turns one into another
+exception (`share_file`'s `ValueError`, followed as the new exception) --
+and returns it from a handler or lets it leave the tool. A pair the read
+cannot judge from names is declared with why (`ADMITTED`: `ingest_site` is
+handed the admission) and fails the gate once it is no longer met; the old
+`schedule_task`, `knowledge_create_library`, `knowledge_ingest_site`,
+`knowledge_ingest_url` and `send_file` shapes, planted, are its controls. An error returned from a handler (the action raised) stays uncertain;
 one known to come after the action (`send_file`'s "was not sent") is marked
 `effect_unknown(...)`. A patch set whose failed hunk was rolled back checks
 it: every file hashed as it was before the set is a `KnownEffectError` ("No
@@ -369,5 +411,27 @@ Protected files: `chat.js` (`_paintApprovalGroup`, `_paintHitlSlotCard`,
 `renderTurn`, `_hitlAlreadyClaimed`, `_serverGateViews`, `_serverGatesAuth`),
 `turn_document.js`,
 `turn_runtime.py` (`close_turn`), `hitl_gates.py`, `hitl_status.py`.
+
+**J. Long-task approval wait TTL (2026-12-08, Spec §6).** When
+`agent.task_runtime.enabled` is on and a gate is registered for a thread with
+an active runtime task (`task_ledgers.task_id != ''`, `task_state` in
+`running`/`waiting`), `register_gate` sets the gate's TTL to
+`agent.task_runtime.approval_wait_hours` (default 24 hours) instead of the
+30-minute default. When that shorter approval timeout elapses,
+`hitl_timeout.py` parks the task (`task_state = waiting`,
+`waiting_on = {kind: approval, ref: gate_id}`) and sends one paused notice to
+the origin chat without denying the card. Only after `approval_wait_hours`
+does today's auto-deny expiry run and stop the task (`approval_expired`). With
+`agent.task_runtime.enabled` off, the 30-minute TTL and immediate auto-deny
+behaviour are unchanged. Gate: `tests/test_long_runs_stage3c_approvals_parking.py`.
+The origin chat is written with the task's first save, from the turn that
+made it (`task_ledger._first_origin`, from the platform and chat the tool
+worker binds; a web task's is `{"platform": "web"}` and tells no chat app):
+until 2026-12 it was read by every notice and written by nothing, so no
+paused notice, unknown-outcome question or child end note reached a chat
+app. Gates: `tests/test_task_notices_reach_their_chat.py` (the real
+`task_plan` tool in Telegram, Discord and Slack turns, EN and AR),
+`tests/test_task_resume_gates.py` (a task record field read and never
+written, with the old origin as the control).
 
 

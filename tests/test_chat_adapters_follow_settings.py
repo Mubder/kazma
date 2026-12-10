@@ -116,6 +116,10 @@ _MARKERS = {"_ONE_KEY", "_ONE_KEY_IF_WRITTEN", "_BATCH_KEYS", "_ANY_KEY_IF_WRITT
 #: Writers that need no notice of their own, with the reason.
 _SILENT_WRITERS = {
     "ConfigStore._write_db_value": "the lazy vault move re-stores the value get() just read, encrypted",
+    "ConfigStore._swap_db_value": (
+        "the plaintext move's compare-and-set of the pointer to what the row held; its callers "
+        "(_migrate_on_read, _move_structure) announce the key when what it reads changed"
+    ),
     "_InMemoryStore.transaction": (
         "a no-op context that hands back the store itself: the writes in it are "
         "its own set()/batch_set() calls, which announce"

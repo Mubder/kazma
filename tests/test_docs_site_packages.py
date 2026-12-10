@@ -23,6 +23,13 @@ reported for that package on 2026-11-11; the lock must not fall back below
 one. What is left needs a major version Docusaurus 3.10.2 holds back
 (``docs/docs/contributing/development-setup.md``).
 
+2026-12-05 (Dependabot, 2-5 Dec: two critical, eight high, one moderate):
+``npm audit fix`` moved cross-spawn, DOMPurify, http-proxy-middleware and
+terser past their advisories; ``websocket-driver`` 0.8.3 is taken through
+``overrides``, since the dev server's ``sockjs`` asks for ``^0.7.4`` (the
+same API; 0.8 fixes its denial-of-service and memory advisories). After it
+``npm audit`` finds nothing.
+
 Two of those were taken through ``overrides`` (2026-11-11, Dependabot's
 critical and high alerts): ``tinypool`` 2 (prototype pollution leading to code
 execution; Docusaurus loads it with ``import()`` only for its SSG worker pool,
@@ -50,9 +57,11 @@ FLOORS: dict[str, str | dict[str, str]] = {
     "browserslist": "4.28.7",
     "colord": "2.9.4",
     "compression": "1.8.2",
-    "dompurify": "3.4.17",
+    "cross-spawn": "7.1.1",
+    "dompurify": "3.5.0",
     "fast-uri": "3.1.9",
     "follow-redirects": "1.16.2",
+    "http-proxy-middleware": {"2": "2.0.12"},
     "image-size": "2.0.3",
     "joi": "17.13.9",
     "js-yaml": {"4": "4.3.2"},
@@ -67,12 +76,16 @@ FLOORS: dict[str, str | dict[str, str]] = {
     "shell-quote": "1.11.0",
     "source-map-js": "1.2.2",
     "svgo": {"3": "3.3.5"},
+    "terser": "5.51.3",
     "undici": "7.30.1",
     # Through overrides (2026-11-11): Docusaurus 3.10.2 holds both a major back.
     "tinypool": "2.1.2",
     "serialize-javascript": "7.1.3",
     # 2026-11-13: the dev server's sockjs asks for uuid 8.
     "uuid": "11.1.1",
+    # 2026-12-02..05 (Dependabot: two critical, eight high): the dev server's
+    # sockjs -> faye-websocket brings websocket-driver.
+    "websocket-driver": "0.8.3",
 }
 
 
@@ -109,6 +122,7 @@ def test_the_overrides_hold_the_majors_docusaurus_holds_back():
     assert package["overrides"]["tinypool"].startswith("^2.")
     assert package["overrides"]["serialize-javascript"].startswith("^7.")
     assert package["overrides"]["uuid"].startswith("^11.")
+    assert package["overrides"]["websocket-driver"].startswith("^0.8.")
     # Both need Node 20, as Docusaurus 3.10.2 does.
     assert package["engines"]["node"] == ">=20.0"
 
@@ -123,6 +137,20 @@ def test_negative_control_the_old_lock_is_refused():
         "node_modules/tinypool": {"version": "1.1.1"},
         "node_modules/serialize-javascript": {"version": "6.0.2"},
     }}
-    assert below_floor(old) == ["dompurify@3.4.12 < 3.4.17", "postcss-selector-parser@7.1.4 < 7.1.6",
+    assert below_floor(old) == ["dompurify@3.4.12 < 3.5.0", "postcss-selector-parser@7.1.4 < 7.1.6",
                                 "undici@7.28.0 < 7.30.1", "tinypool@1.1.1 < 2.1.2",
                                 "serialize-javascript@6.0.2 < 7.1.3"]
+
+
+def test_negative_control_the_lock_of_2026_12_05_is_refused():
+    """Versions the lock held before the December fix (Dependabot, 2-5 Dec)."""
+    old = {"packages": {
+        "node_modules/cross-spawn": {"version": "7.0.6"},
+        "node_modules/dompurify": {"version": "3.4.17"},
+        "node_modules/http-proxy-middleware": {"version": "2.0.11"},
+        "node_modules/terser": {"version": "5.51.2"},
+        "node_modules/websocket-driver": {"version": "0.7.5"},
+    }}
+    assert below_floor(old) == ["cross-spawn@7.0.6 < 7.1.1", "dompurify@3.4.17 < 3.5.0",
+                                "http-proxy-middleware@2.0.11 < 2.0.12", "terser@5.51.2 < 5.51.3",
+                                "websocket-driver@0.7.5 < 0.8.3"]

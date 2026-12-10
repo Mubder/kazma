@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 from kazma_core import model_prices as mp
+from kazma_core.model_details import OVERRIDES_KEY, RETIRED_PRICES_KEY
 from kazma_core.llm_provider import LLMConfig, LLMProvider
 from kazma_core.observability import llm_ledger
 
@@ -68,10 +69,10 @@ def test_openrouter_reports_what_the_call_cost():
 
 
 def test_the_owners_price_wins_by_provider_and_model_then_model():
-    store = _Store({mp.OWNER_PRICES_KEY: {
-        "deepseek-chat": {"input": 0.27, "output": 1.1},
-        "openrouter:deepseek-chat": {"input": 0.3, "output": 1.2},
-        "broken": {"input": "x", "output": 1},
+    store = _Store({OVERRIDES_KEY: {
+        "deepseek-chat": {"input_per_1m": 0.27, "output_per_1m": 1.1},
+        "openrouter:deepseek-chat": {"input_per_1m": 0.3, "output_per_1m": 1.2},
+        "broken": {"input_per_1m": "x", "output_per_1m": 1},
     }})
     assert mp.price_for("deepseek", "https://api.deepseek.com/v1", "DeepSeek-Chat", store=store) == mp.Price(0.27, 1.1, "owner")
     assert mp.price_for("openrouter", "https://openrouter.ai/api/v1", "deepseek-chat", store=store).input_per_1m == 0.3
@@ -136,7 +137,7 @@ def test_the_registry_builds_clients_with_the_owners_price_and_rebuilds_on_a_cha
         registry = ModelRegistry(store)
         first = registry.get_client()
         assert first.config.input_cost_per_1m is None  # no price: unknown
-        store.set(mp.OWNER_PRICES_KEY, {"deepseek-chat": {"input": 0.27, "output": 1.1}}, category="models")
+        store.set(OVERRIDES_KEY, {"deepseek-chat": {"input_per_1m": 0.27, "output_per_1m": 1.1}}, category="models")
         second = registry.get_client()
         assert second is not first, "a price change must rebuild the cached client"
         assert (second.config.input_cost_per_1m, second.config.output_cost_per_1m) == (0.27, 1.1)
@@ -164,15 +165,6 @@ def test_every_sum_counts_the_calls_with_no_known_price(ledger):
     from datetime import UTC, datetime, timedelta
 
     assert ledger.usage_since(datetime.now(UTC) - timedelta(hours=1))["unpriced"] == 1
-    assert ledger.unpriced_models(30) == []  # a call with no model name is not one to price
-
-
-def test_the_models_with_no_known_price_are_listed(ledger):
-    for _ in range(3):
-        ledger.record_llm_call(provider="deepseek", model="deepseek-flash", priced=False)
-    ledger.record_llm_call(provider="openrouter", model="google/gemini-2.5-flash", cost_usd=0.01)
-    rows = ledger.unpriced_models(30)
-    assert [(r["model"], r["calls"]) for r in rows] == [("deepseek-flash", 3)]
 
 
 def test_old_rows_priced_by_the_borrowed_default_become_unknown(tmp_path, monkeypatch):
@@ -215,22 +207,36 @@ def test_a_row_names_the_provider_not_the_client_class(monkeypatch):
 # ── the setting ──────────────────────────────────────────────────────────
 
 
-def test_the_setting_takes_whole_entries_and_refuses_the_rest():
+def test_the_setting_takes_whole_prices_and_refuses_the_rest():
+    """A price is kept in Model details' setting (2026-12-05), with the old
+    Model prices card's checks: input and output together, each 0 to 1,000."""
     from kazma_core.settings_validation import SettingRejected, validate_setting
 
-    value, category = validate_setting(mp.OWNER_PRICES_KEY, {"DeepSeek-Chat": {"input": "0.27", "output": 1.1}})
-    assert value == {"deepseek-chat": {"input": 0.27, "output": 1.1}} and category == "models"
-    for bad in ({"m": {"input": -1, "output": 1}}, {"m": {"input": 1}}, {"": {"input": 1, "output": 1}},
-                {"m": {"input": 1, "output": 5000}}, ["m"], "not json"):
+    value, category = validate_setting(
+        OVERRIDES_KEY, {"DeepSeek-Chat": {"input_per_1m": "0.27", "output_per_1m": 1.1, "context_window": 64000}})
+    assert value == {"deepseek-chat": {"input_per_1m": 0.27, "output_per_1m": 1.1, "context_window": 64000}}
+    assert category == "models"
+    for bad in ({"m": {"input_per_1m": -1, "output_per_1m": 1}}, {"m": {"input_per_1m": 1}},
+                {"m": {"cached_input_per_1m": 0.1}}, {"": {"input_per_1m": 1, "output_per_1m": 1}},
+                {"m": {"input_per_1m": 1, "output_per_1m": 5000}}, ["m"], "not json"):
         with pytest.raises(SettingRejected):
-            validate_setting(mp.OWNER_PRICES_KEY, bad)
+            validate_setting(OVERRIDES_KEY, bad)
+
+
+def test_the_retired_price_setting_refuses_a_write():
+    """``models.prices`` is read by nothing since 2026-12-05: a write would
+    be a price that prices nothing, so it is refused, naming Model details."""
+    from kazma_core.settings_validation import SettingRejected, validate_setting
+
+    with pytest.raises(SettingRejected, match="Model details"):
+        validate_setting(RETIRED_PRICES_KEY, {"deepseek-chat": {"input": 0.27, "output": 1.1}})
 
 
 def test_cost_says_unknown_in_the_chat_apps():
     from kazma_gateway.slash_commands import _cmd_cost
 
     text = _cmd_cost({"total_tokens": 100, "total_cost": 0.0, "total_calls": 2, "unpriced_calls": 2})
-    assert "unknown" in text and "$0.0000" not in text and "Model prices" in text
+    assert "unknown" in text and "$0.0000" not in text and "Model details" in text
     partial = _cmd_cost({"total_tokens": 100, "total_cost": 0.5, "total_calls": 2, "unpriced_calls": 1})
     assert "at least `$0.5000`" in partial
     known = _cmd_cost({"total_tokens": 100, "total_cost": 0.5, "total_calls": 2, "unpriced_calls": 0})

@@ -11,7 +11,7 @@ description: Every KAZMA_* variable the code reads, where, and its default. Gene
 > `python scripts/generate_env_reference.py` after adding or removing a variable;
 > `tests/test_env_reference.py` fails while this page is stale.
 
-**297** variables are read by the product code; **297** are described on the curated page and **0** are not yet (marked —). New variables must be described there:
+**293** variables are read by the product code; **293** are described on the curated page and **0** are not yet (marked —). New variables must be described there:
 the undocumented count is on a ratchet that may only go down.
 
 | Variable | Default in code | Read in | Described |
@@ -37,7 +37,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_CHAOS_ENABLED` | `""` | `kazma_core.chaos.__init__`, `kazma_ui.routes_chaos` | yes |
 | `KAZMA_CHECKPOINT_RETENTION_DAYS` | (none) | `kazma_core.checkpoint_retention` | yes |
 | `KAZMA_CHILD_ENV_ALLOW` | (none) | `kazma_core.security.child_env` | yes |
-| `KAZMA_CLONE_DIR` | `""` | `kazma_gateway.agent_handler.commands`, `kazma_gateway.routers.github`, `kazma_gateway.routers.workspaces` | yes |
+| `KAZMA_CLONE_DIR` | `""` | `kazma_core.workspace.projects_folder`, `kazma_gateway.routers.workspaces` | yes |
 | `KAZMA_CLONE_HOSTS` | `""` | `kazma_gateway.routers.github` | yes |
 | `KAZMA_CLOUD_PROFILE` | (none) | `kazma_core.security.boot_guard`, `kazma_core.security.cloud_profile` | yes |
 | `KAZMA_CODE_EXEC_ALLOW_LOCAL` | (none) | `kazma_core.tools.code_exec` | yes |
@@ -58,7 +58,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_CUA_PLANNER` | `"1"` | `kazma_core.tools.computer_use_planners` | yes |
 | `KAZMA_DAILY_DIGEST` | `""` | `kazma_core.observability.daily_digest` | yes |
 | `KAZMA_DATABASE_URL` | (none) | `kazma_cli.setup`, `kazma_core.db.backend`, `kazma_core.memory.backends` | yes |
-| `KAZMA_DATA_DIR` | (none) | `kazma_core.backup.restore`, `kazma_core.config_store`, `kazma_core.memory.backfill_v2` +1 | yes |
+| `KAZMA_DATA_DIR` | (none) | `kazma_core.agent.artifacts`, `kazma_core.agent.task_ledger`, `kazma_core.backup.restore` +3 | yes |
 | `KAZMA_DB_BACKEND` | (none) | `kazma_core.db.backend` | yes |
 | `KAZMA_DB_BACKEND_SOURCE` | (none) | `kazma_core.migration.exporter` | yes |
 | `KAZMA_DB_CONTAINER` | `""` | `kazma_core.engine_move`, `kazma_core.guard_dependencies`, `kazma_core.migration.pg_bridge` +1 | yes |
@@ -86,12 +86,12 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_E2B_API_KEY` | (none) | `kazma_core.sandbox.e2b` | yes |
 | `KAZMA_EMBEDDER_PREWARM` | `""` | `kazma_ui.app` | yes |
 | `KAZMA_EMBED_ALLOW_DOWNLOAD` | `""` | `kazma_core.memory.embedder` | yes |
-| `KAZMA_EMBED_API_KEY` | (none) | `kazma_core.memory.embedder`, `kazma_core.memory.health`, `kazma_core.settings_manager` | yes |
-| `KAZMA_EMBED_BASE_URL` | `""` | `kazma_core.memory.embedder`, `kazma_core.memory.health` | yes |
-| `KAZMA_EMBED_DIM` | `""` | `kazma_core.memory.embedder` | yes |
-| `KAZMA_EMBED_FLEET` | `""` | `kazma_core.memory.embedder` | yes |
-| `KAZMA_EMBED_MODEL` | `""` | `kazma_core.memory.embedder`, `kazma_core.memory.health` | yes |
-| `KAZMA_EMBED_PROVIDER` | `""` | `kazma_core.memory.embedder`, `kazma_core.memory.health` | yes |
+| `KAZMA_EMBED_API_KEY` | (none) | `kazma_core.memory.embedder`, `kazma_core.memory.embedding_profiles`, `kazma_core.memory.health` +1 | yes |
+| `KAZMA_EMBED_BASE_URL` | `""` | `kazma_core.memory.embedder`, `kazma_core.memory.embedding_profiles`, `kazma_core.memory.health` | yes |
+| `KAZMA_EMBED_DIM` | `""` | `kazma_core.memory.embedder`, `kazma_core.memory.embedding_profiles` | yes |
+| `KAZMA_EMBED_FLEET` | `""` | `kazma_core.memory.embedder`, `kazma_core.memory.embedding_profiles` | yes |
+| `KAZMA_EMBED_MODEL` | `""` | `kazma_core.memory.embedder`, `kazma_core.memory.embedding_profiles`, `kazma_core.memory.health` | yes |
+| `KAZMA_EMBED_PROVIDER` | `""` | `kazma_core.memory.embedder`, `kazma_core.memory.embedding_profiles`, `kazma_core.memory.health` | yes |
 | `KAZMA_EMBED_REVISION` | `""` | `kazma_core.memory.embedder` | yes |
 | `KAZMA_ENV_FILE` | (none) | `kazma_core.env_files`, `kazma_core.store_registry` | yes |
 | `KAZMA_EXPORTS_DIR` | (none) | `kazma_core.paths` | yes |
@@ -156,9 +156,6 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_LOG_FORMAT` | (none) | `kazma_core.logging_config` | yes |
 | `KAZMA_LOG_LEVEL` | (none) | `kazma_core.logging_config` | yes |
 | `KAZMA_LOG_RETENTION_DAYS` | (none) | `kazma_core.logging_config` | yes |
-| `KAZMA_LONG_TASK_MAX_ITER` | (none) | `kazma_core.agent.long_task` | yes |
-| `KAZMA_LONG_TASK_MAX_RECURSION` | (none) | `kazma_core.agent.long_task` | yes |
-| `KAZMA_LONG_TASK_TTL_SECONDS` | (none) | `kazma_core.agent.long_task` | yes |
 | `KAZMA_LOOPBACK_AUTOLOGIN` | (none) | `kazma_core.security.boot_guard`, `kazma_ui.auth` | yes |
 | `KAZMA_LOOP_STALL_WATCHDOG` | (none) | `kazma_core.observability.loop_stall` | yes |
 | `KAZMA_MAX_COST` | (none) | `kazma_core.cost_breaker` | yes |
@@ -180,8 +177,6 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_MEMORY_STATE_REGION` | (none) | `kazma_core.memory.backends` | yes |
 | `KAZMA_MEMORY_STATE_ROLE` | (none) | `kazma_core.memory.backends` | yes |
 | `KAZMA_MIGRATE_CHECK_PORT` | (none) | `kazma_core.migration.importer` | yes |
-| `KAZMA_MISSION_MAX_ROUNDS` | (none) | `kazma_core.agent.long_task` | yes |
-| `KAZMA_MISSION_RECURSION` | (none) | `kazma_core.agent.long_task` | yes |
 | `KAZMA_MODEL` | `""` | `kazma_core.model_registry`, `kazma_core.web_acquire.research_pipeline_job`, `kazma_ui.app` | yes |
 | `KAZMA_MULTI_USER` | (none) | `kazma_core.security.platform_rbac`, `kazma_ui.auth` | yes |
 | `KAZMA_NEO4J_DEFAULT` | (none) | `kazma_core.container_services`, `kazma_core.guard_dependencies`, `kazma_core.memory.backends` | yes |
@@ -218,6 +213,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_PG_POOL_RETRY_DELAY` | `"1.0"` | `kazma_core.db.postgres_pool` | yes |
 | `KAZMA_PG_POOL_TIMEOUT` | `"5"` | `kazma_core.db.postgres_pool` | yes |
 | `KAZMA_PG_RESTORE_REHEARSAL` | (none) | `kazma_core.backup.restore_rehearsal` | yes |
+| `KAZMA_PG_ROW_SECURITY` | (none) | `kazma_core.db.second_lock` | yes |
 | `KAZMA_PG_UPGRADING` | (none) | `kazma_core.postgres_compose_upgrade` | yes |
 | `KAZMA_PLAN_MODE` | (none) | `kazma_core.agent.plan_mode` | yes |
 | `KAZMA_PORT` | (none) | `kazma_cli.port_setup`, `kazma_core.server_port` | yes |
@@ -246,7 +242,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_RESEARCH_ROUTE` | (none) | `kazma_core.agent.research_policy` | yes |
 | `KAZMA_RESEARCH_SOFT_NUDGE` | (none) | `kazma_core.agent.research_policy` | yes |
 | `KAZMA_RESEARCH_SYNTH_MAX_IN` | `48000` | `kazma_core.tools.research_synthesize`, `kazma_core.web_acquire.research_pipeline_job` | yes |
-| `KAZMA_RESTIC_PASSWORD` | `""` | `kazma_core.backup.restic_repo` | yes |
+| `KAZMA_RESTIC_PASSWORD` | `""` | `kazma_core.backup.encrypted_cloud`, `kazma_core.backup.restic_repo` | yes |
 | `KAZMA_RUNTIME_HA` | `"0"` | `kazma_core.runtime_ownership`, `kazma_core.stores.workspaces` | yes |
 | `KAZMA_SEARXNG_URL` | (none) | `kazma_core.container_services`, `kazma_core.guard_dependencies`, `kazma_core.tools.research_readiness` +2 | yes |
 | `KAZMA_SECRET` | `""` | `kazma_cli.main`, `kazma_core.config_store`, `kazma_core.runtime.local_api` +6 | yes |
@@ -292,19 +288,19 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_TURN_LIVENESS_HEAL` | (none) | `kazma_ui.turn_liveness` | yes |
 | `KAZMA_TURN_TIMEOUT_SECONDS` | (none) | `kazma_core.agent.turn_budget` | yes |
 | `KAZMA_TZ` | `""` | `kazma_core.cron.scheduler` | yes |
-| `KAZMA_UNRESTRICTED_TTL_SECONDS` | (none) | `kazma_core.agent.long_task` | yes |
 | `KAZMA_UPDATE_REMOTE_ALLOWLIST` | `""` | `kazma_cli.update` | yes |
 | `KAZMA_UPDATE_VERIFY_SIGNATURES` | `""` | `kazma_cli.update` | yes |
 | `KAZMA_USER_HOME` | (none) | `kazma_core.paths`, `kazma_core.store_registry` | yes |
-| `KAZMA_VAULT_KEY` | `""` | `kazma_core.backup.restore_drill`, `kazma_core.migration.bundle`, `kazma_core.migration.exporter` +5 | yes |
+| `KAZMA_VAULT_KEY` | `""` | `kazma_cli.vault_key`, `kazma_core.backup.restore_drill`, `kazma_core.migration.bundle` +6 | yes |
 | `KAZMA_VECTOR_DB` | (none) | `kazma_core.paths` | yes |
-| `KAZMA_VECTOR_MODEL` | `""` | `kazma_core.memory.embedder` | yes |
+| `KAZMA_VECTOR_MODEL` | `""` | `kazma_core.memory.embedder`, `kazma_core.memory.embedding_profiles` | yes |
 | `KAZMA_VECTOR_PATH` | (none) | `kazma_core.paths`, `kazma_core.store_registry`, `kazma_core.stores.knowledge_index` | yes |
 | `KAZMA_VERBOSE_ERRORS` | (none) | `kazma_core.errors` | yes |
 | `KAZMA_VISION_MODELS` | `""` | `kazma_core.vision_capability` | yes |
 | `KAZMA_VOICE_DUPLEX` | (none) | `kazma_core.voice.livekit` | yes |
 | `KAZMA_WATCHER_STALE_SECONDS` | (none) | `kazma_core.safety.bus_bridge` | yes |
 | `KAZMA_WORKSPACE` | `""` | `kazma_core.spaces.project_folder`, `kazma_core.stores.workspaces`, `kazma_core.tools.research_pipeline` +2 | yes |
+| `KAZMA_WORKSPACE_HOME` | (none) | `kazma_core.workspace.projects_folder` | yes |
 | `KAZMA_WORKSPACE_ROOT` | `""` | `kazma_core.workspace.root_policy`, `kazma_gateway.routers.workspaces` | yes |
 | `KAZMA_WS_EXTRA_ORIGINS` | (none) | `kazma_ui.auth` | yes |
 | `KAZMA_WS_ORIGIN_CHECK` | `""` | `kazma_ui.auth` | yes |

@@ -31,7 +31,7 @@ def mem(tmp_path, monkeypatch):
     monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("KAZMA_MEMORY_STATE_DB", str(state))
     monkeypatch.setenv("KAZMA_MEMORY_OPS_DB", str(tmp_path / "memory_ops.db"))
-    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key: [key] if key else [])
+    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key, **_: [key] if key else [])
     monkeypatch.setattr("kazma_core.memory.embedder.get_embedder", lambda: None)
     monkeypatch.setattr("kazma_core.memory.embedder.get_embedding_model_name", lambda: "new-model")
     monkeypatch.setattr("kazma_core.memory.reembed._MODEL_DIMS", {})
@@ -140,8 +140,12 @@ def test_the_rebuild_embeds_each_row_once_with_the_lock_free(mem):
     emb, remote = _Embedder(mem), _Remote()
     _use(mem, emb, remote)
     reembed.rebuild_embeddings(model_name="new-model")
-    # One embedding per row (the remote copy is the same vector) ...
-    assert sorted(emb.texts) == sorted(set(emb.texts)) and len(emb.texts) == 2
+    # One embedding per row (the remote copy is the same vector), after the
+    # one probe that reads the model's size (2026-12: a row of another size
+    # is rebuilt whatever its name says) ...
+    assert emb.texts[0] == "dimension probe"
+    rows = emb.texts[1:]
+    assert sorted(rows) == sorted(set(rows)) and len(rows) == 2
     assert sorted(r for _op, r in remote.ops) == ["e-plain", "e-secret"]
     # ... and no write lock held while the model runs.
     assert emb.lock_free and all(emb.lock_free)

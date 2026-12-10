@@ -82,7 +82,9 @@ def test_the_part_wrote_a_case_for_every_x_route_and_tool() -> None:
     import tests._x_space_cases as x_cases
 
     mine = sorted(t for t, c in CASES.items() if c.item == ITEM and c.run.__module__ == x_cases.__name__)
-    assert len([t for t in mine if t.startswith("tool:x_")]) == 13
+    # 14 since x_schedule_repost (a repost booked to fire later, 2026-12-07).
+    assert len([t for t in mine if t.startswith("tool:x_")]) == 14
+    assert "tool:x_schedule_repost" in mine
     assert "GET /x" in mine and "POST /api/scheduled/x" in mine
 
 

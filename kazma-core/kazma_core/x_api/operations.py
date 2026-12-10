@@ -7,6 +7,10 @@ parameters with their types, patterns and allowed values, and its body's
 fields. ``scripts/x_api_catalog.py --write`` rebuilds it from the live spec;
 without ``--write`` it says what X added or removed since.
 
+Refreshed from the live spec on 2026-12-07 (still ``info.version`` 2.175,
+276 operations). A version string alone does not say the document is
+unchanged.
+
 This module is the one answer to "may Kazma call this, and how": for every
 operation it gives
 
@@ -68,8 +72,10 @@ _OWN_TOOL = {
     ("POST", "/2/media/upload/{id}/finalize"): "x_upload_media",
 }
 
-#: Operations whose answer is a credential (a stream key, a bot's token):
-#: never called, so the secret never reaches the model or the log.
+#: Operations whose answer is a credential (a stream key, a bot's token,
+#: a chat conversation's keys): never called, so the secret never reaches
+#: the model or the log. A GET whose path ends in ``/keys`` is the same
+#: class (``getChatConversationKeys`` asks for ``encoded_event``).
 _ANSWERS_A_CREDENTIAL = {
     ("GET", "/2/sources/{id}/stream_key"),
     ("POST", "/2/bots"),
@@ -130,7 +136,7 @@ class Operation:
 def _kind(method: str, path: str) -> tuple[str, str]:
     if (method, path) in _OWN_TOOL:
         return "refused", f"Use {_OWN_TOOL[(method, path)]}."
-    if (method, path) in _ANSWERS_A_CREDENTIAL:
+    if (method, path) in _ANSWERS_A_CREDENTIAL or (method == "GET" and path.rstrip("/").endswith("/keys")):
         return "refused", "Its answer is a credential; Kazma does not call it."
     if method == "GET" and _STREAM_PATH.search(path):
         return "stream", ""

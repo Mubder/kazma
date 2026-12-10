@@ -65,7 +65,7 @@ def _embedding_model_version() -> str:
     except Exception:
         return ""
 
-def _episode_id(session_id: str, turn: int, content: str, tenant_id: str | None = None) -> str:
+def _episode_id(session_id: str, turn: int, content: str, tenant_id: str | None = None, uid: str = "") -> str:
     """Stable episode PK: the id a turn of *tenant_id* is written under.
 
     The owner's space keeps the id it always had (chat, turn number, text).
@@ -75,10 +75,11 @@ def _episode_id(session_id: str, turn: int, content: str, tenant_id: str | None 
     second space was ignored by the insert, reported as written, and found
     by recall in the first space only.
     """
-    return episode_ids(session_id, turn, content, tenant_id)[0]
+    return episode_ids(session_id, turn, content, tenant_id, uid)[0]
 
 
-def episode_ids(session_id: str, turn: int, content: str, tenant_id: str | None = None) -> tuple[str, str]:
+def episode_ids(session_id: str, turn: int, content: str, tenant_id: str | None = None,
+                uid: str = "") -> tuple[str, str]:
     """Both ids a turn may be stored under in *tenant_id*: today's first,
     then the other form.
 
@@ -87,11 +88,16 @@ def episode_ids(session_id: str, turn: int, content: str, tenant_id: str | None 
     and may hold ``plain`` rows an older build wrote (an older multi-user
     tenant). Code that looks a turn up by id -- the writer, recovery -- asks
     for both, always together with the row's tenant.
+
+    *uid*: the turn's id (``agent/turn_identity.py``, 2026-12), part of the
+    id when the turn has one: two turns of one chat with the same number and
+    words were one id, and the second was never written. A turn from before
+    ids keeps the id it had.
     """
     from kazma_core.spaces.scope import OWNER_SPACE_ID
 
     tenant = str(tenant_id or OWNER_SPACE_ID)
-    body = f"{session_id}|{turn}|{content[:512]}"
+    body = f"{session_id}|{turn}|{content[:512]}" + (f"|{uid}" if uid else "")
     plain = "e_" + hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
     spaced = "e_" + hashlib.sha256(f"{tenant}\x1f{body}".encode("utf-8")).hexdigest()[:24]
     return (plain, spaced) if tenant == OWNER_SPACE_ID else (spaced, plain)
@@ -166,9 +172,10 @@ def episode_row(
         # pass promotes the session's earlier working turns to episodic.
         effective_tier = "working"
         meta["promote_reason"] = "working_buffer"
+    uid = str(meta.get("turn_uid") or "")  # forget.TURN_UID
     return {
-        "id": _episode_id(session_id, turn_number, content, tenant_id),
-        "ids": episode_ids(session_id, turn_number, content, tenant_id),
+        "id": _episode_id(session_id, turn_number, content, tenant_id, uid),
+        "ids": episode_ids(session_id, turn_number, content, tenant_id, uid),
         "tenant_id": tenant_id,
         "session_id": session_id,
         "turn_number": int(turn_number),
@@ -265,6 +272,7 @@ class DualWriteMirror:
         source: str = "dual_write_mirror",
         created_at: float | None = None,
         metadata: dict[str, Any] | None = None,
+        asked: int | None = None,
     ) -> str | None:
         """Mirror a legacy turn/fact into the V2 ``episodes`` table.
 
@@ -277,7 +285,7 @@ class DualWriteMirror:
         status, eid = self.write_episode(
             session_id=session_id, turn_number=turn_number, user_text=user_text,
             assistant_text=assistant_text, summary_text=summary_text, tenant_id=tenant_id, tier=tier,
-            importance=importance, source=source, created_at=created_at, metadata=metadata,
+            importance=importance, source=source, created_at=created_at, metadata=metadata, asked=asked,
         )
         return eid if status == "written" else None
 
@@ -295,8 +303,12 @@ class DualWriteMirror:
         source: str = "dual_write_mirror",
         created_at: float | None = None,
         metadata: dict[str, Any] | None = None,
+        asked: int | None = None,
     ) -> EpisodeWrite:
         """:meth:`mirror_episode`, saying what happened: ``(status, id)``.
+
+        *asked*: how many times the chat asked this question, when the caller
+        read it from the stored chat (turn reconcile; ``forget.refuses_write``).
 
         A failed write is ``failed``, never the same None as a refusal (Memory
         audit M12): the post-turn pipeline counted a turn whose episode was
@@ -333,7 +345,7 @@ class DualWriteMirror:
             # (plan U1, memory/forget.py): nothing is written -- not the row,
             # and not the embedding, remote vector or mirror below, which run
             # even when the insert is ignored. Every episode write reaches this.
-            from kazma_core.memory.forget import chat_keys, refuses_write
+            from kazma_core.memory.forget import chat_keys, refuses_write, turn_uid_of
 
             # Every id of the chat (a chat-store read): outside the lock that
             # serializes the local writes.
@@ -355,6 +367,10 @@ class DualWriteMirror:
                     turn_number=row["turn_number"],
                     user_text=row["user_text"],
                     keys=keys,
+                    asked=asked,
+                    # The turn's id, when its writer knows it (2026-12): the
+                    # ledger names a turn by it, never by its number.
+                    turn_uid=turn_uid_of(meta),
                 )
                 if refused:
                     logger.debug("[dual_write] turn kept out of memory by the user: %s", eid)

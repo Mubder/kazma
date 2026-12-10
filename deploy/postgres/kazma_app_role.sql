@@ -5,8 +5,10 @@
 -- What it does, in one transaction, safe to run again:
 --   * creates the login role kazma_app (not a superuser, may not create
 --     roles; may create databases, which the weekly restore rehearsal needs
---     for its scratch copy -- drop CREATEDB and turn the rehearsal off if you
---     prefer: backups.pg.restore_rehearsal = false);
+--     for its scratch copy and Spaces' second lock for its reference schema
+--     (S4-01) -- drop CREATEDB only with the rehearsal off
+--     (backups.pg.restore_rehearsal = false) and the second lock not asked
+--     for: without it the lock never lets a second person in);
 --   * makes kazma_app the owner of this database, its public schema and
 --     every table, sequence, view and function in it, so Kazma can still
 --     create and change its own tables;

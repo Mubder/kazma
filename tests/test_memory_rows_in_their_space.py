@@ -24,7 +24,7 @@ from kazma_core.spaces import scope
 from kazma_core.spaces.row_work import Door, install_statements, row_statements, statements_of
 from kazma_core.spaces.scope import bind_scope, install_work
 
-from tests._as_request import lock_armed, not_armed
+from tests._as_request import lock_armed, not_armed, spaces_off
 
 # ── the rule: a row Kazma keeps for itself ───────────────────────────────
 
@@ -289,8 +289,7 @@ def test_a_refused_read_is_never_nothing_found(mirror: Any, monkeypatch: pytest.
     args = (["e1"],) if method.startswith("fetch") else ("trip to kuwait",)
     # Spaces off and nothing armed: as before. Its own state, whatever the
     # suite runs as (KAZMA_TEST_SECOND_LOCK=armed arms every test).
-    not_armed(monkeypatch)
-    monkeypatch.setattr(scope, "_enforced", False)
+    spaces_off(monkeypatch)
     assert ask(*args, tenant_id="family") == [], "Spaces off: as before"
     # Armed, Spaces not enforced: a refusal is one (S4-01 step 3 review M3).
     lock_armed(monkeypatch, True)
@@ -710,8 +709,9 @@ def test_a_mirrored_fact_is_gone_only_from_its_own_space_on_postgres(real_mirror
 
     # Unarmed, the delete sees a copy kept under another space and says so.
     # Armed, that copy is out of the door's sight and the delete reads gone:
-    # that no copy is held under another space is step 6's arming proof (0b
-    # delta review L-b).
+    # so the arming proof refuses to arm while a copy is held under another
+    # space than its local row's (0b delta review L-b; memory.copy_spaces,
+    # tests/test_pg_second_lock_arming.py).
     not_armed(monkeypatch)
 
     fact = f"s401-{uuid.uuid4().hex[:12]}"
@@ -732,7 +732,7 @@ def test_spaces_off_a_mirrored_fact_is_deleted_by_id_on_postgres(real_mirror: An
                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
     """0b review L1, on Postgres: with Spaces off the delete is by id, as
     before 0b, whatever tenant string the copy was written under."""
-    not_armed(monkeypatch)  # Spaces off: a tenant of no space's shape ("telegram:42") reads as before
+    spaces_off(monkeypatch)  # a tenant of no space's shape ("telegram:42") reads as before
     fact = f"s401-{uuid.uuid4().hex[:12]}"
     assert real_mirror.mirror_belief(_fact(fact, "telegram:42")) is True
     assert real_mirror.delete_belief(fact, tenant_id="default") is True

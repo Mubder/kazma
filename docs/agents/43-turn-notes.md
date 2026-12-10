@@ -28,6 +28,9 @@ clarify-only lock, a notice to repeat verbatim).
   literal in the producing module), fails on a registered opening nothing
   writes, and fails on a kind with no producer -- each with a negative
   control. A note that must persist must not begin with a registered opening.
+- The iteration-0 workbench note (`UI WORKBENCH:`) is retired (stage 6).
+  It told the model to open a plan fence, and the hop that ran a fence
+  with no tool calls is gone. An older checkpoint's copy is still stripped.
 - **A retired kind is still stripped, and nothing writes it**
   (`turn_notes.RETIRED_TURN_NOTE_KINDS`). The procedural store's tool
   tallies ("file_read (C=0.99, n=812)") are no longer added before a reply
@@ -53,8 +56,9 @@ clarify-only lock, a notice to repeat verbatim).
   chat store, the chat's title, the language lock and the Knowledge lookup
   all took "The user has this file open in the IDE: ..." as the user's words.
 - **The gateway rebuilds a turn on its history through
-  `_rebuild_turn_messages`**, which keeps the turn's own notes (the §25
-  continue context was dropped whenever the chat had history) and its
+  `_rebuild_turn_messages`**, which keeps the turn's own notes (until
+  2026-09-29 a note the turn already held was dropped whenever the chat had
+  history) and its
   message's parts (a photo for a vision model reached it as the printed list,
   base64 and all).
 - **Prompt cache:** every turn note except the environment block is dynamic

@@ -33,6 +33,7 @@ import logging
 import sqlite3
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from kazma_core.spaces.scope import space_named_or_bound
@@ -49,6 +50,7 @@ __all__ = [
     "health",
     "keys_detail",
     "journaled_seqs",
+    "keep_later_forgets",
     "mark_applied",
     "pending",
     "queue_remote_delete",
@@ -104,8 +106,12 @@ class Entry:
     question_sha: str
     episode_id: str
     summary_id: str
-    #: A ``rewind``'s questions: JSON ``{turn: question_sha}`` (FA-102).
+    #: A ``rewind``'s questions: JSON ``{turn: question_sha}`` (FA-102), or
+    #: ``{turn: [question_sha, turn_uid]}`` since 2026-12.
     detail: str = ""
+    #: The forgotten turn's id (``agent/turn_identity.py``, 2026-12); ""
+    #: for a turn from before ids, or an entry from before.
+    turn_uid: str = ""
 
 
 def _connect() -> sqlite3.Connection:
@@ -120,13 +126,15 @@ def _connect() -> sqlite3.Connection:
         conn.execute(ddl)
     from kazma_core.db.sqlite_columns import add_missing_columns
 
-    add_missing_columns(conn, "forget_journal", [("detail", "TEXT NOT NULL DEFAULT ''")])
+    add_missing_columns(conn, "forget_journal", [("detail", "TEXT NOT NULL DEFAULT ''"),
+                                                 ("turn_uid", "TEXT NOT NULL DEFAULT ''")])
     return conn
 
 
 def append(
     kind: str, *, tenant_id: str, session_key: str = "", turn_number: int = 0,
     question_sha: str = "", episode_id: str = "", summary_id: str = "", detail: str = "",
+    turn_uid: str = "",
 ) -> int:
     """Record a forget before it changes anything; its sequence number.
 
@@ -138,9 +146,9 @@ def append(
     try:
         cur = conn.execute(
             "INSERT INTO forget_journal (at, kind, tenant_id, session_key, turn_number, question_sha, "
-            "episode_id, summary_id, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "episode_id, summary_id, detail, turn_uid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (time.time(), kind, space_named_or_bound(tenant_id), session_key or "", int(turn_number or 0),
-             question_sha or "", episode_id or "", summary_id or "", detail or ""),
+             question_sha or "", episode_id or "", summary_id or "", detail or "", turn_uid or ""),
         )
         return int(cur.lastrowid)
     finally:
@@ -150,6 +158,32 @@ def append(
 def keys_detail(keys: list[str]) -> str:
     """The ``detail`` of an entry of :data:`_KEYED_KINDS`: the chat's keys."""
     return json.dumps({"keys": [k for k in dict.fromkeys(keys) if k]})
+
+
+def chat_detail(keys: list[str], turns: list[tuple[int, str, str]]) -> str:
+    """The ``detail`` of a ``chat`` entry: the chat's keys (:func:`keys_detail`)
+    and every turn the chat had said by then (turn number, question hash,
+    turn id), which its replay ledgers whether or not the restored copy holds
+    them (2026-12)."""
+    try:
+        data = json.loads(keys_detail(keys) or "{}")
+    except (TypeError, ValueError):
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    data["turns"] = [[int(t), str(sha), str(uid)] for t, sha, uid in turns]
+    return json.dumps(data)
+
+
+def _entry_turns(e: Entry) -> list[tuple[int, str, str]]:
+    """The turns a ``chat`` entry recorded (:func:`chat_detail`); [] for an
+    entry from before 2026-12."""
+    try:
+        data = json.loads(e.detail or "{}")
+    except (TypeError, ValueError):
+        return []
+    turns = data.get("turns") if isinstance(data, dict) else None
+    return [(int(t[0]), str(t[1]), str(t[2])) for t in turns or []
+            if isinstance(t, list) and len(t) == 3]
 
 
 def entry_keys(e: Entry) -> list[str]:
@@ -167,8 +201,12 @@ def entry_keys(e: Entry) -> list[str]:
         if isinstance(data, dict) and isinstance(data.get("keys"), list):
             recorded = [str(k) for k in data["keys"] if k]
     from kazma_core.memory.forget import chat_keys
+    from kazma_core.spaces.scope import space_of_record
 
-    return list(dict.fromkeys([*recorded, *chat_keys(e.session_key), e.session_key]))
+    # The entry's own space's copies (2026-12): another space's chat under
+    # the same id is not this forget's.
+    return list(dict.fromkeys([*recorded, *chat_keys(e.session_key, tenant_id=space_of_record(e.tenant_id)),
+                               e.session_key]))
 
 
 def _entries(*, kinds: tuple[str, ...] = KINDS, since: float = 0.0) -> list[Entry]:
@@ -177,13 +215,13 @@ def _entries(*, kinds: tuple[str, ...] = KINDS, since: float = 0.0) -> list[Entr
         marks = ",".join("?" for _ in kinds)
         rows = conn.execute(
             "SELECT seq, at, kind, tenant_id, session_key, turn_number, question_sha, episode_id, summary_id, "
-            f"detail FROM forget_journal WHERE kind IN ({marks}) AND at >= ? ORDER BY seq",
+            f"detail, turn_uid FROM forget_journal WHERE kind IN ({marks}) AND at >= ? ORDER BY seq",
             (*kinds, float(since)),
         ).fetchall()
     finally:
         conn.close()
     return [Entry(int(r[0]), float(r[1]), str(r[2]), str(r[3]), str(r[4]), int(r[5]), str(r[6]),
-                  str(r[7]), str(r[8]), str(r[9] or "")) for r in rows]
+                  str(r[7]), str(r[8]), str(r[9] or ""), str(r[10] or "")) for r in rows]
 
 
 def forgotten_summaries(tenant_id: str) -> set[str]:
@@ -304,7 +342,8 @@ def journaled_seqs() -> list[int]:
     path = memory_forget_journal_db()
     if not os.path.exists(path):
         return []
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    from kazma_core.db.sqlite_session import connect_read_only
+    conn = connect_read_only(path)
     try:
         return [int(r[0]) for r in conn.execute("SELECT seq FROM forget_journal ORDER BY seq")]
     except sqlite3.OperationalError as exc:
@@ -313,6 +352,99 @@ def journaled_seqs() -> list[int]:
         raise
     finally:
         conn.close()
+
+
+#: What an entry says, never its sequence number: two copies of the journal
+#: number their entries alike only while one is the other's beginning.
+_ENTRY_COLUMNS = ("at", "kind", "tenant_id", "session_key", "turn_number", "question_sha", "episode_id",
+                  "summary_id", "detail", "turn_uid")
+
+
+def _journal_rows(conn: sqlite3.Connection) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+    """``(entries as (seq, *_ENTRY_COLUMNS), remote deletes waiting)`` of a
+    journal file, whatever its age (a column it lacks reads as '')."""
+    have = {str(r[1]) for r in conn.execute("PRAGMA table_info(forget_journal)")}
+    if not have:
+        return [], []
+    picked = ", ".join(c if c in have else "''" for c in _ENTRY_COLUMNS)
+    rows = [tuple(r) for r in conn.execute(f"SELECT seq, {picked} FROM forget_journal ORDER BY seq")]  # nosec B608 - column names from the constant tuple
+    try:
+        remote = [tuple(r) for r in conn.execute(
+            "SELECT item_id, tenant_id, added_at, attempts FROM forget_remote_pending")]
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc):
+            raise
+        remote = []
+    return rows, remote
+
+
+def keep_later_forgets(installed: str | Path, current: str | Path) -> int:
+    """Carry into the journal *installed* -- an older copy a restore or an
+    import puts in place: a backup's, a bundle's -- every forget the journal
+    *current* (the one in place now) holds and it lacks, in order, and the
+    remote deletes still waiting. How many forgets were carried.
+
+    A universal restore or a migration bundle brought back the journal as it
+    was when the copy was taken (2026-12): every forget made since was gone
+    from it, the memory restored with it held those turns whole, and nothing
+    said so. Carried, each is pending for the memory database restored with
+    the journal (its applied marks end where the copy does) and is applied
+    when Kazma starts on it. A carried entry keeps its number when that is
+    past every number of *installed*, as it is when the copy is this
+    journal's own beginning; otherwise it and every one after it are
+    numbered on, so the order holds.
+
+    *current* is only read. Raises when either cannot be read or written:
+    the caller says the forgets were not carried and installs nothing."""
+    from kazma_core.db.sqlite_session import connect_read_only
+
+    if not Path(current).is_file():
+        return 0
+    src = connect_read_only(str(current))
+    try:
+        rows, remote = _journal_rows(src)
+    finally:
+        src.close()
+    if not rows and not remote:
+        return 0
+    dst = sqlite3.connect(str(installed), timeout=30)
+    try:
+        for ddl in _SCHEMA:
+            dst.execute(ddl)
+        from kazma_core.db.sqlite_columns import add_missing_columns
+
+        add_missing_columns(dst, "forget_journal", [("detail", "TEXT NOT NULL DEFAULT ''"),
+                                                    ("turn_uid", "TEXT NOT NULL DEFAULT ''")])
+        dst.commit()
+        held_rows, _held_remote = _journal_rows(dst)
+        held = {r[1:] for r in held_rows}
+        top = max((int(r[0]) for r in held_rows), default=0)
+        marks = ", ".join("?" for _ in _ENTRY_COLUMNS)
+        carried = 0
+        numbered_on = False
+        with dst:
+            for row in rows:
+                if row[1:] in held:
+                    continue
+                seq = int(row[0])
+                if numbered_on or seq <= top:
+                    numbered_on = True
+                    dst.execute(f"INSERT INTO forget_journal ({', '.join(_ENTRY_COLUMNS)}) VALUES ({marks})",  # nosec B608 - constants only
+                                row[1:])
+                else:
+                    dst.execute(f"INSERT INTO forget_journal (seq, {', '.join(_ENTRY_COLUMNS)}) "  # nosec B608 - constants only
+                                f"VALUES (?, {marks})", row)
+                    top = seq
+                held.add(row[1:])
+                carried += 1
+            dst.executemany("INSERT OR IGNORE INTO forget_remote_pending (item_id, tenant_id, added_at, attempts) "
+                            "VALUES (?, ?, ?, ?)", remote)
+    finally:
+        dst.close()
+    if carried:
+        logger.warning("[forget_journal] %d forget(s) made after the copy being put in place were kept in it; "
+                       "they are applied to the memory it brings", carried)
+    return carried
 
 
 def mark_applied(conn: sqlite3.Connection, seq: int | None) -> None:
@@ -340,12 +472,12 @@ def _apply(conn: sqlite3.Connection, e: Entry) -> None:
         forget.replay_rewind(conn, e)
     elif e.kind == "chat":
         out = forget.forget_chat(e.session_key, tenant_id=e.tenant_id, conn=conn, journal=False,
-                                 keys=entry_keys(e))
+                                 keys=entry_keys(e), turns=_entry_turns(e), at=e.at)
         if not out.get("ok") and out.get("error") != "chat required":
             raise RuntimeError(f"forget of chat {e.session_key} failed: {out}")
     elif e.kind in ("keep_out", "remember"):
         forget.set_chat_remembered(e.session_key, e.kind == "remember", tenant_id=e.tenant_id,
-                                   conn=conn, journal=False, keys=entry_keys(e))
+                                   conn=conn, journal=False, keys=entry_keys(e), at=e.at)
     elif e.kind == "mentions":
         forget.replay_mentions(conn, e)
     elif e.kind == "entry":
@@ -384,14 +516,18 @@ def _still_a_member(e: Entry) -> bool:
 _FAILURES: dict[int, tuple[str, float]] = {}
 
 
-def apply_pending(conn: sqlite3.Connection | None = None, *, limit: int = 200) -> dict[str, Any]:
+def apply_pending(conn: sqlite3.Connection | None = None, *, limit: int | None = None) -> dict[str, Any]:
     """Apply, in order, the entries the memory database has not.
 
     An entry that fails stays pending, and so does every later entry of the
     same chat (order matters there: a keep-out and the "remember" after it);
     the entries of other chats are applied (the memory framework audit's F11:
-    one failing entry held every forget behind it, and nothing said so). At
-    most *limit* entries are tried a pass; what is left is in
+    one failing entry held every forget behind it, and nothing said so).
+
+    Every pending entry is tried in one pass (2026-12): 200 a pass left a
+    restored older copy answering with what the user had taken back for a
+    15-minute pass per 200 forgets after the first, while recall read it.
+    *limit* bounds a caller that wants fewer; what is left is in
     :func:`health`.
     """
     from kazma_core.memory.forget import _open
@@ -405,7 +541,7 @@ def apply_pending(conn: sqlite3.Connection | None = None, *, limit: int = 200) -
         todo = pending(conn)
         tried = 0
         for e in todo:
-            if tried >= limit:
+            if limit is not None and tried >= limit:
                 break
             keys = set(entry_keys(e))
             if keys & waiting:
@@ -511,7 +647,8 @@ def health(memory_db: str | None = None) -> dict[str, Any]:
     if not os.path.exists(path):
         return out
     now = time.time()
-    jconn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    from kazma_core.db.sqlite_session import connect_read_only
+    jconn = connect_read_only(path)
     try:
         rows = jconn.execute("SELECT seq, at, kind FROM forget_journal ORDER BY seq").fetchall()
         remote = jconn.execute("SELECT COUNT(*), MIN(added_at) FROM forget_remote_pending").fetchone()
@@ -528,7 +665,8 @@ def health(memory_db: str | None = None) -> dict[str, Any]:
     mpath = memory_db or str(primary_memory_db())
     applied: set[int] = set()
     if os.path.exists(mpath):
-        mconn = sqlite3.connect(f"file:{mpath}?mode=ro", uri=True)
+        from kazma_core.db.sqlite_session import connect_read_only
+        mconn = connect_read_only(mpath)
         try:
             applied = {int(r[0]) for r in mconn.execute("SELECT seq FROM memory_forget_applied")}
         except sqlite3.OperationalError as exc:

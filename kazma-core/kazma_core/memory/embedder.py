@@ -59,6 +59,10 @@ __all__ = [
     "get_embedding_dim",
     "get_embedding_model_name",
     "get_embedder_status",
+    "pending_model_switch",
+    "scaled_cosine_distance",
+    "scaled_similarity",
+    "scaled_unit_l2",
     "reset_embedder",
     "resolve_unix_timestamp",
     "serialize_f32_embedding",
@@ -80,10 +84,98 @@ DEFAULT_PROVIDER = "local"
 #: commit), so the library's own choice of file is left as it is.
 DEFAULT_MODEL_REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
 
+#: The Light profile's model (2026-12, the owner: setup offers "a smaller one
+#: in case their PC can't handle this one"): 97M parameters and 384
+#: dimensions against bge-m3's 568M and 1024, Apache-2.0, Arabic among its
+#: 52 languages of full support. Measured against bge-m3 on Kazma's memory
+#: benchmarks in English and Arabic, with what it loses:
+#: ``docs/plans/EMBEDDER_LIGHT_2026-12.md``. Never a default: an install uses
+#: it only when its operator chooses Light (``embedding_profiles``).
+LIGHT_MODEL = "ibm-granite/granite-embedding-97m-multilingual-r2"
+LIGHT_DIM = 384
+#: The commit measured (2026-12-01); every load, download and cache check of
+#: the Light model names it, as for ``DEFAULT_MODEL`` (§21c).
+LIGHT_MODEL_REVISION = "835ad14087e140460703cf0fae09f97d469d65c2"
+
 #: The models Kazma ships, with their pinned commits. A model the owner
 #: configured that is not here loads unpinned, unless they give a revision
 #: (``KAZMA_EMBED_REVISION`` / ``memory.embedding.revision``).
-_PINNED_REVISIONS: dict[str, str] = {DEFAULT_MODEL: DEFAULT_MODEL_REVISION}
+_PINNED_REVISIONS: dict[str, str] = {
+    DEFAULT_MODEL: DEFAULT_MODEL_REVISION,
+    LIGHT_MODEL: LIGHT_MODEL_REVISION,
+}
+
+#: How much narrower a shipped model's similarity scale is than bge-m3's:
+#: the a of the map c -> a*c + (1 - a) that puts the cosine its unrelated
+#: memories reach where bge-m3's is (0.515), from its own vectors before any
+#: question is scored (``scripts/embedder_compare.py``'s calibration: the
+#: Light model's unrelated memories reach 0.8133, so a = 0.485 / 0.1867).
+#: Values outside recall that were set on bge-m3's scale are read on the
+#: running model's through it (:func:`scaled_cosine_distance`,
+#: :func:`scaled_similarity`, :func:`scaled_unit_l2`): topic drift, the entity
+#: merge and the roll-ups' bar floor, measured both ways with the Light model
+#: (``docs/plans/EMBEDDER_LIGHT_2026-12.md`` section 7). 1 for bge-m3 and any
+#: model not measured: its values are bge-m3's as they always were.
+_SIMILARITY_SCALES: dict[str, float] = {LIGHT_MODEL: 2.5977}
+
+#: Topic drift's own scale: the distance between two messages of a
+#: conversation sits elsewhere on a model's scale than unrelated memories do,
+#: and one number over-corrected it (the 7c0449138 review, Low 1: Light's
+#: messages lie at a median 0.29 where bge-m3's lie at 0.64, so at 0.55 / 2.60
+#: it flagged 97-100 % of the benchmark's message pairs against bge-m3's
+#: 86-94 %). Measured where the value acts: 0.2496 is the distance at which
+#: the Light model flags as many of those 450 pairs as bge-m3 does at 0.55
+#: (89.8 %; each set then 88-91 %), and 0.55 / 0.2496 = 2.2033
+#: (``scripts/embedder_compare.py thresholds``, ``drift.all.drift_scale``).
+#: A model not here reads drift on its similarity scale.
+_DISTANCE_SCALES: dict[str, float] = {LIGHT_MODEL: 2.2033}
+
+
+def _model_named(model: str | None) -> str:
+    return str(model if model is not None else get_embedding_model_name()).strip()
+
+
+def _similarity_scale(model: str | None = None) -> float:
+    """The scale of *model* (default: the running one) against bge-m3's."""
+    return float(_SIMILARITY_SCALES.get(_model_named(model), 1.0))
+
+
+def scaled_cosine_distance(distance: float, model: str | None = None) -> float:
+    """A cosine distance (1 - c) between two messages, set on bge-m3's scale
+    (topic drift), on *model*'s: divided by the model's measured drift scale,
+    or by its similarity scale when drift was not measured for it."""
+    name = _model_named(model)
+    return float(distance) / float(_DISTANCE_SCALES.get(name) or _similarity_scale(name))
+
+
+def scaled_similarity(similarity: float, model: str | None = None) -> float:
+    """A cosine similarity set on bge-m3's scale, on *model*'s."""
+    return 1.0 - (1.0 - float(similarity)) / _similarity_scale(model)
+
+
+def scaled_unit_l2(distance: float, model: str | None = None) -> float:
+    """An L2 distance of unit vectors set on bge-m3's scale, on *model*'s
+    (its square is twice the cosine distance: divided by sqrt(a))."""
+    return float(distance) / _similarity_scale(model) ** 0.5
+
+
+#: The number type a shipped model is loaded in, where the library would
+#: choose another. The Light model's weights are stored in bfloat16, and
+#: sentence-transformers loads a model in the type its config names: on a
+#: CPU without bfloat16 arithmetic every number is emulated (2026-11:
+#: Qwen3-4B took 5.1 s a question in bfloat16 against 1.4 s in float32), and
+#: its vectors are not the float32 ones Kazma measured. bge-m3's weights are
+#: float32 already: its load is left as it always was.
+_LOAD_DTYPES: dict[str, str] = {LIGHT_MODEL: "float32"}
+
+
+def _load_kwargs(model_name: str) -> dict[str, Any]:
+    """The keyword arguments a shipped model is loaded with besides its
+    revision: its number type (:data:`_LOAD_DTYPES`, by name: transformers
+    reads ``"float32"`` as ``torch.float32``, and naming it here imports no
+    torch); {} for any other model, whose load stays the library's."""
+    dtype = _LOAD_DTYPES.get(str(model_name or "").strip())
+    return {"model_kwargs": {"dtype": dtype}} if dtype else {}
 
 
 def _model_revision(model_name: str, configured: str | None = None) -> str | None:
@@ -330,7 +422,8 @@ class LocalSentenceTransformerEmbedder:
             try:
                 from sentence_transformers import SentenceTransformer
 
-                self._model = SentenceTransformer(self._model_name, revision=self._revision)
+                self._model = SentenceTransformer(self._model_name, revision=self._revision,
+                                                  **_load_kwargs(self._model_name))
                 logger.info("[Embedder:local] Loaded %s (revision %s)", self._model_name,
                             self._revision or "unpinned")
             except ImportError:
@@ -345,6 +438,11 @@ class LocalSentenceTransformerEmbedder:
     @property
     def dim(self) -> int:
         return self._dim
+
+    @property
+    def model_name(self) -> str:
+        """The model this embedder loads (its vectors are this model's)."""
+        return self._model_name
 
     def encode(self, text: str) -> list[float]:
         short = len(text) <= _SHORT_TEXT_CHARS
@@ -452,6 +550,11 @@ class OpenAICompatibleEmbedder:
     def dim(self) -> int:
         return self._dim
 
+    @property
+    def model_name(self) -> str:
+        """The model the endpoint is asked for (its vectors are this model's)."""
+        return self._model
+
     def encode(self, text: str) -> list[float]:
         """Embed a single text via the remote endpoint.
 
@@ -557,34 +660,43 @@ def _read_embedding_config() -> dict[str, Any]:
 
     Returns a dict with keys: provider, model, dim, base_url, api_key.
     """
-    cfg: dict[str, Any] = {}
+    yaml_cfg: dict[str, Any] = {}
 
     # From kazma.yaml (memory.embedding block): the install's file, parsed
     # once per version -- this runs several times per recall.
     try:
         from kazma_core.config_loader import install_yaml_section
 
-        cfg = install_yaml_section("memory", "embedding")
+        yaml_cfg = install_yaml_section("memory", "embedding")
     except Exception:
         logger.debug("[Embedder] kazma.yaml embedding block unreadable", exc_info=True)
 
     # From ConfigStore (Web UI Embedder settings page) — wins over yaml.
-    cfg = {**cfg, **_store_embedding_overrides()}
+    store = _store_embedding_overrides()
+    cfg = {**yaml_cfg, **store}
 
     provider = (
         os.environ.get("KAZMA_EMBED_PROVIDER", "")
         or cfg.get("provider", DEFAULT_PROVIDER)
     ).strip().lower()
-    model = (
-        os.environ.get("KAZMA_EMBED_MODEL", "")
-        or os.environ.get("KAZMA_VECTOR_MODEL", "")
-        or cfg.get("model", DEFAULT_MODEL)
-    )
+    env_model = os.environ.get("KAZMA_EMBED_MODEL", "") or os.environ.get("KAZMA_VECTOR_MODEL", "")
+    model = env_model or cfg.get("model", DEFAULT_MODEL)
     # A revision the owner gave for the model (a commit, tag or branch); none
-    # means Kazma's pin of a model it ships (``_model_revision``).
-    revision = str(
-        os.environ.get("KAZMA_EMBED_REVISION", "") or cfg.get("revision", "") or ""
-    ).strip()
+    # means Kazma's pin of a model it ships (``_model_revision``). A revision
+    # names a commit of ONE model, so it is read from the place that named the
+    # model, never carried to a model named elsewhere (2026-12 review: a
+    # revision in kazma.yaml or KAZMA_EMBED_REVISION, given for bge-m3, would
+    # have loaded the Light model chosen in Settings at bge-m3's commit). The
+    # variable goes with the variable's model, or with the operator's own
+    # files when no variable names one; Settings' revision with Settings' model.
+    env_revision = os.environ.get("KAZMA_EMBED_REVISION", "")
+    if env_model:
+        revision = env_revision
+    elif store.get("model"):
+        revision = store.get("revision", "")
+    else:
+        revision = env_revision or yaml_cfg.get("revision", "")
+    revision = str(revision or "").strip()
     dim = cfg.get("dim", DEFAULT_DIM)
     try:
         dim = int(os.environ.get("KAZMA_EMBED_DIM", "") or dim)
@@ -651,12 +763,22 @@ def get_embedding_config() -> dict[str, Any]:
 
 
 def get_embedding_model_name() -> str:
-    """Return the resolved embedding model name (no side effects).
+    """The model whose vectors this process makes (no side effects, no load).
 
-    Used to stamp ``embedding_model_version`` on new rows so existing
-    databases (whose column DEFAULT predates a model switch) stay accurate.
+    Used to stamp ``embedding_model_version`` on new rows, and by recall and
+    the repair pass to tell which stored vectors they can compare. It names
+    the embedder this process has built (:func:`_active_model_name`), else the
+    one it would build (:func:`_plan_embedder`) -- never only the saved
+    setting: between a Save on the Embedder page and the restart, the running
+    model kept making bge-m3's vectors while every new row, recall's filter
+    and the 15-minute repair named the saved model, so recall compared none
+    of the old rows and the repair re-stamped them all (2026-12 review). A
+    Knowledge vector names its embedder instance for the same reason (§24 F).
     """
-    return _read_embedding_config()["model"]
+    running = _active_model_name()
+    if running is not None:
+        return running
+    return str(_plan_embedder(_read_embedding_config())["model"])
 
 
 def get_embedder_status() -> dict[str, Any]:
@@ -673,9 +795,7 @@ def get_embedder_status() -> dict[str, Any]:
         active = {
             "class": type(_embedder).__name__,
             "dim": getattr(_embedder, "dim", None),
-            "model": getattr(_embedder, "_model_name", None)
-            or getattr(_embedder, "_model", None)
-            or None,
+            "model": _active_model_name(),
         }
     return {"config": config, "active": active}
 
@@ -733,7 +853,7 @@ def download_local_model(model_name: str = DEFAULT_MODEL) -> None:
     """
     from sentence_transformers import SentenceTransformer
 
-    SentenceTransformer(model_name, revision=_model_revision(model_name))
+    SentenceTransformer(model_name, revision=_model_revision(model_name), **_load_kwargs(model_name))
 
 
 def _model_in_hf_cache(model_name: str, revision: str | None) -> bool:
@@ -768,116 +888,147 @@ def get_embedder() -> Embedder | None:
         return _create_embedder()
 
 
+_REMOTE_PROVIDERS = ("openai-compatible", "openai", "nim", "remote", "voyage")
+
+
+def _plan_embedder(cfg: dict[str, Any]) -> dict[str, Any]:
+    """What :func:`_create_embedder` builds for *cfg*, decided once: the kind
+    (``remote`` / ``local``), the model and its size, the revision, and why a
+    configured remote fell back to the local default (``fell_back``).
+
+    The model name every vector is stamped with comes from here too
+    (:func:`get_embedding_model_name` before an embedder is built), so a
+    remote config that falls back never names the remote model on bge-m3's
+    vectors.
+
+    When a remote provider is configured but missing ``base_url``/API key,
+    the plan is the **default local model** (``BAAI/bge-m3`` / 1024-d), not
+    the remote model name. Previously we kept ``nvidia/nv-embed-v1`` and
+    tried to load it via sentence-transformers, which fails (gated HF repo)
+    and silently kills store + per-turn recall.
+    """
+    provider = cfg["provider"]
+    why = ""
+    if provider in _REMOTE_PROVIDERS:
+        # Allow common NVIDIA/OpenAI env aliases when api_key_env is unset.
+        api_key = (cfg.get("api_key") or "").strip()
+        if not api_key:
+            for env_name in ("KAZMA_EMBED_API_KEY", "NVIDIA_API_KEY", "NGC_API_KEY", "OPENAI_API_KEY"):
+                api_key = os.environ.get(env_name, "").strip()
+                if api_key:
+                    break
+        base_url = (cfg.get("base_url") or "").strip()
+        if not base_url:
+            why = "no_base_url"
+        elif not api_key:
+            why = "no_api_key"
+        else:
+            return {"kind": "remote", "provider": provider, "model": cfg["model"], "dim": cfg["dim"],
+                    "revision": None, "base_url": base_url, "api_key": api_key, "fell_back": False, "why": ""}
+    elif provider not in ("local", ""):
+        why = "unknown_provider"
+    if why:
+        # Critical: when leaving a remote config, do NOT keep the remote
+        # model name (e.g. nvidia/nv-embed-v1) -- ST would try to download a
+        # gated HF model and every encode returns []. A configured revision
+        # was the remote model's.
+        return {"kind": "local", "provider": provider, "model": DEFAULT_MODEL, "dim": DEFAULT_DIM,
+                "revision": None, "fell_back": True, "why": why}
+    return {"kind": "local", "provider": provider, "model": cfg.get("model") or DEFAULT_MODEL,
+            "dim": int(cfg.get("dim") or DEFAULT_DIM), "revision": cfg.get("revision") or None,
+            "fell_back": False, "why": ""}
+
+
 def _create_embedder() -> Embedder | None:
     """Build the shared Embedder singleton (callers hold ``_embedder_lock``).
 
-    Reads config once, instantiates the right provider, caches it. All
-    vector backends MUST use this function so the model/endpoint is never
-    loaded twice. Returns None if the provider can't initialize (the
-    callers already handle None gracefully).
-
-    When a remote provider is configured but missing ``base_url``/API key,
-    fall back to the **default local model** (``BAAI/bge-m3`` / 1024-d),
-    not the remote model name. Previously we kept ``nvidia/nv-embed-v1`` and
-    tried to load it via sentence-transformers, which fails (gated HF repo)
-    and silently kills store + per-turn recall.
+    Reads config once, instantiates the right provider (:func:`_plan_embedder`),
+    caches it. All vector backends MUST use this function so the
+    model/endpoint is never loaded twice. Returns None if the provider can't
+    initialize (the callers already handle None gracefully).
     """
     global _embedder
     if _embedder is not None:
         return _embedder
 
     cfg = _read_embedding_config()
-    provider = cfg["provider"]
-    remote_providers = ("openai-compatible", "openai", "nim", "remote", "voyage")
-    fell_back_from_remote = False
-
-    if provider in remote_providers:
-        # Allow common NVIDIA/OpenAI env aliases when api_key_env is unset.
-        api_key = (cfg.get("api_key") or "").strip()
-        if not api_key:
-            for env_name in (
-                "KAZMA_EMBED_API_KEY",
-                "NVIDIA_API_KEY",
-                "NGC_API_KEY",
-                "OPENAI_API_KEY",
-            ):
-                api_key = os.environ.get(env_name, "").strip()
-                if api_key:
-                    break
-        base_url = (cfg.get("base_url") or "").strip()
-        if not base_url:
-            logger.warning(
-                "[Embedder] provider=%s but base_url is empty — falling back to local %s",
-                provider,
-                DEFAULT_MODEL,
-            )
-            fell_back_from_remote = True
-        elif not api_key:
-            logger.warning(
-                "[Embedder] provider=%s but api_key is empty "
-                "(set %s or NVIDIA_API_KEY) — falling back to local %s",
-                provider,
-                cfg.get("api_key_env") or "KAZMA_EMBED_API_KEY",
-                DEFAULT_MODEL,
-            )
-            fell_back_from_remote = True
-        else:
-            _embedder = OpenAICompatibleEmbedder(
-                base_url=base_url,
-                api_key=api_key,
-                model=cfg["model"],
-                dim=cfg["dim"],
-            )
-            logger.info(
-                "[Embedder] Using openai-compatible: %s (dim=%d, base=%s)",
-                cfg["model"], cfg["dim"], base_url,
-            )
-            return _embedder
-
-    # Default / fallback: local sentence-transformers.
-    if provider not in ("local", "") and provider not in remote_providers:
-        logger.warning(
-            "[Embedder] Unknown provider '%s' — falling back to local. "
-            "Valid: local, openai-compatible", provider,
+    plan = _plan_embedder(cfg)
+    if plan["kind"] == "remote":
+        _embedder = OpenAICompatibleEmbedder(
+            base_url=plan["base_url"], api_key=plan["api_key"], model=plan["model"], dim=plan["dim"],
         )
-        fell_back_from_remote = True
-
-    # Critical: when leaving a remote config, do NOT keep the remote model
-    # name (e.g. nvidia/nv-embed-v1) — ST will try to download a gated HF
-    # model and every encode returns [].
-    if fell_back_from_remote or provider in remote_providers:
-        local_model = DEFAULT_MODEL
-        local_dim = DEFAULT_DIM
-        local_revision = None  # a configured revision was the remote model's
-    else:
-        local_model = cfg.get("model") or DEFAULT_MODEL
-        local_dim = int(cfg.get("dim") or DEFAULT_DIM)
-        local_revision = cfg.get("revision") or None
+        logger.info("[Embedder] Using openai-compatible: %s (dim=%d, base=%s)",
+                    plan["model"], plan["dim"], plan["base_url"])
+        return _embedder
+    if plan["why"] == "no_base_url":
+        logger.warning("[Embedder] provider=%s but base_url is empty — falling back to local %s",
+                       plan["provider"], DEFAULT_MODEL)
+    elif plan["why"] == "no_api_key":
+        logger.warning("[Embedder] provider=%s but api_key is empty (set %s or NVIDIA_API_KEY) — "
+                       "falling back to local %s", plan["provider"],
+                       cfg.get("api_key_env") or "KAZMA_EMBED_API_KEY", DEFAULT_MODEL)
+    elif plan["why"] == "unknown_provider":
+        logger.warning("[Embedder] Unknown provider '%s' — falling back to local. "
+                       "Valid: local, openai-compatible", plan["provider"])
 
     # Fallback embedders (unknown provider / broken remote config) may NOT
     # surprise-download the ~2GB model — only a deliberate local config
     # may (deep-audit 2026-08-19). KAZMA_EMBED_ALLOW_DOWNLOAD force-allows.
-    allow_download = not fell_back_from_remote
+    allow_download = not plan["fell_back"]
     if os.environ.get("KAZMA_EMBED_ALLOW_DOWNLOAD", "").strip().lower() in (
         "1", "true", "yes", "on",
     ):
         allow_download = True
 
     _embedder = LocalSentenceTransformerEmbedder(
-        model_name=local_model, dim=local_dim, allow_download=allow_download,
-        revision=local_revision,
+        model_name=plan["model"], dim=plan["dim"], allow_download=allow_download,
+        revision=plan["revision"],
     )
-    logger.info("[Embedder] Using local: %s (dim=%d)", local_model, local_dim)
+    logger.info("[Embedder] Using local: %s (dim=%d)", plan["model"], plan["dim"])
     return _embedder
 
 
+def _active_model_name() -> str | None:
+    """The model of the embedder this process has built, or None before one
+    is built. Builds nothing."""
+    emb = _embedder
+    if emb is None:
+        return None
+    name = getattr(emb, "model_name", None)
+    return str(name) if isinstance(name, str) and name else None
+
+
+def pending_model_switch() -> dict[str, str] | None:
+    """A model saved but not yet running: ``{"running", "saved"}`` when this
+    process's embedder makes another model's vectors than the settings would
+    build after a restart, else None (they agree, or nothing is built yet).
+
+    A rebuild then must wait for the restart: it would re-embed with the
+    running model (2026-12 review: a Rebuild pressed between Save and the
+    restart stamped bge-m3's vectors with the Light model's name, and the
+    rebuild after the restart found nothing to do)."""
+    running = _active_model_name()
+    if running is None:
+        return None
+    saved = str(_plan_embedder(_read_embedding_config())["model"])
+    return None if saved == running else {"running": running, "saved": saved}
+
+
 def get_embedding_dim() -> int:
-    """Return the configured embedding dimension (without loading the model).
+    """The vector size this process makes (without loading the model): the
+    built embedder's, else the one it would build (:func:`_plan_embedder`).
 
     Used by sqlite-vec table DDL and semantic_router before the embedder is
-    instantiated. Reads from config; defaults to 1024 (DEFAULT_DIM).
+    instantiated; defaults to 1024 (DEFAULT_DIM). Like
+    :func:`get_embedding_model_name`, never a saved size waiting for a restart.
     """
-    return _read_embedding_config()["dim"]
+    running = _embedder
+    if running is not None and _active_model_name() is not None:
+        try:
+            return int(getattr(running, "dim"))
+        except (TypeError, ValueError, AttributeError):
+            logger.debug("[Embedder] the running embedder's size is unreadable", exc_info=True)
+    return int(_plan_embedder(_read_embedding_config())["dim"])
 
 
 def reset_embedder() -> None:

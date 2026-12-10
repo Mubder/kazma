@@ -295,8 +295,13 @@ def tables():
 #: written, in the file named.
 RUNTIME_PROPERTIES = {
     "--app-ivh": "kazma-ui/kazma_ui/static/js/app.js",
-    "--ide-tree-w": "kazma-ui/kazma_ui/static/js/ide.js",
-    "--ide-chat-w": "kazma-ui/kazma_ui/static/js/ide.js",
+    # The resizable columns' widths (modules/resizable_columns.js COLUMNS).
+    "--col-ide-tree": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
+    "--col-ide-chat": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
+    "--col-shell-sidebar": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
+    "--col-chat-sessions": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
+    "--col-settings-nav": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
+    "--col-settings-providers": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
     "--accent-chosen-dark": "kazma-ui/kazma_ui/accent_colors.py",
     "--accent-chosen-dark-rgb": "kazma-ui/kazma_ui/accent_colors.py",
     "--accent-chosen-dark-on": "kazma-ui/kazma_ui/accent_colors.py",

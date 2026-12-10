@@ -139,18 +139,44 @@ transaction and can be run again. Postgres refuses the shorter
 a dump and the restore rehearsal as the new role.
 
 The same script makes a second role, `kazma_space`, for Spaces' second lock
-(each space's rows held apart by the database itself, built in steps and
-not armed yet): it cannot sign in, owns nothing and is a member of nothing;
-`kazma_app` holds it without inheriting its rights, and it may use a space's
-table only where Kazma's policy is on that table. Nothing uses it until the
-lock is armed. `kazma doctor` shows whether it is there and whether every
-table holds its rule, and `python scripts/row_security.py check` lists any
-difference. To take the lock out for good, run
+(each space's rows held apart by the database itself): it cannot sign in,
+owns nothing and is a member of nothing; `kazma_app` holds it without
+inheriting its rights, and it may use a space's table only where Kazma's
+policy is on that table. Nothing uses it until the lock is armed, which
+happens only at Kazma's start, with Spaces on and `KAZMA_PG_ROW_SECURITY=1`
+in `.env` ([how to arm and disarm it](../guide/spaces#the-second-lock-on-postgres)).
+With Spaces on, a second person waits for it: `kazma spaces migrate --check`
+says whether the running Kazma armed it, and why not.
+`kazma doctor` shows whether it is asked for, whether the role is there and
+whether every table holds its rule, and on one more line, in English and
+Arabic, whether the running Kazma armed it (read from the record that Kazma
+keeps, never from the database); `python scripts/row_security.py check`
+lists any difference. To take the lock out for good, run
 [`deploy/postgres/kazma_space_role_remove.sql`](https://github.com/Mubder/kazma/blob/main/deploy/postgres/kazma_space_role_remove.sql)
 as the superuser: Kazma signs in as the tables' owner, which the policies
 never held back, so nothing it reads or writes changes. Every restore now
 also makes the function the policies call (`kazma_space_id`), with Spaces on
 or off.
+
+**pgvector and Spaces' second lock.** The second lock compares each of its
+tables with the same table Kazma makes in a scratch database of its own.
+pgvector is not a trusted extension: only a superuser can make it, and
+`kazma_app` is not one. On a server whose Kazma keeps memory's vectors in
+pgvector, run
+[`deploy/postgres/kazma_vector_template.sql`](https://github.com/Mubder/kazma/blob/main/deploy/postgres/kazma_vector_template.sql)
+once as the superuser (again after a pgvector upgrade). It makes the
+template `kazma_vector_template`: `template0` and pgvector, no one may
+connect to it. Kazma copies it for the comparison and refuses a copy that
+holds anything else, or lacks pgvector. It uses only a template a superuser
+owns and no one may connect to: a login that may create databases could
+make one of that name first, and Kazma names its owner instead of using it.
+The script refuses to run as anyone but a superuser, and refuses such a
+database; drop it as the superuser (`ALTER DATABASE kazma_vector_template
+IS_TEMPLATE false; DROP DATABASE kazma_vector_template;`) and run the script
+again. Without the template the second lock says pgvector's table cannot be
+compared, names the script, and never lets a second person in. The People
+page and the Dashboard say which of these it is, in English and Arabic, and
+so for a login without CREATEDB.
 
 1. Run the script as the superuser, in Kazma's database:
 
@@ -446,7 +472,11 @@ It takes a base backup every week
 (`pg_basebackup` into `kazma-data/backups/pg/base-18/`, two kept; `base/`
 on an install made before 18), prunes the
 archived WAL the older one no longer needs, and sends new segments and base
-backups to your offsite backup provider (the one the universal backup uses).
+backups to your offsite backup provider (the one the universal backup uses),
+unencrypted. With Settings → Backup → **Encrypted cloud copy** on, they go to
+its restic repository in your bucket instead, encrypted with the backup
+passphrase, and never to the provider unencrypted; the Backup page says which
+of the two the WAL archive does.
 `kazma doctor` says whether the archive is current.
 
 To restore to a time, into a new folder (the live database is never touched):

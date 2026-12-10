@@ -172,6 +172,8 @@ CATALOG: tuple[_Entry, ...] = (
          "لم يُحفظ رد دور جرى في الخلفية"),
     _ops("session.persist_spooled", "warn", "A chat save was kept in the local spool",
          "حُفظت محادثة في المخزن المحلي المؤقت"),
+    _ops("chat.card_notes_unrewritten", "warn", "Stored chats still keep approval cards' notes whole",
+         "ما زالت المحادثات المحفوظة تحتفظ بملاحظات بطاقات الموافقة كاملة"),
     _ops("chat.reply_undeliverable.{platform}", "warn", "A chat reply could not be delivered",
          "تعذّر إيصال رد في تطبيق محادثة", page=_PROVIDERS),
     _ops("cost.daily_limit", "error", "The daily model cost limit", "حد تكلفة النماذج اليومي", page=_SYSTEM),
@@ -205,6 +207,18 @@ CATALOG: tuple[_Entry, ...] = (
          "عاد تثبيت Kazma مطابقًا لنشره", page=_SYSTEM),
     _ops("config_store.volatile", "critical", "Settings saves are not persisting",
          "حفظ الإعدادات لا يدوم", page=_SYSTEM),
+    # Spaces' second lock (S4-01 step 6, db/second_lock.py): wanted and not
+    # armed at a start; armed, and the space role's rights not put back;
+    # armed, and disarmed while running (Spaces switched off); armed, and
+    # rules found missing or changed and put back.
+    _ops("spaces.second_lock_not_armed", "error", "Spaces' second lock is not armed",
+         "القفل الثاني للمساحات غير مُفعَّل", page=_SYSTEM),
+    _ops("spaces.second_lock_not_in_place", "error", "Spaces' second lock is not in place",
+         "القفل الثاني للمساحات ليس في موضعه", page=_SYSTEM),
+    _ops("spaces.second_lock_disarmed", "warn", "Spaces' second lock was disarmed",
+         "أُلغي تفعيل القفل الثاني للمساحات", page=_SYSTEM),
+    _ops("spaces.second_lock_put_back", "warn", "Spaces' second lock's rules were put back",
+         "أُعيدت قواعد القفل الثاني للمساحات", page=_SYSTEM),
     # -- backups --------------------------------------------------------------------
     _ops("backup.restic_passphrase_missing", "critical", "Encrypted snapshots are skipped: no restic passphrase",
          "تُتخطّى اللقطات المشفّرة: لا توجد كلمة مرور restic", page=_BACKUP),
@@ -258,6 +272,16 @@ CATALOG: tuple[_Entry, ...] = (
          "صورة عامل المستندات قديمة", page=_DOCUMENTS_SETTINGS),
     _ops("documents.malware_signatures", "warn", "Malware signatures are out of date",
          "تواقيع البرمجيات الخبيثة قديمة", page=_DOCUMENTS_SETTINGS),
+    _ops("documents.malware_scan_blocked", "error", "Uploads are refused: the required malware scan cannot run",
+         "رفع المستندات مرفوض: فحص البرمجيات الخبيثة المطلوب لا يمكن تشغيله", page=_DOCUMENTS_SETTINGS,
+         closed_by="documents.malware_scan_ready"),
+    _ops("documents.malware_scan_failing", "error", "Uploads are refused: the malware scanner fails its scans",
+         "رفع المستندات مرفوض: ماسح البرمجيات الخبيثة يفشل في الفحص", page=_DOCUMENTS_SETTINGS,
+         closed_by="documents.malware_scan_ready"),
+    _ops("documents.malware_scan_ready", "info", "Uploads are accepted again",
+         "عاد رفع المستندات مقبولًا", page=_DOCUMENTS_SETTINGS),
+    _ops("documents.malware_refresh_failing", "warn", "The daily malware signature refresh fails",
+         "التحديث اليومي لتواقيع البرمجيات الخبيثة يفشل", page=_DOCUMENTS_SETTINGS),
     _ops("documents.index_drift", "warn", "The Knowledge Library holds chunks the documents store does not record",
          "مكتبة المعرفة تحمل مقاطع لا يسجلها مخزن المستندات", page="/knowledge"),
     _ops("knowledge.meaning_search", "warn", "Knowledge Library meaning search is degraded",
@@ -329,13 +353,28 @@ CATALOG: tuple[_Entry, ...] = (
          "تنبيه أمني لإحدى الاعتماديات يخص هذا التثبيت"),
     _ops("security.service_exposed", "warn", "A service of Kazma's is reachable beyond this machine",
          "إحدى خدمات كاظمه متاحة خارج هذا الجهاز"),
+    # The vault refuses every write while KAZMA_VAULT_KEY does not open its key check
+    # (security.vault.VaultKeyMismatch): nothing is changed; it ends when the right key is set.
+    _ops("security.vault_key_wrong", "error", "The vault's key does not open its secrets",
+         "مفتاح الخزنة لا يفتح أسرارها", page=_SYSTEM),
     # Windows' file check (kazma_core.windows_trust): only when no signed alternative kept a
     # feature working; a fallback that worked is an INFO line, never an alert.
     _ops("windows.feature_waits", "warn", "Kazma could not keep a feature working on this PC",
          "لم يتمكن كاظمه من إبقاء ميزة تعمل على هذا الجهاز", page=_SYSTEM),
+    # The workspace is inside Kazma's own install (kazma_core.workspace.projects_folder): said once
+    # at boot, with the one-click move on the Workspace page and in Settings -> System.
+    _ops("workspace.inside_install", "warn", "Kazma's workspace is inside its own install",
+         "مساحة عمل كاظمه داخل مجلد تثبيته", page="/workspace"),
     _ops("guard.gone", "critical", "Kazma is running without its guard", "يعمل كاظمه دون حارسه",
          condition="guard_gone", owner=False),
     _ops("resilience.firing_ledger", "warn", "The weekly report of what fired", "التقرير الأسبوعي لما عمل"),
+    # Mention polling (kazma_core.x_api.health): late heartbeat, or a second 401/403.
+    # A 429 is not either. The X notice outbox still carries the three-failure card.
+    _ops("x.mentions.stale", "warn", "Mention polling is late", "مراقبة الإشارات متأخرة",
+         page="/x", closed_by="x.mentions.recovered"),
+    _ops("x.mentions.refused", "error", "X refused mention polling", "رفض X مراقبة الإشارات",
+         page="/x", closed_by="x.mentions.recovered"),
+    _ops("x.mentions.recovered", "info", "Mention polling is current", "مراقبة الإشارات في موعدها", page="/x"),
     # -- the lifecycle messages (``lifecycle_notifier._EVENTS``) -----------------------------------
     _life("lifecycle.starting", "info", "Kazma is starting", "كاظمه يبدأ التشغيل"),
     _life("lifecycle.started", "success", "Kazma started", "بدأ تشغيل كاظمه"),

@@ -68,7 +68,8 @@ class SubjectBody(BaseModel):
     allowed_moods: list[str] = Field(default_factory=list)
     allow_draft: StrictBool = True
     allow_auto: StrictBool = False
-    evidence_policy: str = "required"
+    evidence_policy: str = ""
+    libraries: list[str] = Field(default_factory=list)
     evidence_max_age_days: int = Field(default=30, ge=1, le=3650, strict=True)
     required_checks: list[str] = Field(default_factory=lambda: ["context", "target", "stance", "evidence", "safety"])
     counterexamples: list[str] = Field(default_factory=list)
@@ -125,6 +126,15 @@ class ReplyConfigBody(BaseModel):
     reply_style: dict[str, Any] | None = Field(default=None)
 
 
+class _SubjectsBody(BaseModel):
+    """Subjects only. A partial settings body must not reset the other keys."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int | None = Field(default=None, ge=0, strict=True)
+    subjects: list[SubjectBody] = Field(default_factory=list, max_length=100)
+
+
 class SummonIdBody(BaseModel):
     summon_id: str = Field(default="")
     approval_token: str = Field(default="", max_length=64)
@@ -176,7 +186,9 @@ def _validate_subjects(subjects: list[SubjectBody]) -> list[str]:
     """Use the same versioned validator as runtime loading."""
     from kazma_core.x_api.subject_policy import normalize_cards
 
-    return list(normalize_cards([subject.model_dump(by_alias=True) for subject in subjects])[1])
+    return list(normalize_cards(
+        [subject.model_dump(by_alias=True) for subject in subjects], reject_catchall=True,
+    )[1])
 
 
 @protected_router.post("/policy/validate", dependencies=[Depends(_csrf)])
@@ -336,9 +348,13 @@ def _live_reason(cfg: Any, xcfg: Any, *, hold_code: str | None = None) -> str:
 
 
 @router.get("")
-def x_reply_status() -> JSONResponse:
+def x_reply_status(request: Request) -> JSONResponse:
     try:
-        return JSONResponse(_payload())
+        from kazma_ui.auth import admin_decision
+
+        payload = _payload()
+        payload["can_edit_subjects"] = admin_decision(request) == "ok"
+        return JSONResponse(payload)
     except Exception as exc:  # noqa: BLE001
         return _safe_error(exc)
 
@@ -400,6 +416,7 @@ def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cur
                              (r.status == "drafting" and r.updated_at < time.time() - 600),
                 "needs_reconciliation": r.status in ("sending", "outcome_unknown"),
                 "subject": r.subject_id,
+                "objective": (not (r.subject_id or "").strip()) and r.status != "skipped",
                 "checks": r.decision.get("checks", []),
                 "effective_policy": r.decision.get("effective_policy", {}),
                 "context": r.decision.get("context", {}),
@@ -531,7 +548,12 @@ async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
 
         from kazma_core.x_api.subject_policy import normalize_cards, revise_cards
 
-        subjects, _ = normalize_cards([subject.model_dump(by_alias=True) for subject in body.subjects])
+        subjects, _ = normalize_cards(
+            [subject.model_dump(by_alias=True) for subject in body.subjects], reject_catchall=True,
+        )
+        outside = await _library_space_refusal(subjects)
+        if outside is not None:
+            return outside
         previous = await asyncio.to_thread(
             lambda: get_config_store().get(x_config_key("connectors.x.reply.subjects"), [])
         )
@@ -672,6 +694,109 @@ async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
         return JSONResponse(payload)
     except Exception as exc:  # noqa: BLE001
         return _safe_error(exc)
+
+
+async def _library_space_refusal(subjects: list) -> JSONResponse | None:
+    """400 when a card names a library this space cannot read."""
+    library_ids: list[str] = []
+    for card in subjects:
+        for library_id in card.get("libraries") or []:
+            if library_id not in library_ids:
+                library_ids.append(library_id)
+    if not library_ids:
+        return None
+    try:
+        refused = await asyncio.to_thread(_libraries_outside_space, library_ids)
+    except (PermissionError, ValueError) as exc:
+        return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=400)
+    if refused:
+        return JSONResponse(
+            {"ok": False, "error": "One or more libraries are not in this space."},
+            status_code=400,
+        )
+    return None
+
+
+def _libraries_outside_space(library_ids: list[str]) -> list[str]:
+    """Library ids this space cannot read. Call off the event loop."""
+    from kazma_core.stores.knowledge import get_knowledge_store
+    from kazma_core.x_api.ownership import x_tenant_id
+
+    store = get_knowledge_store()
+    tenant = x_tenant_id()
+    refused: list[str] = []
+    for library_id in library_ids:
+        row = store.get_library_for_tenant(library_id, tenant)
+        if row is None or row.get("archived"):
+            refused.append(library_id)
+    return refused
+
+
+@protected_router.put("/subjects", dependencies=[Depends(_csrf)])
+async def x_reply_save_subjects(request: Request, body: _SubjectsBody) -> JSONResponse:
+    """Write only the subject list. An administrator saves; others get 403.
+
+    The role middleware does not list this path. ``require_admin`` is the lock.
+    """
+    from kazma_ui.auth import require_admin
+
+    denied = await asyncio.to_thread(require_admin, request)
+    if denied is not None:
+        return denied
+    from kazma_core.config_store import ConfigRevisionConflict, get_config_store
+    from kazma_core.x_api.subject_policy import normalize_cards, revise_cards
+
+    revision_key = await asyncio.to_thread(x_config_key, "connectors.x.reply.settings_revision")
+    revision = await asyncio.to_thread(get_config_store().get, revision_key, 0)
+    if body.expected_revision is not None and body.expected_revision != revision:
+        return JSONResponse(
+            {"ok": False, "error": "X settings changed. Reload and review before saving."},
+            status_code=409,
+        )
+    problems = _validate_subjects(body.subjects)
+    if problems:
+        return JSONResponse(
+            {"ok": False, "error": "Fix these first.", "problems": problems},
+            status_code=400,
+        )
+    subjects, _ = normalize_cards(
+        [subject.model_dump(by_alias=True) for subject in body.subjects],
+        reject_catchall=True,
+    )
+    library_ids: list[str] = []
+    for card in subjects:
+        for library_id in card.get("libraries") or []:
+            if library_id not in library_ids:
+                library_ids.append(library_id)
+    if library_ids:
+        try:
+            refused = await asyncio.to_thread(_libraries_outside_space, library_ids)
+        except (PermissionError, ValueError) as exc:
+            return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=400)
+        if refused:
+            return JSONResponse(
+                {"ok": False, "error": "One or more libraries are not in this space."},
+                status_code=400,
+            )
+    previous = await asyncio.to_thread(
+        lambda: get_config_store().get(x_config_key("connectors.x.reply.subjects"), [])
+    )
+    subjects = revise_cards(previous, subjects)
+    items = [
+        ("connectors.x.reply.subjects", subjects, _CATEGORY),
+        ("connectors.x.reply.settings_revision", revision + 1, _CATEGORY),
+    ]
+    try:
+        keyed = await asyncio.to_thread(_tenant_keyed, items)
+        await asyncio.to_thread(
+            get_config_store().batch_set, keyed, expected=(revision_key, revision),
+        )
+    except ConfigRevisionConflict as exc:
+        return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=409)
+    payload = await asyncio.to_thread(_payload)
+    payload["saved"] = True
+    payload["can_edit_subjects"] = True
+    return JSONResponse(payload)
 
 
 def _poller_running() -> bool:

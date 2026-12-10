@@ -41,6 +41,12 @@ The preconditions (:data:`PRECONDITIONS`):
 ``earlier_mode`` (the switch only)
     The older multi-user mode left no accounts whose threads would need the
     move of plan 7.10, which is not built.
+``second_lock`` (a new account only)
+    On Postgres, Spaces' second lock is armed -- its rules and its proof
+    held at Kazma's start -- and its rules are in place now
+    (``db.second_lock.precondition``, S4-01 step 6). It can hold only once
+    Spaces is on and Kazma has started with it, so the switch never asks it.
+    On SQLite it does not apply.
 
 A check that cannot be made is a precondition that does not hold: unknown is
 never read as passed. Every function here reads settings or the vault: call
@@ -62,6 +68,9 @@ from typing import Any
 from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, OWNER_SPACE_ID, NoSpaceBound
 
 __all__ = [
+    "ASKED_AT_SWITCH",
+    "ASKED_BOTH",
+    "ASKED_FOR_ACCOUNT",
     "OWNER_TOKEN_FILE",
     "PRECONDITIONS",
     "TENANT_FALLBACKS_LEFT",
@@ -71,6 +80,7 @@ __all__ = [
     "check",
     "missing",
     "notes",
+    "once_on",
     "owner_token_path",
     "plan",
     "require",
@@ -103,9 +113,16 @@ class Finding:
     ok: bool
     detail: str
     fix: str = ""
+    #: False when it does not apply to this install (the second lock on
+    #: SQLite): it holds, and is shown as not applying.
+    applies: bool = True
+    #: Why it does not hold, as a code, when its check gives one (the second
+    #: lock's): the People page says each in English and Arabic.
+    reason: str = ""
 
     def as_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "title": self.title, "ok": self.ok, "detail": self.detail, "fix": self.fix}
+        return {"id": self.id, "title": self.title, "ok": self.ok, "detail": self.detail, "fix": self.fix,
+                "applies": self.applies, "reason": self.reason}
 
 
 class PreconditionsMissing(RuntimeError):
@@ -163,6 +180,12 @@ def _probe_lessons() -> str:
     return soul_space()
 
 
+def _probe_listing() -> str:
+    from kazma_core.spaces.row_work import listing_space
+
+    return str(listing_space())
+
+
 #: Each function that answers "which space is this work in". With nothing
 #: bound, on an enforcing install, every one refuses (``NoSpaceBound``).
 PROBES: tuple[tuple[str, Callable[[], str]], ...] = (
@@ -173,6 +196,7 @@ PROBES: tuple[tuple[str, Callable[[], str]], ...] = (
     ("connected accounts (connected_accounts.connected_space)", _probe_accounts),
     ("the X account (x_api.ownership.x_tenant_id)", _probe_x),
     ("lessons (self_improvement.soul_space)", _probe_lessons),
+    ("a listing or a clear that names no row, the chats' checkpoints (row_work.listing_space)", _probe_listing),
 )
 
 
@@ -192,7 +216,7 @@ def _answers_with_nothing_bound(probe: Callable[[], str]) -> str | None:
     return contextvars.Context().run(_ask)
 
 
-def _unbound_work() -> tuple[bool, str, str]:
+def _unbound_work() -> tuple[Any, ...]:
     answered = [
         f"{what} answers {got!r}" for what, probe in PROBES
         if (got := _answers_with_nothing_bound(probe)) is not None
@@ -205,8 +229,10 @@ def _unbound_work() -> tuple[bool, str, str]:
         )
     if not parts:
         return True, "work with no space bound is refused everywhere it is asked", ""
-    return (False, "; ".join(parts),
-            "This is Kazma's own code (plan item S1-02): it closes with a Kazma update, not a setting.")
+    fix = "This is Kazma's own code (plan item S1-02): it closes with a Kazma update, not a setting."
+    if answered:
+        return False, "; ".join(parts), fix, True, "unbound_answers"
+    return False, "; ".join(parts), fix, True, "unbound_fallbacks"
 
 
 # ── vault_copies ────────────────────────────────────────────────────────
@@ -224,7 +250,7 @@ def _whose(entry: dict[str, Any]) -> str:
     return "the owner's space's" if entry["whose"] == OWNER_SPACE_ID else f"space {entry['whose']}'s"
 
 
-def _vault_copies() -> tuple[bool, str, str]:
+def _vault_copies() -> tuple[Any, ...]:
     vault = _vault()
     if vault is None:
         return True, "the vault is off: no secret is stored", ""
@@ -233,7 +259,8 @@ def _vault_copies() -> tuple[bool, str, str]:
         return True, "every secret has one value for its owner", ""
     names = ", ".join(f"{e['name']} ({_whose(e)}, {len(e['copies'])} copies)" for e in found)
     return (False, f"{len(found)} secret(s) are held in copies that disagree: {names}",
-            "kazma spaces migrate gives each its newest copy's value (the install's mail names: the global copy's).")
+            "kazma spaces migrate gives each its newest copy's value (the install's mail names: the global copy's).",
+            True, "vault_disagree")
 
 
 # ── daily_limits, feature_grants ────────────────────────────────────────
@@ -263,37 +290,49 @@ def _module_answer(module: str) -> tuple[bool, str] | None:
     return bool(holds), str(why or "")
 
 
-def _built(which: str, what: str) -> tuple[bool, str, str]:
+def _built(which: str, what: str) -> tuple[Any, ...]:
     module, item = _BUILT_BY[which]
     answer = _module_answer(module)
     if answer is None:
         return (False, f"{what} is not built yet (plan item {item})",
-                f"It closes with the Kazma update that builds {item}.")
+                f"It closes with the Kazma update that builds {item}.", True, "not_built")
     holds, why = answer
     if holds:
         return True, f"{what} holds ({item}): {why}" if why else f"{what} holds ({item})", ""
     return (False, f"{what} does not hold yet ({item}): {why}" if why else f"{what} does not hold yet ({item})",
-            f"See {item}'s own setting.")
+            f"See {item}'s own setting.", True, "not_held")
 
 
-def _daily_limits() -> tuple[bool, str, str]:
+def _daily_limits() -> tuple[Any, ...]:
     return _built("daily_limits", "a daily spending limit per person")
 
 
-def _feature_grants() -> tuple[bool, str, str]:
+def _feature_grants() -> tuple[Any, ...]:
     return _built("feature_grants", "features per person")
 
 
 # ── encrypted_copy ──────────────────────────────────────────────────────
 
 
-def _encrypted_copy() -> tuple[bool, str, str]:
+#: What closes ``encrypted_copy``, in the Backup page's own words (the People
+#: page words the code ``plain_copy`` in both languages from the catalog).
+PLAIN_COPY_FIX = (
+    "Settings -> Backup -> Encrypted cloud copy: keep a copy of the backup passphrase off this "
+    "machine and tick \"A copy of the backup passphrase is kept off this machine\", switch on "
+    "\"Copy every backup to the cloud, encrypted\", Save, then Back Up Now and Prove a restore. "
+    "When both pass, under Offsite Backup (Cloud Sync) turn off \"Send an unencrypted copy (a zip) "
+    "after each backup\"."
+)
+
+
+def _encrypted_copy() -> tuple[Any, ...]:
     from kazma_core.backup.universal import plain_copy_configured
 
     if not plain_copy_configured():
-        return True, "no plain copy of the backup is set to leave the machine", ""
-    return (False, "a plain copy of the backup is set to leave the machine (a provider's zip or rclone's folder)",
-            "Settings -> Backup: use restic's encrypted copy and turn the plain copy off.")
+        return True, "no unencrypted copy of the backup is set to leave the machine", ""
+    return (False, "an unencrypted copy of the backup is set to leave the machine (the backup's zip or "
+            "rclone folder, or the database's WAL archive sent to the cloud provider)",
+            PLAIN_COPY_FIX, True, "plain_copy")
 
 
 # ── owner_token ─────────────────────────────────────────────────────────
@@ -335,22 +374,24 @@ def _owner_token_state() -> str:
     return "unknown"
 
 
-def _owner_token() -> tuple[bool, str, str]:
+def _owner_token() -> tuple[Any, ...]:
     state = _owner_token_state()
     if state == "ok":
         return True, "the deploy check has an owner API token", ""
-    said = {
-        "no_file": "the deploy check has no owner API token: it signs in with the shared secret",
-        "unknown": "the deploy check's token is not one of this install's admin API tokens",
-        "expired": "the deploy check's owner API token has expired",
-    }[state]
-    return False, said, "kazma spaces migrate makes the token and keeps it in Kazma's home, readable by you only."
+    fix = "kazma spaces migrate makes the token and keeps it in Kazma's home, readable by you only."
+    if state == "no_file":
+        return False, "the deploy check has no owner API token: it signs in with the shared secret", fix, True, \
+            "no_owner_token"
+    if state == "unknown":
+        return False, "the deploy check's token is not one of this install's admin API tokens", fix, True, \
+            "owner_token_unknown"
+    return False, "the deploy check's owner API token has expired", fix, True, "owner_token_expired"
 
 
 # ── space_keys ──────────────────────────────────────────────────────────
 
 
-def _space_keys() -> tuple[bool, str, str]:
+def _space_keys() -> tuple[Any, ...]:
     from kazma_core.spaces import space_keys
 
     found = space_keys.report()
@@ -370,39 +411,63 @@ def _space_keys() -> tuple[bool, str, str]:
     fix = "kazma spaces migrate makes the missing keys and seals those secrets."
     if found["broken"]:
         fix += " A secret whose key is lost is not recoverable here: restore the vault from a backup that holds the key."
-    return False, "; ".join(parts), fix
+        return False, "; ".join(parts), fix, True, "space_key_lost"
+    return False, "; ".join(parts), fix, True, "space_keys_missing"
 
 
 # ── earlier_mode (the switch only) ──────────────────────────────────────
 
 
-def _earlier_mode() -> tuple[bool, str, str]:
+def _earlier_mode() -> tuple[Any, ...]:
     from kazma_core.spaces import identity
     from kazma_core.spaces.scope import spaces_enforced
 
     if spaces_enforced():
         return True, "Spaces is on: accounts are made by People", ""
-    others = sorted(a for a in identity.read_registry()["accounts"] if a != OWNER_ACCOUNT_ID)
+    others = identity.accounts_besides_owner()
     if not others:
         return True, "no account from the older multi-user mode", ""
     return (False,
             f"{len(others)} account(s) from the older multi-user mode: the move of what their chats "
             "filed under another key (plan 7.10) is not built",
-            "Remove those users (Settings), or wait for the Kazma update that builds the move.")
+            "Remove those users (Settings), or wait for the Kazma update that builds the move.", True,
+            "earlier_accounts")
+
+
+# ── second_lock (a new account only) ───────────────────────────────────
+
+
+def _second_lock() -> tuple[bool, str, str, bool, str]:
+    from kazma_core.db import second_lock
+
+    return second_lock.precondition()
 
 
 # ── The table ───────────────────────────────────────────────────────────
 
-#: id -> (title, check, asked for a new account too -- False: the switch only).
-PRECONDITIONS: dict[str, tuple[str, Callable[[], tuple[bool, str, str]], bool]] = {
-    "unbound_work": ("Work with no space is refused", _unbound_work, True),
-    "vault_copies": ("One value per secret", _vault_copies, True),
-    "daily_limits": ("A daily limit per person", _daily_limits, True),
-    "feature_grants": ("Features per person", _feature_grants, True),
-    "encrypted_copy": ("Copies that leave the machine are encrypted", _encrypted_copy, True),
-    "owner_token": ("The deploy check signs in with an owner API token", _owner_token, True),
-    "space_keys": ("A key per space", _space_keys, True),
-    "earlier_mode": ("Nothing left of the older multi-user mode", _earlier_mode, False),
+#: When a precondition is asked: before the switch and before every new
+#: account; before the switch only; or before a new account only -- one that
+#: can hold only once Spaces is on, which the switch must never wait for.
+ASKED_BOTH, ASKED_AT_SWITCH, ASKED_FOR_ACCOUNT = "both", "switch", "account"
+
+#: A check that could not be made: its reason code (unknown is never passed).
+UNCHECKED = "unchecked"
+
+#: id -> (title, check, when it is asked). A check answers (holds, what was
+#: found, what closes it) when it holds, and (False, what was found, what
+#: closes it, whether it applies, why as a code) when it does not: the
+#: People page words each code in English and Arabic
+#: (``settings.people_pre_why.<code>``; a gate reads every code here).
+PRECONDITIONS: dict[str, tuple[str, Callable[[], tuple[Any, ...]], str]] = {
+    "unbound_work": ("Work with no space is refused", _unbound_work, ASKED_BOTH),
+    "vault_copies": ("One value per secret", _vault_copies, ASKED_BOTH),
+    "daily_limits": ("A daily limit per person", _daily_limits, ASKED_BOTH),
+    "feature_grants": ("Features per person", _feature_grants, ASKED_BOTH),
+    "encrypted_copy": ("Copies that leave the machine are encrypted", _encrypted_copy, ASKED_BOTH),
+    "owner_token": ("The deploy check signs in with an owner API token", _owner_token, ASKED_BOTH),
+    "space_keys": ("A key per space", _space_keys, ASKED_BOTH),
+    "earlier_mode": ("Nothing left of the older multi-user mode", _earlier_mode, ASKED_AT_SWITCH),
+    "second_lock": ("Spaces' second lock on Postgres is armed", _second_lock, ASKED_FOR_ACCOUNT),
 }
 
 
@@ -418,21 +483,39 @@ def _check_errors() -> tuple[type[BaseException], ...]:
 
 
 def _find(pid: str) -> Finding:
-    title, ask, _always = PRECONDITIONS[pid]
+    title, ask, _asked = PRECONDITIONS[pid]
     try:
-        ok, detail, fix = ask()
+        answer = ask()
     except _check_errors() as exc:  # unknown is never passed
         logger.warning("[spaces] the precondition %s could not be checked (%s)", pid, type(exc).__name__,
                        exc_info=True)
         return Finding(pid, title, False, f"could not be checked ({type(exc).__name__})",
-                       "See kazma.log for the reason, then check again.")
-    return Finding(pid, title, bool(ok), detail, fix)
+                       "See kazma.log for the reason, then check again.", reason=UNCHECKED)
+    ok, detail, fix = answer[:3]
+    applies = bool(answer[3]) if len(answer) > 3 else True
+    reason = str(answer[4] or "") if len(answer) > 4 else ""
+    # A precondition that does not apply holds: never MISSING for it.
+    return Finding(pid, title, bool(ok) or not applies, detail, fix, applies, reason)
+
+
+def _asked(*, for_switch: bool) -> list[str]:
+    when = ASKED_AT_SWITCH if for_switch else ASKED_FOR_ACCOUNT
+    return [pid for pid, (_t, _c, asked) in PRECONDITIONS.items() if asked in (ASKED_BOTH, when)]
 
 
 def check(*, for_switch: bool = True) -> list[Finding]:
-    """Every precondition's finding, in order. Reads only. *for_switch*
-    False leaves out the ones asked at the switch alone."""
-    return [_find(pid) for pid, (_t, _c, always) in PRECONDITIONS.items() if for_switch or always]
+    """The findings of the preconditions asked, in order. Reads only.
+    *for_switch* True: what the switch asks (every one but those of a new
+    account alone); False: what a new account asks (every one but those of
+    the switch alone)."""
+    return [_find(pid) for pid in _asked(for_switch=for_switch)]
+
+
+def once_on() -> list[Finding]:
+    """The findings of the preconditions only a new account asks, which can
+    hold only once Spaces is on (the second lock): ``kazma spaces migrate
+    --check`` lists them after the switch's. Reads only."""
+    return [_find(pid) for pid, (_t, _c, asked) in PRECONDITIONS.items() if asked == ASKED_FOR_ACCOUNT]
 
 
 def missing(*, for_switch: bool = False) -> list[Finding]:
@@ -461,7 +544,8 @@ def notes() -> list[str]:
         memory = Path(paths.primary_memory_db())
         outside: list[str] = []
         if memory.is_file():
-            with closing(sqlite3.connect(f"file:{memory.as_posix()}?mode=ro", uri=True)) as conn:
+            from kazma_core.db.sqlite_session import connect_read_only
+            with closing(connect_read_only(memory)) as conn:
                 conn.row_factory = sqlite3.Row
                 outside = [str(t["tenant"]) for t in tenants_outside_spaces(conn)["tenants"]]
         if outside:
@@ -473,35 +557,7 @@ def notes() -> list[str]:
     except (sqlite3.Error, OSError, KeyError, ValueError) as exc:  # a note, never a refusal
         out.append(f"Memory outside every space could not be counted ({type(exc).__name__}).")
     out.extend(_listed_senders_note())
-    out.extend(_second_lock_note())
     return out
-
-
-def _second_lock_note() -> list[str]:
-    """Postgres's second lock (S4-01): not a precondition -- an install that
-    cannot have it runs with the first lock and says so (decision 3) -- so a
-    note that names what it needs. Read-only."""
-    from kazma_core.db.backend import get_database_url, is_postgres
-
-    url = get_database_url() or ""
-    if not url or not is_postgres():
-        return []
-    try:
-        import psycopg
-
-        from kazma_core.db import row_security
-    except ImportError:
-        return []
-    try:
-        found = row_security.check(url)
-    except (psycopg.Error, OSError) as exc:
-        return [f"Spaces' second lock on Postgres could not be read ({type(exc).__name__})."]
-    head = ("Spaces' second lock on Postgres (each space's rows held apart by the database, S4-01) is not "
-            "armed: the first lock holds alone.")
-    role = [f for f in found if f.subject == row_security.SPACE_ROLE]
-    if role:
-        return [f"{head} It needs the role {row_security.SPACE_ROLE} ({role[0].problem}): {role[0].fix}."]
-    return [head]
 
 
 def _listed_senders_note() -> list[str]:
@@ -567,8 +623,15 @@ def switch_on(*, by: str) -> None:
     _store().set(identity.ENFORCED_KEY, True, category="identity")
     identity.prime_enforcement()
     # With an account besides the owner's, everyone signs in from now on
-    # (S4-02): the sessions the peer address made for nothing end.
-    if any(account.get("id") != OWNER_ACCOUNT_ID for account in identity.list_accounts()):
+    # (S4-02): the sessions the peer address made for nothing end. Accounts
+    # that cannot be read count as there: the switch is already written.
+    try:
+        others = bool(identity.accounts_besides_owner())
+    except identity.IdentityUnavailable:
+        logger.warning("[spaces] whether others have accounts could not be read after the switch: the sessions "
+                       "the peer address made end")
+        others = True
+    if others:
         from kazma_core.security.web_sessions import end_peer_trust_sessions
 
         end_peer_trust_sessions()

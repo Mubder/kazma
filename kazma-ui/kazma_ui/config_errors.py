@@ -23,3 +23,18 @@ def install_config_error_handler(app: FastAPI) -> None:
             content={"status": "error", "code": "config_store_unavailable", "detail": detail, "backend": exc.backend},
             headers={"Retry-After": "5"},
         )
+
+    from kazma_core.security.vault import VaultKeyMismatch
+
+    @app.exception_handler(VaultKeyMismatch)
+    async def vault_key_wrong(request: Request, exc: VaultKeyMismatch) -> JSONResponse:
+        # A secret saved while KAZMA_VAULT_KEY is not the vault's is refused,
+        # never kept as plaintext (config_store._vault_scope_refusals): the
+        # page says why, in the person's language.
+        if current_language() == "ar":
+            detail = ("لم يُحفظ: مفتاح KAZMA_VAULT_KEY ليس مفتاح خزنة هذا التثبيت، فلا يحفظ كاظمه به أي سر "
+                      "ولم يتغيّر شيء. الأمر `kazma vault check-key` يبيّن ما يفتحه المفتاح.")
+        else:
+            detail = ("Not saved: KAZMA_VAULT_KEY is not this install's vault key, so Kazma saves no secret with "
+                      "it and nothing was changed. `kazma vault check-key` says what the key opens.")
+        return JSONResponse(status_code=503, content={"status": "error", "code": "vault_key_wrong", "detail": detail})

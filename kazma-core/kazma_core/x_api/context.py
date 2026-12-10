@@ -18,6 +18,12 @@ class ContextSnapshot:
     missing_quote: bool = False
     fallback_text: bool = False
     quotes: tuple[dict[str, Any], ...] = ()
+    transcript: str = ""
+    transcript_truncated: bool = False
+    poll_summary: str = ""
+    media_description: str = ""
+    pack_warning: str = ""
+    pack_complete: bool = True
 
     def missing(self) -> tuple[str, ...]:
         flags = (("unverified_source", not self.verified_source), ("unresolved_author", not self.author_resolved),

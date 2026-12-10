@@ -13,6 +13,15 @@ limits, beside the install's own (which still bound the whole install):
   for every tenant (``documents.quotas.tenant_bytes``), as before;
 * **knowledge** (``knowledge_bytes``): the text of the space's libraries'
   active chunks. Until one is set, the share S1-13 shipped (256 MiB);
+* **libraries** (``libraries``): how many Knowledge libraries the space
+  holds (:func:`library_limit`). Each is a vector collection, and the
+  install holds a fixed number of them (``stores.knowledge.library_ceiling``,
+  500): one space at its own limit leaves the rest to the others (the
+  many-spaces soak, S4-09: one space could take all 500). The install's
+  ceiling still bounds every space together. The owner's space keeps the
+  install's ceiling, as before Spaces, unless a limit is set for that space
+  itself: an owner holding more than the limit for spaces when Spaces is
+  switched on could otherwise make no library at all;
 * **work running at once**: Knowledge crawls (``crawls``), research runs
   (``research``) and swarm tasks (``swarm``) -- a space's share of the
   install's slots, so one space's work never takes them all -- and its
@@ -56,6 +65,7 @@ __all__ = [
     "disk_refusal",
     "documents_bytes",
     "knowledge_bytes",
+    "library_limit",
     "limits_for_spaces",
     "parse_limits",
     "refuse_write_for_disk",
@@ -78,6 +88,8 @@ class SpaceLimits:
     disk_bytes: int
     documents_bytes: int
     knowledge_bytes: int
+    #: Knowledge libraries the space holds (the soak S4-09).
+    libraries: int
     crawls: int
     research: int
     swarm: int
@@ -107,17 +119,19 @@ def _shipped() -> SpaceLimits:
     (:func:`documents_bytes`, :func:`knowledge_bytes`): the documents value
     for each tenant (``documents.quotas.tenant_bytes``, 10 GiB unless
     changed) and the knowledge share S1-13 shipped (256 MiB), which are the
-    numbers here."""
+    numbers here. A hundred libraries, a fifth of the install's 500: one
+    space at its limit leaves four hundred to the others."""
     return SpaceLimits(disk_bytes=2 * _GIB, documents_bytes=10 * _GIB, knowledge_bytes=256 * _MIB,
-                       crawls=2, research=2, swarm=5, turns=8, scheduled=2)
+                       libraries=100, crawls=2, research=2, swarm=5, turns=8, scheduled=2)
 
 
 #: The limits for a space when the admin has set none.
 SHIPPED = _shipped()
 
-#: The most each limit may be set to: bytes up to 1 TiB, work up to 100 at once.
+#: The most each limit may be set to: bytes up to 1 TiB, libraries up to 1,000
+#: (the install's own ceiling is lower, and still holds), work up to 100 at once.
 _MAX = {"disk_bytes": 1024 * _GIB, "documents_bytes": 1024 * _GIB, "knowledge_bytes": 1024 * _GIB,
-        "crawls": 100, "research": 100, "swarm": 100, "turns": 100, "scheduled": 100}
+        "libraries": 1000, "crawls": 100, "research": 100, "swarm": 100, "turns": 100, "scheduled": 100}
 
 
 class LimitsRefused(ValueError):
@@ -230,6 +244,41 @@ def knowledge_bytes(space_id: str, install_default: int) -> int:
         return int(install_default)
     set_here = _set_for(space_id, "knowledge_bytes")
     return int(install_default) if set_here is None else set_here
+
+
+def library_limit(space_id: str) -> int | None:
+    """The most Knowledge libraries *space_id* may hold: its own limit, else
+    the one for spaces, else :data:`SHIPPED`'s. The owner's space: only a
+    limit set for it itself, else None -- it keeps the install's ceiling,
+    as before Spaces (the S4-09 review: an owner holding more than 100
+    libraries was refused every new one once Spaces was switched on). None
+    while the install does not enforce Spaces: nothing is read, and the
+    install's own ceiling alone bounds it, as before. Blocking (the identity
+    store)."""
+    if not spaces_enforced():
+        return None
+    if space_id == OWNER_SPACE_ID:
+        return _set_own(space_id, "libraries")
+    return _limits_of(space_id).libraries
+
+
+def _set_own(space_id: str, name: str) -> int | None:
+    """*name*'s limit set for *space_id* itself, or None."""
+    from kazma_core.spaces.identity import read_registry
+
+    space = (read_registry().get("spaces") or {}).get(str(space_id or "")) or {}
+    return _set_in(space.get("limits")).get(name)
+
+
+def _libraries_shown(space_id: str) -> int:
+    """The library limit the admin's page shows for *space_id*: its own,
+    or the install's ceiling where none holds (the owner's space)."""
+    limit = library_limit(space_id)
+    if limit is not None:
+        return limit
+    from kazma_core.stores.knowledge import library_ceiling
+
+    return int(library_ceiling())
 
 
 #: A space folder's size is measured at most this often.
@@ -349,13 +398,14 @@ def _size_words(size: int) -> str:
 
 def usage_of(space_id: str) -> dict[str, Any]:
     """What *space_id* holds and runs now, beside its limits, for the
-    admin's page: bytes in its folder, its documents and its libraries, and
-    its crawls, research runs and swarm tasks running. Counts and sizes,
+    admin's page: bytes in its folder, its documents and its libraries, how
+    many libraries it holds, and its crawls, research runs and swarm tasks running. Counts and sizes,
     never a word of what the space holds. A part that cannot be read is
     None."""
     limits = _limits_of(space_id).as_dict()
     limits["documents_bytes"] = _measured(lambda: documents_bytes(space_id, _install_documents_bytes()))
     limits["knowledge_bytes"] = knowledge_bytes(space_id, _install_knowledge_bytes())
+    limits["libraries"] = _libraries_shown(space_id)
     usage: dict[str, Any] = {"limits": limits,
                              # The owner's space keeps the install's folders.
                              "has_folder": space_id != OWNER_SPACE_ID}
@@ -363,6 +413,7 @@ def usage_of(space_id: str) -> dict[str, Any]:
                            else _measured(lambda: _space_folder_bytes(space_id, fresh=True)))
     usage["documents_bytes"] = _measured(lambda: _documents_used(space_id))
     usage["knowledge_bytes"] = _measured(lambda: _knowledge_used(space_id))
+    usage["libraries"] = _measured(lambda: _libraries_held(space_id))
     running = _measured(lambda: _running_of(space_id)) or {}
     for kind in RUNNING_KINDS:
         usage[kind] = running.get(kind) if running else None
@@ -412,6 +463,12 @@ def _knowledge_used(space_id: str) -> int:
     from kazma_core.stores.knowledge import get_knowledge_store
 
     return int(get_knowledge_store().space_used_bytes(space_id))
+
+
+def _libraries_held(space_id: str) -> int:
+    from kazma_core.stores.knowledge import get_knowledge_store
+
+    return int(get_knowledge_store().space_library_count(space_id))
 
 
 def _running_of(space_id: str) -> dict[str, int | None]:

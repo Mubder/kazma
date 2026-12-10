@@ -76,7 +76,7 @@ _REDACT_PATHS = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 #: How a value is told from an ordinary word. One rule, used by
-#: :func:`redact_secrets` and by :func:`hide_prose_secrets` (the log writer
+#: :func:`redact_secrets` and by :func:`redact_prose_secrets` (the log writer
 #: reads it through ``mask_urls_in_text``). A colon, an equals sign, or a
 #: fullwidth colon (U+FF1A) masks the next token, and that value may sit on
 #: the following line (``\s`` after the separator). ``is`` / ``هي`` / ``هو``,
@@ -86,50 +86,31 @@ _REDACT_PATHS = re.compile(
 #: (``long-value-here``; a two-piece compound such as ``rotation-policy``
 #: or ``reset-link`` stays), both a letter and a digit, or four or more
 #: digits. A bare English ``password`` / ``secret`` / ``api_key`` leaves a
-#: four-digit year (``The secret 2024 plan``). English ``PIN`` is
-#: case-sensitive and masks only after a separator or a run of four or more
-#: digits, so ``workspace pin skipped`` and ``turn-model pin=…`` stay. The
-#: Arabic PIN labels (``الرقم السري``, ``رمز المرور``) mask the next word
-#: whatever it is. The gap between a label's words, and the gap of a bare
-#: or copula form, is any whitespace but a line break (``[^\S\r\n]``). A
-#: JSON member whose key is a credential label is this same rule, in either
-#: language. ASCII ``token:`` stays in :data:`_REDACT_SECRETS` only:
+#: four-digit year (``The secret 2024 plan``). ``PIN`` in capitals masks
+#: after a separator or before a run of four or more digits; ``pin`` in any
+#: case masks after a colon (``pin: X``, ``Pin：X``) or before four or more
+#: digits (``pin 4821``, ``pin=4821``, ``my pin is 4821``), and so do ``pin
+#: code`` / ``pin_code`` / ``pin-code``; ``workspace pin skipped`` and
+#: ``turn-model pin=<model>`` stay. The Arabic PIN labels (``الرقم السري``,
+#: ``رمز المرور``) mask the next word whatever it is. The gap between a
+#: label's words, and the gap of a bare or copula form, is any whitespace
+#: but a line break (``[^\S\r\n]``). A value is never the next key with
+#: its own separator (:data:`_NOT_A_KEY`). A member whose key is a
+#: credential label is this same rule, in either language: quoted the JSON
+#: way or the Python way (``{'password': 'X'}``), its value read past an
+#: escaped quote (``"ab\"X"``) up to the next label and separator, and a
+#: member of JSON inside a JSON string (``{\"password\": \"X\"}``); a
+#: value with no closing quote of its own ends at the next quote, as before.
+#: ASCII ``token:`` stays in :data:`_REDACT_SECRETS` only:
 #: :func:`redact_secrets` masks ``token: expired`` and the phrase masker
 #: keeps that unquoted form.
 #:
-#: Every pattern below is a string literal on ``re.compile``: the regex
-#: sweep only sees those, and a concatenation is invisible to it. Each
-#: repeat that used to re-scan (``*://``, a JSON key, a no-colon word) is
-#: possessive or one forward lookahead.
-_REDACT_SECRETS = re.compile(
-    r"""(?ix)
-    token \s*+ [=:] \s*+ \S++
-    | (?<![A-Za-z0-9+.\-]) [A-Za-z] [A-Za-z0-9+.\-]{0,31}+ :// [^/\s:@'"]++ : [^@\s/'"]++ @
-    """,
-    re.IGNORECASE | re.VERBOSE,
-)
-#: Key=value, key: value, the JSON member, and the no-separator phrases, in
-#: English. Arabic phrases are :data:`_ARABIC_SECRET`; Arabic JSON keys are
-#: :data:`_ARABIC_JSON_SECRET`. ASCII ``token:`` is not here.
-_PROSE_SECRETS = re.compile(
-    r"""(?ix)
-    "(?> (?: (?! password | passwd | secret | token(?!s) | api[_-]?key | private[_-]?key | authorization ) [^"\s] )*+ )
-      (?: password | passwd | secret | token(?!s) | api[_-]?key | private[_-]?key | authorization )
-      [^"\s]*+
-      " \s*+ [:\uFF1A] \s*+ " [^"]*+ "
-    | (?: password | passwd | secret | api[_-]?key )
-      (?: [^\S\r\n]*+ [=:\uFF1A] \s*+ (?!\*++(?!\S))\S++
-        | [^\S\r\n]++ is [^\S\r\n]++ (?:[^\s_]*+_[^\s]*+|(?=[^\s]*\d)(?=[^\s]*[^\W\d_])[^\s]++|(?=[^\s]*-)(?:[^-\s]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}+(?!\S)|[^\s-]++(?:-[^\s-]++){2,}+)|\d{4,}+(?!\d))
-        | [^\S\r\n]++ (?! (?:19|20) [0-9]{2}+ (?!\S) ) (?:[^\s_]*+_[^\s]*+|(?=[^\s]*\d)(?=[^\s]*[^\W\d_])[^\s]++|(?=[^\s]*-)(?:[^-\s]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}+(?!\S)|[^\s-]++(?:-[^\s-]++){2,}+)|\d{4,}+(?!\d))
-      )
-    | (?<!\w) (?-i:PIN) (?!\w)
-      (?: [^\S\r\n]*+ [=:\uFF1A] \s*+ (?!\*++(?!\S))\S++
-        | [^\S\r\n]++ \d{4,}+ (?!\d)
-      )
-    | token [^\S\r\n]*+ \uFF1A \s*+ \S++
-    """,
-    re.IGNORECASE | re.VERBOSE,
-)
+#: The patterns are built from the string constants below with ``+``: the
+#: regex sweep reads a pattern built from the module's own constants as the
+#: string it makes (``tests/test_regex_sweep.py``, 2026-12-06), so each
+#: piece is written once. Each repeat that used to re-scan (``*://``, a JSON
+#: key, a no-colon word) is possessive or one forward lookahead.
+
 #: Arabic names of a credential, including the joined spelling and "رمز المرور".
 #: Marks (shadda, other tashkeel, tatweel) may sit on any letter. The same
 #: value rule as English. ``الرقم السري`` and ``رمز المرور`` mask any next
@@ -144,12 +125,99 @@ _ARABIC_CREDENTIAL_LABELS = (
     "رمز المرور",
 )
 _ARABIC_MARKS = re.compile(r"[\u064B-\u065F\u0670\u0640]")
-_ARABIC_SECRET = re.compile(
-    r"(?:(?:ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ق[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ر[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ز[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+)(?:[^\S\r\n]*+[=:\uFF1A]\s*+(?!\*++(?!\S))\S++|[^\S\r\n]++(?:ه[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ه[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+)[^\S\r\n]++\S++|[^\S\r\n]++\S++)|(?:ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ز[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|م[\u064B-\u065F\u0670\u0640]*+ف[\u064B-\u065F\u0670\u0640]*+ت[\u064B-\u065F\u0670\u0640]*+ا[\u064B-\u065F\u0670\u0640]*+ح[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+)(?:[^\S\r\n]*+[=:\uFF1A]\s*+(?!\*++(?!\S))\S++|[^\S\r\n]++(?:ه[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ه[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+)[^\S\r\n]++(?:[^\s_]*+_[^\s]*+|(?=[^\s]*\d)(?=[^\s]*[^\W\d_])[^\s]++|(?=[^\s]*-)(?:[^-\s]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}+(?!\S)|[^\s-]++(?:-[^\s-]++){2,}+)|\d{4,}+(?!\d))|[^\S\r\n]++(?:[^\s_]*+_[^\s]*+|(?=[^\s]*\d)(?=[^\s]*[^\W\d_])[^\s]++|(?=[^\s]*-)(?:[^-\s]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}+(?!\S)|[^\s-]++(?:-[^\s-]++){2,}+)|\d{4,}+(?!\d))))"
+#: The labels as patterns, marks after any letter: all seven (a JSON key),
+#: the two PIN labels (any next word), the five others (a secret-shaped
+#: one), and the copula.
+_AR_LABELS = r"(?:ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ز[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|م[\u064B-\u065F\u0670\u0640]*+ف[\u064B-\u065F\u0670\u0640]*+ت[\u064B-\u065F\u0670\u0640]*+ا[\u064B-\u065F\u0670\u0640]*+ح[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ق[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ر[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ز[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+)"
+_AR_PIN_LABELS = r"(?:ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ق[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ر[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ز[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+)"
+_AR_OTHER_LABELS = r"(?:ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ز[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|م[\u064B-\u065F\u0670\u0640]*+ف[\u064B-\u065F\u0670\u0640]*+ت[\u064B-\u065F\u0670\u0640]*+ا[\u064B-\u065F\u0670\u0640]*+ح[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+)"
+_AR_COPULA = r"(?:ه[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ه[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+)"
+#: ``PIN`` in capitals, and ``pin`` in any case, alone or as ``pin code`` /
+#: ``pin_code`` / ``pin-code``; never inside a word (``spin``, ``pinned``).
+_PIN_UPPER = r"(?<![^\W_])(?-i:PIN)(?:(?:[_\-]|[^\S\r\n])?(?i:code))?(?![^\W_])"
+_PIN_ANY = r"(?<![^\W_])(?i:pin)(?:(?:[_\-]|[^\S\r\n])?(?i:code))?(?![^\W_])"
+#: A secret-shaped word (above).
+_SHAPED_WORD = r"(?:[^\s_]*+_[^\s]*+|(?=[^\s]*\d)(?=[^\s]*[^\W\d_])[^\s]++|(?=[^\s]*-)(?:[^-\s]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}-[^\s]*+|[^\s-]*+(?:-[^\s-]{4,}+)*+-[^\s-]{1,3}+(?!\S)|[^\s-]++(?:-[^\s-]++){2,}+)|\d{4,}+(?!\d))"
+#: What a value never is: the next key, in either language, with its own
+#: separator and its value after a blank or on the next line
+#: (``pin:\n  password: X``, ``secret:\n  db_password: X``, ``secret:
+#: {"token": "X"}``, ``كلمة المرور:\npassword: X``). Taken as the value, the
+#: key was masked and its value shown (the review of fb805d1cf, 2026-12-06;
+#: main did the same after ``PIN:`` or ``secret:``); refused, the key's own
+#: phrase masks its value. A key with its value in the same word
+#: (``password:X``) is still taken whole.
+_KEY_LABELS = (
+    r"(?:(?i:password|passwd|secret|token(?!s)|api[_-]?key|private[_-]?key|authorization)|"
+    + _PIN_ANY + "|" + _AR_LABELS + ")"
 )
-_ARABIC_JSON_SECRET = re.compile(
-    r'"(?:ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ز[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|م[\u064B-\u065F\u0670\u0640]*+ف[\u064B-\u065F\u0670\u0640]*+ت[\u064B-\u065F\u0670\u0640]*+ا[\u064B-\u065F\u0670\u0640]*+ح[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ق[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+س[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+ي[\u064B-\u065F\u0670\u0640]*+|ك[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ة[\u064B-\u065F\u0670\u0640]*+ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+|ر[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ز[\u064B-\u065F\u0670\u0640]*+[^\S\r\n]++ا[\u064B-\u065F\u0670\u0640]*+ل[\u064B-\u065F\u0670\u0640]*+م[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+و[\u064B-\u065F\u0670\u0640]*+ر[\u064B-\u065F\u0670\u0640]*+)"\s*+[:\uFF1A]\s*+"[^"]*+"'
+_NOT_A_KEY = r"(?!(?>[^\s=:\uFF1A]*?" + _KEY_LABELS + r")[^\s=:\uFF1A]*+[^\S\r\n]*+[=:\uFF1A](?!\S))"
+#: A label of either language and its separator: a member's value read past
+#: an escaped quote stops before one, so the phrase after it is its own
+#: match (``"password": "a\" secret: b"Tail``).
+_LABEL_AND_SEPARATOR = (
+    r"(?:(?i:password|passwd|secret|api[_-]?key)|" + _PIN_ANY + "|" + _AR_LABELS + r")[^\S\r\n]*+[=:\uFF1A]"
 )
+#: A member's value: a JSON string read past an escaped quote, a JSON string
+#: inside a JSON string (``\"...\"``), a Python repr's single-quoted string,
+#: each up to the next label and separator; else the first closing quote
+#: (what every form matched before 2026-12-06).
+_MEMBER_VALUE = (
+    r'(?:"(?:(?!' + _LABEL_AND_SEPARATOR + r')(?:[^"\\]|\\.))*+"'
+    + r'|\\"(?:(?!' + _LABEL_AND_SEPARATOR + r')(?:[^"\\]|\\[^"\\]|\\\\(?:\\.|[^"\\])))*+\\"'
+    + r"|'(?:(?!" + _LABEL_AND_SEPARATOR + r")(?:[^'\\]|\\.))*+'"
+    + r'''|"[^"]*+"|\\"[^"]*+"|'[^']*+')'''
+)
+_REDACT_SECRETS = re.compile(
+    r"""(?ix)
+    token \s*+ [=:] \s*+ """ + _NOT_A_KEY + r""" \S++
+    | (?<![A-Za-z0-9+.\-]) [A-Za-z] [A-Za-z0-9+.\-]{0,31}+ :// [^/\s:@'"]*+ : [^@\s/'"]++ @
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+#: Key=value, key: value, the member, and the no-separator phrases, in
+#: English. Arabic phrases are :data:`_ARABIC_SECRET`; Arabic keys are
+#: :data:`_ARABIC_JSON_SECRET`. ASCII ``token:`` is not here.
+_PROSE_SECRETS = re.compile(
+    r"""(?ix)
+    "(?> (?: (?! password | passwd | secret | token(?!s) | api[_-]?key | private[_-]?key | authorization ) [^"\s] )*+ )
+      (?: password | passwd | secret | token(?!s) | api[_-]?key | private[_-]?key | authorization )
+      [^"\s]*+
+      " \s*+ [:\uFF1A] \s*+ """ + _MEMBER_VALUE + r"""
+    | '(?> (?: (?! password | passwd | secret | token(?!s) | api[_-]?key | private[_-]?key | authorization ) [^'\s] )*+ )
+      (?: password | passwd | secret | token(?!s) | api[_-]?key | private[_-]?key | authorization )
+      [^'\s]*+
+      ' \s*+ [:\uFF1A] \s*+ """ + _MEMBER_VALUE + r"""
+    | (?: password | passwd | secret | api[_-]?key )
+      (?: [^\S\r\n]*+ [=:\uFF1A] \s*+ (?!\*++(?!\S)) """ + _NOT_A_KEY + r""" \S++
+        | [^\S\r\n]++ is [^\S\r\n]++ """ + _NOT_A_KEY + _SHAPED_WORD + r"""
+        | [^\S\r\n]++ (?! (?:19|20) [0-9]{2}+ (?!\S) ) """ + _NOT_A_KEY + _SHAPED_WORD + r"""
+      )
+    | """ + _PIN_UPPER + r"""
+      (?: [^\S\r\n]*+ [=:\uFF1A] \s*+ (?!\*++(?!\S)) """ + _NOT_A_KEY + r""" \S++
+        | [^\S\r\n]++ (?: is [^\S\r\n]++ )? \d{4,}+ (?!\d)
+      )
+    | """ + _PIN_ANY + r"""
+      (?: [^\S\r\n]*+ [:\uFF1A] \s*+ (?!\*++(?!\S)) """ + _NOT_A_KEY + r""" \S++
+        | (?: [^\S\r\n]*+ = [^\S\r\n]*+ | [^\S\r\n]++ (?: is [^\S\r\n]++ )? ) \d{4,}+ (?!\d)
+      )
+    | token [^\S\r\n]*+ \uFF1A \s*+ """ + _NOT_A_KEY + r""" \S++
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+#: A separator masks any next word; ``هي`` / ``هو`` and a bare label mask a
+#: secret-shaped one, except after a PIN label, which masks any.
+_AR_ANY_VALUE = (
+    r"(?:[^\S\r\n]*+[=:\uFF1A]\s*+(?!\*++(?!\S))" + _NOT_A_KEY + r"\S++"
+    + r"|[^\S\r\n]++" + _AR_COPULA + r"[^\S\r\n]++" + _NOT_A_KEY + r"\S++"
+    + r"|[^\S\r\n]++" + _NOT_A_KEY + r"\S++)"
+)
+_AR_SHAPED_VALUE = (
+    r"(?:[^\S\r\n]*+[=:\uFF1A]\s*+(?!\*++(?!\S))" + _NOT_A_KEY + r"\S++"
+    + r"|[^\S\r\n]++" + _AR_COPULA + r"[^\S\r\n]++" + _NOT_A_KEY + _SHAPED_WORD
+    + r"|[^\S\r\n]++" + _NOT_A_KEY + _SHAPED_WORD + ")"
+)
+_ARABIC_SECRET = re.compile("(?:" + _AR_PIN_LABELS + _AR_ANY_VALUE + "|" + _AR_OTHER_LABELS + _AR_SHAPED_VALUE + ")")
+_ARABIC_JSON_SECRET = re.compile(r"""(?:"|')""" + _AR_LABELS + r"""(?:\\?"|')\s*+[:\uFF1A]\s*+""" + _MEMBER_VALUE)
 
 
 def is_arabic_credential_label(text: str) -> bool:
@@ -158,7 +226,7 @@ def is_arabic_credential_label(text: str) -> bool:
     return bare in _ARABIC_CREDENTIAL_LABELS
 
 
-def hide_prose_secrets(text: str, replacement: str) -> str:
+def redact_prose_secrets(text: str, replacement: str) -> str:
     """Phrases a free-text masker reads, in either language.
 
     The one copy of the key=value, key: value, and JSON-member rule (English
@@ -169,9 +237,13 @@ def hide_prose_secrets(text: str, replacement: str) -> str:
     colon masks the next token, and a value after a separator may sit on
     the next line. ``is``, ``هي``, ``هو``, and a bare next word mask a
     secret-shaped word, or four or more digits, across any whitespace but
-    a line break. English ``PIN`` is case-sensitive and masks only after a
-    separator or four or more digits. The Arabic PIN labels mask the next
-    word whatever it is.
+    a line break. ``PIN`` in capitals masks after a separator or four or
+    more digits; ``pin`` (and ``pin code``) in any case after a colon or
+    four or more digits. The Arabic PIN labels mask the next word whatever
+    it is. A value is never the next key with its own separator
+    (:data:`_NOT_A_KEY`). A member is read quoted the JSON or the Python
+    way, past an escaped quote up to the next label, and inside a JSON
+    string.
     """
     stepped = _PROSE_SECRETS.sub(replacement, str(text))
     stepped = _ARABIC_SECRET.sub(replacement, stepped)
@@ -180,10 +252,10 @@ def hide_prose_secrets(text: str, replacement: str) -> str:
 
 def _mask_labels(text: str, pattern: re.Pattern[str], replacement: str) -> str:
     """*pattern*, then the prose phrases and the Arabic labels."""
-    return hide_prose_secrets(pattern.sub(replacement, str(text)), replacement)
+    return redact_prose_secrets(pattern.sub(replacement, str(text)), replacement)
 
 
-def _mask_secret_text(text: str, pattern: re.Pattern[str], replacement: str) -> str:
+def _redact_secret_text(text: str, pattern: re.Pattern[str], replacement: str) -> str:
     """Label forms, then token shapes (``security.token_shapes``)."""
     from kazma_core.security.token_shapes import mask_tokens
 
@@ -196,7 +268,7 @@ class _Redactor:
 
     def sub(self, replacement: str, text: str) -> str:
         stripped = _REDACT_PATHS.sub(replacement, str(text))
-        return _mask_secret_text(stripped, _REDACT_SECRETS, replacement)
+        return _redact_secret_text(stripped, _REDACT_SECRETS, replacement)
 
 
 _REDACT = _Redactor()
@@ -220,11 +292,14 @@ def redact_secrets(text: str) -> str:
     pieces, both a letter and a digit, or four or more digits, across any
     whitespace but a line break. A bare year (``The secret 2024 plan``),
     a two-piece compound (``rotation-policy``), and ``the password is
-    required`` stay. English ``PIN`` is case-sensitive and masks only after
-    a separator or four or more digits; the Arabic PIN labels mask the next
-    word whatever it is. A JSON member whose key is a credential label is
-    masked here and by :func:`hide_prose_secrets`. ASCII ``token:`` is
-    masked here and kept, unquoted, by :func:`hide_prose_secrets`.
+    required`` stay. ``PIN`` in capitals masks after a separator or four or
+    more digits, ``pin`` (and ``pin code``) in any case after a colon or
+    four or more digits; the Arabic PIN labels mask the next word whatever
+    it is. A value is never the next key with its own separator. A URL
+    password is masked with or without a user name. A member whose
+    key is a credential label (JSON, a Python repr, JSON inside a JSON
+    string) is masked here and by :func:`redact_prose_secrets`. ASCII ``token:`` is
+    masked here and kept, unquoted, by :func:`redact_prose_secrets`.
     """
     from kazma_core.security.token_shapes import mask_tokens
 

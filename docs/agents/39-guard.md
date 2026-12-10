@@ -43,6 +43,33 @@ code) and Kazma ran with nobody supervising it.
   in; `--status` and `--reload` read it, because an operator shell cannot
   open the elevated processes to ask. The guard hands the server that file's
   path in `KAZMA_GUARD_STATE_FILE`.
+- **A guard file is read through its replace.** The guard renames its state,
+  pause, reload and test-page files into place (`_write_json_atomic`), and
+  Kazma renames the boot status, page receipts, broker request and
+  dependencies record the guard reads. On Windows a reader that opens one at
+  that instant gets `PermissionError`. Every reader waits that out:
+  `_read_shared_text` in the guard (every JSON read there),
+  `kazma_core.atomic_files.read_shared_text` in Kazma, loaded by its path in
+  `deploy_live.py` and `chaos_week.py` (they import nothing of Kazma's
+  package). Read as "no file", it made `kazma update` see no guard and refuse
+  a deploy's package update (live, 2026-12-05: 3 of 286,461 reads in two
+  minutes); it could also clear a reload request as done, read a pause as
+  unreadable, page "running without its guard", stop the document broker,
+  or restart it on a false engine change. Gate:
+  `tests/test_guard_files_read_through_replace.py` (every function in the
+  guard, the packages and the scripts that names one of those files, through
+  a constant, an import or its class's attribute, and opens or reads a file
+  bare; every JSON read in the guard; the guard with a bare reader and
+  planted readers as controls). **And Kazma's writers wait out a reader**
+  (2026-12-06): the rename fails at once while a reader holds the target, so
+  `request_guard_reload` raised, `request_test_page` answered `not_written`
+  and `write_boot_status` False. Every rename in a module that names a guard
+  file goes through `atomic_files.replace_shared` (20 tries, 50 ms apart, as
+  the guard's `_write_json_atomic`; `atomic_write_bytes` renames through it
+  too), which replaced three copies of that loop. Same gate file: every
+  rename there (`os.replace`, `os.rename`, `Path.replace`/`rename`), with
+  bare renames as controls. The guard keeps its own writer (standard
+  library only) and did not change.
 - **Never silent.** The whole body of the supervision loop sits in a try
   whose handler logs `guard.internal_error` with the traceback, pages once
   per kind, and keeps supervising the SAME child (a second server next to it
@@ -434,6 +461,17 @@ code) and Kazma ran with nobody supervising it.
   invisible characters out, one line, links and `@` made inert, 160
   characters), and the page says someone sent it and nothing in it is
   checked: a crafted version made fake Watch alerts.
+  **Each report reaches the developer** (2026-12-04: one reached no
+  email): an email (reports.js, plain text, every part cleaned as
+  the page is, subject `Kazma problem report <id> (<version>)`) to
+  `REPORTS_EMAIL_TO`, else the owner's alert address
+  (`watch_settings.ownerSettings`), else `EMAIL_TO`; Telegram to
+  `REPORTS_TELEGRAM_CHAT_ID`, else `TELEGRAM_CHAT_ID`; both carry the
+  report's own link, the only live one. `/reports` groups by the top
+  error's signature and keeps a status (`report_triage`, a
+  table, not columns: `schema.sql` stays re-runnable) set by
+  `POST /reports/<id>/status`: Access, same origin and the page's HMAC form
+  token, each refused alone (`deploy/observer/test/report_inbox.test.mjs`).
 - **A secret is compared with `secret_compare.same_secret`** (UTF-8 bytes;
   2026-11-15): `hmac.compare_digest` raised on non-ASCII text, and a webhook
   answered 500 with a traceback. Nothing else calls `compare_digest` but the

@@ -26,6 +26,16 @@ it:
 * **whose words they are** (:meth:`Room.label`, N34): a statement about a
   member by someone else is ``member_stated``, which the trust gate never
   lets replace that member's own words;
+* **a person's write, in one step** (:meth:`Room.writing`): where it is
+  filed, its label and the author it keeps -- what the Memory page's link and
+  edit and a confirmed change ask (2026-12: the page's link filed "I" under
+  the one ``user`` entry with no author, which every member then read as
+  their own, and an edit kept another member's fact as that member's own
+  words);
+* **who may change a fact** (:func:`may_change_fact`): a fact under a
+  member's entry is edited, closed and decided on by that member or an owner
+  of the space only -- the one answer for the Memory page, the clear and the
+  changes' decisions;
 * **how it is shown** (:meth:`Room.shown_subject`, :meth:`Room.shown_author`):
   the asker's own entry and turns as ``user`` / ``User:``, as today; another
   member's under their name;
@@ -59,10 +69,12 @@ __all__ = [
     "MEMBER_STATED",
     "Member",
     "Room",
+    "Writing",
     "account_of_entry",
     "entry_id",
     "fact_vector_text",
     "is_member_entry",
+    "may_change_fact",
     "refers_to_asker",
     "room",
 ]
@@ -115,6 +127,11 @@ _WORD_RE = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
 #: Prefixes an Arabic word carries in front of a name ("وعمر", "لسارة"): one
 #: is taken off, so "and Omar" names Omar.
 _AR_JOINED = ("و", "ف", "ب", "ل")
+#: A space a word left before a mark: "Did Sara see ?" -> "Did Sara see?".
+#: One space: the text it reads is already joined by single spaces, and a
+#: run of whitespace before a mark made the pattern grow faster than its
+#: input (``tests/test_regex_sweep.py``).
+_BEFORE_MARK_RE = re.compile(r" ([?؟.!,،;:])")
 
 
 def _words(text: str) -> list[str]:
@@ -196,6 +213,52 @@ _AR_ALEF_NOT_I = frozenset({
 })
 
 
+#: Kinship and body nouns of two letters with the possessive "ي" ("أمي" my
+#: mother, "أخي" my brother, "دمي" my blood): three letters, which the
+#: general rule below (four) leaves to the nouns and particles of that
+#: length ("في", "حي"). These are named (2026-12).
+_AR_SHORT_MINE = frozenset({"امي", "اخي", "عمي", "جدي", "دمي"})
+#: First-person pasts of a hollow root, three letters ("كنت" I was, "رحت" I
+#: went, "شفت" I saw): the past rule (:func:`_past_of_mine`) needs four.
+_AR_SHORT_PAST_I = frozenset({
+    "كنت", "قلت", "رحت", "شفت", "نمت", "جيت", "زرت", "صرت", "بعت", "عشت", "خفت", "قمت", "ضعت",
+})
+#: Three-letter nouns ending in "ت" ("بيت" house, "وقت" time, "بنت" girl):
+#: with one prefix letter they are four letters, the past rule's length.
+_AR_T_SHORT_NOUNS = frozenset({"بيت", "وقت", "بنت", "تحت", "سبت", "اخت", "زيت", "ميت", "صوت", "موت", "انت"})
+#: Words in "-ت" that the past rule would read as "I" and are not: those
+#: nouns after one prefix letter ("وبيت", "بوقت"), places, loanwords and
+#: participles of a root in "ت".
+_AR_T_NOT_I = frozenset({
+    *(letter + noun for letter in "وفبلك" for noun in _AR_T_SHORT_NOUNS),
+    "كويت", "كبريت", "عفريت", "بسكويت", "جاكيت", "سكربت", "سكريبت", "بوست", "تابلت", "ماركت", "سبورت",
+    "مثبت", "موقت", "مشتت", "منبت", "مايكروسوفت", "ميكروسوفت",
+})
+#: Pronouns of another person ("أنت" you, "هي" she): in a question that holds
+#: one, a verb's "-ت" is that person's ("إنتِ وين سكنتِ؟" where did you live).
+_AR_OTHER_PERSON = frozenset({"انت", "انتي", "انتم", "انتو", "انتن", "هو", "هي", "هم", "هما", "هن"})
+
+
+def _past_of_mine(word: str) -> bool:
+    """A first-person past verb: three root letters or more and the "ت" of
+    "I" ("سكنت" I lived, "درست", "حطيت", "تزوجت", "سافرت"). The written "-ت"
+    is also "you" and "she": the caller asks only a question that holds no
+    other person's pronoun (:data:`_AR_OTHER_PERSON`). Never a plural or a
+    noun in "-ات" / "-وت" ("سيارات", "روبوت"), the article after a prefix
+    letter ("بالكويت", "للبيت"), a third person's imperfect ("يسكت"), a
+    second person's or a she's of a root in "ت" ("تسكت": four letters with
+    "ت"), a weak verbal noun ("توقيت"), a participle or a hollow root's she
+    ("ثابت", "كانت": "ا" second of four), or :data:`_AR_T_NOT_I`."""
+    if len(word) < 4 or not word.endswith("ت") or word in _AR_T_NOT_I:
+        return False
+    stem = word[:-1]
+    if stem[-1] in ("ا", "و") or word[1:3] == "ال" or word[:2] == "لل" or word[0] == "ي":
+        return False
+    if word[0] == "ت" and (len(word) < 5 or stem[-1] == "ي"):
+        return False
+    return not (len(word) == 4 and word[1] == "ا")
+
+
 def refers_to_asker(question: str, names: Iterable[str] = ()) -> bool:
     """Whether a question is about the asker themself: a first-person word
     in English ("I", "my", "me"), or in Arabic the pronoun, a first-person
@@ -203,9 +266,12 @@ def refers_to_asker(question: str, names: Iterable[str] = ()) -> bool:
     ("بيتي", "حساسيتي") or an imperfect verb with the first-person "أ"
     ("أسكن", "أشتغل"). The plural ("we", "our", "نا") is not the asker
     alone. *names* are the members' names: "أحمد" is a name, not a verb.
-    Three forms are named apart: a three-letter first-person imperfect
-    ("أحب", "آكل"), an object "me" on another person's verb ("يتعبني"), and
-    MSA "لديّ".
+    Named apart: a three-letter first-person imperfect ("أحب", "آكل"), an
+    object "me" on another person's verb ("يتعبني"), MSA "لديّ", and
+    (2026-12) "and"/"so" joined to a word of the asker ("وأنا", "ومعي"), a
+    three-letter possessive ("أمي", "أخي") and a first-person past ("سكنت",
+    "كنت"; :func:`_past_of_mine`), read only where no other person's
+    pronoun and no member's name is said.
 
     It leans one way: a question read as the asker's shows the asker's own
     facts and hides other members' (their turns stay); a question it misses
@@ -214,19 +280,29 @@ def refers_to_asker(question: str, names: Iterable[str] = ()) -> bool:
     """
     not_mine = {w for name in names for w in _words(name)}
     written = _WORD_RE.findall(_AR_MARKS_RE.sub("", str(question or "")).replace("’", "'"))
-    for raw in written:
-        word = _fold(raw)
+    folded = [_fold(raw) for raw in written]
+    # "-ت" is "you" or "she" too: with their pronoun or a member's name said
+    # ("وإنت؟", "وين سكنت سارة؟"), it is theirs.
+    another = any(w in _AR_OTHER_PERSON or w in not_mine
+                  or (len(w) > 2 and w[0] in ("و", "ف") and w[1:] in _AR_OTHER_PERSON) for w in folded)
+    for raw, word in zip(written, folded, strict=True):
         if word in _EN_SELF:
             return True
         if not _is_arabic(word) or word in not_mine:
             continue
-        if word in _AR_SELF:
+        if word in _AR_SELF or word in _AR_SHORT_MINE:
+            return True
+        # "And"/"so" before a word of the asker ("وأنا", "ومعي"); three
+        # letters or more left ("ولي" is a noun, "guardian").
+        if len(word) > 3 and word[0] in ("و", "ف") and word[1:] in _AR_SELF:
             return True
         joined = len(word) > 4 and word[0] in ("و", "ف")
         bare = word[1:] if joined else word
         if bare in _AR_NOT_MINE or bare in not_mine or bare.startswith("ال"):
             continue
         if bare in _AR_SHORT_I_VERBS or _object_me(bare):
+            return True
+        if not another and (bare in _AR_SHORT_PAST_I or _past_of_mine(bare)):
             return True
         unjoined = raw[1:] if joined else raw
         if len(unjoined) == 3 and unjoined[0] == "آ" and unjoined not in _AR_MADDA_NOT_I:
@@ -249,6 +325,11 @@ class Member:
     account: str
     name: str
     called: tuple[str, ...] = ()
+    #: "f" or "m" as the account records it (``identity.set_gender``, set
+    #: when the person is added to a space), "" when not said: how Arabic
+    #: reads a verb that is "she" or "you" after their name
+    #: (``question_shape.asks_what_someone_said``).
+    gender: str = ""
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -258,6 +339,19 @@ class Member:
 def _same_words(text: str, name: str) -> bool:
     wanted = _words(name)
     return bool(wanted) and _words(text) == wanted
+
+
+@dataclass(frozen=True)
+class Writing:
+    """A person's write of one fact, as a room files it
+    (:meth:`Room.writing`): the subject and object as filed, the write's
+    source label, and the author the row keeps (None in a personal room,
+    whose rows stay as they were)."""
+
+    subject: str
+    obj: str
+    method: str
+    said_by: str | None
 
 
 @dataclass(frozen=True)
@@ -322,6 +416,29 @@ class Room:
         as they were)."""
         return speaker if self.shared and speaker else None
 
+    def writing(self, subject: str, obj: str, *, extraction_method: str, speaker: str | None) -> Writing | None:
+        """*speaker*'s statement ``subject -> obj`` with source
+        *extraction_method*, as this room files it: :meth:`filed` for the
+        subject, and for the object when it is ``user``; :meth:`label`;
+        :meth:`said_by`. The one step a
+        person's write takes (the Memory page's link and edit, a confirmed
+        change).
+
+        None: it is not written. In a shared room ``user`` with no speaker
+        who is a member (nothing is filed under a guessed member), and a
+        member's entry of an account that is no member of this space (a
+        departed person's entry takes nothing new). A personal room files
+        everything as it always did, with no author."""
+        sub = self.filed(subject, speaker)
+        object_ = self.filed(obj, speaker) if obj == USER else obj
+        if not sub or not object_:
+            return None
+        if self.shared and any(is_member_entry(v) and account_of_entry(v) not in self.members
+                               for v in (sub, object_)):
+            return None
+        return Writing(subject=sub, obj=object_, method=self.label(extraction_method, sub, speaker),
+                       said_by=self.said_by(speaker))
+
     # ── Reading ─────────────────────────────────────────────────────────
 
     def display_name(self, account: str) -> str:
@@ -345,6 +462,22 @@ class Room:
             return None
         return self.display_name(said_by)
 
+    def line_author(self, said_by: str | None, asker: str | None, sample: str = "") -> str | None:
+        """Who a memory line of a turn is shown under for *asker* -- the one
+        decision every renderer asks (recall, ``memory_search``,
+        ``memory_read``, ``memory_list``, the weekly summary's input): None
+        for the asker's own (``User:``) and in a personal space; another
+        member's name for theirs; and in a shared space a turn with no
+        recorded author (written before its author was kept, or by a speaker
+        not linked to a member) under :data:`UNKNOWN_AUTHOR_EN` /
+        ``_AR`` in *sample*'s language -- never ``User:``, which the model
+        reads as the asker (the stage 2 review's L3)."""
+        if not self.shared:
+            return None
+        if not said_by:
+            return _unknown_author(sample)
+        return self.shown_author(said_by, asker)
+
     def ranking_names(self) -> dict[str, str]:
         """Every member's entry and the name recall ranks it by (lower
         case): "omar lives in lusail" holds the word "omar"."""
@@ -362,11 +495,65 @@ class Room:
             if any(_words(name) and set(_words(name)) <= held for name in member.names)
         }
 
+    def without_names(self, question: str, accounts: Iterable[str]) -> str:
+        """*question* without the words that name the members *accounts*
+        (their name or one they are called by, an Arabic word with or
+        without one joined prefix, an English possessive): "What did Layla
+        say about the concert?" -> "What did say about the concert?". The
+        question itself when nothing is left of it but punctuation."""
+        wanted = self.name_words(accounts)
+        if not self.shared or not wanted:
+            return question
+
+        def kept(match: re.Match[str]) -> str:
+            return "" if _forms(_fold(match.group(0))) & wanted else match.group(0)
+
+        out = _BEFORE_MARK_RE.sub(r"\1", " ".join(_WORD_RE.sub(kept, str(question or "")).split()))
+        return out if _WORD_RE.search(out) else question
+
+    def name_words(self, accounts: Iterable[str]) -> set[str]:
+        """The words of every name the members *accounts* are called by,
+        folded and lower case ("layla", "ليلى"): what names them in a
+        question (:meth:`without_names`, ``question_shape
+        .asks_what_someone_said``)."""
+        return {w for a in accounts if a in self.members for name in self.members[a].names for w in _words(name)}
+
+    def name_genders(self, accounts: Iterable[str]) -> dict[str, str]:
+        """Each name word of the members *accounts* (:meth:`name_words`) and
+        their recorded gender ("f", "m", or "" not said)."""
+        return {w: self.members[a].gender for a in accounts if a in self.members
+                for name in self.members[a].names for w in _words(name)}
+
     def all_names(self) -> list[str]:
         return [name for member in self.members.values() for name in member.names]
 
     def others(self, asker: str | None) -> list[Member]:
         return [m for a, m in self.members.items() if a != asker]
+
+
+#: A shared space's turn whose author was not recorded, in the line's
+#: language: someone in the space, never the person asking.
+UNKNOWN_AUTHOR_EN = "Unknown member"
+UNKNOWN_AUTHOR_AR = "عضو غير معروف"
+
+
+def _unknown_author(sample: str = "") -> str:
+    """:data:`UNKNOWN_AUTHOR_EN`, or ``_AR`` for a line mostly in Arabic."""
+    from kazma_core.documents.arabic import is_rtl_dominant
+
+    return UNKNOWN_AUTHOR_AR if is_rtl_dominant(sample or "") else UNKNOWN_AUTHOR_EN
+
+
+def unread_author(said_by: str | None, asker: str | None, sample: str = "") -> str | None:
+    """Who a turn is shown under when the space's people cannot be read
+    (:class:`~kazma_core.spaces.identity.IdentityUnavailable`): the asker's
+    own as ``User:`` (None), another account's under that account, and one
+    with no recorded author under the neutral label -- whether the space is
+    shared is not known then, and ``User:`` reads as the asker (the stage 2
+    re-review's Low)."""
+    if said_by and said_by == asker:
+        return None
+    return said_by or _unknown_author(sample)
 
 
 def episode_metadata(space_id: str | None, said_by: str | None) -> dict[str, str] | None:
@@ -398,6 +585,35 @@ def may_forget_turn(space_id: str | None, asker: str | None, said_by: str | None
     from kazma_core.spaces import identity
 
     return bool(asker) and identity.owns_space(asker, str(space_id))
+
+
+def may_change_fact(space_id: str | None, asker: str | None, subject: object) -> bool:
+    """Whether *asker* may edit, close or decide a change of a fact of
+    *space_id* filed under *subject* -- the one answer (the Memory page's
+    edit, move, unlink, forget and clear; the changes' confirm, undo and
+    dismiss, ``changes._not_theirs_to_decide``).
+
+    Once Spaces is enforced a fact under a member's entry is that member's
+    and an owner of the space's to change (the stage 3 review, L13; 2026-12:
+    the page's edit and forget let any member rewrite or close another's own
+    fact). A fact about oneself that another member stated is one's own to
+    forget (N33). A fact under no member's entry -- a shared thing, the
+    space's -- is anyone's there, and so is every fact of an install that
+    does not enforce Spaces. No asker changes no member's fact. An unreadable
+    identity store raises (``identity.IdentityUnavailable``): "may" is never
+    guessed. Blocking (the identity store): ask it before any memory lock."""
+    from kazma_core.spaces.scope import spaces_enforced
+
+    if not spaces_enforced():
+        return True
+    member = account_of_entry(subject)
+    if member is None:
+        return True
+    if asker and asker == member:
+        return True
+    from kazma_core.spaces import identity
+
+    return bool(asker) and identity.owns_space(str(asker), str(space_id or ""))
 
 
 def may_keep_chat_out(space_id: str | None, asker: str | None, chat_id: str) -> bool:
@@ -476,6 +692,7 @@ def room(space_id: str | None) -> Room:
         if not account:
             continue
         called = tuple(str(n).strip() for n in (record.get("called") or ()) if str(n).strip())
+        gender = str(record.get("gender") or "")
         members[account] = Member(account=account, name=str(record.get("name") or "").strip(),
-                                  called=called)
+                                  called=called, gender=gender if gender in identity.GENDERS else "")
     return Room(space=space, shared=True, members=MappingProxyType(members))

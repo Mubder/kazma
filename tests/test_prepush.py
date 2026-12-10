@@ -6,6 +6,7 @@ the refusals. Each has the case it must not get wrong beside the case it must.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import os
 import subprocess
@@ -85,9 +86,42 @@ def test_the_nearest_come_first_and_the_budget_says_what_it_left():
     assert prepush.cut_to_budget(near[:1], {near[0]: 999.0}, 35) == (near[:1], [])  # never nothing
 
 
+@pytest.mark.parametrize("text", [
+    'spec_from_file_location("g", REPO / "scripts" / "generate_x.py")',
+    'GEN = "scripts/generate_x.py"',
+    'runpy.run_path(str(ROOT / "scripts"  /  "generate_x.py"))',
+])
+def test_a_test_whose_named_script_reads_the_source_is_a_gate(text):
+    scripts = {"scripts/generate_x.py": 'names = subprocess.run(["git", "ls-files"])', "scripts/quiet.py": "x = 1"}
+    assert prepush.source_gates({"tests/test_a.py": text}, scripts) == ["tests/test_a.py"]
+
+
+@pytest.mark.parametrize("text", [
+    'spec_from_file_location("q", REPO / "scripts" / "quiet.py")',  # a script that reads no source
+    '"generate_x.py"',  # a name alone, not a path to the script
+    'GEN = "tools/generate_x.py"',
+])
+def test_control_a_test_whose_script_reads_nothing_is_not(text):
+    scripts = {"scripts/generate_x.py": 'names = subprocess.run(["git", "ls-files"])', "scripts/quiet.py": "x = 1"}
+    assert prepush.source_gates({"tests/test_a.py": text}, scripts) == []
+
+
+def test_a_test_that_runs_git_grep_is_a_gate_and_a_command_in_prose_is_not():
+    """tests/test_source_segment.py reads the checkout with git grep and was
+    never in the plan: main went red on 2026-12-09. A test that only names
+    the command as data (the shell_exec cases) reads nothing."""
+    grep_run = 'named = subprocess.run(["git", "grep", "-l", "-w", "x", "--", "*.py"], cwd=ROOT)'
+    assert prepush.source_gates({"tests/test_a.py": grep_run}, {}) == ["tests/test_a.py"]
+    assert prepush.source_gates({"tests/test_a.py": '("git grep --no-index KEY", "--no-index")'}, {}) == []
+
+
 def test_every_gate_that_lists_the_source_is_found_and_the_plan_holds_them():
     plan = prepush.plan_files("HEAD", 40)
     assert {"tests/test_ci_shards.py", "tests/test_static_gates.py", "tests/test_debt_ratchet.py"} <= set(plan["gates"])
+    # It hands the scan to scripts/generate_env_reference.py (main red, 2026-12-05).
+    assert "tests/test_env_reference.py" in plan["gates"]
+    # It reads the checkout with git grep (main red, 2026-12-09).
+    assert "tests/test_source_segment.py" in plan["gates"]
     assert len(plan["gates"]) > 100
     assert set(plan["browser"]) == {p.relative_to(REPO).as_posix() for p in (REPO / "tests" / "e2e").glob("test_*.py")}
     assert not any("e2e" in n for n in plan["gates"] + plan["near"])
@@ -291,7 +325,83 @@ def test_the_gates_run_on_linux_with_the_near_files_and_here_when_asked(monkeypa
     runs = {name: note(name) for name in ("tests", "linux", "browser")}
     assert _run_main(monkeypatch, tmp_path, **runs) == 0
     assert seen == {"tests": ["tests/test_a.py"], "linux": ["tests/test_a.py", "tests/test_b.py"],
-                    "browser": ["tests/e2e/test_c.py"]}
+                    "browser": ["tests/e2e/test_c.py", "tests/e2e/test_d.py"]}
+
+
+@pytest.mark.parametrize(("changed", "near", "every", "expected"), [
+    (("kazma-core/kazma_core/x_api/client.py",), False, False, ["tests/e2e/test_d.py"]),
+    (("kazma-ui/kazma_ui/static/js/chat.js",), False, False, ["tests/e2e/test_c.py", "tests/e2e/test_d.py"]),
+    (("tests/e2e/conftest.py",), False, False, ["tests/e2e/test_c.py", "tests/e2e/test_d.py"]),
+    (("kazma-core/kazma_core/x_api/client.py",), False, True, ["tests/e2e/test_c.py", "tests/e2e/test_d.py"]),
+    (("kazma-ui/kazma_ui/static/js/chat.js",), True, False, ["tests/e2e/test_d.py"]),
+])
+def test_every_browser_file_runs_when_the_pages_changed_and_the_near_ones_when_not(
+        monkeypatch, tmp_path, capsys, changed, near, every, expected):
+    seen: dict[str, list[str]] = {}
+
+    def run(part, files, *_):
+        seen["browser"] = files
+        part.ok = True
+
+    assert _run_main(monkeypatch, tmp_path, changed=changed, near=near, all_browsers=every, browser=run) == 0
+    assert seen["browser"] == expected
+    said = "the web UI did not change" in capsys.readouterr().out
+    assert said == (len(expected) == 1)
+
+
+def test_control_a_name_that_only_looks_like_the_web_ui_is_not_it():
+    assert not prepush.touches_ui(["kazma-core/kazma_core/kazma-ui.md", "docs/kazma-ui/x.md", "tests/test_e2e.py"])
+    assert prepush.touches_ui(["kazma-ui/kazma_ui/app.py"])
+
+
+@pytest.mark.parametrize("text", [
+    "from kazma_core.agent.tool_registry import TOOL_TIERS",
+    "from kazma_core.spaces import features",
+    "import kazma_core.spaces.tools as tools",
+    "from kazma_core import store_registry",
+    "from kazma_ui.route_scopes import ROUTE_SCOPES",
+    "from kazma_core.config_defaults import RETIRED",
+    "from tests import _x_space_cases",
+    "import _chat_space_cases",
+    'PAGES = REPO / "docs" / "website-pages.json"',
+])
+def test_a_test_that_reads_a_register_is_a_gate(text):
+    assert prepush.register_gates({"tests/test_a.py": text}) == ["tests/test_a.py"]
+
+
+@pytest.mark.parametrize("text", [
+    "MY_TOOL_TIERS_COPY = {}",  # a name that only contains one
+    "from kazma_core.spaces.featureset import x",
+    "space_cases_count = 3",
+    "from kazma_core.x_api import client",
+])
+def test_control_a_test_that_reads_no_register_is_not(text):
+    assert prepush.register_gates({"tests/test_a.py": text}) == []
+
+
+def test_the_register_gates_that_turned_main_red_are_in_the_plan():
+    """Each turned main's CI red in the week of 2026-12-07 after a branch passed prepush."""
+    gates = set(prepush.plan_files("HEAD", 40)["gates"])
+    assert {"tests/test_space_matrix.py", "tests/test_feature_grants.py", "tests/test_shipped_config_defaults.py",
+            "tests/test_chat_state_spaces.py", "tests/test_x_account_spaces.py", "tests/test_store_registry.py",
+            "tests/test_static_gates.py"} <= gates
+
+
+def test_commit_is_the_light_check_and_the_whole_prepush_is_the_default(monkeypatch):
+    seen: list[tuple[list[str], float]] = []
+    monkeypatch.setattr(prepush, "find_python", lambda: Path(sys.executable))
+    monkeypatch.setattr(prepush, "prepare_environment", lambda python: None)
+    monkeypatch.setattr(prepush, "only_one", lambda: contextlib.nullcontext(True))
+    monkeypatch.setattr(prepush, "other_runs", list)
+    monkeypatch.setattr(prepush, "imports_this_checkout", lambda python: "")
+    monkeypatch.setattr(prepush, "run_parts", lambda args, parts: seen.append((parts, args.near_minutes)) or 0)
+    assert prepush.main(["--commit"]) == 0
+    assert prepush.main([]) == 0
+    assert prepush.main(["--commit", "--near-minutes", "2", "--skip", "readme"]) == 0
+    assert seen == [(list(prepush.COMMIT_PARTS), prepush.COMMIT_NEAR_MINUTES),
+                    (list(prepush.PARTS), prepush.NEAR_MINUTES),
+                    (["tests", "ruff"], 2.0)]
+    assert "linux" not in prepush.COMMIT_PARTS and "browser" not in prepush.COMMIT_PARTS
 
 
 # ── a part that fails is said ────────────────────────────────────────────
@@ -313,19 +423,29 @@ def test_the_failing_tests_and_their_tracebacks_are_what_is_said():
     assert "suite ran no tests" in prepush.suite_failures("x\n[fast-test] suite ran no tests (passed=0)\n")
 
 
-def _run_main(monkeypatch, tmp_path, **parts) -> int:
+def _run_main(monkeypatch, tmp_path, *, cores: int | None = None, schedule: dict | None = None,
+              held: list[int] | None = None, changed: tuple[str, ...] = ("kazma-ui/kazma_ui/a.py",),
+              near: bool = False, all_browsers: bool = False, **parts) -> int:
+    """run_parts with the plan and the parts stubbed. The machine's setting
+    is *schedule* (never the real ``.kazma``), and a hold is noted in *held*,
+    never made: the test process keeps its cores. The change is *changed*:
+    by default one under the web UI, so every browser file runs."""
+    import fast_test
+
+    monkeypatch.setattr(fast_test, "read_schedule", lambda: schedule)
+    monkeypatch.setattr(fast_test, "limit_to_cores", lambda n: (held if held is not None else []).append(n) or True)
     monkeypatch.setattr(prepush, "LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr(prepush, "lower_priority", lambda: None)
     monkeypatch.setattr(prepush, "plan_files", lambda base, minutes: {
-        "changed": ["a"], "near": ["tests/test_a.py"], "left": [], "gates": ["tests/test_b.py"],
-        "browser": ["tests/e2e/test_c.py"], "browser near": []})
+        "changed": list(changed), "near": ["tests/test_a.py"], "left": [], "gates": ["tests/test_b.py"],
+        "browser": ["tests/e2e/test_c.py", "tests/e2e/test_d.py"], "browser near": ["tests/e2e/test_d.py"]})
     monkeypatch.setattr(prepush, "untracked_files", list)
     for name, run in parts.items():
         monkeypatch.setattr(prepush, f"run_{name}", run)
     import argparse
 
-    args = argparse.Namespace(base="x", near=False, near_minutes=1.0, whole=False, gates_here=False, list=False,
-                              processes=None, browsers=None)
+    args = argparse.Namespace(base="x", near=near, all_browsers=all_browsers, commit=False, near_minutes=1.0,
+                              whole=False, gates_here=False, list=False, processes=None, browsers=None, cores=cores)
     return prepush.run_parts(args, [p for p in prepush.PARTS if p in parts])
 
 
@@ -529,3 +649,184 @@ def test_the_linux_container_gets_ci_s_open_file_limit():
 def test_control_a_run_without_the_limit_is_seen():
     run_call = 'docker(["run", "-d", "--rm", "--pids-limit", "4096", tag, "sleep"'
     assert '"--ulimit", LINUX_NOFILE' not in run_call
+
+
+# ── quiet: the machine's one setting (2026-12-02) ────────────────────────
+# The owner: "any pre-push and tests should be performed with less pc
+# resources". prepush ran 8 + 8 + 8 processes and an 18-CPU container
+# whatever .kazma/fast_test.json said; fast_test.py alone obeyed it.
+
+_ALL_DAY = {"time_zone": "Asia/Kuwait", "quiet": {"from": "00:00", "to": "00:00", "cores": 8}}
+
+
+@pytest.fixture
+def owners_setting(monkeypatch):
+    """The owner's setting, 8 cores all day, read through fast_test's own
+    reader (never the real ``.kazma``) and named as the main checkout names it."""
+    import fast_test
+
+    monkeypatch.setattr(fast_test, "read_schedule", lambda: dict(_ALL_DAY))
+    monkeypatch.setattr(fast_test, "LOCAL_SCHEDULE", fast_test.REPO / ".kazma" / "fast_test.json")
+
+
+def test_the_machines_setting_splits_its_cores_between_here_and_the_container(owners_setting):
+    quiet = prepush.quiet_cores(None, 32, True)
+    assert quiet.held and (quiet.cap, quiet.host, quiet.container) == (8, 4, 4)
+    assert quiet.line() == ("[prepush] quiet: 8 of 32 cores (host 4, container 4) -- .kazma/fast_test.json; "
+                            "--cores 0 for every core")
+    assert [(q.host, q.container) for q in (prepush.quiet_cores(c, 32, True) for c in (2, 3, 5, 16))] == [
+        (2, 1), (2, 1), (2, 3), (8, 8)]
+    alone = prepush.quiet_cores(None, 32, False)  # no Linux part: every core of the cap here
+    assert (alone.host, alone.container) == (8, 0) and "(host 8)" in alone.line()
+
+
+def test_cores_0_is_every_core_whatever_the_setting_says(owners_setting):
+    every = prepush.quiet_cores(0, 32, True)
+    assert every == prepush.Quiet.unheld(32) and every.container == prepush.LINUX_CPUS
+    given = prepush.quiet_cores(6, 32, True)
+    assert (given.cap, given.host, given.container, given.source) == (6, 3, 3, "--cores 6")
+
+
+def test_control_no_setting_or_outside_its_hours_changes_nothing(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    import fast_test
+
+    monkeypatch.setattr(fast_test, "read_schedule", lambda: None)
+    assert prepush.quiet_cores(None, 32, True) == prepush.Quiet.unheld(32)
+    night = {"time_zone": "Asia/Kuwait", "quiet": {"from": "01:00", "to": "06:00", "cores": 8}}
+    monkeypatch.setattr(fast_test, "read_schedule", lambda: night)
+    noon = datetime(2026, 12, 2, 12, 0, tzinfo=ZoneInfo("Asia/Kuwait"))
+    assert prepush.quiet_cores(None, 32, True, now=noon) == prepush.Quiet.unheld(32)
+    assert prepush.quiet_cores(None, 32, True, now=noon.replace(hour=3)).held
+    every = list(prepush.PARTS)
+    assert prepush.sized(every, False, 64, prepush.Quiet.unheld(32)) == prepush.sized(every, False, 64)
+
+
+def test_under_a_cap_each_part_runs_no_more_processes_than_its_cores(owners_setting):
+    every = list(prepush.PARTS)
+    quiet = prepush.quiet_cores(None, 32, True)
+    assert prepush.sized(every, False, 64, quiet) == {"tests": 4, "browser": 4, "linux": 4}
+    assert prepush.sized(every, True, 64, quiet)["linux"] == 4
+    assert prepush.sized(every, False, 64, prepush.quiet_cores(3, 32, True)) == {"tests": 2, "browser": 2, "linux": 1}
+    # The memory rule still applies on top.
+    assert prepush.sized(every, False, 6, quiet) == {"tests": 2, "browser": 2, "linux": 2}
+    # Control: with nothing holding the run, the counts measured on the whole machine.
+    assert prepush.sized(every, False, 64) == {"tests": 8, "browser": 8, "linux": 8}
+
+
+def test_a_hold_the_system_refuses_is_said_and_uses_every_core(owners_setting, monkeypatch, capsys):
+    import fast_test
+
+    asked: list[int] = []
+    monkeypatch.setattr(fast_test, "limit_to_cores", lambda n: asked.append(n) or False)
+    assert prepush.hold(prepush.quiet_cores(None, 32, True)) == prepush.Quiet.unheld(32)
+    assert asked == [4] and "could not hold the run to 4 cores" in capsys.readouterr().out
+    assert prepush.hold(prepush.Quiet.unheld(32)) == prepush.Quiet.unheld(32) and asked == [4]  # nothing to hold
+
+
+def _logged(seen: list[tuple[list[str], float]]):
+    def run(cmd, log, *, stdin=None, timeout=3600):
+        seen.append((list(cmd), timeout))
+        return 0, "[fast-test] TOTALS in 1s: 3 passed\n"
+    return run
+
+
+def _linux_run(monkeypatch, tmp_path, quiet) -> tuple[list[str], list[str], float]:
+    """run_linux's ``docker run``, its suite command and the suite's budget;
+    Docker, the snapshot and every process stubbed."""
+    seen: list[tuple[list[str], float]] = []
+    monkeypatch.setattr(prepush, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(prepush, "docker_context", lambda: "desktop-linux")
+    monkeypatch.setattr(prepush, "ensure_image", lambda context, log: "kazma-prepush:test")
+    monkeypatch.setattr(prepush, "docker_route", lambda context: (lambda args: ["docker", *args]))
+    monkeypatch.setattr(prepush, "snapshot_bundle", lambda folder: (folder / "repo.bundle", "refs/prepush/1"))
+    monkeypatch.setattr(prepush, "send_file", lambda *args: "")
+    monkeypatch.setattr(prepush, "run_logged", _logged(seen))
+    monkeypatch.setattr(prepush.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, b"", b""))
+    part = prepush.Part("linux")
+    part.log = tmp_path / "linux.log"
+    prepush.run_linux(part, ["tests/test_a.py"], 4, quiet=quiet)
+    assert part.ok, part.failures
+    run = next(cmd for cmd, _ in seen if cmd[1] == "run")
+    suite, budget = next((cmd, t) for cmd, t in seen if "scripts/fast_test.py" in cmd)
+    return run, suite, budget
+
+
+def _flag(cmd: list[str], name: str) -> str:
+    return cmd[cmd.index(name) + 1]
+
+
+def test_a_held_run_gives_the_container_the_rest_and_more_time(monkeypatch, tmp_path):
+    import fast_test
+
+    assert fast_test.budget_factor(4, prepush.LINUX_CPUS) == 2.0
+    run, suite, budget = _linux_run(monkeypatch, tmp_path, prepush.quiet_cores(8, 32, True))
+    assert _flag(run, "--cpus") == "4" and run[-2:] == ["sleep", str(prepush.LINUX_LIFETIME * 2)]
+    assert _flag(suite, "--cores") == "4" and budget == prepush.LINUX_RUN_TIMEOUT * 2
+    # Control: nothing holds the run -- the container as it was measured.
+    run, suite, budget = _linux_run(monkeypatch, tmp_path, prepush.Quiet.unheld(32))
+    assert _flag(run, "--cpus") == str(prepush.LINUX_CPUS) == "18" and run[-1] == str(prepush.LINUX_LIFETIME)
+    assert "--cores" not in suite and budget == prepush.LINUX_RUN_TIMEOUT
+
+
+def test_the_tests_part_tells_fast_test_the_cores_this_run_chose(monkeypatch, tmp_path):
+    """fast_test.py reads the schedule itself: told nothing, it would widen
+    this process's hold to the schedule's 8, or cap a ``--cores 0`` run."""
+    for quiet, cores, budget in ((prepush.quiet_cores(8, 32, True), "4", prepush.TESTS_TIMEOUT * 2),
+                                 (prepush.Quiet.unheld(32), "0", prepush.TESTS_TIMEOUT)):
+        seen: list[tuple[list[str], float]] = []
+        monkeypatch.setattr(prepush, "LOG_DIR", tmp_path)
+        monkeypatch.setattr(prepush, "run_logged", _logged(seen))
+        part = prepush.Part("tests")
+        prepush.run_tests(part, ["tests/test_a.py"], 4, (), quiet)
+        (cmd, timeout), = seen
+        assert part.ok and _flag(cmd, "--cores") == cores and timeout == budget
+
+
+def test_a_held_browser_run_gives_each_test_and_process_more_time(monkeypatch, tmp_path):
+    import fast_test
+
+    ci_shards = sys.modules["ci_shards"]
+    monkeypatch.setattr(ci_shards, "load_table", lambda kind: {})
+    monkeypatch.setattr(prepush, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(fast_test, "THREADS_PER_PROCESS", None)
+    for quiet, per_test, per_process, threads in ((prepush.quiet_cores(8, 32, True), 1200, 3600.0, 1),
+                                                  (prepush.Quiet.unheld(32), 600, 1800.0, 2)):
+        asked: list[tuple[list[str], float]] = []
+        monkeypatch.setattr(fast_test, "run_pytest", lambda args, timeout: asked.append((args, timeout)) or (0, "1 passed in 1s"))
+        part = prepush.Part("browser")
+        part.log = tmp_path / "browser.log"
+        prepush.run_browser(part, ["tests/e2e/test_c.py"], 4, quiet)
+        assert part.ok and asked == [(["tests/e2e/test_c.py", f"--timeout={per_test}"], per_process)]
+        assert fast_test.THREADS_PER_PROCESS == threads
+
+
+def test_a_held_run_holds_itself_says_so_and_hands_every_part_the_split(monkeypatch, tmp_path, capsys):
+    import fast_test
+
+    handed: dict[str, object] = {}
+
+    def note(name):
+        def run(part, files, *rest):
+            handed[name] = rest[-1]
+            part.ok = True
+        return run
+
+    monkeypatch.setattr(prepush.os, "cpu_count", lambda: 32)
+    monkeypatch.setattr(prepush, "available_gb", lambda: 64.0)
+    monkeypatch.setattr(fast_test, "LOCAL_SCHEDULE", fast_test.REPO / ".kazma" / "fast_test.json")
+    parts = {name: note(name) for name in ("tests", "linux", "browser")}
+    held: list[int] = []
+    assert _run_main(monkeypatch, tmp_path, schedule=_ALL_DAY, held=held, **parts) == 0
+    out = capsys.readouterr().out
+    assert "[prepush] quiet: 8 of 32 cores (host 4, container 4) -- .kazma/fast_test.json; --cores 0 for every core" in out
+    assert "at a time: tests 4, browser 4, linux 4" in out
+    assert held == [4] and {q.host for q in handed.values()} == {4} and handed["linux"].container == 4
+    # --cores 0: every core, whatever the setting says; nothing held, nothing said.
+    held.clear()
+    assert _run_main(monkeypatch, tmp_path, cores=0, schedule=_ALL_DAY, held=held, **parts) == 0
+    out = capsys.readouterr().out
+    assert "quiet:" not in out and held == [] and "at a time: tests 8, browser 8, linux 8" in out
+    assert all(not q.held for q in handed.values())

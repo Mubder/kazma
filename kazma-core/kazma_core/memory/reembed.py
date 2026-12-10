@@ -36,6 +36,9 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "REBUILD_STATUS_KEY",
+    "RestartFirst",
+    "rebuild_counts",
+    "embedded_rows",
     "embedding_version_counts",
     "get_rebuild_status",
     "rebuild_embeddings",
@@ -104,6 +107,16 @@ def reset_rebuild_status() -> None:
         logger.debug("[reembed] status reset failed", exc_info=True)
 
 
+def _read_only(db: str) -> sqlite3.Connection:
+    """The memory database opened for reading while the server may write it:
+    the shared opener (``sqlite_session.connect_read_only``, the 36be7d968
+    review), read live so a writer's checkpoint never tears the count (the
+    7845d0254 review)."""
+    from kazma_core.db.sqlite_session import connect_read_only
+
+    return connect_read_only(db)
+
+
 def embedding_version_counts() -> dict[str, dict[str, int]]:
     """Count episodes/beliefs per ``embedding_model_version`` (read-only).
 
@@ -117,7 +130,7 @@ def embedding_version_counts() -> dict[str, dict[str, int]]:
         db = primary_memory_db()
         if not db or not os.path.isfile(db):
             return out
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        con = _read_only(db)
         try:
             for table in ("episodes", "beliefs"):
                 rows = con.execute(
@@ -130,6 +143,74 @@ def embedding_version_counts() -> dict[str, dict[str, int]]:
     except Exception:
         logger.debug("[reembed] version counts failed", exc_info=True)
     return out
+
+
+#: The rows :func:`rebuild_embeddings` re-embeds for a model and size (the
+#: same filter, read by :func:`rebuild_counts`): a vector of another model,
+#: of none, or of another size. Parameters: the model, the size in bytes.
+_REBUILD_STALE = ("(embedding IS NULL OR embedding_model_version IS NULL OR embedding_model_version != ? "
+                  "OR length(embedding) != ?)")
+#: ...and of those, the ones it encodes: an episode with a text that is not
+#: forgotten, a fact with a value (a forget empties ``object``).
+_REBUILD_ENCODED = {
+    "episodes": "tier != 'forgotten' AND COALESCE(NULLIF(TRIM(summary_text), ''), NULLIF(TRIM(user_text), ''), "
+                "NULLIF(TRIM(assistant_text), '')) IS NOT NULL",
+    "beliefs": "object IS NOT NULL AND object != ''",
+}
+
+
+def rebuild_counts(model: str, dim: int) -> dict[str, int] | None:
+    """How many memories :func:`rebuild_embeddings` would re-embed once
+    *model* (of *dim* numbers) runs, per kind: the rebuild's own filter, read
+    only (2026-12 review: the count the Embedder page gave counted forgotten
+    rows and rows with no text). None when the database cannot be read (a
+    WARNING says why); zeros with no database yet."""
+    out = {"episodes": 0, "beliefs": 0}
+    try:
+        from kazma_core.paths import primary_memory_db
+
+        db = primary_memory_db()
+        if not db or not os.path.isfile(db):
+            return out
+        con = _read_only(db)
+        try:
+            for kind in out:
+                out[kind] = int(con.execute(
+                    f"SELECT count(*) FROM {kind} WHERE {_REBUILD_STALE} AND {_REBUILD_ENCODED[kind]}",  # noqa: S608  # nosec B608 - fixed table names and filters
+                    (model, int(dim) * 4),
+                ).fetchone()[0])
+        finally:
+            con.close()
+    except sqlite3.Error:
+        logger.warning("[reembed] the memories a rebuild would re-embed could not be counted", exc_info=True)
+        return None
+    return out
+
+
+def embedded_rows() -> int | None:
+    """How many memories hold a vector already, made by any model (episodes
+    and facts, read only): an install with some keeps the model that made
+    them (``embedding_profiles.chosen_before``). 0 with no database yet; None
+    when it cannot be read (a WARNING says why)."""
+    total = 0
+    try:
+        from kazma_core.paths import primary_memory_db
+
+        db = primary_memory_db()
+        if not db or not os.path.isfile(db):
+            return 0
+        con = _read_only(db)
+        try:
+            for kind in ("episodes", "beliefs"):
+                total += int(con.execute(
+                    f"SELECT count(*) FROM {kind} WHERE embedding IS NOT NULL",  # noqa: S608  # nosec B608 - fixed table names
+                ).fetchone()[0])
+        finally:
+            con.close()
+    except sqlite3.Error:
+        logger.warning("[reembed] the memories already embedded could not be counted", exc_info=True)
+        return None
+    return total
 
 
 #: The row still holds what was embedded, and is no tombstone: an episode
@@ -210,22 +291,43 @@ def _backup(db_path: str) -> None:
             os.remove(tmp)
 
 
+class RestartFirst(RuntimeError):
+    """A model was saved but this process still runs another: a rebuild now
+    would re-embed with the running model and stamp the saved one's name."""
+
+    def __init__(self, pending: dict[str, str]) -> None:
+        self.pending = dict(pending)
+        super().__init__(
+            f"{pending.get('saved')} is saved but {pending.get('running')} is still running: "
+            "restart the server first, then rebuild")
+
+
 def rebuild_embeddings(
     progress: ProgressCallback | None = None,
     *,
     model_name: str | None = None,
 ) -> dict[str, Any]:
-    """Re-embed every row whose model version ≠ the configured model.
+    """Re-embed every row the running model's search cannot compare: another
+    model's version, none, or a vector of another size.
 
     Runs synchronously — call via ``asyncio.to_thread`` from the server.
     Returns a summary dict. *progress* is invoked as ``(done, total)``.
 
-    Safe to re-run: rows already stamped with the current model are skipped.
+    Refused (:class:`RestartFirst`) while a saved model waits for the restart
+    (``embedder.pending_model_switch``): before 2026-12 the rebuild encoded
+    with the running bge-m3 and stamped the saved Light model's name, and the
+    rebuild after the restart, reading names only, found nothing to do. The
+    size is the running model's own (a probe), and a row of another size is
+    re-embedded whatever its name says.
+
+    Safe to re-run: rows already in the running model's space are skipped.
     """
-    from kazma_core.memory.embedder import get_embedder, get_embedding_model_name
+    from kazma_core.memory.embedder import get_embedder, get_embedding_model_name, pending_model_switch
     from kazma_core.paths import primary_memory_db
 
-    target_model = model_name or get_embedding_model_name()
+    pending = pending_model_switch()
+    if pending is not None:
+        raise RestartFirst(pending)
     db_path = primary_memory_db()
     if not db_path or not os.path.isfile(db_path):
         raise FileNotFoundError(f"memory_state.db not found at {db_path}")
@@ -233,20 +335,26 @@ def rebuild_embeddings(
     # The model first: a rebuild that cannot encode changes nothing (Memory
     # audit M28 -- every old vector was dropped and committed before the model
     # loaded, so a failed load left memory with no meaning search at all).
-    logger.info("[reembed] loading embedder (model=%s) ...", target_model)
     t0 = time.monotonic()
     emb = get_embedder()
     if emb is None:
         raise RuntimeError("Embedder failed to initialize — check server logs.")
-    logger.info("[reembed] embedder ready in %.1fs", time.monotonic() - t0)
+    target_model = model_name or get_embedding_model_name()
+    logger.info("[reembed] loading embedder (model=%s) ...", target_model)
+    probe = _embed(emb, "dimension probe")
+    if not probe:
+        raise RuntimeError("The embedding model gave no vector — check server logs.")
+    dim = len(probe)  # what the model makes, not what the config claims
+    logger.info("[reembed] embedder ready in %.1fs (%d dimensions)", time.monotonic() - t0, dim)
     _backup(db_path)
 
     started = datetime.now(UTC).isoformat()
-    summary: dict[str, Any] = {"episodes": 0, "beliefs": 0, "skipped_rows": 0}
+    summary: dict[str, Any] = {"episodes": 0, "beliefs": 0, "skipped_rows": 0, "dim": dim}
     # Rows NOT already in the target vector space (NULL version: legacy or
-    # unknown), re-encoded IN PLACE: a row's old vector stays until its new
-    # one is written, as in the repair pass.
-    stale = "embedding IS NULL OR embedding_model_version IS NULL OR embedding_model_version != ?"
+    # unknown; another size: written by another model whatever its name),
+    # re-encoded IN PLACE: a row's old vector stays until its new one is
+    # written, as in the repair pass.
+    stale = _REBUILD_STALE
 
     conn = sqlite3.connect(db_path, timeout=15)
     conn.row_factory = sqlite3.Row
@@ -257,7 +365,7 @@ def rebuild_embeddings(
         # ── Episodes ────────────────────────────────────────────────────
         rows = conn.execute(
             "SELECT id, tenant_id, summary_text, user_text, assistant_text, tier, embedding "
-            f"FROM episodes WHERE {stale}", (target_model,),
+            f"FROM episodes WHERE {stale}", (target_model, dim * 4),
         ).fetchall()
         total = len(rows)
         for i, row in enumerate(rows, 1):
@@ -268,7 +376,7 @@ def rebuild_embeddings(
                     still_params=(row["user_text"], row["assistant_text"], row["summary_text"]),
                     replacing=row["embedding"], model=target_model,
                     tenant_id=space_of_record(row["tenant_id"]),
-                    meta={"kind": "episode", "tier": row["tier"] or "episodic"},
+                    meta={"kind": "episode", "tier": row["tier"] or "episodic"}, dim=dim,
                 )
                 if outcome != "written":
                     summary["skipped_rows"] += 1
@@ -281,7 +389,7 @@ def rebuild_embeddings(
         # ── Beliefs ─────────────────────────────────────────────────────
         rows = conn.execute(
             f"SELECT id, tenant_id, subject, predicate, object, embedding FROM beliefs WHERE {stale}",
-            (target_model,),
+            (target_model, dim * 4),
         ).fetchall()
         total = len(rows)
         for i, row in enumerate(rows, 1):
@@ -293,7 +401,7 @@ def rebuild_embeddings(
                     still_params=(row["subject"], row["predicate"], row["object"]),
                     replacing=row["embedding"], model=target_model,
                     tenant_id=space_of_record(row["tenant_id"]),
-                    meta={"kind": "belief", "tier": "semantic"},
+                    meta={"kind": "belief", "tier": "semantic"}, dim=dim,
                 )
                 if outcome != "written":
                     summary["skipped_rows"] += 1

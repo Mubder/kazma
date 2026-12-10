@@ -125,7 +125,9 @@ def _insert_episode(
         session_id=session_id,
         turn_number=turn_number,
         user_text=user_text,
-    ) or (chat and refuses_write(conn, tenant_id=tenant_id, session_id=chat, turn_number=0, user_text=None)):
+        turn_uid="",  # a swarm task's result is no chat turn: it has no turn id
+    ) or (chat and refuses_write(conn, tenant_id=tenant_id, session_id=chat, turn_number=0, user_text=None,
+                                 turn_uid="")):
         return ""  # not written: callers treat a falsy id as nothing stored
     # The `source` param is the authoritative V2 categorization — it must
     # win over any caller-supplied metadata["source"] (e.g. the legacy

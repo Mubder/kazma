@@ -420,11 +420,11 @@ def test_search_words_leave_the_time_out():
     ask = recall_mod._time_ask(RACE_Q, benchmark.BASE_TIME + 150 * DAY)
     token = recall_mod._ASK.set(ask)
     try:
-        words = recall_mod._search_words(RACE_Q)
+        words = recall_mod._search_words(RACE_Q, asked=RACE_Q)
     finally:
         recall_mod._ASK.reset(token)
     assert "race" in words and "august" not in words, words
-    assert "august" in recall_mod._search_words(RACE_Q)  # no time read: as before
+    assert "august" in recall_mod._search_words(RACE_Q, asked=RACE_Q)  # no time read: as before
 
 
 # ── Every caller of recall says when it was not whole ────────────────────

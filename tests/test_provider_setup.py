@@ -190,7 +190,7 @@ def test_duplicates_become_one_row_and_nothing_is_lost(registry):
     from kazma_core.provider_keys import keys_of
 
     _three_qwens(registry)
-    registry.config_store.set("models.prices", {"qwencloud:qwen-max": {"input": 1.0, "output": 2.0}}, category="models")
+    registry.config_store.set("models.details", {"qwencloud:qwen-max": {"input_per_1m": 1.0, "output_per_1m": 2.0}}, category="models")
     report = tidy_report(registry)
     [group] = report["merges"]
     assert (group["keep"], [m["name"] for m in group["merge"]]) == ("Qwen 1", ["QwenCloud"])
@@ -208,7 +208,7 @@ def test_duplicates_become_one_row_and_nothing_is_lost(registry):
     assert registry.get_provider("QwenCloud")["name"] == "Qwen 1"
     assert registry.split_model_ref("QwenCloud:qwen-max") == ("Qwen 1", "qwen-max")
     assert registry.find_provider_for_model("qwencloud:qwen-max")["name"] == "Qwen 1"
-    assert registry.config_store.get("models.prices") == {"qwen 1:qwen-max": {"input": 1.0, "output": 2.0}}
+    assert registry.config_store.get("models.details") == {"qwen 1:qwen-max": {"input_per_1m": 1.0, "output_per_1m": 2.0}}
     assert tidy_report(registry)["merges"] == []
 
 
@@ -239,6 +239,28 @@ def test_a_list_that_changed_meanwhile_changes_nothing(registry, monkeypatch):
     assert refused.value.code == "plan_changed"
     assert {p["name"] for p in registry.list_providers()} == {p["name"] for p in before}
     assert registry.get_provider("QwenCloud")["api_key"] == KEY_C
+
+
+def test_the_owners_two_unused_qwen_rows_are_offered_and_removed(registry):
+    """The owner's live list (2026-12-04): "Qwen 1" on with a key, "Qwen" and
+    "QwenCloud" off with none, each at an address of its own. They repeat
+    nothing (three addresses), so they are not merged: the two that do nothing
+    are offered for removal, and the row in use stays."""
+    _add(registry, "Qwen 1", "https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1", KEY_A,
+         preset="dashscope", display_name="Qwen (Alibaba Cloud Model Studio)", models=["qwen-plus"])
+    registry.upsert_provider({"name": "Qwen", "enabled": False,
+                              "base_url": "https://ws-demo.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"})
+    registry.upsert_provider({"name": "QwenCloud", "base_url": QWEN, "enabled": False})
+    registry.set_active_provider("Qwen 1", model="qwen-plus")
+
+    report = tidy_report(registry)
+    assert report["merges"] == []
+    assert sorted(u["name"] for u in report["unused"]) == ["Qwen", "QwenCloud"]
+    assert tidy(registry, remove=["Qwen", "QwenCloud"]) == {"merged": 0, "removed": 2, "kept": []}
+    names = {p["name"] for p in registry.list_providers()}
+    assert "Qwen 1" in names and not names & {"Qwen", "QwenCloud"}
+    assert registry.get_provider("Qwen 1")["api_key"] == KEY_A
+    assert tidy_report(registry) == {"merges": [], "unused": []}
 
 
 def test_only_what_the_report_offers_is_tidied(registry):
@@ -335,6 +357,6 @@ def test_on_postgres_too(registry):
         pytest.skip("a Postgres run")
     from kazma_core.model_registry_store import REMOVED_PRESETS_KEY
 
-    for key in ("providers.list", REMOVED_PRESETS_KEY, "models.prices"):
+    for key in ("providers.list", REMOVED_PRESETS_KEY, "models.details"):
         registry.config_store.delete(key)
     _merged(registry)

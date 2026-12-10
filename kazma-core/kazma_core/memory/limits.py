@@ -67,6 +67,7 @@ __all__ = [
     "RECALL_FOCUS_READ",
     "RECALL_KEEP_OPENING",
     "RECALL_LEAD_LEAST",
+    "RECALL_LIMIT_MAX",
     "RECALL_LEAD_SHOW",
     "RECALL_LEAD_STEP",
     "RECALL_OTHER_LEAST",
@@ -78,6 +79,7 @@ __all__ = [
     "SUBJECT_MAX",
     "embed_input",
     "episode_text",
+    "legacy_turn_key",
     "question_key",
     "too_long",
     "turn_key",
@@ -145,6 +147,11 @@ RECALL_SHOW_ONE = 500
 #: (down to RECALL_OTHER_LEAST), then the best (down to RECALL_LEAD_LEAST).
 #: Measured on LongMemEval: 0.48 of questions answered with today's 200 + 300,
 #: 0.74 with this shape (docs/plans/RECALL_BLOCK_BOUNDS_PROPOSAL.md).
+#: The most memories of each kind one recall returns, whatever its caller
+#: asks (the C4 review: ``memory_search`` passed the model's limit through,
+#: and a recall builds about 23 id lists of one variable per hit, which
+#: SQLite refuses past 32,766 variables).
+RECALL_LIMIT_MAX = 100
 RECALL_LEAD_SHOW = 1500
 RECALL_OTHER_SHOW = 500
 RECALL_OTHER_LEAST = 250
@@ -236,17 +243,35 @@ def episode_text(text: str | None, *, field: str = "text") -> str:
 
 
 def turn_key(text: str | None) -> str:
-    """What code that finds a turn's row by its text compares: the first
-    :data:`LEGACY_TEXT_CUT` characters, stripped. A row written before
-    2026-11-19 holds exactly that much of a long question, a row written
-    since all of it, and both compare equal to the same turn."""
+    """What code that finds a turn's row by its text compares: the user's
+    own words of the message (``own_words.message_words``: outside its data
+    fences and attachment stubs), its first :data:`LEGACY_TEXT_CUT`
+    characters, stripped.
+
+    The words, never the message as one surface built it: the web chat
+    stores "words + [Attached file: x]" and gives the model the file's text
+    in a fence too, a chat app stores what it received and the model reads a
+    document's text, so the live writer and turn reconcile held two keys for
+    one turn -- reconcile wrote it again with no outside stamp, and a forget
+    of the live copy did not name the second (2026-12). A row written before
+    2026-11-19 holds the first :data:`LEGACY_TEXT_CUT` characters of a long
+    question, a row written since all of it: both compare equal."""
+    from kazma_core.memory.own_words import message_words
+
+    return message_words((text or "")[:LEGACY_TEXT_CUT * 4])[:LEGACY_TEXT_CUT].strip()
+
+
+def legacy_turn_key(text: str | None) -> str:
+    """The key before 2026-12 (the message's first :data:`LEGACY_TEXT_CUT`
+    characters as stored): a ledger row written then hashes it, so
+    ``forget.question_shas`` names both."""
     return (text or "")[:LEGACY_TEXT_CUT].strip()
 
 
 def question_key(text: str | None) -> str:
     """The text the forget ledger hashes for a turn's question
-    (``forget.question_sha``): :func:`turn_key`, so a ledger row written
-    before 2026-11-19 still names the same turn."""
+    (``forget.question_sha``): :func:`turn_key`, so the live writer, turn
+    reconcile and the ledger name one turn by one key."""
     return turn_key(text)
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
+import sqlite3
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
@@ -230,36 +230,17 @@ def _is_internal_prompt_inject(content: str) -> bool:
     return False
 
 
-_FENCE_OPEN = re.compile(r"<kazma:data\b")
-_FENCE_CLOSE = "</kazma:data>"
-
-
 def _without_fenced_blocks(text: str) -> str:
-    """*text* without its ``<kazma:data ...>...</kazma:data>`` blocks, in one
-    pass. The pattern it replaces (``<kazma:data\\b[^>]*>.*?</kazma:data>``)
-    read to the end of the text from every opener, so a message of repeated
-    openers cost its length squared (the regex sweep, 2026-11-16). Each
-    block ends at the first ``>`` after its opener and the first closer after
-    that, as the pattern's did; with no ``>`` or no closer left, no later
-    opener can close either.
+    """*text* without its data fences, as Kazma writes them
+    (``prompt_fence.without_fences``, the one reader of a fence). Its own
+    scan took any ``<kazma:data ...>`` through the next closer, so a tag a
+    person typed hid their words up to a fence after it (the recheck of
+    7edff6f32); it was linear (the regex sweep, 2026-11-16), and so is the
+    one reader.
     """
-    low = text.lower()
-    out: list[str] = []
-    pos = 0
-    while True:
-        opener = _FENCE_OPEN.search(low, pos)
-        if opener is None:
-            break
-        tag_end = low.find(">", opener.end())
-        if tag_end < 0:
-            break
-        close = low.find(_FENCE_CLOSE, tag_end + 1)
-        if close < 0:
-            break
-        out.append(text[pos:opener.start()])
-        pos = close + len(_FENCE_CLOSE)
-    out.append(text[pos:])
-    return "".join(out)
+    from kazma_core.safety.prompt_fence import without_fences
+
+    return without_fences(text)
 
 
 def _convert_messages_to_dicts(langgraph_messages) -> list[dict[str, Any]]:
@@ -274,7 +255,12 @@ def _convert_messages_to_dicts(langgraph_messages) -> list[dict[str, Any]]:
     whole message was dropped as an inject (2026-10-23). With no user row
     between them, the next turn's approval card made the previous answer look
     unfinished, and that turn's answer was written over it.
+
+    A user row keeps its turn's id (``agent/turn_identity.py``): turn
+    reconcile and the forget ledger name the turn by it.
     """
+    from kazma_core.agent.turn_identity import carry
+
     dicts = []
     for m in langgraph_messages:
         role = "user"
@@ -313,12 +299,13 @@ def _convert_messages_to_dicts(langgraph_messages) -> list[dict[str, Any]]:
             continue
         if _is_internal_prompt_inject(text):
             continue
-        dicts.append({"role": role, "content": text})
+        dicts.append(carry(m, {"role": role, "content": text}))
     return dicts
 
 
 _WEB_EXTRAS = (
     "turn_id",
+    "turn_uid",  # a question's turn id (agent/turn_identity.py)
     "parts",
     "activity",
     "open",
@@ -501,32 +488,19 @@ def _turn_tool_names(messages: list) -> list[str]:
     return list(dict.fromkeys(names))
 
 
-def _settle_recursion_partial(thread_id: str, partial: str) -> bool:
-    """A turn hit the recursion limit with salvaged progress (AGENTS.md §25).
+async def _park_plan_at_pause(plan: Any) -> None:
+    """Show the plan waiting on the approval and keep it for the resume
+    (``plan_message``): the resume edits the same message to the end."""
+    if plan is None:
+        return
+    try:
+        await plan.push(finished=True, waiting=True)
+    except (RuntimeError, ValueError, LookupError, TypeError, OSError, sqlite3.Error):
+        logger.warning("[agent-handler] the plan card's waiting update failed", exc_info=True)
+    from .plan_message import park_plan
 
-    Keeps the Partial as the thread's continue context, so a reply of
-    "Proceed" resumes from it, and pauses a running long task: the next
-    message is a fresh command, not a mission follow-up (the 2026-08-19
-    Telegram desync). Returns whether a long task was running.
+    park_plan(plan)
 
-    This ran inline behind ``except Exception: pass``, importing a name
-    removed on 2026-09-04 (``record_budget_exhausted``): the import failed
-    every time, so from then until 2026-09-26 no Partial was kept and no
-    long task paused. ``tests/test_imports.py`` checks every imported name.
-    """
-    from kazma_core.agent.long_task import (
-        is_long_task_active,
-        pause_long_task,
-        record_long_task_event,
-        store_continue_context,
-    )
-
-    was_long = is_long_task_active(thread_id)
-    store_continue_context(thread_id, summary=partial, reason="recursion")
-    if was_long:
-        pause_long_task(thread_id, reason="recursion")
-    record_long_task_event("budget_recursion")
-    return was_long
 
 async def _persist_hitl_pause(
     graph: Any,
@@ -581,9 +555,9 @@ async def _rebuild_turn_messages(
     checkpoint's list, so the turn is rebuilt on its history. Two things the
     turn already holds go through the rebuild:
 
-    - its notes (the long-task continue context, §25). Passed as ``None``
-      until 2026-09-29, the rebuilt list replaced the state and dropped the
-      "Proceed" directive whenever the chat had history;
+    - its notes. Passed as ``None`` until 2026-09-29, the rebuilt list
+      replaced the state and dropped a note the turn already held whenever
+      the chat had history;
     - its message's parts. The question used to be ``str(content)``: a photo
       for a vision model (``build_user_content`` returns text + ``image_url``
       parts) reached the model as the printed list, base64 and all, and no
@@ -1087,8 +1061,9 @@ def create_graph_handler(
             logger.info("[agent-handler] a %s message was not run: %s", msg.platform, place.refusal)
             if place.group and place.refusal == "not_a_member" and _is_hitl_decision(msg.text):
                 # A press on a card in a group by someone outside its space
-                # (S3-04): told it is not theirs, nothing changed.
-                await manager.send(OutboundMessage(target_id=target, text=_hitl._NOT_YOURS_TEXT,
+                # (S3-04): told it is not theirs, nothing changed -- in both
+                # languages, as no card of theirs says which.
+                await manager.send(OutboundMessage(target_id=target, text=_hitl._not_yours_text({}, ""),
                                                    context_metadata=msg.context_metadata))
                 return _ANSWERED
             if place.reply:
@@ -1231,7 +1206,7 @@ def create_graph_handler(
 
         from kazma_core.spaces.identity import IdentityUnavailable
         from kazma_ui.active_turns import is_turn_running
-        from kazma_ui.hitl_answerers import turn_control_refusal, turn_lines
+        from kazma_ui.hitl_answerers import turn_control_refusal
 
         if active is None:
             active = is_turn_running(thread_id) or isinstance(await _check_graph_interrupt(
@@ -1246,13 +1221,38 @@ def create_graph_handler(
             return False
         code, name = refusal
         logger.info("[agent-handler] %s on thread=%s refused: %s", action, thread_id[:12], code)
+        await _say_turn_refusal(msg, action, code, name)
+        return True
+
+    async def _say_turn_refusal(msg: IncomingMessage, action: str, code: str, name: str) -> None:
+        """Tell the sender why *action* was refused, in their language."""
+        from kazma_ui.hitl_answerers import turn_lines
+
         english, arabic = turn_lines(action, code, name)
         ctx = msg.context_metadata
         out_text, out_ctx = _prepare_tg_outbound(
             msg, "⛔ " + language_lock.in_their_language(msg.text or "", english, arabic), ctx)
         await manager.send(OutboundMessage(
             target_id=_build_target_id(msg.platform, ctx), text=out_text, context_metadata=out_ctx))
-        return True
+
+    async def _steer_task(msg: IncomingMessage, thread_id: str, text: str, action: str) -> bool | None:
+        """``task_ledger.steer_running_task`` for the sender: True when the
+        chat's running task took *text*, False when there is none to take it,
+        None when the task, running or waiting, is another person's (2026-12:
+        a member's plain message steered another member's task, or answered
+        its question) -- the sender was told whose it is (*action*
+        ``message`` or ``steer`` says which line)."""
+        from kazma_core.agent.task_ledger import TaskOfAnotherPerson, steer_running_task
+        from kazma_ui.hitl_answerers import task_refusal
+
+        try:
+            return await asyncio.to_thread(steer_running_task, thread_id, text)
+        except TaskOfAnotherPerson as other:
+            code, name = await asyncio.to_thread(task_refusal, other.asker, action)
+            logger.info("[agent-handler] %s on thread=%s refused: the task is another person's",
+                        action, thread_id[:12])
+            await _say_turn_refusal(msg, action, code, name)
+            return None
 
     async def _handler_body(msg: IncomingMessage, thread_id: str, chat_key: str = "") -> None:
         """Inner handler body (typing keepalive wraps this). *chat_key* is the
@@ -1746,7 +1746,11 @@ def create_graph_handler(
                 return
 
             if _steer_kind == "soft":
-                push_soft_steer(thread_id, _steer_text)
+                _taken = await _steer_task(msg, thread_id, _steer_text, "steer")
+                if _taken is None:
+                    return
+                if not _taken:
+                    push_soft_steer(thread_id, _steer_text)
                 logger.info("[agent-handler] /steer soft thread=%s", thread_id[:12])
                 _ok, _ok_ctx = _prepare_tg_outbound(
                     msg, "🧭 Steer noted — I'll fold it into the next step.", ctx,
@@ -1857,6 +1861,12 @@ def create_graph_handler(
             except Exception:
                 pass
             try:
+                from kazma_core.agent.task_stop import stop_task_and_children
+
+                await stop_task_and_children(thread_id, reason="cancelled")
+            except (RuntimeError, ValueError, OSError, LookupError):
+                logger.debug("[AgentHandler] stop_task_and_children skipped", exc_info=True)
+            try:
                 async with cmd_lock:
                     _snap = await graph.aget_state(config)
                     _msgs = list(
@@ -1877,9 +1887,14 @@ def create_graph_handler(
                 from kazma_ui.turn_runtime import close_aborted_turn
 
                 await close_aborted_turn(thread_id)  # never raises
-                from kazma_core.agent.long_task import pause_long_task_for_abort
+                from kazma_core.agent.task_ledger import scrub_ledger_for_forget
 
-                await pause_long_task_for_abort(thread_id)  # never raises
+                await asyncio.to_thread(
+                    scrub_ledger_for_forget,
+                    thread_ids=[thread_id],
+                    reason="aborted",
+                    runtime_only=True,
+                )
                 try:
                     from kazma_ui.hitl_gate_bridge import abort_thread_hitl
 
@@ -2060,6 +2075,32 @@ def create_graph_handler(
         if skill_handled:
             return
 
+        # ── Mid-task steering (Spec section 7) ────────────────────
+        # When the long-task runtime is on and this chat has a running task,
+        # append the message (including short greetings) to durable steer_inbox
+        # instead of answering via Majlis fast-path or blocking on thread_lock.
+        # Only the task's own person: another member is told whose task it
+        # is, and their message starts no turn that would answer or continue
+        # it (2026-12).
+        if msg.text and not _is_hitl_decision(msg.text):
+            from kazma_core.agent.task_ledger import steered_ack_text
+
+            _steered = await _steer_task(msg, thread_id, msg.text, "message")
+            if _steered is None:
+                return
+            if _steered:
+                ctx = await _store.get(thread_id) or msg.context_metadata
+                _ack_txt, _ack_ctx = _prepare_tg_outbound(msg, steered_ack_text(msg.text), ctx)
+                await manager.send(
+                    OutboundMessage(
+                        target_id=_build_target_id(msg.platform, ctx),
+                        text=_ack_txt,
+                        context_metadata=_ack_ctx,
+                    )
+                )
+                logger.info("[agent-handler] Steered running task (thread=%s)", thread_id)
+                return
+
         # ── Majlis cultural fast-path ─────────────────────────────
         # Detect pure greetings/farewells before invoking the LLM.
         # Instant (< 50ms), zero token cost, culturally aware. F7: only
@@ -2123,30 +2164,6 @@ def create_graph_handler(
             # checkpoint messages. Checkpointer is the sole agent transcript;
             # shared helper matches the Web SSE path.
             try:
-                from kazma_core.agent.long_task import consume_long_task_turn
-
-                # Consume long_task turn-budget at the start of each new
-                # message. A unified /unrestricted record that JUST expired
-                # (idle TTL) returns a loud-once notice — surface it to the
-                # user instead of silently degrading to a normal turn.
-                _unrestricted_notice = await asyncio.to_thread(consume_long_task_turn, thread_id)  # audit 2026-10-26 AUD-111
-                if _unrestricted_notice:
-                    try:
-                        _n_ctx = await _store.get(thread_id) or msg.context_metadata
-                        _n_out, _n_out_ctx = _prepare_tg_outbound(
-                            msg, _unrestricted_notice, _n_ctx
-                        )
-                        await manager.send(OutboundMessage(
-                            target_id=_build_target_id(msg.platform, _n_ctx),
-                            text=_n_out,
-                            context_metadata=_n_out_ctx,
-                        ))
-                    except Exception:
-                        logger.debug(
-                            "[agent-handler] unrestricted expiry notice send failed",
-                            exc_info=True,
-                        )
-
                 rebuilt = await _rebuild_turn_messages(
                     graph, config, list(state.get("messages") or []), msg.text or ""
                 )
@@ -2232,35 +2249,30 @@ def create_graph_handler(
             )
 
             # ── Invoke graph ───────────────────────────────────────
-            # Long-task progress heartbeats: supervisor can send mid-turn
-            # status via this sender (ContextVar).
-            _lt_progress_token = None
+            _plan_tokens = None
+            _plan_msg = None
             try:
-                from kazma_core.agent.long_task import (
-                    reset_progress_sender,
-                    set_progress_sender,
+                from kazma_core.agent.plan_card import reset_plan_listener
+                from kazma_core.language_lock import detect_user_language
+
+                from .plan_message import PlanMessage
+
+                # The card also shows a task that finished in this turn, and
+                # a turn paused for approval hands it to its resume
+                # (plan_message).
+                _plan_msg = PlanMessage(
+                    manager,
+                    platform=msg.platform,
+                    ctx=msg.context_metadata or {},
+                    thread_id=thread_id,
+                    lang="ar" if detect_user_language(getattr(msg, "text", "") or "") == "ar" else "en",
+                    since=time.time(),
                 )
-
-                async def _long_progress(text: str) -> None:
-                    try:
-                        pctx = await _store.get(thread_id) or msg.context_metadata
-                        ptext, pctx2 = _prepare_tg_outbound(msg, text, pctx)
-                        await manager.send(
-                            OutboundMessage(
-                                target_id=_build_target_id(msg.platform, pctx2),
-                                text=ptext,
-                                context_metadata=pctx2,
-                            )
-                        )
-                    except Exception:
-                        logger.debug(
-                            "[agent-handler] long-task progress send failed",
-                            exc_info=True,
-                        )
-
-                _lt_progress_token = set_progress_sender(_long_progress)
-            except Exception:
-                _lt_progress_token = None
+                _push_plan = _plan_msg.push
+                _plan_tokens = _plan_msg.listen()
+            except (ImportError, RuntimeError, ValueError, LookupError):
+                logger.debug("[agent-handler] plan card listener skipped", exc_info=True)
+                _plan_tokens = None
 
             start = time.monotonic()
             # Register the running turn in the shared active_turns registry so
@@ -2356,6 +2368,7 @@ def create_graph_handler(
                         # Same exit as a sent card: the graph is paused on the
                         # interrupt either way and resumes on /hitl. Only the
                         # notification is withheld, never the gate.
+                        await _park_plan_at_pause(_plan_msg)
                         await _persist_hitl_pause(
                             graph,
                             config,
@@ -2399,6 +2412,7 @@ def create_graph_handler(
                             "with /hitl, or it expires unanswered",
                             msg.platform, thread_id, hitl_payload.get("tool"),
                         )
+                    await _park_plan_at_pause(_plan_msg)
                     await _persist_hitl_pause(
                         graph,
                         config,
@@ -2486,6 +2500,11 @@ def create_graph_handler(
                 # Convert Markdown → Telegram HTML so bold/code/etc. render
                 # instead of showing literal ** markers (which legacy Markdown
                 # parse_mode would 400-reject and strip to plain text).
+                if _plan_tokens is not None:
+                    try:
+                        await _push_plan(True)
+                    except (RuntimeError, ValueError, LookupError, TypeError, OSError, sqlite3.Error):
+                        logger.warning("[agent-handler] the plan card's last update failed", exc_info=True)
                 tg_text, tg_ctx = _prepare_tg_outbound(msg, assistant_text, ctx)
                 delivered = await manager.send(
                     OutboundMessage(
@@ -2565,73 +2584,39 @@ def create_graph_handler(
                             "[agent-handler] recursion salvage failed",
                             exc_info=True,
                         )
-                    long_hint = ""
                     try:
-                        from kazma_core.agent.long_task import (
-                            is_long_task_active,
-                            is_mission_mode,
-                        )
+                        from kazma_core.agent.long_task import record_long_task_event
 
-                        # Settings reads (audit 2026-10-26 AUD-111).
-                        if not await asyncio.to_thread(is_long_task_active, thread_id):
-                            long_hint = (
-                                "\n\n💡 Tip: `/long mission` for a real long run "
-                                "(~500 tool rounds hard wall), or `/long on` for a "
-                                "soft Research budget — then continue with "
-                                "*only remaining steps*."
-                            )
-                        elif not await asyncio.to_thread(is_mission_mode, thread_id):
-                            long_hint = (
-                                "\n\n💡 Budget mode hit a soft wall. "
-                                "Reply **Proceed**, or enable `/long mission` "
-                                "for run-until-done (hard wall ~500 rounds)."
-                            )
+                        record_long_task_event("budget_recursion")
                     except Exception:
-                        pass
+                        # Never silent: a dead import here hid this path for
+                        # three weeks (2026-09-04 to 2026-09-26).
+                        logger.warning(
+                            "[agent-handler] could not record the recursion stop of %s",
+                            thread_id,
+                            exc_info=True,
+                        )
                     if partial:
-                        _was_long = False
-                        try:
-                            _was_long = await asyncio.to_thread(_settle_recursion_partial, thread_id, partial)
-                        except Exception:
-                            # Never silent: this swallow hid a dead import for
-                            # three weeks (see _settle_recursion_partial).
-                            logger.warning(
-                                "[agent-handler] could not keep the Partial of %s for "
-                                "Proceed or pause its long task",
-                                thread_id,
-                                exc_info=True,
-                            )
                         err_msg = (
                             partial[:3500]
                             + "\n\n---\n"
-                            "⚠️ Budget reached (graph recursion limit). "
-                            "Above is salvaged progress — reply with *remaining steps only* "
-                            "(or just **Proceed** — prior findings are remembered)."
-                            + long_hint
+                            + language_lock.in_their_language(
+                                msg.text,
+                                "⚠️ Turn stopped: the tool loop hit the recursion limit "
+                                "before finishing. The text above is what was done. "
+                                "Send the remaining steps if you want them done.",
+                                "⚠️ توقفت المهمة: حلقة الأدوات وصلت حد التكرار قبل أن تنتهي. "
+                                "النص أعلاه هو ما تم. أرسل الخطوات المتبقية إذا أردت إكمالها.",
+                            )
                         )
-                        if _was_long:
-                            err_msg += (
-                                "\n\n⏸️ Long task paused after this Partial — reply "
-                                "**Proceed** to finish the remaining steps with the "
-                                "salvaged context, or send a new task and it runs fresh."
-                            )
                     else:
-                        try:
-                            from kazma_core.agent.long_task import record_long_task_event
-
-                            record_long_task_event("budget_recursion")
-                        except Exception:
-                            logger.debug(
-                                "[agent-handler] recursion budget counter failed", exc_info=True
-                            )
                         err_msg = language_lock.in_their_language(
                             msg.text,
                             "⚠️ Turn stopped: tool loop hit the recursion limit before finishing.\n"
-                            "Reply with the *remaining* steps only so we continue "
-                            "without re-doing graph cleanup.",
+                            "Send the remaining steps if you want them done.",
                             "⚠️ توقفت المهمة بعد حلقات أدوات كثيرة (حد التكرار).\n"
-                            "أرسل *الخطوات المتبقية* فقط لنكمل بدون إعادة ما تم.",
-                        ) + long_hint
+                            "أرسل الخطوات المتبقية إذا أردت إكمالها.",
+                        )
                 err_text, err_ctx = _prepare_tg_outbound(msg, err_msg, ctx)
                 await manager.send(
                     OutboundMessage(
@@ -2641,13 +2626,11 @@ def create_graph_handler(
                     )
                 )
             finally:
-                if _lt_progress_token is not None:
+                if _plan_tokens is not None:
                     try:
-                        from kazma_core.agent.long_task import reset_progress_sender
-
-                        reset_progress_sender(_lt_progress_token)
-                    except Exception:
-                        pass
+                        reset_plan_listener(_plan_tokens)
+                    except (ValueError, RuntimeError):
+                        logger.debug("[agent-handler] plan listener reset skipped", exc_info=True)
 
         # ── Lazy TTL eviction ──────────────────────────────────────
         # Opportunistically prune sessions that have been inactive longer than

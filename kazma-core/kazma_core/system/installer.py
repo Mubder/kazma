@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -152,7 +151,9 @@ async def _run_install_task(
         target_label = f"extra:{extra}" if extra else package_name
         logger.info("[Installer] Starting background installation of: %s", target_label)
 
-        uv_path = shutil.which("uv")
+        from kazma_core.uv_cli import find_uv
+
+        uv_path = await asyncio.to_thread(find_uv)
         cwd = str(_repo_root())
 
         if extra:

@@ -1,4 +1,15 @@
-"""Microsoft identity platform — device code flow for Graph mail scopes."""
+"""Microsoft identity platform — device code flow for Graph mail scopes.
+
+A device-code sign-in in progress is kept in this process (:data:`_pending`):
+at most :data:`MAX_PENDING` at once, an expired one dropped at the next
+start. Each records the space and person it started in
+(``spaces.scope.current_scope``), as a browser sign-in's attempt does
+(``security.oauth_attempts.begin``); the poll that finishes it binds them
+back (:func:`device_attempt`, ``kazma_ui.oauth_sign_in.attempt_scope``), so
+the account lands in the space that connected it. Before 2026-12 the poll
+kept the account in whatever space its own request was in, and nothing
+dropped a flow that was never polled again.
+"""
 
 from __future__ import annotations
 
@@ -26,8 +37,37 @@ SCOPES = (
     "profile"
 )
 
-# In-memory device flows: device_code -> meta (expires)
+# In-memory device flows: device_code -> meta (expires, space, asker)
 _pending: dict[str, dict[str, Any]] = {}
+
+#: Device-code sign-ins kept at once; past it the one closest to expiry goes.
+MAX_PENDING = 32
+
+
+def _keep_pending(device_code: str, meta: dict[str, Any]) -> None:
+    """Keep *meta* for *device_code*: expired flows dropped first, then the
+    ones closest to expiry while :data:`MAX_PENDING` are held."""
+    now = time.time()
+    for code in [c for c, m in _pending.items() if float(m.get("expires_at") or 0) <= now]:
+        _pending.pop(code, None)
+    while len(_pending) >= MAX_PENDING:
+        _pending.pop(min(_pending, key=lambda c: float(_pending[c].get("expires_at") or 0)))
+    _pending[device_code] = meta
+
+
+def device_attempt(device_code: str) -> dict[str, Any] | None:
+    """Where the device-code sign-in *device_code* started -- ``space`` and
+    ``asker`` (empty when no space was bound), ``purpose``, ``account`` -- or
+    None for a code this process does not hold. Nothing secret."""
+    meta = _pending.get((device_code or "").strip())
+    if meta is None:
+        return None
+    return {k: str(meta.get(k) or "") for k in ("space", "asker", "purpose", "account")}
+
+
+def forget_device_code(device_code: str) -> None:
+    """Drop the device-code sign-in *device_code* (refused: it is started again)."""
+    _pending.pop((device_code or "").strip(), None)
 
 
 def _client_id() -> str:
@@ -81,14 +121,19 @@ async def start_device_code_flow(*, purpose: str = "mail", account: str = "") ->
     device_code = data.get("device_code") or ""
     if not device_code:
         return {"ok": False, "error": "No device_code in response"}
-    _pending[device_code] = {
+    from kazma_core.spaces.scope import current_scope
+
+    bound = current_scope()
+    _keep_pending(device_code, {
         "interval": int(data.get("interval") or 5),
         "expires_at": time.time() + int(data.get("expires_in") or 900),
         "client_id": client_id,
         "tenant": tenant,
         "purpose": purpose,
         "account": alias,
-    }
+        "space": bound.space_id if bound is not None else "",
+        "asker": (bound.asker or "") if bound is not None else "",
+    })
     return {
         "ok": True,
         "device_code": device_code,
@@ -103,7 +148,10 @@ async def start_device_code_flow(*, purpose: str = "mail", account: str = "") ->
 
 
 async def poll_device_code_flow(device_code: str) -> dict[str, Any]:
-    """Poll until authorized, then store tokens in vault + env-friendly keys."""
+    """Poll until authorized, then store tokens in vault + env-friendly keys.
+
+    Stores in the scope the caller is in: the route enters the sign-in's own
+    space first (``email_api.ms_device_poll``)."""
     device_code = (device_code or "").strip()
     meta = _pending.get(device_code)
     if not meta:
@@ -159,7 +207,7 @@ async def poll_device_code_flow(device_code: str) -> dict[str, Any]:
         }
     if meta.get("purpose") == "calendar":
         try:
-            address = store_microsoft_calendar_tokens(payload)
+            address = await asyncio.to_thread(store_microsoft_calendar_tokens, payload)
         except RuntimeError as exc:
             return {"ok": False, "status": "failed", "purpose": "calendar", "error": str(exc)}
         logger.info("[calendar.oauth] Outlook Calendar tokens stored (device code)")
@@ -171,7 +219,7 @@ async def poll_device_code_flow(device_code: str) -> dict[str, Any]:
             "message": "Outlook Calendar connected.",
         }
     try:
-        address = store_microsoft_tokens(payload, client_id)
+        address = await asyncio.to_thread(store_microsoft_tokens, payload, client_id)
     except VaultWriteFailed as exc:
         return {"ok": False, "status": "failed", "purpose": "mail",
                 "code": "vault_unavailable", "error": str(exc)}

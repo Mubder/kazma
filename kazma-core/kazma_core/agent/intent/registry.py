@@ -26,7 +26,6 @@ class IntentHandler:
 class IntentRegistry:
     def __init__(self) -> None:
         self._handlers: dict[str, IntentHandler] = {}
-        self._composers: dict[frozenset[str], IntentHandler] = {}
 
     def register(self, handler: IntentHandler) -> None:
         if handler.mutating and not handler.uses_execute:
@@ -37,14 +36,6 @@ class IntentRegistry:
         self._handlers[handler.name] = handler
         logger.debug("[intent_registry] registered '%s' (act=%s)", handler.name, handler.act)
 
-    def register_composer(self, kinds: frozenset[str], handler: IntentHandler) -> None:
-        if handler.mutating and not handler.uses_execute:
-            raise RuntimeError(
-                f"Refusing to register mutating composer '{handler.name}' "
-                "that does not use execute()"
-            )
-        self._composers[kinds] = handler
-
     def get(self, name: str) -> IntentHandler | None:
         return self._handlers.get(name)
 
@@ -54,18 +45,13 @@ class IntentRegistry:
                 return h
         return None
 
-    def get_composer(self, kinds: frozenset[str]) -> IntentHandler | None:
-        return self._composers.get(kinds)
-
     def resolve(self, name: str) -> IntentHandler | None:
-        """Look up a handler OR composer by name (single dispatch lookup)."""
-        h = self._handlers.get(name)
-        if h is not None:
-            return h
-        for c in self._composers.values():
-            if c.name == name:
-                return c
-        return None
+        """Look up a handler by name (the single dispatch lookup).
+
+        There are no composers: a message with several asks goes to the
+        normal loop (``policy.decide``, 2026-12-06).
+        """
+        return self._handlers.get(name)
 
 
 _registry: IntentRegistry | None = None
@@ -93,9 +79,3 @@ def _auto_register() -> None:
         _reg_res()
     except Exception as exc:
         logger.warning("[intent_registry] research handler registration failed: %s", exc)
-    try:
-        from kazma_core.agent.intent.handlers.compose import register_composer as _reg_com
-
-        _reg_com()
-    except Exception as exc:
-        logger.warning("[intent_registry] composer registration failed: %s", exc)

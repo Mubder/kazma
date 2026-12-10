@@ -78,8 +78,9 @@ def _fate(gate_id: str) -> str:
 
 
 def _both(fate: str) -> str:
-    """A gate's message: its fate in English and in Arabic, from the catalog."""
-    return "\n".join(t(f"runs.gate_fate.{fate}", lang) for lang in ("en", "ar"))
+    """A gate's message: its fate in Arabic and in English, from the catalog
+    (Arabic first, the one order of a text in both languages)."""
+    return "\n".join(t(f"runs.gate_fate.{fate}", lang) for lang in ("ar", "en"))
 
 
 def _claim(gate_id: str, decision: str = "approve", actor: str = "owner", *, resuming: bool = False) -> None:
@@ -680,8 +681,10 @@ def test_the_fate_words_name_no_cause_and_the_record_holds_both_languages(store,
     _claim(chat.gate_id)
     _archive(web, chat)
     message = _gate(chat.gate_id).message
-    assert message.splitlines() == [t("runs.gate_fate.not_run", "en"), t("runs.gate_fate.not_run", "ar")]
-    assert _ARABIC.search(message.splitlines()[1])
+    # Arabic first, the one order of a text in both languages (the review of
+    # 699e2edc6, L3: English came first here, Arabic first in a chat app).
+    assert message.splitlines() == [t("runs.gate_fate.not_run", "ar"), t("runs.gate_fate.not_run", "en")]
+    assert _ARABIC.search(message.splitlines()[0])
 
 
 def _chat_gone_branch(source: str) -> str:

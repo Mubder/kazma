@@ -76,6 +76,10 @@ SCOPE_RULES: tuple[_ScopeRule, ...] = (
     _ScopeRule("account.", ACCOUNT, "the owner's sign-in: name, password, API tokens; another "
               "account's sign-in is in the identity store"),
     _ScopeRule("web_session.", ACCOUNT, "a browser signed in as one account"),
+    _ScopeRule("web_session_seen", ACCOUNT, "when each signed-in browser was last used, by "
+              "session: My account's session list orders and dates by it"),
+    _ScopeRule("ui.nav_menu", ACCOUNT, "each person's own side menu, by account "
+              "(kazma_ui.nav_menu)"),
     # ── a space's own ───────────────────────────────────────────────────
     _ScopeRule("connectors.x.", SPACE, "the owner's space's X account (every other space's is "
               "under tenant.<id>., S1-17 part b)"),
@@ -94,7 +98,7 @@ SCOPE_RULES: tuple[_ScopeRule, ...] = (
     # the thread's record (S1-08).
     _ScopeRule("active_thread.", SPACE, "the chat each chat-app sender is on"),
     _ScopeRule("session.", SPACE, "who owns each chat, and where it was last used"),
-    _ScopeRule("long_task.", SPACE, "a chat's long-task budget and continue context"),
+    _ScopeRule("long_task.", SPACE, "a chat's next-task preset"),
     _ScopeRule("yolo.", SPACE, "a chat's YOLO window"),
     _ScopeRule("plan_mode.", SPACE, "a chat's plan mode"),
     _ScopeRule("hitl_grant.", SPACE, "approvals given for a chat's tools"),
@@ -111,6 +115,10 @@ SCOPE_RULES: tuple[_ScopeRule, ...] = (
     _ScopeRule("acquisition.", INSTALL, "the web acquisition journal, allowances and monitor: "
               "the install's; each crawl row names its library or folder"),
     _ScopeRule("agent.", INSTALL, "how Kazma behaves: language, personality, commitment, budgets"),
+    _ScopeRule("agent.show_thinking", INSTALL, "whether the web chat shows the model's thinking "
+              "text (each chat's text stays in that chat, in its space)"),
+    _ScopeRule("agent.task_runtime.", INSTALL, "whether the long-task runtime is enabled for the install"),
+    _ScopeRule("agent.task_budget.", INSTALL, "per-preset task budgets (admin-managed, install-wide)"),
     _ScopeRule("agent_skills.", INSTALL, "Agent Skills switched on or off"),
     _ScopeRule("a2a.", INSTALL, "whether other agents may call Kazma"),
     _ScopeRule("appearance.", INSTALL, "the interface's look (one for the install; a look per "

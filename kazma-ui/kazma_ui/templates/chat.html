@@ -12,12 +12,14 @@
 {% endblock %}
 
 {% block content %}
+{% from "components/col_resizer.html" import col_resizer with context %}
 <script id="kazma-command-catalog" type="application/json">{{ command_catalog|tojson }}</script>
 {# data-s / data-new: what this page was asked for. A soft navigation runs the
    page script before it pushes the new address (chat.js). #}
 <div class="chat-container" id="chat-root" data-s="{{ request.query_params.get('s', '') | e }}"
      data-new="{{ '1' if request.query_params.get('new') == '1' else '' }}"
-     data-development="{{ '1' if development_here is defined and development_here() else '' }}">
+     data-development="{{ '1' if development_here is defined and development_here() else '' }}"
+     data-show-thinking="{{ '1' if show_thinking else '' }}">
 <div class="setup-wall" id="setup-wall"
      x-data="setupWall()"
      x-cloak
@@ -33,7 +35,7 @@
        @click="closeMobileChatSidebar()" x-cloak></div>
 
   <!-- ── Session Sidebar (slide-in drawer on mobile) ── -->
-  <aside class="chat-sidebar" :class="{ 'mobile-open': mobileChatSidebarOpen }">
+  <aside class="chat-sidebar" data-col-panel="chat-sessions" :class="{ 'mobile-open': mobileChatSidebarOpen }">
     <div class="chat-sidebar-header">
       <h3 class="sessions-heading"><span id="sessions-title">{{ t('chat.sessions') }}</span>
         <span id="session-count" class="session-count"></span>
@@ -54,6 +56,7 @@
       </span>
     </div>
   </aside>
+  {{ col_resizer('chat-sessions', 'col-resizer-edge') }}
 
   <!-- ── Chat Main ── -->
   <main class="chat-main">
@@ -171,6 +174,9 @@
           <div class="capacity-group" role="group" aria-label="{{ t('chat.plan') }}">
             <button type="button" class="capacity-pill" data-cap="/plan on" aria-pressed="false" title="{{ t('chat.cap_plan_hint') }}">{{ t('chat.plan') }}</button>
           </div>
+          <div class="capacity-group" role="group" aria-label="{{ t('chat.read_only_switch') }}">
+            <button type="button" id="read-only-switch" class="capacity-pill" aria-pressed="false" title="{{ t('chat.read_only_hint') }}">{{ t('chat.read_only_switch') }}</button>
+          </div>
           <div class="capacity-group" role="group" aria-label="{{ t('chat.cap_approvals') }}">
             <button type="button" class="capacity-pill" data-cap="/yolo" aria-pressed="false" title="{{ t('chat.cap_yolo_hint') }}">YOLO</button>
             <button type="button" class="capacity-pill" data-cap="/unrestricted" aria-pressed="false" title="{{ t('chat.cap_unrestricted_short_hint') }}">{{ t('chat.cap_unrestricted') }}</button>
@@ -203,6 +209,8 @@ function setupWall() {
   return {
     show: false,
     async init() {
+      // Setting a model up is the admin's (/setup): a member is never sent there.
+      if (typeof kazmaInstallSettings === "function" && !kazmaInstallSettings()) { this.show = false; return; }
       try {
         const r = await fetch("/api/setup/status");
         if (!r.ok) { this.show = false; return; }
@@ -219,6 +227,8 @@ function setupWall() {
   /* Localized CoT / Activity strings for chat.js + agentStore.js */
   window.CHAT_I18N = {
     thinking: {{ t('chat.thinking') | tojson }},
+    thinking_now: {{ t('chat.thinking_now') | tojson }},
+    thought_for: {{ t('chat.thought_for') | tojson }},
     ws_login_expired: {{ t('chat.ws_login_expired') | tojson }},
     writing_reply: {{ t('chat.writing_reply') | tojson }},
     activity: {{ t('chat.activity') | tojson }},
@@ -229,6 +239,13 @@ function setupWall() {
     phase_write: {{ t('chat.phase_write') | tojson }},
     working: {{ t('chat.working') | tojson }},
     plan: {{ t('chat.plan') | tojson }},
+    plan_card: {{ t('chat.plan_card') | tojson }},
+    plan_pending: {{ t('chat.plan_pending') | tojson }},
+    plan_running: {{ t('chat.plan_running') | tojson }},
+    plan_done: {{ t('chat.plan_done') | tojson }},
+    plan_blocked: {{ t('chat.plan_blocked') | tojson }},
+    plan_failed: {{ t('chat.plan_failed') | tojson }},
+    plan_waiting: {{ t('chat.plan_waiting') | tojson }},
     step: {{ t('chat.step') | tojson }},
     steps: {{ t('chat.steps') | tojson }},
     // Every form of each count label in this page's language; chat.js
@@ -255,6 +272,8 @@ function setupWall() {
     // The turn's memory row, and keys chat.js used with no entry here (they
     // showed in English in every language; tests/test_chat_i18n_bridge.py).
     memory_used: {{ t('chat.memory_used') | tojson }},
+    thinking_block: {{ t('chat.thinking_block') | tojson }},
+    thinking_block_hint: {{ t('chat.thinking_block_hint') | tojson }},
     memory_nothing: {{ t('chat.memory_nothing') | tojson }},
     memory_kind_fact: {{ t('chat.memory_kind_fact') | tojson }},
     memory_kind_turn: {{ t('chat.memory_kind_turn') | tojson }},
@@ -288,6 +307,7 @@ function setupWall() {
     tool_shell: {{ t('chat.tool_shell') | tojson }},
     tool_code: {{ t('chat.tool_code') | tojson }},
     tool_python: {{ t('chat.tool_python') | tojson }},
+    tool_clock: {{ t('chat.tool_clock') | tojson }},
     tool_digest: {{ t('chat.tool_digest') | tojson }},
     tool_chunks: {{ t('chat.tool_chunks') | tojson }},
     tool_chunk: {{ t('chat.tool_chunk') | tojson }},
@@ -425,6 +445,7 @@ function setupWall() {
     task_retry: {{ t('chat.task_retry') | tojson }},
     report_this: {{ t('support.report_this') | tojson }},
     report_failed_turn: {{ t('support.failed_turn') | tojson }},
+    report_admin_only: {{ t('support.report_admin_only') | tojson }},
     task_auto_deny_in: {{ t('chat.task_auto_deny_in') | tojson }},
     auto_deny_in: {{ t('chat.auto_deny_in') | tojson }},
     approval_expired: {{ t('chat.approval_expired') | tojson }},
@@ -439,10 +460,13 @@ function setupWall() {
     mode_chat: {{ t('chat.mode_chat') | tojson }},
     mode_long: {{ t('chat.mode_long') | tojson }},
     mode_mission: {{ t('chat.mode_mission') | tojson }},
+    cap_unrestricted: {{ t('chat.cap_unrestricted') | tojson }},
     yolo_active: {{ t('chat.yolo_active') | tojson }},
     hitl_on: {{ t('chat.hitl_on') | tojson }},
     tok_unit: {{ t('chat.tok_unit') | tojson }},
     cost_unknown: {{ t('chat.cost_unknown') | tojson }},
+    tokens_per_second: {{ t('chat.tokens_per_second') | tojson }},
+    tokens_per_second_title: {{ t('chat.tokens_per_second_title') | tojson }},
     cost_badge_unknown: {{ t('chat.cost_badge_unknown') | tojson }},
     cost_unknown_title: {{ t('chat.cost_unknown_title') | tojson }},
     ctx_unit: {{ t('chat.ctx_unit') | tojson }},
@@ -482,6 +506,7 @@ function setupWall() {
     model_default_option: {{ t('chat.model_default_option') | tojson }},
     model_saved_profiles: {{ t('chat.model_saved_profiles') | tojson }},
     model_default_mark: {{ t('chat.model_default_mark') | tojson }},
+    model_not_served_mark: {{ t('common.ui.model_not_served_here') | tojson }},
     model_this_chat: {{ t('chat.model_this_chat') | tojson }},
     clarification_needed: {{ t('chat.clarification_needed') | tojson }},
     /* A scheduling clarify card, worded here (Scheduled audit SCH-S08). */
@@ -535,7 +560,32 @@ function setupWall() {
     hitl_tip_always: {{ t('chat.hitl_tip_always') | tojson }},
     hitl_waiting_for: {{ t('chat.hitl_waiting_for') | tojson }},
     hitl_note_outside_fetch: {{ t('chat.hitl_note_outside_fetch') | tojson }},
+    hitl_note_outside_memory: {{ t('chat.hitl_note_outside_memory') | tojson }},
+    hitl_note_readd_deletes: {{ t('chat.hitl_note_readd_deletes') | tojson }},
     hitl_note_git_programs: {{ t('chat.hitl_note_git_programs') | tojson }},
+    hitl_note_forget_mentions_forms: {{ t('chat.hitl_note_forget_mentions_forms') | tojson }},
+    hitl_note_forget_mentions_none: {{ t('chat.hitl_note_forget_mentions_none') | tojson }},
+    hitl_note_forget_form_chosen: {{ t('chat.hitl_note_forget_form_chosen') | tojson }},
+    hitl_note_forget_form_kept: {{ t('chat.hitl_note_forget_form_kept') | tojson }},
+    hitl_note_forget_form_none_now: {{ t('chat.hitl_note_forget_form_none_now') | tojson }},
+    hitl_note_forget_unread: {{ t('chat.hitl_note_forget_unread') | tojson }},
+    hitl_note_refs_settled: {{ t('chat.hitl_note_refs_settled') | tojson }},
+    hitl_note_refs_unread: {{ t('chat.hitl_note_refs_unread') | tojson }},
+    hitl_note_forget_kind_exact: {{ t('chat.hitl_note_forget_kind_exact') | tojson }},
+    hitl_note_forget_kind_chosen: {{ t('chat.hitl_note_forget_kind_chosen') | tojson }},
+    hitl_note_forget_kind_start: {{ t('chat.hitl_note_forget_kind_start') | tojson }},
+    hitl_note_forget_kind_case: {{ t('chat.hitl_note_forget_kind_case') | tojson }},
+    hitl_note_forget_kind_spelling: {{ t('chat.hitl_note_forget_kind_spelling') | tojson }},
+    hitl_note_forget_kind_joined: {{ t('chat.hitl_note_forget_kind_joined') | tojson }},
+    hitl_note_forget_kind_prefixed: {{ t('chat.hitl_note_forget_kind_prefixed') | tojson }},
+    hitl_note_forget_kind_article: {{ t('chat.hitl_note_forget_kind_article') | tojson }},
+    hitl_note_forget_kind_attached: {{ t('chat.hitl_note_forget_kind_attached') | tojson }},
+    hitl_note_forget_kind_id: {{ t('chat.hitl_note_forget_kind_id') | tojson }},
+    hitl_note_forget_kind_other_alphabet: {{ t('chat.hitl_note_forget_kind_other_alphabet') | tojson }},
+    hitl_note_forget_forms_more: {{ t('chat.hitl_note_forget_forms_more') | tojson }},
+    hitl_note_forget_own_only: {{ t('chat.hitl_note_forget_own_only') | tojson }},
+    hitl_note_forget_turn_facts: {{ t('chat.hitl_note_forget_turn_facts') | tojson }},
+    hitl_note_forget_forms_choose: {{ t('chat.hitl_note_forget_forms_choose') | tojson }},
     hitl_approve_once: {{ t('chat.hitl_approve_once') | tojson }},
     hitl_approve_once_title: {{ t('chat.hitl_approve_once_title') | tojson }},
     hitl_allow_tool: {{ t('chat.hitl_allow_tool') | tojson }},
@@ -548,6 +598,8 @@ function setupWall() {
     hitl_public_x_post_btn: {{ t('chat.hitl_public_x_post_btn') | tojson }},
     hitl_public_x_schedule_post: {{ t('chat.hitl_public_x_schedule_post') | tojson }},
     hitl_public_x_schedule_post_btn: {{ t('chat.hitl_public_x_schedule_post_btn') | tojson }},
+    hitl_public_x_schedule_repost: {{ t('chat.hitl_public_x_schedule_repost') | tojson }},
+    hitl_public_x_schedule_repost_btn: {{ t('chat.hitl_public_x_schedule_repost_btn') | tojson }},
     hitl_public_x_delete_post: {{ t('chat.hitl_public_x_delete_post') | tojson }},
     hitl_public_x_delete_post_btn: {{ t('chat.hitl_public_x_delete_post_btn') | tojson }},
     hitl_public_x_cancel_scheduled_post: {{ t('chat.hitl_public_x_cancel_scheduled_post') | tojson }},
@@ -574,6 +626,7 @@ function setupWall() {
     slash_allow_tool_tip: {{ t('chat.slash_allow_tool_tip') | tojson }},
     msg_edit: {{ t('chat.msg_edit') | tojson }},
     msg_copy: {{ t('chat.msg_copy') | tojson }},
+    msg_copied: {{ t('chat.msg_copied') | tojson }},
     msg_regenerate: {{ t('chat.msg_regenerate') | tojson }},
     msg_read_aloud: {{ t('chat.msg_read_aloud') | tojson }},
     msg_read_aloud_aria: {{ t('chat.msg_read_aloud_aria') | tojson }},

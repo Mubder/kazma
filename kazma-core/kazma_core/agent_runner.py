@@ -65,7 +65,7 @@ MAX_ITERATIONS = 10
 
 
 def _default_version() -> str:
-    """Public base version, e.g. ``0.21.2``. Falls back rather than raising."""
+    """Public base version, e.g. ``0.22.0``. Falls back rather than raising."""
     try:
         from kazma_core.version import get_base_version
 
@@ -375,14 +375,16 @@ class KazmaAgent:
         # descriptions are parsed from untrusted SKILL.md frontmatter, so the
         # whole block is fenced as untrusted data (same defense as env_context /
         # self-improvement). The full body is additionally fenced + integrity-
-        # verified at activation (catalog.format_skill_activation).
+        # verified at activation (catalog.format_skill_activation). A model
+        # call offered no skill tool is not shown it: the supervisor cuts it
+        # (catalog.without_catalog; it names the machine's skill folders).
         try:
-            from kazma_core.agent_skills.catalog import build_catalog_prompt
+            from kazma_core.agent_skills.catalog import CATALOG_SOURCE, build_catalog_prompt
             from kazma_core.safety.prompt_fence import format_untrusted_block
 
             skills_block = build_catalog_prompt()
             if skills_block and skills_block not in self.system_prompt:
-                fenced = format_untrusted_block(skills_block, source="agent_skills_catalog")
+                fenced = format_untrusted_block(skills_block, source=CATALOG_SOURCE)
                 self.system_prompt = self.system_prompt.rstrip() + "\n\n" + fenced
             elif not skills_block:
                 # Still teach install path when catalog is empty
@@ -947,6 +949,8 @@ class KazmaAgent:
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Snapshot recorder unavailable: %s", exc)
 
+        from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
         self._streaming_graph = build_supervisor_graph(
             llm=self.llm,
             system_prompt=self.system_prompt,
@@ -957,6 +961,7 @@ class KazmaAgent:
             tracer=self.tracer,
             hitl_config=streaming_hitl,
             snapshot_recorder=self._snapshot_recorder,
+            task_runtime_on=task_runtime_enabled(),
         )
         return self._streaming_graph
 
@@ -1023,6 +1028,8 @@ class KazmaAgent:
         if checkpointer is None and isinstance(hitl, dict):
             hitl = {**hitl, "auto_deny": True}
 
+        from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
         return build_supervisor_graph(
             llm=self.llm,
             system_prompt=self.system_prompt,
@@ -1034,6 +1041,7 @@ class KazmaAgent:
             hitl_config=hitl,
             checkpointer=checkpointer,
             snapshot_recorder=self._snapshot_recorder,
+            task_runtime_on=task_runtime_enabled(),
         )
 
     async def _ensure_graph(self) -> Any:
@@ -1066,10 +1074,10 @@ class KazmaAgent:
                 from kazma_core.db.backend import get_database_url, is_postgres
 
                 if is_postgres():
-                    from kazma_core.checkpoints_pg import open_postgres_checkpointer
+                    from kazma_core.checkpoints_pg import AGENT_POOL_MAX, open_postgres_checkpointer
 
                     self._checkpointer = await open_postgres_checkpointer(
-                        get_database_url() or "", max_size=8
+                        get_database_url() or "", max_size=AGENT_POOL_MAX
                     )
                     logger.info("KazmaAgent checkpointer: AsyncPostgresSaver")
             except Exception as exc:
@@ -1132,6 +1140,9 @@ class KazmaAgent:
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("Snapshot recorder unavailable: %s", exc)
 
+            from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+            _task_rt_on = await asyncio.to_thread(task_runtime_enabled)
             self._graph = build_supervisor_graph(
                 llm=self.llm,
                 system_prompt=self.system_prompt,
@@ -1143,6 +1154,7 @@ class KazmaAgent:
                 checkpointer=self._checkpointer,
                 hitl_config=hitl_config,
                 snapshot_recorder=self._snapshot_recorder,
+                task_runtime_on=_task_rt_on,
             )
             logger.info("KazmaAgent run path bound to supervisor graph")
             return self._graph

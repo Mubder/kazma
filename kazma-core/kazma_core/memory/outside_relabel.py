@@ -59,6 +59,7 @@ def _classify(conn: sqlite3.Connection) -> dict[str, list[dict[str, Any]]]:
     ).fetchall()
     groups: dict[str, list[dict[str, Any]]] = {"relabel": [], "kept": [], "unattributed": []}
     episodes: dict[tuple[str, str, int], Any] = {}
+    names: dict[str, list[str]] = {}
     for fact in facts:
         item = {"id": str(fact["id"]), "tenant": str(fact["tenant_id"] or ""),
                 "method": str(fact["extraction_method"] or "")}
@@ -80,11 +81,26 @@ def _classify(conn: sqlite3.Connection) -> dict[str, list[dict[str, Any]]]:
         subject, value = str(fact["subject"] or ""), str(fact["object"] or "")
         person = subject == "user" or is_member_entry(subject)
         probe = subject.replace("_", " ") if (value == "user" or is_member_entry(value)) and not person else value
-        if users_words_hold(probe, episode["user_text"]):
+        if users_words_hold(probe, episode["user_text"], names=_names_of(item["tenant"], names)):
             groups["kept"].append({**item, "why": "the user's own words hold it"})
         else:
             groups["relabel"].append({**item, "about_user": person or value == "user" or is_member_entry(value)})
     return groups
+
+
+def _names_of(tenant: str, held: dict[str, list[str]]) -> list[str]:
+    """The names of *tenant*'s people, read once (``speakers.room``); none
+    when the identity store cannot be read, said."""
+    if tenant not in held:
+        from kazma_core.memory.speakers import room
+        from kazma_core.spaces.identity import IdentityUnavailable
+
+        try:
+            held[tenant] = room(tenant).all_names()
+        except IdentityUnavailable:
+            logger.warning("[outside-relabel] the members of %s could not be read", tenant, exc_info=True)
+            held[tenant] = []
+    return held[tenant]
 
 
 def size_outside_relabel(conn: sqlite3.Connection) -> dict[str, Any]:

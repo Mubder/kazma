@@ -71,6 +71,35 @@ Source: `kazma_core/settings_restore.py`. Every key is classed there (`KEY_RULES
 
 ---
 
+### The Settings page {#settings-page}
+
+Settings lists its tabs in groups, under the three areas Spaces gives it
+(**My account** and **This space** are each person's, **Install** the
+admin's). A wide window shows the list beside the page, a narrower one the
+same groups in rows above it, and a phone one picker with the same groups.
+
+| Area | Group | Tabs (`?tab=`) |
+|---|---|---|
+| My account | | Account (`account`) |
+| This space | | Email (`email`), X (`x`), This space's data (`space_data`, once Spaces is on) |
+| Install | AI & models | Providers & Connectors (`providers_connectors`), Agent (`agent`), Memory (`memory`), Voice (`voice`) |
+| Install | Tools & connections | Tools (`tools`), MCP (`mcp`), Skills (`skills`), Documents (`documents`) |
+| Install | Interface | Appearance (`appearance`), Shortcuts (`shortcuts`) |
+| Install | Operations | System (`system`), Alerts (`alerts`), Backup (`backup`), Import/Export (`import`), Packages (`packages`), People (`people`, once Spaces is on) |
+
+`/settings?tab=<id>` opens a tab, and the older names still work:
+`?tab=connectors` and `?tab=models` open the matching part of Providers &
+Connectors, `?tab=embedder` opens Memory at the embedder. A member is shown
+My account and This space only, as before.
+
+**Account → Active sessions** lists where you are signed in: this device
+first, then the rest by when each was last used. Each row names the browser
+and system (from the browser's own description, kept as a short name when
+you sign in), how it signed in, when it was last active and when it began.
+The first five are shown; **Show N more** opens the rest. **End** signs one
+out. When each session was last used is kept in `web_session_seen` (one
+settings key, written with the session sweep), never in the session itself.
+
 ## 2. `kazma.yaml` — complete reference
 
 The full default file (`kazma.yaml`) with every key, type, and default, section by section.
@@ -201,7 +230,7 @@ Multi-line string. The default is Arabic-aware: "You are Kazma (كاظمه), an 
 | `memory.consolidation.skip_llm_in_demo` | bool | `true` | No LLM under `KAZMA_DEMO_MODE`. |
 | `memory.embedding.provider` | str | `local` | `local` or remote OpenAI-compatible embed API. |
 | `memory.embedding.model` | str | `BAAI/bge-m3` | Embedding model id (multilingual, 1024-dim). |
-| `memory.embedding.revision` | str | unset | Hugging Face revision of a local model you configured. Unset, `BAAI/bge-m3` loads at Kazma's pinned commit and any other model follows its main branch. |
+| `memory.embedding.revision` | str | unset | Hugging Face revision of the local model named beside it in `kazma.yaml`; it never reaches a model chosen in Settings or by `KAZMA_EMBED_MODEL`. Unset, the two models Kazma ships (`BAAI/bge-m3`, and the Light profile's `ibm-granite/granite-embedding-97m-multilingual-r2`) load at Kazma's pinned commits and any other model follows its main branch. |
 | `memory.embedding.dim` | int | `1024` | Must match the embedder. |
 | `memory.embedding.base_url` | str | unset | `/embeddings` endpoint for remote providers. |
 | `memory.embedding.api_key_env` | str | `KAZMA_EMBED_API_KEY` | Env var holding the remote API key. |
@@ -212,6 +241,13 @@ background "Rebuild embeddings" action + the vector-space composition of
 your memory DB). The ConfigStore override (`embedding.*`) takes precedence
 over `kazma.yaml`; env vars (`KAZMA_EMBED_*`) win over both. After a model
 switch, run the rebuild so every row lives in the same vector space.
+Its **Model size** picks one of the two local models by name: Standard
+(`BAAI/bge-m3`, 1024) or Light (`ibm-granite/granite-embedding-97m-multilingual-r2`,
+384), written as these same `embedding.*` keys; the page shows each one's
+measured memory and download, what a switch re-embeds, and the machine's
+suggestion (`docs/plans/EMBEDDER_LIGHT_2026-12.md`). Setup asks the same on a
+new install (`kazma setup install --memory-model standard|light`; an install
+that asks nothing keeps Standard).
 
 ### `skills`
 

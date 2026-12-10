@@ -630,10 +630,12 @@
                 : _k('settings.hub.open_in_discord', 'Open this conversation in Discord');
         },
 
-        // ── Model prices (kazma_core.model_prices) ──
+        // ── Model details (kazma_core.model_details), a model's price among them ──
         /** The Model details card (providers stage 3): every chat model,
-         *  what is known about it and where from, and the owner's overrides
-         *  (kept as the form's strings until saved). */
+         *  what is known about it and where from, the price a call is
+         *  charged at, and the owner's overrides (kept as the form's strings
+         *  until saved). A model's price is edited here since 2026-12-05:
+         *  the Model prices card kept it apart, and the two disagreed. */
         async loadModelDetails() {
             this.modelDetailsFailed = false;
             const data = window.kazmaGetJson ? await window.kazmaGetJson('/api/settings/model-details') : null;
@@ -643,17 +645,22 @@
             }
             const str = (v) => (v === undefined || v === null ? '' : String(v));
             this.modelDetails = (data.models || []).map((m) => {
-                const override = {
-                    context_window: str((m.override || {}).context_window),
-                    max_output: str((m.override || {}).max_output),
-                    vision: str((m.override || {}).vision),
-                    tools: str((m.override || {}).tools),
-                };
+                const own = m.override || {};
+                const override = {};
+                for (const k of this.modelDetailFields()) override[k] = str(own[k]);
                 // What was saved, to tell an unsaved change from it.
                 return { ...m, _editing: false, override: override, _saved: JSON.stringify(override) };
             });
+            this.modelDetailsCatalogAsOf = String(data.catalog_as_of || '');
+            this.modelDetailsPriceMax = Number(data.price_max) || 1000;
             this.defaultModelRef = String(data.default || '');
             this.modelDetailsLoaded = true;
+        },
+
+        /** The fields the owner sets for a model, in the edit row's order. */
+        modelDetailFields() {
+            return ['context_window', 'max_output', 'vision', 'tools',
+                'input_per_1m', 'cached_input_per_1m', 'output_per_1m'];
         },
 
         /** The install's default model (new chats, chat apps with no model of
@@ -708,7 +715,7 @@
             const value = (m) => {
                 if (key === 'model') return String(m.model || '').toLowerCase();
                 if (key === 'window') return m.context_window;
-                if (key === 'price') return m.local ? 0 : m.input_per_1m;
+                if (key === 'price') return m.price ? m.price.input : null;
                 if (key === 'calls') return Number(m.used) || 0;
                 return null;
             };
@@ -766,6 +773,15 @@
             return groups;
         },
 
+        /** A model's line in the default-model list: its name, and a mark
+         *  when it is the default kept although its provider's location does
+         *  not serve it (models/options.py `served`). */
+        modelOptionLabel(m) {
+            const name = String((m && m.model) || '');
+            if (!m || m.served !== false) return name;
+            return name + ' · ' + window.kazmaT('common.ui.model_not_served_here', "not served at this provider's location");
+        },
+
         defaultModelDetail() {
             return (this.modelDetails || []).find(m => m.ref === this.defaultModelRef) || null;
         },
@@ -777,14 +793,14 @@
                 total: all.length,
                 used: all.filter(m => Number(m.used) > 0).length,
                 changed: all.filter(m => this.modelDetailChanged(m)).length,
-                unpriced: all.filter(m => !m.local && (m.input_per_1m === null || m.input_per_1m === undefined)).length,
+                unpriced: all.filter(m => !m.price).length,
             };
         },
 
         /** True when the owner set any of this model's details. */
         modelDetailChanged(m) {
             const o = (m && m.override) || {};
-            return ['context_window', 'max_output', 'vision', 'tools'].some(k => String(o[k] || '').trim() !== '');
+            return this.modelDetailFields().some(k => String(o[k] || '').trim() !== '');
         },
 
         /** True while a row's values differ from what was saved. */
@@ -798,16 +814,32 @@
             const num = (v) => (window.KazmaFormat ? window.KazmaFormat.number(v) : String(v));
             if (field === 'context_window' || field === 'max_output') return m[field] ? num(m[field]) : '—';
             if (field === 'calls') return Number(m.used) > 0 ? num(Number(m.used)) : '—';
-            if (m.local) return _k('settings.model_details_free', 'Free (on your network)');
-            if (m.input_per_1m === null || m.input_per_1m === undefined) return _k('settings.models_cell_unknown', 'Not known');
+            const p = m.price;
+            if (!p) return _k('settings.models_cell_unknown', 'Not known');
+            if (p.source === 'local') return _k('settings.model_details_free', 'Free (on your network)');
             return _k('settings.models_price_pair', 'in ${input} · out ${output}',
-                { input: m.input_per_1m, output: m.output_per_1m });
+                { input: p.input, output: p.output });
         },
 
-        /** Where a cell's value came from, in the page's words, or nothing. */
+        /** Where a cell's value came from, in the page's words, or nothing.
+         *  The price's is the price a call is charged at (the route's
+         *  ``price``, kazma_core.model_prices.price_for). */
         modelDetailSource(m, field) {
+            if (field === 'price') return this.modelPriceSource(m);
             const s = (m.sources || {})[field];
             return s ? _k('settings.model_details_source_' + s, s) : '';
+        },
+
+        /** Where the price a call is charged at came from: your price, the
+         *  provider's list, Kazma's catalog (dated), or nothing (free on
+         *  your network says so itself; not known has its own note). */
+        modelPriceSource(m) {
+            const p = m && m.price;
+            if (!p || p.source === 'local') return '';
+            if (p.source === 'owner') return _k('settings.model_details_price_source_owner', 'your price');
+            if (p.source === 'provider') return _k('settings.model_details_price_source_provider', "the provider's list");
+            return _k('settings.model_details_price_source_catalog', "Kazma's catalog, as of {date}",
+                { date: this.modelDetailsCatalogAsOf });
         },
 
         modelDetailFlag(v) {
@@ -848,30 +880,67 @@
                     : (v === false ? _k('settings.model_details_no', 'no') : _k('settings.model_details_unknown', 'not known'));
                 return label + ': ' + answer + (v === null || v === undefined ? '' : src(field));
             }
-            if (m.local) return _k('settings.model_details_free', 'Free (on your network)');
-            if (m.input_per_1m === null || m.input_per_1m === undefined) {
-                return _k('settings.model_details_price_unknown', 'Price: not known');
-            }
+            const p = m.price;
+            if (!p) return _k('settings.model_details_price_unknown', 'Price: not known');
+            if (p.source === 'local') return _k('settings.model_details_free', 'Free (on your network)');
+            const from = this.modelPriceSource(m);
             return _k('settings.model_details_price_is', 'Price per million tokens: input ${input}, output ${output}',
-                { input: m.input_per_1m, output: m.output_per_1m }) + src('input_per_1m');
+                { input: p.input, output: p.output }) + (from ? ' (' + from + ')' : '');
         },
 
-        async saveModelDetails() {
-            const value = {};
-            for (const m of this.modelDetails) {
-                const o = m.override || {};
-                const entry = {};
-                if (String(o.context_window || '').trim()) entry.context_window = Number(o.context_window);
-                if (String(o.max_output || '').trim()) entry.max_output = Number(o.max_output);
-                if (o.vision === 'true' || o.vision === 'false') entry.vision = o.vision === 'true';
-                if (o.tools === 'true' || o.tools === 'false') entry.tools = o.tools === 'true';
-                if (Object.keys(entry).length) value[String(m.ref).toLowerCase()] = entry;
+        /** A row's changed fields, typed: ``{field: value, or null to clear
+         *  it}``, or null when its price is not a whole one -- input and
+         *  output together, each from 0 to the most a price may be (the old
+         *  Model prices card's check; the server checks again). A price is
+         *  one unit: any of its fields changed sends all three. */
+        modelDetailChanges(m) {
+            const o = m.override || {};
+            const was = JSON.parse(m._saved || '{}');
+            const filled = (v) => String(v === undefined || v === null ? '' : v).trim() !== '';
+            const prices = ['input_per_1m', 'output_per_1m', 'cached_input_per_1m'];
+            const values = {};
+            for (const k of this.modelDetailFields()) {
+                if (String(o[k] ?? '') === String(was[k] ?? '') || prices.includes(k)) continue;
+                if (!filled(o[k])) values[k] = null;
+                else if (k === 'vision' || k === 'tools') values[k] = o[k] === 'true';
+                else values[k] = Number(o[k]);
             }
+            if (!prices.some(k => String(o[k] ?? '') !== String(was[k] ?? ''))) return values;
+            const given = prices.filter(k => filled(o[k]));
+            if (given.length && (!filled(o.input_per_1m) || !filled(o.output_per_1m))) return null;
+            for (const k of prices) {
+                if (!filled(o[k])) { values[k] = null; continue; }
+                const n = Number(o[k]);
+                if (!Number.isFinite(n) || n < 0 || n > this.modelDetailsPriceMax) return null;
+                values[k] = n;
+            }
+            return values;
+        },
+
+        /** Save: only the rows you changed, and in each only the fields you
+         *  changed; the server merges them into what is stored now
+         *  (PUT /api/settings/model-details), so another tab's save or a
+         *  restore since this page loaded is never undone by it. */
+        async saveModelDetails() {
+            const changes = [];
+            for (const m of this.modelDetails) {
+                if (JSON.stringify(m.override) === m._saved) continue;
+                const values = this.modelDetailChanges(m);
+                if (values === null) {
+                    m._editing = true;
+                    showToast(_k('settings.model_details_price_incomplete',
+                        'A price needs an input and an output price, each in US dollars per million tokens, from 0 up to {max}.',
+                        { max: this.modelDetailsPriceMax }) + ' (' + m.model + ')', 'error');
+                    return;
+                }
+                if (Object.keys(values).length) changes.push({ provider: m.provider, model: m.model, values: values });
+            }
+            if (!changes.length) return;
             this.modelDetailsSaving = true;
             try {
-                await window.kazmaSave('/api/settings/single', {
+                await window.kazmaSave('/api/settings/model-details', {
                     method: 'PUT',
-                    body: { key: 'models.details', value: value, category: 'models' },
+                    body: { changes: changes },
                 });
                 showToast(_k('settings.model_details_saved', 'Model details saved'), 'success');
                 await this.loadModelDetails();
@@ -879,57 +948,6 @@
                 showToast(_k('settings.model_details_not_saved', 'Model details not saved: ') + e.message, 'error');
             } finally {
                 this.modelDetailsSaving = false;
-            }
-        },
-
-        async loadModelPrices() {
-            this.modelPricesFailed = false;
-            const data = window.kazmaGetJson ? await window.kazmaGetJson('/api/settings/model-prices') : null;
-            if (!data) {
-                this.modelPricesFailed = true;
-                return;
-            }
-            this.modelPrices = (data.prices || []).map((p) => ({ model: p.model, input: p.input, output: p.output, cached: p.cached_input }));
-            this.modelPricesUnpriced = Array.isArray(data.unpriced) ? data.unpriced : null;
-            this.modelPricesMax = Number(data.max) || 1000;
-            this.modelPricesLoaded = true;
-        },
-
-        addModelPrice(model) {
-            const name = String(model || '').trim().toLowerCase();
-            if (name && this.modelPrices.some((p) => String(p.model || '').trim().toLowerCase() === name)) return;
-            this.modelPrices.push({ model: name, input: '', output: '', cached: '' });
-        },
-
-        removeModelPrice(index) {
-            this.modelPrices.splice(index, 1);
-        },
-
-        async saveModelPrices() {
-            const value = {};
-            for (const p of this.modelPrices) {
-                const name = String(p.model || '').trim().toLowerCase();
-                const blank = (v) => v === '' || v === null || v === undefined;
-                if (!name && blank(p.input) && blank(p.output)) continue;
-                if (!name || blank(p.input) || blank(p.output)) {
-                    showToast(_k('settings.model_prices_incomplete', 'Each model needs a name and both prices.'), 'error');
-                    return;
-                }
-                value[name] = { input: Number(p.input), output: Number(p.output) };
-                if (!blank(p.cached)) value[name].cached_input = Number(p.cached);
-            }
-            this.modelPricesSaving = true;
-            try {
-                await window.kazmaSave('/api/settings/single', {
-                    method: 'PUT',
-                    body: { key: 'models.prices', value: value, category: 'models' },
-                });
-                showToast(_k('settings.model_prices_saved', 'Prices saved'), 'success');
-                await this.loadModelPrices();
-            } catch (e) {
-                showToast(_k('settings.model_prices_failed', 'Prices not saved: ') + e.message, 'error');
-            } finally {
-                this.modelPricesSaving = false;
             }
         },
 
@@ -1323,11 +1341,12 @@
             this.hubTestingProvider = null;
         },
 
-        /** {project} and {model} for a check sentence. */
+        /** {project}, {model} and {location} for a check sentence. */
         providerCheckVars(result) {
             return {
                 project: (result && result.project) || '',
                 model: (result && (result.chat_model || result.model)) || '',
+                location: (result && result.location) || '',
             };
         },
 

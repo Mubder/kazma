@@ -347,6 +347,64 @@
             return key ? _t(key, origin) : _t('settings.web', 'Web');
         },
 
+        /* The sessions the list shows: the route answers this device's
+         * first, then the most recently used; the first five until "Show N
+         * more" opens the rest. */
+        shownSessions() {
+            const all = Array.isArray(this.sessions) ? this.sessions : [];
+            return this.sessionsExpanded ? all : all.slice(0, this.sessionsShownFirst);
+        },
+
+        sessionsMoreLabel() {
+            const hidden = (Array.isArray(this.sessions) ? this.sessions.length : 0) - this.sessionsShownFirst;
+            if (this.sessionsExpanded) return _t('settings.sessions_show_less', 'Show fewer');
+            return window.kazmaCount
+                ? window.kazmaCount('settings.sessions_show_more', hidden)
+                : _t('settings.sessions_show_more.other', 'Show {n} more sessions', { n: hidden });
+        },
+
+        /* The browser and system a session signed in from ("Edge on
+         * Windows"): the route answers codes from a fixed list. Product names
+         * read the same in every language. */
+        sessionDevice(s) {
+            const browsers = {
+                edge: 'Edge', chrome: 'Chrome', firefox: 'Firefox', safari: 'Safari',
+                opera: 'Opera', samsung: 'Samsung Internet',
+            };
+            const systems = {
+                windows: 'Windows', macos: 'macOS', ios: 'iOS', android: 'Android',
+                linux: 'Linux', chromeos: 'ChromeOS',
+            };
+            const browser = browsers[(s && s.browser) || ''] || '';
+            const system = systems[(s && s.os) || ''] || '';
+            if (browser && system) return _t('settings.session_device', '{browser} on {os}', { browser: browser, os: system });
+            if (browser || system) return browser || system;
+            return _t('settings.session_unknown_device', 'Unknown device');
+        },
+
+        sessionIsPhone(s) {
+            return !!s && (s.os === 'ios' || s.os === 'android');
+        },
+
+        sessionLastActive(s) {
+            const when = s && (s.last_active_at || s.started_at);
+            if (!when || !window.KazmaFormat) return '';
+            return _t('settings.session_last_active', 'Active {when}', { when: window.KazmaFormat.relative(when) });
+        },
+
+        sessionStarted(s) {
+            if (!s || !s.started_at || !window.KazmaFormat) return '';
+            return _t('settings.session_started', 'Signed in {when}', { when: window.KazmaFormat.dateTime(s.started_at) });
+        },
+
+        sessionFullTime(when) {
+            return when && window.KazmaFormat ? window.KazmaFormat.dateTime(when) : '';
+        },
+
+        sessionEndLabel(s) {
+            return _t('settings.session_end_label', 'End the session on {device}', { device: this.sessionDevice(s) });
+        },
+
         async loadAccount() {
             // The API tokens are the owner's account's and the platform users
             // the admin's (Install): a member's page reads their own sessions
@@ -565,6 +623,10 @@
         peopleRecordWhole: true,
         closedSpaces: [],
         newPerson: { name: '', password: '' },
+        // What a new account waits for, from the server's own refusal (S1-33):
+        // [{id, title, why, fix}], each worded in the page's language where
+        // the catalog has it (S4-01 step 6, the review's decision 5).
+        peopleMissing: [],
         // Why a person's code cannot be given the network here, or '' (S4-05b).
         codeNetworkRefusal: '',
         // Shared spaces (Spaces S2-12): a plain one by default.
@@ -580,11 +642,14 @@
         limitDraft: { tokens: '', usd: '' },
         // Models per person (Spaces S2-03): every model the install offers.
         peopleModelOptions: [],
+        // The references whose provider's location does not serve them
+        // (models/options.py `served`): marked in the boxes and the select.
+        peopleModelUnserved: [],
         // Limits per space (Spaces S2-08): bytes are shown and typed in MiB.
         spaceUsage: [],
         spaceUsageLoaded: false,
-        spaceLimitNames: ['disk_bytes', 'documents_bytes', 'knowledge_bytes', 'crawls', 'research', 'swarm',
-            'turns', 'scheduled'],
+        spaceLimitNames: ['disk_bytes', 'documents_bytes', 'knowledge_bytes', 'libraries', 'crawls', 'research',
+            'swarm', 'turns', 'scheduled'],
         limitsForSpaces: { limits: null, set: false, shipped: null },
         spaceLimitsDraft: {},
         spaceLimitEditing: '',
@@ -593,6 +658,30 @@
         _peopleError(data) {
             const code = (data && data.error) || 'failed';
             return _t('settings.people_err.' + code, _t('settings.people_err.failed', 'That did not work. Try again.'));
+        },
+
+        // The preconditions a refused new account waits for, as the server
+        // named them (people.create_person: 409 preconditions_missing with
+        // `missing`): each one's title, and why with what closes it, in the
+        // page's language from its id and reason; the server's own words
+        // (data) where the catalog has none.
+        _missingFromRefusal(data) {
+            if (!data || data.error !== 'preconditions_missing' || !Array.isArray(data.missing)) return [];
+            return data.missing.map((m) => {
+                const id = String((m && m.id) || '');
+                const reason = String((m && m.reason) || '');
+                // _t gives the key back for a code the catalog lacks: then
+                // the server's own words are shown.
+                const key = 'settings.people_pre_why.' + reason;
+                const said = reason ? _t(key, key) : '';
+                const worded = said && said !== key ? said : '';
+                return {
+                    id: id,
+                    title: _t('settings.people_pre.' + id, String((m && m.title) || id)),
+                    why: worded || String((m && m.detail) || ''),
+                    fix: worded ? '' : String((m && m.fix) || ''),
+                };
+            });
         },
 
         async loadPeople() {
@@ -617,8 +706,9 @@
             }
             const models = typeof window.kazmaGetJson === 'function'
                 ? await window.kazmaGetJson('/api/models/options') : null;
-            this.peopleModelOptions = models && Array.isArray(models.options)
-                ? models.options.map((o) => o.ref) : [];
+            const listed = models && Array.isArray(models.options) ? models.options : [];
+            this.peopleModelOptions = listed.map((o) => o.ref);
+            this.peopleModelUnserved = listed.filter((o) => o.served === false).map((o) => o.ref);
             this.peopleLoaded = true;
             await this.loadSpaceUsage();
         },
@@ -666,7 +756,7 @@
         spaceLimitLabel(name) {
             const words = {
                 disk_bytes: 'Files (MiB)', documents_bytes: 'Documents (MiB)', knowledge_bytes: 'Knowledge (MiB)',
-                crawls: 'Crawls at once', research: 'Research at once', swarm: 'Swarm tasks at once',
+                libraries: 'Knowledge libraries', crawls: 'Crawls at once', research: 'Research at once', swarm: 'Swarm tasks at once',
                 turns: 'Turns at once', scheduled: 'Scheduled jobs at once',
             };
             return _t('settings.space_limit.' + name, words[name] || name);
@@ -832,6 +922,21 @@
             await this.loadPeople();
         },
 
+        // ── Gender: what a person's account records, set when they were
+        // added to a shared space and corrected here (admin only) ──
+        async setPersonGender(person, gender) {
+            try {
+                await window.kazmaSave('/api/people/' + encodeURIComponent(person.id) + '/gender',
+                    { method: 'PUT', body: { gender: gender || '' } });
+            } catch (e) {
+                showToast(this._peopleError(e && e.body), 'error');
+                await this.loadPeople();
+                return;
+            }
+            showToast(_t('settings.people_gender_saved', 'Saved.'), 'success');
+            await this.loadPeople();
+        },
+
         // ── Tools (Spaces S2-01): single tools per person ──
         personToolGroupLabel(key) {
             if (key === 'chat' || key === 'memory') {
@@ -881,6 +986,25 @@
         personModelOn(person, ref) {
             const m = this.personModels(person);
             return m.allowed === null || m.allowed === undefined || m.allowed.indexOf(ref) >= 0;
+        },
+
+        // A model's words in People: its reference, marked when its
+        // provider's location does not serve it (the chat picker's words).
+        peopleModelLabel(ref) {
+            const name = String(ref || '');
+            if (this.peopleModelUnserved.indexOf(name) < 0) return name;
+            return name + ' · ' + window.kazmaT('common.ui.model_not_served_here', "not served at this provider's location");
+        },
+
+        // What People says of a person's default in use (GET /api/people
+        // `models.in_use`, person_models.default_shown): not served where
+        // its provider is, or offered by no working provider; else ''.
+        personDefaultProblem(person) {
+            const use = (this.personModels(person) || {}).in_use;
+            if (!use || !use.ref) return '';
+            const key = use.state === 'not_offered' ? 'settings.people_models_default_not_offered'
+                : (use.state === 'not_served' ? 'settings.people_models_default_not_served' : '');
+            return key ? window.t(key, { model: String(use.ref) }) : '';
         },
 
         personModelChoices(person) {
@@ -975,6 +1099,8 @@
         spaceMembersLoaded: false,
         spaceMembersFailed: false,
         spaceAddChoice: {},
+        // A person's gender, said when they are added ("f", "m"; empty: not said).
+        spaceAddGender: {},
 
         async loadSpaceMembers() {
             const space = this._thisSpace();
@@ -1065,8 +1191,11 @@
             const chosen = this.spaceAddChoice[space.id] || '';
             if (!chosen) return;
             try {
+                // The gender is sent only when said: adding someone to a second
+                // space never takes back what was said for them.
+                const gender = this.spaceAddGender[space.id] || '';
                 const done = await this._memberRequest('/api/spaces/' + encodeURIComponent(space.id) + '/members',
-                    'POST', { account_id: chosen });
+                    'POST', gender ? { account_id: chosen, gender: gender } : { account_id: chosen });
                 if (!done.ok) {
                     showToast(this._peopleError(done.data), 'error');
                     return;
@@ -1075,6 +1204,7 @@
                 showToast(_t('settings.space_added', '{name} was added. They are told at their next page load.',
                     { name: _iso(person ? person.name : chosen) }), 'success');
                 this.spaceAddChoice[space.id] = '';
+                this.spaceAddGender[space.id] = '';
             } catch (e) {
                 showToast(this._peopleError(null), 'error');
                 return;
@@ -1304,6 +1434,7 @@
                     body: JSON.stringify({ name: this.newPerson.name, password: this.newPerson.password }),
                 });
                 const data = await resp.json().catch(() => ({}));
+                this.peopleMissing = resp.ok ? [] : this._missingFromRefusal(data);
                 if (!resp.ok) {
                     showToast(this._peopleError(data), 'error');
                     return;
@@ -1758,7 +1889,17 @@
 
         async loadReportUrl() {
             const data = window.kazmaGetJson ? await window.kazmaGetJson('/api/support/settings') : null;
-            if (data) this.reportUrl = { value: data.report_url || '', default: data.default || '', loaded: true };
+            if (data) {
+                this.reportUrl = { value: data.report_url || '', default: data.default || '', loaded: true,
+                    goes: data.goes || '', host: data.host || '' };
+            }
+        },
+
+        // Where problem reports go now, said under the field (the saved setting's).
+        reportUrlGoes() {
+            const goes = this.reportUrl.goes;
+            if (!goes) return '';
+            return _t('settings.report_url_goes_' + goes, '', { host: _iso(this.reportUrl.host || '') });
         },
 
         async saveReportUrl() {
@@ -1771,6 +1912,7 @@
                         category: 'support' }),
                 });
                 showToast(_t('settings.report_url_saved', 'Saved: where problem reports go'), 'success');
+                await this.loadReportUrl();
             } catch (e) {
                 showToast(e.message || _t('settings.save_failed', 'Save failed'), 'error');
             }
@@ -1850,6 +1992,7 @@
                         takes: typeof data.takes === 'string' ? data.takes : null,
                     };
                 }
+                if (data && typeof data.show_thinking === 'boolean') this.showThinking = data.show_thinking;
             } catch (e) { /* keep defaults */ }
         },
 
@@ -2595,6 +2738,243 @@
             this.backupFolderTest = null;
         },
 
+        // ── The encrypted cloud copy in the S3 card's bucket (backup.encrypted_cloud) ──
+        async loadEncryptedCloud() {
+            const data = await window.kazmaGetJson('/api/settings/backup/encrypted-cloud');
+            if (!data) {
+                this.encryptedCloudLoadFailed = true;
+                return;
+            }
+            this.encryptedCloudLoadFailed = false;
+            this._showEncryptedCloud(data);
+            this.encryptedCloudEnabled = !!data.enabled;
+            this.encryptedCloudPassphraseOffsite = !!data.passphrase_offsite;
+            this.encryptedCloudLoaded = true;
+            this._watchEncryptedCloudDrill();
+        },
+
+        _showEncryptedCloud(data) {
+            this.encryptedCloud = Object.assign(
+                { enabled: false, state: 'off', keep: 7, plain: {}, wal: {}, drill: null, drill_running: false },
+                data || {});
+        },
+
+        _encryptedCloudTime(value) {
+            if (value === null || value === undefined || value === '') return '';
+            // restic writes nanoseconds; a Date takes milliseconds at most.
+            const v = typeof value === 'string' ? value.replace(/\.\d+/, '') : Number(value);
+            return window.KazmaFormat.dateTime(v);
+        },
+
+        encryptedCloudProblemText(code) {
+            const known = ['no_key', 'no_bucket', 'bad_bucket', 'bad_endpoint', 'no_secret', 'no_restic', 'no_passphrase',
+                'no_passphrase_offsite', 'not_writable', 'wrong_passphrase', 'repo_unreadable', 'nothing'];
+            if (known.indexOf(code) < 0) return _t('settings.bkc.problem_other', '', { code: code });
+            return _t('settings.bkc.problem_' + code);
+        },
+
+        encryptedCloudTone() {
+            const s = (this.encryptedCloud || {}).state;
+            if (s === 'ready') return 'tone-success';
+            if (s === 'failing' || s === 'no_destination') return 'tone-warning';
+            return 'tone-info';
+        },
+
+        encryptedCloudStateText() {
+            const c = this.encryptedCloud || {};
+            if (c.unreadable) return _t('settings.bkc.state_unreadable');
+            if (c.state === 'no_destination') {
+                return _t('settings.bkc.state_no_destination', '', { problem: this.encryptedCloudProblemText(c.problem) });
+            }
+            if (c.state === 'new') return _t('settings.bkc.state_new', '', { where: _iso(c.where || '') });
+            if (c.state === 'ready') return _t('settings.bkc.state_ready', '', { where: _iso(c.where || '') });
+            if (c.state === 'failing') {
+                return _t('settings.bkc.state_failing', '', { error: _iso(((c.last_copy || {}).error) || '') });
+            }
+            return _t('settings.bkc.state_off');
+        },
+
+        encryptedCloudPassphraseText() {
+            const file = (this.encryptedCloud || {}).passphrase_file;
+            return file
+                ? _t('settings.bkc.passphrase_where', '', { path: _iso(file) })
+                : _t('settings.bkc.passphrase_from_env');
+        },
+
+        encryptedCloudBucketText() {
+            const c = this.encryptedCloud || {};
+            if (!c.where) return _t('settings.bkc.fact_no_bucket');
+            return _t('settings.bkc.fact_bucket', '', { where: _iso(c.where), host: _iso(c.host || '') });
+        },
+
+        encryptedCloudKeepText() {
+            const keep = Number((this.encryptedCloud || {}).keep);
+            if (!Number.isInteger(keep) || keep <= 0) return _t('settings.bkc.fact_keep_all');
+            return window.kazmaCount('settings.bkc.fact_keep', keep);
+        },
+
+        encryptedCloudLastCopyText() {
+            const last = (this.encryptedCloud || {}).last_copy;
+            if (!last) return _t('settings.bkc.last_none');
+            const when = this._encryptedCloudTime(last.at);
+            if (last.ok) return _t('settings.bkc.last_ok', '', { time: when });
+            let text = _t('settings.bkc.last_failed', '', { time: when, error: _iso(last.error || '') });
+            if (last.last_ok_at) {
+                text += ' ' + _t('settings.bkc.last_good', '', { time: this._encryptedCloudTime(last.last_ok_at) });
+            }
+            return text;
+        },
+
+        encryptedCloudWalText() {
+            const wal = (this.encryptedCloud || {}).wal || {};
+            if (wal.goes === 'encrypted') {
+                let text = _t('settings.bkc.wal_encrypted');
+                const last = wal.last_copy;
+                if (last && last.ok) {
+                    text += ' ' + _t('settings.bkc.wal_last', '', { time: this._encryptedCloudTime(last.at) });
+                } else if (last) {
+                    text += ' ' + _t('settings.bkc.wal_failed', '', {
+                        time: this._encryptedCloudTime(last.at), error: _iso(last.error || '') });
+                }
+                return text;
+            }
+            if (wal.goes === 'plain') return _t('settings.bkc.wal_plain');
+            if (wal.goes === 'local') return _t('settings.bkc.wal_local');
+            return _t('settings.bkc.wal_none');
+        },
+
+        encryptedCloudDrillText() {
+            const c = this.encryptedCloud || {};
+            if (c.drill_running) return _t('settings.bkc.drill_running');
+            const d = c.drill;
+            if (!d) return _t('settings.bkc.drill_none');
+            if (d.running) return _t('settings.bkc.drill_stopped');
+            const when = this._encryptedCloudTime(d.finished_at || d.at);
+            if (d.verdict === 'PASS') return _t('settings.bkc.drill_pass', '', { time: when });
+            // Nothing failed; only copies still on their way to the bucket
+            // were not there yet (restore_drill._missing_copy): said as that.
+            const what = d.verdict === 'UNVERIFIED' && d.only_copying ? this._encryptedCloudCopying(d.copying) : '';
+            if (what) return _t('settings.bkc.drill_copying', '', { time: when, what: what });
+            const key = d.verdict === 'UNVERIFIED' ? 'settings.bkc.drill_unverified' : 'settings.bkc.drill_fail';
+            return _t(key, '', { time: when, summary: _iso(d.summary || '') });
+        },
+
+        // The copies a restore proof found still on their way, in the page's
+        // words and language ("" when none of them has words here).
+        _encryptedCloudCopying(checks) {
+            const words = {
+                'cloud:generation': 'settings.bkc.copying_backup',
+                'cloud:current': 'settings.bkc.copying_backup',
+                'cloud:postgres': 'settings.bkc.copying_postgres',
+                'cloud:wal_archive': 'settings.bkc.copying_wal',
+            };
+            const parts = [];
+            (Array.isArray(checks) ? checks : []).forEach((name) => {
+                const key = words[name];
+                const text = key ? _t(key) : '';
+                if (text && !parts.includes(text)) parts.push(text);
+            });
+            if (!parts.length) return '';
+            const lang = document.documentElement.getAttribute('lang') || 'en';
+            try {
+                return new Intl.ListFormat(lang, { style: 'long', type: 'conjunction' }).format(parts);
+            } catch (e) {
+                return parts.join(', ');
+            }
+        },
+
+        encryptedCloudCheckText(c) {
+            switch (c.check) {
+                case 'restic': return _t(c.ok ? 'settings.bkf.check_restic' : 'settings.bkf.check_no_restic');
+                case 'passphrase': return _t(c.ok ? 'settings.bkf.check_passphrase' : 'settings.bkf.check_no_passphrase');
+                case 'passphrase_offsite':
+                    return _t(c.ok ? 'settings.bkc.check_passphrase_offsite' : 'settings.bkc.check_no_passphrase_offsite');
+                case 'bucket':
+                    return c.ok
+                        ? _t('settings.bkc.check_bucket', '', { where: _iso(c.detail || '') })
+                        : _t('settings.bkc.check_no_bucket', '', { problem: this.encryptedCloudProblemText(c.detail) });
+                case 'secret': return _t(c.ok ? 'settings.bkc.check_secret' : 'settings.bkc.check_no_secret');
+                case 'writable':
+                    return c.ok
+                        ? _t('settings.bkc.check_writable')
+                        : _t('settings.bkc.check_not_writable', '', { detail: _iso(c.detail || '') });
+                case 'repository':
+                    if (c.detail === 'ready') return _t('settings.bkc.check_repo_ready');
+                    if (c.detail === 'missing') return _t('settings.bkc.check_repo_missing');
+                    if (c.detail === 'wrong_passphrase') return _t('settings.bkc.check_repo_wrong_passphrase');
+                    return _t('settings.bkc.check_repo_error', '', { detail: _iso(c.detail || '') });
+                case 'last_copy':
+                    return c.ok
+                        ? _t('settings.bkc.check_last_copy', '', { time: this._encryptedCloudTime(c.detail) })
+                        : _t('settings.bkc.check_no_last_copy');
+                default: return c.check;
+            }
+        },
+
+        async saveEncryptedCloud() {
+            this.encryptedCloudSaving = true;
+            const enabled = !!this.encryptedCloudEnabled;
+            try {
+                const saved = await window.kazmaSave('/api/settings/backup/encrypted-cloud', {
+                    method: 'PUT', body: { enabled: enabled, passphrase_offsite: !!this.encryptedCloudPassphraseOffsite },
+                });
+                this._showEncryptedCloud(saved || {});
+                showToast(_t(enabled ? 'settings.bkc.saved_on' : 'settings.bkc.saved_off'), 'success');
+            } catch (e) {
+                const detail = e && e.body && e.body.detail;
+                const message = detail && typeof detail === 'object' && detail.code
+                    ? _t('settings.bkc.switch_refused', '', { problem: this.encryptedCloudProblemText(detail.code) })
+                    : (typeof detail === 'string' ? detail : (e && e.message) || '');
+                showToast(_t('settings.failed_with_reason', 'Failed: {error}', { error: message }), 'error');
+                this.encryptedCloudEnabled = !!(this.encryptedCloud || {}).enabled;
+                this.encryptedCloudPassphraseOffsite = !!(this.encryptedCloud || {}).passphrase_offsite;
+            } finally {
+                this.encryptedCloudSaving = false;
+            }
+        },
+
+        async testEncryptedCloud() {
+            this.encryptedCloudTesting = true;
+            this.encryptedCloudTest = null;
+            try {
+                const data = await window.kazmaSave('/api/settings/backup/encrypted-cloud/test', { method: 'POST', body: {} });
+                this.encryptedCloudTest = data || { ok: false, checks: [] };
+            } catch (e) {
+                // A Test that found a problem answers {ok: false, checks}: kazmaSave
+                // raises it as a refusal, and its checks are what the owner needs.
+                const body = e && e.body;
+                this.encryptedCloudTest = body && Array.isArray(body.checks) ? body : { ok: false, checks: [] };
+            } finally {
+                this.encryptedCloudTesting = false;
+            }
+        },
+
+        async drillEncryptedCloud() {
+            try {
+                const data = await window.kazmaSave('/api/settings/backup/encrypted-cloud/drill', { method: 'POST', body: {} });
+                showToast(_t(data && data.started ? 'settings.bkc.drill_started' : 'settings.bkc.drill_busy'), 'info');
+                this.encryptedCloud = Object.assign({}, this.encryptedCloud, { drill_running: true });
+                this._watchEncryptedCloudDrill();
+            } catch (e) {
+                const detail = e && e.body && (e.body.detail || e.body.error);
+                showToast(_t('settings.failed_with_reason', 'Failed: {error}', {
+                    error: typeof detail === 'string' ? detail : ((e && e.message) || '') }), 'error');
+            }
+        },
+
+        // While a restore proof runs, read its state every 5 s until it ends.
+        _watchEncryptedCloudDrill() {
+            if (!(this.encryptedCloud || {}).drill_running || this._encryptedCloudPollId) return;
+            this._encryptedCloudPollId = setInterval(async () => {
+                const data = await window.kazmaGetJson('/api/settings/backup/encrypted-cloud');
+                if (data) this._showEncryptedCloud(data);
+                if (!data || !data.drill_running || this.tab !== 'backup') {
+                    clearInterval(this._encryptedCloudPollId);
+                    this._encryptedCloudPollId = null;
+                }
+            }, 5000);
+        },
+
         _offsiteCredsPayload() {
             return {
                 provider: this.offsiteProvider,
@@ -2627,8 +3007,9 @@
                 if (resp.ok) {
                     this.offsiteSaved = true;
                     setTimeout(() => { this.offsiteSaved = false; }, 3000);
-                    // Refresh statuses so the ✓ badge appears
-                    await this.loadOffsiteConfig();
+                    // Refresh statuses so the ✓ badge appears, and what still
+                    // leaves unencrypted (the encrypted cloud copy's section).
+                    await Promise.all([this.loadOffsiteConfig(), this.loadEncryptedCloud()]);
                 } else {
                     let data = {};
                     try { data = await resp.json(); } catch (e) { /* not JSON */ }
@@ -2727,7 +3108,7 @@
                     if (this.backupResult.ok) {
                         showToast(window.kazmaCount('settings.backup_complete', this.backupResult.databases_ok || 0, {mb: this.backupResult.total_size_mb}), 'success');
                     }
-                    await this.loadBackupList();
+                    await Promise.all([this.loadBackupList(), this.loadEncryptedCloud()]);
                 } else if (data.phase === 'error') {
                     clearInterval(this._backupPollId);
                     this._backupPollId = null;

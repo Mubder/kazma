@@ -59,7 +59,14 @@ def _space_refusal(exc: BaseException | None) -> BaseException | None:
     seen: set[int] = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
-        if isinstance(exc, NoSpaceBound) or getattr(exc, "sqlstate", None) == _INSUFFICIENT_PRIVILEGE:
+        if isinstance(exc, NoSpaceBound):
+            return exc
+        if getattr(exc, "sqlstate", None) == _INSUFFICIENT_PRIVILEGE:
+            # Armed, a right the space role lacks may be one a restore of the
+            # shared tables took: looked at once, off this path (S4-01 step 6).
+            from kazma_core.db.second_lock import space_right_refused
+
+            space_right_refused(exc)
             return exc
         exc = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
     return None

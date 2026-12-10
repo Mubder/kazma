@@ -55,10 +55,12 @@ _STATIC_DIR = _PACKAGE_DIR / "static"
 
 def cookie_language(request: Request, fallback: str) -> str:
     """The reader's choice of language (the ``kazma-lang`` cookie), else
-    *fallback*: the one read of the cookie, for this app's language
-    middleware and the read-only server's (``read_only_mode``)."""
-    lang = request.cookies.get("kazma-lang")
-    return lang if lang in ("ar", "en") else fallback
+    *fallback*: for the read-only server (``read_only_mode``). The cookie is
+    read in one place, ``page_language.cookie_value``, which this app's
+    language middleware asks too."""
+    from kazma_ui.page_language import cookie_value
+
+    return cookie_value(request) or fallback
 
 
 def json_for_script(obj: object) -> str:
@@ -160,6 +162,8 @@ class KazmaAppBuilder:
         self._env_files_loaded: list[str] = []
         self._env_load_error = ""
         self._server_lease = None
+        # What stops the departures listener (spaces.departure_ends).
+        self._departures_stop: Any = None
 
     def build(self) -> FastAPI:
         """Execute all phases of application construction and return the FastAPI instance."""
@@ -439,6 +443,18 @@ class KazmaAppBuilder:
                 "it is read again at the next sign-in",
                 type(e).__name__, e,
             )
+        # Spaces' second lock (S4-01 step 6): armed here, at start only, once
+        # the switch above is read -- only when KAZMA_PG_ROW_SECURITY asks for
+        # it and Spaces is enforced. Never raises: it says why when it cannot.
+        # Where no event loop runs: uvicorn's factory calls create_app() on
+        # the server's loop thread while that loop runs, and the arming's
+        # proof makes LangGraph's tables on a loop of its own -- inline it
+        # failed there, and the lock never armed at a real start
+        # (2026-12-05). The start waits for its verdict, as before.
+        from kazma_core.db import second_lock
+        from kazma_core.eventloop import run_where_no_loop
+
+        run_where_no_loop(second_lock.arm_at_start, name="kazma-second-lock-arming")
 
         # Before the first client too: a substitution an earlier process
         # announced is still owed its "resolved" note (outage_pages).
@@ -941,6 +957,17 @@ class KazmaAppBuilder:
 
         self.templates.env.globals["kazma_account"] = _kazma_account
 
+        def _kazma_member_spaces() -> str:
+            # The spaces the person viewing the page is a member of
+            # (<meta name="kazma-member-spaces">): space_scope.js sends a tab
+            # back to a space it remembers only when it is one of them. The
+            # tenant middleware read them with the page's rules: no I/O.
+            from kazma_ui.auth import member_spaces_here
+
+            return " ".join(member_spaces_here())
+
+        self.templates.env.globals["kazma_member_spaces"] = _kazma_member_spaces
+
         def _spaces_enforced() -> bool:
             # Read from memory (scope.spaces_enforced): the page asks for the
             # person's spaces, to offer the switcher, only when this is on.
@@ -980,6 +1007,23 @@ class KazmaAppBuilder:
 
         self.templates.env.globals["feature_here"] = _feature_here
 
+        def _nav_menu() -> list:
+            # The side menu as the viewer arranged it (kazma_ui.nav_menu): the
+            # items this page offers, read from a copy refreshed off the loop.
+            from kazma_ui.nav_menu import page_menu
+
+            return page_menu()
+
+        self.templates.env.globals["nav_menu"] = _nav_menu
+
+        def _nav_menu_state() -> dict:
+            # What the menu's Edit mode reads beside the drawn menu.
+            from kazma_ui.nav_menu import page_state
+
+            return page_state()
+
+        self.templates.env.globals["nav_menu_state"] = _nav_menu_state
+
         # NOTE: no browser WS token is injected anymore. The per-session WS
         # token was embedded as a <meta> tag + ?token= query param, which
         # leaked the bearer token into page source, proxy/access logs, browser
@@ -1001,12 +1045,28 @@ class KazmaAppBuilder:
 
         @self.app.middleware("http")
         async def language_middleware(request: Request, call_next):
-            req_lang = cookie_language(request, _startup_lang)
+            # The reader's cookie; with none, the signed-in person's saved
+            # language, or a visitor's browser language before sign-in
+            # (``page_language``: decided before the page is drawn, so it
+            # never changes under the reader). Only a request with no cookie
+            # asks, off the loop.
+            from kazma_ui import page_language
+
+            set_to = ""
+            req_lang = page_language.cookie_value(request)
+            if not req_lang:
+                req_lang, set_to = await asyncio.to_thread(
+                    page_language.language_for, request, _startup_lang)
             self._current_lang.set(req_lang)
             # The one answer routes ask (``i18n.current_language``); they used
             # to read the cookie themselves with an English fallback.
             set_request_language(req_lang)
-            return await call_next(request)
+            response = await call_next(request)
+            if set_to:
+                from kazma_ui.auth import _is_https
+
+                page_language.set_cookie(response, set_to, secure=_is_https(request))
+            return response
 
         @self.app.middleware("http")
         async def html_no_cache_middleware(request: Request, call_next):
@@ -1467,18 +1527,24 @@ class KazmaAppBuilder:
 
         self.app.include_router(create_activity_router(self.templates))
         try:
+            from kazma_ui.account_language_api import create_account_language_router
             from kazma_ui.account_spaces_api import create_account_spaces_router
             from kazma_ui.chat_links_api import create_chat_links_router
+            from kazma_ui.nav_menu_api import create_nav_menu_router
             from kazma_ui.own_keys_api import create_own_keys_router
             from kazma_ui.people_api import create_people_router
+            from kazma_ui.person_colours_api import create_person_colours_router
             from kazma_ui.saas_api import create_saas_router
             from kazma_ui.sign_in_api import create_sign_in_router
             from kazma_ui.spaces_api import create_spaces_router
 
+            self.app.include_router(create_account_language_router())
             self.app.include_router(create_account_spaces_router())
             self.app.include_router(create_chat_links_router())
+            self.app.include_router(create_nav_menu_router())
             self.app.include_router(create_own_keys_router())
             self.app.include_router(create_people_router())
+            self.app.include_router(create_person_colours_router())
             self.app.include_router(create_sign_in_router())
             self.app.include_router(create_spaces_router())
 
@@ -1858,6 +1924,11 @@ class KazmaAppBuilder:
         from kazma_core.observability.ops_alerts import bind_server_loop
 
         bind_server_loop(asyncio.get_running_loop())
+        # A person who may no longer act in a space -- taken out, disabled --
+        # has what they still run there ended on this loop (2026-12).
+        from kazma_core.spaces import departure_ends
+
+        self._departures_stop = departure_ends.install(asyncio.get_running_loop())
         # ── Volatile settings store alarm (2026-09-04) ────────────────
         # The init-time CRITICAL for the in-memory fallback fires BEFORE
         # file logging is up, so the reason lands on an unread console.
@@ -2144,6 +2215,15 @@ class KazmaAppBuilder:
 
             spawn_background(_aio.to_thread(_windows_file_check), name="windows-file-check")
 
+            # ── The workspace inside Kazma's own install ─────────────
+            # Kazma's file, git and code tools work in the workspace; one
+            # inside the install works in Kazma's running code (2026-12-01).
+            # Said once at boot (WARNING + the one alert, EN and AR), with
+            # the one-click move on the Workspace page. In the background.
+            from kazma_core.workspace.projects_folder import report_at_boot as _workspace_check
+
+            spawn_background(_aio.to_thread(_workspace_check), name="workspace-inside-install")
+
             # ── Secrets stored as plaintext move into the vault ──────
             # The lazy migration moves a row only when it is read (FA-271:
             # the GitHub App key stayed plaintext in every pg_dump).
@@ -2160,6 +2240,15 @@ class KazmaAppBuilder:
             from kazma_core.spaces.space_move import settle_at_start
 
             spawn_background(_aio.to_thread(settle_at_start), name="unfinished-space-imports")
+
+            # ── Chats written before keep their cards' notes whole ───
+            # Rewritten once to references (section 15 I; the recheck of
+            # 6431a0629), off the loop, through the chat store only when
+            # this process built it (the recheck of 2081c77fa): a mark in
+            # the data dir ends it, a failure is tried again and then said.
+            from kazma_ui.session_manager import store_card_notes_at_start
+
+            spawn_background(store_card_notes_at_start(), name="stored-card-notes")
 
             # ── The document worker broker the guard runs ───────────
             # Tell the guard now whether documents need it (it then starts
@@ -2231,6 +2320,8 @@ class KazmaAppBuilder:
                     _hitl = get_hitl_config(self.config.raw)
                 except Exception:  # noqa: BLE001
                     _hitl = {"enabled": True}  # the worker reads it live; unreadable is on
+                from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
                 recompiled = build_supervisor_graph(
                     llm=self.agent.llm,
                     system_prompt=self.agent.system_prompt,
@@ -2242,6 +2333,7 @@ class KazmaAppBuilder:
                     checkpointer=self._checkpointer,
                     hitl_config=_hitl,
                     snapshot_recorder=_recorder,
+                    task_runtime_on=task_runtime_enabled(),
                 )
                 self._graph_holder["graph"] = recompiled
                 self._hitl_state["graph"] = recompiled
@@ -3048,20 +3140,49 @@ class KazmaAppBuilder:
 
         self._mark_stop("the chat sessions")
         # 7) The database doors' report (Spaces S4-01 step 1): what was
-        # counted since the last 15-minute flush is added to it.
+        # counted since the last 15-minute flush is added to it. Steps 7 and
+        # 8 catch every error a store can raise (pg_helpers.store_errors:
+        # SQLite, Postgres -- an outage or not --, files, a missing pool) and
+        # a bad value: the gateway, the bus and the alert loop's release
+        # after them must still run (4 Dec review).
+        from kazma_core.db.pg_helpers import store_errors
+
+        _save_errors = (*store_errors(), KeyError, AttributeError)
         try:
             from kazma_core.db import space_doors
 
             await asyncio.to_thread(space_doors.flush)
-        except (OSError, ValueError, RuntimeError, TypeError, KeyError):  # a stop goes on
+        except _save_errors:  # a stop goes on
             logger.warning("[space-doors] the door report could not be kept at the stop", exc_info=True)
         self._mark_stop("the database doors' report")
+        # 8) When each signed-in session was last used: the sweep keeps it
+        # only every six hours, so without this a reload put Settings -> My
+        # account's list back by up to six hours. Off the loop, bounded:
+        # ``asyncio.wait`` on a task, never ``wait_for`` (the documents step says why).
+        try:
+            from kazma_core.security.web_sessions import keep_last_seen_at_stop
+            from kazma_core.shutdown import step_bound
+
+            _seen_t = asyncio.ensure_future(asyncio.to_thread(keep_last_seen_at_stop))
+            _, _seen_pending = await asyncio.wait([_seen_t], timeout=step_bound(5.0))
+            if _seen_pending:
+                logger.warning("[web_sessions] keeping when each session was last used ran past its "
+                               "stop bound; the sweep keeps it next time")
+            elif _seen_t.exception() is not None:
+                raise _seen_t.exception()
+        except _save_errors:  # a stop goes on; the sweep keeps it next time
+            logger.warning("[web_sessions] could not keep when each session was last used at the stop",
+                           exc_info=True)
+        self._mark_stop("the sessions' last use")
         # (VectorMemory close removed with the V1 stack.)
 
         from kazma_core.observability.ops_alerts import bind_server_loop
         from kazma_core.spaces.chat_moves import register_settler
 
         register_settler(None)  # this loop settles no chat move from here on
+        if self._departures_stop is not None:
+            self._departures_stop()  # nor ends a departed person's work
+            self._departures_stop = None
         if self.gateway is None:
             bind_server_loop(None)
             return

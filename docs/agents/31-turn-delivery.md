@@ -69,8 +69,9 @@ browser net is `test_a_watching_tab_shows_each_turn_in_its_own_block
 **E. Presentation is governed by one plan.**
 `docs/plans/UNIFIED_TURN_BLOCK.md` is the binding contract for how a Web
 chat turn is presented: one persistent block per turn, an integrated status
-header, one collapsed thoughts disclosure whose expansion events never
-touch, ONE approval group with a keyed row per gate, and one answer region.
+header, one flow in event order (narration, tool rows, thinking, the answer
+last — no folded activity panel), ONE approval group with a keyed row per
+gate above the answer, and one answer (the last stretch of text).
 It supersedes in part `COT_AND_THOUGHTS.md` (separate live bar, auto-open
 thoughts), `TURN_RENDER_V2_KEYED_SLOTS.md` (flat per-gate top-level slots)
 and `HITL_VIEW_MODEL.md` (layouts that require separate cards). Delivery
@@ -182,6 +183,36 @@ Load-bearing rules:
   it replaces had drawn nothing since Phase 5 deleted its markup (2026-09-20);
   its frame was never stored either. Gates: `tests/test_turn_memory_row.py`,
   `tests/js/test_memory_row.js`.
+- **The model's thinking text is its own frame and part, never the
+  answer** (2026-12-04, the owner's request of 2026-11-25). Each provider
+  client yields it as `StreamDelta.thinking` (a blocking answer as
+  `LLMResponse.thinking`): the reasoning field, reasoning parts,
+  Anthropic's thinking blocks, Bedrock's reasoning content, and what
+  `reasoning_text.ThinkFilter` takes out of the text -- never the answer
+  said twice around a stray tag (`reasoning_text.thinking_text`, the one
+  rule of every `_parse_response` and the filter). `invoke_llm_chat`
+  sends it, in pieces gathered for `THINKING_FRAME_S` (a frame per
+  provider chunk filled the 2,000-frame journal), as
+  `on_chat_model_thinking` only to a consumer that asked
+  (`register_delta_queue(..., thinking=True)`): the SSE pump, with
+  `agent.show_thinking` on (`agent/show_thinking.py`, read once per
+  segment). The pump journals it as the `thinking` frame (`content`,
+  `segment`: one per running stretch; a model call after a tool starts a
+  new paragraph, `_ThinkingText`) and keeps it as the turn's `thinking`
+  part, bounded to `THINKING_KEEP_CHARS` (head and tail), on the answer
+  text's cadence, the crash write included
+  (`DurablePresentation.note_thinking`; merge: the longer record of a
+  stretch wins, shared fixture `merge/thinking_merge.json`). Both mouths
+  paint it (`applyJournalFrame('thinking')`); `turn_view.js` plans its
+  region right above the answer only when the document holds thinking
+  text and the page shows it (`data-show-thinking`). It is plain text
+  (`textContent`, `dir="auto"`), not an activity row, not memory, not a
+  chat app's reply. Gates: `tests/test_thinking_text_capture.py` (each
+  provider's recorded stream: the thinking captured, the answer byte for
+  byte the parent's; the setting off sends and keeps nothing),
+  `tests/test_thinking_part.py`, `tests/js/test_thinking_part.js`,
+  `tests/e2e/test_thinking_block_browser.py` (EN/AR, by the sidebar,
+  reloaded; the setting off as the control).
 - **A step spins only when it says `running`.** Gate rows carry `info`;
   `_activityRowsHtml` drew every status row without running/failed/done as
   running, so decided gates spun forever (`test_sequential_allow_tool_in_one_bubble`
@@ -202,6 +233,26 @@ cost are the sum of the per-call ledger for the turn id
 the segment's calls. A new LLM call site inside a turn records into the
 ledger (the respond synthesis did not, 2026-09-26). Gate:
 `tests/test_turn_usage.py` (through the real streamer).
+**Its tokens per second too** (2026-12-03, the owner's ask): the done frame's
+`tokens_per_second` and the stored row's are the turn's output tokens over
+its calls' generation time (`kazma_ui.turn_usage.turn_rate`, from the
+ledger's `generation_tokens` and `generation_ms`), one decimal, or null when
+no call has a measure -- never a guess, never the wall clock. One measure
+(the review of 63a8a72e8): `generation_ms` is the first to last streamed
+output chunk (`llm_stream.GenerationClock`, ticked with the characters each
+chunk carries in each provider's own stream loop on text, reasoning and
+tool-call arguments), and `generation_tokens` the output tokens of the
+chunks after the first, by their share of the characters, less reasoning
+the provider counted but never streamed (`_hidden_reasoning_tokens`). A
+window under `MIN_WINDOW_MS` (250) or `MIN_CHUNKS` (4), or a call that did
+not stream, has no measure and is in no rate: never the call's duration,
+which holds the time to the first token. Every ledger write of an answered
+call passes both (`generation_ms_of`, `generation_tokens_of`).
+`chat.js` `_rateText` / `_paintMetaTail` show it as its own `<bdi>`
+(`chat.tokens_per_second`, EN/AR). Gates: `tests/test_turn_rate.py` (the
+clock, the streamer, every answered write and every provider stream loop,
+planted controls), `tests/js/test_reply_rate_label.js`,
+`tests/e2e/test_reply_rate_browser.py` (EN/AR, by the sidebar, reloaded).
 
 **A turn's time limit is one rule on every surface**
 (`kazma_core/agent/turn_budget.py`, 2026-10-15; full audit 2026-09-30: the
@@ -232,12 +283,13 @@ choice: 500,000 tokens, no daily limit). `agent.turn_token_budget` (Settings
 turn -- the supervisor's, its failover, the empty-answer nudge -- into
 `SupervisorState.turn_tokens`; from 70 % each call carries a call-local note
 (turn-note kind `budget_check`, never in the checkpoint), and at the limit the
-supervisor goes to RESPOND with `turn_budget_stopped` and says what it has and
-how to go on, in the user's language; `respond_node` skips its synthesis then,
-as on `turn_failed`. A continuation reply (`long_task.is_continuation_reply`,
-which reads Arabic without its vowel marks: the stop asks for "كمل" and only
-the shadda spelling matched) grants half the budget again
-(`turn_token_budget_granted`); any other message starts a fresh budget.
+supervisor goes to RESPOND with `turn_budget_stopped` and says what it has,
+in the user's language; `respond_node` skips its synthesis then, as on
+`turn_failed`. The next message is a new turn with the whole budget. A
+short "continue", including "كمّل" (2026-11-05, read without vowel marks by
+`turn_input.is_short_continuation`), does not keep the stopped turn's tokens
+or raise its limit. An older checkpoint may still hold
+`turn_token_budget_granted`; a new message clears it.
 `agent.daily_cost_limit_usd` (off by default) refuses a turn before any model
 call once today's ledger spend (`llm_ledger.usage_since`, from the operator's
 local midnight) reaches it, and raises `cost.daily_limit` once a day at 80 %;
@@ -259,6 +311,10 @@ its chat with a line saying so (`make_continue_resumer`, in their language).
 One whose tool effect is unknown waits for the owner: listed by
 `runs_chat_turn` (native `cut`) with **Continue** and **Close**; Continue
 resumes it, and the effect journal still refuses to repeat the unknown call.
+A turn or long task whose asker may no longer act in its space (taken out,
+disabled, deleted, the space being erased) never goes on: its task is
+stopped `asker_left` with its children before anything else, and nobody is
+asked (§70 (6), 2026-12; `tests/test_departed_work_does_not_resume.py`).
 The listing reads every checkpoint first and each state after (SQLite's
 saver holds its connection while it lists: reading a state inside the
 listing waited for good). It lists through the `CheckpointManager` the app

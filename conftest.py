@@ -43,15 +43,15 @@ os.environ.setdefault("RAYON_NUM_THREADS", "1")
 # log file location.
 import tempfile as _tempfile
 
-# Every test process makes five folders below (log, data, home, skills,
-# workspace), named with its process id. Nothing removed them: on 2026-11-14
+# Every test process makes six folders below (log, data, home, skills,
+# workspace, projects), named with its process id. Nothing removed them: on 2026-11-14
 # the temp folder held about 1,600 of each, 2.3 GB, from five days of runs.
 # A run first removes the folders of test processes that have ended; a
 # folder whose process still runs (a 72-hour soak under pytest) is kept, and
 # one whose id another process now has is kept too (the safe side). A run
 # under scripts/fast_test.py makes them in its own run folder, removed whole.
 # KAZMA_TEST_KEEP_TEMP=1 keeps every one. tests/test_test_temp_folders.py.
-_TEST_TEMP_KINDS = ("log", "data", "home", "skills-home", "workspace")
+_TEST_TEMP_KINDS = ("log", "data", "home", "skills-home", "workspace", "projects")
 
 
 def _test_temp(kind: str) -> str:
@@ -121,6 +121,10 @@ os.environ["KAZMA_SKILLS_HOME"] = _test_temp("skills-home")
 # relative file_write landed in the repository (and, in a live install, would
 # land in the install). A test that needs its own workspace still sets one.
 os.environ["KAZMA_WORKSPACE"] = _test_temp("workspace")
+# And the projects folder's default (2026-12-01): ~/kazma-workspace, the
+# real home's. A clone or a new project with no setting lands there, and the
+# workspace store seeds from it when KAZMA_WORKSPACE is cleared.
+os.environ["KAZMA_WORKSPACE_HOME"] = _test_temp("projects")
 # And the port of Kazma's page (2026-11-13). The terminal app's tests mount
 # the real app, whose polling asked KAZMA_PORT -- 9090 by default, the live
 # install's port on this machine: dozens of unauthenticated requests a run,
@@ -357,6 +361,67 @@ def _no_link_left_in_the_data_folder(request):
     )
 
 
+# ── A store the process keeps answers from the data folder it is in now ────
+# A benchmark turn in test_bench_spend_second_review.py ran with
+# KAZMA_DATA_DIR on the test's own folder and made the process's task ledger
+# store there; the getter kept it after the folder was put back, and four
+# tests of test_chat_move_old_ids.py, later in the same fast_test process,
+# saved a chat's plan in that dead folder and read none in their own
+# (2026-12-02). The getters below follow the data folder. After every test, a
+# store the test left bound to another folder is put back, and the test fails,
+# named, when the getter would still answer from it (a getter that stopped
+# following, or a store pinned to the test's folder and never unpinned).
+# tests/test_data_folder_stores.py enumerates the getters from the source and
+# holds the negative control; KAZMA_TEST_ISOLATION=0 turns this off.
+#: (module, singleton, getter, the store's file attribute, its default file).
+FOLLOWING_STORES = (
+    ("kazma_core.agent.task_ledger", "_store", "get_ledger_store", "_path", "_default_path"),
+    ("kazma_core.agent.artifacts", "_store", "get_artifact_store", "_db_path", "_default_db_path"),
+)
+
+
+def folder_stores_left(before: dict) -> list[str]:
+    """Each store of ``FOLLOWING_STORES`` made since *before* (module ->
+    singleton) in a folder that is not where its getter puts it now, which
+    its getter still answers. Every such store is put back."""
+    left: list[str] = []
+    for module_name, attr, getter, path_attr, default in FOLLOWING_STORES:
+        module = sys.modules.get(module_name)
+        if module is None:
+            continue
+        made = getattr(module, attr, None)
+        if made is None or made is before.get(module_name):
+            continue
+        where = str(getattr(made, path_attr, ""))
+        if where == str(getattr(module, default)()):
+            continue
+        if getattr(module, getter)() is made:
+            left.append(f"{module_name}.{getter}() -> {where}")
+        setattr(module, attr, before.get(module_name))
+        if getattr(module, "_store_pinned", None) is not None:
+            module._store_pinned = False
+        # The next call finds the folder again for the store put back.
+        module._store_named = None
+    return left
+
+
+@_pytest.fixture(autouse=True)
+def _folder_stores_follow_the_data_folder(request):
+    if os.environ.get("KAZMA_TEST_ISOLATION") == "0":
+        yield
+        return
+    before = {name: getattr(sys.modules[name], attr, None)
+              for name, attr, *_ in FOLLOWING_STORES if name in sys.modules}
+    yield
+    left = folder_stores_left(before)
+    if left:
+        _pytest.fail(
+            f"{request.node.nodeid} left a store answering from a folder that is not the data folder: "
+            f"{'; '.join(left)}. It is put back; a store the process keeps follows the data folder.",
+            pytrace=False,
+        )
+
+
 # ── Every product module is imported before the first test ─────────────────
 # Which test first imported a module used to decide what that module held for
 # the rest of the process. A module first imported while a test's patch was
@@ -463,6 +528,28 @@ def _reset_database_availability(monkeypatch):
         monkeypatch.setattr(availability, "server_identity", lambda dsn, **_: None)
     yield
     availability.reset()
+
+
+# ── The console log ends with its test (2026-12-04) ─────────────────────────
+# A test that sets logging up leaves its console on the log writer thread,
+# which writes to the process's own stdout: a record written while pytest
+# has paused its capture went straight to the run's output (WARNING lines
+# and a planted secret's traceback between test_self_check's dots). After
+# each test the console, and any handler on a process stream the test added
+# to the root logger, come off (tests/_log_console.py). The file handler
+# stays. KAZMA_TEST_LOG_CONSOLE_GUARD=0 turns it off (the negative control in
+# tests/test_log_console_ends_with_its_test.py).
+@_pytest.fixture(autouse=True)
+def _log_console_ends_with_its_test():
+    import logging as _logging
+
+    root_before = list(_logging.getLogger().handlers)
+    yield
+    if os.environ.get("KAZMA_TEST_LOG_CONSOLE_GUARD") == "0":
+        return
+    from tests._log_console import drop_the_console
+
+    drop_the_console(root_before)
 
 
 # ── A turn's memory write ends inside its test (2026-11-16) ─────────────────
@@ -713,6 +800,44 @@ def _park(obj) -> None:
         _PARKED.append(obj)
 
 
+#: This machine's Program Files, as the run started (``host_programs``).
+_MACHINE_PROGRAMFILES = os.environ.get("PROGRAMFILES")
+
+
+@_pytest.fixture(autouse=True)
+def _machine_program_folders_hidden(monkeypatch):
+    """No test finds this machine's own ClamAV, Tesseract or Node.js in their
+    install folders (testing-1): since one finder looks there besides the
+    PATH (``kazma_core.host_programs``, 5 Dec 2026), a test whose stand-in
+    scanner sits on a private PATH would otherwise run the real clamdscan in
+    ``C:\\Program Files\\ClamAV``. A test that names its own ``PROGRAMFILES``
+    gets those folders under it, as the product would; elsewhere (the
+    Homebrew and /usr folders) a test passes its own ``os_name`` and folders.
+    The PATH is the test's own business, as before."""
+    from kazma_core import host_programs as _host_programs
+
+    machine = _host_programs._folders
+
+    def _folders(name: str, os_name: str):
+        own = os.environ.get("PROGRAMFILES")
+        if os_name == "windows" and own and own != _MACHINE_PROGRAMFILES:
+            # Only what lies under the test's own folder: nvm's link and the
+            # account's npm folder are this machine's.
+            return [folder for folder in machine(name, os_name) if Path(folder).is_relative_to(own)]
+        return []
+
+    _folders.__wrapped__ = machine  # the rule itself, for a test of the folders it names
+    monkeypatch.setattr(_host_programs, "_folders", _folders)
+    # Nor asks this machine's scheduler about its signature refresh (the
+    # maintenance sweep's check); a test of it stands in its own answer.
+    from kazma_core.documents import malware as _malware
+    from kazma_core.system_deps import RefreshState as _RefreshState
+
+    monkeypatch.setattr(_malware, "_read_refresh_task",
+                        lambda: _RefreshState(None, said="this machine's scheduler is not read in tests"))
+    _malware._reset_said()
+
+
 @_pytest.fixture(autouse=True)
 def _isolate_outage_pages(tmp_path, monkeypatch):
     """Each test owes only the recovery notes it paged itself.
@@ -885,8 +1010,25 @@ def _isolate_process_singletons(tmp_path):
     except Exception:
         _prev_ended = None
 
+    # The project root: ``paths.get_project_root()`` caches its first answer
+    # for the process. test_git_tree_writes's fixture moves into a temporary
+    # repository with no pyproject.toml; a path resolved there cached that
+    # folder, and later tests in the batch read pyproject.toml from it
+    # (pre-push, 2026-12-04: test_portability and test_setup_postgres, each
+    # passing alone).
+    try:
+        from kazma_core import paths as _paths
+
+        _prev_project_root = _paths._project_root
+    except Exception:
+        _paths = None
+        _prev_project_root = None
+
     # ---- teardown: restore + park (never close/GC — see _PARKED) ---------
     yield
+
+    if _paths is not None:
+        _paths._project_root = _prev_project_root
 
     if _prev_ended is not None:
         with _threads._spaces_lock:

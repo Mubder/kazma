@@ -381,6 +381,7 @@ _route("GET /api/x/audit", check=_shows_mine)
 _route("GET /api/x/api-access", check=_shows_mine)
 _route("GET /api/x/threads")
 _route("GET /api/x/health")
+_route("POST /api/x/entitlements", {})
 _route("GET /api/x/operations/{operation_id}", check=_not_found)
 _route("POST /api/x/operations/{operation_id}/check", {"expected_version": 1}, check=_not_found)
 _route("POST /api/x/queue/{operation_id}/{action}", {"expected_version": 1}, check=_not_found)
@@ -422,6 +423,7 @@ _route("GET /api/x/reply/conversations", check=_shows_mine)
 _route("GET /api/x/reply/history/{summon_id}", check=_not_found)
 _route("GET /api/x/reply/qualification")
 _route("PUT /api/x/reply", {"trigger": "a-trigger"}, the_admins=True)
+_route("PUT /api/x/reply/subjects", {"subjects": []})
 _route("PUT /api/x/reply/qualification", {"report": {}}, the_admins=True)
 _route("POST /api/x/reply/policy/validate", {"subjects": []})
 _route("POST /api/x/reply/poll")
@@ -453,6 +455,7 @@ _TOOL_CALLS: dict[str, list[dict[str, Any]]] = {
     "x_schedule_post": [{"text": "", "when": "2h", "proposal_id": "{draft}"}],
     "x_list_scheduled": [{}],
     "x_cancel_scheduled_post": [{"post_id": 1}],
+    "x_schedule_repost": [{"tweet_id": "12345", "when": "2h"}],
     "x_download_media": [{"post": "12345"}],
     "x_upload_media": [{"file_path": "missing.png"}],
     "x_api_operations": [{"search": "followers"}],

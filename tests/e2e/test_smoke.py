@@ -157,15 +157,77 @@ def test_reload_restores_answer_and_cot(live_server: str) -> None:
             page.reload(wait_until="domcontentloaded")
             page.locator("#chat-input").wait_for(state="visible", timeout=15000)
             page.locator(".message-assistant").first.wait_for(timeout=15000)
+            page.locator(".message-assistant .turn-narration").first.wait_for(
+                state="attached", timeout=15000
+            )
+            narr = page.locator(".message-assistant .turn-narration").first.inner_text()
+            assert "live API endpoint" in narr
+            assert page.locator(".message-assistant .turn-tool.is-done").count() == 1
+            assert "300 seconds" in page.locator(
+                ".message-assistant .message-text"
+            ).first.inner_text()
+        finally:
+            browser.close()
+
+
+def test_a_pause_after_two_stretches_reloads_each_once(live_server: str) -> None:
+    """A pause after two stretches reloads each narration once, tool between them."""
+    import asyncio
+    import uuid
+
+    from kazma_ui.reply_sink import open_reply_turn
+    from kazma_ui.session_manager import get_session_manager
+    from kazma_ui.sse_chat._streaming import DurablePresentation
+    from kazma_ui.turn_runtime import persist_reply
+    from playwright.sync_api import sync_playwright
+
+    sid = "e2e-pause-" + uuid.uuid4().hex[:12]
+    sm = get_session_manager()
+    sess = sm.get_or_create(sid)
+    sess.thread_id = sid
+    sess.title = "E2E pause"
+    sess.messages = [{"role": "user", "content": "what day is it?"}]
+    sm.put(sess)
+    turn = open_reply_turn(sid)
+    first = "First I check the date."
+    second = "Now I check the time, and then the date again."
+    whole = first + "\n\n" + second
+    dp = DurablePresentation(sid, turn, sid)
+    assert asyncio.run(dp.commit(first, force=True))
+    dp.note({
+        "type": "tool", "name": "current_datetime", "call_id": "c1",
+        "result": "", "state": "running",
+    })
+    assert asyncio.run(dp.commit(first, force=True))
+    assert asyncio.run(dp.commit(whole, force=True))
+    parts = dp.parts_for_pause(
+        whole, {"interrupt_id": "g1", "tool": "file_write"}, streamed=whole,
+    )
+    assert persist_reply(sid, turn, whole, interrupted=True, thread_id=sid, parts=parts)
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page()
+            page.goto(live_server, timeout=30000, wait_until="domcontentloaded")
+            page.evaluate(
+                "sid => localStorage.setItem('kazma.chatSessionId', sid)", sid
+            )
+            page.reload(wait_until="domcontentloaded")
+            page.locator(".message-assistant").first.wait_for(timeout=15000)
+            page.locator(".message-assistant .turn-narration").first.wait_for(
+                state="attached", timeout=15000
+            )
             body = page.locator(".message-assistant").first.inner_text()
-            assert "300 seconds" in body
-            # The thoughts panel is painted by its own pass after the answer
-            # bubble; counting it the instant the bubble appeared failed about
-            # half the runs on an unchanged build (3/5 on 2026-09-23). Wait for
-            # it to a deadline — a panel that never comes still fails, here.
-            cot = page.locator(".kazma-cot-restored, .agent-progress").first
-            cot.wait_for(state="attached", timeout=15000)
-            assert page.locator(".kazma-cot-restored, .agent-progress").count() >= 1
+            assert body.count(first) == 1, body
+            assert body.count(second) == 1, body
+            order = page.evaluate(
+                """() => Array.from(document.querySelector('.message-assistant .message-content').children)
+                  .map((el) => (el.classList.contains('turn-narration') || el.classList.contains('message-text'))
+                    ? 'text' : (el.classList.contains('turn-tool') ? 'tool' : ''))
+                  .filter(Boolean)"""
+            )
+            assert order == ["text", "tool", "text"], order
         finally:
             browser.close()
 

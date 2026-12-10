@@ -6,24 +6,74 @@
   when it fails (whole outputs in `.pytest-tmp/prepush/`):
   - the tests **near** the change, from git against `origin/main`: changed test
     files, and those that import, name or read a changed file (Windows);
-  - **Linux**, Python 3.11, no psycopg, CI's locked set: the same near files
-    and every gate that reads the source (`GATE_PATTERN`), in a container of
+  - **Linux**, Python 3.11, no psycopg, CI's locked set: the same near files,
+    every gate that reads the source (`source_gates`: the test itself,
+    or a `scripts/` file it names by path, such as the env index's
+    generator; main went red on 2026-12-05 when that one was missed) and
+    every gate that reads a register of the core's "Declare what you add"
+    table (`register_gates`, `REGISTER_PATTERN`: tool tiers, Spaces features
+    and tools, stores, routes, settings, alerts, sweeps, kinds of run, turn
+    notes, shipped defaults, the Spaces cases; main went red four times in
+    the week of 2026-12-07 on the Spaces matrix, feature grants, shipped
+    defaults and part inventories, which no changed file is near), in a container of
     Docker Desktop's (`deploy/prepush/Dockerfile`, built once per `uv.lock`;
     the working tree copied in with its history; tmpfs for source and temp);
-  - **every browser file**, 8 at a time (`--near`: only the near ones). A file
+  - **the browser files near the change**, 8 at a time; **every one** when
+    the change touches `kazma-ui/` or `tests/e2e/` (`UI_ROOTS`) or with
+    `--all-browsers` (`--near`: only the near ones, always). The rest is
+    CI's Playwright shards. A file
     that fails beside the others runs once more alone and both answers are
     said: alone is how CI runs it. A unit test that does so lost a race: near
     the change it fails, elsewhere it is named;
   - CI's own ruff and bandit commands (read from `ci.yml`, run from the locked
     versions), `--check-readme`, the JavaScript parse, `agents_md.py check`.
 
+  **Once per branch, not per commit** (2026-12-08, the owner: "It's
+  incredibly waste to do 6 full pre-push on a task have 6 commits"). A
+  branch is merged whole, so its last commit is the one that has to pass. A
+  commit in the middle of a branch gets `prepush.py --commit` (the near tests
+  here, `COMMIT_NEAR_MINUTES` of them, ruff and the readme part: a few
+  minutes); the whole `prepush.py` runs once, on the last commit, before the
+  branch is handed over or pushed. A builder's prompt says so, never "prepush
+  before each commit".
+
   `--only` / `--skip` a part, `--whole` the whole suite on Linux, `--gates-here`
   the gates on Windows too, `--list` the plan. It refuses to start over another
   full suite or prepush, and when Python would import another checkout's code;
-  runs below normal priority; takes fewer processes when less memory is free;
-  asks no Docker, WSL or live install to change. Gate: `tests/test_prepush.py`.
+  runs below normal priority (the CPU class, never the disk's); takes fewer
+  processes when less memory is free; obeys the machine's quiet setting
+  (next); asks no Docker, WSL or live install to change. Gate:
+  `tests/test_prepush.py`.
+- **One quiet setting for the machine** (2026-12-02, the owner: "any
+  pre-push and tests should be performed with less pc resources, I want my pc
+  a little quiet so I can sleep"). The MAIN checkout's `.kazma/fast_test.json`
+  is the one setting (`fast_test.machine_schedule_path`: the folder above
+  `git rev-parse --git-common-dir`, read from the files git keeps, since the
+  runner starts no process but pytest; the checkout's own when that cannot be
+  told): every worktree under `.claude/worktrees/` and `prepush.py` obey
+  it, read through fast_test's own `read_schedule` and `scheduled_cores` (one
+  reader, §35). Under a cap of C cores, or `--cores C`, prepush holds itself,
+  and so every pytest, server and Chromium it starts, to `max(2, C // 2)`
+  cores (`limit_to_cores`, its CPU affinity); the Linux container gets the
+  rest as its `--cpus` (at least one; `LINUX_CPUS`, 18, when nothing holds
+  the run), and a run with no Linux part keeps all C here. A part runs no
+  more processes than its cores (tests and browser files the host's, Linux
+  the container's, never below one; the memory rule still on top).
+  fast_test.py is told `--cores` (the host's, or 0) so it never widens the
+  hold to the schedule's, and the container's fast_test.py is held to its
+  CPUs (its threads and chunk budgets follow). The budgets that assume the
+  whole machine (a browser test and process, the tests part, preparing the
+  container, the Linux run and the container's life, CI's quick commands)
+  grow by `fast_test.budget_factor`, the chunk budget's own; `--near-minutes`
+  is a choice of files measured on CI, not a time, and stays. One line says
+  it: `[prepush] quiet: 8 of 32 cores (host 4, container 4) --
+  .kazma/fast_test.json; --cores 0 for every core`. `prepush.py --cores 0` is
+  every core, whatever the setting says. No setting, or outside its hours:
+  nothing changes. Gates: `tests/test_prepush.py`,
+  `tests/test_fast_test_runner.py` (a real `git worktree add`).
 - **How long a change takes now.** A small change: prepush, push, CI (about 25
-  minutes), deploy. A whole stage: the same, and the full suite here once
+  minutes), deploy. A branch of several commits: `--commit` on each, prepush
+  once on the last. A whole stage: the same, and the full suite here once
   (below; `prepush.py --whole` is the suite on CI's platform, the Windows run
   is for what only Windows shows). Still the owner's rules: one full suite at a
   time, no files edited under it, nothing marked or skipped to get a pass, a
@@ -123,11 +173,12 @@
   it silently drop ~half the suite. The serial monolithic run intermittently
   segfaults and takes 20+ min.
   **Quiet hours** (2026-11-17, the owner: "My pc is whining because of the
-  test suite"): `--cores N` holds a run to N cores (0: all), and a schedule
-  kept beside the checkout, `.kazma/fast_test.json` (git ignores it), holds
-  every run to its cores at the hours it names, in its own time zone
-  (`scheduled_cores`); the owner's: 8 cores from 01:00 to 13:00 Kuwait time,
-  all cores the rest of the day. The cap is the runner's CPU affinity, which
-  every process it starts inherits; a held run's chunk budget grows with it.
+  test suite"): `--cores N` holds a run to N cores (0: all), and the
+  machine's schedule, the main checkout's `.kazma/fast_test.json` (git
+  ignores it; above), holds every run to its cores at the hours it names, in
+  its own time zone (`scheduled_cores`); the owner's, as of 2 Dec 2026: 8
+  cores all day (`from` equal to `to` is the whole day). The cap is the
+  runner's CPU affinity, which every process it starts inherits; a held
+  run's chunk budget grows with it (`budget_factor`).
   Gates in `tests/test_fast_test_runner.py` (a real grandchild's cores, the
   uncapped run as the control).

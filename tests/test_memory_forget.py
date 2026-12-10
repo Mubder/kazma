@@ -203,9 +203,17 @@ def test_turn_reconcile_would_have_without_the_ledger(mem):
 
 
 def test_the_same_question_asked_again_later_is_remembered(mem):
+    """The writer is told how many times the chat asked it (the live path
+    counts the conversation, reconcile the stored chat): asked twice, one
+    forgotten, the second is written. Told nothing, a question the ledger
+    holds anywhere in the chat is refused (its number may be another list's)."""
+    from kazma_core.memory.dual_write import mirror_episode
+
     _chat(mem)
     forget.forget_episode(_live_turn(turn=1), tenant_id="default")
-    assert _live_turn(turn=4) is not None
+    assert _live_turn(turn=4) is None
+    assert mirror_episode(session_id="th1", turn_number=4, user_text=WORK_Q, assistant_text="At Acme, in Lisbon.",
+                          created_at=time.time() - 40 * 86400, asked=2) is not None
     assert _texts(mem, WORK_Q) == ["working"]
 
 
@@ -323,7 +331,7 @@ def test_asking_the_ledger_for_the_writers_key_alone_let_it_in(mem, monkeypatch)
     code until 2026-10-02) -- the kept-out chat reaches memory."""
     forget.set_chat_remembered("s1", False, tenant_id="default")
     _chat(mem)
-    monkeypatch.setattr(forget, "chat_keys", lambda key: [key] if key else [])
+    monkeypatch.setattr(forget, "chat_keys", lambda key, **_: [key] if key else [])
     assert _reconcile(mem)["turns_written"] == 3
 
 
@@ -355,7 +363,13 @@ def test_chat_apps_turn_a_chats_memory_off_and_on(mem):
     assert "not remembered" in resolve_slash_command("/memory", context=ctx)
 
     assert "remembers this chat again" in resolve_slash_command("/memory on", context=ctx)
-    assert _live_turn(turn=2, question=COLOUR_Q, answer="Teal.") is not None
+    # A turn after "/memory on" is a new turn, with its own id: written. The
+    # stored turn 2 it repeats was forgotten with the chat's past.
+    from kazma_core.memory.dual_write import mirror_episode
+
+    assert mirror_episode(session_id="th1", turn_number=2, user_text=COLOUR_Q, assistant_text="Teal.",
+                          metadata={forget.TURN_UID: "uid-after-on"}) is not None
+    assert _live_turn(turn=2, question=COLOUR_Q, answer="Teal.") is None
     assert "is remembered" in resolve_slash_command("/memory", context=ctx)
 
 

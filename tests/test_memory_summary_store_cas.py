@@ -42,7 +42,7 @@ def mem(tmp_path, monkeypatch):
     monkeypatch.setattr("kazma_core.memory.embedder.get_embedder", lambda: None)
     monkeypatch.setattr("kazma_core.memory.embedder.encode_text_to_blob", lambda text: None)
     monkeypatch.setattr("kazma_core.memory.task_queue.enqueue_task", lambda *a, **k: "t")
-    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key: [key] if key else [])
+    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key, **_: [key] if key else [])
     db = sqlite3.connect(str(tmp_path / "memory_state.db"), check_same_thread=False)
     db.row_factory = sqlite3.Row
     ensure_primary_schema(db)
@@ -78,8 +78,9 @@ def _fake_chat(on_call=None):
     async def chat(messages):
         if on_call is not None:
             on_call()
-        body = messages[-1]["content"]
-        return json.dumps({"title": "ShipX", "summary": "ShipX: " + body.split("\n\n", 1)[1][:600],
+        # The model reads the week's turns inside their data fence.
+        turns = messages[-1]["content"].split("--- BEGIN OBSERVATION ---\n", 1)[1]
+        return json.dumps({"title": "ShipX", "summary": "ShipX: " + turns[:600],
                            "skip": False})
     return chat
 

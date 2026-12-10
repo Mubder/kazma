@@ -100,9 +100,15 @@ class _SnapshotListError(RuntimeError):
 
 
 def _snapshots(repo: str, password: str) -> list[dict[str, Any]]:
-    env = dict(os.environ)
-    env["RESTIC_REPOSITORY"] = repo
-    env["RESTIC_PASSWORD"] = password
+    from kazma_core.backup.encrypted_cloud import CloudCredentialsMissing
+    from kazma_core.backup.restic_repo import child_env
+
+    try:
+        # One builder for every restic Kazma starts: the encrypted cloud
+        # copy's run gets its bucket key from the vault and nothing else.
+        env = child_env(repo, password)
+    except CloudCredentialsMissing as exc:
+        raise _SnapshotListError(str(exc)) from exc
     try:
         # --retry-lock: a prune or check holding the repository exclusively
         # is waited for, never read as "no snapshots" (restic_repo._run).
@@ -291,6 +297,10 @@ def restore_files(
         res.add("assemble", False, str(exc)[:200])
         return res
 
+    # The forget journal outlives every backup (2026-12): what this install
+    # forgot since the backup stays forgotten on the restore.
+    res.add(*_keep_newer_copies(data_dir))
+
     # The .env is what makes the encrypted vault readable at all.
     res.add("env present", (dest / ".env").is_file(),
             "" if (dest / ".env").is_file()
@@ -465,6 +475,38 @@ def _flatten_into_data_dir(root: Path, data_dir: Path) -> list[str]:
     return from_dbs
 
 
+def _keep_newer_copies(data_dir: Path) -> tuple[str, bool, str]:
+    """The restored stores an older copy never takes back
+    (``store_registry.newer_kept_stores``) keep what this install's own copy
+    holds beyond the backup (``backup.newer_kept``, 2026-12): every forget
+    made since the backup is in the restored forget journal, pending for the
+    memory restored with it, and applied when Kazma starts on the restore.
+    The journal came back as the backup had it, and the forgets made since
+    were undone with nothing said. This install's copies are only read."""
+    from kazma_core import paths
+    from kazma_core.backup.newer_kept import KEEP_ERRORS, keep_newer
+    from kazma_core.store_registry import newer_kept_stores
+
+    kept: list[str] = []
+    try:
+        here = Path(paths.data_dir())
+        for name in newer_kept_stores():
+            restored = data_dir / name
+            if restored.is_file():
+                count = keep_newer(name, restored, here / name)
+                if count:
+                    kept.append(f"{name}: {count}")
+    except KEEP_ERRORS as exc:  # said in the step: the restore is not ok
+        return ("newer entries kept", False,
+                f"this install's later entries could not be kept ({type(exc).__name__}): the forgets made "
+                "since the backup would come back on the restore")
+    if not kept:
+        return ("newer entries kept", True, "this install holds nothing newer than the backup")
+    return ("newer entries kept", True,
+            "kept from this install, made since the backup: " + "; ".join(kept)
+            + " (applied when Kazma starts on the restore)")
+
+
 def _raw_copies_of(held: set[str], assets: Path):
     """``copytree``'s ignore: an asset's database that ``dbs/`` holds, and its sidecars."""
     def ignore(directory: str, names: list[str]) -> set[str]:
@@ -491,10 +533,12 @@ def _verify_databases(data_dir: Path, restored: list[str]) -> tuple[str, bool, s
     not work. Proof belongs in the restore, not in a follow-up command
     somebody has to remember.
 
-    Read ``immutable=1``: ``mode=ro`` on a WAL database creates its ``-wal``
-    and ``-shm`` beside it (FA-270), files the backup did not hold.
+    Read as a snapshot (``connect_read_only(snapshot=True)``, immutable):
+    the restore wrote a fresh folder no Kazma runs on yet, and ``mode=ro`` on
+    a WAL database creates its ``-wal`` and ``-shm`` beside it (FA-270),
+    files the backup did not hold.
     """
-    import sqlite3
+    from kazma_core.db.sqlite_session import connect_read_only
 
     if not restored:
         return ("databases readable", False, "no databases restored")
@@ -503,7 +547,7 @@ def _verify_databases(data_dir: Path, restored: list[str]) -> tuple[str, bool, s
     for rel in restored:
         f = data_dir / rel
         try:
-            conn = sqlite3.connect(f"{f.resolve().as_uri()}?immutable=1", uri=True)
+            conn = connect_read_only(f, snapshot=True)
             try:
                 row = conn.execute("PRAGMA integrity_check").fetchone()
             finally:
@@ -628,14 +672,22 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--target", help="empty directory to restore into")
     ap.add_argument("--generation", type=int, default=None,
                     help="which generation (default: newest DATA, not newest snapshot)")
-    ap.add_argument("--repo", default="", help="restic repo (default: local)")
+    ap.add_argument("--repo", default="",
+                    help="restic repo: a path or address, or local, folder, cloud or remote "
+                         "(this install's own; default: local)")
     ap.add_argument("--list", action="store_true", help="show restore points and exit")
     ap.add_argument("--allow-nonempty", action="store_true",
                     help="restore into a directory that already has files")
     args = ap.parse_args(argv)
 
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(message)s", handlers=[logging.StreamHandler(sys.__stderr__)])
+    from kazma_core.backup.encrypted_cloud import use_shell_credentials
     from kazma_core.backup.restic_repo import ensure_password, password_file, repo_paths
+
+    # Run by hand on a new machine (or one whose vault cannot be read): the
+    # encrypted cloud copy's bucket key comes from this shell when it is set.
+    if use_shell_credentials():
+        print("An encrypted cloud copy is read with the bucket key set in this shell (AWS_ACCESS_KEY_ID).")
 
     password, _ = ensure_password()
     if not password:
@@ -644,7 +696,15 @@ def main(argv: list[str] | None = None) -> int:
         print("No restic passphrase. Set KAZMA_RESTIC_PASSWORD or create "
               f"{password_file()}")
         return 2
-    repo = args.repo or repo_paths()["local"]
+    alias = args.repo or "local"
+    if alias in ("local", "folder", "cloud", "remote"):
+        repo = repo_paths().get(alias, "")
+        if not repo:
+            print(f"This install has no {alias} repository now (Settings -> Backup); "
+                  "give its address with --repo.")
+            return 2
+    else:
+        repo = args.repo
 
     if args.list or not args.target:
         try:

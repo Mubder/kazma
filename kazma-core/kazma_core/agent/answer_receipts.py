@@ -35,8 +35,14 @@ WRITERS = frozenset({
     "x_download_media", "download_image", "generate_pptx",
 })
 _EXT = r"(?:md|markdown|pdf|docx?|xlsx?|csv|tsv|txt|json|html?|py|js|ts|tsx|css|ya?ml|png|jpe?g|gif|webp|svg|zip|pptx|mp4|xml)"
-_FILE = re.compile(rf"[\w؀-ۿ][\w؀-ۿ.\-]*\.{_EXT}\b", re.I)
-_PATHISH = re.compile(rf"[\w؀-ۿ.:\-/\\]*[\w؀-ۿ]\.{_EXT}\b", re.I)
+#: A file or path is read from the start of its run of name characters only.
+#: Any later start in the same run fails wherever the first one did (its
+#: run reaches every end the later one could), so the answers are the old
+#: ones; the old patterns tried each start again to the run's end, quadratic
+#: on an answer's long run of digits or hyphens (the regex sweep, once it read
+#: an f-string over ``_EXT``, 2026-12-06).
+_FILE = re.compile(rf"(?<![\w؀-ۿ.\-])[.\-]*+([\w؀-ۿ][\w؀-ۿ.\-]*\.{_EXT}\b)", re.I)
+_PATHISH = re.compile(rf"(?<![\w؀-ۿ.:\-/\\])[\w؀-ۿ.:\-/\\]*[\w؀-ۿ]\.{_EXT}\b", re.I)
 _AR = "\u0600-\u06FF"
 _CLAIM = re.compile(
     r"\b(?:saved|wrote|written|created|generated|exported|sent|attached|stored|produced|uploaded)\b"

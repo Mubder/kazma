@@ -69,8 +69,11 @@ def enforced(monkeypatch) -> None:
 def _connect(address: str, host: str) -> dict[str, Any]:
     from kazma_skills.native.email_manager.protocol_connect import connect_protocol
 
-    return connect_protocol(provider="generic", protocol="imap", address=address, password="secret-pw",
-                            imap_host=host)
+    from tests._mail_space_cases import public_mail_names
+
+    with public_mail_names():  # a member's mail host must be public (2026-12)
+        return connect_protocol(provider="generic", protocol="imap", address=address, password="secret-pw",
+                                imap_host=host)
 
 
 def _seen() -> dict[str, Any]:
@@ -317,6 +320,8 @@ async def _callback_while_identity_fails(matrix: Matrix, monkeypatch) -> Any:
         raise identity.IdentityUnavailable("the identity store could not be read: PoolTimeout")
 
     monkeypatch.setattr(identity, "is_member", unreadable)
+    # The callback asks who may act (2026-12): the same store, as unreadable.
+    monkeypatch.setattr(identity, "may_act_here", unreadable)
     monkeypatch.setattr(availability, "note_failure", lambda kind, exc=None, **kwargs: True)
     app = FastAPI()
     app.include_router(email_api.router)

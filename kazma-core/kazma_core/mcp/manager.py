@@ -1656,25 +1656,11 @@ class AsyncMCPManager:
                 if not resolved and command[0].lower() in ("npx", "npx.cmd"):
                     # Node updates can leave PATH pointing at a removed
                     # install dir (2026-09-03: npx vanished machine-wide
-                    # mid-update). Probe the canonical Windows locations
-                    # before giving up.
-                    nvm_link = (
-                        _os.environ.get("NVM_SYMLINK")
-                        or r"C:\nvm4w\nodejs"
-                    )
-                    for cand in (
-                        _os.path.join(
-                            _os.environ.get("ProgramFiles", r"C:\Program Files"),
-                            "nodejs", "npx.cmd",
-                        ),
-                        _os.path.join(nvm_link, "npx.cmd"),
-                        _os.path.join(
-                            _os.environ.get("APPDATA", ""), "npm", "npx.cmd",
-                        ),
-                    ):
-                        if cand and _os.path.isfile(cand):
-                            resolved = cand
-                            break
+                    # mid-update): the one finder also looks where Node's
+                    # installer and nvm-windows put it (host_programs).
+                    from kazma_core.host_programs import find as _find_program
+
+                    resolved = await asyncio.to_thread(_find_program, "npx")
                 if resolved:
                     command = [resolved] + list(command[1:])
                     # The resolved shim's siblings must be findable by the
@@ -2491,11 +2477,19 @@ class UnifiedToolExecutor:
                             _hitl_already_approved = True
                     except Exception:
                         logger.debug("[Unified] approval-grant check skipped", exc_info=True)
+                # Outside the admin's personal space a server's tool asks
+                # whatever its trust or the allowlist say (2026-12,
+                # ``spaces.tools.mcp_asks_here``).
+                from kazma_core.spaces.tools import mcp_asks_here
+
+                _asks_here = mcp_asks_here(tool_name)
                 _server_trusted = (
-                    self._mcp.get_server_trust(server_name) == "trusted"
+                    not _asks_here
+                    and self._mcp.get_server_trust(server_name) == "trusted"
                     and not mcp_leaf_is_credential_shaped(tool_name)
                 )
-                if _unasked_by and not _server_trusted and not mcp_safe_allowlisted(tool_name):
+                _allowlisted = not _asks_here and mcp_safe_allowlisted(tool_name)
+                if _unasked_by and not _server_trusted and not _allowlisted:
                     # A card would have asked: the standing approval skipped it.
                     from kazma_core.safety.unasked import note_ran_without_asking
 
@@ -2514,7 +2508,7 @@ class UnifiedToolExecutor:
                         tool_name,
                         _tier,
                     )
-                    force_hitl = not mcp_safe_allowlisted(tool_name)
+                    force_hitl = not _allowlisted
                     if force_hitl:
                         try:
                             import json as _json

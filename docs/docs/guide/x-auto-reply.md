@@ -14,21 +14,48 @@ conversations with their original sources. Automatic replies are off by
 default. Start in draft mode. Publishing uses the official X API and the
 same connector credentials and local caps as [X publisher](./x-publisher.md).
 
+A daily job that posts or reposts at run time is refused when nobody can
+approve the card. Book the posts and the reposts ahead in X Studio's
+scheduler (or with `x_schedule_post` / `x_schedule_repost`). Each booking
+is approved once. Photos are uploaded then, with alt text, not at fire
+time. The fire does not ask again. This does not turn mention replies
+from draft to auto.
+
+المهمة اليومية التي تنشر أو تعيد النشر وقت تشغيلها تُرفض حين لا أحد يوافق على البطاقة. احجز المنشورات وإعادات النشر مسبقًا في مجدول استوديو إكس (أو بـ `x_schedule_post` و`x_schedule_repost`). كل حجز يُوافق عليه مرة. الصور تُرفع عند الحجز مع نص بديل، لا وقت النشر. النشر نفسه لا يطلب موافقة ثانية. هذا لا يحوّل ردود الإشارات من المسودة إلى التلقائي.
+
 ## How a summon is decided
 
-Kazma gathers all matching subject cards before choosing a target. A specific
-card takes precedence over a catch-all, but card order never resolves two
-matching topics. Conflicting matches, exclusions, contextual scope or
-exceptions are held for review. Match evidence contains original passages and
-offsets. Unicode matching preserves distinct Arabic letters, removes
-vocalization/tatweel, and checks token boundaries; configure explicit aliases
-for other spellings.
+Kazma reads the conversation before it drafts. When recent search is
+allowed, that read is one search for the conversation, plus one more read
+only if the target post is not in the result. Otherwise the transcript is
+the posts already fetched on the way to the target, and the row says the
+search was not used. A name that appears only in an earlier reply does not
+add a card. The model sees the transcript. The chips see the target and
+the summon.
 
-A matching card declares the target and position. Facts constrain the public
-argument: conceding a supported fact or rejecting violence does not reverse a
-position. Emoji may select a permitted tone. Negated or conflicting summon
-instructions require review. Synthetic voice/summon cards remain draft-only;
-missing or invalid configuration never grants auto-publishing permission.
+Mention polling reads up to three pages, 100 posts when X accepts that
+page size. A page shorter than the size asked for is the end, even when
+X sends a next token. A rate limit waits until reset, and not longer than
+one poll plus a short cushion. It does not count as a broken poll.
+Filtered stream stays off.
+
+Kazma matches the target post and the summon against each subject's chips.
+A legacy catch-all (`*`) is not the fallback. Scope, exceptions, and
+exclusions do not block a chip that is present. No chip means Objective:
+one draft, no declared side, and emoji sets the tone only. Two chips for
+different targets produce one reply that holds every side. Opposite sides
+of one target are held and are not composed. Card order does not pick a
+winner. Unicode matching preserves distinct Arabic letters, removes
+vocalization/tatweel, and checks token boundaries; add an alias only after
+you confirm it.
+
+Support and Against do not search notes. Informative searches only the
+libraries on that card (at most eight snippets) and, when those notes do
+not contain the answer, stores one fixed sentence. A composed reply keeps
+the positioned draft and appends that sentence only for the missing part.
+
+Changing this decision moves the qualification fingerprint, so an install
+already in auto drops back to draft until a new release report is approved.
 
 ## What counts as a summon
 
@@ -53,11 +80,34 @@ budgets, so model selection and locality still matter.
 
 ## Subjects
 
-Settings → X lets administrators edit targets, aliases, exclusions, positions,
-scope, exceptions, custom hard lines, tone permissions and evidence policy.
-Imported legacy cards preserve their text and side but default to draft-only.
-New cards do not silently default to an against position. Save validates the
-whole policy; malformed entries remain visible errors.
+X Studio → Conversations is where an administrator edits subjects. The fields
+are the target, the stance (Support, Against, or Informative), the matching
+words, the tone, and, for Informative, the libraries. Objective is not a
+card you save. Settings → X keeps connection, caps, and models, and links
+here. A person who is not an administrator can read the cards. Save is
+hidden, and the save request returns 403.
+
+Imported legacy cards keep their text. New Support and Against cards are
+opinion-only unless you set evidence to required. A library from another
+space is refused on save and ignored while drafting.
+
+الإشارة التي لا تطابق موضوعًا تُكتب كموقف موضوعي. مع وضد لا يبحثان في الملاحظات. المعلومات تبحث في المكتبات المحددة فقط، وإن لم يكن الجواب هناك فالسطر الثابت هو: الجواب ليس في الملاحظات المحددة.
+
+المحادثة تُقرأ ببحث واحد عندما يُسمح به، وإلا بالمشاركات المقروءة أصلًا. الاسم الذي يظهر في رد سابق فقط لا يضيف بطاقة.
+
+تقرأ مراقبة الإشارات حتى ثلاث صفحات. الصفحة الأقصر من الحجم المطلوب هي النهاية، حتى لو أرسل X رمز الصفحة التالية. انتظار حد المعدل لا يُحسب عطلاً. البث المرشّح يبقى متوقفاً.
+
+A quote or a photo is attended. The operator chooses Quote rather than Reply, then approves the post. Harbor may quote a Northwind post that way. A photo needs alt text, and the attach control stays off until a capability check allows media. A like, a repost, or a bookmark only fills the operation id; the approval card is what sends it. Auto mode does not post a quote or a photo.
+
+الاقتباس والصورة يحتاجان حضور المشغّل. يختار المشغّل اقتباسًا بدل الرد، ثم يوافق على المنشور. يستطيع Harbor أن يقتبس منشور Northwind بهذه الطريقة. الصورة تحتاج نصًا بديلًا، ويبقى الإرفاق متوقفًا حتى يسمح فحص القدرة بالوسائط. الإعجاب وإعادة النشر والإشارة المرجعية تملأ معرّف العملية فقط، وبطاقة الموافقة هي التي ترسلها. الوضع التلقائي لا ينشر اقتباسًا ولا صورة.
+
+Conversations can filter Informative, a composed reply, and Context incomplete. An Objective row has no subject and was not skipped. Harbor can be Support while Northwind is Against in the same reply. An Informative miss stays the fixed line, in English or Arabic: the answer is not in the selected notes. Auto stays off until a release report is approved. Informative auto also needs that fixed line in the shadow report. Support and Against do not wait for a stack of articles.
+
+يمكن تصفية المحادثات على معلومات، أو رد مركّب، أو سياق غير مكتمل. الصف الموضوعي بلا موضوع ولم يُتخطَّ. قد يكون Harbor مع الموقف بينما Northwind ضد في الرد نفسه. إذا غاب الجواب من الملاحظات فالسطر الثابت هو: الجواب ليس في الملاحظات المحددة. يبقى النشر التلقائي متوقفًا حتى يُعتمد تقرير الإصدار. النشر التلقائي للمعلومات يحتاج ذلك السطر في تقرير التقييم أيضًا. مع وضد لا ينتظران مجموعة مقالات.
+
+Operations health shows how late the last successful mention poll is, and the current mention wait. That wait stays at the configured poll interval until three polls in a row find no new mention, then doubles each time up to one hour. A new mention, Refresh, or a settings save returns it to the configured interval. The block also shows whether the filtered stream is off or not entitled, the share of summons whose context was complete, how often the selected notes answered, and how often a verification check was unknown. If mention polling is on and the heartbeat is late, or if X refuses the poll twice, Kazma sends the existing operations alert. A rate limit does not. When X allows it, Kazma reads tweet usage and shows it beside the local reservation of 500 reads a day.
+
+تعرض صحة التشغيل تأخر آخر قراءة ناجحة للإشارات، والانتظار الحالي لمراقبة الإشارات. يبقى هذا الانتظار عند فاصل الاستطلاع المضبوط حتى تمر ثلاث قراءات بلا إشارة جديدة، ثم يتضاعف في كل مرة حتى ساعة واحدة. إشارة جديدة، أو تحديث، أو حفظ الإعدادات يعيده إلى الفاصل المضبوط. تعرض الصحة أيضًا هل البث المرشّح متوقف أو غير مسموح، ونصيب الإشارات التي اكتمل سياقها، وكم مرة أجابت الملاحظات المحددة، وكم مرة كان التحقق غير معروف. إذا كانت مراقبة الإشارات تعمل ونبضها متأخر، أو إذا رفض X القراءة مرتين، يرسل كاظمه تنبيه التشغيل الموجود. حد المعدل لا يرسله. عندما يسمح X، يقرأ كاظمه استخدام المنشورات ويعرضه بجانب حجز 500 قراءة في اليوم.
 
 Each content change increments the card revision. Per-card preview tests an
 unsaved card; complete-policy preview applies routing to all configured cards.
@@ -66,18 +116,16 @@ A preview is never publication approval or auto qualification.
 
 ### Simple setup and advanced policy
 
-Use the Connection, Model, Subjects, Reply style and Publishing links in
-Settings → X. Add a subject, enter its target and choose Support or Against.
-The card generates a stable internal ID and initially matches the exact target
-you entered. Confirm additional matching terms in Advanced before saving;
-Kazma does not guess or silently enable aliases. Changing an existing target
-does not erase its matching terms, exceptions or permissions.
+Add a subject in X Studio, enter its target, and choose Support, Against, or
+Informative. The card generates a stable internal ID. A suggest action can
+place the exact target into the matching words. It does not save, and it
+does not add a word you did not confirm. The examples in this guide use
+Harbor and Northwind, two fictional names.
 
-Support defends the scoped target and challenges unsupported criticism while
-acknowledging substantiated failings. Against challenges the target's actual
-claim or public conduct while conceding supported facts. Neither side permits
-invented claims, denial of evidence or criticism redirected at an incidental
-entity. Quotes, sarcasm, negation and competing targets can produce a hold.
+Support defends that target. Against challenges it. Informative answers only
+from the selected notes. Neither positioned side invents achievements or
+allegations. Different targets in one mention are both answered. Opposite
+sides of one target are held.
 Additional instructions are optional. Explicit commands to reverse the chosen
 side are rejected; contextual verification checks subtler conflicts.
 

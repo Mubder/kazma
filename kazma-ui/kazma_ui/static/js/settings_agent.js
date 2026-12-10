@@ -459,6 +459,11 @@
                     headers: { 'X-Requested-With': 'XMLHttpRequest' },
                 });
                 const data = await resp.json();
+                if (data.code === 'restart_first') {
+                    this.memoryBackendsStatus = this.embedderRestartFirstText(data);
+                    showToast(this.memoryBackendsStatus, 'error');
+                    return;
+                }
                 this.memoryBackendsStatus = data.ok ? _k('settings.agentjs.rebuild_started_status', 'Rebuild started (see status on Embedder page)') : (data.error || _k('settings.agentjs.status_failed', 'Failed'));
                 showToast(data.ok
                     ? _k('settings.agentjs.rebuild_started', 'Rebuild started')
@@ -598,6 +603,27 @@
                 showToast(e.message || _k('settings.agentjs.save_failed_2', 'Save failed'), 'error');
             }
             this.chatReasoningSaving = false;
+        },
+
+        async saveShowThinking() {
+            this.showThinkingSaving = true;
+            try {
+                await window.kazmaSave('/api/settings/single', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        key: 'agent.show_thinking',
+                        value: !!this.showThinking,
+                        category: 'agent',
+                    }),
+                });
+                showToast(_k('settings.show_thinking_saved', 'Thinking display saved'), 'success');
+            } catch (e) {
+                // Not saved: the switch shows what is stored.
+                this.showThinking = !this.showThinking;
+                showToast(e.message || _k('settings.agentjs.save_failed_2', 'Save failed'), 'error');
+            }
+            this.showThinkingSaving = false;
         },
 
         async loadProxy() {
@@ -764,9 +790,17 @@
                 }
                 if (data.rebuild) this.embedderRebuildStatus = { state: 'idle', model: '', total: 0, done: 0, error: null, ...data.rebuild };
                 if (this.embedderRebuildStatus.state === 'running') this.startEmbedderRebuildPoll();
+                // Standard or Light is the shared picker's (memory_model.js).
             } catch (e) {
                 console.error('[Settings] Failed to load embedder status:', e);
             }
+        },
+
+        /** A rebuild refused: the saved model runs only after a restart (reembed.RestartFirst). */
+        embedderRestartFirstText(data) {
+            return _k('settings.embedder_rebuild_restart_first',
+                '{saved} is saved, but {running} is still running. Restart the server first, then rebuild: a rebuild now would re-embed with the old model.',
+                { saved: (data && data.saved) || '', running: (data && data.running) || '' });
         },
 
         applyEmbedderPreset() {
@@ -795,6 +829,8 @@
                 } else {
                     showToast(_k('settings.agentjs.embedder_settings_saved_restart_the', 'Embedder settings saved. Restart the server to apply.'), 'success');
                     this.loadEmbedder();
+                    // The size picker above reads the saved model again.
+                    if (typeof window.CustomEvent === 'function') window.dispatchEvent(new window.CustomEvent('kazma-embedder-saved'));
                 }
             } catch (e) {
                 showToast(_k('settings.agentjs.save_failed', 'Save failed: ') + e.message, 'error');
@@ -822,6 +858,8 @@
                 } else if (data.status === 'already') {
                     showToast(_k('settings.agentjs.a_rebuild_is_already_running', 'A rebuild is already running.'), 'info');
                     this.startEmbedderRebuildPoll();
+                } else if (data.status === 'restart_first') {
+                    showToast(this.embedderRestartFirstText(data), 'error');
                 } else {
                     showToast(data.detail || _k('settings.agentjs.failed_to_start_rebuild', 'Failed to start rebuild'), 'error');
                 }

@@ -29,6 +29,7 @@ checks for `.github/workflows/ci.yml`:
 | `Tests` | the full suite, in six shards (`scripts/fast_test.py --shard K/6 --chunks 4 --files-per-process 60`), and the README metrics gate: it passes only when every one of them did |
 | `Tests (Postgres backend)` | every `@pytest.mark.postgres` test on a real Postgres |
 | `Tests (pgvector)` | the Postgres-primary memory benchmark on a real pgvector, pgvector's own search beside the exact comparison; its floors report until they are locked from a named run, and a named test that skips fails it |
+| `Tests (second lock on pgvector)` | Spaces' second lock's arming and rules tests on a Postgres that has pgvector, without and with the lock armed; its pgvector case may not skip |
 | `Document worker container profile (real Docker)` | the worker and broker images build, the container policy attests from inside the image, the container-profile qualification suite passes with no skips, and the compose-shaped broker topology leaves no container behind |
 | `Unified turn lifecycle (GATE)` | the chat turn in real browsers: approvals, reloads, watchers, chunked delivery |
 | `Playwright smoke` | every browser file but the unified turn's, in four shards (`scripts/ci_shards.py e2e`): it passes only when every shard did |

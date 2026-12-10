@@ -26,10 +26,7 @@ from kazma_core.agent.graph_helpers import (
 )
 from kazma_core.agent.plan_fence import (
     AUTO_CONTINUE_PROMPT,
-    PLAN_EXECUTE_CONTINUE,
-    PLAN_EXECUTE_FINAL,
     normalize_plan_fence,
-    should_execute_plan_only_hop,
     tools_ran_this_turn,
 )
 from kazma_core.agent.plan_fence import (
@@ -135,6 +132,41 @@ def _knowledge_inject_for_turn(user_text: str) -> Any:
     except Exception:
         logger.warning("[Supervisor] Knowledge Library inject skipped", exc_info=True)
         return None
+
+
+async def _feature_off_decision(decision: Any, user_text: str) -> Any:
+    """*decision*, changed when its primary act asks for work of a feature
+    that is off for the person (Spaces S2-11, ``features.intent_feature_plan``):
+
+    * the work would really start -- a constrained decision whose note tells
+      the model to say so plainly and start nothing (live 2026-12-05:
+      Research off, "research the history of Muscat's port", and the plan
+      note sent the model to search and read for ~800k tokens);
+    * plain research with Web on -- the plan becomes "one quick search is
+      fine", and nobody is told anything is off;
+    * anything else (a loose "multi-agent", "fan out") -- the plan is dropped
+      and the turn goes on as an ordinary one (review of b8814f3ce, H1).
+
+    No handler in any case. Unreadable grants: the decision as it was (the
+    handler's own check refuses the work)."""
+    import dataclasses
+
+    from kazma_core.agent.intent.types import RouteKind
+    from kazma_core.spaces.features import DROP_PLAN, intent_feature_plan
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    acts = [(a.kind, a.confidence, a.source) for a in decision.acts]
+    try:
+        plan = await asyncio.to_thread(intent_feature_plan, acts, user_text)
+    except IdentityUnavailable:
+        return decision
+    if plan is None:
+        return decision
+    kind, note = plan
+    logger.info("[Supervisor] Intent Engine: the work asked for is off for this person (%s)", kind)
+    if kind == DROP_PLAN:
+        return dataclasses.replace(decision, route=RouteKind.LOOP, handler=None, plan_note="")
+    return dataclasses.replace(decision, route=RouteKind.CONSTRAIN, handler=None, plan_note=note)
 
 
 def _last_tool_tests_failed(messages: list[Any]) -> bool:
@@ -267,6 +299,46 @@ async def supervisor_node(
 
     logger.info("[Supervisor] iteration=%d messages=%d", iteration, len(messages))
 
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled as _task_rt_enabled
+
+    _task_runtime_on = await asyncio.to_thread(_task_rt_enabled)
+
+    def _ec(cause: str) -> dict[str, Any]:
+        return {"exit_cause": cause} if _task_runtime_on else {}
+
+    # Spec section 8 (High 6 / stage 2 review 3): when a forget/abort/rewind
+    # scrubbed this thread's ledger (bumping stop_gen), strip any previously
+    # injected ledger blocks and drained steer notes from the checkpoint-restored
+    # messages before the LLM sees them — whether the switch is on or off — and
+    # record the new generation so the cleaned list persists.
+    _stop_gen_patch: dict[str, Any] = {}
+    _sg_tid = str(state.get("thread_id") or "").strip()
+    if _sg_tid:
+        import sqlite3
+
+        from kazma_core.db.pg_helpers import store_errors
+
+        try:
+            _cur_sg = await asyncio.to_thread(_get_ledger_store().latest_stop_gen, _sg_tid)
+        except (OSError, sqlite3.Error, *store_errors()):
+            # Main does not read this with the switch off, so a database error
+            # there is not fatal. The turn goes on without a scrub.
+            logger.warning(
+                "[Supervisor] stop generation could not be read; the turn goes on",
+                exc_info=True,
+            )
+            _cur_sg = 0
+        if _cur_sg > int(state.get("ledger_stop_gen") or 0):
+            from kazma_core.agent.steer import is_steer_note
+            from kazma_core.turn_notes import note_kind as _note_kind
+
+            messages = [
+                m
+                for m in messages
+                if _note_kind(m) != "task_ledger" and not is_steer_note(m.get("content"))
+            ]
+            _stop_gen_patch = {"ledger_stop_gen": _cur_sg}
+
     # ── Iteration-efficiency nudges (audit 2026-08-15) ──────────────
     # Long tasks burn iterations on one-tool-per-turn patterns (71 of 117
     # calls were python_exec on a calendar reproduction task). Inject a
@@ -295,126 +367,14 @@ async def supervisor_node(
             iteration,
         )
 
-    # ── Mission mode: auto-extend past soft max_iterations ─────────
-    # Budget /long still force-stops. Mission mode resets the wave counter
-    # and continues until mission_hard_rounds (safety wall), without asking
-    # the user to "Proceed" after every 40 rounds.
-    _mission_patch: dict[str, Any] = {}
-    try:
-        from kazma_core.agent.long_task import (
-            is_mission_mode,
-            mission_hard_rounds,
-            record_long_task_event,
-        )
-
-        _tid = str(state.get("thread_id") or "") or None
-        _max_iter = int(state.get("max_iterations") or 15)
-        _rounds_used = int(state.get("mission_rounds_used") or 0)
-        if (
-            _tid
-            and iteration >= _max_iter
-            and await asyncio.to_thread(is_mission_mode, _tid)  # settings (audit 2026-10-26 AUD-111)
-        ):
-            _hard = int(state.get("mission_hard_rounds") or mission_hard_rounds())
-            _next_used = _rounds_used + max(iteration, _max_iter)
-            if _next_used < _hard:
-                logger.warning(
-                    "[Supervisor] MISSION wave extend: used≈%d hard=%d "
-                    "(reset iteration %d→0)",
-                    _next_used,
-                    _hard,
-                    iteration,
-                )
-                record_long_task_event("mission_wave")
-                messages = list(messages) + [
-                    {
-                        "role": "system",
-                        "content": (
-                            f"[MISSION AUTO-CONTINUE — wave complete, "
-                            f"~{_next_used}/{_hard} rounds used]\n"
-                            "Do **not** stop for user confirmation. "
-                            "Continue remaining work only; avoid re-doing "
-                            "completed steps. When the full user goal is "
-                            "satisfied, write the final report with "
-                            "no further tool calls."
-                        ),
-                    }
-                ]
-                iteration = 0
-                _mission_patch = {
-                    "mission_rounds_used": _next_used,
-                    "mission_hard_rounds": _hard,
-                    "messages": messages,
-                    "auto_continue": True,
-                }
-            else:
-                logger.warning(
-                    "[Supervisor] MISSION hard wall reached used≈%d hard=%d — "
-                    "forcing final synthesis",
-                    _next_used,
-                    _hard,
-                )
-                record_long_task_event("mission_hard_wall")
-                _mission_patch = {
-                    "mission_rounds_used": _next_used,
-                    "force_synthesis": True,
-                    "next_node": NodeName.RESPOND,
-                }
-    except Exception:
-        logger.debug("[Supervisor] mission extend skipped", exc_info=True)
-
-    if _mission_patch.get("next_node") == NodeName.RESPOND:
-        return {
-            **_mission_patch,
-            "iteration": iteration,
-            "messages": messages,
-        }
-    if _mission_patch.get("messages") is not None:
-        messages = _mission_patch["messages"]
-
-    # Carry mission counters on every later return from this supervisor visit
-    _mission_carry: dict[str, Any] = {}
-    for _mk in ("mission_rounds_used", "mission_hard_rounds", "auto_continue"):
-        if _mk in _mission_patch:
-            _mission_carry[_mk] = _mission_patch[_mk]
-    if not _mission_carry and int(state.get("mission_hard_rounds") or 0) > 0:
-        _mission_carry = {
-            "mission_rounds_used": int(state.get("mission_rounds_used") or 0),
-            "mission_hard_rounds": int(state.get("mission_hard_rounds") or 0),
-        }
-
-    # Long-task progress heartbeat (Telegram/gateway when progress sender set)
-    try:
-        from kazma_core.agent.long_task import maybe_heartbeat
-
-        _recent_tools = [
-            str(t.get("name") or "")
-            for t in (state.get("tool_calls_done") or [])[:6]
-            if isinstance(t, dict)
-        ]
-        _wave = int(state.get("mission_rounds_used") or 0) + int(iteration or 0)
-        await maybe_heartbeat(
-            thread_id=str(state.get("thread_id") or "") or None,
-            iteration=int(iteration or 0) if not _mission_patch else max(1, int(iteration or 0) or 5),
-            max_iterations=int(state.get("max_iterations") or 15),
-            last_tools=_recent_tools,
-        )
-        # Extra heartbeat on mission wave boundaries
-        if _mission_patch.get("mission_rounds_used"):
-            await maybe_heartbeat(
-                thread_id=str(state.get("thread_id") or "") or None,
-                iteration=5,  # force send
-                max_iterations=int(state.get("max_iterations") or 15),
-                last_tools=[f"mission_wave≈{_mission_patch['mission_rounds_used']}"],
-            )
-    except Exception:
-        logger.debug("[Supervisor] long-task heartbeat skipped", exc_info=True)
+    # A task turn's cap is the frozen ledger budget. There is no mission
+    # wave that resets the iteration counter past Settings max_iterations.
 
     # ── Reset tool circuit breaker and cost breaker timer on new user turn ──
     # The breaker trips after 2 consecutive empty/failed tool results.
     # Without this reset, the breaker stays tripped permanently across
     # all subsequent turns (state persists in the checkpointer).
-    breaker_reset = {}
+    breaker_reset = dict(_stop_gen_patch)
     if iteration == 0:
         from kazma_core.safety.outside_text_fetch import outside_text_at_turn_start
 
@@ -425,6 +385,7 @@ async def supervisor_node(
         ):
             logger.info("[Supervisor] Resetting tool circuit breaker for new turn")
         breaker_reset = {
+            **_stop_gen_patch,
             "circuit_breaker_tripped": False,
             "consecutive_tool_failures": 0,
             "consecutive_refusals": 0,
@@ -437,7 +398,7 @@ async def supervisor_node(
             # holds are counted below, once the call's messages are final.
             "outside_text": outside_text_at_turn_start(
                 state.get("outside_text"), (),
-                continuing=bool(_mission_patch.get("auto_continue")),
+                continuing=False,
             ),
         }
         if cost_breaker and hasattr(cost_breaker, "record_user_interaction"):
@@ -451,8 +412,8 @@ async def supervisor_node(
 
         return {
             **breaker_reset,
-            **_mission_carry,
             "next_node": NodeName.RESPOND,
+            **_ec("budget"),
             "messages": messages
             + [
                 {
@@ -497,8 +458,8 @@ async def supervisor_node(
             )
             return {
                 **breaker_reset,
-                **_mission_carry,
-                "next_node": NodeName.RESPOND,
+                    "next_node": NodeName.RESPOND,
+                **_ec("budget"),
                 "messages": messages + [{
                     "role": "assistant",
                     "content": _ttb.daily_refusal_text(
@@ -536,8 +497,8 @@ async def supervisor_node(
                 logger.warning("[Supervisor] a person's daily limit is reached -- turn refused")
                 return {
                     **breaker_reset,
-                    **_mission_carry,
-                    "next_node": NodeName.RESPOND,
+                            "next_node": NodeName.RESPOND,
+                    **_ec("budget"),
                     "messages": messages + [{
                         "role": "assistant",
                         "content": _person_limits.refusal_text(_turn_user_text, _mine),
@@ -740,9 +701,9 @@ async def supervisor_node(
 
         # ── Intent Engine (§14 of KAZMA_INTENT_ENGINE.md) ─────────────
         # Classify every turn (focus + acts + entities) and write the
-        # decision onto SupervisorState. Route is execute/constrain/loop.
-        # Phase 2+: execute allowlist = {document_generate, research_deep};
-        # multi-act research+document dispatches the composer.
+        # decision onto SupervisorState. Route is constrain or loop.
+        # A clear ask gets a plan note. Nothing runs a handler in place of
+        # the turn.
         _decision = None
         if iteration == 0:
             try:
@@ -789,6 +750,11 @@ async def supervisor_node(
             except Exception:
                 logger.debug("[Supervisor] Intent engine failed (non-fatal)", exc_info=True)
                 _decision = None
+            if _decision is not None:
+                # Work of a feature that is off for the person: the turn says
+                # so, and nothing stands in for it (2026-12-05).
+                _decision = await _feature_off_decision(_decision, last_user_content)
+                intent_patch["intent_route"] = str(_decision.route)
             if _decision is not None and _decision.handler:
                 # A decision whose work needs a feature the person has not
                 # got (Spaces S2-11) is no decision: the turn goes on as an
@@ -805,32 +771,6 @@ async def supervisor_node(
                                 _decision.handler, _lacking)
                     intent_patch["intent_route"] = "loop"
                     _decision = None
-
-        # Execute (Phase 2+: document_generate / research_deep / composer)
-        if _decision is not None and _decision.route.value == "execute" and _decision.handler:
-            try:
-                from kazma_core.agent.intent.registry import get_registry as _get_intent_registry
-
-                _h = _get_intent_registry().resolve(_decision.handler)
-                if _h is not None:
-                    _res = await asyncio.wait_for(
-                        _h.run(_decision, {**state, "messages": messages}, llm=llm, tool_executor=tool_executor),
-                        timeout=_h.timeout_seconds,
-                    )
-                else:
-                    _res = None
-            except Exception as exc:
-                logger.warning("[Supervisor] handler %s failed: %s — loop", _decision.handler, exc)
-                _res = None
-            if _res is not None and _res.ok and not _res.escalate:
-                return {
-                    **breaker_reset,
-                    **intent_patch,
-                    "messages": messages + [{"role": "assistant", "content": _res.message}],
-                    "next_node": NodeName.RESPOND,
-                    "iteration": iteration + 1,
-                }
-            # else fall through to loop
 
         # Constrain: inject plan_note once
         if (
@@ -982,66 +922,78 @@ async def supervisor_node(
             try:
                 _thread_id = str(state.get("thread_id", "") or "")
                 if _thread_id:
-                    _led_store = _get_ledger_store()
-                    _ledger = _led_store.active_for(_thread_id)
-                    if _is_shift and _ledger is not None:
-                        _ledger.supersede(by=(last_user_content or "")[:120])
-                        _led_store.save(_ledger)
-                        _ledger = None
-                    if (
-                        _ledger is None
-                        and (last_user_content or "").strip()
-                        and len(last_user_content.strip()) >= 40
-                    ):
-                        _ledger = _led_store.get_or_create(_thread_id)
-                        _ledger.goal = last_user_content.strip()[:240]
-                        _led_store.save(_ledger)
-                    _led_res = _resolve_ledger_continuation(
-                        last_user_content, _ledger, is_continuation=_is_continue,
+                    def _prepare_ledger_block() -> tuple[str, bool, bool, int]:
+                        # The task record is the chat's own working state, like
+                        # its history: a chat kept out of memory still runs its
+                        # tasks (owner, 2026-12-08). Forgetting the chat (or its
+                        # past, when it is kept out) clears the record.
+                        from kazma_core.agent.task_ledger import MAX_GOAL_STORAGE_CHARS
+
+                        _led_store = _get_ledger_store()
+                        _ledger = _led_store.active_for(_thread_id)
+                        if _is_shift and _ledger is not None:
+                            _ledger.supersede(by=(last_user_content or "")[:120])
+                            _led_store.save(_ledger)
+                            _ledger = None
+                        if (
+                            _ledger is None
+                            and (last_user_content or "").strip()
+                            and len(last_user_content.strip()) >= 40
+                        ):
+                            _ledger = _led_store.get_or_create(_thread_id)
+                            _goal_cap = MAX_GOAL_STORAGE_CHARS if _task_runtime_on else 240
+                            _ledger.goal = last_user_content.strip()[:_goal_cap]
+                            _led_store.save(_ledger)
+                        _led_res = _resolve_ledger_continuation(
+                            last_user_content, _ledger, is_continuation=_is_continue,
+                        )
+                        if _led_res["mode"] == "bound":
+                            if _ledger is not None and _ledger.clarify_pending:
+                                _ledger.clarify_pending = False
+                                _led_store.save(_ledger)
+                            logger.info(
+                                "[Supervisor] ledger binding: %r -> %r",
+                                (last_user_content or "")[:40],
+                                str(_led_res.get("next_action", ""))[:80],
+                            )
+                            return _format_ledger_block(_ledger, binding=str(_led_res["binding"])), False, False, 0
+                        if _led_res["mode"] == "post_clarify":
+                            if _ledger is not None:
+                                _ledger.clarify_pending = False
+                                _led_store.save(_ledger)
+                            logger.info(
+                                "[Supervisor] ledger post-clarify unlock: proceeding with recommended option"
+                            )
+                            return (
+                                "KAZMA TASK CONTINUATION: "
+                                + str(_led_res["directive"])
+                                + ("\n" + _format_ledger_block(_ledger) if _ledger else "")
+                            ), False, False, 0
+                        if _led_res["mode"] == "clarify":
+                            if _ledger is not None and not _ledger.clarify_pending:
+                                _ledger.clarify_pending = True
+                                _led_store.save(_ledger)
+                            logger.info(
+                                "[Supervisor] ledger clarify-lock "
+                                "(continuation with no declared next step)"
+                            )
+                            return "KAZMA CLARIFY-ONLY TURN: " + str(_led_res["question"]), True, False, 0
+                        return (_format_ledger_block(_ledger) if _ledger else ""), False, False, 0
+
+                    _led_block, _ledger_clarify, _scrubbed_keep_out, _keep_out_sg = await asyncio.to_thread(
+                        _prepare_ledger_block
                     )
-                    if _led_res["mode"] == "bound":
-                        if _ledger is not None and _ledger.clarify_pending:
-                            _ledger.clarify_pending = False
-                            _led_store.save(_ledger)
-                        logger.info(
-                            "[Supervisor] ledger binding: %r -> %r",
-                            (last_user_content or "")[:40],
-                            str(_led_res.get("next_action", ""))[:80],
-                        )
-                        _led_block = _format_ledger_block(
-                            _ledger, binding=str(_led_res["binding"])
-                        )
-                    elif _led_res["mode"] == "post_clarify":
-                        # User answered the previous clarify — unlock and
-                        # direct the model to proceed with its recommended
-                        # option (never ask twice in a row).
-                        if _ledger is not None:
-                            _ledger.clarify_pending = False
-                            _led_store.save(_ledger)
-                        logger.info(
-                            "[Supervisor] ledger post-clarify unlock: proceeding with recommended option"
-                        )
-                        _led_block = (
-                            "KAZMA TASK CONTINUATION: "
-                            + str(_led_res["directive"])
-                            + ("\n" + _format_ledger_block(_ledger) if _ledger else "")
-                        )
-                    elif _led_res["mode"] == "clarify":
-                        _ledger_clarify = True
-                        if _ledger is not None and not _ledger.clarify_pending:
-                            _ledger.clarify_pending = True
-                            _led_store.save(_ledger)
-                        _led_block = "KAZMA CLARIFY-ONLY TURN: " + str(
-                            _led_res["question"]
-                        )
-                        logger.info(
-                            "[Supervisor] ledger clarify-lock "
-                            "(continuation with no declared next step)"
-                        )
-                    else:
-                        _led_block = (
-                            _format_ledger_block(_ledger) if _ledger else ""
-                        )
+                    if _scrubbed_keep_out:
+                        from kazma_core.agent.steer import is_steer_note
+                        from kazma_core.turn_notes import note_kind as _note_kind
+
+                        messages = [
+                            m
+                            for m in messages
+                            if _note_kind(m) != "task_ledger" and not is_steer_note(m.get("content"))
+                        ]
+                        if _keep_out_sg > int(state.get("ledger_stop_gen") or 0):
+                            breaker_reset = {**breaker_reset, "ledger_stop_gen": _keep_out_sg}
                     if _led_block:
                         _ins2 = (
                             1 if messages and messages[0].get("role") == "system" else 0
@@ -1263,12 +1215,55 @@ async def supervisor_node(
         tool_definitions,
         list(intent_patch.get("hard_constraints") or []),
     )
+    # The old ledger tool is gone. A caller that still lists it does not
+    # offer it (live burn-in: the model picked it and its write asked).
+    effective_tool_definitions = [
+        _td
+        for _td in effective_tool_definitions
+        if not (
+            isinstance(_td, dict)
+            and str((_td.get("function") or {}).get("name") or _td.get("name") or "") == "task_ledger_update"
+        )
+    ]
+    # Spec section 13: when the long-task runtime is on and read-only is pinned,
+    # keep task_plan available so the model can plan all requested steps honestly
+    # with their kinds and TASK_CHECK can ask the read-only conflict question.
+    if _task_runtime_on and tool_definitions:
+        _offered_names = {
+            str((t.get("function") or {}).get("name") or t.get("name") or "")
+            for t in effective_tool_definitions
+            if isinstance(t, dict)
+        }
+        if "task_plan" not in _offered_names:
+            for _td in tool_definitions:
+                if isinstance(_td, dict) and str((_td.get("function") or {}).get("name") or _td.get("name") or "") == "task_plan":
+                    effective_tool_definitions = list(effective_tool_definitions) + [_td]
+                    break
+    elif not _task_runtime_on and effective_tool_definitions:
+        effective_tool_definitions = [
+            _td
+            for _td in effective_tool_definitions
+            if not (
+                isinstance(_td, dict)
+                and str((_td.get("function") or {}).get("name") or _td.get("name") or "")
+                in ("task_plan", "wait_for_child_run")
+            )
+        ]
     # The graph holds the list it was built with: a tool or skill switched
     # off since is left out of THIS call (FA-250). In a thread: a store's
     # first read of the switches is a settings read.
     from kazma_core.skills.switches import offered
 
     effective_tool_definitions = await asyncio.to_thread(offered, effective_tool_definitions)
+    # The skill catalog in the base prompt names the machine's skill folders.
+    # A call offered no skill tool (a sandboxed space has none) is not shown
+    # it: every call carried the owner's skill paths (2026-12).
+    from kazma_core.agent_skills.catalog import offers_skills, without_catalog
+
+    if not offers_skills(effective_tool_definitions):
+        _no_catalog = without_catalog(system_prompt)
+        if _no_catalog != system_prompt:
+            messages = _ensure_base_prompt(messages, _no_catalog, daily_note=_daily)
     # Ledger clarify-lock: an unresolved continuation must cost a QUESTION,
     # not an action — with zero tools available the only sensible reply is
     # the clarifying question the ledger block demands.
@@ -1683,23 +1678,6 @@ async def supervisor_node(
             pass
     breaker_reset = {**breaker_reset, "context_compacted": _ctx_compact}
 
-    # Soft force-plan: on the first supervisor hop of a tool-capable turn,
-    # remind the model to open with a ```plan fence so the UI workbench
-    # can pin a checklist (providers rarely expose true chain-of-thought).
-    if iteration == 0 and effective_tool_definitions:
-        _plan_nudge = (
-            "UI WORKBENCH: For a multi-step tool task, you may put a short "
-            "user-facing checklist in a ```plan fence alongside actual "
-            "tool_calls. A simple read or answer does not need a checklist. "
-            "Keep internal reasoning out of it. Do not repeat the checklist "
-            "or a plan fence in the final answer. Requested plans are allowed. "
-            "Close the fence with ``` alone on its own line, then a blank line, "
-            "then any user-facing text — never glue the answer onto the ticks "
-            "(wrong: ```Saved.). A plan with no tool_calls is not a finished turn."
-        )
-        if not any(opens_with(m, "UI WORKBENCH") for m in messages):
-            messages.append({"role": "system", "content": _plan_nudge})
-
     # S1-3 proposal nudge (BEST-EFFORT only — the enforced chokepoint is the
     # commitment layer's outbound resolver, which refuses x_post/x_schedule_post
     # without a resolvable proposal_id; see safety/commitment/authorize.py).
@@ -1729,7 +1707,14 @@ async def supervisor_node(
             try:
                 from kazma_core.agent.research_policy import deep_research_route_hint
 
-                route = deep_research_route_hint(last_user_content)
+                # Only where the pipeline is offered this turn: with Research
+                # off its "fall back to manual multi-hop" is the stand-in the
+                # feature-off note forbids (review of b8814f3ce, M3).
+                _pipeline_offered = any(
+                    ((d or {}).get("function") or {}).get("name") == "run_research_pipeline"
+                    for d in effective_tool_definitions
+                )
+                route = deep_research_route_hint(last_user_content, research_on=_pipeline_offered)
                 if route and not any(opens_with(m, "DEEP RESEARCH ROUTE") for m in messages):
                     messages.append({"role": "system", "content": route})
             except Exception:
@@ -1777,15 +1762,63 @@ async def supervisor_node(
             _applied = pop_hard_steer(_steer_tid) or _hard_text
             messages.append({"role": "user", "content": hard_steer_note(_applied)})
 
-        # Soft steer: append queued user notes for this LLM call. Persisted
-        # into the checkpoint (messages), so they apply for the rest of the
-        # turn + future turns. Zero disruption — no cancel, no pause.
-        for _s in drain_soft_steers(_steer_tid):
-            messages.append({"role": "user", "content": soft_steer_note(_s["text"])})
+        # Long-task runtime: check active task ledger, drain durable steer_inbox,
+        # and apply read-only conflict answer if waiting on it.
+        _active_task_ledger = None
+        if _task_runtime_on and _steer_tid:
+
+            def _load_and_drain_task():
+                led = _get_ledger_store().active_for(_steer_tid)
+                if led is None or not led.task_id or led.task_state in ("done", "stopped", "failed"):
+                    return None, []
+                drained: list[str] = []
+                if led.waiting_on and led.waiting_on.get("kind") == "effect_uncertain":
+                    # The person's message may answer the unknown-outcome question
+                    # (retry / mark done / skip, EN and AR); anything else leaves the
+                    # wait and is steering. It was never read (the 3a-3f review).
+                    from kazma_core.agent.task_parking import _apply_effect_uncertain_answer
+
+                    if _apply_effect_uncertain_answer(led, last_user_content) is not None:
+                        _get_ledger_store().save(led)
+                if led.waiting_on and led.waiting_on.get("kind") == "answer" and led.waiting_on.get("ref") == "read_only":
+                    from kazma_core.agent.task_check import apply_read_only_answer
+
+                    outcome = apply_read_only_answer(led, last_user_content)
+                    if outcome == "clear_read_only":
+                        led.constraints["read_only"] = False
+                    _get_ledger_store().save(led)
+                if led.steer_inbox:
+                    drained = list(led.steer_inbox)
+                    led.steer_inbox = []
+                    _get_ledger_store().save(led)
+                return led, drained
+
+            _active_task_ledger, _durable_steers = await asyncio.to_thread(_load_and_drain_task)
+            for _st in _durable_steers:
+                messages.append({"role": "user", "content": soft_steer_note(_st)})
+
+        # Soft steer: for non-task threads, drain the in-memory queue. Task
+        # threads use the durable steer_inbox column drained above.
+        if _active_task_ledger is None:
+            for _s in drain_soft_steers(_steer_tid):
+                messages.append({"role": "user", "content": soft_steer_note(_s["text"])})
     except Exception:
+        _active_task_ledger = None
         logger.exception("[Supervisor] steer gate/drain failed")
 
-    if _token_limit and _turn_tokens_used >= _token_limit:
+    # Long-task runtime: a request with several parts and no task yet is told
+    # on the turn's first call to record its steps with task_plan before any
+    # other work (the plan card and the step checks need them).
+    if _task_runtime_on and _active_task_ledger is None and iteration == 0:
+        from kazma_core.agent.intent.heuristics import has_several_asks
+        from kazma_core.agent.plan_fence import latest_person_text
+        from kazma_core.agent.task_check import plan_first_note
+
+        _person_text = latest_person_text(messages)
+        if has_several_asks(_person_text):
+            messages.append({"role": "system", "content": plan_first_note(_person_text)})
+
+    if _token_limit and _turn_tokens_used >= _token_limit and _active_task_ledger is None:
         from kazma_core.agent.turn_input import extract_latest_user_text as _latest_text
 
         logger.warning(
@@ -1795,8 +1828,8 @@ async def supervisor_node(
         return {
             **breaker_reset,
             **intent_patch,
-            **_mission_carry,
             "next_node": NodeName.RESPOND,
+            **_ec("budget"),
             "turn_budget_stopped": True,
             "turn_tokens": _turn_tokens_used,
             "turn_token_budget_granted": _token_limit,
@@ -1863,7 +1896,13 @@ async def supervisor_node(
             # truncation-retry loop on content-generation tasks.
             _call_max_tokens = _tool_step_tokens if effective_tool_definitions else None
             # The owner's reasoning level for chat (agent/chat_reasoning.py).
-            _reasoning = await chat_reasoning_kwargs(turn_llm)
+            # Spec 4.2: a TASK_CHECK nudge hop runs with reasoning turned down.
+            if state.get("task_check_nudge"):
+                from kazma_core.agent.chat_reasoning import nudge_reasoning_kwargs
+
+                _reasoning = await nudge_reasoning_kwargs(turn_llm)
+            else:
+                _reasoning = await chat_reasoning_kwargs(turn_llm)
             for attempt in range(1, cfg["max_attempts"] + 1):
                 try:
                     return await invoke_llm_chat(
@@ -1877,6 +1916,7 @@ async def supervisor_node(
                         # a retry after partial deltas would re-emit from
                         # token 0 and paint the duplicated-prefix incident.
                         emit_deltas=(attempt == 1),
+                        thread_id=str(state.get("thread_id") or ""),
                     )
                 except retryable_exc as exc:
                     last_exc = exc
@@ -2018,6 +2058,7 @@ async def supervisor_node(
                         # partial deltas; the failover must stay quiet — its
                         # answer lands via turn_complete (replace semantics).
                         emit_deltas=False,
+                        thread_id=str(state.get("thread_id") or ""),
                     )
                     logger.warning(
                         "[Failover] model '%s' answered after primary failure",
@@ -2125,8 +2166,8 @@ async def supervisor_node(
         return {
             **breaker_reset,
             **intent_patch,
-            **_mission_carry,
             "next_node": NodeName.RESPOND,
+            **_ec("failed"),
             "turn_failed": True,
             "error_message": error_content,
             "last_model": str(routed_model or state.get("last_model") or ""),
@@ -2140,9 +2181,49 @@ async def supervisor_node(
         }
 
     duration_ms = (time.monotonic() - start) * 1000
-    cost_breaker.record_cost(response.cost_usd)
+    _prev_tokens = _turn_tokens_used
     _turn_tokens_used = _ttb.add_call_tokens(_turn_tokens_used, response.usage)
-    breaker_reset = {**breaker_reset, "turn_tokens": _turn_tokens_used}
+    _call_tokens = max(0, _turn_tokens_used - _prev_tokens)
+    _call_cost = float(response.cost_usd or 0.0)
+    _cost_known = bool(getattr(response, "cost_known", True))
+    _exempt_cost_breaker = False
+    _under_steps = False
+    _task_spent = ""
+    if _task_runtime_on and _active_task_ledger is not None:
+        def _record_task_spend() -> tuple[bool, bool, str]:
+            from kazma_core.agent.task_check import (
+                _budget_exceeded_reason,
+                _task_under_step_budget,
+            )
+
+            led = _get_ledger_store().active_for(_steer_tid)
+            if led is None or not led.task_id:
+                return False, False, ""
+            led.spend["steps"] = int(led.spend.get("steps") or 0) + 1
+            led.spend["tokens"] = int(led.spend.get("tokens") or 0) + _call_tokens
+            led.spend["cost_usd"] = float(led.spend.get("cost_usd") or 0.0) + _call_cost
+            if not _cost_known:
+                led.spend["unpriced_calls"] = int(led.spend.get("unpriced_calls") or 0) + 1
+            led.touch()
+            _get_ledger_store().save(led)
+            max_cap = float((led.budget or {}).get("max_cost_usd") or 0.0)
+            exempt = max_cap > 0.0 and float(led.spend["cost_usd"]) <= max_cap
+            # Spent steps, tokens or cost stop the tool loop here; task_check
+            # is not on that loop and would only see it after the extra calls.
+            spent = _budget_exceeded_reason(led)
+            return exempt, _task_under_step_budget(led) and not spent, spent
+
+        _exempt_cost_breaker, _under_steps, _task_spent = await asyncio.to_thread(
+            _record_task_spend
+        )
+    if not _exempt_cost_breaker:
+        cost_breaker.record_cost(response.cost_usd)
+    breaker_reset = {
+        **breaker_reset,
+        "turn_tokens": _turn_tokens_used,
+        "task_check_nudge": False,
+        "task_under_step_budget": _under_steps,
+    }
 
     # Per-call ledger (observability §A): durable record of the success,
     # including failover attribution (failover_from = primary model).
@@ -2152,6 +2233,8 @@ async def supervisor_node(
         from kazma_core.observability.llm_ledger import (
             answered_with_own_key,
             arecord_llm_call,
+            generation_ms_of,
+        generation_tokens_of,
             provider_of,
         )
 
@@ -2168,6 +2251,10 @@ async def supervisor_node(
             failover_from=str(routed_model or "") if _served_model else "",
             priced=bool(getattr(response, "cost_known", True)),
             own_key=answered_with_own_key(response),
+            # The call's own generation time, never duration_ms above: that
+            # one is the supervisor's clock (retries and their waits too).
+            generation_ms=generation_ms_of(response),
+            generation_tokens=generation_tokens_of(response),
         )
     except Exception:
         pass
@@ -2201,11 +2288,15 @@ async def supervisor_node(
         if _led_content:
             _thread_id = str(state.get("thread_id", "") or "")
             if _thread_id:
-                _led_store = _get_ledger_store()
-                _ledger = _led_store.active_for(_thread_id)
-                if _ledger is not None:
+                def _persist_plan_fence() -> None:
+                    from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+                    _led_store = _get_ledger_store()
+                    _ledger = _led_store.active_for(_thread_id)
+                    if _ledger is None:
+                        return
                     _plan_txt, _ = _split_plan_fence(_led_content)
-                    if _plan_txt.strip():
+                    if _plan_txt.strip() and not task_runtime_enabled():
                         _items = [
                             ln.strip().lstrip("-*0123456789.) ").strip()
                             for ln in _plan_txt.splitlines()
@@ -2217,6 +2308,8 @@ async def supervisor_node(
                     if _nxt:
                         _ledger.declare_next(_nxt)
                     _led_store.save(_ledger)
+
+                await asyncio.to_thread(_persist_plan_fence)
     except Exception:
         logger.debug("[Supervisor] task-ledger persist failed", exc_info=True)
 
@@ -2239,8 +2332,7 @@ async def supervisor_node(
             return {
                 **breaker_reset,
                 **intent_patch,
-                **_mission_carry,
-                # Retry the original conversation with call-local guidance.
+                    # Retry the original conversation with call-local guidance.
                 # Replaying this discarded candidate as an assistant turn
                 # loses provider-specific thinking metadata and can make
                 # strict providers reject the continuation with HTTP 400.
@@ -2291,6 +2383,7 @@ async def supervisor_node(
                     tools=[],
                     model=routed_model,
                     **(await chat_reasoning_kwargs(turn_llm)),
+                    thread_id=str(state.get("thread_id") or ""),
                 )
                 _turn_tokens_used = _ttb.add_call_tokens(_turn_tokens_used, nudge_response.usage)
                 breaker_reset = {**breaker_reset, "turn_tokens": _turn_tokens_used}
@@ -2328,45 +2421,6 @@ async def supervisor_node(
 
         max_iter = int(state.get("max_iterations") or 15)
 
-        # Workbench plan with no tool_calls is not a finished turn — the UI
-        # pins the checklist and the user sees silence. One auto-continue
-        # (not in /plan mode). See plan_fence.should_execute_plan_only_hop.
-        if should_execute_plan_only_hop(
-            content=content,
-            has_tool_calls=False,
-            tools_available=bool(effective_tool_definitions),
-            plan_mode_kind=_plan_kind,
-            plan_only_continues=int(state.get("plan_only_continues") or 0),
-            iteration=int(iteration or 0),
-            max_iterations=max_iter,
-            tools_ran=tools_ran_this_turn(messages),
-        ):
-            logger.info(
-                "[Supervisor] plan-only hop with no tools (iteration=%d) — "
-                "auto-continue to execute",
-                iteration,
-            )
-            assistant_msg = {"role": "assistant", "content": content}
-            # Second nudge is sharper — the model already ignored one
-            # execute instruction (repeat-planner loop, 2026-08-26).
-            _prior = int(state.get("plan_only_continues") or 0)
-            continuation_msg = {
-                "role": "user",
-                "content": PLAN_EXECUTE_FINAL if _prior >= 1 else PLAN_EXECUTE_CONTINUE,
-            }
-            return {
-                **breaker_reset,
-                **intent_patch,
-                **_mission_carry,
-                "messages": messages + [assistant_msg, continuation_msg],
-                "next_node": NodeName.SUPERVISOR,
-                "iteration": iteration + 1,
-                "plan_only_continues": _prior + 1,
-                "last_model": response.model,
-                "last_tokens": response.usage.get("total_tokens", 0),
-                "last_cost_usd": response.cost_usd,
-            }
-
         # Auto-continuation guard for multi-step goals/tasks.
         # Topic shifts / superseded focus never auto-continue the old goal.
         is_auto = bool(state.get("auto_continue", False))
@@ -2388,8 +2442,7 @@ async def supervisor_node(
             return {
                 **breaker_reset,
                 **intent_patch,
-                **_mission_carry,
-                "messages": messages + [assistant_msg, continuation_msg],
+                    "messages": messages + [assistant_msg, continuation_msg],
                 "next_node": NodeName.SUPERVISOR,
                 "iteration": iteration + 1,
                 "last_model": response.model,
@@ -2407,9 +2460,9 @@ async def supervisor_node(
             return {
                 **breaker_reset,
                 **intent_patch,
-                **_mission_carry,
-                "messages": messages,
+                    "messages": messages,
                 "next_node": NodeName.RESPOND,
+                **_ec("model_done"),
                 "force_synthesis": True,
                 "last_model": response.model,
                 "last_tokens": response.usage.get("total_tokens", 0),
@@ -2433,8 +2486,7 @@ async def supervisor_node(
                 return {
                     **breaker_reset,
                     **intent_patch,
-                    **_mission_carry,
-                    "messages": messages + [assistant_msg, note],
+                            "messages": messages + [assistant_msg, note],
                     "next_node": NodeName.SUPERVISOR,
                     "iteration": iteration + 1,
                     "test_fail_retries": retries + 1,
@@ -2459,9 +2511,9 @@ async def supervisor_node(
         return {
             **breaker_reset,
             **_done_patch,
-            **_mission_carry,
             "messages": messages + [assistant_msg],
             "next_node": NodeName.RESPOND,
+            **_ec("model_done"),
             "last_model": response.model,
             "last_tokens": response.usage.get("total_tokens", 0),
             "last_cost_usd": response.cost_usd,
@@ -2515,7 +2567,7 @@ async def supervisor_node(
 
     _loop_sig = None
     try:
-        from kazma_core.agent.long_task import (
+        from kazma_core.agent.tool_loop_breaker import (
             detect_tool_loop,
             normalized_tool_signature,
         )
@@ -2581,11 +2633,11 @@ async def supervisor_node(
         return {
             **breaker_reset,
             **_tool_patch,
-            **_mission_carry,
             "messages": messages + [assistant_msg] + _loop_synth,
             "tool_calls_pending": [],
             "tool_calls_done": [],
             "next_node": NodeName.RESPOND,
+            **_ec("breaker"),
             "iteration": _next_iter,
             "last_model": response.model,
             "last_tokens": response.usage.get("total_tokens", 0),
@@ -2599,35 +2651,33 @@ async def supervisor_node(
     # Instead, answer every pending call here with an explicit synthetic
     # tool result and route to RESPOND ourselves, so the chain stays valid
     # AND the model is told its calls were discarded by budget, not lost.
-    # Mission-mode extension mirrors the router's own hard-wall predicate so
-    # legit mission hops past a soft cap are untouched.
     _soft_max = int(state.get("max_iterations") or 15)
-    _budget_divert = _next_iter >= _soft_max
+    # A task under its step budget is not cut off at Settings' cap.
+    # A task whose own budget is spent stops even under Settings' cap.
+    _budget_divert = bool(_task_spent) or (_next_iter >= _soft_max and not _under_steps)
     if _budget_divert:
-        try:
-            from kazma_core.agent.long_task import is_mission_mode, mission_hard_rounds
-
-            _tid = str(state.get("thread_id") or "") or None
-            if _tid and await asyncio.to_thread(is_mission_mode, _tid):
-                _used = int(state.get("mission_rounds_used") or 0) + int(iteration or 0)
-                _hard = int(state.get("mission_hard_rounds") or mission_hard_rounds())
-                if _used < _hard:
-                    _budget_divert = False
-        except Exception:
-            logger.debug("[Supervisor] mission check failed", exc_info=True)
-
-    if _budget_divert:
-        logger.warning(
-            "[Supervisor] Iteration %d == max_iterations — answering %d tool "
-            "call(s) with budget-exhausted notices and routing to respond",
-            _next_iter, len(pending),
+        _why = (
+            f"Task budget spent ({_task_spent})" if _task_spent
+            else f"Iteration budget exhausted ({_next_iter}/{_soft_max})"
         )
+        if _task_spent:
+            logger.warning(
+                "[Supervisor] Task budget spent (%s) — answering %d tool "
+                "call(s) with budget-exhausted notices and routing to respond",
+                _task_spent, len(pending),
+            )
+        else:
+            logger.warning(
+                "[Supervisor] Iteration %d == max_iterations — answering %d tool "
+                "call(s) with budget-exhausted notices and routing to respond",
+                _next_iter, len(pending),
+            )
         _synth = [
             {
                 "role": "tool",
                 "tool_call_id": p.get("id") or "",
                 "content": (
-                    f"Iteration budget exhausted ({_next_iter}/{_soft_max}) — "
+                    f"{_why} — "
                     f"'{p.get('name') or ''}' was NOT executed. Work with what you have."
                 ),
             }
@@ -2636,11 +2686,11 @@ async def supervisor_node(
         return {
             **breaker_reset,
             **_tool_patch,
-            **_mission_carry,
             "messages": messages + [assistant_msg] + _synth,
             "tool_calls_pending": [],
             "tool_calls_done": [],
             "next_node": NodeName.RESPOND,
+            **_ec("max_iter"),
             "iteration": _next_iter,
             "last_model": response.model,
             "last_tokens": response.usage.get("total_tokens", 0),
@@ -2664,7 +2714,6 @@ async def supervisor_node(
     return {
         **breaker_reset,
         **_tool_patch,
-        **_mission_carry,
         "messages": messages + [assistant_msg],
         "tool_calls_pending": pending,
         "tool_calls_done": [],  # reset for this iteration

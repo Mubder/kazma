@@ -59,6 +59,9 @@ _ADMIN_PREFIXES = (
     "/api/import",
     "/api/system",
     "/api/mcp",
+    # The MCP servers' page: every call it makes is under /api/mcp. A member
+    # opened it from the sidebar and was refused each call (2026-12-05).
+    "/mcp",
     "/api/connectors",
     "/api/providers",
     "/api/provider",
@@ -114,6 +117,9 @@ _ADMIN_WRITE_PREFIXES = (
     "/api/workspaces/create",
     "/api/workspaces/switch",
     "/api/workspaces/delete",
+    # The projects folder (where clones and new projects land) and the move
+    # that makes it the workspace (2026-12-01).
+    "/api/workspaces/projects-folder",
     "/api/workspace/select",
     # Folders outside the workspace every file tool may read and write.
     "/api/workspace/extra-roots",
@@ -173,6 +179,14 @@ _OWN_SETTINGS = (
     ("/settings", "GET"),
     ("/api/settings/account/password", "PUT"),
     ("/api/settings/account/sessions", "GET"),
+)
+
+
+#: A person's own arrangement of the interface, which every signed-in role
+#: keeps for itself in every mode: it changes nothing but their own page
+#: (``kazma_ui.nav_menu``, the side menu each person arranges).
+_OWN_ARRANGEMENT = (
+    ("/api/nav-menu", "PUT"),
 )
 
 
@@ -288,6 +302,8 @@ def role_allows(role: str, path: str, method: str = "GET") -> bool:
     if _connects_a_spaces_own_account(path):
         return rank >= ROLE_RANK["operator"]
     if _reaches_own_settings(path, m):
+        return rank >= ROLE_RANK["viewer"]
+    if (path.rstrip("/") or "/", m) in _OWN_ARRANGEMENT:
         return rank >= ROLE_RANK["viewer"]
     # Credentials and publication policy grant continuing authority. Operators
     # can review individual drafts, but only administrators can change that grant.

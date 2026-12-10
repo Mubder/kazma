@@ -146,8 +146,10 @@ come from `kazma_core.paths` (§37, §38).
 **Tests and commits**
 
 - Before every push: `python scripts/prepush.py` (about 15 minutes: the tests
-  near the change here and on Linux, the gates that read source, every browser
-  file, ruff, bandit, README). A whole stage also runs the full suite once:
+  near the change here and on Linux, the gates that read source or a register,
+  the browser files near the change (every one when `kazma-ui/` changed), ruff,
+  bandit, README). Once per branch, on its last commit; a commit in the middle
+  gets `prepush.py --commit` (a few minutes). A whole stage also runs the full suite once:
   `python scripts/fast_test.py` (no `--chunks`, never pytest-xdist) or
   `prepush.py --whole`. Never start a second suite over a running one, and do
   not edit files while it runs (testing-2).
@@ -262,7 +264,9 @@ Paths are short: `core/` is `kazma-core/kazma_core/`, `gw/`
 - `15g-recall.md` **§15 G (1)** Recall: evidence ranking, words, small talk, deadline, dates, fact names, list facts, "forget X" tools: `core/memory/recall.py`, `core/memory/query_terms.py`, `core/memory/episode_text.py`, `core/memory/predicates.py`
 - `15g-memory-benchmarks.md` **§15 G (2)** Measuring memory: benchmark, lock, sealed set, pgvector, LongMemEval, product measures: `core/memory/benchmark.py`, `scripts/memory_*.py`, `scripts/longmemeval_*.py`
 - `15g-recall-hot-path.md` **§15 G (3)** Recall off the loop, install YAML, FTS triggers, part F (time, follow-ups, lists, ids): `core/memory/time_words.py`, `core/memory/question_shape.py`
-- `15h-facts.md` **§15 H, H2** Writing facts: time, deep and quick pass, own words, whose statement, changes and their questions, endings; history import: `core/memory/belief_extractor.py`, `core/memory/belief_mutation.py`, `core/memory/own_words.py`, `core/memory/changes.py`, `core/memory/arabic_facts.py`
+- `15g-bench-spend.md` **§15 G (4)** A paid benchmark run's spend cap: every request reserved before it is sent, fails closed, unpriced means unrun, real-use runs, Agent Platform: `scripts/bench_spend*.py`, `scripts/child_tree.py`
+- `15h-facts.md` **§15 H** Writing facts: time, deep and quick pass, own words, whose statement, changes and their questions, endings: `core/memory/belief_extractor.py`, `core/memory/belief_mutation.py`, `core/memory/own_words.py`, `core/memory/changes.py`, `core/memory/arabic_facts.py`
+- `15h2-history-and-outside-text.md` **§15 H2** History import; outside text is never the user's statement (provenance by route, the user's own words, the prefix rule): `core/memory/history_import.py`, `core/memory/outside_source.py`, `core/memory/outside_relabel.py`
 - `15i-forget.md` **§15 I** Forget, keep a chat out, About me, export, pages that forget: `core/memory/forget.py`, `core/memory/forget_journal.py`, `core/memory/memory_stores.py`, `core/memory/profile.py`
 - `15j-summaries.md` **§15 J** Weekly summaries and roll-ups: `core/memory/topic_summaries.py`, `core/memory/topic_rollups.py`
 - `15k-mirrors.md` **§15 K, K2** Memory's copies in Postgres and Neo4j: `core/memory/state_backend.py`, `core/memory/graph_sync.py`, `core/memory/graph_backend.py`
@@ -279,7 +283,7 @@ Paths are short: `core/` is `kazma-core/kazma_core/`, `gw/`
 - `19k-documents-egress-images.md` **§19 K, L** Remote parsing; pictures in documents: `core/documents/extract_salvage.py`, `core/documents/image_*.py`
 - `20-commitment.md` **§20** The commitment layer: `core/safety/commitment/`, `core/safety/side_effects.py`
 - `21-postgres-and-backups.md` **§21** Postgres dumps, schema, service setup, upgrades, WAL, data folder; universal and offsite backup: `core/db/`, `core/backup/`, `core/postgres_*.py`, `core/data_folder*.py`
-- `21b-system-dependencies.md` **§21b** What setup installs on the machine: `core/system_deps.py`, `cli/setup.py`
+- `21b-system-dependencies.md` **§21b** What setup installs on the machine; one finder per program: `core/system_deps.py`, `core/host_programs.py`, `cli/setup.py`
 - `21c-install-parts.md` **§21c** Install modes and parts, ports, container services, setup scripts, problem report, uninstall: `core/install_components.py`, `cli/install.py`, `setup.ps1`, `setup.sh`
 - `21d-setup-guide.md` **§21d** The /setup page: `ui/setup_api.py`
 - `21e-windows-installer.md` **§21e** Windows installer, release installs, signing: `scripts/windows_installer/`, `cli/release_tree.py`

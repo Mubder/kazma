@@ -6,11 +6,15 @@ from kazma_ui.i18n.catalog import activity as _activity
 from kazma_ui.i18n.catalog import agents as _agents
 from kazma_ui.i18n.catalog import alerts as _alerts
 from kazma_ui.i18n.catalog import chat as _chat
+from kazma_ui.i18n.catalog import chat_app_approvals as _chat_app_approvals
 from kazma_ui.i18n.catalog import chat_links as _chat_links
+from kazma_ui.i18n.catalog import colours as _colours
+from kazma_ui.i18n.catalog import columns as _columns
 from kazma_ui.i18n.catalog import common as _common
 from kazma_ui.i18n.catalog import dashboard as _dashboard
 from kazma_ui.i18n.catalog import documents as _documents
 from kazma_ui.i18n.catalog import knowledge as _knowledge
+from kazma_ui.i18n.catalog import language as _language
 from kazma_ui.i18n.catalog import memory as _memory
 from kazma_ui.i18n.catalog import memory_page as _memory_page
 from kazma_ui.i18n.catalog import packages as _packages
@@ -26,6 +30,7 @@ from kazma_ui.i18n.catalog import web_app as _web_app
 from kazma_ui.i18n.catalog import history_import as _history_import
 from kazma_ui.i18n.catalog import automations as _automations
 from kazma_ui.i18n.catalog import swarm as _swarm
+from kazma_ui.i18n.catalog import task as _task
 from kazma_ui.i18n.catalog import tool as _tool
 from kazma_ui.i18n.catalog import workspace as _workspace
 from kazma_ui.i18n.catalog import x_studio as _x_studio
@@ -38,12 +43,16 @@ CATALOG_MODULES = (
     _agents,
     _alerts,
     _chat,
+    _chat_app_approvals,
     _chat_links,
+    _colours,
+    _columns,
     _sign_in,
     _common,
     _dashboard,
     _documents,
     _knowledge,
+    _language,
     _memory,
     _memory_page,
     _packages,
@@ -58,6 +67,7 @@ CATALOG_MODULES = (
     _history_import,
     _automations,
     _swarm,
+    _task,
     _tool,
     _workspace,
     _x_studio,

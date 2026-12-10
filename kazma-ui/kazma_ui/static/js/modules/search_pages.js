@@ -15,12 +15,14 @@ export const KAZMA_SEARCH_PAGES = [
     { href: "/activity", title: "Activity", key: "nav.activity" },
     { href: "/scheduled", title: "Scheduled", key: "nav.scheduled" },
     { href: "/skills", title: "Skills", key: "nav.skills" },
-    { href: "/mcp", title: "MCP", key: "nav.mcp" },
+    // The admin's pages (`admin`): offered only where the page may use the
+    // admin's routes (kazmaInstallSettings), sidebar or not (2026-12-05).
+    { href: "/mcp", title: "MCP", key: "nav.mcp", admin: true },
     { href: "/x", title: "X Studio", key: "nav.x_studio" },
     { href: "/settings", title: "Settings", key: "nav.settings" },
     // Not in the sidebar: the first-run guide, reached from the chat page's
     // card, Settings -> Providers and here.
-    { href: "/setup", title: "Setup guide", key: "setup.reopen", sidebar: false },
+    { href: "/setup", title: "Setup guide", key: "setup.reopen", sidebar: false, admin: true },
 ];
 
 // Whether a page is offered here: a page the sidebar names is offered only
@@ -30,6 +32,7 @@ export const KAZMA_SEARCH_PAGES = [
 // keyboard shortcuts offer no page the sidebar does not.
 export function pageOffered(href) {
     const page = KAZMA_SEARCH_PAGES.find((p) => p.href === href);
+    if (page && page.admin && typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return false;
     if (!page || page.sidebar === false) return true;
     const nav = document.querySelector('.sidebar .nav-links');
     if (!nav) return true;

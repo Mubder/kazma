@@ -232,12 +232,16 @@ function documentsPage() {
 
     async loadOps() {
       // Capacity/queue snapshot, storage metrics, readiness, and audit page.
+      // The audit trail names every document and actor of the space: the
+      // admin's (its handler asks). A member's page has no audit section and
+      // asks nothing of it (2026-12-05).
+      const adminHere = typeof kazmaInstallSettings !== "function" || kazmaInstallSettings();
       try {
         const [cap, met, rdy, aud] = await Promise.all([
           window.kazmaGetJson("/api/documents/ops/capacity"),
           window.kazmaGetJson("/api/documents/ops/metrics"),
           window.kazmaGetJson("/api/documents/ops/readiness"),
-          window.kazmaGetJson("/api/documents/ops/audit?limit=25"),
+          adminHere ? window.kazmaGetJson("/api/documents/ops/audit?limit=25") : Promise.resolve(null),
         ]);
         this.capacity = cap?.ok && cap.capacity ? cap.capacity : {
           status: "unavailable", degraded_reasons: [cap?.code || "capacity_unavailable"],
@@ -247,7 +251,10 @@ function documentsPage() {
           status: "unavailable", accepting_durable_writes: false,
           degraded_reasons: [rdy?.code || "readiness_unavailable"],
         };
-        if (aud?.ok) {
+        if (!adminHere) {
+          this.auditLoaded = false;
+          this.auditFailed = false;
+        } else if (aud?.ok) {
           this.auditEvents = aud.events || [];
           this.auditLoaded = true;
           this.auditFailed = false;
@@ -286,6 +293,7 @@ function documentsPage() {
       if (this.maintenanceRunning) return;
       this.maintenanceRunning = true;
       try {
+        if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
         const dr = await fetch("/api/documents/ops/maintenance/dry-run", {
           method: "POST",
         });
@@ -318,6 +326,7 @@ function documentsPage() {
           danger: true,
         });
         if (!proceed) return;
+        if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
         const rr = await fetch("/api/documents/ops/maintenance/run", { method: "POST" });
         const rj = await rr.json();
         if (rj.ok) {
@@ -834,7 +843,7 @@ function documentsPage() {
       if (!target) return;
       const here = this._spaceHere();
       const takingOut = !!(here && !here.personal);
-      const name = (target.name || kazmaT("spaces.personal", "My space")).toString();
+      const name = (target.name || kazmaT("spaces.personal", "My Space")).toString();
       const proceed = await window.kazmaConfirm({
         title: takingOut
           ? kazmaT("documents.files.take_out_title", "Take this file out of {space}?", { space: (here && here.name) || "" })
@@ -894,7 +903,7 @@ function documentsPage() {
       if (!target) return;
       const here = this._spaceHere();
       const takingOut = !!(here && !here.personal);
-      const name = (target.name || kazmaT("spaces.personal", "My space")).toString();
+      const name = (target.name || kazmaT("spaces.personal", "My Space")).toString();
       const proceed = await window.kazmaConfirm({
         title: takingOut
           ? kazmaT("documents.take_out_title", "Take this document out of {space}?", { space: (here && here.name) || "" })

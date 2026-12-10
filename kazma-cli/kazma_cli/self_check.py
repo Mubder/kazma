@@ -719,7 +719,11 @@ def collect() -> Report:
     """The report. A missing, empty, or mistyped data folder is not created.
 
     Otherwise the report runs inside the read-only diagnostic. Writes to stores
-    are refused, and the settings and approval databases are opened immutable.
+    are refused, and the settings and approval databases are opened read-only
+    and live (``sqlite_session.connect_read_only``): never created or changed,
+    though a WAL store no connection holds can be left an empty ``-wal`` and a
+    ``-shm``, and on a read-only data folder such a store reads as not
+    readable.
     """
     problem = _data_folder_problem()
     if problem is not None:

@@ -18,7 +18,7 @@ This page defines what “portable” means here — and what it does **not**.
 |-------|---------|
 | **Cross-platform** | Same monorepo; no OS-specific forks for core agent / IDE / swarm / gateway |
 | **Project-local data** | Runtime DBs, vectors, Kazma home (log, hub, skills, TUI) travel with the checkout |
-| **Clone dir separate** | User repos cloned via Switch Repo land under `~/kazma-repos` (or `KAZMA_CLONE_DIR`) |
+| **Projects folder separate** | Repos cloned via Switch Repo, and new projects, land in the projects folder (`~/kazma-workspace`, the setting `workspace.home`), never inside the install |
 | **Configurable** | Paths and service URLs override via env / `kazma.yaml` — never machine-absolute homes in shipped code |
 
 **Not claimed:** multi-process MCP rooted per concurrent swarm task (MCP is process-global).
@@ -31,7 +31,7 @@ This page defines what “portable” means here — and what it does **not**.
 | Kazma home (log, hub registry, installed skills, TUI themes/state, preferences) | `<project-root>/.kazma/` | `paths.user_home()` — override `KAZMA_USER_HOME` |
 | Legacy home | `~/.kazma` | Migration source only (`migrate_legacy_user_home` / `merge_legacy_hub_if_empty`) |
 | Active coding workspace | scope → WorkspaceStore → pin → `KAZMA_WORKSPACE` → `{data_dir}/workspace` | `workspace.binding.resolve_active_root` |
-| Cloned user repos | `~/kazma-repos` | `KAZMA_CLONE_DIR` / gateway clone helpers |
+| Cloned user repos | the projects folder (`~/kazma-workspace`) | `workspace.home` / `kazma_core.workspace.projects_folder` |
 
 Project root is **not** “wherever you happened to `cd`” when a parent directory contains `pyproject.toml`. Launching from a subdirectory of the repo still anchors DBs under the monorepo root.
 

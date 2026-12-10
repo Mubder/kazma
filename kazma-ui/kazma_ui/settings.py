@@ -27,7 +27,8 @@ from kazma_core.checkpoint_retention import (
     retention_setting as checkpoint_retention_setting,
 )
 from kazma_core.config_store import is_volatile_store
-from kazma_core.errors import safe_error, validation_error
+from kazma_core.errors import refusal_message, safe_error, validation_error
+from kazma_core.eventloop import run_coroutine_sync
 
 # The masker is kazma_core's, shared with the agent's config_read tool.
 from kazma_core.security.config_mask import MASK, key_is_secret, mask_deep
@@ -46,6 +47,7 @@ from kazma_ui.models import (
     MCPServerToggleRequest,
     ModelCompareRequest,
     ModelDefaultUpdate,
+    ModelDetailsChanges,
     ModelTestRequest,
     PasswordChange,
     SettingsUpdate,
@@ -481,58 +483,6 @@ class SettingsRouterBuilder:
                 "daily_max": MAX_DAILY_COST_LIMIT_USD,
             }
 
-        @router.get("/api/settings/model-prices")
-        def api_get_model_prices() -> dict[str, Any]:
-            """The owner's model prices, and the models called in the last 30
-            days with no known price (kazma_core.model_prices): what the
-            Model prices card lists. Saved through ``PUT /api/settings/single``
-            (``models.prices``, validated there). ``unpriced`` is None when the
-            call ledger cannot be read."""
-            from kazma_core.model_prices import MAX_PRICE_PER_1M, OWNER_PRICES_KEY, parse_owner_prices
-            from kazma_core.observability.llm_ledger import unpriced_models
-
-            prices = parse_owner_prices(config_store.get(OWNER_PRICES_KEY))
-            unpriced = unpriced_models(30)
-            return {
-                "key": OWNER_PRICES_KEY,
-                "prices": [
-                    {"model": name, "input": p.input_per_1m, "output": p.output_per_1m,
-                     "cached_input": p.cached_input_per_1m}
-                    for name, p in sorted(prices.items())
-                ],
-                "unpriced": None if unpriced is None else _still_to_price(unpriced, prices),
-                "max": MAX_PRICE_PER_1M,
-            }
-
-        def _still_to_price(unpriced: list[dict[str, Any]], prices: dict[str, Any]) -> list[dict[str, Any]]:
-            """The unpriced calls' models that a working provider still offers
-            and that still have no price: one priced since (yours, or the
-            provider's own list) or served by no provider now -- the
-            2026-11-01 audit's ``fault-*`` drill models on live -- has nothing
-            to set (2026-11-08)."""
-            from kazma_core.model_details import details_for
-            from kazma_core.model_registry import get_model_registry
-            from kazma_core.models.options import model_options
-
-            registry = get_model_registry()
-            offered: dict[str, list[dict[str, Any]]] = {}
-            for o in model_options(registry, details=False)["options"]:
-                offered.setdefault(str(o["model"]).lower(), []).append(o)
-            priced = {str(k).lower() for k in prices}
-            kept = []
-            for u in unpriced:
-                model = str(u.get("model") or "")
-                serving = offered.get(model.lower()) or []
-                if not serving or model.lower() in priced or any(o["ref"].lower() in priced for o in serving):
-                    continue
-                if any(o["local"] or details_for(
-                        o["provider"], o["model"],
-                        preset=str((registry.get_provider(o["provider"]) or {}).get("preset") or ""),
-                        store=config_store).input_per_1m is not None for o in serving):
-                    continue
-                kept.append(u)
-            return kept
-
         @router.get("/api/settings/model-details")
         def api_get_model_details() -> dict[str, Any]:
             """Every chat model a person can choose, with what is known about
@@ -540,8 +490,27 @@ class SettingsRouterBuilder:
             provider's own list, Kazma's catalog (kazma_core.model_details,
             providers stage 3): what the Model details card lists. Your
             overrides are saved through ``PUT /api/settings/single``
-            (``models.details``, validated there)."""
-            from kazma_core.model_details import CATALOG_AS_OF, OVERRIDES_KEY, details_for, parse_overrides
+            (``models.details``, validated there), the whole stored value:
+            ``overrides`` is every stored entry, the ones no row shows too.
+
+            ``price`` is the price a call is charged at
+            (kazma_core.model_prices.price_for: yours, free on your network,
+            the provider's list, Kazma's catalog), or None: not known, so a
+            daily dollar limit cannot count this model's calls. The Model
+            prices card, which kept your price apart, is gone (2026-12-05:
+            the two cards disagreed). ``override`` is what you set for the
+            row (kazma_core.model_details.owner_details), and ``inherited``
+            the fields of it kept under the bare model name. A save goes
+            through ``PUT /api/settings/model-details``."""
+            from kazma_core.model_details import (
+                CATALOG_AS_OF,
+                OVERRIDES_KEY,
+                PRICE_FIELDS,
+                details_for,
+                owner_details,
+                parse_overrides,
+            )
+            from kazma_core.model_prices import MAX_PRICE_PER_1M, price_for
             from kazma_core.model_registry import get_model_registry
             from kazma_core.models.options import model_options
 
@@ -556,16 +525,77 @@ class SettingsRouterBuilder:
                 row = registry.get_provider(o["provider"]) or {}
                 known = details_for(o["provider"], o["model"], preset=str(row.get("preset") or ""),
                                     store=config_store)
+                # The address the client is built with (the registry's own
+                # resolution), never the row's stored one: they differ for a
+                # row the registry resolves (2026-12-05 review).
+                try:
+                    base_url = registry.resolve_provider_credentials(o["provider"])[0]
+                except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError):
+                    base_url = str(row.get("base_url") or "")
+                price = price_for(o["provider"], str(base_url or ""), o["model"],
+                                  store=config_store, details=known)
+                ref, bare = o["ref"].lower(), str(o["model"]).lower()
+                own = overrides.get(ref) or {}
                 rows.append({
                     "ref": o["ref"], "provider": o["provider"], "provider_label": o["provider_label"], "model": o["model"],
-                    "local": o["local"], **known.as_dict(),
-                    "override": overrides.get(o["ref"].lower()) or overrides.get(o["model"].lower()) or {},
+                    "local": o["local"], "served": o.get("served", True), **known.as_dict(),
+                    "price": None if price is None else {
+                        "input": price.input_per_1m, "output": price.output_per_1m,
+                        "cached_input": price.cached_input_per_1m, "source": price.source},
+                    "override": owner_details(o["provider"], o["model"], overrides=overrides),
+                    # What the row shows of your values under the bare model
+                    # name (they apply at every provider): a save moves them
+                    # under this row's provider:model.
+                    "inherited": sorted(f for f in (overrides.get(bare) or {}) if f not in own
+                                        and (f not in PRICE_FIELDS or "input_per_1m" not in own)
+                                        ) if bare != ref else [],
                     # Calls in the last 30 days: the card lists these first,
                     # with the default and the models you changed.
                     "used": int(used.get(o["model"]) or 0),
                 })
-            return {"key": OVERRIDES_KEY, "models": rows, "catalog_as_of": CATALOG_AS_OF,
-                    "default": listed["default"]}
+            return {"key": OVERRIDES_KEY, "models": rows, "overrides": overrides, "catalog_as_of": CATALOG_AS_OF,
+                    "price_max": MAX_PRICE_PER_1M, "default": listed["default"]}
+
+        @router.put("/api/settings/model-details")
+        def api_put_model_details(req: ModelDetailsChanges) -> dict[str, Any]:
+            """Save the Model details rows the owner changed: ``{"changes":
+            [{"provider", "model", "values": {field: value, or null to
+            clear}}]}`` -- only the fields changed, merged into what is
+            stored now inside one ``atomic_update``
+            (kazma_core.model_details.apply_row_changes), so a field the
+            page did not change is never written back from it (another tab,
+            a restore since the page loaded). What a row shows is what its
+            save changes: the fields it inherited from the bare model name
+            move under ``provider:model``, each other row that inherited
+            them keeping them as its own. The result is checked like any
+            save of ``models.details``; more than ``MAX_OWNER_PRICES``
+            models is refused only when the save adds one (a fold of the old
+            prices may have passed it, and a save must still change what is
+            there)."""
+            from kazma_core.model_details import OVERRIDES_KEY, apply_row_changes
+            from kazma_core.model_registry import get_model_registry
+            from kazma_core.models.options import model_options
+            from kazma_core.settings_validation import MAX_OWNER_PRICES, model_details_entries
+
+            refused = install_writer_refusal(OVERRIDES_KEY)
+            if refused:
+                raise HTTPException(status_code=400, detail=refused)
+            changes = [c.model_dump() for c in req.changes]
+            rows = [(str(o["provider"]), str(o["model"]))
+                    for o in model_options(get_model_registry(), details=False)["options"]]
+
+            def update(current: Any) -> dict[str, Any]:
+                before = model_details_entries(current or {})
+                after = model_details_entries(apply_row_changes(before, changes, rows))
+                if len(after) > MAX_OWNER_PRICES and len(after) > len(before):
+                    raise SettingRejected(f"At most {MAX_OWNER_PRICES} models can have details.")
+                return after
+
+            try:
+                config_store.atomic_update(OVERRIDES_KEY, update, category="models")
+            except SettingRejected as exc:
+                raise HTTPException(status_code=400, detail=validation_error(exc)) from None
+            return {"status": "ok"}
 
         # The outside watch (Kazma Watch) moved to Settings -> Alerts, which
         # reads it through GET /api/settings/alerts (settings_alerts.py, the
@@ -577,7 +607,9 @@ class SettingsRouterBuilder:
             (``agent/chat_reasoning.py``), the levels the page offers, what
             the active provider takes of it (``takes``: every level, Off
             only, or nothing) and whether the chosen level reaches it
-            (``applies``)."""
+            (``applies``); and whether the web chat shows the model's
+            thinking text (``show_thinking``, ``agent/show_thinking.py``),
+            on the same card."""
             from kazma_core.agent.chat_reasoning import (
                 CHAT_REASONING_KEY,
                 LEVELS,
@@ -586,7 +618,10 @@ class SettingsRouterBuilder:
                 parse_level,
             )
 
+            from kazma_core.agent.show_thinking import SHOW_THINKING_KEY, parse_show
+
             level = parse_level(config_store.get(CHAT_REASONING_KEY, "default")) or "default"
+            shown = bool(parse_show(config_store.get(SHOW_THINKING_KEY, False)))
             provider, takes = "", "none"
             try:
                 from kazma_core.model_registry import get_model_registry
@@ -600,9 +635,10 @@ class SettingsRouterBuilder:
             except (ImportError, AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
                 logger.warning("[settings] chat reasoning: cannot read the active provider (%s)",
                                type(exc).__name__)
-                return {"level": level, "levels": list(LEVELS), "provider": "", "applies": None, "takes": None}
+                return {"level": level, "levels": list(LEVELS), "provider": "", "applies": None, "takes": None,
+                        "show_thinking": shown}
             return {"level": level, "levels": list(LEVELS), "provider": provider,
-                    "applies": level_applies(level, takes), "takes": takes}
+                    "applies": level_applies(level, takes), "takes": takes, "show_thinking": shown}
 
         @router.get("/api/settings/containers")
         def api_get_containers() -> dict[str, Any]:
@@ -853,11 +889,12 @@ class SettingsRouterBuilder:
 
                 try:
                     remote = rclone_policy.validate_remote(remote)
-                except ValueError as exc:
-                    return {"ok": False, "error": validation_error(exc)}
-                import shutil as _shutil
+                except rclone_policy.RemoteRefused as exc:
+                    return {"ok": False, "error": refusal_message(exc)}
                 import asyncio as _aio
-                rclone = _shutil.which("rclone")
+                from kazma_core.host_programs import find as _find_program
+
+                rclone = await _aio.to_thread(_find_program, "rclone")
                 if not rclone:
                     return {"ok": False, "error": "rclone is not installed. Use a native provider instead."}
                 import subprocess as _sp
@@ -969,6 +1006,118 @@ class SettingsRouterBuilder:
             from kazma_core.backup.folder_copy import test_folder
 
             return test_folder(str(req.get("path") or ""))
+
+        # ── The encrypted cloud copy (backup.encrypted_cloud) ─────────────────
+        @router.get("/api/settings/backup/encrypted-cloud")
+        def api_get_encrypted_cloud() -> dict[str, Any]:
+            """The encrypted cloud copy's switch and where it stands: its
+            bucket, the last copy, where the WAL archive's copy goes now,
+            what still leaves the machine unencrypted, the last restore
+            drill. Reads settings and the setup record, never the network."""
+            from kazma_core.backup.encrypted_cloud import page_state
+            from kazma_core.backup.restore_drill import cloud_drill_running
+
+            out = page_state()
+            out["drill_running"] = cloud_drill_running()
+            return out
+
+        @router.put("/api/settings/backup/encrypted-cloud")
+        async def api_set_encrypted_cloud(req: dict[str, Any]) -> dict[str, Any]:
+            """Save the encrypted cloud copy's switch and the passphrase answer
+            (:func:`_save_encrypted_cloud`, in a worker thread: it asks the
+            bucket). Switched on now, the WAL archive's first encrypted copy
+            is sent at once, in the background (``wal_archive.push_encrypted_now``),
+            not at the next sweep: the restore proof the page offers next
+            reads it (2026-12-05). The answer never waits for it, and a copy
+            that fails is said and alerted by the push itself."""
+            from kazma_core.background import spawn_background
+
+            out, turned_on = await asyncio.to_thread(_save_encrypted_cloud, req)
+            if turned_on:
+                from kazma_core.backup.wal_archive import push_encrypted_now
+
+                async def _first_wal_copy() -> None:
+                    await asyncio.to_thread(push_encrypted_now)
+
+                spawn_background(_first_wal_copy(), name="encrypted-cloud-first-wal-copy")
+            return out
+
+        def _save_encrypted_cloud(req: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+            """Save the encrypted cloud copy's switch (``enabled``) and the
+            owner's answer that a copy of the backup passphrase is kept off
+            this machine (``passphrase_offsite``), together, each checked
+            before either is written.
+
+            On needs the passphrase kept off this machine, a bucket (the S3 /
+            Backblaze B2 card's key, secret and bucket) that takes a write,
+            restic, and a repository there that the passphrase opens (or none
+            yet): switching on stops the WAL archive's plain copy at once, so
+            a copy that cannot work is refused with a code the page words
+            (``encrypted_cloud.switch_on_problem``; it asks the bucket).
+
+            Returns the page's state and whether this save switched the copy
+            on (it was off): then its time is kept with the switch
+            (``encrypted_cloud.SWITCHED_ON_KEY``, the drill's WAL window).
+            Blocking: run in a worker thread."""
+            import time
+
+            from kazma_core.backup import encrypted_cloud
+            from kazma_core.backup.restic_repo import PASSWORD_OFFSITE_ACK_KEY
+            from kazma_core.config_store import get_config_store as _gcs
+
+            fields = {"enabled": encrypted_cloud.ENABLED_KEY, "passphrase_offsite": PASSWORD_OFFSITE_ACK_KEY}
+            if not any(field in req for field in fields):
+                raise HTTPException(status_code=400, detail={
+                    "code": "nothing", "message": "Say whether the encrypted cloud copy is on (enabled)."})
+            values: dict[str, Any] = {}
+            try:
+                for field, key in fields.items():
+                    if field in req:
+                        values[key], _category = validate_setting(key, req[field])
+            except SettingRejected as exc:
+                raise HTTPException(status_code=400, detail=validation_error(exc)) from None
+            if values.get(encrypted_cloud.ENABLED_KEY):
+                problem = encrypted_cloud.switch_on_problem(passphrase_offsite=values.get(PASSWORD_OFFSITE_ACK_KEY))
+                if problem:
+                    raise HTTPException(status_code=400, detail={
+                        "code": problem,
+                        "message": "The encrypted cloud copy cannot be switched on yet: Test shows why.",
+                    })
+            writes = [(key, value, "backups") for key, value in values.items()]
+            turned_on = bool(values.get(encrypted_cloud.ENABLED_KEY)) and not encrypted_cloud.switched_on()
+            if turned_on:
+                writes.append((encrypted_cloud.SWITCHED_ON_KEY, time.time(), "system"))
+            _gcs().batch_set(writes)
+            return {"status": "ok", **encrypted_cloud.page_state()}, turned_on
+
+        @router.post("/api/settings/backup/encrypted-cloud/test")
+        def api_test_encrypted_cloud() -> dict[str, Any]:
+            """Check the encrypted cloud copy, saving nothing: restic, the
+            passphrase, the bucket with its key and secret, a probe written
+            and removed under the repository's ``locks/``, the repository
+            itself and its newest copy."""
+            from kazma_core.backup.encrypted_cloud import test
+
+            return test()
+
+        @router.post("/api/settings/backup/encrypted-cloud/drill",
+                     dependencies=[Depends(rate_limit("backup", 3))])
+        async def api_drill_encrypted_cloud() -> dict[str, Any]:
+            """Prove a restore of the encrypted cloud copy, in the background:
+            its newest backup restored from the bucket into a scratch folder
+            and checked (``restore_drill.run_cloud_drill``). The page polls
+            the GET above for the verdict."""
+            from kazma_core.background import spawn_background
+            from kazma_core.backup.restore_drill import cloud_drill_running, run_cloud_drill
+
+            if cloud_drill_running():
+                return {"started": False, "running": True}
+
+            async def _drill() -> None:
+                await asyncio.to_thread(run_cloud_drill)
+
+            spawn_background(_drill(), name="encrypted-cloud-drill")
+            return {"started": True, "running": True}
 
         @router.post("/api/settings/backup/folder/browse")
         def api_browse_backup_folder(req: dict[str, Any]) -> dict[str, Any]:
@@ -1109,9 +1258,18 @@ class SettingsRouterBuilder:
         @router.get("/api/settings/embedder")
         def api_get_embedder() -> dict[str, Any]:
             """Get embedder status: effective config, persisted override,
-            live singleton state, DB vector-space composition, presets."""
-            from kazma_core.memory.embedder import get_embedder_status
-            from kazma_core.memory.reembed import embedding_version_counts, get_rebuild_status
+            live singleton state, DB vector-space composition, the Standard
+            and Light profiles with what a switch re-embeds, the machine's
+            suggestion, presets."""
+            from kazma_core.memory.backends import get_backends_cfg, pgvector_table
+            from kazma_core.memory.embedder import get_embedder_status, local_model_downloaded
+            from kazma_core.memory.embedding_profiles import (
+                PROFILES,
+                chosen_before,
+                describe_profiles,
+                suggest_profile,
+            )
+            from kazma_core.memory.reembed import embedding_version_counts, get_rebuild_status, rebuild_counts
 
             status = get_embedder_status()
             store = _get_sm().get_embedder_settings()
@@ -1121,11 +1279,37 @@ class SettingsRouterBuilder:
                 db = embedding_version_counts()
             except Exception:
                 logger.debug("[Settings] embedder version counts failed", exc_info=True)
+            config = status.get("config", {})
+            # What a switch to each size re-embeds (the rebuild's own filter,
+            # read only) and whether its model must be downloaded first.
+            rows: dict[str, int | None] = {}
+            for name, profile in PROFILES.items():
+                counted = rebuild_counts(profile.model, profile.dim)
+                rows[name] = None if counted is None else sum(counted.values())
+            downloaded = {name: local_model_downloaded(p.model) for name, p in PROFILES.items()}
+            # Whether a model was chosen before (setup's own answer, §35): the
+            # guide picks the suggestion only when none was.
+            try:
+                before = chosen_before()
+            except (OSError, RuntimeError):
+                logger.warning("[Settings] whether a memory model was chosen could not be read", exc_info=True)
+                before = None
+                unread = True
+            else:
+                unread = False
             return {
-                "config": status.get("config", {}),
+                "chosen_before": (
+                    {"profile": before.profile, "model": before.model, "why": before.why} if before
+                    else ({"profile": "", "model": "", "why": "unread"} if unread else None)),
+                "config": config,
                 "store": store,
                 "active": status.get("active"),
                 "db": db,
+                "profiles": describe_profiles(config, rows, active=status.get("active"), downloaded=downloaded),
+                "suggestion": suggest_profile(),
+                # Memory's vectors also kept in Postgres: that table keeps its
+                # size, and a switch stops it until it names a new table.
+                "pgvector_table": pgvector_table(get_backends_cfg()),
                 "rebuild": get_rebuild_status(),
                 "presets": [
                     {"model": "BAAI/bge-m3", "dim": 1024, "label": "BAAI/bge-m3 — multilingual (recommended)", "note": "multilingual_recommended", "multilingual": True},
@@ -1156,7 +1340,7 @@ class SettingsRouterBuilder:
             whose model version differs from the configured model)."""
             import asyncio
 
-            from kazma_core.memory.embedder import get_embedding_model_name
+            from kazma_core.memory.embedder import get_embedding_model_name, pending_model_switch
             from kazma_core.memory.reembed import (
                 REBUILD_STATUS_KEY,
                 get_rebuild_status,
@@ -1171,9 +1355,14 @@ class SettingsRouterBuilder:
             def _write(status: dict[str, Any]) -> None:
                 _get_sm()._cs.set(REBUILD_STATUS_KEY, status, category="embedding")
 
-            def _claim() -> str | None:
+            def _claim() -> str | dict[str, Any] | None:
                 if get_rebuild_status().get("state") == "running":
                     return None
+                # A saved model waiting for the restart: a rebuild now would
+                # re-embed with the running one (reembed.RestartFirst).
+                pending = pending_model_switch()
+                if pending is not None:
+                    return pending
                 name = get_embedding_model_name()
                 _write({
                     "state": "running",
@@ -1189,6 +1378,8 @@ class SettingsRouterBuilder:
             model = await asyncio.to_thread(_claim)
             if model is None:
                 return {"status": "already", "detail": "A rebuild is already running."}
+            if isinstance(model, dict):
+                return {"status": "restart_first", **model}
 
             def _progress(done: int, total: int) -> None:
                 _write({
@@ -1899,7 +2090,8 @@ class SettingsRouterBuilder:
 
             root = installed_project_root() or get_project_root()
             with read_only_diagnostic("/api/security/hardening"):
-                report = asyncio.run(SecurityHardeningRunner(root).run_all_checks())
+                report = run_coroutine_sync(SecurityHardeningRunner(root).run_all_checks(),
+                                            name="kazma-hardening-report")
             return _security_hardening_payload(report)
 
         @router.get("/api/divisions/status")
@@ -2008,7 +2200,7 @@ class SettingsRouterBuilder:
             )
 
             try:
-                results = asyncio.run(scan_skill_manifests())
+                results = run_coroutine_sync(scan_skill_manifests(), name="kazma-skill-advisories")
             except DependencyQueryError as exc:
                 # AUD-102: OSV's transport error is logged, not returned.
                 return {"status": "error", "error": safe_error(exc), "results": []}

@@ -317,7 +317,9 @@ def _tool_case(name: str) -> Callable[[Matrix], None]:
             for n, kwargs in enumerate([*gate.TOOL_CALLS[name], *THEIR_IDS[name]]):
                 root = gate._fresh(ctx, f"tool{n}")
                 before = gate._beta_rows(root)
-                with scope.bind_scope(SPACE_A, matrix.account_a):
+                from tests._forget_approval import approved_card
+
+                with scope.bind_scope(SPACE_A, matrix.account_a), approved_card(name, kwargs, tenant_id=SPACE_A):
                     answer = str(answer_now(tool, **kwargs))
                 assert gate._beta_rows(root) == before, f"{name}({kwargs}) changed space beta's rows"
                 shown = answer

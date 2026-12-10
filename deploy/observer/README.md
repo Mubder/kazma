@@ -155,6 +155,10 @@ owner's credentials; Kazma never holds them.
    npx wrangler secret put HEALTHCHECKS_URL
    ```
 
+   Two more are optional, for problem reports ([below](#problem-reports)):
+   `REPORTS_TELEGRAM_CHAT_ID` (a chat for reports alone) and
+   `REPORTS_EMAIL_TO` (an address for reports alone).
+
    `PAIRING_TOKEN` is any random string of 32 characters or more (for
    example `openssl rand -hex 32`); keep it, `kazma observer pair` asks for
    it.
@@ -248,14 +252,48 @@ The owner's part, once:
 Kazma's **?**, `kazma report` and `/report` send to `POST /v1/report` here by
 default (`src/reports.js`, Kazma's `kazma_core/support/problem_report.py`):
 JSON of kind `kazma-problem-report`, at most 64 KB, five an hour from one
-address and 300 a day in all, kept 180 days. The owner is told on Kazma
-Watch's channels (at most 30 a day). `GET /reports` lists them and
-`/reports/<number>` shows one, behind the same Access application as the
-status page (it covers everything but `/v1/*`) and the Worker's own check of
-its token. A sender's address is kept only as an HMAC, to count. The
-`problem_reports` table is in `schema.sql`: apply it with
-`npx wrangler d1 execute kazma-observer --remote --file=schema.sql` before
-deploying the Worker that reads it.
+address and 300 a day in all, kept 180 days. A sender's address is kept only
+as an HMAC, to count.
+
+**Each report reaches the developer** (at most 30 a day are sent on):
+
+- **Email**, subject `Kazma problem report <number> (<version>)`: the
+  person's words, the version and commit, the system, where it was asked
+  from, the last five error lines, and the link
+  `https://status.kazma.ai/reports/<number>`. Every part of it is the
+  sender's text, so it is plain text, one line per part, with control and
+  direction characters taken out and links and addresses made inert
+  (`https[:]//evil[.]example`, `(at)`); the report's own link is the only
+  live one. It goes to `REPORTS_EMAIL_TO` when set, else the address Kazma's
+  Settings -> Alerts gave Kazma Watch (the newest any paired install told),
+  else `EMAIL_TO`. It needs the email setup of step 8.
+- **Telegram**, through the same bot: the report's number, that anyone can
+  send one and nothing in it is checked, the person's words on one line,
+  then `Open it: https://status.kazma.ai/reports/<number>`. It goes to
+  `REPORTS_TELEGRAM_CHAT_ID` when set (a chat for reports alone), else
+  `TELEGRAM_CHAT_ID`, the alerts chat.
+
+```bash
+npx wrangler secret put REPORTS_TELEGRAM_CHAT_ID   # optional
+npx wrangler secret put REPORTS_EMAIL_TO           # optional
+```
+
+**The reports page.** `GET /reports` and `/reports/<number>` are behind the
+same Access application as the status page (it covers everything but
+`/v1/*`) and the Worker's own check of its token. Reports with the same top
+error (the newest error line, its numbers, ids, quoted text and paths written
+alike) are one group, with a count; groups and reports are newest first.
+Each report is new, seen or done: its buttons post to
+`/reports/<number>/status`, which needs Access, this page's own origin
+(`Origin`, and `Sec-Fetch-Site` when sent) and the page's form token (an
+HMAC of the person and the report, keyed by `PAIRING_TOKEN`).
+
+The `problem_reports` and `report_triage` tables are in `schema.sql`: apply
+it with `npx wrangler d1 execute kazma-observer --remote --file=schema.sql`
+before deploying the Worker that reads them. Every statement in it is
+idempotent; the triage is a table of its own, not new columns, so applying
+the file again never fails. A report kept before it is "new", its group read
+from its body.
 
 ## Tests
 

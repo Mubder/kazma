@@ -72,7 +72,10 @@
       <div class="stat-tile-value" id="metric-cost">{{ cost_text }}</div>
       <div class="dash-tile-sub" id="metric-headroom">${{ "%.4f"|format(cost_headroom) }} {{ t('dashboard.headroom') }}</div>
     </div>
-    <div class="stat-tile tone-accent" id="spend-today-card">
+    {# The install's spend, its charts and its answer quality are the admin's
+       (their handlers ask): hidden on a member's page, whose script asks
+       none of them (2026-12-05). #}
+    <div class="stat-tile tone-accent" id="spend-today-card" style="{{ '' if (install_settings_here is not defined or install_settings_here()) else 'display:none;' }}">
       <div class="stat-tile-icon"><span class="ki" data-icon="trending-up" aria-hidden="true"></span></div>
       <div class="stat-tile-label">{{ t('dashboard.spend_today') }}</div>
       <div class="stat-tile-value" id="metric-spend-today">—</div>
@@ -134,7 +137,7 @@
   </section>
 
   <!-- ── Charts Row ── -->
-  <div class="charts-row dash-grid-2">
+  <div class="charts-row dash-grid-2" style="{{ '' if (install_settings_here is not defined or install_settings_here()) else 'display:none;' }}">
     <section class="card chart-card" aria-labelledby="token-chart-title">
       <div class="card-header">
         <h2 id="token-chart-title" class="card-title">{{ t('dashboard.tokens_over_time') }}</h2>
@@ -192,18 +195,20 @@
           <summary>{{ t('runs.history_title') }}</summary>
           <div id="runs-history-list" class="runs-incidents"></div>
         </details>
+        {% if (install_settings_here is not defined or install_settings_here()) %}{# one setting of the install's #}
         <details id="runs-runbooks" class="runs-fold">
           <summary>{{ t('runs.runbooks_title') }}</summary>
           <p class="runs-note">{{ t('runs.runbooks_hint') }}</p>
           <div id="runs-runbook-list" class="runs-runbook-list"></div>
         </details>
+        {% endif %}
       </div>
     </section>
   </div>
 
   <!-- ── Answer quality + Knowledge crawls ── -->
   <div class="dash-grid-2">
-    <section class="card dash-section" aria-labelledby="answer-quality-title">
+    <section class="card dash-section" aria-labelledby="answer-quality-title" style="{{ '' if (install_settings_here is not defined or install_settings_here()) else 'display:none;' }}">
       <div class="card-header">
         <div class="dash-card-heading">
           <h2 id="answer-quality-title" class="card-title">{{ t('dashboard.quality_title') }}</h2>
@@ -293,7 +298,9 @@
   </script>
 
   <!-- ── Recent chats (Session Management: show 5, expand rest) ── -->
-  <section class="card dash-section" aria-labelledby="sessions-title">
+  {# Every chat's checkpoints (/api/sessions) are the admin's: hidden on a
+     member's page, whose script asks nothing (2026-12-05). #}
+  <section class="card dash-section" aria-labelledby="sessions-title" style="{{ '' if (install_settings_here is not defined or install_settings_here()) else 'display:none;' }}">
     <div class="card-header">
       <div class="dash-card-heading">
         <h2 id="sessions-title" class="card-title">{{ t('dashboard.session_management') }}</h2>

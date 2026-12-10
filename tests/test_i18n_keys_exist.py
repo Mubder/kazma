@@ -110,3 +110,65 @@ def test_negative_control_a_missing_key_is_caught() -> None:
         "synthetic.html: memory.pg.no_such_key_2026 is not in the catalog",
         "synthetic.js: settings.no_such_key_2026 is not in the catalog",
     ]
+
+
+# ── Every t('...') literal in a template, whatever its shape (2026-12-04) ──
+#
+# The scan above checks only a dotted key of a known namespace. A rename that
+# turned ``t('ide.chat')`` into ``t('ide-chat')`` (the resizable columns'
+# ids) passed it: a dashed key is no key's shape, so it was never read, and
+# the IDE's Chat button and the Swarm workers tile showed the raw text in
+# both languages. Inside a Jinja expression (``{{ ... }}``, ``{% ... %}``)
+# ``t`` is the catalog's call and nothing else, so EVERY literal it is given
+# there is held here. An Alpine expression's ``t()`` is a component's own
+# helper (x_datasets' ``t('reviewed')`` prefixes its namespace), and a
+# script's comment is not a call: both are outside Jinja and not read.
+
+_TEMPLATE_T = re.compile(r"""(?<![\w$.])t\(\s*(['"])([^'"\n]+)\1\s*[,)]""")
+
+
+_JINJA = re.compile(r"\{\{.*?\}\}|\{%.*?%\}", re.S)
+
+
+def template_t_literals(text: str) -> list[str]:
+    """Every whole literal a template's Jinja expressions pass to ``t(...)``."""
+    return [m.group(2) for block in _JINJA.findall(text) for m in _TEMPLATE_T.finditer(block)]
+
+
+def missing_template_literals(sources: list[tuple[str, str]], translations: dict) -> list[str]:
+    out = []
+    for name, text in sources:
+        if not name.endswith(".html"):
+            continue
+        for key in sorted(set(template_t_literals(text))):
+            entry = translations.get(key)
+            if not entry:
+                out.append(f"{name}: t({key!r}) is not in the catalog")
+            elif not entry.get("en") or not entry.get("ar"):
+                out.append(f"{name}: t({key!r}) lacks English or Arabic")
+    return out
+
+
+def test_every_t_literal_in_a_template_is_in_the_catalog() -> None:
+    from kazma_ui.i18n import TRANSLATIONS
+
+    sources = _sources()
+    seen = sum(len(template_t_literals(t)) for n, t in sources if n.endswith(".html"))
+    assert seen > 1000, seen
+    problems = missing_template_literals(sources, TRANSLATIONS)
+    assert not problems, f"{len(problems)} t() literals name no key:\n  " + "\n  ".join(problems)
+
+
+def test_negative_control_a_dashed_template_key_is_caught() -> None:
+    from kazma_ui.i18n import TRANSLATIONS
+
+    sources = [("synthetic.html", "<button>{{ t('ide-chat') }}</button>"
+                                  "<div>{{ t('swarm-workers') }}</div><p>{{ t('ide.chat') }}</p>"
+                                  "<i>{{ KazmaIcons.t('x-y') }}</i>"
+                                  "<small x-text=\"t('reviewed')\"></small>"
+                                  "{% set label = t('no-such-key') %}")]
+    assert missing_template_literals(sources, TRANSLATIONS) == [
+        "synthetic.html: t('ide-chat') is not in the catalog",
+        "synthetic.html: t('no-such-key') is not in the catalog",
+        "synthetic.html: t('swarm-workers') is not in the catalog",
+    ]

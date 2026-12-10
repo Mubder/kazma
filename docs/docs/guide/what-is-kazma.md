@@ -138,7 +138,7 @@ quiet, then stops Kazma, installs the update and starts it again.
   a token. Reading the history and diffs needs no approval.
 - Code search across the repository (ripgrep plus symbols).
 - You can steer a running task with `/steer`, abort it, plan first with
-  `/plan` and run long missions with `/long`.
+  `/plan`, and choose a task budget with `/long` or `/unrestricted`.
 - You can rewind a conversation, or branch it, from any earlier step with
   `/replay` and `/fork` ([Time travel](time-travel-and-replay.md)).
 

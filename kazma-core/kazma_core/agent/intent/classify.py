@@ -16,6 +16,7 @@ from kazma_core.agent.intent.types import (
     RouteKind,
     TurnDecision,
 )
+from kazma_core.safety.prompt_fence import format_untrusted_block
 
 __all__ = ["classify_turn", "classify_turn_sync"]
 
@@ -133,6 +134,8 @@ def classify_turn_sync(
         acts=acts,
         entities=entities,
         registry=get_registry(),
+        request=text,
+        first_pass_acts=acts,
     )
 
     _record_decision_metrics(route, acts)
@@ -179,6 +182,9 @@ async def classify_turn(
 
     acts = detect_acts(text, attachments)
     acts = _merge_command_acts(acts, command)
+    # The whole message's acts, kept: the refinement below reads only its
+    # first 500 characters and may keep one act of several.
+    first_pass_acts = acts
 
     entities = await asyncio.to_thread(resolve_entities, text=text, attachments=attachments, acts=acts)
 
@@ -214,6 +220,8 @@ async def classify_turn(
         acts=acts,
         entities=entities,
         registry=get_registry(),
+        request=text,
+        first_pass_acts=first_pass_acts,
     )
 
     # F3: record production-path decisions too (was sync-only before).
@@ -245,12 +253,16 @@ async def _refine_acts_llm(
     import json
 
     valid_kinds = {k.value for k in ActKind}
+    # Fenced, with no raw fallback (the review of 11c71cf8a): the request
+    # reaches the model only inside the fence. A fence that fails keeps
+    # tier 1's acts, said (the recheck of 91d994d72): raised here, the
+    # supervisor dropped the whole decision.
     try:
-        from kazma_core.safety.prompt_fence import format_untrusted_block
-
         request_block = format_untrusted_block(text[:500], source="intent_classifier")
-    except Exception:
-        request_block = f"Request: {text[:500]}"
+    except Exception as exc:  # noqa: BLE001 - tier 1's acts stand; the refinement is skipped
+        logger.warning("[intent] the request could not be fenced (%s); tier 1's acts kept",
+                       type(exc).__name__)
+        return current_acts
     prompt = (
         "Classify this user request. Reply with JSON only:\n"
         '{"acts": [{"kind": "document_generate|document_intel|research|research_deep|'
@@ -264,10 +276,16 @@ async def _refine_acts_llm(
     from kazma_core.agent.chat_reasoning import _reasoning_kwargs_for
 
     try:
-        resp = await asyncio.wait_for(
-            llm.chat([{"role": "user", "content": prompt}], tools=None, **_reasoning_kwargs_for(llm, "off")),
-            timeout=4.0,
-        )
+        from kazma_core.agent.supervisor_watchdog import heartbeat_ticker
+        from kazma_core.bounded_cancel import wait_for_bounded
+        from kazma_core.llm_stream import _resolve_stream_thread
+
+        async with heartbeat_ticker(_resolve_stream_thread(None), "model", deadline_s=4.0):
+            resp = await wait_for_bounded(
+                llm.chat([{"role": "user", "content": prompt}], tools=None, **_reasoning_kwargs_for(llm, "off")),
+                timeout=4.0,
+                what="intent_classify llm.chat",
+            )
         content = (getattr(resp, "content", "") or "").strip()
         # Extract JSON
         start = content.find("{")

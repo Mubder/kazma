@@ -29,6 +29,23 @@
         STEPS: STEPS,
         DRAFT_FIELDS: DRAFT_FIELDS,
 
+        /** Which of a saved provider's models are ticked at first: the ones
+         *  chosen already; else its preset's starters that it lists (Google
+         *  Agent Platform: the cheap, good ones, not a retired one), with
+         *  the model that was tried; else every one of a short list. */
+        shownAtFirst(all, chosen, starters, tried) {
+            var list = (all || []).map(String);
+            var picked = (chosen || []).map(String);
+            var start = (starters || []).map(String).filter(function (m) { return list.indexOf(m) !== -1; });
+            var shown = {};
+            list.forEach(function (m) {
+                if (picked.length) shown[m] = picked.indexOf(m) !== -1;
+                else if (start.length) shown[m] = start.indexOf(m) !== -1 || m === tried;
+                else shown[m] = list.length <= 12 || m === tried;
+            });
+            return shown;
+        },
+
         empty() {
             return {
                 open: false, step: 1, resumed: false, query: "", preset: "", endpoint: "", customUrl: "", values: {},
@@ -532,7 +549,7 @@
                 const code = String(data.error_code || data.code || detail.code || '');
                 if (code === 'unreachable_kazma') return _k('settings.setup.err_kazma', 'Kazma did not answer. Try again.');
                 const said = data.error || detail.message || (typeof data.detail === 'string' ? data.detail : '') || ('HTTP ' + answer.status);
-                const vars = { project: data.project || '', model: data.chat_model || data.model || '' };
+                const vars = { project: data.project || '', model: data.chat_model || data.model || '', location: data.location || '' };
                 return code ? _k('settings.provider_check.' + code, said, vars) : said;
             },
 
@@ -791,10 +808,7 @@
                 this.hubSelectedProvider = name;
                 const row = this.hubProviders.find(p => p.name === name);
                 const chosen = (row && row.selected_models) || [];
-                const all = this.setupShownList();
-                const shown = {};
-                all.forEach(m => { shown[m] = chosen.length ? chosen.indexOf(m) !== -1 : (all.length <= 12 || m === s.model); });
-                s.shown = shown;
+                s.shown = Logic.shownAtFirst(this.setupShownList(), chosen, this.setupPreset().starter_models, s.model);
                 await this.loadSetupBackups();
             },
 
@@ -882,6 +896,10 @@
                 // A row that is off but holds a key is the owner's to tick: its
                 // key would be put back in use.
                 this.tidy.merges.forEach(g => g.merge.forEach(m => { if (m.enabled || !m.keys) picked[m.name] = true; }));
+                // A row that is off and has no key does nothing: it is ticked
+                // to go. Nothing ticked left "rows to tidy" a list whose Tidy
+                // could not be pressed (the owner's three Qwen rows, 2026-12-04).
+                this.tidy.unused.forEach(u => { picked[u.name] = true; });
                 this.tidy.picked = picked;
             },
 

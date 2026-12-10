@@ -54,7 +54,10 @@ ROUTES = (
 )
 TOOLS = (
     "tool:context_info", "tool:discard_proposal", "tool:export_session", "tool:list_proposals",
-    "tool:save_proposal", "tool:task_ledger_update", "tool:update_scratchpad",
+    # read_my_chats: one's own chats from any surface (2026-12-07).
+    "tool:read_my_chats",
+    "tool:save_proposal", "tool:task_plan", "tool:update_scratchpad",
+    "tool:wait_for_child_run",
 )
 
 
@@ -101,23 +104,43 @@ def test_control_a_chat_store_with_one_space_shows_every_chat(matrix, monkeypatc
     _fails("GET /api/chat/sessions", matrix)
 
 
+def _steps_store_holds_nothing(monkeypatch) -> None:
+    """The steps' store as it was before 2026-12: every key it is handed."""
+    from kazma_core import time_travel
+
+    monkeypatch.setattr(time_travel, "keys_of_space",
+                        lambda keys, space_id=None: [str(k) for k in dict.fromkeys(keys or ()) if k])
+
+
 def test_control_without_the_refusal_a_chat_delete_takes_anothers_steps(matrix, monkeypatch) -> None:
     """Time Travel steps are kept by id alone. A delete of an id the space's
-    store does not hold went on to delete the steps saved under it."""
+    store does not hold went on to delete the steps saved under it. Since
+    2026-12 the steps' store holds its keys to the space itself too
+    (``threads.keys_of_space``), so both are taken out here."""
     from kazma_ui import sse_chat
 
     CASES["DELETE /api/chat/sessions/{session_id}"].run(matrix)
     monkeypatch.setattr(sse_chat, "_not_this_spaces_chat", lambda session_id: False)
+    _steps_store_holds_nothing(monkeypatch)
     _fails("DELETE /api/chat/sessions/{session_id}", matrix)
+
+
+def test_without_the_route_refusal_the_steps_store_keeps_anothers_steps(matrix, monkeypatch) -> None:
+    """The second layer (2026-12): with the route's refusal out, the steps'
+    store still deletes nothing of another space's chat."""
+    from kazma_ui import sse_chat
+
+    monkeypatch.setattr(sse_chat, "_not_this_spaces_chat", lambda session_id: False)
+    CASES["DELETE /api/chat/sessions/{session_id}"].run(matrix)
 
 
 def test_control_without_the_plan_guard_a_plan_is_read_and_replaced(matrix, monkeypatch) -> None:
     from kazma_core.agent import task_ledger
 
-    CASES["tool:task_ledger_update"].run(matrix)
+    CASES["tool:task_plan"].run(matrix)
     monkeypatch.setattr(task_ledger, "thread_refusal", lambda thread_id: None)
     monkeypatch.setattr(task_ledger, "require_thread", lambda thread_id: None)
-    _fails("tool:task_ledger_update", matrix)
+    _fails("tool:task_plan", matrix)
 
 
 def test_control_a_task_store_with_no_space_answers_anothers_task(matrix, monkeypatch) -> None:
@@ -872,13 +895,17 @@ def test_not_enforced_the_checkpoint_store_takes_the_bound_tenants_file(matrix, 
     tt.run(run())
 
 
-def test_the_owners_room_keeps_its_name(matrix) -> None:
+def test_every_space_s_room_carries_its_mark_the_owners_too(matrix) -> None:
+    """Until 2026-12 the owner's rooms kept a bare name (``kazma-<chat>``),
+    so a chat id of ``<a member's mark>-<their chat>`` asked in the owner's
+    space was that member's room. Every space's room is now a digest of the
+    space, the person and the chat (tests/test_livekit_rooms.py)."""
     from kazma_core.voice.livekit import sanitize_room_name
     from kazma_ui.routes_voice import _livekit_room
 
-    assert _livekit_room("abc", sanitize_room_name) == "kazma-abc"
     with scope.bind_scope(OWNER_SPACE_ID, OWNER_ACCOUNT_ID):
-        assert _livekit_room("abc", sanitize_room_name) == "kazma-abc"
+        owners = _livekit_room("abc", sanitize_room_name)
     with matrix.as_a():
         room = _livekit_room("abc", sanitize_room_name)
-    assert room != "kazma-abc" and room.endswith("-abc")
+    assert owners != "kazma-abc" and room != owners
+    assert sanitize_room_name(owners) == owners and sanitize_room_name(room) == room

@@ -195,14 +195,13 @@ def test_chained_hitl_card_appends_below_previous() -> None:
     # position: every gate is a row in one region above the answer, so a
     # decision changes a label rather than moving the reply across it.
     tail = plan.split("var plan = [];", 1)[1]
-    i_head = tail.index("has.header")
-    i_work = tail.index("has.workbench")
-    i_appr = tail.index("kind: 'approvals'")
-    i_text = tail.index("has.text")
-    assert i_head < i_work < i_appr < i_text, (
-        "the declared region order changed — the approval group must sit "
-        "above the answer, and the answer must stay a sibling of it"
-    )
+    # Header, then the flow. Approvals are spliced immediately above the
+    # answer. There is no folded workbench. Gate state does not decide
+    # position (docs/plans/UNIFIED_TURN_BLOCK.md §3).
+    assert "has.header" in tail
+    assert "kind: 'workbench'" not in tail
+    assert "flow.splice(answerAt, 0" in tail
+    assert "kind: 'approvals'" in tail
     assert "settled[i]" not in tail and "pending[i]" not in tail, (
         "gates are being placed by state again; that is what moved the "
         "answer every time a gate was decided"
@@ -1526,19 +1525,33 @@ def test_ops_alert_channel_routing_and_adapter_page() -> None:
     assert "output-routing-card" in swarm_html  # pointer card remains
 
 
-def test_mcp_npx_probe_covers_nvm_windows() -> None:
-    """2026-09-03: this machine runs nvm-windows (NVM_SYMLINK=C:\nvm4w\nodejs)
-    — the canonical Program Files/npm probes missed it, so a server started
-    from a stale-PATH shell still lost the filesystem MCP server."""
+def _mcp_windows_npx_fallback() -> str:
+    """The MCP manager's Windows shim resolution, from the npx fallback to
+    the launch (the probe itself moved to ``host_programs`` on 6 Dec)."""
     src = (
         Path(__file__).resolve().parent.parent
         / "kazma-core" / "kazma_core" / "mcp" / "manager.py"
     ).read_text(encoding="utf-8")
-    probe = src.split("Probe the canonical Windows locations", 1)[1].split(
-        "if resolved:", 1
+    return src.split('if not resolved and command[0].lower() in ("npx", "npx.cmd"):', 1)[1].split(
+        "start_process_async(", 1
     )[0]
-    assert "NVM_SYMLINK" in probe
-    assert "nvm4w" in probe
+
+
+def test_mcp_npx_probe_covers_nvm_windows(monkeypatch) -> None:
+    """2026-09-03: this machine runs nvm-windows (NVM_SYMLINK=C:\nvm4w\nodejs)
+    — the canonical Program Files/npm probes missed it, so a server started
+    from a stale-PATH shell still lost the filesystem MCP server.
+
+    Since 6 Dec the MCP manager asks the one finder for npx
+    (``host_programs.find``), and the finder looks where ``NVM_SYMLINK``
+    names (C:\nvm4w only then: a drive-root folder any account can create,
+    the ClamAV review's L6)."""
+    from kazma_core import host_programs
+
+    assert 'asyncio.to_thread(_find_program, "npx")' in _mcp_windows_npx_fallback()
+    rule = host_programs._folders.__wrapped__  # the conftest hides this machine's folders
+    monkeypatch.setenv("NVM_SYMLINK", r"C:\nvm4w\nodejs")
+    assert Path(r"C:\nvm4w\nodejs") in rule("npx", "windows")
 
 
 def test_mcp_resolved_shim_prepends_its_dir_to_child_path() -> None:
@@ -1547,13 +1560,7 @@ def test_mcp_resolved_shim_prepends_its_dir_to_child_path() -> None:
     the stale-PATH server's environment, so the child couldn't resolve its
     own sibling. Resolving a shim must prepend its directory to the child
     PATH."""
-    src = (
-        Path(__file__).resolve().parent.parent
-        / "kazma-core" / "kazma_core" / "mcp" / "manager.py"
-    ).read_text(encoding="utf-8")
-    probe = src.split("Probe the canonical Windows locations", 1)[1].split(
-        "asyncio.create_subprocess_exec", 1
-    )[0]
+    probe = _mcp_windows_npx_fallback()
     assert 'env["PATH"] = (' in probe
     assert "_os.path.dirname(resolved)" in probe
 
@@ -1807,4 +1814,7 @@ def test_post_approve_attach_and_card_below_text() -> None:
     # A new pending gate is a row in the region above the answer, not a
     # slot below it. Declared, not computed — which is what this line was
     # really about; compareDocumentPosition is still banned above.
-    assert tail.index("kind: 'approvals'") < tail.index("has.text")
+    assert "flow.splice(answerAt, 0" in tail, (
+        "the approval group is no longer placed immediately above the answer"
+    )
+    assert "kind: 'approvals'" in tail

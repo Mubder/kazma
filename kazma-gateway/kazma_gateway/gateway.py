@@ -603,6 +603,60 @@ def _dropped_for_its_person(target_id: str) -> bool:
     return True
 
 
+#: The key a reply sent inside a person's work carries in its
+#: ``context_metadata``: whose work it is, ``[space, account]``. Kept with
+#: the reply in the outbox, so a later try asks again.
+TURN_OF_KEY = "kazma_turn_of"
+
+
+def _with_its_person(outbound: OutboundMessage) -> OutboundMessage:
+    """*outbound*, stamped with the person whose work it is: the scope bound
+    now, once Spaces is enforced. No I/O."""
+    from kazma_core.spaces.scope import current_scope, spaces_enforced
+
+    meta = outbound.context_metadata or {}
+    bound = current_scope() if spaces_enforced() else None
+    if bound is None or not bound.asker or not bound.space_id or TURN_OF_KEY in meta:
+        return outbound
+    return dataclasses.replace(outbound, context_metadata={**meta, TURN_OF_KEY: [bound.space_id, bound.asker]})
+
+
+def _its_person_left(outbound: OutboundMessage) -> bool | None:
+    """Whether a reply of a person's work is dropped because they may no
+    longer act in its space -- taken out, left, disabled, deleted, or the
+    space being erased (``identity.left_here``, 2026-12: a removed member's
+    running task still delivered its answer to their linked chat). None when
+    the identity store cannot say (the reply waits). Blocking."""
+    from kazma_core.spaces import identity
+    from kazma_core.spaces.scope import spaces_enforced
+
+    whose = (outbound.context_metadata or {}).get(TURN_OF_KEY)
+    if not spaces_enforced() or not isinstance(whose, (list, tuple)) or len(whose) != 2:
+        return False
+    try:
+        left = identity.left_here(identity.read_registry(), str(whose[0]), str(whose[1]))
+    except identity.IdentityUnavailable:
+        logger.warning("[Gateway] whether a reply's person is still in its space cannot be read; it waits")
+        return None
+    if left:
+        logger.info("[Gateway] a %s reply of a person no longer in its space was dropped",
+                    str(outbound.target_id).split(":", 1)[0])
+    return left
+
+
+async def _person_left(outbound: OutboundMessage) -> bool | None:
+    """:func:`_its_person_left`, off the loop; no store read for a reply
+    that names no person's work."""
+    if TURN_OF_KEY not in (outbound.context_metadata or {}):
+        return False
+    return await asyncio.to_thread(_its_person_left, outbound)
+
+
+def _waiting_for(left: bool | None) -> str:
+    """What a reply kept in the outbox waits for (its row's error)."""
+    return "waiting for the accounts store" if left is None else "waiting for the chat-app links"
+
+
 def _links_unknown() -> bool:
     """Whether, once Spaces is enforced, the chat-app links were never read
     (memory): a reply then waits in the outbox rather than go to a chat that
@@ -940,20 +994,25 @@ class GatewayManager:
             return False
 
         platform = outbound.target_id.split(":", 1)[0]
-        if _links_unknown():
-            # Not yet known whether this chat is still linked: kept for the
-            # outbox's next pass (a durable reply), never sent on a guess.
+        outbound = _with_its_person(outbound)
+        left = await _person_left(outbound)
+        if _links_unknown() or left is None:
+            # Not yet known whether this chat is still linked, or its person
+            # still in the space: kept for the outbox's next pass (a durable
+            # reply), never sent on a guess.
             if self._outbox is not None and self._keeps(outbound):
                 try:
                     row = await asyncio.to_thread(self._outbox.begin, outbound)
                     if row is not None:
                         await asyncio.to_thread(self._outbox.finish, row, "not_sent", None,
-                                                "waiting for the chat-app links")
+                                                _waiting_for(left))
                 except (sqlite3.Error, OSError) as exc:
                     logger.warning("[Gateway] the chat outbox could not keep a reply: %s", exc)
-            logger.info("[Gateway] a %s reply waits: the chat-app links are not read yet", platform)
+            logger.info("[Gateway] a %s reply waits: %s", platform,
+                        "its person's place cannot be read" if left is None
+                        else "the chat-app links are not read yet")
             return False
-        if _dropped_for_its_person(outbound.target_id):
+        if left or _dropped_for_its_person(outbound.target_id):
             return False
         # No chat app shows a markdown table: rows as lines (chat_tables).
         if outbound.text and "|" in outbound.text:
@@ -1047,13 +1106,15 @@ class GatewayManager:
             await _alert_undeliverable(row["platform"], row["error"])
         for row_id, outbound, first_tried in to_send:
             platform = outbound.target_id.split(":", 1)[0]
-            if _links_unknown():
+            left = await _person_left(outbound)
+            if _links_unknown() or left is None:
                 await asyncio.to_thread(outbox.finish, row_id, "not_sent", None,
-                                        "waiting for the chat-app links")
+                                        _waiting_for(left))
                 continue
-            if _dropped_for_its_person(outbound.target_id):
+            if left or _dropped_for_its_person(outbound.target_id):
                 # Waiting for a chat whose person was unlinked, deleted or
-                # disabled since (S3-07): dropped, never sent.
+                # disabled since (S3-07), or whose work's person may no
+                # longer act in its space (2026-12): dropped, never sent.
                 await asyncio.to_thread(outbox.finish, row_id, "dropped")
                 continue
             adapter = self.adapter_named(platform)

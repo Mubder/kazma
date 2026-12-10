@@ -79,7 +79,8 @@ _BODY_MAX_BYTES = 64 * 1024
 #: entry in English and Arabic (tests/test_kb_api_contract.py).
 KB_ERROR_CODES = (
     "kb_single_operator", "invalid_request", "invalid_json", "request_too_large",
-    "not_found", "library_exists", "url_refused", "kb_storage_full", "kb_library_limit", "library_busy",
+    "not_found", "library_exists", "url_refused", "kb_storage_full", "kb_library_limit",
+    "kb_space_library_limit", "library_busy",
     "crawl_owns_library", "documents_unavailable", "page_not_ingested", "no_seed",
     "resume_refused", "internal_error", "tool_off", "identity_unavailable",
 )
@@ -138,10 +139,20 @@ def _acquisition_failure(exc: AcquisitionError) -> JSONResponse:
 
 
 def _capacity_refusal(lib_id: str, exc: Exception) -> JSONResponse:
-    """A store at its quota (507 ``kb_storage_full``), or an install at its
-    library ceiling (409 ``kb_library_limit``, KB-Q01), as a stable code."""
-    from kazma_core.stores.knowledge import KnowledgeLibraryLimit, KnowledgeSpaceFull
+    """A store at its quota (507 ``kb_storage_full``), an install at its
+    library ceiling (409 ``kb_library_limit``, KB-Q01), or a space at its own
+    limit of libraries (409 ``kb_space_library_limit``, the soak S4-09), as a
+    stable code with the ``limit`` it reached."""
+    from kazma_core.stores.knowledge import (
+        KnowledgeLibraryLimit,
+        KnowledgeSpaceFull,
+        KnowledgeSpaceLibraryLimit,
+    )
 
+    if isinstance(exc, KnowledgeSpaceLibraryLimit):
+        # One space at its own limit: that space's to settle, not the install's.
+        logger.info("[kb_api] library %s refused: its space holds its limit", lib_id)
+        return _fail("kb_space_library_limit", validation_error(exc), 409, limit=exc.ceiling)
     if isinstance(exc, KnowledgeLibraryLimit):
         logger.info("[kb_api] library %s refused: %s", lib_id, exc)
         return _fail("kb_library_limit", validation_error(exc), 409, limit=exc.ceiling)
@@ -591,6 +602,9 @@ def create_kb_router() -> APIRouter:
         except Exception as exc:
             logger.exception("[kb_api] page ingest failed")
             return _fail("internal_error", safe_error(exc), 500)
+        reached = getattr(result, "capacity_refusal", None)  # a limit reached since the check above
+        if reached is not None:
+            return _capacity_refusal(lib_id, reached)
         if result.pages_failed or not result.pages_fetched:
             reason = result.errors[0] if result.errors else "The page was not stored."
             logger.info("[kb_api] page not ingested into %s: %s", lib_id, reason)
@@ -660,6 +674,14 @@ def create_kb_router() -> APIRouter:
                             if exc.code != 'policy_error':
                                 raise
                     await finish_owned(call(release_unclaimed))
+                    # A long task waiting on this crawl as a child run hears
+                    # that it ended (the 2026-12-08 review: crawls had no note).
+                    from kazma_core.agent.child_run_tool import note_crawl_ended
+
+                    try:
+                        await note_crawl_ended(job_id)
+                    except (RuntimeError, ValueError, OSError, LookupError):
+                        logger.warning("[kb_api] crawl %s: child-run end note failed", job_id, exc_info=True)
 
             spawn_background(_run(), name=f"kb-crawl:{job_id}")
             dispatched = True
@@ -684,11 +706,12 @@ def create_kb_router() -> APIRouter:
 
     @router.get('/jobs')
     def durable_jobs() -> Any:
-        from kazma_core.web_acquire.crawl_jobs import inspect_jobs
+        from kazma_core.web_acquire.crawl_jobs import inspect_jobs, jobs_here
 
         mine = _own_libraries()
         try:
-            return {'ok': True, 'jobs': sorted((row for row in inspect_jobs() if row['kind'] in {'site', 'refresh'}
+            return {'ok': True, 'jobs': sorted((row for row in inspect_jobs(within=jobs_here())
+                                                if row['kind'] in {'site', 'refresh'}
                                                 and (mine is None or row['library_id'] in mine)),
                 key=lambda row: row['updated_at'], reverse=True)}
         except AcquisitionError as exc:
@@ -709,10 +732,10 @@ def create_kb_router() -> APIRouter:
 
     @router.get("/jobs/{job_id}")
     def job_status(job_id: str) -> Any:
-        from kazma_core.web_acquire.crawl_jobs import projection
+        from kazma_core.web_acquire.crawl_jobs import jobs_here, projection
 
         try:
-            durable = projection(job_id)
+            durable = projection(job_id, within=jobs_here())
         except AcquisitionError as exc:
             return _acquisition_failure(exc)
         mine = _own_libraries()
@@ -725,11 +748,11 @@ def create_kb_router() -> APIRouter:
     @router.post('/jobs/{job_id}/resume')
     async def resume_job(job_id: str) -> Any:
         """The one resume path (KB-S13: ``/ingest`` no longer takes a job id)."""
-        from kazma_core.web_acquire.crawl_jobs import call, inspect_jobs, recover
+        from kazma_core.web_acquire.crawl_jobs import call, inspect_jobs, jobs_here, recover
 
         try:
             await call(recover)
-            row = await call(inspect_jobs, job_id)
+            row = await call(inspect_jobs, job_id, within=await call(jobs_here))
         except AcquisitionError as exc:
             return _acquisition_failure(exc)
         if row is None:

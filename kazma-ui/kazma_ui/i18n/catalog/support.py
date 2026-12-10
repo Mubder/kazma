@@ -4,6 +4,12 @@ from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
     "support.report_title": {"en": "Report a problem", "ar": "الإبلاغ عن مشكلة"},
+    # /report on a member's chat (2026-12-05): a report carries the install's
+    # diagnostics, so only the admin sends one.
+    "support.report_admin_only": {
+        "en": "Problem reports are sent by the admin of this Kazma. Tell them what happened.",
+        "ar": "يرسل مسؤول Kazma هذا تقارير المشكلات. أخبره بما حدث.",
+    },
     "support.report_intro": {
         "en": "Tell us what happened. Kazma adds what helps us understand it and nothing private: no "
               "memories, documents, settings or keys, no chat unless you tick it, and home folders, emails and "
@@ -22,9 +28,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "support.preview_label": {"en": "This is the whole report", "ar": "هذا هو التقرير كاملًا"},
     "support.send": {"en": "Send", "ar": "إرسال"},
     "support.sending": {"en": "Sending…", "ar": "جارٍ الإرسال…"},
+    # Where it went, said every time (2026-12-04: "Sent" said not to whom).
     "support.sent": {
-        "en": "Sent. Your report's number is {id}: mention it if you write to us.",
-        "ar": "أُرسل. رقم تقريرك {id}: اذكره إن راسلتنا.",
+        "en": "Sent to Kazma's developers ({host}). Your report's number is {id}: mention it if you write to us.",
+        "ar": "أُرسل إلى مطوّري Kazma ({host}). رقم تقريرك {id}: اذكره إن راسلتنا.",
+    },
+    "support.sent_to": {
+        "en": "Sent to {host}. Your report's number is {id}: mention it if you write to them.",
+        "ar": "أُرسل إلى {host}. رقم تقريرك {id}: اذكره إن راسلتهم.",
     },
     "support.saved": {
         "en": "Not sent ({why}). It is saved at {path}: you can attach it to a GitHub issue.",
@@ -60,4 +71,21 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
               "(في المجلد problem_reports داخل مجلد البيانات)، لترفقها في بلاغ على GitHub.",
     },
     "settings.report_url_saved": {"en": "Saved: where problem reports go", "ar": "حُفظت وجهة بلاغات المشكلات"},
+    # Where reports go now (problem_report.destination), under the field.
+    "settings.report_url_goes_developers": {
+        "en": "Problem reports now go to Kazma's developers ({host}).",
+        "ar": "تذهب بلاغات المشكلات الآن إلى مطوّري Kazma ({host}).",
+    },
+    "settings.report_url_goes_elsewhere": {
+        "en": "Problem reports now go to {host}, not to Kazma's developers.",
+        "ar": "تذهب بلاغات المشكلات الآن إلى {host}، لا إلى مطوّري Kazma.",
+    },
+    "settings.report_url_goes_none": {
+        "en": "Problem reports are now only saved on this computer: none is sent.",
+        "ar": "تُحفظ بلاغات المشكلات الآن على هذا الجهاز فقط: لا يُرسل أيّ منها.",
+    },
+    "settings.report_url_goes_not_https": {
+        "en": "This address is not https, so problem reports are only saved on this computer.",
+        "ar": "هذا العنوان ليس https، لذا تُحفظ بلاغات المشكلات على هذا الجهاز فقط.",
+    },
 }

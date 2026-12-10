@@ -7,13 +7,8 @@ from kazma_core.agent.capacity_commands import (
     is_capacity_command,
     snapshot_capacity,
 )
-from kazma_core.agent.long_task import (
-    consume_long_task_turn,
-    disable_long_task,
-    enable_long_task,
-    is_long_task_active,
-    resolve_turn_budgets,
-)
+from kazma_core.agent.long_task import resolve_turn_budgets
+from kazma_core.agent.task_preset import chat_preset, clear_chat_preset
 from kazma_core.safety.yolo import disable_yolo, is_yolo_active
 
 
@@ -23,7 +18,7 @@ def _tid(name: str) -> str:
 
 def setup_function() -> None:
     for name in ("combo", "long-only", "consume", "off-both", "help"):
-        disable_long_task(_tid(name))
+        clear_chat_preset(_tid(name), actor="test")
         disable_yolo(_tid(name), actor="test")
 
 
@@ -42,7 +37,7 @@ def test_long_does_not_enable_yolo() -> None:
     assert r.long_active is True
     assert r.yolo_active is False
     assert is_yolo_active(tid) is False
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")
 
 
 def test_long_yolo_enables_both() -> None:
@@ -57,36 +52,43 @@ def test_long_yolo_enables_both() -> None:
     assert snap["yolo_active"] is True
     assert snap["max_iterations"] >= 15
     disable_yolo(tid, actor="t")
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")
 
 
-def test_unrestricted_is_mission_plus_yolo() -> None:
+def test_unrestricted_chooses_the_unrestricted_preset() -> None:
+    """Stage 6: /unrestricted picks the Unrestricted task preset and YOLO.
+
+    It does not raise the turn's tool-round budget. The negative control is
+    another chat, which stays on Standard.
+    """
     tid = _tid("combo")
     r = apply_capacity_command(tid, "/unrestricted", actor="t")
     assert r.handled is True
     assert r.long_active is True
     assert r.yolo_active is True
+    assert chat_preset(tid) == "unrestricted"
+    assert chat_preset(_tid("long-only")) == "standard"
     budgets = resolve_turn_budgets(tid)
-    assert budgets["mode"] == "mission"
-    assert budgets["max_iterations"] >= 100
+    assert budgets["mode"] == "budget"
+    assert budgets["max_iterations"] < 100
     disable_yolo(tid, actor="t")
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")
 
 
 def test_yolo_off_does_not_kill_budget() -> None:
     tid = _tid("combo")
     apply_capacity_command(tid, "/long yolo", actor="t")
     disable_yolo(tid, actor="t")
-    assert is_long_task_active(tid) is True
+    assert chat_preset(tid) == "long"
     assert is_yolo_active(tid) is False
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")
 
 
 def test_long_off_does_not_clear_yolo() -> None:
     tid = _tid("combo")
     apply_capacity_command(tid, "/long yolo", actor="t")
     apply_capacity_command(tid, "/long off", actor="t")
-    assert is_long_task_active(tid) is False
+    assert chat_preset(tid) == "standard"
     assert is_yolo_active(tid) is True
     disable_yolo(tid, actor="t")
 
@@ -96,23 +98,34 @@ def test_unrestricted_off_clears_both() -> None:
     apply_capacity_command(tid, "/unrestricted", actor="t")
     r = apply_capacity_command(tid, "/unrestricted off", actor="t")
     assert r.handled is True
-    assert is_long_task_active(tid) is False
+    assert chat_preset(tid) == "standard"
     assert is_yolo_active(tid) is False
 
 
-def test_consume_does_not_kill_the_first_task_turn() -> None:
-    """Regression: remaining_turns=1 + expire-on-0 in status killed /long
-    on the first real prompt (the turn that should benefit)."""
+def test_an_old_long_record_does_not_raise_the_turn_rounds() -> None:
+    """An old enabled payload (iterations, mission, turn count) does not raise the turn.
+
+    Negative control: the baseline with no thread is the same number.
+    """
+    from kazma_core.agent.task_preset import _record_key
+    from kazma_core.config_store import get_config_store
+
     tid = _tid("consume")
-    enable_long_task(tid, actor="t", preset="research", remaining_turns=1)
-    assert is_long_task_active(tid) is True
-    consume_long_task_turn(tid)
-    # Still active for this turn
-    assert is_long_task_active(tid) is True
-    assert resolve_turn_budgets(tid)["max_iterations"] >= 15
-    # Next user message expires it
-    consume_long_task_turn(tid)
-    assert is_long_task_active(tid) is False
+    get_config_store().set(
+        _record_key(tid),
+        {
+            "enabled": True,
+            "preset": "research",
+            "mode": "mission",
+            "max_iterations": 40,
+            "remaining_turns": 1,
+        },
+        category="agent",
+    )
+    assert resolve_turn_budgets(tid)["max_iterations"] == resolve_turn_budgets(None)["max_iterations"]
+    assert resolve_turn_budgets(tid)["mode"] == "budget"
+    assert resolve_turn_budgets(tid)["mission_hard_rounds"] == 0
+    clear_chat_preset(tid, actor="t")
 
 
 def test_unknown_sub_returns_help() -> None:
@@ -121,7 +134,7 @@ def test_unknown_sub_returns_help() -> None:
     assert r.handled is True
     assert "Usage" in r.reply
     assert r.rewrite_user_text is None
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")
 
 
 def test_long_mission_with_pasted_body_falls_through() -> None:
@@ -132,7 +145,7 @@ def test_long_mission_with_pasted_body_falls_through() -> None:
     assert r.handled is True
     assert r.long_active is True
     assert r.rewrite_user_text == body
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")
 
 
 def test_long_mission_alone_has_no_rewrite() -> None:
@@ -141,4 +154,4 @@ def test_long_mission_alone_has_no_rewrite() -> None:
     assert r.handled is True
     assert r.long_active is True
     assert r.rewrite_user_text is None
-    disable_long_task(tid)
+    clear_chat_preset(tid, actor="t")

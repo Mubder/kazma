@@ -344,13 +344,16 @@
             </template>
             <section class="ps-group" x-show="tidy.unused.length" x-cloak>
                 <h3 class="ps-group-title">{{ t('settings.setup.tidy_unused') }}</h3>
+                <p class="setting-desc" id="tidy-unused-note">{{ t('settings.setup.tidy_unused_note') }}</p>
                 <template x-for="u in tidy.unused" :key="u.name">
                     <label class="ps-check tidy-unused"><input type="checkbox" :checked="!!tidy.picked[u.name]" @change="tidy.picked[u.name] = $event.target.checked">
                         <bdi translate="no" x-text="u.display_name"></bdi> <bdi class="setting-desc" dir="ltr" translate="no" x-text="u.base_url"></bdi></label>
                 </template>
             </section>
+            <p class="empty-state" id="tidy-nothing" x-show="tidyCount() === 0" x-cloak>{{ t('settings.setup.tidy_nothing') }}</p>
         </div>
         <div class="modal-footer">
+            <span class="setting-desc" id="tidy-pick" x-show="tidyCount() > 0 && tidyPickedCount() === 0" x-cloak>{{ t('settings.setup.tidy_pick') }}</span>
             <button type="button" class="btn btn-primary" id="tidy-run" @click="runProviderTidy()" :disabled="tidy.busy || tidyPickedCount() === 0">{{ t('settings.setup.tidy_do') }}</button>
         </div>
     </div>

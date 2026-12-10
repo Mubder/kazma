@@ -34,6 +34,7 @@ _ALLOWED_INVOKE = {
 }
 _ALLOWED_CORE_INVOKE = {
     "kazma-core/kazma_core/agent/turn.py",
+    "kazma-core/kazma_core/agent/task_driver.py",
 }
 
 

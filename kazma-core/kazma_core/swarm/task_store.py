@@ -220,6 +220,34 @@ def _expand_outputs(result: Any) -> Any:
     return expanded
 
 
+#: The swarm's own Postgres schema beside the core one (postgres_pool):
+#: task columns and its worker metrics. A module constant, so the second
+#: lock's reference schema (``db.reference_schema``) runs the same
+#: statements the store does.
+PG_SCHEMA = """
+            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS dependencies JSONB DEFAULT '[]'::jsonb;
+            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS fallback_chain JSONB DEFAULT '[]'::jsonb;
+            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS validation_schema TEXT DEFAULT '';
+            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS aggregation TEXT DEFAULT '';
+            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS timeout DOUBLE PRECISION;
+            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS workspace_id TEXT;
+            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS sort_at TEXT;
+            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS generation INTEGER DEFAULT 0;
+            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS run_id TEXT DEFAULT '';
+            CREATE INDEX IF NOT EXISTS idx_kazma_swarm_tasks_sort_at ON kazma_swarm_tasks(sort_at DESC);
+            CREATE TABLE IF NOT EXISTS kazma_swarm_worker_metrics (
+                worker TEXT NOT NULL,
+                date TEXT NOT NULL,
+                tasks_completed INTEGER DEFAULT 0,
+                tasks_failed INTEGER DEFAULT 0,
+                avg_latency DOUBLE PRECISION DEFAULT 0.0,
+                total_tokens INTEGER DEFAULT 0,
+                total_cost DOUBLE PRECISION DEFAULT 0.0,
+                PRIMARY KEY (worker, date)
+            );
+            """
+
+
 class TaskStore:
     """Persistence for swarm tasks and worker metrics.
 
@@ -269,28 +297,7 @@ class TaskStore:
             get_pool()
             # Extra columns for full task fidelity on Postgres
             pool = get_pool()
-            ddl_extra = """
-            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS dependencies JSONB DEFAULT '[]'::jsonb;
-            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS fallback_chain JSONB DEFAULT '[]'::jsonb;
-            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS validation_schema TEXT DEFAULT '';
-            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS aggregation TEXT DEFAULT '';
-            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS timeout DOUBLE PRECISION;
-            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS workspace_id TEXT;
-            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS sort_at TEXT;
-            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS generation INTEGER DEFAULT 0;
-            ALTER TABLE kazma_swarm_tasks ADD COLUMN IF NOT EXISTS run_id TEXT DEFAULT '';
-            CREATE INDEX IF NOT EXISTS idx_kazma_swarm_tasks_sort_at ON kazma_swarm_tasks(sort_at DESC);
-            CREATE TABLE IF NOT EXISTS kazma_swarm_worker_metrics (
-                worker TEXT NOT NULL,
-                date TEXT NOT NULL,
-                tasks_completed INTEGER DEFAULT 0,
-                tasks_failed INTEGER DEFAULT 0,
-                avg_latency DOUBLE PRECISION DEFAULT 0.0,
-                total_tokens INTEGER DEFAULT 0,
-                total_cost DOUBLE PRECISION DEFAULT 0.0,
-                PRIMARY KEY (worker, date)
-            );
-            """
+            ddl_extra = PG_SCHEMA
             try:
                 from kazma_core.db.pg_schema import ensure_schema
 

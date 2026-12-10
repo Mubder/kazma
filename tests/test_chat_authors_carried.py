@@ -178,11 +178,11 @@ def test_rows_with_no_time_are_in_doubt(world):
 
 
 def test_kazma_s_own_prompt_is_nobody_s(world):
-    from kazma_core.agent.plan_fence import AUTO_CONTINUE_PROMPT, PLAN_EXECUTE_CONTINUE
+    from kazma_core.agent.plan_fence import AUTO_CONTINUE_PROMPT
 
     w, i = world, world.ids
     _session, thread = _chat(w, i["family"], ("reem", "the tent"))
-    state = [*_said("the tent"), {"role": "user", "content": PLAN_EXECUTE_CONTINUE},
+    state = [*_said("the tent"), {"role": "user", "content": "[KAZMA_PLAN_EXECUTE_CONTINUE] call the tools"},
              {"role": "assistant", "content": "working"}, {"role": "user", "content": AUTO_CONTINUE_PROMPT},
              {"role": "assistant", "content": "done"}]
     fork = _fork(w, i["family"], thread, state)

@@ -523,7 +523,24 @@ def register_gate(gate: GateRow, *, ttl_seconds: float | None = None) -> GateRow
     ensure_gate_schema()
     now = time.time()
     if gate.expires_at is None:
-        ttl = _DEFAULT_TTL_SECONDS if ttl_seconds is None else ttl_seconds
+        if ttl_seconds is not None:
+            ttl = ttl_seconds
+        else:
+            ttl = _DEFAULT_TTL_SECONDS
+            try:
+                from kazma_core.agent.task_runtime_config import (
+                    approval_wait_hours,
+                    task_runtime_enabled,
+                )
+
+                if gate.thread_id and task_runtime_enabled():
+                    from kazma_core.agent.task_ledger import get_ledger_store
+
+                    led = get_ledger_store().active_for(gate.thread_id)
+                    if led is not None and led.task_id and led.task_state in ("running", "waiting"):
+                        ttl = float(approval_wait_hours()) * 3600.0
+            except (RuntimeError, ValueError, OSError, sqlite3.Error, LookupError):
+                logger.debug("[hitl_gates] task TTL lookup skipped", exc_info=True)
         gate.expires_at = now + ttl if ttl and ttl > 0 else None
     # The row keeps the call as a card shows it, and the hash of the real
     # arguments -- before any lookup, so twins are matched by that hash. A row
@@ -1114,8 +1131,9 @@ def recorded_decision_count() -> int:
     """How many approval questions the registry holds a decision for.
 
     The security report reads it: the registry is where an approval is
-    recorded (who decided, what, when). ``kazma self-check`` counts on an
-    immutable connection and does not create the file.
+    recorded (who decided, what, when). ``kazma self-check`` counts on a
+    read-only live connection (``sqlite_session.connect_read_only``) and
+    does not create the file.
     """
     from kazma_core.diagnostic_scope import self_check_reading
 
@@ -1125,7 +1143,9 @@ def recorded_decision_count() -> int:
         path = Path(_db_path())
         if not path.is_file():
             raise FileNotFoundError(path.name)
-        conn = sqlite3.connect(path.resolve().as_uri() + "?immutable=1", uri=True)
+        from kazma_core.db.sqlite_session import connect_read_only
+
+        conn = connect_read_only(path)  # the live registry: never immutable, never created
         conn.row_factory = sqlite3.Row
         try:
             row = conn.execute("SELECT COUNT(*) FROM hitl_gates WHERE decision != ''").fetchone()

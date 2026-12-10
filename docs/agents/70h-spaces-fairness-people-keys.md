@@ -43,7 +43,8 @@
     window (`kazma_ui.rate_limit`) is keyed by the person the tenant
     middleware bound, wherever they sign in from, and each request also
     counts in its space's window of `SPACE_WINDOW_FACTOR` (2) people's
-    worth: both admit it or neither counts it.
+    worth: both admit it or neither counts it. These windows are in a map
+    of their own, out of reach of anonymous callers (2026-12).
   - Gates: `tests/test_space_fairness.py` (turns through the real
     `run_agent_turn` and graph, the scheduler's real poll on a real store,
     real document claims, the real memory claim, the real rate dependency;
@@ -180,8 +181,11 @@
     again after the confirmation).
 - **A space moves to another install (S4-06, 2026-11-23; reworked after its
   review the same day).** Only where Spaces is enforced: an import into an
-  install that does not enforce it is refused (`spaces_off`), and so is one
-  on Postgres (`postgres_not_yet`, as S1-27).
+  install that does not enforce it is refused (`spaces_off`); a move out
+  of or into an install whose shared state or memory's copy is in Postgres
+  is refused (`postgres_not_yet`, `space_move._postgres_install`: a bundle
+  carries SQLite stores only), though such an install counts, exports and
+  erases a space (§70 (5)).
   `kazma_core/spaces/space_move.py` is the one home.
   - **"Move this space"** (This space's data, a shared space's owner only,
     `POST /api/spaces/{space_id}/move`, refused `not_the_owner` to anyone

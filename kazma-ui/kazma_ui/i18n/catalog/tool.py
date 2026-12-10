@@ -38,7 +38,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "tool.desc.save_proposal": {"en": "Save a draft proposal for review before execution.", "ar": "حفظ مسودة مقترح لمراجعتها قبل التنفيذ."},
     "tool.desc.list_proposals": {"en": "List saved proposals and their review status.", "ar": "عرض المقترحات المحفوظة وحالة مراجعتها."},
     "tool.desc.discard_proposal": {"en": "Discard a saved draft proposal.", "ar": "تجاهل مسودة مقترح محفوظة."},
-    "tool.desc.task_ledger_update": {"en": "Update the current task progress ledger.", "ar": "تحديث سجل تقدم المهمة الحالية."},
+    "tool.desc.task_plan": {"en": "Manage the active chat task's durable plan (create, add, split, done, block, read_goal).", "ar": "إدارة خطة المهمة الدائمة للمحادثة الحالية (إنشاء، إضافة، تقسيم، إتمام، تعليق، قراءة الهدف)."},
+    "tool.desc.wait_for_child_run": {
+        "en": "Wait for a background child run (research, crawl, or swarm) of the active long task and return its status and summary.",
+        "ar": "انتظار مهمة فرعية (بحث أو جلب أو سرب) للمهمة الطويلة النشطة وإرجاع حالتها وملخصها.",
+    },
 
     "tool.desc.document_import": {"en": "Ingest a workspace-safe local file into the durable document platform (quarantine, validate, parse out-of-process) and return its opaque document_id/job_id and final state. Only files inside the active workspace are accepted; arbitrary server paths are refused.", "ar": "استيراد ملف من مساحة العمل إلى منصة المستندات الدائمة وإرجاع معرّف المستند والمهمة."},
     "tool.desc.document_status": {"en": "With no ids: tenant document-platform overview (enabled, workers, queue, catalog count, recent titles). With document_id or job_id: that job's stage, attempt count, and any safe error diagnostics.", "ar": "عرض حالة منصة المستندات أو مراحل مهمة مستند محدد."},
@@ -73,11 +77,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "tool.desc.x_draft_posts": {"en": "Write 1-3 X posts the way X Studio's Generate does: the X model drafts them from the brief and the reference documents set in Settings → X, fact-checks each, and saves them to X Studio's drafts for review. Nothing is sent to X.", "ar": "كتابة منشور إلى ثلاثة منشورات لإكس كما يفعل زر الإنشاء في استوديو إكس: يصوغها نموذج إكس من الفكرة ومن المستندات المرجعية المضبوطة في الإعدادات ← إكس، ويفحص حقائق كل منها، ويحفظها في مسودات استوديو إكس للمراجعة. لا يُرسل شيء إلى إكس."},
     "tool.desc.x_account": {"en": "The X account's own numbers through the official X API: followers, following, posts and lists, and how each changed since the last check. Use it for any question about the account's followers; x.com in a browser answers with a sign-in page. followers=true also lists the newest followers, marking the new ones.", "ar": "أرقام حساب إكس عبر واجهة X الرسمية: المتابِعون والمتابَعون والمنشورات والقوائم، وكيف تغيّر كل منها منذ آخر فحص، مع قائمة اختيارية بأحدث المتابِعين."},
     "tool.desc.x_download_media": {"en": "Download the video, GIF or photos attached to a public X post through the official X API (one read from the X read budget). Args: post (the x.com link or the post id). Saves each file in the workspace's downloads/x folder (a video at the highest quality under 50 MB) and answers with the paths; send each with send_file.", "ar": "تنزيل الفيديو أو الصور المرفقة بمنشور عام على إكس عبر واجهة X الرسمية وحفظها في مجلد downloads/x لإرسالها بـ send_file."},
-    "tool.desc.x_upload_media": {"en": "Upload a photo, GIF or video from the workspace to X through the official X API and answer its media_id; nothing is posted until x_post or x_schedule_post carries it in media_ids (up to four). Args: file_path, alt_text (set it for every photo), for_dm.", "ar": "رفع صورة أو GIF أو فيديو من مساحة العمل إلى إكس عبر الواجهة الرسمية وإرجاع معرّفه؛ لا يُنشر شيء حتى يحمله منشور في media_ids."},
+    "tool.desc.x_upload_media": {"en": "Upload a photo, GIF or video from the workspace to X through the official X API and answer its media_id; nothing is posted until x_post or x_schedule_post carries it in media_ids (up to four). Asks for approval first: the file leaves this machine. Args: file_path, alt_text (set it for every photo), for_dm.", "ar": "رفع صورة أو GIF أو فيديو من مساحة العمل إلى إكس عبر الواجهة الرسمية وإرجاع معرّفه؛ لا يُنشر شيء حتى يحمله منشور في media_ids. يطلب الموافقة أولاً لأن الملف يغادر هذا الجهاز."},
     "tool.desc.x_api_operations": {"en": "Find any operation of X's own API spec (posts, users, follows, likes, bookmarks, lists, direct messages, Spaces, media, trends, communities, notes, streams, usage...) with the values it takes and whether Kazma can call it now. Args: search, area, kind (read, write, stream, refused).", "ar": "البحث عن أي عملية في مواصفات واجهة إكس الرسمية، مع القيم التي تأخذها وهل يستطيع كاظمه استدعاءها الآن."},
     "tool.desc.x_api_read": {"en": "Call any read of the X API through the official API (one read from the X read budget) and get X's own JSON, fenced as outside text; a stream is read for a bounded time. Args: operation (its id from x_api_operations, or \"GET /2/...\"), path, query, max_events, seconds.", "ar": "قراءة أي شيء من واجهة إكس الرسمية (قراءة واحدة من ميزانية القراءة) وإرجاع رد إكس كما هو، محاطاً كنص خارجي."},
     "tool.desc.x_api_act": {"en": "Do anything the X API can do with the account (like, repost, follow, block, mute, bookmark, lists, direct messages, hidden replies, notes...) through the official API. Always asks the operator first, one call at a time; posting and deleting a post are x_post and x_delete_post. Args: operation, path, query, body.", "ar": "تنفيذ أي إجراء تتيحه واجهة إكس بالحساب (إعجاب، إعادة نشر، متابعة، حظر، كتم، قوائم، رسائل خاصة...) عبر الواجهة الرسمية، بعد موافقة المشغّل على كل استدعاء."},
     "tool.desc.x_delete_post": {"en": "Delete a tweet the connector posted (DELETE /2/tweets/:id). HITL always required. Args: tweet_id.", "ar": "حذف منشور نشره اتصال X؛ يتطلب موافقة بشرية دائمًا."},
+    "tool.desc.x_schedule_repost": {"en": "Book a repost for a future time. Approved once at booking, then it fires unattended (same caps as a post, one durable row, an unknown outcome is never retried). Args: tweet_id, when. Before calling, name the post (excerpt and date) and ask yes or no.", "ar": "حجز إعادة نشر لوقت لاحق. تُوافق مرة عند الحجز ثم تُنفَّذ دون حضور، بنفس حدود المنشور."},
     "tool.desc.x_schedule_post": {"en": "Schedule a tweet to be posted automatically at a future time. CONTRACT: persist drafts with save_proposal FIRST, then call this ONCE PER ITEM with proposal_id=<that item's id> — the commitment gate refuses without it and rewrites text from the stored proposal. HITL is ALWAYS required at booking — the operator approves the exact draft and time once. Kazma stores it and publishes it at the appointed time (X has no native post scheduling). Daily/monthly caps and the 30-day duplicate rule are enforced at booking. Args: text (required), when (required — '5m', '1h', 'daily at 9am', or ISO timestamp), proposal_id (required — the saved proposal item id), reply_to_id (optional). The post fires only while the Kazma server is running.", "ar": "جدولة مسودة معتمدة للنشر على X في وقت لاحق."},
     "tool.desc.x_list_scheduled": {"en": "List scheduled X posts with their status (pending, fired, cancelled, failed), text and fire time. Read-only. Saved drafts that were never posted or booked are read with list_proposals.", "ar": "عرض منشورات X المجدولة ونصوصها وأوقاتها وحالاتها."},
     "tool.desc.x_cancel_scheduled_post": {"en": "Cancel a scheduled X post before it fires (releases its reserved quota). HITL always required. Args: post_id (the scheduled post id).", "ar": "إلغاء منشور X مجدول قبل نشره؛ يتطلب موافقة بشرية."},
@@ -155,6 +160,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "حفظ قيمة إعداد.",
         "en": "Save a configuration value.",
     },
+    "tool.desc.read_my_chats": {"en": "List this person's chats in the current space, or read one by title or id. Does not read another space, a deleted chat, or a chat they chose not to remember.", "ar": "عرض محادثات هذا الشخص في المساحة الحالية، أو قراءة واحدة بالعنوان أو المعرّف. لا يقرأ مساحة أخرى ولا محادثة محذوفة ولا محادثة اختار ألا تُحفظ."},
     "tool.desc.context_info": {
         "ar": "عرض استخدام نافذة السياق.",
         "en": "Show context window usage.",
@@ -444,8 +450,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Schedule a task to run at a future time.",
     },
     "tool.desc.send_approval_request": {
-        "ar": "إرسال بطاقة موافقة تفاعلية للتحقق البشري.",
-        "en": "Dispatch an interactive approval card for HITL.",
+        "ar": "سؤال المشغّل في هذه المحادثة أن يراجع أمراً: سؤال عادي بلا أزرار، لا يوافق على شيء.",
+        "en": "Ask the operator, in this conversation, to review something: a plain question with no buttons that approves nothing.",
     },
     "tool.desc.send_message": {
         "ar": "إرسال رسالة نصية إلى المحادثة.",
@@ -506,5 +512,49 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "tool.desc.web_search_duckduckgo": {
         "ar": "البحث في الويب عبر DuckDuckGo.",
         "en": "Search the web via DuckDuckGo.",
+    },
+    # arabic_translate's failure line and its reasons
+    # (kazma_skills.native.arabic_bilingual_nlp.tools._WORDS).
+    "tool.translation_failed": {
+        "ar": "تعذّرت الترجمة -- {reason}.",
+        "en": "translation failed -- {reason}.",
+    },
+    "tool.translation_no_model": {
+        "ar": "لا يتوفر نموذج للترجمة",
+        "en": "no model is available to translate with",
+    },
+    "tool.translation_model_no_answer": {
+        "ar": "لم يُجب النموذج ({kind})",
+        "en": "the model did not answer ({kind})",
+    },
+    "tool.translation_model_empty": {
+        "ar": "لم يُرجع النموذج شيئًا",
+        "en": "the model returned nothing",
+    },
+    "tool.translation_remote_too_long": {
+        "ar": "النص أطول مما تقبله الخدمة البعيدة في الطلب الواحد (حد البايتات: {limit})",
+        "en": "the text is longer than the remote service takes in one request (byte limit: {limit})",
+    },
+    "tool.translation_remote_unreachable": {
+        "ar": "تعذّر الوصول إلى الخدمة البعيدة ({kind})",
+        "en": "the remote service could not be reached ({kind})",
+    },
+    "tool.translation_remote_http": {
+        "ar": "ردّت الخدمة البعيدة برمز HTTP {status}",
+        "en": "the remote service answered HTTP {status}",
+    },
+    "tool.translation_remote_not_translation": {
+        "ar": "ردّت الخدمة البعيدة بما ليس ترجمة",
+        "en": "the remote service answered something that is not a translation",
+    },
+    "tool.translation_remote_empty": {
+        "ar": "لم تُرجع الخدمة البعيدة شيئًا",
+        "en": "the remote service returned nothing",
+    },
+    # email_analyze when the turn's model could not answer
+    # (kazma_skills.native.email_manager.analyze.failure_notice).
+    "tool.email_analysis_model_failed": {
+        "ar": "تعذّر تحليل النموذج ({reason})؛ هذه قراءة فحص الكلمات المفتاحية، وهي أقل موثوقية.",
+        "en": "The model analysis failed ({reason}); this is the keyword check's reading, which is less reliable.",
     },
 }

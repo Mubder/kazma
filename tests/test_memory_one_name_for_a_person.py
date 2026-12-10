@@ -496,7 +496,6 @@ ONE_NAME = {
     ("schema_v2.py", "ensure_primary_schema"): "the schema's own text, no statement",
     ("hygiene.py", "is_blocked_belief_triple"): "the name's shape (its length, a space), not which name",
     ("forget.py", "finish_old_tombstones"): "an emptied name (''), not which one",
-    ("forget.py", "_mentions_found"): "what the user asked to forget, matched in the name's words",
     ("current_facts.py", "parse_current_facts"): "one current fact a subject and name, as the store keeps it",
     ("graph_sync.py", "_plan_changes"): "the graph copy's edge against the fact's own name",
     ("recall.py", "_named_facts"): "reads by the kind (fact_kind)",

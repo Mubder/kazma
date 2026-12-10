@@ -33,6 +33,49 @@ def _isolated_x_publications(tmp_path):
 from kazma_core.agent import AgentConfig, KazmaAgent
 
 
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item):
+    """The benchmark state before any of the test's fixtures runs
+    (``tests/_bench_state.py``)."""
+    from tests import _bench_state
+
+    item._bench_state_before = _bench_state.snapshot()
+    return (yield)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item, nextitem):
+    """After every fixture is undone (``monkeypatch`` included): a test that
+    left the benchmark state changed (the one spend cap, the process guard,
+    a request shaper, httpx's transports) fails, and the state is put back
+    so no later test inherits it (the batch's pre-push, 2 Dec)."""
+    result = yield
+    before = getattr(item, "_bench_state_before", None)
+    if before is not None:
+        from tests import _bench_state
+
+        found = _bench_state.leaks(before, _bench_state.snapshot())
+        if found:
+            _bench_state.restore(before)
+            pytest.fail("this test left benchmark state in the process (tests/_bench_state.py): "
+                        + "; ".join(found), pytrace=False)
+    return result
+
+
+@pytest.fixture(autouse=True)
+def _bench_spend_guard_undone():
+    """A capped benchmark run guards the whole process
+    (``scripts/bench_spend.py``: httpx's own transports refuse what no spend
+    transport reserved, and Hugging Face is read offline). A test that opens
+    one never leaves it on for the next."""
+    import sys
+
+    yield
+    guard = sys.modules.get("bench_spend")
+    if guard is not None:
+        guard.unguard_process()
+
+
 @pytest.fixture(autouse=True)
 def _init_model_registry(tmp_path):
     """Initialize the ModelRegistry singleton for tests that create KazmaAgent."""

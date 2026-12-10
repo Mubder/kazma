@@ -70,8 +70,11 @@ def test_values_a_setting_cannot_hold(key, value) -> None:
 
 def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     from kazma_core.agent.chat_reasoning import CHAT_REASONING_KEY
+    from kazma_core.agent.show_thinking import SHOW_THINKING_KEY
     from kazma_core.agent.turn_budget import TURN_TIMEOUT_KEY
     from kazma_core.agent.turn_token_budget import DAILY_COST_LIMIT_KEY, TURN_TOKEN_BUDGET_KEY
+    from kazma_core.backup.encrypted_cloud import ENABLED_KEY as ENCRYPTED_CLOUD_KEY
+    from kazma_core.backup.restic_repo import PASSWORD_OFFSITE_ACK_KEY
     from kazma_core.backup.folder_copy import ENABLED_KEY as FOLDER_ENABLED_KEY
     from kazma_core.backup.folder_copy import KEEP_KEY as FOLDER_KEEP_KEY
     from kazma_core.backup.folder_copy import PATH_KEY as FOLDER_PATH_KEY
@@ -83,7 +86,7 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     from kazma_core.memory.config import TENANT_MODE_KEY
     from kazma_core.memory.embedder import API_KEY_ENV_KEY
     from kazma_core.model_details import OVERRIDES_KEY as MODEL_DETAILS_KEY
-    from kazma_core.model_prices import OWNER_PRICES_KEY
+    from kazma_core.model_details import RETIRED_PRICES_KEY
     from kazma_core.observability.ops_alerts import (
         ALERTS_BOT_CHAT_KEY,
         ALERTS_BOT_KEY,
@@ -94,7 +97,18 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     from kazma_core.docker_cli import ENGINE_KEY
     from kazma_core.observability.outside_watch import EMAIL_TO_KEY
     from kazma_core.runs.runbooks import RUNBOOKS_KEY
+    from kazma_core.agent.task_runtime_config import (
+        APPROVAL_WAIT_HOURS_KEY,
+        BUDGET_KEYS,
+        TASK_RUNTIME_ENABLED_KEY,
+    )
     from kazma_core.swarm.task_store import TASK_RETENTION_KEY
+    from kazma_core.safety.install_edits import INSTALL_EDITS_KEY
+    from kazma_core.workspace.projects_folder import SETTING_KEY as PROJECTS_FOLDER_KEY
+    from kazma_core.x_api.capabilities import CAPABILITIES_KEY
+    from kazma_core.x_api.entitlement import ENTITLEMENTS_KEY
+    from kazma_core.x_api.filtered_stream import FILTERED_STREAM_KEY
+    from kazma_ui.nav_menu import NAV_MENU_KEY
 
     # The scheduler's bounded settings joined 2026-10-14 (Scheduled audit
     # SCH-E06/E14/S05), the turn time limit and the OCR engine (Q02: an
@@ -107,7 +121,8 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     # every copy), the turn's token budget and the daily spend limit
     # 2026-11-05 (resilience plan E1: a budget below the floor would stop
     # every turn), the owner's model prices 2026-11-08 (providers stage 1: a
-    # price that is not a number would price nothing, or every call wrongly)
+    # price that is not a number would price nothing, or every call wrongly;
+    # retired into model details 2026-12-05, and a write to it is refused)
     # and model details (stage 3: a window below the floor would trim every
     # turn to nothing), and Settings -> Alerts' keys 2026-11-09 (the unified
     # alerts plan, Stage 3: a route no sender answers to, a chat id the guard
@@ -115,8 +130,9 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     # each named by the module that reads it.
     assert set(_rules()) == {"cron.timezone", RETENTION_KEY, EVENTS_KEY, TASK_RETENTION_KEY, TENANT_MODE_KEY,
                              *SETTING_BOUNDS, FIRE_WITHOUT_HITL_KEY, TURN_TIMEOUT_KEY, OCR_ENGINE_KEY,
-                             RUNBOOKS_KEY, API_KEY_ENV_KEY, CHAT_REASONING_KEY, OFFSITE_KEEP_KEY,
-                             TURN_TOKEN_BUDGET_KEY, DAILY_COST_LIMIT_KEY, OWNER_PRICES_KEY,
+                             RUNBOOKS_KEY, API_KEY_ENV_KEY, CHAT_REASONING_KEY, SHOW_THINKING_KEY, OFFSITE_KEEP_KEY,
+                             TURN_TOKEN_BUDGET_KEY, DAILY_COST_LIMIT_KEY, RETIRED_PRICES_KEY,
+                             TASK_RUNTIME_ENABLED_KEY, APPROVAL_WAIT_HOURS_KEY, *BUDGET_KEYS,
                              MODEL_DETAILS_KEY, NOTICES_TO_CHATS_KEY, EMAIL_TO_KEY,
                              # The alerts group, 2026-11-09: a chat id Telegram cannot send to.
                              ALERTS_GROUP_KEY,
@@ -133,7 +149,29 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
                              "support.report_url", "a2a.enabled",
                              # The backup folder, 2026-11-20: a relative folder, one inside
                              # the data folder it should outlive, a count below zero.
-                             FOLDER_ENABLED_KEY, FOLDER_PATH_KEY, FOLDER_KEEP_KEY}
+                             FOLDER_ENABLED_KEY, FOLDER_PATH_KEY, FOLDER_KEEP_KEY,
+                             # The encrypted cloud copy, 2026-12-05: a switch that is not
+                             # a yes or no would stop the WAL archive's plain copy or not.
+                             ENCRYPTED_CLOUD_KEY,
+                             # and the answer that its passphrase is kept off this machine.
+                             PASSWORD_OFFSITE_ACK_KEY,
+                             # The owner's switch for Kazma's own install, 2026-12-01: a
+                             # value that is not a yes or no would open the install.
+                             INSTALL_EDITS_KEY,
+                             # The projects folder, 2026-12-01: a folder inside the
+                             # install, one holding it, or the data folder is refused.
+                             PROJECTS_FOLDER_KEY,
+                             # Each account's side menu, 2026-12-04: Settings hidden, a
+                             # group the menu has not, an item placed twice.
+                             NAV_MENU_KEY,
+                             # The X entitlement probe, 2026-12-07: allowed, 403, 429,
+                             # error or not_run. A plan name or an extra field is refused.
+                             ENTITLEMENTS_KEY,
+                             # Media and note-tweet writes, 2026-12-07: pending until a
+                             # check, and the public ceiling stays 280 until verified.
+                             CAPABILITIES_KEY,
+                             # Filtered stream, 2026-12-07: the switch stays off.
+                             FILTERED_STREAM_KEY}
 
 
 # ── the TUI's client: an answered refusal is not "no server" ───────────────

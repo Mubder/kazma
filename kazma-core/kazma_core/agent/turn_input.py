@@ -108,11 +108,18 @@ _CONTINUATION_PHRASES = frozenset(
         # Arabic short-continuations (exact phrases only — NOT أنجز which
         # is a generate verb). "أكمل هذا المستند PDF" is too long and has
         # substance → focus=normal, acts=document_generate (§16).
+        # "كمل" with or without its shadda: a budget stop asked for "كمل"
+        # and only "كمّل" was recognised (2026-11-05). Marks are stripped
+        # before this set is read.
+        "كمل",
         "أكمل",
         "استمر",
         "تابع",
     }
 )
+
+# Vowel marks (harakat, shadda, sukun, superscript alef) and the tatweel.
+_ARABIC_MARKS_RE = re.compile("[\u064b-\u065f\u0670\u0640]")
 
 # User wants the agent to *write* this turn into memory (not answer from memory).
 _STORE_INTENT_RE = re.compile(
@@ -151,8 +158,12 @@ _BULK_STORE_HEAD_RE = re.compile(
 
 
 def is_short_continuation(text: str) -> bool:
-    """True for short same-session continuations like 'Proceed' / 'try now'."""
-    s = " ".join((text or "").strip().lower().split())
+    """True for short same-session continuations like 'Proceed' / 'try now'.
+
+    Arabic is read without vowel marks, so "كمّل" and "كمل" are the same
+    word (2026-11-05).
+    """
+    s = " ".join(_ARABIC_MARKS_RE.sub("", (text or "")).strip().lower().split())
     if not s or len(s) > 48:
         return False
     if s in _CONTINUATION_PHRASES:
@@ -300,7 +311,7 @@ def classify_turn_intent(
         # If the prior task was already completed/superseded, treat bare
         # "ok"/"yes" as normal chat unless history still has an open ask —
         # still allow "proceed"/"continue"/"retry" heads as continue.
-        s = " ".join(t.lower().split())
+        s = " ".join(_ARABIC_MARKS_RE.sub("", t.lower()).split())
         hard_continue = s in {
             "proceed",
             "continue",
@@ -314,7 +325,11 @@ def classify_turn_intent(
             "go ahead",
             "do it",
             "pick up",
-        } or s.split()[0] in ("proceed", "continue", "resume", "retry")
+            "كمل",
+            "أكمل",
+            "استمر",
+            "تابع",
+        } or s.split()[0] in ("proceed", "continue", "resume", "retry", "كمل")
         if hard_continue or status in ("", "idle", "in_progress"):
             return "continue"
         if status in ("completed", "superseded", "abandoned") and not hard_continue:
@@ -709,6 +724,11 @@ AUDIT_ONLY_ALLOWLIST = frozenset(
         "update_scratchpad",  # typed findings only — does not mutate files
         "web_search",  # optional; still no writes
         "read_url",
+        # The long-task plan: it writes only Kazma's own task record, and a
+        # read-only task must still plan its steps (spec section 13). Its
+        # "write" tier dropped it here, so a read-only task never started
+        # (live burn-in, 2026-12-08).
+        "task_plan",
     }
 )
 
@@ -795,7 +815,12 @@ _AUDIT_ONLY_RE = re.compile(
     r"no\s+code\s+changes?|without\s+changing\s+code|"
     r"don'?t\s+(edit|modify|write|regenerate)|"
     r"do\s+not\s+(edit|modify|write|regenerate)|"
-    r"no\s+writes?|inspect\s+only|diagnose\s+only"
+    r"no\s+writes?|inspect\s+only|diagnose\s+only|"
+    # Arabic for "review only, don't change anything". The thing-scoped
+    # exemption (a change that names what is outside) is the same as English.
+    r"مراجعة\s+فقط|للمراجعة\s+فقط|"
+    r"لا\s+تغيّ?ر\s+أي\s+شيء|لا\s+تغير\s+أي\s+شيء|"
+    r"لا\s+تغيّ?ر\s+شيئاً?|لا\s+تغير\s+شيئاً?"
     r")\b"
 )
 _NO_SEND_RE = re.compile(
@@ -812,8 +837,10 @@ def _has_global_audit_instruction(text: str) -> bool:
     for match in _AUDIT_ONLY_RE.finditer(text):
         phrase = match.group(0).lower()
         suffix = text[match.end():]
-        if re.search(r"(?:write|edit|modify|regenerate|change|changing)", phrase):
+        if re.search(r"(?:write|edit|modify|regenerate|change|changing|تغي|تغير)", phrase):
             if re.match(r"\s+(?:(?:files?|code|anything)\s+)?(?:outside|beyond)\b", suffix, re.I):
+                continue
+            if re.match(r"\s+خارج(?:\s|$)", suffix):
                 continue
         if re.fullmatch(r"read[\s-]?only", phrase):
             prefix = text[max(0, match.start() - 40):match.start()]
@@ -858,6 +885,20 @@ def extract_latest_user_text(
             return "\n".join(parts).strip()
         return str(content or "").strip()
     return ""
+
+
+def pin_read_only(state: dict[str, Any]) -> None:
+    """The Read-only switch: the same lock as the phrase, with no question.
+
+    ``read_only_pinned`` tells TASK_CHECK the person already decided, so it
+    does not ask about the write steps.
+    """
+    found = [str(c) for c in (state.get("hard_constraints") or [])]
+    for name in ("audit_only", "read_only", "no_code_change", "no_writes"):
+        if name not in found:
+            found.append(name)
+    state["hard_constraints"] = found
+    state["read_only_pinned"] = True
 
 
 def parse_hard_constraints(text: str) -> list[str]:
@@ -1540,6 +1581,8 @@ def _with_conversation_skeleton(
     were gone. These are the conversation the user sees, kept in order
     between the anchors and the latest message.
     """
+    from kazma_core.agent.message_authors import carry_author
+    from kazma_core.agent.turn_identity import carry
     from kazma_core.summarizer import estimate_tokens
 
     picked: list[dict[str, Any]] = []
@@ -1558,7 +1601,9 @@ def _with_conversation_skeleton(
         text = content if len(content) <= _SKELETON_MAX_CHARS else (
             content[:_SKELETON_MAX_CHARS] + " …[shortened by the context trim]"
         )
-        kept = {"role": role, "content": text}
+        # The turn's id stays, and so does who said it: another member's
+        # message must not read as the asker's (message_authors).
+        kept = carry_author(m, carry(m, {"role": role, "content": text}))
         cost = estimate_tokens([kept])
         if cost > budget_left:
             break
@@ -1622,7 +1667,12 @@ def contentful_turn_count(msgs: list[dict[str, Any]]) -> int:
 
 
 def normalize_history_messages(raw: list[Any] | None) -> list[dict[str, Any]]:
-    """Project UI/session rows into graph-safe message dicts."""
+    """Project UI/session rows into graph-safe message dicts. A user row keeps
+    its turn's id (``agent/turn_identity.py``) and its author
+    (``agent/message_authors.py``); neither is sent to a model."""
+    from kazma_core.agent.message_authors import AUTHOR
+    from kazma_core.agent.turn_identity import KEY as TURN_UID
+
     if not raw:
         return []
     out: list[dict[str, Any]] = []
@@ -1644,7 +1694,7 @@ def normalize_history_messages(raw: list[Any] | None) -> list[dict[str, Any]]:
         row = {
             k: v
             for k, v in m.items()
-            if k in ("role", "content", "tool_calls", "tool_call_id", "name")
+            if k in ("role", "content", "tool_calls", "tool_call_id", "name", TURN_UID, AUTHOR)
         }
         out.append(row)
     try:
@@ -1687,8 +1737,12 @@ async def build_turn_messages(
     user_text: str,
     system_messages: list[dict[str, Any]] | None = None,
     fallback_history: list[dict[str, Any]] | None = None,
+    turn_uid: str = "",
 ) -> list[dict[str, Any]]:
     """Assemble the full message list for one new user turn.
+
+    *turn_uid*: the turn's id its surface gave its stored row
+    (``agent/turn_identity.py``); the new user message carries it.
 
     Priority:
       1. Checkpoint history when it is the richest source (tool-aware)
@@ -1765,6 +1819,8 @@ async def build_turn_messages(
             else:
                 out = [*to_prepend, *out]
 
+    from kazma_core.agent.turn_identity import stamp
+
     # Avoid double-appending the same user text if last message is identical
     if out:
         last = out[-1]
@@ -1773,7 +1829,10 @@ async def build_turn_messages(
             and last.get("role") == "user"
             and (last.get("content") or "").strip() == (user_text or "").strip()
         ):
+            # The same message sent again: the turn now opening is the one
+            # its stored row names.
+            out[-1] = stamp(dict(last), turn_uid)
             return out
 
-    out.append({"role": "user", "content": user_text})
+    out.append(stamp({"role": "user", "content": user_text}, turn_uid))
     return out

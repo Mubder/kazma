@@ -33,6 +33,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from kazma_core.host_programs import find as find_program
+
 __all__ = ["FACES", "HouseFont", "WindowsFonts"]
 
 FAMILY = "IBM Plex Sans Arabic"
@@ -198,7 +200,7 @@ class HouseFont:
             folders.append(Path("/Library/Fonts"))
         if any(all((folder / name).is_file() for name in FACES) for folder in folders):
             return True
-        if self.os_name == "linux" and self.which("fc-list"):
+        if self.os_name == "linux" and find_program("fc-list", which=self.which):
             try:
                 done = self.run(["fc-list", ":", "family"], stdin=subprocess.DEVNULL, capture_output=True,
                                 text=True, timeout=30, check=False, encoding="utf-8", errors="replace")
@@ -221,7 +223,7 @@ class HouseFont:
             folder.mkdir(parents=True, exist_ok=True)
             for name in FACES:
                 shutil.copyfile(source / name, folder / name)
-            if self.os_name == "linux" and self.which("fc-cache"):
+            if self.os_name == "linux" and find_program("fc-cache", which=self.which):
                 self.run(["fc-cache", "-f", str(folder)], stdin=subprocess.DEVNULL, capture_output=True,
                          timeout=120, check=False)
             return True, f"installed in {folder}"

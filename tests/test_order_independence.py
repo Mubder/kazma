@@ -23,6 +23,9 @@ test to the next; each is now closed for every test at once:
 * the document coordinator: the one ``get_ingestion_service()`` builds on
   first use outlived its test, and a later migration export read its store
   (2026-11-23). The root conftest puts the one the test found back.
+* the project root: ``paths.get_project_root()`` caches its first answer, and
+  a test in a folder with no pyproject.toml cached that folder for every
+  later test (2026-12-04). The root conftest puts the cached root back.
 
 The environment, import timing, the workspace binding and the active
 workspace are shown working here, and shown to be what makes it work: each
@@ -350,6 +353,45 @@ def test_without_the_guard_the_coordinator_reaches_the_next_test():
         in proc.stdout.replace("\\", "/"), proc.stdout[-2000:]
 
 
+# ── the project root ───────────────────────────────────────────────────────
+# paths.get_project_root() caches its first answer for the process.
+# test_git_tree_writes's fixture moves into a temporary repository with no
+# pyproject.toml; a path resolved there cached that folder, and two later
+# tests in the same batch read pyproject.toml from it (pre-push, 2026-12-04:
+# test_portability and test_setup_postgres; each passed alone).
+
+
+def test_a_bare_folder_is_made_the_project_root_here(tmp_path, monkeypatch):
+    """First of a pair: the cache a test in a folder with no pyproject.toml
+    leaves behind."""
+    from kazma_core import paths
+
+    bare = tmp_path / "kazma"
+    bare.mkdir()
+    monkeypatch.chdir(bare)
+    paths.pin_project_root(bare)
+    assert paths.get_project_root() == bare.resolve()
+
+
+def test_and_the_project_root_does_not_reach_the_next_test():
+    from kazma_core import paths
+
+    assert (paths.get_project_root() / "pyproject.toml").is_file()
+
+
+def test_without_the_guard_the_project_root_reaches_the_next_test():
+    """Negative control: the same pair with test isolation off."""
+    proc = _child_pytest(
+        f"{HERE}::test_a_bare_folder_is_made_the_project_root_here",
+        f"{HERE}::test_and_the_project_root_does_not_reach_the_next_test",
+        KAZMA_TEST_ISOLATION="0",
+    )
+    assert proc.returncode == 1, proc.stdout[-2000:]
+    assert "1 failed, 1 passed" in proc.stdout, proc.stdout[-2000:]
+    assert "FAILED tests/test_order_independence.py::test_and_the_project_root_does_not_reach" \
+        in proc.stdout.replace("\\", "/"), proc.stdout[-2000:]
+
+
 # ── the active workspace ───────────────────────────────────────────────────
 # The workspace store is one singleton over one file, and its active row
 # outranks the pin (resolve_active_root). On 2026-11-08 a research recovery
@@ -411,15 +453,18 @@ def test_and_the_row_does_not_reach_the_next_test():
 
 
 def test_a_store_seeded_from_the_checkout_is_left_here(tmp_path, monkeypatch):
-    """First of a pair: a store of the test's own, seeded with no
-    KAZMA_WORKSPACE in the checkout (its working folder), left as the
-    singleton."""
+    """First of a pair: a store of the test's own whose active row is the
+    checkout, left as the singleton. (A fresh store seeded its working folder
+    until 2026-12-01 -- the checkout here; it seeds the projects folder now,
+    so the row is put there by hand: the leak is the same.)"""
     from kazma_core.stores.workspaces import WorkspaceStore, set_workspace_store
     from kazma_core.workspace.binding import resolve_active_root
 
     monkeypatch.delenv("KAZMA_WORKSPACE", raising=False)
     monkeypatch.chdir(REPO)
-    set_workspace_store(WorkspaceStore(db_path=str(tmp_path / "ws.db")))
+    store = WorkspaceStore(db_path=str(tmp_path / "ws.db"))
+    store.set_active_workspace(store.create_workspace("checkout", str(REPO))["id"])
+    set_workspace_store(store)
     assert resolve_active_root().resolve() == REPO
 
 

@@ -26,7 +26,6 @@ quiet.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from collections.abc import Callable
@@ -115,9 +114,10 @@ def _fix_for(package: str, fixed: str | None, unmet: set[str], python: str, upda
 
 
 def _audit() -> Any:
+    from kazma_core.eventloop import run_coroutine_sync
     from kazma_core.security.dependency_scanner import audit_installed
 
-    return asyncio.run(audit_installed())
+    return run_coroutine_sync(audit_installed(), name="kazma-advisory-audit")
 
 
 def advisory_sweep(*, now: float | None = None, audit: Callable[[], Any] | None = None) -> str:

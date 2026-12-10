@@ -139,6 +139,8 @@ ROUTE_SCOPE_RULES: tuple[tuple[Pattern, str], ...] = (
     # today; with spaces each person keeps their own (plan 4.6, Settings).
     ("/api/settings/appearance$", ACCOUNT),
     ("/api/settings/shortcuts", ACCOUNT),
+    # The side menu each person arranges (kazma_ui.nav_menu): their own.
+    ("/api/nav-menu$", ACCOUNT),
     # Web Push and the "turn finished" notice are per account (plan 4.6).
     ("/api/push", ACCOUNT),
     ("/api/notifications/turn-complete$", ACCOUNT),
@@ -289,6 +291,10 @@ ROUTE_SCOPE_RULES: tuple[tuple[Pattern, str], ...] = (
     # The project folder of a host space: files, git, the IDE (plan 4.11).
     ("/workspace$", SPACE),
     ("/api/workspace", SPACE),
+    # Choosing the projects folder, and the move into it: the install's
+    # setting (workspace.home) and the machine's workspace. Reading it is a
+    # space's (a space other than the owner's sees its own folder).
+    (("POST", "/api/workspaces/projects-folder"), INSTALL),
     ("/api/workspaces", SPACE),
     ("/api/git", SPACE),
     ("/api/bookmarks", SPACE),

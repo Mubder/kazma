@@ -1,8 +1,11 @@
 agent:
   name: kazma
-  version: 0.21.2
+  version: 0.22.0
   language: en
   rtl: false
+  # Task runtime (plan, step budgets, plan card). Off = plain turns.
+  task_runtime:
+    enabled: true
   # PreToolUse / PostToolUse — programmable, NOT a permission system.
   # HITL + commitment still gate danger tools; hooks cannot auto-approve.
   # matcher: glob or a|b. command: argv list or a shell string (JSON stdin/stdout).
@@ -203,6 +206,8 @@ safety:
     - x_delete_post
     - x_post
     - x_schedule_post
+    - x_schedule_repost
+    - x_upload_media
     approval_timeout_seconds: 300
     auto_deny_on_timeout: true
 notifications:

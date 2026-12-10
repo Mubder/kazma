@@ -37,7 +37,7 @@ from typing import Any
 from kazma_core.db.pg_helpers import store_errors
 from kazma_core.errors import described_error
 from kazma_core.paths import chat_spool_db
-from kazma_core.spaces.scope import OWNER_SPACE_ID, space_named_or_bound, space_of_record
+from kazma_core.spaces.scope import OWNER_SPACE_ID, space_named_or_bound, space_of_record, spaces_enforced
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +155,8 @@ def _json(val: Any, default: Any) -> Any:
 def _ro(path: Path) -> sqlite3.Connection | None:
     if not Path(path).exists():
         return None
-    conn = sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True, timeout=5.0)
+    from kazma_core.db.sqlite_session import connect_read_only
+    conn = connect_read_only(path)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -191,15 +192,31 @@ def _spooled(sessions_path: Path) -> list[dict[str, Any]]:
 # ── One conversation ───────────────────────────────────────────────────────
 
 
+def _of_space(rows: list[dict[str, Any]], tenant_id: str | None) -> list[dict[str, Any]]:
+    """The stored copies among *rows* that are *tenant_id*'s space's, once
+    Spaces is enforced (a row with no tenant is the owner's, N19).
+
+    A chat id names the copies of every space that stores one under it -- a
+    page may open a chat under any id it is handed -- and a forget, a
+    keep-out or a rewind reads its own space's alone (2026-12: forgetting
+    another space's chat by its id named that chat's other id in the answer
+    and read its turns). *tenant_id* None (Kazma's own work), or Spaces off:
+    every copy, as before."""
+    if tenant_id is None or not spaces_enforced():
+        return rows
+    return [r for r in rows if space_of_record(r.get("tenant_id")) == tenant_id]
+
+
 def conversations_for(
-    key: str, *, sqlite_path: Path | None = None, strict: bool = False
+    key: str, *, sqlite_path: Path | None = None, strict: bool = False, tenant_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Every stored copy of the conversation *key* names, as a session id or
     a thread id: ``[{"session_id", "thread_id", "tenant_id", "messages"}]``.
 
     The primary store's row and a spooled copy are both returned -- a caller
-    looking for one turn wants every version. Any tenant: a caller that
-    matters must verify what it finds (memory recovery checks a SHA-256).
+    looking for one turn wants every version. Any tenant, unless *tenant_id*
+    names one (:func:`_of_space`): a caller that matters must verify what it
+    finds (memory recovery checks a SHA-256).
     A store that cannot be read gives ``[]``, or raises when *strict*.
     """
     if not key:
@@ -221,7 +238,7 @@ def conversations_for(
         else:
             conn = _ro(sessions)
             if conn is None:
-                return out
+                return _of_space(out, tenant_id)
             try:
                 rows = [
                     dict(r)
@@ -236,21 +253,21 @@ def conversations_for(
         out.extend(_conversation(r) for r in rows)
     except STORE_ERRORS as exc:
         if _never_created(exc):
-            return out
+            return _of_space(out, tenant_id)
         if strict:
             raise
         logger.debug("[chat_history] conversation %s unreadable", key, exc_info=True)
-    return out
+    return _of_space(out, tenant_id)
 
 
 def _id_rows(keys: list[str], sqlite_path: Path | None) -> list[dict[str, Any]]:
-    """``session_id`` and ``thread_id`` of every stored copy (the spool and the
-    primary store) that one of *keys* names as either id -- never the
-    messages. Raises what the store raises."""
+    """``session_id``, ``thread_id`` and ``tenant_id`` of every stored copy
+    (the spool and the primary store) that one of *keys* names as either id
+    -- never the messages. Raises what the store raises."""
     wanted = set(keys)
     sessions = _sessions_path(sqlite_path)
     rows: list[dict[str, Any]] = [
-        {"session_id": s.get("session_id"), "thread_id": s.get("thread_id")}
+        {"session_id": s.get("session_id"), "thread_id": s.get("thread_id"), "tenant_id": s.get("tenant_id")}
         for s in _spooled(sessions)
         if s.get("session_id") in wanted or s.get("thread_id") in wanted
     ]
@@ -260,7 +277,7 @@ def _id_rows(keys: list[str], sqlite_path: Path | None) -> list[dict[str, Any]]:
             from kazma_core.db.pg_helpers import get_pool
 
             rows.extend(get_pool().execute(
-                "SELECT session_id, thread_id FROM kazma_chat_sessions "
+                "SELECT session_id, thread_id, tenant_id FROM kazma_chat_sessions "
                 "WHERE session_id = ANY(%s) OR thread_id = ANY(%s)",
                 [part, part],
             ))
@@ -271,7 +288,7 @@ def _id_rows(keys: list[str], sqlite_path: Path | None) -> list[dict[str, Any]]:
         try:
             marks = ",".join("?" for _ in part)
             rows.extend(dict(r) for r in conn.execute(
-                f"SELECT session_id, thread_id FROM sessions "
+                f"SELECT session_id, thread_id, tenant_id FROM sessions "
                 f"WHERE session_id IN ({marks}) OR thread_id IN ({marks})",
                 (*part, *part),
             ).fetchall())
@@ -280,15 +297,21 @@ def _id_rows(keys: list[str], sqlite_path: Path | None) -> list[dict[str, Any]]:
     return rows
 
 
-def ids_of(key: str, *, sqlite_path: Path | None = None) -> list[str]:
+def ids_of(key: str, *, tenant_id: str | None = None, sqlite_path: Path | None = None) -> list[str]:
     """Every id the chat *key* names is stored under, *key* first: its session
     id and its thread id (a web chat's differ). Just *key* when the store holds
-    no copy of it or cannot be read."""
+    no copy of it or cannot be read.
+
+    *tenant_id*: the space whose copies name the ids, once Spaces is
+    enforced (:func:`_of_space`) -- a forget, a keep-out or a rewind names
+    its own space; another space's copy under the same id adds none of its
+    ids. None: every copy (Kazma's own work, and every install that does not
+    enforce Spaces)."""
     out = [key] if key else []
     if not key:
         return out
     try:
-        rows = _id_rows([key], sqlite_path)
+        rows = _of_space(_id_rows([key], sqlite_path), tenant_id)
     except STORE_ERRORS as exc:
         if not _never_created(exc):
             logger.debug("[chat_history] ids of %s unreadable", key, exc_info=True)
@@ -824,7 +847,7 @@ def _search_postgres(
                " - length(replace(lower(messages::text), %s, ''))) / %s)",
                "position(%s in lower({})) > 0"),
         spelled=("(CASE WHEN title ~ %s THEN 5 ELSE 0 END)",
-                 "(SELECT LEAST(4, count(*)) FROM regexp_matches(messages::text, %s, 'g'))",
+                 "(SELECT LEAST(4, count(*)) FROM pg_catalog.regexp_matches(messages::text, %s, 'g'))",
                  "{} ~ %s"),
         text="messages::text",
     )

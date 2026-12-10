@@ -117,3 +117,36 @@ def test_the_gate_leaves_the_declared_helpers_and_reads_alone() -> None:
         "def test_x_armed(armed): ...\n"
     )
     assert _changes_of_the_armed_state(source) == []
+
+
+# ── "Spaces off, as before" says spaces_off (S4-01 step 6) ─────────────────
+
+
+def _spaces_off_said_by_not_armed(source: str) -> list[int]:
+    """Lines where a ``not_armed`` call is said to be for Spaces off: that is
+    ``spaces_off``, which also turns the switch off and names the step 6
+    tests it rests on (Spaces off is never armed)."""
+    return [n for n, line in enumerate(source.splitlines(), 1)
+            if "not_armed(" in line and "#" in line and "spaces off" in line.split("#", 1)[1].lower()]
+
+
+def test_spaces_off_readings_say_spaces_off() -> None:
+    found = []
+    for rel in _test_files():
+        if rel in BY_HAND or rel == "tests/test_armed_state_declared.py" or not (ROOT / rel).exists():
+            continue  # this gate's own planted line aside
+        found += [f"{rel}:{n}" for n in _spaces_off_said_by_not_armed((ROOT / rel).read_text(encoding="utf-8"))]
+    assert not found, f"a test of Spaces off as before: use tests._as_request.spaces_off(monkeypatch): {found}"
+
+
+def test_the_spaces_off_gate_finds_a_planted_one() -> None:
+    planted = "x = 1\n    not_armed(monkeypatch)  # Spaces off: as before\nnot_armed(monkeypatch)  # the lock itself\n"
+    assert _spaces_off_said_by_not_armed(planted) == [2]
+
+
+def test_a_test_that_leaves_the_rules_in_place_flag_is_named() -> None:
+    """The planted control of ``tests._second_lock_armed._rules_in_place_kept``."""
+    from tests._second_lock_armed import in_place_changed
+
+    assert in_place_changed(False, False, "t") == "" and in_place_changed(True, True, "t") == ""
+    assert "tests/x.py::t left row_security's 'rules in place' True" in in_place_changed(False, True, "tests/x.py::t")

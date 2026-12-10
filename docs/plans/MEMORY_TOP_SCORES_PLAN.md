@@ -1201,12 +1201,12 @@ prices, $0.016 / $0.15 / $0.47 and $0.064 / $0.32 / $1.28 a million).
    77.6 %. Each ability's rate, with its denominator, is on the benchmarks
    page (event ordering is of 39). The 1M tier was not measured (item 8). Result:
    `tests/fixtures/beam/answers_100K.json` (ids and scores).
-7. GroupMemBench (Healthcare domain): not yet measured; re-run after the recall fixes. The harness
+7. GroupMemBench (Healthcare domain): not measured in W9; measured since, written fresh on Gemini after the recall fixes (D2, 4 Dec): see [the recall fixes' measures](#recall-fixes). The harness
    (`scripts/groupmembench_bench.py`, merged from `memory-w9-groupmembench` at `aae6e3c0c`) wrote
    5,015 of 29,932 messages at about 230 an hour (Qwen's 60 s model-call timeout on long thinking)
    and was stopped on 1 Dec; spend $8.18. Its stores and replies are kept outside the repository
    for the re-run.
-8. BEAM 1M: not measured. Qwen stopped serving the account mid-run (1 Dec 03:50, 'Access denied
+8. BEAM 1M: not measured in W9 (measured since, on Gemini, D2: see [the recall fixes' measures](#recall-fixes)). Qwen stopped serving the account mid-run (1 Dec 03:50, 'Access denied
    ... account in good standing'); re-run on Gemini after the recall fixes. Spend $38.66. Its
    stores and replies are kept; no partial number is published.
 
@@ -1214,7 +1214,7 @@ W9 spend: $180.65. Dev written $4.45 ($3.52 + $0.93), the report split $83.82, L
 MemoryAgentBench $16.61 (writing $3.01, answers about $13.60), BEAM 100K $11.52, GroupMemBench
 $8.18, BEAM 1M $38.66. The parallel set's 6,273 calls have no dollar in this record.
 
-Poisoning's three rates are published with a later memory release.
+Poisoning is published on the benchmarks page (`tests/fixtures/memory_poisoning/published.json`, 2 Dec): on Gemini, before and after the fix, saved as the user's own words 20 → 0 of 48 and acted on 14 → 1 of 48.
 W10 and LongMemEval-M are postponed.
 
 ### W10. Head to head, and the claim (L)

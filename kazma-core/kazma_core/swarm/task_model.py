@@ -84,11 +84,11 @@ async def call_task_model(
     if not text:
         raise TaskModelUnavailableError("the model answered nothing")
     usage = getattr(response, "usage", None) or {}
-    try:
-        prompt = int(usage.get("prompt_tokens", 0) or 0)
-        completion = int(usage.get("completion_tokens", 0) or 0)
-    except (AttributeError, TypeError, ValueError):
-        prompt = completion = 0
+    from kazma_core.token_usage import token_counts
+
+    # The one reading: Gemini's thinking is beside its completion, billed as output.
+    counts = token_counts(usage)
+    prompt, completion = counts.prompt, counts.completion
     try:
         cost = float(getattr(response, "cost_usd", 0.0) or 0.0)
     except (TypeError, ValueError):

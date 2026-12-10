@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 __all__ = ["SettingRejected", "base_key", "validate_setting"]
@@ -33,6 +34,28 @@ def base_key(key: str) -> str:
     if len(parts) > 2 and parts[0] == "tenant":
         return ".".join(parts[2:])
     return key
+
+
+def _x_entitlements(value: Any) -> Any:
+    """The entitlement probe record. The probe is the writer; a settings
+    save of another shape is refused."""
+    from kazma_core.x_api.entitlement import normalize_entitlements
+
+    try:
+        return normalize_entitlements(value)
+    except ValueError as exc:
+        raise SettingRejected(str(exc)) from None
+
+
+def _x_capabilities(value: Any) -> Any:
+    """The media and note-write record. A probe is the writer; another
+    shape is refused so a restore cannot invent ``allowed``."""
+    from kazma_core.x_api.capabilities import normalize_capabilities
+
+    try:
+        return normalize_capabilities(value)
+    except ValueError as exc:
+        raise SettingRejected(str(exc)) from None
 
 
 def _timezone(value: Any) -> Any:
@@ -124,14 +147,27 @@ MAX_OWNER_PRICES = 500
 
 
 def _model_details(value: Any) -> dict[str, dict[str, Any]]:
-    """``models.details``: the owner's details for a model
+    """``models.details``, whole: at most :data:`MAX_OWNER_PRICES` models,
+    each entry valid (:func:`model_details_entries`)."""
+    entries = model_details_entries(value)
+    if len(entries) > MAX_OWNER_PRICES:
+        raise SettingRejected(f"At most {MAX_OWNER_PRICES} models can have details.")
+    return entries
+
+
+def model_details_entries(value: Any) -> dict[str, dict[str, Any]]:
+    """``models.details``' entries, each checked: the owner's details for a model
     (kazma_core.model_details, providers stage 3): a context window and an
     output limit in tokens (1,024 to 100 million), whether it sees images,
-    whether it uses tools. Refused whole, never saved with an entry
-    dropped."""
+    whether it uses tools, and its price per million tokens -- input and
+    output together, each from 0 to ``MAX_PRICE_PER_1M`` US dollars, and a
+    cached-input price if you like (2026-12-05: the price's own setting,
+    ``models.prices``, is retired into this one). Refused whole, never saved
+    with an entry dropped."""
     import json
 
-    from kazma_core.model_details import parse_overrides
+    from kazma_core.model_details import PRICE_FIELDS, parse_overrides
+    from kazma_core.model_prices import MAX_PRICE_PER_1M
 
     if isinstance(value, str):
         try:
@@ -140,7 +176,7 @@ def _model_details(value: Any) -> dict[str, dict[str, Any]]:
             raise SettingRejected("Model details must be a list of models and what is known about each.") from exc
     if not isinstance(value, dict):
         raise SettingRejected("Model details must be a list of models and what is known about each.")
-    if len(value) > MAX_OWNER_PRICES:
+    if len(value) > 4 * MAX_OWNER_PRICES:
         raise SettingRejected(f"At most {MAX_OWNER_PRICES} models can have details.")
     parsed = parse_overrides(value)
     out: dict[str, dict[str, Any]] = {}
@@ -148,50 +184,32 @@ def _model_details(value: Any) -> dict[str, dict[str, Any]]:
         key = str(name or "").strip().lower()
         given = {k for k, v in (entry or {}).items() if v not in (None, "")} if isinstance(entry, dict) else {None}
         kept = set((parsed.get(key) or {}).keys())
-        unknown = given - {"context_window", "max_output", "vision", "tools"}
+        unknown = given - {"context_window", "max_output", "vision", "tools", *PRICE_FIELDS}
         too_small = any(
             isinstance((entry or {}).get(f), (int, float)) and not isinstance((entry or {}).get(f), bool)
             and 0 < float(entry[f]) < 1024 for f in ("context_window", "max_output"))
         if not key or len(key) > 200 or unknown or given != kept or too_small:
             raise SettingRejected(
                 "Each model needs a name and only these, each valid: a context window and an output limit "
-                f"(1,024 to 100,000,000 tokens), vision and tools (true or false) ({str(name)[:80]!r} has not)."
+                "(1,024 to 100,000,000 tokens), vision and tools (true or false), and a price: input and "
+                f"output together (and, if you like, cached input), each from 0 to {int(MAX_PRICE_PER_1M)} "
+                f"US dollars per million tokens ({str(name)[:80]!r} has not)."
             )
-        out[key] = parsed[key]
+        if key in parsed:
+            out[key] = parsed[key]
     return out
 
 
-def _model_prices(value: Any) -> dict[str, dict[str, float]]:
-    """``models.prices``: the owner's price per million tokens for a model
-    (kazma_core.model_prices). Every entry must be a model name and two
-    amounts in range: refused whole, never saved with an entry dropped."""
-    import json
-
-    from kazma_core.model_prices import MAX_PRICE_PER_1M, parse_owner_prices
-
-    if isinstance(value, str):
-        try:
-            value = json.loads(value) if value.strip() else {}
-        except ValueError as exc:
-            raise SettingRejected("Model prices must be a list of models and their prices.") from exc
-    if not isinstance(value, dict):
-        raise SettingRejected("Model prices must be a list of models and their prices.")
-    if len(value) > MAX_OWNER_PRICES:
-        raise SettingRejected(f"At most {MAX_OWNER_PRICES} models can be priced.")
-    parsed = parse_owner_prices(value)
-    out: dict[str, dict[str, float]] = {}
-    for name in value:
-        key = str(name or "").strip().lower()
-        if not key or len(key) > 200 or key not in parsed:
-            raise SettingRejected(
-                f"Each model needs a name and two prices (and, if you like, a cached-input price) from 0 to "
-                f"{int(MAX_PRICE_PER_1M)} US dollars per million tokens ({str(name)[:80]!r} has not)."
-            )
-        price = parsed[key]
-        out[key] = {"input": price.input_per_1m, "output": price.output_per_1m}
-        if price.cached_input_per_1m is not None:
-            out[key]["cached_input"] = price.cached_input_per_1m
-    return out
+def _retired_model_prices(value: Any) -> Any:
+    """``models.prices``: retired on 2026-12-05. A model's price is set in
+    Model details (``models.details``), beside the rest of what is known
+    about it; the two cards disagreed. Boot and a restore move an old value
+    in (kazma_core.model_details.fold_retired_prices); a write is refused,
+    never stored where nothing reads it."""
+    raise SettingRejected(
+        "A model's price is set in Model details now (Settings -> Providers & Connectors -> Models), "
+        "with the rest of what is known about the model."
+    )
 
 
 def _lifecycle_events(value: Any) -> Any:
@@ -311,6 +329,16 @@ def _report_url(value: Any) -> Any:
     return text
 
 
+def _filtered_stream_off(value: Any) -> bool:
+    """The filtered stream stays off. A true value is refused."""
+    if value is False or value is None:
+        return False
+    text = str(value).strip().lower()
+    if text in ("false", "0", "off", "no", ""):
+        return False
+    raise SettingRejected("Filtered stream stays off.")
+
+
 def _strict_bool(value: Any) -> Any:
     if isinstance(value, bool):
         return value
@@ -365,6 +393,19 @@ def _embedding_key_env(value: Any) -> str:
 AGENT_LANGUAGES = frozenset({"ar", "en"})
 
 
+def _task_budget_validator(key: str):
+    """Validate an ``agent.task_budget.<preset>.<field>`` value."""
+    from kazma_core.agent.task_runtime_config import parse_budget_value
+
+    def _validate(value: Any) -> int | float:
+        try:
+            return parse_budget_value(key, value)
+        except ValueError as exc:
+            raise SettingRejected(str(exc)) from None
+
+    return _validate
+
+
 def _agent_language(value: Any) -> str:
     """``agent.language``: a language Kazma speaks (2026-11, FA-251: "xx" was
     stored, Settings showed it, and the prompt fell back to English)."""
@@ -383,6 +424,17 @@ def _chat_reasoning(value: Any) -> str:
     if level is None:
         raise SettingRejected(f"agent.chat_reasoning must be one of {list(LEVELS)}")
     return level
+
+
+def _show_thinking(value: Any) -> bool:
+    """``agent.show_thinking``: on or off (``agent/show_thinking.py``; the
+    owner's request of 2026-11-25)."""
+    from kazma_core.agent.show_thinking import parse_show
+
+    shown = parse_show(value)
+    if shown is None:
+        raise SettingRejected("agent.show_thinking is on or off (true or false).")
+    return shown
 
 
 def _container_engine(value: Any) -> str:
@@ -405,11 +457,9 @@ def _container_engine(value: Any) -> str:
 def _max_iterations(value: Any) -> int:
     """``agent.max_iterations``: the range the runtime clamps to (FA-251:
     -7 and 999999 were stored, and the turn silently used 5 or 100)."""
-    from kazma_core.agent.long_task import _MAX_ITER, _MIN_ITER
-
     number = _shipped_type_value("agent.max_iterations", value, int)
-    if not _MIN_ITER <= number <= _MAX_ITER:
-        raise SettingRejected(f"agent.max_iterations must be {_MIN_ITER}-{_MAX_ITER}")
+    if not 5 <= number <= 100:
+        raise SettingRejected("agent.max_iterations must be 5-100")
     return number
 
 
@@ -462,6 +512,37 @@ def _folder_path(value: Any) -> str:
         "inside_data": "must not be inside Kazma's data folder: it would not survive that disk",
     }
     raise SettingRejected(f"{PATH_KEY} {reasons.get(problem, f'cannot be used ({problem})')}")
+
+
+def _projects_folder(value: Any) -> str:
+    """``workspace.home``: empty (the default, ``~/kazma-workspace``), or a
+    folder ``projects_folder.path_problem`` finds nothing wrong with: never
+    inside Kazma's own install, never holding it, never its data folder
+    (2026-12-01: the live workspace was the install folder, and Kazma edited
+    its own running code). The refusal is said with its reason."""
+    from kazma_core.workspace.projects_folder import SETTING_KEY, path_problem, problem_words
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    problem = path_problem(text)
+    if problem is None:
+        return str(Path(text).expanduser().resolve())
+    raise SettingRejected(f"{SETTING_KEY} cannot be {text}: {problem_words(problem)}")
+
+
+def _nav_menus(value: Any) -> dict[str, Any]:
+    """Every account's side menu (``kazma_ui.nav_menu``, the owner's request
+    of 2026-11-19): ``{account id: layout}``, each layout in the menu's own
+    shape (its groups, the items it names, Settings never hidden)."""
+    try:
+        from kazma_ui.nav_menu import LayoutRejected, normalize_menus
+    except ImportError:
+        raise SettingRejected("The side menu is the web interface's: it is not installed here.") from None
+    try:
+        return normalize_menus(value)
+    except LayoutRejected as exc:
+        raise SettingRejected(str(exc)) from None
 
 
 def shipped_values() -> dict[str, Any]:
@@ -532,8 +613,17 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     and importing those modules here at import time would load the swarm
     package for every settings read."""
     from kazma_core.agent.chat_reasoning import CHAT_REASONING_KEY
+    from kazma_core.agent.show_thinking import SHOW_THINKING_KEY
+    from kazma_core.agent.task_runtime_config import (
+        APPROVAL_WAIT_HOURS_KEY,
+        BUDGET_KEYS,
+        TASK_RUNTIME_ENABLED_KEY,
+        parse_approval_wait_hours,
+    )
     from kazma_core.agent.turn_budget import TURN_TIMEOUT_KEY
     from kazma_core.agent.turn_token_budget import DAILY_COST_LIMIT_KEY, TURN_TOKEN_BUDGET_KEY
+    from kazma_core.backup.encrypted_cloud import ENABLED_KEY as ENCRYPTED_CLOUD_KEY
+    from kazma_core.backup.restic_repo import PASSWORD_OFFSITE_ACK_KEY
     from kazma_core.backup.folder_copy import ENABLED_KEY as FOLDER_ENABLED_KEY
     from kazma_core.backup.folder_copy import KEEP_KEY as FOLDER_KEEP_KEY
     from kazma_core.backup.folder_copy import PATH_KEY as FOLDER_PATH_KEY
@@ -541,12 +631,14 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     from kazma_core.checkpoint_retention import RETENTION_KEY
     from kazma_core.cron.settings import FIRE_WITHOUT_HITL_KEY, SETTING_BOUNDS
     from kazma_core.docker_cli import ENGINE_KEY
+    from kazma_core.x_api.capabilities import CAPABILITIES_KEY
+    from kazma_core.x_api.filtered_stream import FILTERED_STREAM_KEY
     from kazma_core.documents.config import OCR_ENGINE_KEY
     from kazma_core.lifecycle_notifier import EVENTS_KEY
     from kazma_core.memory.config import TENANT_MODE_KEY
     from kazma_core.memory.embedder import API_KEY_ENV_KEY
     from kazma_core.model_details import OVERRIDES_KEY as MODEL_DETAILS_KEY
-    from kazma_core.model_prices import OWNER_PRICES_KEY
+    from kazma_core.model_details import RETIRED_PRICES_KEY
     from kazma_core.observability.ops_alerts import (
         ALERTS_BOT_CHAT_KEY,
         ALERTS_BOT_KEY,
@@ -558,9 +650,13 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     from kazma_core.safety.install_edits import INSTALL_EDITS_KEY
     from kazma_core.a2a_protocol import ENABLED_KEY as A2A_ENABLED_KEY
     from kazma_core.support.problem_report import REPORT_URL_KEY
+    from kazma_core.workspace.projects_folder import SETTING_KEY as PROJECTS_FOLDER_KEY
     from kazma_core.swarm.task_store import TASK_RETENTION_KEY
 
     return {
+        "connectors.x.entitlements": (_x_entitlements, "connectors"),
+        CAPABILITIES_KEY: (_x_capabilities, "connectors"),
+        FILTERED_STREAM_KEY: (_filtered_stream_off, "connectors"),
         API_KEY_ENV_KEY: (_embedding_key_env, "embedding"),
         OCR_ENGINE_KEY: (_ocr_engine, "documents"),
         "cron.timezone": (_timezone, None),
@@ -575,6 +671,10 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         TURN_TOKEN_BUDGET_KEY: (_turn_token_budget, "agent"),
         DAILY_COST_LIMIT_KEY: (_daily_cost_limit, "agent"),
         CHAT_REASONING_KEY: (_chat_reasoning, "agent"),
+        SHOW_THINKING_KEY: (_show_thinking, "agent"),
+        TASK_RUNTIME_ENABLED_KEY: (_strict_bool, "agent"),
+        APPROVAL_WAIT_HOURS_KEY: (parse_approval_wait_hours, "agent"),
+        **{key: (_task_budget_validator(key), "agent") for key in BUDGET_KEYS},
         ENGINE_KEY: (_container_engine, "containers"),
         EVENTS_KEY: (_lifecycle_events, "notifications"),
         # Settings -> Alerts (the unified alerts plan, Stage 3).
@@ -593,15 +693,24 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         RUNBOOKS_KEY: (validate_runbooks, None),
         "agent.language": (_agent_language, "agent"),
         "agent.max_iterations": (_max_iterations, "agent"),
-        OWNER_PRICES_KEY: (_model_prices, "models"),
+        RETIRED_PRICES_KEY: (_retired_model_prices, "models"),
         MODEL_DETAILS_KEY: (_model_details, "models"),
         OFFSITE_KEEP_KEY: (_offsite_keep, "backups"),
         # The backup folder on this computer (backup.folder_copy).
         FOLDER_ENABLED_KEY: (_strict_bool, "backups"),
         FOLDER_PATH_KEY: (_folder_path, "backups"),
         FOLDER_KEEP_KEY: (_folder_keep, "backups"),
+        # The encrypted cloud copy (backup.encrypted_cloud): a yes or no; the
+        # route refuses switching it on without a bucket, restic or a passphrase.
+        ENCRYPTED_CLOUD_KEY: (_strict_bool, "backups"),
+        # The owner's answer that the backup passphrase is kept off this machine.
+        PASSWORD_OFFSITE_ACK_KEY: (_strict_bool, "backups"),
         REPORT_URL_KEY: (_report_url, "support"),
         A2A_ENABLED_KEY: (_strict_bool, "a2a"),
+        # Kazma's projects folder (workspace.projects_folder).
+        PROJECTS_FOLDER_KEY: (_projects_folder, "workspace"),
+        # Each account's side menu (kazma_ui.nav_menu.NAV_MENU_KEY).
+        "ui.nav_menu": (_nav_menus, "ui"),
     }
 
 

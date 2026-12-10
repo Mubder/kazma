@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pytest
 from kazma_core.x_api.routing import AmbiguousSubjectError, route_subject
-from kazma_core.x_api.stance import Subject, _parse_subjects, side_from_summon
+from kazma_core.x_api.stance import Subject, _parse_subjects, _side_from_summon
 from kazma_core.x_api.subject_policy import literal_match, normalize_cards
 
 
@@ -79,8 +79,8 @@ def test_safe_unicode_token_matching(text, alias, expect):
 def test_alias_exclusion_and_internal_id_do_not_become_targets():
     subject = Subject(id="card_17", target="Coffee suppliers", match=("coffee",), aliases=("espresso",), exclusions=("decaf",), side="against")
     assert route_subject("espresso quality", (subject,)).to_dict()["target"] == "Coffee suppliers"
-    assert route_subject("decaf espresso", (subject,)).state == "needs_review"
-    assert route_subject("card_17", (subject,)).state == "no_match"
+    assert route_subject("decaf espresso", (subject,)).state == "ready"
+    assert route_subject("card_17", (subject,)).state == "objective"
 
 
 def test_multiple_matches_need_review_in_either_order():
@@ -88,7 +88,7 @@ def test_multiple_matches_need_review_in_either_order():
     second = Subject(id="tea", match=("tea",), side="support")
     for cards in ((first, second), (second, first)):
         decision = route_subject("Coffee and tea", cards)
-        assert decision.state == "ambiguous" and decision.selected is None
+        assert decision.state == "composed" and decision.selected is None
         assert {c["subject_id"] for c in decision.candidates} == {"coffee", "tea"}
 
 
@@ -96,13 +96,14 @@ def test_specific_card_precedes_catchall_and_scope_needs_review():
     specific = Subject(id="coffee", match=("coffee",), side="against")
     fallback = Subject(id="general", match=("*",), view="General voice")
     assert route_subject("coffee", (fallback, specific)).selected == specific
-    assert route_subject("coffee", (replace(specific, scope="Only commercial sourcing"),)).state == "needs_review"
+    assert route_subject("unrelated", (fallback,)).state == "objective"
+    assert route_subject("coffee", (replace(specific, scope="Only commercial sourcing"),)).state == "ready"
 
 
 @pytest.mark.parametrize("text", ["don't support this", "do not defend this", "لا تدافع عنه", "لا تؤيد", "support and roast this"])
 def test_negated_or_conflicting_summons_are_reviewed(text):
     with pytest.raises(AmbiguousSubjectError):
-        side_from_summon(text)
+        _side_from_summon(text)
 
 
 async def test_preview_and_live_share_ambiguous_routing(monkeypatch, tmp_path):
@@ -115,15 +116,17 @@ async def test_preview_and_live_share_ambiguous_routing(monkeypatch, tmp_path):
     cfg = ReplyConfig(enabled=True, mode="auto", summoners=("owner",), trigger="", max_replies_per_day=5,
                       max_replies_per_target_per_day=1, cooldown_per_thread_s=0, min_target_followers=0,
                       poll_interval_s=60, subjects=subjects, unmatched="voice")
+    async def _draft(**kwargs):
+        return "Coffee is opposed. Tea is supported."
     async def forbidden(**kwargs):
-        pytest.fail("Ambiguous routing must not draft or publish")
-    monkeypatch.setattr(reply, "draft_reply", forbidden)
+        pytest.fail("Composed routing must not publish")
+    monkeypatch.setattr(reply, "draft_reply", _draft)
     monkeypatch.setattr("kazma_core.x_api.booking.publish_x_post", forbidden)
     preview = await reply.preview_reply(parent_text="coffee and tea", cfg=cfg)
     live = await reply.handle_summon(summon_id="123", parent_id="456", parent_text="coffee and tea", parent_handle="target",
                                     summoner="owner", summon_text="😂", cfg=cfg)
-    assert live.action == preview.action == "needs_review"
-    assert live.routing["state"] == preview.routing["state"] == "ambiguous"
+    assert preview.action == "preview" and live.action == "awaiting_approval"
+    assert live.routing["state"] == preview.routing["state"] == "composed"
 
 
 def test_settings_round_trip_preserves_policy_fields_and_increments_revision(monkeypatch):

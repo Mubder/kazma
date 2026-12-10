@@ -436,7 +436,7 @@ def read_boot_status(spawned_at: float, *, now: float | None = None) -> dict | N
     is treated as any other boot: the start budget applies).
     """
     try:
-        data = json.loads(_boot_status_path().read_text(encoding="utf-8"))
+        data = json.loads(_read_shared_text(_boot_status_path()))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict):
@@ -504,6 +504,33 @@ def app_pages_database_outage(db: dict | None) -> bool:
     return away < page_at + APP_PAGE_GRACE_S
 
 
+#: Tries, and the wait between them, for a read that meets a rename in flight.
+_SHARED_READ_TRIES = 20
+_SHARED_READ_WAIT_S = 0.05
+
+
+def _read_shared_text(path: Path, encoding: str = "utf-8") -> str:
+    """*path*'s text, waiting out another process's rename over it.
+
+    On Windows a read that opens the file while :func:`_write_json_atomic`
+    (here or in another guard command) renames over it gets
+    ``PermissionError``. Read as "no file", that made ``kazma update`` see no
+    guard with one beating 9 s before (live, 2026-12-05), a reload request
+    look satisfied, and a pause look unreadable. Only ``PermissionError`` is
+    retried, as the writer retries its rename; anything else is raised at
+    once. ``kazma_core.atomic_files.read_shared_text`` is the same reader for
+    Kazma (the guard imports nothing of Kazma's).
+    """
+    for attempt in range(_SHARED_READ_TRIES):
+        try:
+            return path.read_text(encoding=encoding)
+        except PermissionError:
+            if attempt == _SHARED_READ_TRIES - 1:
+                raise
+            time.sleep(_SHARED_READ_WAIT_S)
+    raise AssertionError("unreachable")  # the loop returns or raises
+
+
 def _write_json_atomic(path: Path, data: dict) -> None:
     """Write *data* so a reader sees the old file or the new one, never half.
 
@@ -562,7 +589,7 @@ def read_reload_request() -> dict | None:
     except Exception:
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+        data = json.loads(_read_shared_text(path) or "{}")
     except Exception:
         data = {}
     if not isinstance(data, dict):
@@ -849,7 +876,7 @@ def read_pause() -> dict | None:
     try:
         if not path.exists():
             return None
-        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+        data = json.loads(_read_shared_text(path) or "{}")
     except Exception:
         # An unreadable pause file still means "paused" -- fail safe toward
         # the operator's intent rather than restarting under them.
@@ -872,9 +899,9 @@ def write_pause(reason: str, ttl_s: float) -> dict:
         "reason": reason or "manual maintenance",
         "by": os.environ.get("USERNAME") or os.environ.get("USER") or "?",
     }
-    path = _pause_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(rec, indent=2), encoding="utf-8")
+    # Renamed into place, as the state and reload files are: a reader never
+    # meets a half-written pause (2026-12-05 review).
+    _write_json_atomic(_pause_path(), rec)
     return rec
 
 
@@ -1372,7 +1399,7 @@ def guard_alert_kinds() -> dict[str, dict]:
     global _alert_catalog
     if _alert_catalog is None:
         try:
-            data = json.loads(ALERT_CATALOG_PATH.read_text(encoding="utf-8"))
+            data = json.loads(_read_shared_text(ALERT_CATALOG_PATH))
             _alert_catalog = {str(a["key"]): a for a in data["alerts"] if a.get("sender") == "guard"}
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             _alert_catalog = {}
@@ -1417,7 +1444,7 @@ def _alert_table() -> dict[str, dict]:
     global _alert_table_cache
     if _alert_table_cache is None:
         try:
-            data = json.loads(ALERT_CATALOG_PATH.read_text(encoding="utf-8"))
+            data = json.loads(_read_shared_text(ALERT_CATALOG_PATH))
             _alert_table_cache = {str(a["key"]): a for a in data["alerts"]}
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             _alert_table_cache = {}
@@ -1519,7 +1546,7 @@ class PageReceipts:
         """The receipts of the server this guard runs now: a file an earlier
         server wrote says nothing about this one."""
         try:
-            data = json.loads(_pages_path().read_text(encoding="utf-8"))
+            data = json.loads(_read_shared_text(_pages_path()))
         except (OSError, ValueError):
             return []
         if not isinstance(data, dict) or not spawned_at:
@@ -1909,7 +1936,7 @@ def _process_start_stamp(pid: int) -> str | None:
 
 def _read_state() -> dict:
     try:
-        data = json.loads(_state_path().read_text(encoding="utf-8") or "{}")
+        data = json.loads(_read_shared_text(_state_path()) or "{}")
     except Exception:
         return {}
     return data if isinstance(data, dict) else {}
@@ -1986,7 +2013,7 @@ def reap_orphan(log: GuardLog) -> None:
     try:
         if not path.exists():
             return
-        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+        data = json.loads(_read_shared_text(path) or "{}")
         pid = int(data.get("child_pid") or 0)
     except Exception:
         return
@@ -2903,7 +2930,7 @@ class DocumentBroker:
 
     def _read_request(self) -> dict | None:
         try:
-            data = json.loads(self.request_path.read_text(encoding="utf-8") or "{}")
+            data = json.loads(_read_shared_text(self.request_path) or "{}")
         except (OSError, ValueError):
             return None
         return data if isinstance(data, dict) else None
@@ -3763,7 +3790,7 @@ class Dependencies:
         (no choice: the docker CLI's current context, as before -- an
         install is never switched to an engine it has not moved to)."""
         try:
-            data = json.loads(_deps_record_path().read_text(encoding="utf-8") or "{}")
+            data = json.loads(_read_shared_text(_deps_record_path()) or "{}")
         except (OSError, ValueError):
             data = {}
         value = str((data.get("engine") if isinstance(data, dict) else "") or "").strip().lower()
@@ -3818,7 +3845,7 @@ class Dependencies:
     def recorded_containers(self) -> list[str]:
         """The containers Kazma's record names, valid names only."""
         try:
-            data = json.loads(_deps_record_path().read_text(encoding="utf-8") or "{}")
+            data = json.loads(_read_shared_text(_deps_record_path()) or "{}")
         except (OSError, ValueError):
             return []
         rows = data.get("containers") if isinstance(data, dict) else None
@@ -4361,7 +4388,7 @@ def _data_folder_moving(data: dict, part: str) -> bool:
 
 def _setup_record_data() -> dict:
     try:
-        data = json.loads((_data_dir_guess() / "setup_record.json").read_text(encoding="utf-8"))
+        data = json.loads(_read_shared_text(_data_dir_guess() / "setup_record.json"))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -5443,7 +5470,7 @@ class PagerTest:
             return  # one test at a time; the next tick takes this request
         self._seen = sig
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8") or "{}")
+            data = json.loads(_read_shared_text(self.path) or "{}")
         except (OSError, ValueError):
             data = {}
         try:

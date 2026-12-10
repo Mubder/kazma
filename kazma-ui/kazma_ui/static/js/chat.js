@@ -112,8 +112,17 @@
       .catch(function() { _activeWorkspaceId = ''; });
   }
 
-  // Active chat session (persisted so a page refresh resumes the same session)
+  // Active chat session (persisted so a page refresh resumes the same session).
+  // The browser keeps it per account and space once Spaces is enforced
+  // (kazmaSpace.storageKey): one browser-wide value opened the owner's last
+  // chat for the member who signed in next, and one space's chat in another
+  // space's tab (2026-12-05, tests/test_browser_storage_keys.py).
   var SESSION_LS_KEY = 'kazma.chatSessionId';
+
+  function _sessionLsKey() {
+    return (window.kazmaSpace && typeof window.kazmaSpace.storageKey === 'function')
+      ? window.kazmaSpace.storageKey(SESSION_LS_KEY) : SESSION_LS_KEY;
+  }
 
   function $(id) { return document.getElementById(id); }
 
@@ -224,8 +233,8 @@
 
   function persistSessionId() {
     try {
-      if (chatSessionId) localStorage.setItem(SESSION_LS_KEY, chatSessionId);
-      else localStorage.removeItem(SESSION_LS_KEY);
+      if (chatSessionId) localStorage.setItem(_sessionLsKey(), chatSessionId);
+      else localStorage.removeItem(_sessionLsKey());
     } catch (e) {}
   }
 
@@ -380,7 +389,7 @@
 
     // Load the current session's messages if we have a session ID
     // (e.g., after page refresh or via the global search overlay ?s=)
-    var initialSessionId = localStorage.getItem(SESSION_LS_KEY);
+    var initialSessionId = localStorage.getItem(_sessionLsKey());
     try {
       // Soft navigation runs page scripts BEFORE it pushes the new address:
       // the incoming page carries its own ?s= (data-s), 2026-11-08.
@@ -776,6 +785,19 @@
       case 'memory_explain':
         _paintMemory(data);
         return true;
+      case 'thinking':
+        _applyThinkingFrame(data, 'ws');
+        return true;
+      case 'task_plan':
+        applyTurnEvent({
+          type: 'task_plan',
+          steps: data.steps,
+          waiting: data.waiting,
+          seq: data.seq,
+          turn_id: data.turn_id || _liveTurnId,
+          source: 'ws',
+        });
+        return true;
       case 'hitl': {
         var st = String(data.state || 'pending');
         if (st === 'pending' && data.replay) return true;
@@ -803,6 +825,23 @@
           content: data.content,
           seq: data.seq,
           turn_id: data.turn_id || _liveTurnId,
+          source: 'sse',
+        });
+      },
+      onThinking: function(data) {
+        if (!_mine()) return;
+        _noteSeq();
+        _applyThinkingFrame(data, 'sse');
+      },
+      onTaskPlan: function(data) {
+        if (!_mine()) return;
+        _noteSeq();
+        applyTurnEvent({
+          type: 'task_plan',
+          steps: (data && data.steps) || [],
+          waiting: !!(data && data.waiting),
+          seq: data && data.seq,
+          turn_id: (data && data.turn_id) || _liveTurnId,
           source: 'sse',
         });
       },
@@ -1420,6 +1459,11 @@
       : ti('send_title', 'Send (Enter / Ctrl+Enter)');
   }
 
+  // The menu opens upward over the transcript. It lives in .chat-main, not
+  // in the composer: the composer scrolls inside itself on a short window
+  // (kazma.v5.css), and a menu inside it was clipped to the composer's own
+  // box (2026-12-06). placeSlashMenu() puts it on the input's edges, just
+  // above the composer's top, each time it shows.
   function ensureSlashMenu() {
     var menu = document.getElementById('chat-slash-menu');
     if (menu) return menu;
@@ -1427,15 +1471,31 @@
     menu.id = 'chat-slash-menu';
     menu.className = 'chat-slash-menu';
     menu.style.cssText =
-      'display:none;position:absolute;bottom:100%;left:0;right:0;max-height:220px;' +
+      'display:none;position:absolute;max-height:220px;' +
       'overflow:auto;background:var(--bg-elevated);border:1px solid var(--border);' +
-      'border-radius:8px;box-shadow:var(--overlay-shadow);z-index:50;margin-bottom:6px;';
-    var wrapper = document.querySelector('.input-wrapper') || (inputEl && inputEl.parentElement);
-    if (wrapper) {
-      if (getComputedStyle(wrapper).position === 'static') wrapper.style.position = 'relative';
-      wrapper.appendChild(menu);
+      'border-radius:8px;box-shadow:var(--overlay-shadow);z-index:50;';
+    var host = document.querySelector('.chat-main')
+      || document.querySelector('.input-wrapper') || (inputEl && inputEl.parentElement);
+    if (host) {
+      if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+      host.appendChild(menu);
     }
     return menu;
+  }
+
+  function placeSlashMenu(menu) {
+    var host = menu.parentElement;
+    var area = document.querySelector('.chat-input-area');
+    var wrapper = document.querySelector('.input-wrapper');
+    if (!host || !area || !wrapper) return;
+    var h = host.getBoundingClientRect();
+    var a = area.getBoundingClientRect();
+    var w = wrapper.getBoundingClientRect();
+    var gap = 6;
+    menu.style.left = Math.max(0, w.left - h.left) + 'px';
+    menu.style.right = Math.max(0, h.right - w.right) + 'px';
+    menu.style.bottom = (h.bottom - a.top + gap) + 'px';
+    menu.style.maxHeight = Math.max(80, Math.min(220, a.top - h.top - 2 * gap)) + 'px';
   }
 
   function hideSlashMenu() {
@@ -1464,6 +1524,7 @@
         '</button>';
     }).join('');
     menu.style.display = 'block';
+    placeSlashMenu(menu);
     menu.querySelectorAll('.chat-slash-item').forEach(function(btn) {
       btn.addEventListener('click', function() {
         var insert = btn.getAttribute('data-insert');
@@ -2733,8 +2794,12 @@
     try { localStorage.removeItem(MODEL_LS_KEY); } catch (e) {}  // the old install-wide pick
 
     var savedModels = [];
-    fetch('/api/models/saved')
-      .then(function(r) { return r.ok ? r.json() : []; })
+    // Saved profiles are the install's (their addresses): the admin's once
+    // Spaces is enforced. A member's picker is the models they may use.
+    var savedRead = (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings())
+      ? Promise.resolve([])
+      : fetch('/api/models/saved').then(function(r) { return r.ok ? r.json() : []; });
+    savedRead
       .then(function(profiles) {
         if (Array.isArray(profiles)) {
           profiles.forEach(function(p) {
@@ -2783,7 +2848,7 @@
         }
         newSession();
       } else {
-        var savedSid = localStorage.getItem(SESSION_LS_KEY);
+        var savedSid = localStorage.getItem(_sessionLsKey());
         if (savedSid) {
           loadSession(savedSid);
         } else {
@@ -2821,6 +2886,10 @@
       html += '<optgroup label="' + escapeHtml(g.label) + '">';
       g.models.forEach(function(o) {
         var label = o.model + (o.ref === _modelOptions.default ? ' · ' + ti('model_default_mark', 'default') : '');
+        // The default kept although its provider's location does not serve
+        // it (models/options.py `served`): listed, so the picker is not
+        // blank, and said.
+        if (o.served === false) label += ' · ' + ti('model_not_served_mark', "not served at this provider's location");
         html += '<option value="' + escapeHtml(o.ref) + '">' + escapeHtml(label) + '</option>';
       });
       html += '</optgroup>';
@@ -2894,6 +2963,9 @@
       if (typeof window.kazmaReportProblem === 'function') {
         window.kazmaReportProblem({ note: text.replace(/^\/report\s*/i, ''), where: '/chat',
           chatSession: chatSessionId || '' });
+      } else if (KS && typeof KS.toast === 'function') {
+        // A member's page has no problem report (the admin's route): say so.
+        KS.toast(ti('report_admin_only', 'Problem reports are sent by the admin of this Kazma.'), 'info', 5000);
       }
       inputEl.value = '';
       inputEl.style.height = 'auto';
@@ -3196,6 +3268,8 @@
         // dropped by it (beginObservedTurn).
         client_msg_id: _newClientMsgId(),
       };
+      var readOnlyPill = document.getElementById('read-only-switch');
+      if (readOnlyPill && readOnlyPill.getAttribute('aria-pressed') === 'true') body.read_only = true;
       if (extraBody) {
         for (var k in extraBody) {
           if (Object.prototype.hasOwnProperty.call(extraBody, k)) body[k] = extraBody[k];
@@ -3296,6 +3370,27 @@
         if (!_mine()) return;
         noteTurnActivity();
         applyJournalFrame('memory_explain', data || {});
+      },
+
+      // The model's thinking text: its own block, never the answer.
+      onThinking: function(data) {
+        if (!_mine()) return;
+        noteTurnActivity();
+        _noteSeq();
+        _applyThinkingFrame(data, 'sse');
+      },
+      onTaskPlan: function(data) {
+        if (!_mine()) return;
+        noteTurnActivity();
+        _noteSeq();
+        applyTurnEvent({
+          type: 'task_plan',
+          steps: (data && data.steps) || [],
+          waiting: !!(data && data.waiting),
+          seq: data && data.seq,
+          turn_id: (data && data.turn_id) || _liveTurnId,
+          source: 'sse',
+        });
       },
 
       // SSE CoT parity with WS agentStore — routing / synthesizing / heartbeats
@@ -3678,6 +3773,7 @@
   var _PUBLIC_ACTION_LABELS = {
     x_post: [['hitl_public_x_post', 'Publish to X — public, can’t be undone'], ['hitl_public_x_post_btn', 'Post now']],
     x_schedule_post: [['hitl_public_x_schedule_post', 'Schedule a public post on X'], ['hitl_public_x_schedule_post_btn', 'Schedule post']],
+    x_schedule_repost: [['hitl_public_x_schedule_repost', 'Schedule a repost on X'], ['hitl_public_x_schedule_repost_btn', 'Schedule repost']],
     x_delete_post: [['hitl_public_x_delete_post', 'Delete a post from X — can’t be undone'], ['hitl_public_x_delete_post_btn', 'Delete post']],
     x_cancel_scheduled_post: [['hitl_public_x_cancel_scheduled_post', 'Cancel a scheduled X post'], ['hitl_public_x_cancel_scheduled_post_btn', 'Cancel scheduled post']],
     x_api_act: [['hitl_public_x_api_act', 'Act on X with your account — others may see it'], ['hitl_public_x_api_act_btn', 'Run on X']],
@@ -3699,24 +3795,25 @@
   // A step's tool, named in the reader's language: [catalog key, English].
   // These were English literals, so an Arabic page read "Read file".
   var _TOOL_FRIENDLY = {
-    web_search: ['tool_search', 'Search'],
-    read_url: ['tool_read_page', 'Read page'],
-    read_url_to_file: ['tool_save_page', 'Save page'],
-    crawl_site: ['tool_crawl_site', 'Crawl site'],
-    crawl_page: ['tool_crawl_page', 'Crawl page'],
-    knowledge_ingest_url: ['tool_kb_ingest', 'KB ingest'],
-    knowledge_ingest_site: ['tool_kb_crawl', 'KB crawl'],
-    knowledge_search: ['tool_kb_search', 'KB search'],
-    knowledge_create_library: ['tool_kb_create', 'KB create'],
-    knowledge_list_libraries: ['tool_kb_list', 'KB list'],
-    file_read: ['tool_read_file', 'Read file'],
-    file_write: ['tool_write_file', 'Write file'],
-    file_delete: ['tool_delete_file', 'Delete file'],
-    file_list: ['tool_list_files', 'List files'],
-    file_search: ['tool_find_files', 'Find files'],
-    shell_exec: ['tool_shell', 'Shell'],
-    code_exec: ['tool_code', 'Code'],
-    python_exec: ['tool_python', 'Python'],
+    web_search: ['tool_search', 'Searched the web'],
+    read_url: ['tool_read_page', 'Read a page'],
+    read_url_to_file: ['tool_save_page', 'Saved a page'],
+    crawl_site: ['tool_crawl_site', 'Crawled a site'],
+    crawl_page: ['tool_crawl_page', 'Crawled a page'],
+    knowledge_ingest_url: ['tool_kb_ingest', 'Added to the library'],
+    knowledge_ingest_site: ['tool_kb_crawl', 'Crawled into the library'],
+    knowledge_search: ['tool_kb_search', 'Searched the library'],
+    knowledge_create_library: ['tool_kb_create', 'Created a library'],
+    knowledge_list_libraries: ['tool_kb_list', 'Listed libraries'],
+    file_read: ['tool_read_file', 'Read a file'],
+    file_write: ['tool_write_file', 'Wrote a file'],
+    file_delete: ['tool_delete_file', 'Deleted a file'],
+    file_list: ['tool_list_files', 'Listed files'],
+    file_search: ['tool_find_files', 'Found files'],
+    shell_exec: ['tool_shell', 'Ran a command'],
+    code_exec: ['tool_code', 'Ran code'],
+    python_exec: ['tool_python', 'Ran Python'],
+    current_datetime: ['tool_clock', 'Checked the clock'],
     digest_research_file: ['tool_digest', 'Digest'],
     list_research_chunks: ['tool_chunks', 'Chunks'],
     read_research_chunk: ['tool_chunk', 'Chunk'],
@@ -4312,6 +4409,11 @@
    *  repository's settings are content, shown as they are. */
   function _hitlCardNoteHtml(note) {
     if (!note || typeof note !== 'object') return '';
+    // A note as the chat keeps it (card_notes.card_for_storage): its code
+    // alone, drawn when the card is shown, from the pending list
+    // (_hitlFillForgetExamples) -- a forget's forms and a repository's
+    // settings are never kept in the chat.
+    if (note.ref) return '<div class="hitl-note-ref" data-note-code="' + escapeHtml(String(note.code || '')) + '"></div>';
     var mark = '\u0001';
     var value = '';
     var text = '';
@@ -4322,15 +4424,229 @@
     } else if (note.code === 'outside_memory') {
       return '<p class="hitl-jail-note" dir="auto">' + escapeHtml(tiFmt('hitl_note_outside_memory',
         "Kazma's memory in this turn quotes a page, a file or a forwarded message you shared before, so every action asks you first.", {})) + '</p>';
+    } else if (note.code === 'readd_deletes') {
+      return '<p class="hitl-jail-note" dir="auto">' + escapeHtml(tiFmt('hitl_note_readd_deletes',
+        'You asked to re-add or schedule posts; this deletes published ones.', {})) + '</p>';
     } else if (note.code === 'git_programs') {
       value = (Array.isArray(note.items) ? note.items : []).map(String).join('; ');
       text = tiFmt('hitl_note_git_programs',
         'This repository sets programs git runs for this command: {items}', { items: mark });
+    } else if (note.code === 'forget_mentions_forms' || note.code === 'forget_mentions_none') {
+      return _hitlForgetFormsHtml(note);
     } else {
       return '';
     }
+    // A function replacer: a string one reads "$&" and "$'" in the value.
+    var shown = '<bdi dir="ltr" translate="no">' + escapeHtml(value) + '</bdi>';
     return '<p class="hitl-jail-note" dir="auto">' + escapeHtml(text).replace(mark,
-      '<bdi dir="ltr" translate="no">' + escapeHtml(value) + '</bdi>') + '</p>';
+      function () { return shown; }) + '</p>';
+  }
+
+  /** What kind of form a forget by text found (kazma_core memory/
+   *  mention_match.py KINDS), in the reader's language. */
+  var _FORGET_KINDS = {
+    exact: function () { return ti('hitl_note_forget_kind_exact', 'the words as written'); },
+    chosen: function () { return ti('hitl_note_forget_kind_chosen', 'chosen'); },
+    start: function () { return ti('hitl_note_forget_kind_start', 'a capital that starts a sentence'); },
+    'case': function () { return ti('hitl_note_forget_kind_case', 'another case'); },
+    spelling: function () { return ti('hitl_note_forget_kind_spelling', 'another spelling'); },
+    joined: function () { return ti('hitl_note_forget_kind_joined', 'written joined or apart'); },
+    prefixed: function () { return ti('hitl_note_forget_kind_prefixed', 'with a prefix'); },
+    article: function () { return ti('hitl_note_forget_kind_article', 'with or without the article'); },
+    attached: function () { return ti('hitl_note_forget_kind_attached', 'inside a handle or beside digits'); },
+    id: function () { return ti('hitl_note_forget_kind_id', 'in a name or id Kazma keeps'); },
+    other_alphabet: function () { return ti('hitl_note_forget_kind_other_alphabet', 'the name in the other alphabet'); },
+  };
+  function _hitlForgetKind(form) {
+    var kind = String(form.kind || 'exact').replace(/ /g, '_');
+    if (!Object.prototype.hasOwnProperty.call(_FORGET_KINDS, kind)) kind = 'chosen';
+    return _FORGET_KINDS[kind]();
+  }
+
+  /** A forget by text's note (kazma_core memory/forget_by_text.py): what it
+   *  forgets, then every form the memory holds -- forgotten (✓) or kept
+   *  (○), what kind of form, "may be a different word" where so -- each
+   *  with its count and room for its examples, which the card loads when it
+   *  is shown (_hitlFillForgetExamples): the note carries references to
+   *  them, never their text. A form and an example are content: each in its
+   *  own direction. */
+  function _hitlForgetFormsHtml(note) {
+    var mark = '\u0001';
+    var head = note.code === 'forget_mentions_forms'
+      ? tiFmt('hitl_note_forget_mentions_forms',
+          'Forget everything that mentions \u201c{text}\u201d. What it forgets for good: {total}. ' +
+          'Every form of the words in memory (✓ forgotten, ○ kept):',
+          { total: String(note.total || 0), text: String(note.text || '') })
+      : tiFmt('hitl_note_forget_mentions_none',
+          'Forget everything that mentions \u201c{text}\u201d. Nothing would be forgotten now.',
+          { text: String(note.text || '') });
+    var forms = Array.isArray(note.forms) ? note.forms : [];
+    var items = forms.map(function (form) {
+      if (!form || typeof form !== 'object') return '';
+      var count = Number(form.count) || 0;
+      var line = escapeHtml(tiFmt(form.chosen ? 'hitl_note_forget_form_chosen' : 'hitl_note_forget_form_kept',
+        form.chosen ? '✓ {form} — {count}, {kind}' : '○ {form} — {count}, {kind}', {
+          form: mark,
+          count: count ? String(count) : ti('hitl_note_forget_form_none_now', 'none now'),
+          kind: _hitlForgetKind(form),
+        }));
+      // A form found in a name or id: what can be read of it first, then
+      // its key (the id itself shows among its examples).
+      var formText = form.shown && form.shown !== form.form
+        ? String(form.shown) + ' (' + String(form.form || '') + ')' : String(form.form || '');
+      var shownForm = '<bdi dir="auto" translate="no">' + escapeHtml(formText) + '</bdi>';
+      return '<li>' + line.replace(mark, function () { return shownForm; }) +
+        '<ul class="hitl-forget-examples" data-forget-form="' + escapeHtml(String(form.form || '')) +
+        '"></ul></li>';
+    }).join('');
+    var out = '<div class="hitl-jail-note hitl-forget-note" dir="auto"><p>' + escapeHtml(head) + '</p>';
+    if (items) out += '<ul>' + items + '</ul>';
+    if (Number(note.more) > 0) {
+      out += '<p>' + escapeHtml(tiFmt('hitl_note_forget_forms_more', 'Forms not listed here: {more}.',
+        { more: String(note.more) })) + '</p>';
+    }
+    if (Number(note.total) > 0) {
+      out += '<p>' + escapeHtml(ti('hitl_note_forget_turn_facts',
+        'Each memory forgotten takes with it the facts its message taught.')) + '</p>';
+    }
+    if (note.own_only) {
+      out += '<p>' + escapeHtml(ti('hitl_note_forget_own_only',
+        "In this shared space it forgets only your own messages and the facts about you; " +
+        "the space's owner can forget the rest.")) + '</p>';
+    }
+    if (items) {
+      out += '<p>' + escapeHtml(ti('hitl_note_forget_forms_choose',
+        'To forget other forms, deny, and tell Kazma which forms to forget.')) + '</p>';
+    }
+    return out + '</div>';
+  }
+
+  /** A forget by text's examples, read now from memory: the card's note
+   *  holds references only, and /api/pending-approvals renders them for
+   *  the card the chat is waiting on (kazma_core memory/forget_by_text.py
+   *  render_examples), with the receipt the approve route asks of a
+   *  forget: the server delivered these forms to this session
+   *  (kazma_ui/forget_receipt.py). Approve waits for it; without one the
+   *  card says so and offers Deny alone. Nothing is kept: a card shown
+   *  again asks again. */
+  function _hitlIsForgetCard(data) {
+    var notes = Array.isArray(data && data.card_notes) ? data.card_notes : [];
+    return notes.some(function (n) {
+      return n && (n.code === 'forget_mentions_forms' || n.code === 'forget_mentions_none');
+    });
+  }
+
+  function _hitlForgetApprove(card, ready) {
+    card.querySelectorAll('.hitl-approve, .hitl-approve-tool, .hitl-approve-yolo').forEach(function (b) {
+      b.disabled = !ready;
+    });
+  }
+
+  function _hitlHasNoteRefs(data) {
+    var notes = Array.isArray(data && data.card_notes) ? data.card_notes : [];
+    return notes.some(function (n) { return n && n.ref; });
+  }
+
+  function _hitlFillForgetExamples(card, data, opts) {
+    // Another person's card (_markHitlWaiting) stays as it is: its examples
+    // are its asker's, and its buttons stay hidden.
+    if (!card || card.getAttribute('data-hitl-waiting') === '1') return;
+    var refs = _hitlHasNoteRefs(data);
+    var forget = _hitlIsForgetCard(data);
+    if (!refs && !forget) return;
+    // A settled card in the history asks nothing: nothing is approved there
+    // (the recheck of 6431a0629's nit). Its notes the chat keeps as
+    // references are not drawn, and it says so where they would be (the
+    // recheck of 2081c77fa).
+    if (opts && opts.store === false) {
+      var box = card.querySelector('.hitl-card-notes');
+      if (refs && box && !box.querySelector('.hitl-notes-settled')) {
+        var kept = document.createElement('p');
+        kept.className = 'hitl-jail-note hitl-notes-settled';
+        kept.setAttribute('dir', 'auto');
+        kept.textContent = ti('hitl_note_refs_settled', "This card's notes are not kept once it is answered.");
+        box.appendChild(kept);
+      }
+      return;
+    }
+    // Approve waits for what the card must show: every note drawn whole (a
+    // stored or replayed card keeps references), and a forget's receipt.
+    // A note that cannot be drawn keeps it disabled and says why, whatever
+    // its kind: a git command's programs or a fetch's address taken from
+    // outside text are never approved unseen (section 7; the recheck's
+    // Medium).
+    _hitlForgetApprove(card, false);
+    var iid = _hitlInterruptIdOf(data);
+    var addNote = function (cls, key, fallback) {
+      if (card.querySelector('.' + cls)) return;
+      // Under the forget's note, or with the card's notes when none was
+      // drawn (the recheck's Low: a failed lookup showed no reason).
+      var host = card.querySelector('.hitl-forget-note') || card.querySelector('.hitl-card-notes');
+      if (!host) return;
+      var p = document.createElement('p');
+      p.className = cls;
+      p.setAttribute('dir', 'auto');
+      p.textContent = ti(key, fallback);
+      host.appendChild(p);
+    };
+    var unread = function () {
+      addNote('hitl-forget-unread', 'hitl_note_forget_unread',
+        "The forms' examples could not be read, so this card cannot be approved here: " +
+        'deny it, or open this chat again.');
+    };
+    var notesUnread = function () {
+      addNote('hitl-notes-unread', 'hitl_note_refs_unread',
+        "This card's notes could not be read, so it cannot be approved here: deny it, or open this chat again.");
+    };
+    fetch('/api/pending-approvals', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (body) {
+        var items = (body && Array.isArray(body.pending)) ? body.pending : [];
+        var mine = items.filter(function (it) {
+          return it && (iid ? (it.interrupt_id === iid || it.gate_id === iid) : it.thread_id === data.thread_id);
+        })[0];
+        if (refs) {
+          // The notes the chat keeps as references, drawn whole (a reload, a
+          // replayed frame, a recovered card).
+          if (!(mine && Array.isArray(mine.card_notes) && mine.card_notes.length)) {
+            notesUnread();
+            return;
+          }
+          data.card_notes = mine.card_notes;
+          var box = card.querySelector('.hitl-card-notes');
+          if (box) box.innerHTML = mine.card_notes.map(_hitlCardNoteHtml).join('');
+          if (_hitlHasNoteRefs(data)) {
+            notesUnread();
+            return;
+          }
+        }
+        if (!_hitlIsForgetCard(data)) {
+          _hitlForgetApprove(card, true);
+          return;
+        }
+        if (mine && typeof mine.forget_receipt === 'string' && mine.forget_receipt) {
+          data.forget_receipt = mine.forget_receipt;
+          _hitlForgetApprove(card, true);
+        } else {
+          unread();
+        }
+        var shown = (mine && Array.isArray(mine.card_notes)) ? mine.card_notes : [];
+        shown.forEach(function (note) {
+          var examples = (note && note.examples && typeof note.examples === 'object') ? note.examples : {};
+          card.querySelectorAll('.hitl-forget-examples').forEach(function (list) {
+            var key = list.getAttribute('data-forget-form') || '';
+            var lines = Array.isArray(examples[key]) ? examples[key] : [];
+            if (!lines.length) return;
+            list.innerHTML = lines.map(function (line) {
+              return '<li><bdi dir="auto">' + escapeHtml(String(line)) + '</bdi></li>';
+            }).join('');
+          });
+        });
+      })
+      .catch(function () {
+        // The forms and counts stay; Approve does not.
+        if (refs) notesUnread(); else unread();
+      });
   }
 
   /** The server's approval summary ("Agent wants to run: tool(args)") in
@@ -4605,6 +4921,42 @@
   // per-row timestamps (row.ts, persisted server-side), file-diff chips,
   // source chips, clamped details with show-more, localized titles, and
   // heartbeat coalescing for servers that persisted repeated status rows.
+  /** A stored thought can still end with the answer: the checkpoint glued
+   *  every hop, then the final text replaced it. The answer has its own
+   *  region, so that copy does not stay in the panel. */
+  function _withoutAnswerCopy(activity, answer) {
+    var a = String(answer || '').trim();
+    if (!a || !Array.isArray(activity)) return activity || [];
+    var out = [];
+    for (var i = 0; i < activity.length; i++) {
+      var row = activity[i];
+      if (!row || row.kind !== 'thought') { out.push(row); continue; }
+      var detail = String(row.detail || '').trim();
+      var rest = '';
+      if (detail === a) rest = '';
+      else if (detail.length > a.length && detail.slice(detail.length - a.length) === a) {
+        rest = detail.slice(0, detail.length - a.length).trim();
+      } else {
+        var paras = detail.split(/\n\n+/);
+        if (paras.length > 1 && paras[paras.length - 1].trim() === a) {
+          rest = paras.slice(0, -1).join('\n\n').trim();
+        } else {
+          out.push(row);
+          continue;
+        }
+      }
+      if (!rest) continue;
+      var copy = {};
+      var k;
+      for (k in row) {
+        if (Object.prototype.hasOwnProperty.call(row, k)) copy[k] = row[k];
+      }
+      copy.detail = rest;
+      out.push(copy);
+    }
+    return out;
+  }
+
   function _activityRowsHtml(activity) {
     if (!Array.isArray(activity)) return '';
     var html = '';
@@ -4873,6 +5225,20 @@
     return bits.join(' · ');
   }
 
+  // A reply's tokens per second, as the server measured it (output tokens
+  // over the time its model calls spent producing them,
+  // kazma_ui.turn_usage.turn_rate): "42.3 t/s", in the page's language with
+  // Latin digits. Nothing when the server sent none (no call reported its
+  // output tokens): a rate is never worked out here.
+  function _rateText(tokensPerSecond) {
+    var rate = Number(tokensPerSecond);
+    if (!(tokensPerSecond != null && isFinite(rate) && rate > 0)) return '';
+    var n = (window.KazmaFormat && typeof window.KazmaFormat.number === 'function')
+      ? window.KazmaFormat.number(rate, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+      : rate.toFixed(1);
+    return tiFmt('tokens_per_second', '{rate} t/s', { rate: n });
+  }
+
   // The stats line under the bubble of the turn a terminal frame ends. BOTH
   // mouths call this: the WebSocket bridge used to update the badges only,
   // so a second tab never showed the line under an answer it watched
@@ -4886,19 +5252,23 @@
     el = el || fallbackEl || null;
     var meta = (el && el.querySelector) ? el.querySelector('.message-meta') : null;
     if (!meta) return;
-    var fields = { stats: _turnStatsText(data.tokens, data.cost, data.duration_ms, data.cost_known) };
+    var fields = {
+      stats: _turnStatsText(data.tokens, data.cost, data.duration_ms, data.cost_known),
+      // The frame's own rate, or none: a frame without one clears a stale one.
+      rate: _rateText(data.tokens_per_second),
+    };
     if (data.model) fields.model = data.model;
     _paintMetaTail(meta, fields);
   }
 
   // The ONE writer of a bubble's meta line after its time:
-  //   [📎 file · ] <time> [ · stats] [ · model]
-  // Each caller sets only the fields it knows (the terminal frame: stats and
-  // model; a turn render: model), kept on the element, and the tail is
-  // rebuilt from them. Two writers used to assign textContent, which
+  //   [📎 file · ] <time> [ · stats] [ · rate] [ · model]
+  // Each caller sets only the fields it knows (the terminal frame: stats,
+  // rate and model; a turn render: model), kept on the element, and the tail
+  // is rebuilt from them. Two writers used to assign textContent, which
   // flattened the <time> element -- the next write then dropped the time
   // (2026-09-26).
-  var _META_FIELDS = ['stats', 'model'];
+  var _META_FIELDS = ['stats', 'rate', 'model'];
 
   function _paintMetaTail(metaEl, fields) {
     if (!metaEl) return;
@@ -4926,6 +5296,15 @@
         name.setAttribute('translate', 'no');
         name.textContent = p[1];
         metaEl.appendChild(name);
+      } else if (p[0] === 'rate') {
+        // Its own isolate, so the number and its unit stay together in an
+        // Arabic line ("42.3 رمز/ث" reads right to left as one run).
+        var rate = document.createElement('bdi');
+        rate.className = 'message-rate';
+        rate.setAttribute('title', ti('tokens_per_second_title',
+          'Output tokens per second the model spent writing this reply'));
+        rate.textContent = p[1];
+        metaEl.appendChild(rate);
       } else {
         metaEl.appendChild(document.createTextNode(p[1]));
       }
@@ -4954,12 +5333,143 @@
       escapeHtml(name) + '">' + escapeHtml(String(name).trim().charAt(0).toUpperCase()) + '</div>';
   }
   function _authorMetaHtml(name) {
-    return name ? '<bdi class="message-author" translate="no">' + escapeHtml(name) + '</bdi> \u00B7 ' : '';
+    // The separator is its own node: where each person has a colour the
+    // name is a tag and needs none (person_colours.js, kazma.css).
+    return name ? '<bdi class="message-author" translate="no">' + escapeHtml(name) + '</bdi>' +
+      '<span class="message-author-sep"> \u00B7 </span>' : '';
+  }
+
+  /** A filled line icon. span() is already hydrated; a later hydrate leaves it. */
+  function _msgIcon(name) {
+    if (window.KazmaIcons && typeof KazmaIcons.span === 'function') return KazmaIcons.span(name);
+    return '';
+  }
+
+  function _msgActionHtml(kind) {
+    var spec = {
+      edit: { key: 'msg_edit', fallback: 'Edit', tone: 'msg-act-edit', action: 'edit', icon: 'edit' },
+      copy: { key: 'msg_copy', fallback: 'Copy', tone: 'msg-act-copy', action: 'copy', icon: 'copy' },
+      regenerate: { key: 'msg_regenerate', fallback: 'Regenerate', tone: 'msg-act-retry', action: 'regenerate', icon: 'refresh' },
+      speak: { key: 'msg_read_aloud', fallback: 'Read aloud', tone: 'msg-act-speak', extra: 'speak-action', action: 'speak', icon: 'volume' },
+      up: { key: 'msg_helpful', fallback: 'Helpful', tone: 'msg-act-up', extra: 'reaction-btn', reaction: 'up', icon: 'thumbs-up' },
+      down: { key: 'msg_not_helpful', fallback: 'Not helpful', tone: 'msg-act-down', extra: 'reaction-btn', reaction: 'down', icon: 'thumbs-down' }
+    }[kind];
+    var label = ti(spec.key, spec.fallback);
+    var cls = 'msg-action ' + spec.tone + (spec.extra ? ' ' + spec.extra : '');
+    var html = '<button type="button" class="' + cls + '" title="' + escapeHtml(label) +
+      '" aria-label="' + escapeHtml(label) + '"';
+    if (spec.action === 'speak') html += ' data-action="speak"';
+    else if (spec.action) html += ' data-action="' + spec.action + '"';
+    if (spec.reaction) html += ' data-reaction="' + spec.reaction + '" aria-pressed="false"';
+    return html + '>' + _msgIcon(spec.icon) + '</button>';
+  }
+
+  function _reactionLsKey() {
+    var base = 'kazma.msgReactions';
+    return (window.kazmaSpace && typeof window.kazmaSpace.storageKey === 'function')
+      ? window.kazmaSpace.storageKey(base) : base;
+  }
+
+  function _reactionMap() {
+    try {
+      var raw = localStorage.getItem(_reactionLsKey());
+      var parsed = raw ? JSON.parse(raw) : {};
+      return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch (e) { return {}; }
+  }
+
+  /** Stable across a reload: the session and the turn, else the answer text. */
+  function _reactionId(wrapper) {
+    var sid = (typeof chatSessionId === 'string' && chatSessionId) ? chatSessionId : '';
+    var tid = wrapper ? (wrapper.getAttribute('data-turn-id') || '') : '';
+    if (!tid && wrapper) {
+      var node = wrapper.querySelector('.message-text');
+      tid = 'c:' + (node ? String(node.textContent || '').slice(0, 160) : '');
+    }
+    return sid + '\n' + tid;
+  }
+
+  function _storedReaction(wrapper) {
+    var which = _reactionMap()[_reactionId(wrapper)] || '';
+    return which === 'up' || which === 'down' ? which : '';
+  }
+
+  function _saveReaction(wrapper, which) {
+    try {
+      var map = _reactionMap();
+      var id = _reactionId(wrapper);
+      if (which === 'up' || which === 'down') map[id] = which;
+      else delete map[id];
+      localStorage.setItem(_reactionLsKey(), JSON.stringify(map));
+    } catch (e) { /* private mode */ }
+  }
+
+  function _paintReaction(actions, which) {
+    if (!actions) return;
+    var nodes = actions.querySelectorAll('[data-reaction]');
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      var on = !!which && node.getAttribute('data-reaction') === which;
+      node.classList.toggle('is-on', on);
+      node.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  }
+
+  /** Helpful and Not helpful are one pair. Choosing one clears the other.
+      Choosing the one already on clears it. The toast stays as it was. */
+  function _chooseReaction(wrapper, btn) {
+    var actions = btn.closest('.message-actions');
+    var reaction = btn.getAttribute('data-reaction');
+    var current = '';
+    var on = actions && actions.querySelector('[data-reaction].is-on');
+    if (on) current = on.getAttribute('data-reaction') || '';
+    var next = current === reaction ? '' : reaction;
+    _paintReaction(actions, next);
+    _saveReaction(wrapper, next);
+    KS.toast(reaction === 'up'
+      ? ti('feedback_thanks', '\uD83D\uDC4D Thanks for the feedback!')
+      : ti('feedback_improve', '\uD83D\uDC4E Got it. I\'ll try to improve.'), 'info', 2000);
+  }
+
+  /** Check and "Copied" for 1.4s, then the copy icon returns. */
+  function _flashCopied(btn) {
+    if (!btn) return;
+    var label = ti('msg_copied', 'Copied');
+    if (!btn._copiedHtml) {
+      btn._copiedHtml = btn.innerHTML;
+      btn._copiedTitle = btn.title;
+      btn._copiedAria = btn.getAttribute('aria-label') || btn.title;
+    }
+    if (btn._copiedTimer) clearTimeout(btn._copiedTimer);
+    btn.innerHTML = _msgIcon('check');
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    btn.classList.add('is-copied');
+    btn._copiedTimer = setTimeout(function() {
+      btn._copiedTimer = null;
+      if (!btn.isConnected) return;
+      btn.innerHTML = btn._copiedHtml;
+      btn.title = btn._copiedTitle;
+      btn.setAttribute('aria-label', btn._copiedAria);
+      btn.classList.remove('is-copied');
+      btn._copiedHtml = '';
+    }, 1400);
   }
 
   function appendMessage(role, content, attachmentName, ts, opts) {
     var wrapper = document.createElement('div');
     wrapper.className = 'message message-' + role;
+    // The account that wrote a person's message (Spaces S1-08), as the
+    // history or the live frame names it; a row this tab sends itself names
+    // no author yet and is marked as the tab's own. A history row that names
+    // nobody is nobody's (person_colours.js: never guessed to be the reader's).
+    if (role === 'user') {
+      if (opts && Object.prototype.hasOwnProperty.call(opts, 'author')) {
+        if (opts.author) wrapper.setAttribute('data-author', String(opts.author));
+      } else {
+        wrapper.setAttribute('data-own', '1');
+      }
+    }
     if (role === 'assistant' && content && String(content).trim()) {
       _turnPainted = true;  // any painted assistant text counts as a reply
     }
@@ -5008,8 +5518,11 @@
       '</div>';
     _paintMetaTail(wrapper.querySelector('.message-meta'), {
       stats: statsText,
+      rate: (role === 'assistant' && usage) ? _rateText(usage.tokens_per_second) : '',
       model: (opts && opts.model) ? String(opts.model) : '',
     });
+    // Each person's colour, where Spaces is enforced (person_colours.js).
+    if (role === 'user' && window.KazmaPersonColours) window.KazmaPersonColours.mark(wrapper);
 
     // Bidi for user + assistant bubbles: English UI must still render Arabic
     // RTL (dir=auto alone is not enough for mixed/dominant Arabic blocks).
@@ -5018,36 +5531,14 @@
       try { KazmaBidi.apply(msgTextEl, content || ''); } catch (e) { /* ignore */ }
     }
 
-    // Restore the persisted CoT workbench (activity log / TurnDocument
-    // parts) for assistant messages when returning to a session.
-    var restoredActivity = (opts && opts.activity) || [];
-    if ((!restoredActivity || !restoredActivity.length) && opts && opts.parts
-        && window.KazmaTurnDocument && KazmaTurnDocument.activityOf) {
-      restoredActivity = KazmaTurnDocument.activityOf(opts.parts);
-    }
-    if (role === 'assistant' && restoredActivity && restoredActivity.length) {
-      // Same turn id the renderer will bind this bubble under, so a fold
-      // the reader opened before a refresh comes back open rather than
-      // being a different turn as far as the preference store is
-      // concerned.
-      var cotPanel = _buildRestoredWorkbench(
-        restoredActivity, String((opts && (opts.turnId || opts.turn_id)) || '')
-      );
-      if (cotPanel) {
-        var textWrap = wrapper.querySelector('.message-text');
-        if (textWrap) textWrap.parentNode.insertBefore(cotPanel, textWrap);
-        else wrapper.querySelector('.message-content').appendChild(cotPanel);
-      }
-    }
+    // The flow is painted by renderTurn from the turn's parts. A folded
+    // workbench is not inserted here.
 
     if (role === 'user') {
       // Add message actions
       var actions = document.createElement('div');
       actions.className = 'message-actions';
-      actions.innerHTML =
-        '<button class="msg-action" title="' + escapeHtml(ti('msg_edit', 'Edit')) + '" data-action="edit">\u270E</button>' +
-        '<button class="msg-action" title="' + escapeHtml(ti('msg_copy', 'Copy')) + '" data-action="copy">\u2398</button>' +
-        '<button class="msg-action" title="' + escapeHtml(ti('msg_regenerate', 'Regenerate')) + '" data-action="regenerate">\u21BB</button>';
+      actions.innerHTML = _msgActionHtml('edit') + _msgActionHtml('copy') + _msgActionHtml('regenerate');
       wrapper.querySelector('.message-content').appendChild(actions);
 
       // Wire up actions
@@ -5056,37 +5547,26 @@
         if (!btn) return;
         var action = btn.dataset.action;
         if (action === 'edit') editMessage(wrapper);
-        else if (action === 'copy') copyMessage(wrapper);
+        else if (action === 'copy') copyMessage(wrapper, btn);
         else if (action === 'regenerate') regenerateFrom(wrapper);
       });
     } else {
       // Assistant message actions
       var aActions = document.createElement('div');
       aActions.className = 'message-actions';
-      // Speak sits FIRST and stays visible while the rest of the row waits
-      // for hover. It is the only action here that needs to be reachable
-      // while something is already happening: when a reply is being read
-      // aloud, the person wants to stop THIS one, and hunting for a hidden
-      // control (or a second speaker icon in the composer, which nobody
-      // could tell from the live-voice mic) is not a way to stop audio.
-      aActions.innerHTML =
-        '<button class="msg-action speak-action" title="' + escapeHtml(ti('msg_read_aloud', 'Read aloud')) + '" data-action="speak" aria-label="' + escapeHtml(ti('msg_read_aloud_aria', 'Read this message aloud')) + '">\uD83D\uDD0A</button>' +
-        '<button class="msg-action reaction-btn" title="' + escapeHtml(ti('msg_helpful', 'Helpful')) + '" data-reaction="up">\uD83D\uDC4D</button>' +
-        '<button class="msg-action reaction-btn" title="' + escapeHtml(ti('msg_not_helpful', 'Not helpful')) + '" data-reaction="down">\uD83D\uDC4E</button>' +
-        '<button class="msg-action" title="' + escapeHtml(ti('msg_copy', 'Copy')) + '" data-action="copy">\u2398</button>';
+      // Speak sits first. The whole row stays visible: stopping the clip
+      // that is already playing must not depend on a hover.
+      aActions.innerHTML = _msgActionHtml('speak') + _msgActionHtml('up') + _msgActionHtml('down') + _msgActionHtml('copy');
       wrapper.querySelector('.message-content').appendChild(aActions);
+      _paintReaction(aActions, _storedReaction(wrapper));
 
       aActions.addEventListener('click', function(e) {
         var btn = e.target.closest('[data-action]');
         var rxnBtn = e.target.closest('[data-reaction]');
         if (rxnBtn) {
-          var reaction = rxnBtn.dataset.reaction;
-          rxnBtn.classList.toggle('active');
-          KS.toast(reaction === 'up'
-            ? ti('feedback_thanks', '\uD83D\uDC4D Thanks for the feedback!')
-            : ti('feedback_improve', '\uD83D\uDC4E Got it. I\'ll try to improve.'), 'info', 2000);
+          _chooseReaction(wrapper, rxnBtn);
         } else if (btn && btn.dataset.action === 'copy') {
-          copyAssistantMessage(wrapper);
+          copyAssistantMessage(wrapper, btn);
         } else if (btn && btn.dataset.action === 'speak') {
           toggleSpeakMessage(wrapper);
         }
@@ -5504,7 +5984,7 @@
   function _payloadFromGate(g) {
     g = g || {};
     var p = (g.payload && typeof g.payload === 'object') ? g.payload : {};
-    return {
+    var out = {
       thread_id: p.thread_id || _serverThreadId || chatSessionId || '',
       kind: p.kind || g.kind || 'security',
       tool: p.tool || g.tool || 'unknown',
@@ -5517,6 +5997,11 @@
       items: p.items || null,
       approval_deadline: g.approval_deadline || p.approval_deadline || 0,
     };
+    // A card's notes, their language and the jail note: a forget by text's
+    // forms above all. A card built again from the server's view (after a
+    // refused receipt, a reload) drew none of them, fetched no receipt and
+    // offered an Approve that could only be refused (the recheck's Medium).
+    return Object.assign(out, window.kazmaCardFields(p, g));
   }
 
   function _payloadFromView(v) {
@@ -5725,7 +6210,7 @@
           state: 'pending',
           tool: hit.tool_name || hit.tool || 'unknown',
           interrupt_id: hit.interrupt_id || '',
-          payload: {
+          payload: Object.assign({
             thread_id: hit.thread_id,
             kind: hit.kind || 'security',
             tool: hit.tool_name || hit.tool || 'unknown',
@@ -5734,7 +6219,7 @@
             yolo_allowed: hit.yolo_allowed !== false,
             always_ask: hit.always_ask === true,
             interrupt_id: hit.interrupt_id || '',
-          },
+          }, window.kazmaCardFields(hit)),
           turn_id: _liveTurnId,
           source: 'recover',
         });
@@ -6241,7 +6726,9 @@
         (data.jail_note
           ? '<p class="hitl-jail-note" dir="auto">' + escapeHtml(String(data.jail_note)) + '</p>'
           : '') +
-        (Array.isArray(data.card_notes) ? data.card_notes.map(_hitlCardNoteHtml).join('') : '') +
+        '<div class="hitl-card-notes">' +
+          (Array.isArray(data.card_notes) ? data.card_notes.map(_hitlCardNoteHtml).join('') : '') +
+        '</div>' +
         '<p class="hitl-message" dir="auto">' + _hitlMessageHtml(truncateStr(data.message || '', 400)) + '</p>' +
         '<p class="hitl-scope-hint" style="font-size:0.72rem;color:var(--text-muted);margin-top:6px;">' +
           (publicAction
@@ -6279,6 +6766,7 @@
     _markHitlWaiting(card, _hitlWaitingFor(data, _pageAccount()));
     // Attach only — TurnView's next pass moves it to its declared slot.
     content.appendChild(card);
+    _hitlFillForgetExamples(card, data, opts);
     _revealHitlCard(card);
     _attachHitlCountdown(card, data);
     _clearStoreApproval();
@@ -6378,6 +6866,10 @@
         tool: data.tool || '',
         interrupt_id: data.interrupt_id || '',
       };
+      // A forget by text's card listed every form it forgets above: the
+      // receipt the server gave where it delivered them (the route refuses a
+      // forget without one).
+      if (data.forget_receipt) payload.forget_receipt = data.forget_receipt;
 
       _pinLiveAssistantBubble();
 
@@ -6433,6 +6925,52 @@
             turn_id: _liveTurnId, source: 'approve-409',
           });
           _awaitingApproval = false;
+          return;
+        }
+        if (res.status === 409 && res.body
+            && (res.body.reason === 'forget_not_shown' || res.body.reason === 'forget_receipt_stale')) {
+          // A forget by text refused because this session holds no receipt
+          // of its forms (a stale one too: a restart makes a new key).
+          // Nothing was decided and the gate still waits for its asker. Say
+          // why (the server's words, in the card's language) -- and stop
+          // here: the generic 409 path below stamped the card "error"
+          // (rank 3, which the server's "pending" can never undo) and left
+          // the turn streaming while it is paused (section 59, the recheck's
+          // Medium).
+          // The refused receipt goes with the refusal: the card's merged part
+          // kept it, and the card rebuilt below fetches its own (the xhigh
+          // review's nit). Cleared here, not when a fetch starts: a card drawn
+          // twice shares its data, and the second fetch took the first one's.
+          delete data.forget_receipt;
+          var notShown = String(res.body.error || ti('hitl_note_forget_unread',
+            "The forms' examples could not be read, so this card cannot be approved here: " +
+            'deny it, or open this chat again.'));
+          try {
+            if (typeof window.showToast === 'function') window.showToast(notShown, 'warning', 8000);
+          } catch (eForget) { /* the notice must never break the card */ }
+          // A note, not a step done: nothing ran (section 59).
+          logProgress({ kind: 'status', title: notShown, state: 'info' });
+          // The gate still waits (the answer's own hitl_state): when the
+          // answer's view is not interactive -- the registry could not be
+          // read, or its kill-switch is on, and the view said "inflight" --
+          // the card is rebuilt from its part as pending, not frozen at
+          // "Sending decision..." with Deny disabled while the turn is
+          // paused (the xhigh review's L2).
+          if (!(acceptedView && acceptedView.interactive)) {
+            var refusedIid = String((res.body && res.body.interrupt_id) || data.interrupt_id || ovIid || '');
+            _mergeGateView({
+              gate_id: refusedIid, interrupt_id: refusedIid, tool: String(data.tool || ''),
+              kind: String(data.kind || 'security'), state: 'pending', interactive: true, slot: 'pending',
+            });
+          }
+          // The turn is paused again (the click began a resume), and the
+          // card the click froze is rebuilt from the server's pending view
+          // merged above (_applyApproveView): live buttons, its examples and
+          // a new receipt (_hitlFillForgetExamples), Approve once it holds
+          // one. Without a view in the answer, the reconciler's /status does
+          // the same.
+          pauseForApproval(data);
+          _rerenderHitlDocs();
           return;
         }
         if (res.status === 409) {
@@ -6533,17 +7071,29 @@
     KS.toast(ti('edit_resend_hint', 'Edit your message and press Enter to resend'), 'info', 2500);
   }
 
-  function copyMessage(msgEl) {
+  function copyMessage(msgEl, btn) {
     var text = msgEl.querySelector('.message-text').textContent;
     navigator.clipboard.writeText(text).then(function() {
       KS.toast(ti('copied', 'Copied to clipboard'), 'success', 2000);
+      _flashCopied(btn);
     });
   }
 
-  function copyAssistantMessage(msgEl) {
-    var text = msgEl.querySelector('.message-text').textContent;
+  /** The answer stretch only. Narration is `.turn-narration` and is not the reply. */
+  function _answerStretch(msgEl) {
+    var node = msgEl && msgEl.querySelector('.message-text');
+    return node ? String(node.textContent || '') : '';
+  }
+
+  function copyAssistantMessage(msgEl, btn) {
+    var text = _answerStretch(msgEl);
+    if (!text.trim()) {
+      KS.toast(ti('nothing_to_read', 'Nothing to read in this message'), 'info', 2000);
+      return;
+    }
     navigator.clipboard.writeText(text).then(function() {
       KS.toast(ti('copied', 'Copied to clipboard'), 'success', 2000);
+      _flashCopied(btn);
     });
   }
 
@@ -6568,7 +7118,7 @@
     // not queue a second clip. Two overlapping clips were audible and
     // unstoppable, because only the last one had a handle (2026-09-17).
     if (KazmaVoice.isBusy(id)) { KazmaVoice.stopTTS(); return; }
-    var text = (msgEl.querySelector('.message-text') || {}).textContent || '';
+    var text = _answerStretch(msgEl);
     if (!text.trim()) { KS.toast(ti('nothing_to_read', 'Nothing to read in this message'), 'info', 2000); return; }
     KazmaVoice.playTTS(text, null, id);
   }
@@ -6581,8 +7131,10 @@
       var wrap = btn.closest('.message');
       var mine = wrap && wrap.dataset.speakId && wrap.dataset.speakId === owner;
       btn.classList.toggle('is-speaking', !!mine);
-      btn.textContent = mine ? '⏹' : '🔊';
-      btn.title = mine ? ti('msg_stop_reading', 'Stop reading') : ti('msg_read_aloud', 'Read aloud');
+      btn.classList.toggle('is-on', !!mine);
+      var label = mine ? ti('msg_stop_reading', 'Stop reading') : ti('msg_read_aloud', 'Read aloud');
+      btn.title = label;
+      btn.setAttribute('aria-label', label);
     }
   }
 
@@ -7023,14 +7575,16 @@
   }
 
   // What this browser kept by the chat's old id goes to its new one: the
-  // open chat and the model chosen for it. A message waiting to be sent, and
-  // how far the old chat's frames were read, end with it.
+  // model chosen for it. The chat left this space, so this space's open chat
+  // is no longer it (the tab that follows it there keeps it under that
+  // space's key). A message waiting to be sent, and how far the old chat's
+  // frames were read, end with it.
   function _moveBrowserState(oldId, newId) {
     try {
       var model = localStorage.getItem(_chatModelKey(oldId));
       if (model) localStorage.setItem(_chatModelKey(newId), model);
       localStorage.removeItem(_chatModelKey(oldId));
-      if (localStorage.getItem(SESSION_LS_KEY) === oldId) localStorage.setItem(SESSION_LS_KEY, newId);
+      if (localStorage.getItem(_sessionLsKey()) === oldId) localStorage.removeItem(_sessionLsKey());
       localStorage.removeItem('kazma_outbox_' + oldId);
     } catch (e) { /* private mode: nothing was kept */ }
     if (window.KazmaDeliveryCursor) window.KazmaDeliveryCursor.forget(oldId);
@@ -7531,9 +8085,10 @@
               parts: msg.parts,
               model: msg.model || '',
               author_name: msg.author_name || '',
+              author: msg.author || '',
               turn_id: msg.turn_id || '',
               usage: { tokens: msg.tokens, cost: _savedCost(msg).cost, cost_known: _savedCost(msg).known,
-                       duration_ms: msg.duration_ms },
+                       duration_ms: msg.duration_ms, tokens_per_second: msg.tokens_per_second },
             });
             if (role === 'assistant' && window.KazmaTurnDocument && KazmaTurnDocument.fromMessage) {
               var hydratedDoc = KazmaTurnDocument.fromMessage(msg);
@@ -7611,6 +8166,14 @@
     if (!bar || bar.getAttribute('data-bound')) return;
     bar.setAttribute('data-bound', '1');
     bar.addEventListener('click', function(e) {
+      var readOnly = e.target.closest('#read-only-switch');
+      if (readOnly) {
+        // Local to the next send. data-cap would type a slash and send it.
+        var on = readOnly.getAttribute('aria-pressed') !== 'true';
+        readOnly.setAttribute('aria-pressed', on ? 'true' : 'false');
+        readOnly.classList.toggle('is-on', on);
+        return;
+      }
       var btn = e.target.closest('[data-cap]');
       if (!btn || !inputEl) return;
       if (_isGenerating) {
@@ -7637,7 +8200,9 @@
         var bits = [];
         if (snap.plan_active) bits.push(ti('plan', 'Plan'));
         if (snap.long_active) {
-          bits.push(snap.mode === 'mission' ? ti('mode_mission', 'Mission') : ti('mode_long', 'Long'));
+          bits.push(snap.preset === 'unrestricted'
+            ? ti('cap_unrestricted', 'Unrestricted')
+            : ti('mode_long', 'Long'));
         }
         if (!bits.length) bits.push(ti('mode_chat', 'Chat'));
         var modeLabel = bits.join(' · ');
@@ -7656,11 +8221,10 @@
       bar.querySelectorAll('.capacity-pill[data-cap]').forEach(function(btn) {
         var cap = btn.getAttribute('data-cap') || '';
         var on = false;
-        if (cap === '/long on') on = !!snap.long_active && snap.mode !== 'mission';
-        if (cap === '/long mission') on = snap.mode === 'mission' && !!snap.long_active;
+        if (cap === '/long on' || cap === '/long mission') on = snap.preset === 'long';
         if (cap === '/plan on') on = !!snap.plan_active;
         if (cap === '/yolo') on = !!snap.yolo_active;
-        if (cap === '/unrestricted') on = !!snap.long_active && snap.mode === 'mission' && !!snap.yolo_active;
+        if (cap === '/unrestricted') on = snap.preset === 'unrestricted';
         btn.classList.toggle('is-on', on);
         btn.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
@@ -7786,7 +8350,7 @@
     var known = _sessionTotals.costKnown !== false;
     costBadge.textContent = known ? KS.formatCost(_sessionTotals.cost) : ti('cost_badge_unknown', '$ \u2014');
     costBadge.title = known ? '' : ti('cost_unknown_title',
-      'Some of this chat\u2019s model calls have no known price. Add it in Settings \u2192 Providers & Connectors \u2192 Model prices.');
+      'Some of this chat\u2019s model calls have no known price. Set it in Settings \u2192 Providers & Connectors \u2192 Models \u2192 Model details.');
   }
 
   /** Zero the badges + running totals (new session / /reset / session load). */
@@ -8025,11 +8589,133 @@
     if (st === 'done' || st === 'error' || st === 'paused') return true;
     if (_answerFromDoc(window.KazmaTurnDocument, doc)) return true;
     if (_activityOfDoc(doc).length) return true;
+    if (_thinkingOfDoc(doc)) return true;
     var parts = doc.parts || [];
     for (var i = 0; i < parts.length; i++) {
       if (parts[i] && parts[i].type === 'hitl') return true;
     }
     return false;
+  }
+
+  // ══ The model's thinking text (agent.show_thinking) ═════════════════
+  //
+  // Its own region right above the answer (turn_view.js 'thinking'), drawn
+  // from the turn's `thinking` parts: the live `thinking` frames, and the
+  // parts the server kept with the turn, so a reload draws the same block.
+  // Plain text only -- textContent, never HTML -- in its own direction. With
+  // the setting off (chat-root's data-show-thinking) nothing is drawn, and
+  // the server sends no frame either. A turn whose model sent no thinking
+  // has no block.
+
+  function _showThinking() {
+    var rootEl = document.getElementById('chat-root');
+    return !!(rootEl && rootEl.getAttribute('data-show-thinking') === '1');
+  }
+
+  function _thinkingOfDoc(doc) {
+    var TD = window.KazmaTurnDocument;
+    if (!_showThinking() || !TD || typeof TD.thinkingOf !== 'function') return '';
+    return String(TD.thinkingOf((doc && doc.parts) || []) || '');
+  }
+
+  /** A `thinking` frame, from either mouth (the same journaled frame comes
+   *  over the stream and the socket; its seq makes the second a no-op). */
+  function _applyThinkingFrame(data, source) {
+    data = data || {};
+    if (!_showThinking() || !data.content) return false;
+    return applyTurnEvent({
+      type: 'thinking',
+      content: String(data.content),
+      segment: String(data.segment || ''),
+      seq: data.seq,
+      turn_id: data.turn_id || _liveTurnId,
+      source: source,
+    });
+  }
+
+  /** Open unless this reader folded it (the fold is the reader's,
+   *  turn_preferences 'thinking'). */
+  function _thinkingExpanded(turnId) {
+    var prefs = _turnPrefs();
+    if (!prefs) return true;
+    return prefs.isExpanded(String(turnId || ''), 'thinking', true);
+  }
+
+  function _applyThinkingFold(box, turnId) {
+    if (!box || !box.classList) return;
+    var open = _thinkingExpanded(turnId);
+    if (box.classList.contains('is-collapsed') === open) {
+      if (open) box.classList.remove('is-collapsed');
+      else box.classList.add('is-collapsed');
+    }
+    var chev = box.querySelector('.turn-thinking-chevron');
+    var want = open ? '\u25BE' : '\u25B8';
+    if (chev && chev.textContent !== want) chev.textContent = want;
+    var head = box.querySelector('.turn-thinking-toggle');
+    if (head && head.getAttribute('aria-expanded') !== String(open)) {
+      head.setAttribute('aria-expanded', String(open));
+    }
+  }
+
+  var _thinkingSeq = 0;
+  function _buildThinkingBlock() {
+    var box = document.createElement('div');
+    box.className = 'turn-thinking';
+    _thinkingSeq += 1;
+    var bodyId = 'turn-thinking-body-' + _thinkingSeq;
+    var head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'turn-thinking-toggle';
+    head.setAttribute('aria-controls', bodyId);
+    head.setAttribute('aria-expanded', 'true');
+    head.title = ti('thinking_block_hint', 'What the model thought before answering. It is not part of the answer.');
+    var chev = document.createElement('span');
+    chev.className = 'turn-thinking-chevron';
+    chev.setAttribute('aria-hidden', 'true');
+    chev.textContent = '\u25BE';
+    var label = document.createElement('span');
+    label.className = 'turn-thinking-title';
+    label.textContent = ti('thinking_block', 'Thinking');
+    head.appendChild(chev);
+    head.appendChild(label);
+    var body = document.createElement('div');
+    body.className = 'turn-thinking-body';
+    body.id = bodyId;
+    // The model's own words, in their own direction, never translated.
+    body.setAttribute('dir', 'auto');
+    body.setAttribute('translate', 'no');
+    box.appendChild(head);
+    box.appendChild(body);
+    head.addEventListener('click', function () {
+      var turnId = _turnIdOfPanel(box);
+      var wasOpen = !box.classList.contains('is-collapsed');
+      if (_writeFoldPreference(turnId, 'thinking', !wasOpen)) {
+        _applyThinkingFold(box, turnId);
+      } else {
+        // No store (blocked site data): honour the click for this paint.
+        box.classList.toggle('is-collapsed', wasOpen);
+      }
+    });
+    return box;
+  }
+
+  function _paintThinkingBlock(box, doc) {
+    var text = _thinkingOfDoc(doc);
+    var body = box.querySelector('.turn-thinking-body');
+    if (body && body.textContent !== text) {
+      // Follow the end while the reader is at the end; never pull them
+      // back down when they scrolled up to read.
+      var atEnd = (body.scrollHeight - body.scrollTop - body.clientHeight) < 24;
+      body.textContent = text;
+      if (atEnd) body.scrollTop = body.scrollHeight;
+    }
+    var st = String((doc && doc.status) || '');
+    var live = !(st === 'done' || st === 'error' || st === 'paused');
+    if (box.classList.contains('is-live') !== live) {
+      if (live) box.classList.add('is-live');
+      else box.classList.remove('is-live');
+    }
+    _applyThinkingFold(box, (doc && doc.turnId) || '');
   }
 
   function _answerFromDoc(TD, doc) {
@@ -8144,7 +8830,37 @@
     // turn, live and after every reload (2026-09-26). Nor is it done: its
     // record never said it ended, and "Kazma is thinking…" with a check read
     // as a step that finished (resilience plan I). It is drawn plain.
-    return _endedRows(rows, doc);
+    rows = _endedRows(rows, doc);
+    // A stored turn's reasoning can still end with the answer (the checkpoint
+    // glued every hop, then the final text replaced it). The answer has its
+    // own region: drop that copy so a reload does not show it twice.
+    var status = String((doc && doc.status) || '');
+    if ((status === 'done' || status === 'error') && TD && typeof TD.textOf === 'function') {
+      var answer = String(TD.textOf((doc && doc.parts) || []) || '').trim();
+      if (answer) {
+        var kept = [];
+        for (var ri = 0; ri < rows.length; ri++) {
+          var row = rows[ri];
+          if (!row || row.kind !== 'thought') { kept.push(row); continue; }
+          var detail = String(row.detail || '').trim();
+          if (detail === answer) continue;
+          if (detail.length > answer.length && detail.slice(detail.length - answer.length) === answer) {
+            var copy = {};
+            var rk;
+            for (rk in row) {
+              if (Object.prototype.hasOwnProperty.call(row, rk)) copy[rk] = row[rk];
+            }
+            copy.detail = detail.slice(0, detail.length - answer.length).trim();
+            if (!copy.detail) continue;
+            kept.push(copy);
+            continue;
+          }
+          kept.push(row);
+        }
+        rows = kept;
+      }
+    }
+    return rows;
   }
 
   /** On a finished turn, a row still "running" is plain (`info`): no spinner,
@@ -8414,14 +9130,14 @@
     // Announce the coarse phase, not every token or timer tick (plan §11).
     var live = el.querySelector('.turn-header-live');
     if (live) {
-      var say = ti(label[0], label[1]);
+      var phrase = ti(label[0], label[1]);
       if (model.awaiting) {
-        say = tiFmt('awaiting_decisions', '{n} awaiting your decision',
+        phrase = tiFmt('awaiting_decisions', '{n} awaiting your decision',
           { n: model.awaiting });
       }
-      if (live.getAttribute('data-said') !== say) {
-        live.setAttribute('data-said', say);
-        live.textContent = say;
+      if (live.getAttribute('data-said') !== phrase) {
+        live.setAttribute('data-said', phrase);
+        live.textContent = phrase;
       }
     }
   }
@@ -8441,11 +9157,13 @@
     var TD = window.KazmaTurnDocument;
     var text = _answerFromDoc(TD, doc);
     if (!text) return;
-    // A plan feeds the RUNNING turn's workbench. This painter paints every
-    // turn -- each finished one on every reload -- and ingesting from those
-    // logged "Plan locked" as progress on the live turn, which painted a
-    // "Kazma is thinking…" header under a finished answer (2026-09-26).
-    if (_isRunningDoc(doc)) tryIngestPlanFromText(text);
+    // A plan feeds the RUNNING turn's narration, not the answer. This
+    // painter paints every turn, including each finished one on reload.
+    // Ingesting from the answer logged "Plan locked" and left a working
+    // header under a finished reply (2026-09-26).
+    if (_isRunningDoc(doc) && textEl.classList.contains('turn-narration')) {
+      tryIngestPlanFromText(text);
+    }
     var display = _scrubDsml(stripPlanFenceForDisplay(text));
     // A slot is never hidden by its own painter. (_rescueTurnDom used to
     // sweep the whole bubble for a text node left display:none by an
@@ -8666,6 +9384,258 @@
    * hydrate that stops mentioning one of them must leave it on screen —
    * a stale node is visible and reportable, a removed one is silence.
    */
+  function _planOfDoc(doc) {
+    var parts = (doc && doc.parts) || [];
+    for (var i = parts.length - 1; i >= 0; i--) {
+      var p = parts[i];
+      if (p && p.type === 'plan' && Array.isArray(p.steps) && p.steps.length) return p;
+    }
+    return null;
+  }
+
+  function _planStatusWord(status) {
+    if (status === 'pending') return ti('plan_pending', 'Pending');
+    if (status === 'running') return ti('plan_running', 'Running');
+    if (status === 'done') return ti('plan_done', 'Done');
+    if (status === 'blocked') return ti('plan_blocked', 'Blocked');
+    if (status === 'failed') return ti('plan_failed', 'Failed');
+    return '';
+  }
+
+  function _planWords() {
+    return {
+      title: ti('plan_card', 'Plan'),
+      count: function (n) {
+        return tiCount('count_steps', n, '{n} step', '{n} steps');
+      },
+      waiting: ti('plan_waiting', 'Waiting'),
+      status: _planStatusWord,
+    };
+  }
+
+  function _planDir(text) {
+    try {
+      if (window.KazmaBidi && typeof window.KazmaBidi.blockDir === 'function') {
+        return window.KazmaBidi.blockDir(text);
+      }
+    } catch (e) { /* the title still sits in a bdi */ }
+    return 'auto';
+  }
+
+  function _buildPlanCard(doc) {
+    var TD = window.KazmaTurnDocument;
+    var part = _planOfDoc(doc);
+    if (!TD || typeof TD.planCardHtml !== 'function' || !part) return null;
+    var el = document.createElement('section');
+    el.className = 'task-plan-card';
+    el.innerHTML = TD.planCardHtml(part, _planWords(), _planDir);
+    return el;
+  }
+
+  function _paintPlanCard(el, doc) {
+    var TD = window.KazmaTurnDocument;
+    var part = _planOfDoc(doc);
+    if (!el || !TD || typeof TD.planCardHtml !== 'function' || !part) return;
+    var html = TD.planCardHtml(part, _planWords(), _planDir);
+    if (el.innerHTML !== html) el.innerHTML = html;
+  }
+
+  function _paintNarration(el, part) {
+    var text = String((part && part.text) || '').trim();
+    if (el.className !== 'turn-narration') el.className = 'turn-narration';
+    try { el.setAttribute('dir', 'auto'); } catch (e) { /* ignore */ }
+    try { el.setAttribute('translate', 'no'); } catch (e2) { /* ignore */ }
+    if (el.textContent !== text) el.textContent = text;
+    try { el.setAttribute('data-md', text); } catch (e3) { /* ignore */ }
+    if (window.KazmaBidi) {
+      try { KazmaBidi.apply(el, text); } catch (eB) { /* ignore */ }
+    }
+  }
+
+  function _toolSummary(part) {
+    var summary = String((part && part.summary) || '').trim();
+    if (!summary) summary = String((part && (part.result || part.detail)) || '').trim();
+    var line = summary.split('\n')[0];
+    if (line.length > 96) line = line.slice(0, 96) + '\u2026';
+    return line;
+  }
+
+  function _buildToolRow() {
+    var el = document.createElement('div');
+    el.className = 'turn-tool';
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'turn-tool-toggle';
+    btn.setAttribute('aria-expanded', 'false');
+    btn.innerHTML =
+      '<span class="turn-tool-icon" aria-hidden="true"></span>' +
+      '<span class="turn-tool-label" translate="no"></span>' +
+      '<span class="turn-tool-summary" dir="auto" translate="no"></span>' +
+      '<span class="turn-tool-state" aria-hidden="true"></span>' +
+      '<span class="turn-tool-chev" aria-hidden="true">\u25B8</span>';
+    var detail = document.createElement('div');
+    detail.className = 'turn-tool-detail';
+    detail.setAttribute('dir', 'auto');
+    detail.setAttribute('translate', 'no');
+    detail.hidden = true;
+    el.appendChild(btn);
+    el.appendChild(detail);
+    btn.addEventListener('click', function () {
+      var open = !el.classList.contains('is-open');
+      el.classList.toggle('is-open', open);
+      detail.hidden = !open;
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      var chev = el.querySelector('.turn-tool-chev');
+      if (chev) chev.textContent = open ? '\u25BE' : '\u25B8';
+    });
+    return el;
+  }
+
+  function _paintToolRow(el, part) {
+    var name = String((part && (part.name || part.title)) || '');
+    var label = _friendlyToolName(name);
+    var summary = _toolSummary(part);
+    var state = String((part && part.state) || 'done');
+    var failed = state === 'failed' || state === 'error';
+    var running = state === 'running' || state === 'pending';
+    var labelEl = el.querySelector('.turn-tool-label');
+    if (labelEl && labelEl.textContent !== label) labelEl.textContent = label;
+    var sumEl = el.querySelector('.turn-tool-summary');
+    if (sumEl && sumEl.textContent !== summary) sumEl.textContent = summary;
+    if (sumEl && window.KazmaBidi) {
+      try { KazmaBidi.apply(sumEl, summary); } catch (eSum) { /* ignore */ }
+    }
+    var iconEl = el.querySelector('.turn-tool-icon');
+    if (iconEl) {
+      var glyph = _stepGlyph('tool', _toolFamily(name));
+      if (iconEl._kzGlyph !== glyph) { iconEl._kzGlyph = glyph; iconEl.innerHTML = glyph; }
+    }
+    var stateEl = el.querySelector('.turn-tool-state');
+    if (stateEl) {
+      var mark = running ? 'run' : (failed ? 'bad' : 'ok');
+      if (stateEl.getAttribute('data-mark') !== mark) {
+        stateEl.setAttribute('data-mark', mark);
+        if (running) stateEl.innerHTML = '<span class="turn-tool-spin"></span>';
+        else stateEl.textContent = failed ? '\u2715' : '\u2713';
+      }
+    }
+    var detail = el.querySelector('.turn-tool-detail');
+    var full = String((part && (part.result || part.detail)) || '').trim();
+    if (detail && detail.textContent !== full) detail.textContent = full;
+    if (detail && window.KazmaBidi) {
+      try { KazmaBidi.apply(detail, full); } catch (eDet) { /* ignore */ }
+    }
+    var cls = 'turn-tool' + (el.classList.contains('is-open') ? ' is-open' : '')
+      + (running ? ' is-running' : (failed ? ' is-failed' : ' is-done'));
+    if (el.className !== cls) el.className = cls;
+  }
+
+  function _thinkingIsLive(doc, part) {
+    var status = String((doc && doc.status) || '');
+    if (status === 'done' || status === 'error' || status === 'paused') return false;
+    var parts = (doc && doc.parts) || [];
+    var segment = String((part && part.segment) || '');
+    var seen = false;
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (!p) continue;
+      if (p.type === 'thinking' && String(p.segment || '') === segment) { seen = true; continue; }
+      if (seen && (p.type === 'text' || p.type === 'tool' || p.type === 'hitl')) return false;
+    }
+    return seen;
+  }
+
+  function _lastThinkLine(text) {
+    var lines = String(text || '').split('\n');
+    for (var i = lines.length - 1; i >= 0; i--) {
+      if (lines[i].trim()) return lines[i].trim();
+    }
+    return '';
+  }
+
+  function _buildFlowThinking() {
+    var el = document.createElement('div');
+    el.className = 'turn-flow-think';
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'turn-flow-think-toggle';
+    btn.setAttribute('aria-expanded', 'false');
+    btn.innerHTML =
+      '<span class="turn-flow-think-chev" aria-hidden="true">\u25B8</span>' +
+      '<span class="turn-flow-think-title"></span>';
+    var body = document.createElement('div');
+    body.className = 'turn-flow-think-body';
+    body.setAttribute('dir', 'auto');
+    body.setAttribute('translate', 'no');
+    body.hidden = true;
+    el.appendChild(btn);
+    el.appendChild(body);
+    btn.addEventListener('click', function () {
+      if (el.classList.contains('is-live')) return;
+      var open = !el.classList.contains('is-open');
+      el.classList.toggle('is-open', open);
+      body.hidden = !open;
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      var chev = el.querySelector('.turn-flow-think-chev');
+      if (chev) chev.textContent = open ? '\u25BE' : '\u25B8';
+    });
+    return el;
+  }
+
+  function _paintFlowThinking(el, part, doc) {
+    var text = String((part && part.text) || '').trim();
+    var live = _thinkingIsLive(doc, part);
+    if (live && !el.getAttribute('data-think-start')) {
+      el.setAttribute('data-think-start', String(Date.now()));
+    }
+    if (!live && el.getAttribute('data-think-start') && !el.getAttribute('data-think-secs')) {
+      var started = Number(el.getAttribute('data-think-start'));
+      var secs = Math.max(1, Math.round((Date.now() - started) / 1000));
+      el.setAttribute('data-think-secs', String(secs));
+    }
+    var storedSecs = Number(part && part.seconds);
+    if (!(storedSecs > 0)) storedSecs = 0;
+    var secsN = Number(el.getAttribute('data-think-secs') || '');
+    if (!(secsN > 0) && storedSecs) {
+      secsN = storedSecs;
+      el.setAttribute('data-think-secs', String(storedSecs));
+    }
+    var title = live
+      ? ti('thinking_now', 'Thinking\u2026')
+      : (secsN ? tiFmt('thought_for', 'Thought for {n} s', { n: secsN })
+        : ti('thinking_block', 'Thinking'));
+    var titleEl = el.querySelector('.turn-flow-think-title');
+    if (titleEl && titleEl.textContent !== title) titleEl.textContent = title;
+    var body = el.querySelector('.turn-flow-think-body');
+    var shown = live ? _lastThinkLine(text) : text;
+    if (body && body.textContent !== shown) body.textContent = shown;
+    var open = live || el.classList.contains('is-open');
+    if (body) body.hidden = !open;
+    var btn = el.querySelector('.turn-flow-think-toggle');
+    if (btn && btn.getAttribute('aria-expanded') !== String(open)) {
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    var chev = el.querySelector('.turn-flow-think-chev');
+    var chevText = open ? '\u25BE' : '\u25B8';
+    if (chev && chev.textContent !== chevText) chev.textContent = chevText;
+    var cls = 'turn-flow-think' + (live ? ' is-live' : '') + (el.classList.contains('is-open') ? ' is-open' : '');
+    if (el.className !== cls) el.className = cls;
+  }
+
+  function _buildMemoryRow() {
+    var el = document.createElement('div');
+    el.className = 'turn-memory';
+    return el;
+  }
+
+  function _paintMemoryRow(el, part) {
+    var TD = window.KazmaTurnDocument;
+    var row = (TD && TD.activityOf) ? TD.activityOf([part])[0] : null;
+    if (!row) return;
+    var html = _memoryRowHtml(row);
+    if (el._kzHtml !== html) { el._kzHtml = html; el.innerHTML = html; }
+  }
+
   var _turnRenderers = {
     // The ONE answer to "what state is this gate in". TurnView orders by it
     // and hands it back on the entry for the painter to label with, so a
@@ -8673,7 +9643,10 @@
     gateState: _hitlDisplayState,
     has: function(kind, doc) {
       if (kind === 'text') return !!_answerFromDoc(window.KazmaTurnDocument, doc);
-      if (kind === 'workbench') return _activityOfDoc(doc).length > 0;
+      if (kind === 'workbench') return false;
+      // Only when the setting is on and the model sent some.
+      if (kind === 'thinking') return !!_thinkingOfDoc(doc);
+      if (kind === 'plan') return !!_planOfDoc(doc);
       // The header is unconditional once a turn exists — it is the thing
       // that says "this turn is starting" before there is anything else
       // to show (plan §3).
@@ -8685,12 +9658,17 @@
         return _buildTurnHeader(String((ctx.doc && ctx.doc.turnId) || ''));
       }
       if (entry.kind === 'approvals') return _buildApprovalGroup();
-      if (entry.kind === 'text') {
+      if (entry.kind === 'thinking') return _buildFlowThinking();
+      if (entry.kind === 'narration' || entry.kind === 'text') {
         var t = document.createElement('div');
-        t.className = 'message-text';
+        t.className = entry.kind === 'text' ? 'message-text' : 'turn-narration';
         try { t.setAttribute('dir', 'auto'); } catch (e) { /* ignore */ }
+        try { t.setAttribute('translate', 'no'); } catch (e2) { /* ignore */ }
         return t;
       }
+      if (entry.kind === 'tool') return _buildToolRow();
+      if (entry.kind === 'memory') return _buildMemoryRow();
+      if (entry.kind === 'plan') return _buildPlanCard(ctx.doc);
       if (entry.kind === 'workbench') {
         var turnId = String((ctx.doc && ctx.doc.turnId) || '');
         var panel = _buildRestoredWorkbench(_activityOfDoc(ctx.doc), turnId);
@@ -8712,7 +9690,15 @@
     paint: function(entry, el, ctx) {
       if (entry.kind === 'header') return _paintTurnHeader(el, ctx.doc);
       if (entry.kind === 'approvals') return _paintApprovalGroup(el, entry, ctx);
-      if (entry.kind === 'text') return _paintTextSlot(el, ctx.doc, ctx.meta);
+      if (entry.kind === 'narration') return _paintNarration(el, entry.part);
+      if (entry.kind === 'text') {
+        if (el.className !== 'message-text') el.className = 'message-text';
+        return _paintTextSlot(el, ctx.doc, ctx.meta);
+      }
+      if (entry.kind === 'tool') return _paintToolRow(el, entry.part);
+      if (entry.kind === 'thinking') return _paintFlowThinking(el, entry.part, ctx.doc);
+      if (entry.kind === 'memory') return _paintMemoryRow(el, entry.part);
+      if (entry.kind === 'plan') return _paintPlanCard(el, ctx.doc);
       if (entry.kind === 'workbench') return _paintWorkbenchSlot(el, ctx.doc);
       if (entry.kind === 'hitl') return _paintHitlSlotCard(el, entry.part, ctx, entry.state);
     },
@@ -8728,20 +9714,31 @@
       return false;
     },
     discard: function(key, node, ctx) {
-      // Contract 4 is "ambiguity never deletes", and it stands: a
-      // truncated resync or a partial hydrate that stops mentioning a
-      // region must leave it on screen.
-      //
-      // An EMPTY answer is not ambiguity. `mergeParts` never removes, so
-      // the only way the answer text disappears from a document is
-      // `foldNarration` deciding the text was narration after all — a
-      // deliberate reclassification, not a gap in a snapshot.
-      //
-      // Without this the region keeps whatever was last painted into it:
-      // `paint` only runs for PLANNED slots, so once the plan stops
-      // asking for `text` the stale sentence sits there for the rest of
-      // the turn. Measured in the live page at a pause, 2026-09-20.
+      // The folded panel is gone. A node left from an older paint is not
+      // the flow, and keeping it shows the narration twice.
+      if (key === 'workbench') return true;
+      var parts = (ctx && ctx.doc && ctx.doc.parts) || [];
+      // A task_plan row painted before its plan card arrived. The card is
+      // its view now, and a reload never builds the row.
+      // Only a tool row of that name; a header or a decision never goes.
+      var TDd = window.KazmaTurnDocument;
+      if (key !== 'text' && TDd && typeof TDd.partKey === 'function') {
+        for (var j = 0; j < parts.length; j++) {
+          var q = parts[j];
+          if (q && q.type === 'tool' && String(q.name || '') === 'task_plan'
+              && TDd.partKey(q) === key) return true;
+        }
+      }
       if (key !== 'text') return false;
+      for (var i = 0; i < parts.length; i++) {
+        var p = parts[i];
+        // Stretches own the words. The adopted `.message-text` is the
+        // placeholder appendMessage built before the flow existed.
+        if (p && p.type === 'text' && p.stretch != null && p.stretch !== '') return true;
+      }
+      // An empty answer is not ambiguity. Without this the region keeps
+      // whatever was last painted into it once the plan stops asking for
+      // it. Measured in the live page at a pause, 2026-09-20.
       return !_answerFromDoc(window.KazmaTurnDocument, ctx && ctx.doc);
     },
   };
@@ -9242,7 +10239,8 @@
       mine = accountMeta ? String(accountMeta.getAttribute('content') || '') : '';
     } catch (e) { mine = ''; }
     var theirName = _otherAuthorName(data, mine);
-    appendMessage('user', text, null, null, theirName ? { author_name: theirName } : null);
+    appendMessage('user', text, null, null,
+      { author_name: theirName, author: data.author ? String(data.author) : '' });
     scrollToBottom();
     currentMsgEl = null;
     _liveRenderEl = null;

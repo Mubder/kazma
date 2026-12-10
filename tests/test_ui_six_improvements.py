@@ -17,20 +17,15 @@ _CSS = _ROOT / "kazma-ui" / "kazma_ui" / "static" / "css" / "kazma.css"
 
 
 def _sidebar_hrefs_by_section() -> dict[str, list[str]]:
-    html = (_TEMPLATES / "components" / "sidebar.html").read_text(encoding="utf-8")
-    sections: dict[str, list[str]] = {}
-    current = "_none"
-    for line in html.splitlines():
-        if "nav-section-title" in line:
-            # "{{ t('nav.section_automation') }}" -> "section_automation"
-            key = line.split("t('nav.", 1)[1].split("'", 1)[0]
-            current = key
-            sections.setdefault(current, [])
-        if 'href="/' in line and "nav-link" in line:
-            start = line.index('href="') + 6
-            end = line.index('"', start)
-            sections.setdefault(current, []).append(line[start:end])
-    return sections
+    # The default menu, from its one catalog (kazma_ui/nav_menu.py): each
+    # group's heading key ("nav.section_automation" -> "section_automation")
+    # and its pages, every item offered.
+    from kazma_ui.nav_menu import arranged
+
+    return {
+        group["title_key"].split("nav.", 1)[1]: [entry["item"].href for entry in group["items"]]
+        for group in arranged(None, lambda _item: True)
+    }
 
 
 def test_every_destination_sits_in_the_right_group() -> None:
@@ -41,9 +36,10 @@ def test_every_destination_sits_in_the_right_group() -> None:
     Dashboard is an inspector, not a work surface.
     """
     groups = _sidebar_hrefs_by_section()
-    assert groups["primary"] == ["/chat", "/workspace", "/ide"]
+    # The IDE left Work for Agents & tools (the owner, 2026-11-19).
+    assert groups["primary"] == ["/chat", "/workspace"]
     assert groups["section_knowledge"] == ["/memory", "/knowledge", "/documents", "/research"]
-    assert groups["section_automation"] == ["/agents", "/skills", "/mcp"]
+    assert groups["section_automation"] == ["/agents", "/skills", "/mcp", "/ide"]
     # Activity (Spaces S2-09) is shown only where Spaces is enforced.
     assert groups["activity"] == ["/dashboard", "/swarm", "/replay", "/activity", "/scheduled", "/x"]
     assert groups["configuration"] == ["/settings"]

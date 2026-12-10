@@ -23,6 +23,35 @@
         // This space's tabs of a feature the person does not have (#settings-root's
         // data-tabs-off): never opened, so their routes are never asked.
         tabsOff: [],
+        // How the section list's tab groups are laid out, for their
+        // aria-orientation: a column beside the page, rows of pills above it
+        // under kazma.css's --settings-nav-rows-max (the width its media
+        // query uses; one place, tests/test_settings_nav_breakpoint.py). The
+        // groups said "vertical" in both (4 Dec review). The template says
+        // "vertical" until this runs.
+        navOrientation: 'vertical',
+        _navLayoutOff: null,
+
+        _watchNavLayout() {
+            const self = this;
+            if (self._navLayoutOff || typeof window === 'undefined' || typeof window.matchMedia !== 'function'
+                || typeof window.getComputedStyle !== 'function' || typeof document === 'undefined') return;
+            const rowsMax = window.getComputedStyle(document.documentElement)
+                .getPropertyValue('--settings-nav-rows-max').trim();
+            if (!rowsMax) return; // no stylesheet: the template's "vertical" stays
+            const mq = window.matchMedia('(max-width: ' + rowsMax + ')');
+            const set = function () { self.navOrientation = mq.matches ? 'horizontal' : 'vertical'; };
+            set();
+            if (typeof mq.addEventListener === 'function') {
+                mq.addEventListener('change', set);
+                self._navLayoutOff = function () { mq.removeEventListener('change', set); };
+            }
+        },
+
+        destroy() {
+            if (typeof this._navLayoutOff === 'function') this._navLayoutOff();
+            this._navLayoutOff = null;
+        },
 
         // ── Providers Tab ──
         // The providers UI lives entirely in the `hub*` state below. An older
@@ -65,8 +94,7 @@
             personality: 'default',
             max_iterations: 15,
             recursion_limit: 100,
-            long_task_default_enabled: false,
-            long_task_default_preset: 'research',
+            task_runtime_enabled: true,
         },
         personalities: [],
         safety: { hitl_enabled: true, require_approval_for: [], approval_timeout: 300, auto_deny_on_timeout: true, soul_requires_confirm: false, outbound_allowed_targets: [], install_edits_allowed: false },
@@ -154,7 +182,7 @@
         checkpointRetentionSaving: false,
         turnTimeout: { seconds: 0, source: 'default', max: 86400 },
         // Where problem reports go (support.report_url; REMAINING 3.1).
-        reportUrl: { value: '', default: '', loaded: false },
+        reportUrl: { value: '', default: '', loaded: false, goes: '', host: '' },
         reportUrlSaving: false,
         a2a: { enabled: false, card: '', endpoint: '', loaded: false },
         a2aSaving: false,
@@ -163,6 +191,9 @@
         turnSpendingSaving: false,
         chatReasoning: { level: 'default', applies: null, provider: '', takes: null },
         chatReasoningSaving: false,
+        // agent.show_thinking: the web chat shows the model's thinking text.
+        showThinking: false,
+        showThinkingSaving: false,
         // Which container engine Kazma uses (containers.engine).
         containerEngine: { engine: '', effective: '', loaded: false, installed: { kazma: false, desktop: false } },
         containerEngineSaving: false,
@@ -304,16 +335,12 @@
         // The backup models, each with the provider that would serve it,
         // and usable ones to offer (/api/settings/failover-backup).
         failoverBackup: null,
-        // Model prices (kazma_core.model_prices): the owner's, and the models
-        // used with no known price (null: the ledger could not be read).
-        modelPrices: [],
-        modelPricesUnpriced: [],
-        modelPricesLoaded: false,
-        modelPricesFailed: false,
-        modelPricesSaving: false,
-        modelPricesMax: 1000,
-        // Model details (kazma_core.model_details, providers stage 3).
+        // Model details (kazma_core.model_details, providers stage 3), a
+        // model's price among them (2026-12-05: the Model prices card is
+        // gone; the two disagreed). A save sends only the changed fields.
         modelDetails: [],
+        modelDetailsCatalogAsOf: '',
+        modelDetailsPriceMax: 1000,
         modelDetailsLoaded: false,
         modelDetailsFailed: false,
         modelDetailsSaving: false,
@@ -375,6 +402,10 @@
         apiTokensLoaded: false,
         sessions: [],
         sessionsLoaded: false,
+        // My account's session list shows the first few; the rest open on
+        // "Show N more" (2026-12-04).
+        sessionsShownFirst: 5,
+        sessionsExpanded: false,
         // A member's own model keys (Spaces S2-04): never the keys themselves.
         ownKeys: [],
         ownKeysLoaded: false,
@@ -466,6 +497,16 @@
         backupFolderBrowsing: false,
         backupFolderBrowseLoaded: false,
         backupFolderBrowse: { path: '', parent: '', folders: [], drives: [], more: false, problem: '' },
+        // The encrypted cloud copy in the S3 card's bucket (backup.encrypted_cloud).
+        encryptedCloud: { enabled: false, state: 'off', keep: 7, plain: {}, wal: {}, drill: null, drill_running: false },
+        encryptedCloudLoaded: false,
+        encryptedCloudLoadFailed: false,
+        encryptedCloudEnabled: false,
+        encryptedCloudPassphraseOffsite: false,
+        encryptedCloudSaving: false,
+        encryptedCloudTesting: false,
+        encryptedCloudTest: null,
+        _encryptedCloudPollId: null,
 
         // ── Offsite Backup ──
         offsiteConfig: null,
@@ -658,6 +699,7 @@
         async init() {
             const self = this;
             self.loading = true;
+            self._watchNavLayout();
             const areasRoot = document.getElementById('settings-root');
             const areas = areasRoot && areasRoot.getAttribute('data-areas');
             if (areas) self.settingsAreas = areas.split(',').filter(Boolean);
@@ -786,7 +828,6 @@
                         self.loadHubConnectors(),
                         self.loadHubProfiles(),
                         self.loadAdapterRouting(),
-                        self.loadModelPrices(),
                         self.loadModelDetails(),
                     ]);
                 }
@@ -996,7 +1037,6 @@
                         this.loadProviderTidy(),
                         this.loadHubConnectors(),
                         this.loadHubProfiles(),
-                        this.loadModelPrices(),
                         this.loadModelDetails(),
                     ]);
                     break;
@@ -1021,7 +1061,7 @@
                 case 'space_data': await this.loadSpaceData(); break;
                 case 'tools': await this.loadTools(); break;
                 case 'system': await this.loadDiagnostics(); await this.loadLogs(); await this.loadVaultStatus(); await this.loadLogging(); await this.loadSwarmRetention(); await this.loadCheckpointRetention(); await this.loadTurnTimeout(); await this.loadReportUrl(); await this.loadA2a(); await this.loadTurnSpending(); await this.loadChatReasoning(); await this.loadContainerEngine(); await this.loadProxy(); await this.loadRestoreUndo(); break;
-                case 'backup': await Promise.all([this.loadBackupList(), this.loadOffsiteConfig(), this.loadBackupFolder(), this.syncBackupState()]); break;
+                case 'backup': await Promise.all([this.loadBackupList(), this.loadOffsiteConfig(), this.loadBackupFolder(), this.loadEncryptedCloud(), this.syncBackupState()]); break;
                 case 'packages': await this.loadPackages(); break;
                 case 'import': break;
                 case 'voice':

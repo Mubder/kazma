@@ -80,7 +80,35 @@ Legacy deep-links: `?tab=embedder` → Memory (scroll to embedder); `?tab=connec
 > repository does not reach an install. It is the commit every install's cache
 > already holds, so nothing downloads again. A model you configure yourself
 > follows its repository's main branch unless you give a revision
-> (`memory.embedding.revision`, or `KAZMA_EMBED_REVISION`).
+> (`memory.embedding.revision`, or `KAZMA_EMBED_REVISION`). The Light model
+> below is pinned the same way (`835ad14087e140460703cf0fae09f97d469d65c2`).
+
+> **Standard or Light (2026-12):** two local models are offered by name in
+> **Settings → Memory → Model size**, and setup asks on a new install. **Standard** is
+> `BAAI/bge-m3`, the model every install has used, and the better one.
+> **Light** is `ibm-granite/granite-embedding-97m-multilingual-r2` (97M
+> parameters, 384 dimensions, Apache-2.0), for a PC with little memory: it
+> needs about half the memory (1.2 GB against 2.4) and downloads 0.22 GB
+> against 4.6. It finds fewer memories, most of all in Arabic, and shows more
+> unrelated ones beside them; its measured numbers against bge-m3, in English
+> and Arabic, are in `docs/plans/EMBEDDER_LIGHT_2026-12.md`. The page suggests
+> a size from the machine (Light below 8 GB of memory, or with no graphics card
+> the model can use and fewer than four cores) and says why; it never switches
+> by itself. Setup (`kazma setup install --memory-model standard|light`,
+> `setup.cmd -MemoryModel`, `setup.sh --memory-model`, the Windows installer's
+> page, the /setup guide) says the same in English and Arabic and asks once;
+> Enter takes the suggestion, an install that asks nothing keeps Standard, and
+> a model chosen before is kept. A switch is the ordinary `embedding.*` setting and applies after a
+> restart; a rebuild pressed before the restart is refused (it would re-embed
+> with the old model). Then every stored memory is re-embedded (press
+> **Rebuild embeddings**, or the maintenance pass moves them over a few at a
+> time); until a memory is, recall finds it by its words only. The Knowledge
+> Library's meaning search is off until it has re-embedded its documents, and
+> a pgvector table keeps the old size until Settings names a new one. Topic
+> drift, the entity merge and the roll-ups' bar floor read their values on the
+> running model's scale: the entity merge and the roll-ups on its similarity
+> scale (`embedder._SIMILARITY_SCALES`), topic drift on its own measured one
+> (`embedder._DISTANCE_SCALES`).
 
 ---
 
@@ -575,8 +603,8 @@ You decide what Kazma keeps:
   number), every memory that repeats it is forgotten too, Kazma's own earlier
   answers quoting it included; a plain word such as a city is not swept.
   "Forget everything that mentions BLUE-HERON-42" forgets every memory of a
-  conversation and every current fact that holds that text (four characters
-  at least; Latin letters in any case), not only the few a memory search
+  conversation and every current fact that holds that text as whole words
+  (three letters at least; Latin letters in any case), not only the few a memory search
   shows, and removes every lesson Kazma wrote for itself that holds it. Each
   of these asks for your approval first, and the message in which you ask to
   forget is not remembered either. A fact that had already ended keeps its
@@ -638,10 +666,28 @@ came from.
 **"Forget everything that mentions ..."** reads every place memory keeps
 text: conversations, facts (current, ended or archived), weekly summaries,
 entities and their groupings, changes waiting for you, work still queued and
-Kazma's lessons for itself. It matches in any case and folds Arabic spelling
-the way search does (ة and ه, أ and ا, with or without vowel marks). "About
-me" is your own text: Kazma tells you when it holds the words and never
-edits it. Forgetting a turn or a chat also takes back the lessons it taught.
+Kazma's lessons for itself. By default it forgets the words exactly as you
+wrote them -- with or without vowel marks, أ as ا -- and nothing else. Before
+you approve, the card lists every other form your memory holds, each with how
+much it would forget and what kind of form it is: for "سام", "بسام" and "وسام"
+(a prefix, or another name); for "عمر", "بعمر" and "العمر" ("at the age of",
+"the age"); for "Will", "will" and a "Will" that starts a sentence; "علی"
+with the Persian ya, "عبدالله" written joined, "@omar_99", and the name in
+the other alphabet. The web card shows up to three examples of each form,
+the words you typed included, read from your memory when you open it, so you
+see where a form is another word; a chat app's card lists the forms and counts, and the examples
+are on the web card. When a chat app's card cannot list every form you would
+forget, it says so and asks you to narrow the request or answer on the web.
+Each memory forgotten takes with it the facts Kazma learned from that message.
+To forget other forms, deny and tell Kazma which ones:
+it asks again with them. If your memory changes before you approve, Kazma
+shows the card again instead of forgetting something you did not see. A
+fact it forgets is not learned again from the message that taught it. In a
+shared space you forget your own messages and the facts about you; the
+space's owner can forget the rest. A text needs three letters (or digits)
+in either language. "About me" is your own text: Kazma tells you when it
+holds the words and never edits it. Forgetting a turn or a chat also takes
+back the lessons it taught.
 
 ## Bring your history {#bring-your-history}
 
@@ -737,7 +783,8 @@ change itself; you do, by saying it in your own words or with the buttons.
 In Telegram, Discord, Slack and WhatsApp, `/memory changes` lists them with
 a short id, and `/memory undo`, `/memory confirm` or `/memory dismiss` with
 that id decides one. Through the API, an operator's API token may confirm
-one too: it can already edit your facts directly. If a reply fails, the note
+one too while Spaces is off: it can already edit your facts directly (with
+Spaces on, only your own sign-in or an admin token). If a reply fails, the note
 is not used up; the next reply tells it.
 
 A question you leave unanswered is let go after 30 days. Forgetting the

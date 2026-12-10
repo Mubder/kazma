@@ -155,6 +155,7 @@ def persist_reply(
     cost: float | None = None,
     cost_known: bool | None = None,
     duration_ms: float | None = None,
+    tokens_per_second: float | None = None,
     activity: list[dict[str, Any]] | None = None,
     parts: list[dict[str, Any]] | None = None,
     streamed_text: str = "",
@@ -199,6 +200,7 @@ def persist_reply(
             cost=cost,
             cost_known=cost_known,
             duration_ms=duration_ms,
+            tokens_per_second=tokens_per_second,
             allow_shrink=allow_shrink,
         )
         if not open_turn:
@@ -608,8 +610,19 @@ async def invoke_turn(
             # A turn refused for its space's or person's share of turns runs
             # no graph (Spaces S4-04).
             if not segment.refused:
+                from kazma_core.agent.task_driver import SurfaceProfile, drive_turn
+
                 async with turn_workspace(graph, input_state, config) as prepared:
-                    return await graph.ainvoke(prepared, config)
+                    outcome = await drive_turn(
+                        graph=graph,
+                        thread_id=thread_id,
+                        graph_input=prepared,
+                        config=config,
+                        surface=SurfaceProfile(name="web_invoke", streams=False),
+                        enforce_budget=False,
+                        wrap_workspace=False,
+                    )
+                    return outcome.raw if outcome.raw is not None else outcome.state
         # Only when the budget cut the run, or the turn was refused before
         # it started: the checkpoint ends with the honest reply, which
         # close_turn below projects.
@@ -659,8 +672,9 @@ async def astream_events(
     ``tests/test_turn_budget.py`` holds every consumer to it.
     """
     kwargs.setdefault("version", "v2")
+    from kazma_core.agent.task_driver import stream_graph
     from kazma_core.agent.turn_workspace import turn_workspace
 
     async with turn_workspace(graph, input_state, config) as prepared:
-        async for ev in graph.astream_events(prepared, config=config, **kwargs):
+        async for ev in stream_graph(graph, prepared, config, enforce_budget=False, **kwargs):
             yield ev

@@ -398,6 +398,29 @@
   kind, the English reading first. Gate: `tests/test_memory_arabic_facts.py`
   (sentences not in the benchmark, both ways; the pass switched off as the
   negative control).
+- **Only what is said of the present is filed, by one test in both
+  languages** (2026-12). `clause_subject.asserted` says, for each word,
+  whether it is said of the present: no negation before it in its sentence,
+  no tense or modal word before it in its clause (`_NOT_NOW`: "كنت",
+  "لم أعد", "أتمنى", "ودي", "راح", "ممكن", "used to", "wish", "will",
+  "might"; never "may", the month, nor "صرت"), no question. A punctuation
+  mark ends a tense word's clause; a contrast word (`_NOW_AGAIN`: "but",
+  "now", "لكن", "بس", "الحين") ends a negation's and a tense word's, so
+  "كنت أسكن في أوسلو، الحين أسكن في دبي" and "I don't live in Paris, but I
+  live in Dubai" file Dubai. Both quick passes ask it (the English one at
+  each pattern's match, `belief_extractor._said_now`; the Arabic one at
+  each trigger, with a line break a word of its own), and so does the deep
+  pass's question (`names_no_one_else`); the reader of endings
+  (`ends_in_own_words`) allows a denial and the past. Until then the Arabic
+  pass read a negation one word back and knew no tense: "لم أعد أسكن في
+  دبي", "كنت أسكن", "أتمنى أسكن" each replaced the user's home, and "I wish
+  I live in Dubai" filed Dubai. After "اسمي" a negation or a word of
+  `arabic_facts._DESCRIBES_A_NAME` ("مكتوب", "طويل") is no name: a closed
+  list, never the participle's shape, which is the shape of محمود and
+  منصور. Gate: `tests/test_memory_asserted_statements.py` (every trigger of
+  the quick pass after every tense word, in both languages; the plain
+  sentences as the control; the tense words emptied as the negative
+  control), the `fact_*` pairs.
 - **A time word after a place ends it, in both languages** (2026-11-22,
   the memory plan's finding 10): "I live in Lisbon these days." and
   "أسكن في لشبونة هالأيام." kept nothing in any real-use run (only "now"
@@ -544,7 +567,24 @@
   (`_MORE_FILLERS`), "Per Ali", "In Dana's words", "Her reply was",
   "مكتوب", "ردها كان", "Dana said" ending its line; not statements: a
   conditional, "I never said", "Is it correct to say"
-  (`_supposes_or_asks_to_say`). The best effort the main session asked for:
+  (`_supposes_or_asks_to_say`). **2026-12, the two languages as equals**:
+  a label that ends its line ("Dana:", "دانة:", "My sister:", "Message from
+  Dana:") takes the lines under it to the next blank line
+  (`_without_speaker_lines`); a head saying a text came to the user ("I got
+  this message:", "Someone sent me this.", "وصلتني هالرسالة:", "دانة بعثتلي
+  هالرسالة:", `_received_at`) takes the rest of its paragraph, never a
+  shipment ("وصلتني الشحنة"); the Arabic verbs of saying and thinking are
+  built from each verb in their person, number, gender and "told me" forms
+  (`memory/arabic_verbs.py`: "يحسب", "يظنون", "خبرتني", "قالتلي"), and a
+  verb before its subject reports when "that I" follows ("يقول علي إني
+  ..."); "لنفترض", "لنقل", "خلنا نقول", "في حال" and "in case" suppose; an
+  Arabic mail's header line counts with a second one under it ("من:" is
+  everyday Arabic); Arabic numbered roles ("العميل رقم ١"); "I want you to
+  translate:" and "أريد أن تترجم:" are the instruction. The first-person
+  words are the quick pass's own list (`arabic_facts.first_person_words`),
+  never a copy. A gate holds every English table of `own_words` to its
+  Arabic twin or a stated reason (`EN_ONLY` in the test), with a planted
+  negative control. The best effort the main session asked for:
   the threat is text the user pasted, and the change log is the net. The
   quick pass (`extract_beliefs_heuristic`),
   `is_remember_request` and `provenance.agent_write_source` read through
@@ -762,48 +802,3 @@
   embedder remembers short texts (<= 256 characters, 4,096 of them): each
   extraction with a fact re-embedded every entity name of the tenant.
 
-**H2. Bring your history** (2026-11-14, REMAINING 4.2,
-`memory/history_import.py`): a ChatGPT or Claude export (`.zip` or
-`conversations.json`, read at most `MAX_JSON_BYTES`) becomes episodes through
-`dual_write.write_episode` -- the ledger asked first, one vector, each turn at
-its own time (`_LATE_WRITERS`), source `history_import` (after the fact:
-episodic, never the working buffer), chat `import-<source>-<id>`. ChatGPT: the
-`current_node` branch only, visible text only (no tool calls or output, hidden
-instructions, images); Claude: `chat_messages` text. A turn already held is
-skipped before it is embedded (re-import goes on where it stopped). No facts
-(the deep pass calls the model). Surfaces: `kazma import` and the Memory
-page's card (`kazma_ui/history_import_api.py`, admin, single-operator, one
-import at a time, the upload deleted when it ends). Gates:
-`tests/test_history_import.py` (real writer, recall after),
-`tests/e2e/test_history_import_browser.py`.
-
-**Outside text is never the user's statement** (2026-12-01, the memory
-poisoning fix and its review: a planted claim about the user in outside text
-was filed as the user's fact). Provenance is by ROUTE, stamped when the
-episode is written: `remember_turn` asks `memory/outside_source.py`
-`turn_sources(messages, state)` what the turn ITSELF read -- its last user
-message on, never the conversation before it (the re-review's M-new1): a
-fenced tool result or user message, an image, a fetch call, and the turn's
-own recall note or Knowledge block (`OutsideText.noted`) -- and the episode
-keeps the kinds in `metadata_json["outside"]`. A steer note
-(`agent/steer.is_steer_note`) is part of the turn it steers: the turn starts
-at its last user message that is not one, and the stored question is the
-original with the steer's own words after it (`consolidator.extract_turn_texts`)
-(`STAMP_KEY`), through the live, deferred (queue payload) and reconcile
-paths, and on a `memory_store` note. The deep pass, shown the turn before as
-context, files by that turn's stamp too (one turn back, filing only).
-Every fact of the turn's passes goes
-through `belief_extractor._filed` -> `_outside_method(..., outside)`: on a
-stamped turn (or a question holding a fence) a fact is the user's only when
-the user's own words hold its value (`users_words_hold`: own_words, whole
-words with spaces and marks dropped, a one-letter Arabic prefix و/ب/ل/ك/ف
-set aside -- "ساكن بدبي" holds دبي -- or 60 % of its content words); a fact about the user or a
-member they do not hold is not filed (`stats["outside_text"]`), any other is
-`outside_text` (`provenance.OUTSIDE_TEXT`, trust 0.5, under `llm_inferred`).
-`agent_write_source(..., read_outside=)` labels a tool write by the running
-turn's state (`outside_text_fetch.current_outside`); `memory_link_entities`
-refuses one about the user. Facts filed before the fix:
-`scripts/memory_relabel_provenance.py --outside` (`memory/outside_relabel.py`;
-the live run is the owner's). The deep pass's prompt and message are
-unchanged (the benchmark's recordings stay valid). A new fact writer is
-declared in `tests/test_memory_outside_source.py` `FACT_WRITERS`.

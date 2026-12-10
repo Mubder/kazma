@@ -196,9 +196,11 @@ def test_a_row_cut_before_still_counts_as_its_turn(mem):
 
 def test_negative_control_compared_whole_the_cut_row_misses(mem):
     _cut_row(mem, "s-old", 1)
+    from kazma_core.memory.forget import _sha, question_sha
+
     texts, _stubs = turn_reconcile._in_memory(mem.db, "default", ["s-old"])
-    assert texts[LONG_Q.strip()] == 0  # the whole text is not what the old row holds
-    assert texts[limits.turn_key(LONG_Q)] == 1
+    assert texts[_sha(LONG_Q.strip())] == 0  # the whole text is not what the old row holds
+    assert texts[question_sha(LONG_Q)] == 1
 
 
 def test_the_forget_ledger_names_the_same_turn_cut_or_whole(mem):

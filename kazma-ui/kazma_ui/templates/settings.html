@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% set active_page = "settings" %}
 {% from 'components/x_reply_style.html' import style_controls with context %}
+{% from "components/col_resizer.html" import col_resizer with context %}
 {% block title %}Kazma — {{ t('settings.title') }}{% endblock %}
 {% block page_title %}{{ t('settings.title') }}{% endblock %}
 
@@ -12,60 +13,17 @@
    server would refuse them. #}
 {% set email_here = feature_here is not defined or feature_here('email_calendar') %}
 {% set x_here = feature_here is not defined or feature_here('x_studio') %}
-<div id="settings-root" data-tab="{{ request.query_params.get('tab', '') | e }}" data-tabs-off="{{ ((['email'] if not email_here else []) + (['x'] if not x_here else [])) | join(',') }}" data-areas="{{ (settings_areas if settings_areas is defined else ['account', 'space', 'install']) | join(',') }}" x-data="settingsApp()">
+<div id="settings-root" data-tab="{{ request.query_params.get('tab', '') | e }}" data-tabs-off="{{ ((['email'] if not email_here else []) + (['x'] if not x_here else [])) | join(',') }}" data-areas="{{ (settings_areas if settings_areas is defined else ['account', 'space', 'install']) | join(',') }}" class="settings-shell" x-data="settingsApp()">
 
     <!-- ═══ Settings Navigation ═══ -->
     {# Three areas (Spaces S1-23): My account and This space are each person's,
        Install the admin's. Once Spaces is enforced a member is shown the
-       first two (kazma_ui.settings._settings_areas), and nothing of Install. #}
+       first two (kazma_ui.settings._settings_areas), and nothing of Install.
+       The tabs stand in labelled groups (components/settings_nav.html). #}
     {% set install_area = settings_areas is not defined or 'install' in settings_areas %}
-    <nav class="settings-nav" aria-label="{{ t('settings.title') }}">
-        <div class="settings-area" data-area="account">
-          <span class="settings-area-label" id="settings-area-account">{{ t('settings.area_account') }}</span>
-          <div class="tabs settings-area-tabs" role="tablist" aria-labelledby="settings-area-account">
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'account' ? 'true' : 'false'" :class="{ active: tab === 'account' }" @click="onTabChange('account')">{{ t('settings.tab_account') }}</button>
-          </div>
-        </div>
-        <div class="settings-area" data-area="space">
-          <span class="settings-area-label" id="settings-area-space">{{ t('settings.area_space') }}</span>
-          <div class="tabs settings-area-tabs" role="tablist" aria-labelledby="settings-area-space">
-            {% if email_here %}
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'email' ? 'true' : 'false'" :class="{ active: tab === 'email' }" @click="onTabChange('email')">{{ t('settings.tab_email') }}</button>
-            {% endif %}
-            {% if x_here %}
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'x' ? 'true' : 'false'" :class="{ active: tab === 'x' }" @click="onTabChange('x')">{{ t('settings.tab_x') }}</button>
-            {% endif %}
-            {% if spaces_enforced is defined and spaces_enforced() %}
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'space_data' ? 'true' : 'false'" :class="{ active: tab === 'space_data' }" @click="onTabChange('space_data')">{{ t('settings.tab_space_data') }}</button>
-            {% endif %}
-          </div>
-        </div>
-        {% if install_area %}
-        <div class="settings-area" data-area="install">
-          <span class="settings-area-label" id="settings-area-install">{{ t('settings.area_install') }}</span>
-          <div class="tabs settings-area-tabs" role="tablist" aria-labelledby="settings-area-install">
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'providers_connectors' ? 'true' : 'false'" :class="{ active: tab === 'providers_connectors' }" @click="onTabChange('providers_connectors')">{{ t('settings.tab_providers_connectors') }}</button>
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'agent' ? 'true' : 'false'" :class="{ active: tab === 'agent' }" @click="onTabChange('agent')">{{ t('settings.tab_agent') }}</button>
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'alerts' ? 'true' : 'false'" :class="{ active: tab === 'alerts' }" @click="onTabChange('alerts')">{{ t('settings.tab_alerts') }}</button>
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'memory' ? 'true' : 'false'" :class="{ active: tab === 'memory' }" @click="onTabChange('memory')">{{ t('settings.tab_memory') }}</button>
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'mcp' ? 'true' : 'false'" :class="{ active: tab === 'mcp' }" @click="onTabChange('mcp')">{{ t('settings.tab_mcp') }}</button>
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'skills' ? 'true' : 'false'" :class="{ active: tab === 'skills' }" @click="onTabChange('skills')">{{ t('settings.tab_skills') }}</button>
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'appearance' ? 'true' : 'false'" :class="{ active: tab === 'appearance' }" @click="onTabChange('appearance')">{{ t('settings.tab_appearance') }}</button>
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'shortcuts' ? 'true' : 'false'" :class="{ active: tab === 'shortcuts' }" @click="onTabChange('shortcuts')">{{ t('settings.tab_shortcuts') }}</button>
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'tools' ? 'true' : 'false'" :class="{ active: tab === 'tools' }" @click="onTabChange('tools')">{{ t('settings.tab_tools') }}</button>
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'system' ? 'true' : 'false'" :class="{ active: tab === 'system' }" @click="onTabChange('system')">{{ t('settings.tab_system') }}</button>
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'backup' ? 'true' : 'false'" :class="{ active: tab === 'backup' }" @click="onTabChange('backup')">{{ t('settings.tab_backup') }}</button>
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'packages' ? 'true' : 'false'" :class="{ active: tab === 'packages' }" @click="onTabChange('packages')">{{ t('settings.tab_packages') }}</button>
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'import' ? 'true' : 'false'" :class="{ active: tab === 'import' }" @click="onTabChange('import')">{{ t('settings.tab_import') }}</button>
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'voice' ? 'true' : 'false'" :class="{ active: tab === 'voice' }" @click="onTabChange('voice')">{{ t('settings.tab_voice') }}</button>
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'documents' ? 'true' : 'false'" :class="{ active: tab === 'documents' }" @click="onTabChange('documents')">{{ t('settings.tab_documents') }}</button>
-            {% if spaces_enforced is defined and spaces_enforced() %}
-            <button class="settings-tab tab" role="tab" :aria-selected="tab === 'people' ? 'true' : 'false'" :class="{ active: tab === 'people' }" @click="onTabChange('people')">{{ t('settings.tab_people') }}</button>
-            {% endif %}
-          </div>
-        </div>
-        {% endif %}
-    </nav>
+    {% include 'components/settings_nav.html' %}
+
+    <div class="settings-content">
 
     <!-- Loading indicator -->
     <div :class="{ hidden: !loading }" x-cloak style="padding:40px;text-align:center;color:var(--text-muted)">{{ t('settings.loading') }}</div>
@@ -75,12 +33,14 @@
          TAB 1: PROVIDERS & CONNECTORS (Unified Secrets Hub)
          ═══════════════════════════════════════════════════════════════ -->
     <div :class="{ hidden: tab !== 'providers_connectors' }" x-cloak>
-        <!-- Sub-tab switcher -->
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:var(--sp-5)">
-            <button class="btn btn-sm" id="hub-subtab-providers" :class="hubSubtab === 'providers' ? 'btn-primary' : 'btn-secondary'" @click="hubSubtab = 'providers'">{{ t('settings.llm_providers_models') }}</button>
-            <button class="btn btn-sm" id="hub-subtab-models" :class="hubSubtab === 'models' ? 'btn-primary' : 'btn-secondary'" @click="hubSubtab = 'models'">{{ t('settings.models_subtab') }}</button>
-            <button class="btn btn-sm" id="hub-subtab-connectors" :class="hubSubtab === 'connectors' ? 'btn-primary' : 'btn-secondary'" @click="hubSubtab = 'connectors'">{{ t('settings.platform_connectors') }}</button>
-            <a href="/setup" class="btn btn-sm btn-secondary" id="settings-setup-guide" style="margin-inline-start:auto"
+        <!-- Sub-tabs: the same pills as Settings' own tabs -->
+        <div class="settings-subtabs-row">
+            <div class="tabs settings-subtabs" role="tablist" aria-label="{{ t('settings.tab_providers_connectors') }}">
+                <button type="button" class="tab" role="tab" id="hub-subtab-providers" :aria-selected="hubSubtab === 'providers' ? 'true' : 'false'" :class="{ active: hubSubtab === 'providers' }" @click="hubSubtab = 'providers'">{{ t('settings.llm_providers_models') }}</button>
+                <button type="button" class="tab" role="tab" id="hub-subtab-models" :aria-selected="hubSubtab === 'models' ? 'true' : 'false'" :class="{ active: hubSubtab === 'models' }" @click="hubSubtab = 'models'">{{ t('settings.models_subtab') }}</button>
+                <button type="button" class="tab" role="tab" id="hub-subtab-connectors" :aria-selected="hubSubtab === 'connectors' ? 'true' : 'false'" :class="{ active: hubSubtab === 'connectors' }" @click="hubSubtab = 'connectors'">{{ t('settings.platform_connectors') }}</button>
+            </div>
+            <a href="/setup" class="btn btn-sm btn-secondary" id="settings-setup-guide"
                title="{{ t('setup.reopen_hint') }}">{{ t('setup.reopen') }}</a>
         </div>
 
@@ -105,7 +65,7 @@
                 <div class="pc-grid">
 
                     <!-- ── master: every configured provider, one row each ── -->
-                    <section class="pc-panel" aria-label="{{ t('settings.llm_providers') }}">
+                    <section class="pc-panel" data-col-panel="settings-providers" aria-label="{{ t('settings.llm_providers') }}">
                         <div class="pc-phead">
                             <span class="pc-ptitle" x-text="'{{ t('settings.configured') }} · ' + hubProviders.length"></span>
                             <button class="btn btn-primary btn-sm" id="provider-add" @click="openProviderSetup()">+ {{ t('settings.add_provider') }}</button>
@@ -156,6 +116,7 @@
                                 @click="hubShowOffProviders = !hubShowOffProviders"
                                 x-text="foldedProvidersLabel()"></button>
                     </section>
+                    {{ col_resizer('settings-providers') }}
 
                     <!-- ── detail: the open provider ── -->
                     <section class="pc-panel" aria-live="polite">
@@ -334,8 +295,10 @@
         </div>
 
         <!-- ═══════════════════════════════════════════════════════════
-             SUB-SECTION: Models -- the default model, each model's details,
-             prices and saved profiles: what the owner sets by hand, apart
+             SUB-SECTION: Models -- the default model, each model's details
+             (its price among them since 2026-12-05: the Model prices card
+             kept it apart, and the two disagreed) and saved profiles: what
+             the owner sets by hand, apart
              from the providers (2026-11-08, the owner: the providers page
              was too long, and these are edited, not updated by Kazma).
              ═══════════════════════════════════════════════════════════ -->
@@ -381,7 +344,7 @@
                                 <template x-for="g in modelDetailGroups()" :key="'dg-' + g.provider">
                                     <optgroup :label="g.label">
                                         <template x-for="m in g.models" :key="'d-' + m.ref">
-                                            <option :value="m.ref" x-text="m.model" :selected="m.ref === defaultModelRef"></option>
+                                            <option :value="m.ref" x-text="modelOptionLabel(m)" :selected="m.ref === defaultModelRef"></option>
                                         </template>
                                     </optgroup>
                                 </template>
@@ -463,10 +426,11 @@
                                     <div class="mc-cell" role="cell" data-label="{{ t('settings.models_col_tools') }}">
                                         <span class="mc-flag" :class="modelDetailFlagClass(m.tools)" x-text="modelDetailFlag(m.tools)"></span>
                                     </div>
-                                    <div class="mc-cell mc-num" role="cell" data-label="{{ t('settings.models_col_price') }}">
-                                        <span :class="{ 'mc-text': m.local, 'mc-unknown': !m.local && (m.input_per_1m === null || m.input_per_1m === undefined) }"
+                                    <div class="mc-cell mc-num model-detail-price" role="cell" data-label="{{ t('settings.models_col_price') }}">
+                                        <span :class="{ 'mc-text': m.price && m.price.source === 'local', 'mc-unknown': !m.price }"
                                               x-text="modelDetailCell(m, 'price')"></span>
-                                        <span class="mc-src" x-text="modelDetailSource(m, 'input_per_1m')"></span>
+                                        <span class="mc-src" x-text="modelDetailSource(m, 'price')"></span>
+                                        <span class="mc-src model-detail-price-note" x-show="!m.price" x-cloak>{{ t('settings.model_details_price_unknown_note') }}</span>
                                     </div>
                                     <div class="mc-cell mc-num" role="cell" data-label="{{ t('settings.models_col_calls') }}">
                                         <span x-text="modelDetailCell(m, 'calls')"></span>
@@ -501,6 +465,24 @@
                                             <option value="false">{{ t('settings.model_details_no') }}</option>
                                         </select>
                                     </label>
+                                    <p class="setting-desc mc-edit-hint mc-edit-sub">{{ t('settings.model_details_price_head') }}</p>
+                                    <label>
+                                        <span class="setting-desc">{{ t('settings.model_details_price_input') }}</span>
+                                        <input class="form-input model-detail-price-input" type="number" min="0" :max="modelDetailsPriceMax" step="0.0001" dir="ltr"
+                                               x-model="m.override.input_per_1m">
+                                    </label>
+                                    <label>
+                                        <span class="setting-desc">{{ t('settings.model_details_price_cached') }}</span>
+                                        <input class="form-input model-detail-price-cached" type="number" min="0" :max="modelDetailsPriceMax" step="0.0001" dir="ltr"
+                                               x-model="m.override.cached_input_per_1m" placeholder="{{ t('settings.model_details_price_cached_ph') }}">
+                                    </label>
+                                    <label>
+                                        <span class="setting-desc">{{ t('settings.model_details_price_output') }}</span>
+                                        <input class="form-input model-detail-price-output" type="number" min="0" :max="modelDetailsPriceMax" step="0.0001" dir="ltr"
+                                               x-model="m.override.output_per_1m">
+                                    </label>
+                                    <p class="setting-desc mc-edit-hint">{{ t('settings.model_details_price_where') }}</p>
+                                    <p class="setting-desc mc-edit-hint" x-show="(m.inherited || []).length" x-cloak>{{ t('settings.model_details_every_provider') }}</p>
                                     <p class="setting-desc mc-edit-hint">{{ t('settings.models_edit_hint') }}</p>
                                 </div>
                             </div>
@@ -516,86 +498,30 @@
                     </div>
                 </section>
 
-                <div class="mc-pair">
-                    <!-- Model prices (kazma_core.model_prices): the owner's price per
-                         million tokens for a model whose provider reports no cost. -->
-                    <section class="pc-panel" id="model-prices">
-                        <div class="pc-phead">
-                            <h3 class="pc-ptitle">{{ t('settings.model_prices_title') }}</h3>
-                            <button type="button" class="btn btn-secondary btn-sm" @click="addModelPrice('')">+ {{ t('settings.model_prices_add') }}</button>
+                <!-- Saved profiles: a model and its provider kept under a name. -->
+                <section class="pc-panel" id="model-profiles">
+                    <div class="pc-phead">
+                        <h3 class="pc-ptitle">{{ t('settings.saved_profiles') }}</h3>
+                        <button type="button" class="btn btn-primary btn-sm" @click="openHubProfileModal()">+ {{ t('settings.save_profile') }}</button>
+                    </div>
+                    <div class="mc-body">
+                        <div x-show="hubProfilesLoaded && hubProfiles.length === 0" class="empty-state" style="padding:12px" x-cloak>
+                            {{ t('settings.no_saved_profiles') }}
                         </div>
-                        <div class="mc-body">
-                            <p class="mc-note">{{ t('settings.model_prices_lede') }}</p>
-                            <p class="mc-note">{{ t('settings.model_prices_where') }}</p>
-                            <p class="text-error" x-show="modelPricesFailed" x-cloak>{{ t('settings.model_prices_load_failed') }}</p>
-                            <div x-show="modelPricesLoaded && modelPrices.length === 0" class="empty-state" style="padding:12px" x-cloak>
-                                {{ t('settings.model_prices_empty') }}
-                            </div>
-                            <div class="mc-price-head" x-show="modelPrices.length" x-cloak>
-                                <span>{{ t('settings.model_prices_model') }}</span>
-                                <span>{{ t('settings.model_prices_input') }}</span>
-                                <span>{{ t('settings.model_prices_cached') }}</span>
-                                <span>{{ t('settings.model_prices_output') }}</span>
-                                <span></span>
-                            </div>
-                            <template x-for="(p, i) in modelPrices" :key="i">
-                                <div class="model-price-row mc-price-row">
-                                    <input class="form-input" type="text" dir="ltr" translate="no" x-model="p.model" autocomplete="off"
-                                           aria-label="{{ t('settings.model_prices_model') }}">
-                                    <input class="form-input" type="number" min="0" :max="modelPricesMax" step="0.0001" dir="ltr" x-model="p.input"
-                                           aria-label="{{ t('settings.model_prices_input') }}">
-                                    <input class="form-input model-price-cached" type="number" min="0" :max="modelPricesMax" step="0.0001" dir="ltr" x-model="p.cached"
-                                           aria-label="{{ t('settings.model_prices_cached') }}" placeholder="{{ t('settings.model_prices_cached_ph') }}">
-                                    <input class="form-input" type="number" min="0" :max="modelPricesMax" step="0.0001" dir="ltr" x-model="p.output"
-                                           aria-label="{{ t('settings.model_prices_output') }}">
-                                    <button type="button" class="btn btn-ghost btn-sm" @click="removeModelPrice(i)"
-                                            aria-label="{{ t('common.remove') }}" title="{{ t('common.remove') }}">&times;</button>
+                        <template x-for="p in hubProfiles" :key="p.name">
+                            <div class="mc-line">
+                                <div class="mc-profile">
+                                    <span class="mc-profile-name" translate="no" x-text="p.name"></span>
+                                    <span class="mc-prov" translate="no" dir="ltr" x-text="(p.provider || 'custom') + ':' + (p.model || '?')"></span>
+                                    <span class="pc-rurl" translate="no" dir="ltr" x-text="p.base_url || ''"></span>
                                 </div>
-                            </template>
-                            <div class="mc-actions-row">
-                                <button type="button" class="btn btn-primary btn-sm" id="model-prices-save" @click="saveModelPrices()"
-                                        :disabled="modelPricesSaving || !modelPricesLoaded">{{ t('settings.model_prices_save') }}</button>
+                                <button type="button" class="btn btn-secondary btn-sm" @click="loadHubProfile(p.name)">{{ t('settings.use_profile') }}</button>
+                                <button type="button" class="btn btn-ghost btn-sm" @click="deleteHubProfile(p.name)"
+                                        aria-label="{{ t('common.remove') }}" title="{{ t('common.remove') }}">&times;</button>
                             </div>
-                        </div>
-                        <div class="mc-subhead"><h4 class="pc-ptitle">{{ t('settings.model_prices_unpriced_title') }}</h4></div>
-                        <div class="mc-body">
-                            <p class="mc-note" x-show="modelPricesLoaded && modelPricesUnpriced === null" x-cloak>{{ t('settings.model_prices_unreadable') }}</p>
-                            <p class="mc-note" x-show="modelPricesLoaded && Array.isArray(modelPricesUnpriced) && modelPricesUnpriced.length === 0" x-cloak>{{ t('settings.model_prices_none') }}</p>
-                            <template x-for="u in (modelPricesUnpriced || [])" :key="u.model">
-                                <div class="mc-line">
-                                    <span class="mc-model" translate="no" dir="ltr" x-text="u.model"></span>
-                                    <span class="setting-desc" x-text="window.kazmaCount ? window.kazmaCount('settings.model_prices_calls', u.calls) : u.calls"></span>
-                                    <button type="button" class="btn btn-secondary btn-sm" @click="addModelPrice(u.model)">{{ t('settings.model_prices_set') }}</button>
-                                </div>
-                            </template>
-                        </div>
-                    </section>
-
-                    <!-- Saved profiles: a model and its provider kept under a name. -->
-                    <section class="pc-panel" id="model-profiles">
-                        <div class="pc-phead">
-                            <h3 class="pc-ptitle">{{ t('settings.saved_profiles') }}</h3>
-                            <button type="button" class="btn btn-primary btn-sm" @click="openHubProfileModal()">+ {{ t('settings.save_profile') }}</button>
-                        </div>
-                        <div class="mc-body">
-                            <div x-show="hubProfilesLoaded && hubProfiles.length === 0" class="empty-state" style="padding:12px" x-cloak>
-                                {{ t('settings.no_saved_profiles') }}
-                            </div>
-                            <template x-for="p in hubProfiles" :key="p.name">
-                                <div class="mc-line">
-                                    <div class="mc-profile">
-                                        <span class="mc-profile-name" translate="no" x-text="p.name"></span>
-                                        <span class="mc-prov" translate="no" dir="ltr" x-text="(p.provider || 'custom') + ':' + (p.model || '?')"></span>
-                                        <span class="pc-rurl" translate="no" dir="ltr" x-text="p.base_url || ''"></span>
-                                    </div>
-                                    <button type="button" class="btn btn-secondary btn-sm" @click="loadHubProfile(p.name)">{{ t('settings.use_profile') }}</button>
-                                    <button type="button" class="btn btn-ghost btn-sm" @click="deleteHubProfile(p.name)"
-                                            aria-label="{{ t('common.remove') }}" title="{{ t('common.remove') }}">&times;</button>
-                                </div>
-                            </template>
-                        </div>
-                    </section>
-                </div>
+                        </template>
+                    </div>
+                </section>
             </div>
         </div>
 
@@ -1492,20 +1418,12 @@
                    x-text="t('settings.graph_budget_auto').replace('{n}', agent.recursion_limit || 100)" x-cloak></p>
             </div>
             <fieldset class="form-group" style="margin-top:1rem;border:0;padding:0;margin-inline:0;min-width:0">
-                <legend class="form-label" style="margin-bottom:0;padding:0;float:inline-start;width:100%">{{ t('settings.long_task_mode') }}</legend>
+                <legend class="form-label" style="margin-bottom:0;padding:0;float:inline-start;width:100%">{{ t('settings.task_runtime_on') }}</legend>
                 <label class="toggle-row" style="margin-bottom:4px">
-                    <span class="toggle"><input type="checkbox" x-model="agent.long_task_default_enabled"><span class="toggle-slider"></span></span>
-                    <span x-text="t('settings.long_task_default_on')"></span>
+                    <span class="toggle"><input type="checkbox" x-model="agent.task_runtime_enabled" aria-label="{{ t('settings.task_runtime_on') }}"><span class="toggle-slider"></span></span>
                 </label>
-                <div style="margin-top:8px;max-width:220px;" x-show="agent.long_task_default_enabled" x-cloak>
-                    <select class="form-select" x-model="agent.long_task_default_preset" aria-label="{{ t('settings.long_task_preset') }}">
-                        <option value="deep">{{ t('settings.preset_deep') }} · 30</option>
-                        <option value="research">{{ t('settings.preset_research') }} · 40</option>
-                        <option value="chat">{{ t('settings.preset_chat') }} · 15</option>
-                    </select>
-                </div>
                 <p class="form-help" style="margin-top:6px;font-size:0.78rem;color:var(--text-muted);line-height:1.45;">
-                    {{ t('settings.long_task_help') }}
+                    {{ t('settings.task_runtime_help') }}
                 </p>
             </fieldset>
             <button class="btn btn-primary" @click="saveAgent()" :disabled="saving" x-text="saving ? '{{ t('settings.saving') }}' : '{{ t('settings.save_agent') }}'"></button>
@@ -1736,7 +1654,7 @@
     <!-- ═══════════════════════════════════════════════════════════════
          TAB: MEMORY (isolation, KB merge, backends, Neo4j)
          ═══════════════════════════════════════════════════════════════ -->
-    <div x-show="tab === 'memory'" x-transition x-cloak>
+    <div x-show="tab === 'memory'" x-transition x-cloak @kazma-memory-model-changed.window="loadEmbedder()">
         <!-- About me (plan C1): the user's own words, read on every reply -->
         <div class="settings-group mb-6" id="memory-about-me-section">
             <h3>{{ t('settings.about_me_title') }}</h3>
@@ -1974,6 +1892,11 @@
                 </div>
             </div>
         </div>
+
+        {#- Standard or Light: the two named local models (embedding_profiles), the
+            same embedding.* keys as the form below; the picker is shared with the
+            /setup guide (components/memory_model.html, static/js/memory_model.js). -#}
+        {% include "components/memory_model.html" %}
 
         <div x-show="embedderRestartNeeded()" x-cloak class="notice tone-warning" style="margin-bottom:24px;">
             <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert-triangle')"></span>
@@ -2434,6 +2357,43 @@
         </div>
 
         {% if spaces_enforced is defined and spaces_enforced() %}
+        <!-- Your colour (Spaces, person colours): it marks this person's
+             messages and the line at the top. person_colour_settings.js. -->
+        <div class="settings-group mb-6" id="person-colour" x-data="personColourPanel()">
+            <h3>{{ t('colours.title') }}</h3>
+            <p class="form-hint">{{ t('colours.intro') }}</p>
+            <div x-show="failed" x-cloak class="notice tone-danger">{{ t('colours.load_failed') }}</div>
+            <div class="person-colour-layout" x-show="loaded" x-cloak>
+                <div class="person-colour-grid" role="group" aria-label="{{ t('colours.group') }}">
+                    <template x-for="s in palette" :key="s.id">
+                        <button type="button" class="person-swatch" :data-person-colour="s.id" :data-swatch="s.id"
+                                :class="{ 'is-picked': picked === s.id }"
+                                :disabled="s.state === 'taken'"
+                                :aria-pressed="picked === s.id ? 'true' : 'false'"
+                                :aria-label="label(s)" @click="pick(s)">
+                            <span class="person-swatch-dot" aria-hidden="true"></span>
+                            <span class="person-swatch-name" x-text="nameOf(s.id)"></span>
+                            <span class="person-swatch-note"><span x-text="note(s)"></span>
+                                <bdi translate="no" x-show="s.state === 'taken' && !!s.by" x-cloak x-text="s.by"></bdi></span>
+                        </button>
+                    </template>
+                </div>
+                <div class="person-colour-side">
+                    <span class="form-hint">{{ t('colours.preview') }}</span>
+                    <div class="person-preview" :data-person-colour="picked || 'none'" data-person-preview>
+                        <div class="person-preview-line" aria-hidden="true"></div>
+                        <div class="person-preview-body">
+                            <span class="person-preview-tag">{{ t('colours.you') }}</span>
+                            <div class="person-preview-bubble">{{ t('colours.preview_dark') }}</div>
+                        </div>
+                    </div>
+                    <p class="form-hint">{{ t('colours.kazma_blue') }}</p>
+                    <button type="button" class="btn btn-primary" id="person-colour-save"
+                            :disabled="busy || !picked || picked === colour" @click="save()">{{ t('colours.save') }}</button>
+                </div>
+            </div>
+        </div>
+
         <!-- Chat apps (Spaces stage 3): this person's own Telegram, Discord,
              Slack and WhatsApp accounts. chat_links.js. -->
         <div class="settings-group mb-6" id="chat-links" x-data="chatLinksPanel()">
@@ -2559,26 +2519,36 @@
         </div>
         {% endif %}
 
-        <!-- Sessions -->
-        <div class="settings-group mb-6">
+        <!-- Sessions: this device first, then the most recently used; the
+             first five shown, the rest behind "Show N more" (2026-12-04). -->
+        <div class="settings-group mb-6" id="account-sessions">
             <h3>{{ t('settings.active_sessions') }}</h3>
-            <div class="account-list-table account-sessions-table" x-show="sessions.length > 0" x-cloak>
-              <div class="account-list-head account-sessions-head">
-                <span>{{ t('dashboard.col_platform') }}</span>
-                <span>{{ t('settings.signed_in_at') }}</span>
-                <span></span>
-              </div>
-              <template x-for="s in sessions" :key="s.id || s.platform">
-                <div class="account-list-row account-sessions-row">
-                  <span class="account-list-name" x-text="sessionOrigin(s.platform, s.via)"></span>
-                  <span class="account-list-meta" x-text="window.KazmaFormat ? KazmaFormat.dateTime(s.started_at) : ''"></span>
-                  <span class="account-list-actions">
-                    <span class="badge badge-success" x-show="s.current" x-cloak>{{ t('settings.current') }}</span>
-                    <button type="button" class="btn btn-ghost btn-sm" x-show="!s.current && s.id" x-cloak :data-end-session="s.id" @click="endMySession(s)">{{ t('sign_in.end') }}</button>
+            <p class="form-hint">{{ t('settings.sessions_help') }}</p>
+            <ul class="session-list" id="account-sessions-list" x-show="sessions.length > 0" x-cloak>
+              <template x-for="s in shownSessions()" :key="s.id || s.platform">
+                <li class="session-row" :class="{ 'is-current': !!s.current }" :data-session-row="s.id" :data-session-current="s.current ? 'true' : 'false'">
+                  <span class="icon-tile session-icon" :class="s.current ? 'tone-success' : 'tone-accent'" aria-hidden="true">
+                    <svg x-show="sessionIsPhone(s)" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>
+                    <svg x-show="!sessionIsPhone(s)" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
                   </span>
-                </div>
+                  <div class="session-main">
+                    <div class="session-title">
+                      <span class="session-device" x-text="sessionDevice(s)"></span>
+                      <span class="badge badge-success" x-show="s.current" x-cloak>{{ t('settings.session_this_device') }}</span>
+                    </div>
+                    <div class="session-meta">
+                      <span class="session-origin" x-text="sessionOrigin(s.platform, s.via)"></span>
+                      <span class="session-when" x-show="sessionLastActive(s)" x-cloak :title="sessionFullTime(s.last_active_at)" x-text="sessionLastActive(s)"></span>
+                      <span class="session-when" x-show="sessionStarted(s)" x-cloak :title="sessionFullTime(s.started_at)" x-text="sessionStarted(s)"></span>
+                    </div>
+                  </div>
+                  <div class="session-actions">
+                    <button type="button" class="btn btn-ghost btn-sm" x-show="!s.current && s.id" x-cloak :data-end-session="s.id" :aria-label="sessionEndLabel(s)" @click="endMySession(s)">{{ t('sign_in.end') }}</button>
+                  </div>
+                </li>
               </template>
-            </div>
+            </ul>
+            <button type="button" class="btn btn-ghost btn-sm session-more" id="account-sessions-more" aria-controls="account-sessions-list" x-show="sessions.length > sessionsShownFirst" x-cloak :aria-expanded="sessionsExpanded ? 'true' : 'false'" @click="sessionsExpanded = !sessionsExpanded" x-text="sessionsMoreLabel()"></button>
             <div x-show="sessionsLoaded && sessions.length === 0" class="empty-state" style="padding:16px" x-cloak>{{ t('settings.no_active_sessions') }}</div>
         </div>
 
@@ -2663,6 +2633,22 @@
                 <input type="text" class="form-input" id="people-new-name" x-model="newPerson.name" aria-label="{{ t('settings.people_name') }}" placeholder="{{ t('settings.people_name') }}" style="flex:1;min-width:140px">
                 <input type="password" class="form-input" id="people-new-password" x-model="newPerson.password" aria-label="{{ t('settings.password') }}" placeholder="{{ t('settings.password_min8') }}" style="flex:1;min-width:140px" autocomplete="new-password">
                 <button class="btn btn-primary" type="button" id="people-add" @click="createPerson()">{{ t('settings.people_add') }}</button>
+            </div>
+            <!-- What a refused new account waits for, as the server named it
+                 (S1-33; S4-01 step 6): worded in the page's language from each
+                 precondition's id and reason, the server's own words otherwise. -->
+            <div class="notice tone-warning" id="people-missing" role="status" x-show="peopleMissing.length > 0" x-cloak>
+                <p>{{ t('settings.people_missing_head') }}</p>
+                <ul>
+                    <template x-for="m in peopleMissing" :key="m.id">
+                        <li>
+                            <strong translate="no" x-text="m.title"></strong>
+                            <span dir="auto" x-text="m.why"></span>
+                            <span dir="auto" x-show="m.fix" x-cloak x-text="m.fix"></span>
+                        </li>
+                    </template>
+                </ul>
+                <p class="form-hint">{{ t('settings.people_missing_more') }}</p>
             </div>
             <div class="notice tone-danger" x-show="peopleFailed" x-cloak>{{ t('settings.people_load_failed') }}</div>
             <div class="account-list-table" x-show="peopleLoaded && people.length > 0" x-cloak>
@@ -2814,6 +2800,12 @@
                       <template x-for="p in peopleOutside(s)" :key="s.id + ':' + p.id">
                         <option :value="p.id" x-text="p.name"></option>
                       </template>
+                    </select>
+                    <label class="form-label" :for="'people-space-gender-' + s.id" :title="window.t('settings.space_gender_hint')">{{ t('settings.space_add_gender') }}</label>
+                    <select class="form-input" :id="'people-space-gender-' + s.id" x-model="spaceAddGender[s.id]">
+                      <option value="">{{ t('settings.space_gender_unsaid') }}</option>
+                      <option value="f">{{ t('settings.space_gender_f') }}</option>
+                      <option value="m">{{ t('settings.space_gender_m') }}</option>
                     </select>
                     <button class="btn btn-secondary btn-sm" type="button" :data-space-add="s.id" :disabled="!spaceAddChoice[s.id]" @click="addToSpace(s)">{{ t('settings.space_add') }}</button>
                   </div>
@@ -2971,13 +2963,26 @@
             <h3>{{ t('settings.people_features_title') }}</h3>
             <p class="form-hint">{{ t('settings.people_features_help') }}</p>
             <p class="form-hint" id="people-development-means">{{ t('settings.people_development_means') }}</p>
+            {# What each switch covers, from the catalog (2026-12-05): Research
+               off alone left web lookups on, and nothing here said so. #}
+            <details class="form-hint" id="people-feature-means">
+              <summary>{{ t('settings.people_feature_means_title') }}</summary>
+              <dl>
+                <template x-for="f in ((people[0] && people[0].features) || [])" :key="'means-' + f.id">
+                  <div :data-feature-means="f.id">
+                    <dt x-text="window.t('settings.feature.' + f.id)"></dt>
+                    <dd x-text="window.t('settings.feature_means.' + f.id)"></dd>
+                  </div>
+                </template>
+              </dl>
+            </details>
             <div class="account-list-table">
               <template x-for="p in people" :key="'features-' + p.id">
                 <div class="people-features-row" :data-person-features="p.id">
                   <span class="account-list-name"><bdi translate="no" x-text="p.name || window.t('settings.people_owner')"></bdi></span>
                   <span class="people-features-list">
                     <template x-for="f in (p.features || [])" :key="p.id + '-' + f.id">
-                      <span class="people-feature">
+                      <span class="people-feature" :title="window.t('settings.feature_means.' + f.id)">
                         <input type="checkbox" :checked="f.on" :disabled="!!f.fixed" :data-feature="f.id"
                                :aria-label="window.t('settings.people_feature_of', {feature: window.t('settings.feature.' + f.id), name: p.name || window.t('settings.people_owner')})"
                                @change="toggleFeature(p, f, $event.target.checked)">
@@ -2985,6 +2990,28 @@
                       </span>
                     </template>
                   </span>
+                </div>
+              </template>
+            </div>
+        </div>
+        <!-- Gender: what each person's account records ("not said" when
+             none), set when they were added to a shared space and corrected
+             here; memory reads a verb that is "she" or "you" after their
+             name by it. -->
+        <div class="settings-group mb-6" id="people-gender" x-show="peopleLoaded && !peopleFailed" x-cloak>
+            <h3>{{ t('settings.people_gender_title') }}</h3>
+            <p class="form-hint">{{ t('settings.space_gender_hint') }}</p>
+            <div class="account-list-table">
+              <template x-for="p in people" :key="'gender-' + p.id">
+                <div class="people-features-row" :data-person-gender="p.id">
+                  <span class="account-list-name"><bdi translate="no" x-text="p.name || window.t('settings.people_owner')"></bdi></span>
+                  <select class="form-input" :value="p.gender || ''"
+                          :aria-label="window.t('settings.people_gender_of', {name: p.name || window.t('settings.people_owner')})"
+                          @change="setPersonGender(p, $event.target.value)">
+                    <option value="">{{ t('settings.space_gender_unsaid') }}</option>
+                    <option value="f">{{ t('settings.space_gender_f') }}</option>
+                    <option value="m">{{ t('settings.space_gender_m') }}</option>
+                  </select>
                 </div>
               </template>
             </div>
@@ -3065,9 +3092,9 @@
                       <template x-for="ref in peopleModelOptions" :key="p.id + '-model-' + ref">
                         <span class="people-feature">
                           <input type="checkbox" :checked="personModelOn(p, ref)" :data-model="ref"
-                                 :aria-label="window.t('settings.people_model_of', {model: ref, name: p.name})"
+                                 :aria-label="window.t('settings.people_model_of', {model: peopleModelLabel(ref), name: p.name})"
                                  @change="togglePersonModel(p, ref, $event.target.checked)">
-                          <code aria-hidden="true" translate="no" x-text="ref"></code>
+                          <code aria-hidden="true" translate="no" x-text="peopleModelLabel(ref)"></code>
                         </span>
                       </template>
                     </span>
@@ -3078,9 +3105,11 @@
                             @change="setPersonModelDefault(p, $event.target.value)">
                       <option value="" :selected="!personModels(p).default">{{ t('settings.people_models_default_install') }}</option>
                       <template x-for="ref in personModelChoices(p)" :key="p.id + '-default-' + ref">
-                        <option :value="ref" :selected="personModels(p).default === ref" x-text="ref" translate="no"></option>
+                        <option :value="ref" :selected="personModels(p).default === ref" x-text="peopleModelLabel(ref)" translate="no"></option>
                       </template>
                     </select>
+                    <p class="form-hint" role="status" data-models-default-problem x-cloak x-show="personDefaultProblem(p)"
+                       x-text="personDefaultProblem(p)"></p>
                   </div>
                 </details>
               </template>
@@ -3499,6 +3528,18 @@
          TAB 11: SYSTEM
          ═══════════════════════════════════════════════════════════════ -->
     <div x-show="tab === 'system'" x-transition x-cloak>
+        <!-- The projects folder: where Kazma creates and clones projects, and
+             the one-click move while the workspace is inside Kazma's install
+             (kazma_core.workspace.projects_folder). Made when the tab opens. -->
+        <div class="settings-group mb-6" id="settings-projects-folder">
+            <template x-if="tab === 'system'">
+                <div>
+                    {% set pf_field_id = 'settings-pf-folder-input' %}
+                    {% include "components/projects_folder.html" %}
+                </div>
+            </template>
+        </div>
+
         <!-- Diagnostics -->
         <div class="settings-group mb-6">
             <h3>{{ t('settings.system_diagnostics') }}</h3>
@@ -3657,6 +3698,7 @@
                 <input id="report-url" type="url" class="form-input" translate="no" dir="ltr" maxlength="300"
                        x-model="reportUrl.value" :placeholder="reportUrl.default">
                 <div class="form-hint">{{ t('settings.report_url_hint') }}</div>
+                <p class="form-hint" id="report-url-goes" x-show="reportUrl.goes" x-cloak x-text="reportUrlGoes()"></p>
             </div>
             <button class="btn btn-primary" id="report-url-save" @click="saveReportUrl()"
                     :disabled="reportUrlSaving || !reportUrl.loaded">{{ t('settings.save') }}</button>
@@ -3725,6 +3767,14 @@
                 <div class="form-hint" x-show="chatReasoning.takes === 'off_only'" x-cloak data-reasoning-off-only>{{ t('settings.chat_reasoning_off_only') }}</div>
             </div>
             <button class="btn btn-primary" @click="saveChatReasoning()" :disabled="chatReasoningSaving">{{ t('settings.save_chat_reasoning') }}</button>
+            <!-- Whether the web chat shows the model's thinking text (kazma_core.agent.show_thinking) -->
+            <div class="form-group" style="margin-top:16px;" id="show-thinking-setting">
+                <label for="show-thinking" class="toggle-row" style="margin:0;max-width:520px;">
+                    <span class="toggle"><input type="checkbox" id="show-thinking" x-model="showThinking" @change="saveShowThinking()" :disabled="showThinkingSaving"><span class="toggle-slider"></span></span>
+                    <span>{{ t('settings.show_thinking_label') }}</span>
+                </label>
+                <div class="form-hint">{{ t('settings.show_thinking_hint') }}</div>
+            </div>
         </div>
 
         <!-- Proxy Provider -->
@@ -4842,7 +4892,7 @@
                                 @change="xReplyPickModel($event.target.value)">
                             <option value="" :selected="!xReply.ai.model && !xReplyAIModelTyping()">{{ t('settings.xt.ai_choose_model') }}</option>
                             <template x-for="m in xReplyAIModels()" :key="m">
-                                <option translate="no" :value="'m:' + m" :selected="!xReplyAIModelTyping() && m === xReply.ai.model" x-text="m"></option>
+                                <option translate="no" :value="'m:' + m" :selected="!xReplyAIModelTyping() && m === xReply.ai.model" x-text="xReplyAIModelLabel(m)"></option>
                             </template>
                             <option value="other" :selected="xReplyAIModelTyping()">{{ t('settings.xt.ai_model_other') }}</option>
                         </select>
@@ -4988,40 +5038,14 @@
                 </p>
 
                 <div class="form-group">
-                    <label for="xr-unmatched">{{ t('settings.xt.unmatched') }}</label>
-                    <select id="xr-unmatched" class="form-input" x-model="xReply.unmatched">
-                        <option value="skip">{{ t('settings.xt.unmatched_skip') }}</option>
-                        <option value="voice">{{ t('settings.xt.unmatched_voice') }}</option>
-                    </select>
-                    <p style="font-size:0.78rem;color:var(--text-tertiary);margin-top:4px;">
+                    <p id="xr-unmatched" style="font-size:0.78rem;color:var(--text-tertiary);margin:0;">
                         {{ t('settings.xt.unmatched_hint') | safe }}
                     </p>
                 </div>
 
-                <label class="toggle-row">
-                    <span class="toggle">
-                        <input type="checkbox" x-model="xReply.use_knowledge">
-                        <span class="toggle-slider"></span>
-                    </span>
-                    <span>{{ t('settings.xt.use_kb') }}</span>
-                </label>
                 <p style="font-size:0.78rem;color:var(--text-tertiary);margin:4px 0 8px;">
                     {{ t('settings.xt.use_kb_hint') | safe }}
                 </p>
-                <div class="form-group" x-show="xReply.use_knowledge" x-cloak>
-                    <label for="xr-kblib">{{ t('settings.xt.library') }}</label>
-                    <select id="xr-kblib" class="form-input" x-model="xReply.knowledge_library">
-                        <option value="">{{ t('settings.xt.all_libraries') }}</option>
-                        <template x-for="lib in xReplyLibraries" :key="lib.id">
-                            <option :value="lib.id"
-                                    x-text="kazmaCount('settings.xt.lib_chunks', lib.chunk_count || 0, { name: lib.name || lib.id })"></option>
-                        </template>
-                    </select>
-                    <p x-show="xReplyLibrariesLoaded && !xReplyLibraries.length" x-cloak
-                       style="font-size:0.78rem;color:var(--text-tertiary);margin:4px 0 0;">
-                        {{ t('settings.xt.no_libraries') }}
-                    </p>
-                </div>
 
                 <div class="form-group">
                     <label for="xr-refs">{{ t('settings.xt.references') }}</label>
@@ -5096,7 +5120,8 @@
                 </details>
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-top:20px;">
                     <h5 style="margin:0;" id="xr-subjects-section">{{ t('settings.xt.subjects') }} <span style="color:var(--text-tertiary);font-weight:400;"
-                        x-text="'(' + (xReply.subjects ? xReply.subjects.length : 0) + ')'"></span></h5>
+                        x-text="'(' + (xReply.subjects ? xReply.subjects.length : 0) + ')'"></span>
+                        <a href="/x?tab=conversations" style="font-weight:400;font-size:0.8rem;margin-inline-start:0.6rem;">{{ t('x_studio.subjects_title') }}</a></h5>
                     <button class="btn btn-sm btn-secondary" @click="xReplyAddSubject()">{{ t('settings.xt.add_subject') }}</button>
                 </div>
 
@@ -5716,7 +5741,8 @@
                       :class="backupResult?.ok ? 'text-success' : 'text-error'"
                       x-text="backupResult?.ok
                           ? (t('settings.backup_done') + ' ' + kazmaCount('settings.bk.done_summary', backupResult.databases_ok || 0, { mb: backupResult.total_size_mb })
-                             + (backupResult?.offsite?.ok ? ' · ' + t('settings.bk.synced_to').replace('{remote}', (backupResult.offsite.remote || t('settings.bk.cloud')).split(':')[0]) : ''))
+                             + (backupResult?.offsite?.ok ? ' · ' + t('settings.bk.synced_to').replace('{remote}', (backupResult.offsite.remote || t('settings.bk.cloud')).split(':')[0]) : '')
+                             + (backupResult?.cloud?.ok ? ' · ☁ ' + t('settings.bkc.badge') : ''))
                           : (t('settings.backup_failed') + ' ' + (backupResult?.error || ''))"></span>
             </div>
         </div>
@@ -5791,6 +5817,60 @@
                 </template>
             </div>
         </div>
+        <!-- An encrypted copy in the S3 card's bucket (backup.encrypted_cloud) -->
+        <div class="settings-group mb-6" id="backup-encrypted-cloud">
+            <h3>{{ t('settings.bkc.heading') }}</h3>
+            <p class="text-muted" style="margin-bottom:1rem">{{ t('settings.bkc.desc') }}</p>
+            <div x-show="encryptedCloudLoaded" x-cloak class="notice" style="margin-bottom:1rem" :class="encryptedCloudTone()">
+                <span id="encrypted-cloud-state" x-text="encryptedCloudStateText()"></span>
+            </div>
+            <p x-show="encryptedCloudLoadFailed" x-cloak class="text-error" style="font-size:0.85rem">{{ t('settings.bkc.load_failed') }}</p>
+            <label class="toggle-row" style="margin-bottom:6px">
+                <span class="toggle"><input type="checkbox" id="encrypted-cloud-passphrase-offsite" x-model="encryptedCloudPassphraseOffsite"><span class="toggle-slider"></span></span>
+                <span>{{ t('settings.bkc.passphrase_offsite') }}</span>
+            </label>
+            <div class="form-hint" id="encrypted-cloud-passphrase-where" style="margin-bottom:12px" x-text="encryptedCloudPassphraseText()"></div>
+            <label class="toggle-row" style="margin-bottom:12px">
+                <span class="toggle"><input type="checkbox" id="encrypted-cloud-enabled" x-model="encryptedCloudEnabled"><span class="toggle-slider"></span></span>
+                <span>{{ t('settings.bkc.enabled') }}</span>
+            </label>
+            <div class="form-hint" style="margin-bottom:12px">{{ t('settings.bkc.hint') }}</div>
+            <ul x-show="encryptedCloudLoaded" x-cloak id="encrypted-cloud-facts" style="font-size:0.85rem;margin:0 0 12px 0;padding-inline-start:1.2rem;display:flex;flex-direction:column;gap:4px">
+                <li id="encrypted-cloud-bucket" x-text="encryptedCloudBucketText()"></li>
+                <li id="encrypted-cloud-keep" x-text="encryptedCloudKeepText()"></li>
+                <li id="encrypted-cloud-last-copy" x-text="encryptedCloudLastCopyText()"></li>
+                <li id="encrypted-cloud-wal" x-text="encryptedCloudWalText()"></li>
+                <li id="encrypted-cloud-plain-none" x-show="!encryptedCloud.plain?.any" x-cloak class="text-success">{{ t('settings.bkc.plain_none') }}</li>
+                <li id="encrypted-cloud-plain-zip" x-show="encryptedCloud.plain?.zip" x-cloak class="text-warning">{{ t('settings.bkc.plain_zip') }}</li>
+                <li id="encrypted-cloud-plain-wal" x-show="encryptedCloud.plain?.wal" x-cloak class="text-warning">{{ t('settings.bkc.plain_wal') }}</li>
+                <li id="encrypted-cloud-plain-provider" x-show="encryptedCloud.plain?.provider_only" x-cloak class="text-warning">{{ t('settings.bkc.plain_provider') }}</li>
+                <li id="encrypted-cloud-drill-state" x-text="encryptedCloudDrillText()"
+                    :class="encryptedCloud.drill?.verdict === 'PASS' && !encryptedCloud.drill_running ? 'text-success' : (encryptedCloud.drill?.verdict === 'FAIL' && !encryptedCloud.drill_running ? 'text-error' : '')"></li>
+            </ul>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <button type="button" class="btn btn-primary btn-sm" id="encrypted-cloud-save" @click="saveEncryptedCloud()" :disabled="encryptedCloudSaving">{{ t('settings.save') }}</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="encrypted-cloud-test" @click="testEncryptedCloud()" :disabled="encryptedCloudTesting">
+                    <span x-cloak x-show="!encryptedCloudTesting">{{ t('settings.bkc.test') }}</span>
+                    <span x-show="encryptedCloudTesting" x-cloak>{{ t('settings.bkc.testing') }}</span>
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" id="encrypted-cloud-drill" @click="drillEncryptedCloud()"
+                        :disabled="!!encryptedCloud.drill_running || !encryptedCloud.enabled">
+                    <span x-cloak x-show="!encryptedCloud.drill_running">{{ t('settings.bkc.drill') }}</span>
+                    <span x-show="encryptedCloud.drill_running" x-cloak>{{ t('settings.bkc.drilling') }}</span>
+                </button>
+            </div>
+            <div x-show="encryptedCloudTest" x-cloak id="encrypted-cloud-test-result" style="margin-top:12px">
+                <p style="font-size:0.85rem;margin:0 0 6px 0" :class="encryptedCloudTest?.ok ? 'text-success' : 'text-error'"
+                   x-text="encryptedCloudTest?.ok ? t('settings.bkc.test_ok') : t('settings.bkc.test_failed')"></p>
+                <template x-for="c in (encryptedCloudTest?.checks || [])" :key="c.check">
+                    <div style="font-size:0.85rem;display:flex;gap:6px;align-items:baseline">
+                        <span :class="c.ok ? 'text-success' : (c.check === 'last_copy' ? 'text-warning' : 'text-error')" x-text="c.ok ? '✓' : '✗'"></span>
+                        <span x-text="encryptedCloudCheckText(c)"></span>
+                    </div>
+                </template>
+            </div>
+            <div class="form-hint" style="margin-top:12px">{{ t('settings.bkc.restore_hint') }}</div>
+        </div>
         <div class="settings-group mb-6">
             <h3>{{ t('settings.backup_history') }}</h3>
             <div x-show="backupListLoaded && backupList.length === 0 && !backupRunning" class="empty-state" x-cloak>
@@ -5807,6 +5887,8 @@
                         <span x-show="b.cloud_synced" class="badge badge-info" style="margin-inline-start:4px"
                               :title="t('settings.bk.synced_to_title').replace('{remote}', b.cloud_remote || t('settings.bk.cloud'))"
                               x-text="'☁ ' + (b.cloud_remote ? b.cloud_remote.split(':')[0] : t('settings.bk.cloud_label'))" x-cloak></span>
+                        <span x-show="b.cloud_encrypted" class="badge badge-success" style="margin-inline-start:4px"
+                              title="{{ t('settings.bkc.badge_title') }}" x-cloak>☁ {{ t('settings.bkc.badge') }}</span>
                         <span x-show="!b.cloud_synced && b.cloud_skipped_reason" class="badge badge-warning" style="margin-inline-start:4px"
                               title="{{ t('settings.bk.not_synced') }}"
                               x-text="t('settings.bk.local_only')" x-cloak></span>
@@ -5962,7 +6044,7 @@
             <!-- Enable toggle + actions -->
             <div style="display:flex;gap:12px;align-items:center;margin-top:0.5rem">
                 <label class="toggle-row" style="margin:0" :aria-disabled="!offsiteProvider ? 'true' : 'false'" :style="!offsiteProvider ? { cursor: 'not-allowed', opacity: '0.5' } : {}" :title="!offsiteProvider ? t('settings.bk.pick_provider_first') : ''">
-                    <span class="toggle"><input type="checkbox" x-model="offsiteEnabled" :disabled="!offsiteProvider" @change="saveOffsite()"><span class="toggle-slider"></span></span>
+                    <span class="toggle"><input type="checkbox" id="offsite-enabled" x-model="offsiteEnabled" :disabled="!offsiteProvider" @change="saveOffsite()"><span class="toggle-slider"></span></span>
                     <span>{{ t('settings.offsite_enabled') }}</span>
                 </label>
                 <span style="flex:1"></span>
@@ -5970,10 +6052,15 @@
                     <span x-show="!offsiteTesting" x-cloak>{{ t('settings.offsite_test') }}</span>
                     <span x-show="offsiteTesting" x-cloak>…</span>
                 </button>
-                <button class="btn btn-primary" @click="saveOffsite()" :disabled="!offsiteProvider">
+                <button class="btn btn-primary" id="offsite-save" @click="saveOffsite()" :disabled="!offsiteProvider">
                     {{ t('settings.offsite_save') }}
                 </button>
             </div>
+
+            <!-- The WAL archive's copy goes to the provider unencrypted whatever the switch says -->
+            <p x-show="encryptedCloud.wal?.goes === 'plain'" x-cloak id="offsite-wal-plain" class="text-warning" style="font-size:0.85rem;margin:10px 0 0 0">
+                {{ t('settings.bkc.offsite_wal_plain') }}
+            </p>
 
             <!-- Test result -->
             <div x-show="offsiteTestResult" x-cloak class="notice" style="margin-top:10px;"
@@ -5990,6 +6077,7 @@
     </div>
     {% endif %}
 
+    </div>{# .settings-content #}
 </div>
 
 {% endblock %}
@@ -5997,6 +6085,8 @@
 {% block scripts %}
 <script src="/static/js/providers.js?v={{ js_version() }}"></script>
 <script src="/static/js/models.js?v={{ js_version() }}"></script>
+<script src="/static/js/projects_folder.js?v={{ js_version() }}"></script>
+<script src="/static/js/memory_model.js?v={{ js_version() }}"></script>
 <script src="/static/js/settings_core.js?v={{ js_version() }}"></script>
 <script src="/static/js/settings_hub.js?v={{ js_version() }}"></script>
 <script src="/static/js/settings_provider_setup.js?v={{ js_version() }}"></script>
@@ -6005,6 +6095,7 @@
 <script src="/static/js/settings_ops.js?v={{ js_version() }}"></script>
 <script src="/static/js/settings_alerts.js?v={{ js_version() }}"></script>
 <script src="/static/js/chat_links.js?v={{ js_version() }}"></script>
+<script src="/static/js/person_colour_settings.js?v={{ js_version() }}"></script>
 <script src="/static/js/sign_in_settings.js?v={{ js_version() }}"></script>
 <script src="/static/js/settings.js?v={{ js_version() }}"></script>
 {% endblock %}

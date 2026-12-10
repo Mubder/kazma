@@ -51,17 +51,15 @@ def _of_type(parts, kind):
 # ══════════════════════════════════════════════════════════════════════
 
 
-def test_a_paused_turn_persists_its_text_as_thinking(persist_parts) -> None:
-    """The turn stopped to ask permission, so it has not replied."""
+def test_a_paused_turn_persists_its_narration_once(persist_parts) -> None:
+    """The turn stopped to ask permission. The narration stays one text
+    stretch, not a second copy filed as a thought."""
     parts = persist_parts("Reading the layout first.", True, GATE)
 
-    assert not _of_type(parts, "text"), (
-        "a paused turn persisted an answer; a refresh mid-pause will show "
-        "narration under the CoT block as though the model had replied"
-    )
-    thoughts = _of_type(parts, "reasoning")
-    assert len(thoughts) == 1
-    assert thoughts[0]["text"] == "Reading the layout first."
+    texts = _of_type(parts, "text")
+    assert len(texts) == 1
+    assert texts[0]["text"] == "Reading the layout first."
+    assert not _of_type(parts, "reasoning")
 
 
 def test_the_gate_still_survives_the_pause(persist_parts) -> None:
@@ -123,33 +121,25 @@ def test_superseded_narration_still_becomes_a_thought(persist_parts) -> None:
 # ══════════════════════════════════════════════════════════════════════
 
 
-def test_the_projector_folds_narration_when_the_model_acts() -> None:
+def test_the_projector_keeps_narration_where_it_streamed() -> None:
     """Source-level, because the behavioural proof is in
     ``tests/js/test_turn_document.js`` where the projector runs.
 
-    Named here so the two halves of one fix are findable from either
-    side: if this disappears while the persist half stays, live and
-    hydrated diverge silently.
+    A gate and a tool start used to call ``foldNarration``, which moved
+    the text into a thoughts part. Live and a refresh then disagreed
+    about where the words were. Both now leave the stretch in place.
     """
     js = (
         ROOT / "kazma-ui" / "kazma_ui" / "static" / "js" / "modules"
         / "turn_document.js"
     ).read_text(encoding="utf-8")
-    assert "function foldNarration(doc)" in js, (
-        "the client no longer folds narration at a gate; it will sit in "
-        "the answer region while the stored row calls it a thought"
-    )
     code = "\n".join(
         line for line in js.splitlines()
         if not line.lstrip().startswith(("//", "*", "/*"))
     )
-    assert code.count("foldNarration(next)") >= 2, (
-        "foldNarration is no longer called from both the gate and the "
-        "tool-start paths"
-    )
-    assert "doc.stream = ''" in code, (
-        "the fold leaves `stream` populated, so the next leg's tokens "
-        "append to the narration and rebuild the text part it removed"
+    assert "function writeChunk(" in code
+    assert code.count("foldNarration(next)") == 0, (
+        "a gate or a tool start still moves narration out of the flow"
     )
 
 

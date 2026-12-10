@@ -188,14 +188,16 @@ def test_the_binding_check_tells_data_from_interface() -> None:
 
 def test_only_the_middleware_reads_the_language_cookie() -> None:
     """``i18n.current_language()`` is the one answer: the reader's choice, else
-    the install's. Four routes read the cookie with an English fallback."""
+    the install's. Four routes read the cookie with an English fallback. The
+    one read moved from app.py to ``page_language.cookie_value`` (5 Dec 2026),
+    which the language middleware, the sign-in and the read-only server ask."""
     reads = []
     for path in sorted(UI.rglob("*.py")):
         text = path.read_text(encoding="utf-8")
         for n, line in enumerate(text.splitlines(), 1):
             if re.search(r"cookies\.get\(\s*[\"']kazma-lang[\"']", line):
                 reads.append(f"{path.relative_to(UI)}:{n}")
-    assert len(reads) == 1 and reads[0].startswith("app.py:"), reads
+    assert len(reads) == 1 and reads[0].startswith("page_language.py:"), reads
 
 
 def test_current_language_falls_back_to_the_install() -> None:
@@ -204,6 +206,10 @@ def test_current_language_falls_back_to_the_install() -> None:
     from kazma_ui import i18n
 
     def check() -> None:
+        # A request with no choice: the copied context must not carry a
+        # language another test bound in this thread (CI shard 2, 6 Dec:
+        # a reshuffled shard handed this test a leaked "en").
+        i18n._REQUEST_LANG.set(None)
         i18n.set_install_language("ar")
         try:
             assert i18n.current_language() == "ar"  # no choice: the install's

@@ -47,7 +47,7 @@ def test_the_admin_disables_and_enables_a_person(lang):
             pg.locator(".settings-tab", has_text=_t("settings.tab_people", lang)).click()
             row = pg.locator(f"[data-person='{y['id']}']")
             row.wait_for(state="visible", timeout=20000)
-            assert not row.locator("[data-person-disabled]").is_visible()
+            assert not row.locator("[data-person-disabled]").is_visible()  # never shown
             assert pg.locator(f"[data-person='{OWNER_ACCOUNT_ID}'] [data-person-disable]").count() == 0
 
             disable = row.locator("[data-person-disable]")

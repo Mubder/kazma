@@ -54,6 +54,37 @@ Which space a page is in is shown on the page, and a request always names
 its space: the server checks on every request, and every socket, that the
 person is a member of it. Being an admin does not make anyone a member.
 
+## Each person's colour
+
+Once Spaces is on, every person has a colour of their own, so it is plain
+who wrote what in a shared space, and whether you are in your own space:
+
+- **A thin line at the very top of the page.** In your own space it is your
+  colour. In a shared space it is every member's colour, in equal parts, in
+  the order they joined (right to left in Arabic).
+- **The header's space chip** has a dot of each member's colour beside the
+  space's name and kind: *Personal*, or *Shared · 2 people*.
+- **In the chat**, each person's message has an outline in their colour and
+  a name tag filled with it, and their avatar has a ring in it with their
+  initial. Your own messages stand on the right (on the left in Arabic),
+  other people's and Kazma's on the other side. Kazma's replies, buttons,
+  the side menu and the accent colour are as before; Kazma's own tag is
+  its blue.
+- **Your colour** is set in **Settings → My account → Your colour**. There
+  are eight: Sky, Amber, Rose, Mint, Violet, Coral, Lime and Teal, each
+  with a shade for the dark theme and one for the light theme. A colour
+  belongs to one person on the install: one someone else has is shown as
+  taken, with their name only if you share a space with them (the admin
+  sees every name). If two people choose the same colour at the same
+  moment, one gets it and the other is told to choose again. The owner
+  starts with Sky, and each new person is given the first free colour. An
+  install with more than eight people leaves the newest without one; their
+  messages are drawn in a neutral grey.
+
+Kazma's own blue and the accent colour are never offered: they stay
+Kazma's. With Spaces off, none of this is shown, and the chat looks as it
+always has.
+
 ## What a space keeps apart
 
 Once Spaces is on, each of these belongs to one space, and a person sees
@@ -72,6 +103,12 @@ those of the spaces they are a member of only:
 - running work, its incidents, and the notices about them;
 - a finished answer's push notification, which goes to the devices of the
   person whose chat it is.
+
+In a shared space, memory keeps each member's facts about themselves apart
+too. What you tell Kazma about yourself, in a chat or on the Memory page, is
+filed as yours and names you. Only you and the space's owner can edit or
+forget a fact about you. What another member says about you is kept as
+their words, and never replaces your own.
 
 The admin's own Settings, `/config` and the agent's `config_read` show the
 install's settings and their own space's, never another space's, and none
@@ -170,6 +207,21 @@ click: the agent never moves a chat, a document or a file.
 | Run updates, backups and restores of the whole install | Export a member's space, or write into it through Settings |
 | Set the install's model keys and chat-app bots | Use a member's connected accounts |
 
+The install's own work is the admin's alone. A member, or an API token
+below admin, is refused the install's pages and routes -- backups, model
+downloads, the security report and its disclosures, the health details and
+counters, the swarm's templates, the chat apps' monitor -- except the few
+their own pages need: the model picker, the Skills list, their Dashboard,
+the Documents engines' status, the swarm's workflow check, and their own
+spaces' counts, members, export and leaving. The research readiness check
+and the crawl journal show each space its own jobs only.
+
+An API token below admin never acts as the owner inside a space either:
+once Spaces is on, it is refused every space's routes and live
+connections (chats, memory, files, approvals) and the person's own routes,
+and keeps only the A2A endpoint. Use an admin token for a script that
+works in your space.
+
 A password reset is never silent: it is recorded in the identity store's
 record, which cannot be edited without the edit showing, and the person is
 told the next time they open Kazma.
@@ -233,6 +285,10 @@ knowledge, the web, research, and images and voice; the rest is off until
 you turn it on. Grants are per person, in a shared space too, and only you
 make them.
 
+Each person also keeps their own side menu: what they move, rename or
+hide with **Arrange menu** changes their menu only
+([Recent features](recent-features.md#your-own-side-menu)).
+
 ## Limits per space
 
 One space at its limit does not slow or stop another. Each space has its
@@ -250,6 +306,11 @@ own limits beside the install's:
   image, a new document or library page is refused with the reason -- and
   everything it holds stays. Your own space keeps the install's folders and
   has no files limit.
+- **Knowledge libraries.** A space holds at most 100 libraries by default,
+  a fifth of the install's 500, so one space never takes them all. A new
+  library past it is refused with the limit named; the install's 500 still
+  bound every space together. Your own space keeps the install's 500, as
+  before Spaces, unless you set a limit for it on Settings → People.
 
 Settings → People shows each space's usage beside its limits (counts and
 sizes, never what it holds), and sets the limits for spaces and, for any
@@ -330,6 +391,122 @@ of who is in which, so a restore puts every chat back in its space.
 - Once a second person is added, the only copy of the backup that leaves
   the machine is restic's encrypted copy. The plain copies (a cloud
   provider's zip, an rclone folder) are refused and the backup says so.
+
+## The second lock on Postgres
+
+When Kazma's database is Postgres, a second lock can hold each space's rows
+apart in the database itself: a statement that forgot to name its space
+reads and changes the rows of the space it runs in, and nothing of another
+space's. Kazma's own checks are the first lock; this one is there for the
+day one of them is missing. It is off until you switch it on, and it arms
+only at Kazma's start, only with Spaces on. On Postgres a second person
+waits for it: People refuses a new account until the lock is armed.
+
+1. **Spaces on.** `kazma spaces migrate --check` lists what must hold;
+   `kazma spaces migrate --switch-on` turns Spaces on once it does. Reload
+   Kazma when it is idle.
+2. **The role.** `kazma setup postgres` (a second run checks and repairs)
+   makes the role `kazma_space` from `deploy/postgres/kazma_app_role.sql`:
+   it cannot sign in and owns nothing. On a database you set up yourself,
+   run that file as the superuser.
+3. **The rules, and their proof.** When Kazma is idle:
+
+   ```bash
+   python scripts/row_security.py apply
+   python scripts/row_security.py prove
+   ```
+
+   `apply` asks first, then puts a rule on every Kazma table and gives each
+   chat's saved state its space. `prove` reads only: every table holds its
+   rule, every row belongs to a space Kazma knows, a statement with no space
+   is refused, and memory's copies on this database name each memory's own
+   space. It must end with "The lock holds." If not, it lists each row or
+   table to fix first (move or forget memories kept under an older tenant
+   such as `telegram:42`). A `[note]` line names something Kazma makes that
+   this database does not have yet -- for example the documents audit's
+   guard `document_audit_guard`, which Kazma makes on Postgres only while
+   documents keep their catalog there (not with
+   `KAZMA_DOCUMENTS_METADATA_BACKEND=sqlite`). A note never stops the lock.
+4. **The switch.** Add `KAZMA_PG_ROW_SECURITY=1` to the install's `.env`
+   and reload Kazma when it is idle. At the start Kazma runs `apply` and
+   the proof again, checks that its connections fit the server's
+   `max_connections` (each pool gets a second half as large, about 66
+   connections with the defaults), and arms. The log says
+   `[spaces] the second lock is armed`; if something is missing it says
+   why, sends the alert "Spaces' second lock is not armed", and the
+   Dashboard's open problems show it with the reason and what closes it.
+   `kazma doctor` shows the switch, the role and the rules, and whether the
+   running Kazma armed the lock, in English and Arabic.
+
+`kazma spaces migrate --check` lists the second lock after what the switch
+asks: "Spaces' second lock on Postgres is armed" is what a second person
+waits for once Spaces is on, never the switch itself. It reads the record
+the running Kazma's start kept in its data folder (second_lock.json) and
+checks the rules on the database now; if it is missing, it says why and
+what closes it. On SQLite it reads "n/a": the first lock is the one every
+install has.
+
+While it is armed:
+
+- **Switching Spaces off disarms it at once.** It arms again only at a
+  start with Spaces on. The alert "Spaces' second lock was disarmed" and an
+  open problem say so until then.
+- **A restore of the shared tables** takes the role's rights (a dump never
+  carries them). The first refused statement makes Kazma put them back by
+  itself; if it cannot, the alert "Spaces' second lock is not in place"
+  says why.
+- **Every 15 minutes** Kazma reads the rules again. Some changes made by
+  hand open a space's rows to the others until then: row security switched
+  off, a second policy that lets more through, rights given to PUBLIC, or
+  BYPASSRLS on the role. Kazma puts its own rules back, removes as the
+  tables' owner what opens rows and is safe to remove (a policy that is not
+  Kazma's on its tables and lets the role see more, PUBLIC's rights on a
+  table or its columns, rights the role was given beyond its rules, the
+  role's BYPASSRLS), and reads the rules again. A policy that only narrows
+  (RESTRICTIVE) or is for other roles is kept: it opens nothing. Only a
+  clean reading is said as "Spaces' second lock's rules were put back".
+  Anything still there (a view, a SECURITY DEFINER function, a rewrite
+  rule or a trigger on Kazma's tables that is not Kazma's, a right only a
+  superuser can take away) is the alert "Spaces' second lock is not in
+  place" and an open problem, naming each. A problem never disarms the
+  lock. While Kazma's database is away, the check waits: the outage is said
+  as the outage.
+- **Each space connection fixes where its names point** when it signs in:
+  the schema `public` only, and no space until a statement sets one. A
+  database's or a login's own defaults (`ALTER DATABASE ... SET`) do not
+  change that.
+- **Only what Kazma makes may be on or around its tables.** Kazma makes its
+  own schema in a scratch database on the same server (its login needs
+  CREATEDB, which `kazma setup postgres` gives it) and compares every
+  column, constraint, default, index, trigger and policy of its tables with
+  it. Anything else, and
+  anything attached from another table (a foreign key, an inheriting
+  table), keeps a second person waiting and is named on the Dashboard until
+  it is removed. So are an event trigger and a table in Postgres' own
+  schemas named like one of Kazma's. When Kazma cannot make that copy (its
+  login has no CREATEDB; the role `kazma_space` does not exist on the
+  server yet; or pgvector's table is compared and the server has no
+  `kazma_vector_template` made by the superuser), People and the Dashboard
+  say which, and what fixes it. `python scripts/row_security.py check`
+  prints Kazma's own errors on its console as `[log]` lines, so the
+  reference a finding names is right there. The scratch database is dropped
+  when the comparison is done; one left by a Kazma that stopped while it
+  was making it is dropped at the next start, once it is ten minutes old.
+- **A memory copy on another server that is down** is said as that
+  server's outage; recall goes on without it.
+
+A start without `KAZMA_PG_ROW_SECURITY` is not silent either: when the
+start before was armed, or Spaces is on with people besides you, the alert
+"Spaces' second lock is not armed" and an open problem say so. When Kazma
+cannot read either at that start (its settings database not answering yet),
+it says that too, and reads them again within 15 minutes.
+
+To disarm it, remove the line from `.env` (or set it to `0`) and reload.
+To take it out for good, run `deploy/postgres/kazma_space_role_remove.sql`
+as the superuser: Kazma signs in as the tables' owner, whom the rules never
+held, so nothing it reads or writes changes. `kazma ask`, `kazma acp`,
+`kazma mcp` and the scripts are not armed: they run as the install, as
+before.
 
 ## The soak {#the-soak}
 

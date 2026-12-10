@@ -148,7 +148,7 @@ def surface_scope(service: Any, *, page_user: Callable[[], str] | None = None) -
         except NoSpaceBound as exc:
             raise DocumentsRefused(NO_SPACE_REFUSAL) from exc
         try:
-            member = identity.is_member(bound.asker, bound.space_id)
+            member = identity.may_act_here(bound.asker, bound.space_id)
         except identity.IdentityUnavailable as exc:
             raise DocumentsRefused(
                 "Accounts cannot be read right now, so documents cannot be "

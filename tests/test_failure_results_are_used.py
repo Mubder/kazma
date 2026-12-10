@@ -497,6 +497,11 @@ def _product_sources() -> dict[str, str]:
 #: Callees whose result no caller has to read: the callee reports its own
 #: failure, and a caller has nothing else to do with it.
 REPORTS_ITS_OWN_FAILURE: dict[str, str] = {
+    "backup.wal_archive.push_encrypted_now": (
+        "the WAL archive's copy at the encrypted cloud copy's switch-on, run in the background: "
+        "every copy not made is a WARNING there (and restic's failure an alert, as the sweep's), "
+        "and the next sweep tries again; the switch's answer has already gone"
+    ),
     "security.file_access.write_private": (
         "False is 'written, but the restriction did not hold': it logs a WARNING naming the "
         "file, and writes the data anyway (a vault key that is not kept leaves every stored "
@@ -637,11 +642,9 @@ DECLARED: dict[tuple[str, str, str], str] = {
      "create_graph_handler._chat_place_or_answer", "gateway.GatewayManager.send"):
         "the answer to /space, or why a message was not run (Spaces S3-03): " + _CHAT_REPLY,
     ("kazma-gateway/kazma_gateway/agent_handler/graph.py",
-     "create_graph_handler._turn_control_refused", "gateway.GatewayManager.send"):
-        "why another member's /steer, /abort or /reset was refused (S3-06 follow-up): " + _CHAT_REPLY,
-    ("kazma-gateway/kazma_gateway/agent_handler/graph.py",
-     "create_graph_handler._handler_body._long_progress", "gateway.GatewayManager.send"):
-        "a long task's progress line between steps: " + _CHAT_REPLY,
+     "create_graph_handler._say_turn_refusal", "gateway.GatewayManager.send"):
+        "why another member's /steer, /abort or /reset, or message into another person's task, was "
+        "refused (S3-06 follow-up; 2026-12): " + _CHAT_REPLY,
     ("kazma-gateway/kazma_gateway/agent_handler/hitl.py", "_deliver_resume",
      "gateway.GatewayManager.send"):
         _CHAT_REPLY + "; a chained card that does not arrive stays decidable on the Web "

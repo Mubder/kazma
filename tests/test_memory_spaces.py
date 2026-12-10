@@ -48,7 +48,7 @@ def mem(tmp_path, monkeypatch):
     monkeypatch.setenv("KAZMA_MEMORY_OPS_DB", str(tmp_path / "memory_ops.db"))
     monkeypatch.setattr("kazma_core.memory.embedder.get_embedder", lambda: None)
     monkeypatch.setattr("kazma_core.memory.embedder.encode_text_to_blob", lambda text: None)
-    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key: [key] if key else [])
+    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key, **_: [key] if key else [])
     get_config_store().delete(identity.REGISTRY_KEY)
     for space_id in (A, B):
         identity.create_space(space_id.title(), created_by=OWNER_ACCOUNT_ID, space_id=space_id)
@@ -153,7 +153,7 @@ def test_control_an_id_with_no_space_wrote_the_turn_for_the_first_space_only(mem
 
     real = dual_write.episode_ids
 
-    def plain_only(session_id, turn, content, tenant_id=None):
+    def plain_only(session_id, turn, content, tenant_id=None, uid=""):
         plain = real(session_id, turn, content, OWNER_SPACE_ID)[0]
         return (plain, plain)
 
@@ -533,7 +533,8 @@ class _BrokenTenantCheck(sqlite3.Connection):
     """A connection whose tenant check of recall's candidates fails."""
 
     def execute(self, sql: str, *args: Any) -> Any:  # type: ignore[override]
-        if "FROM episodes WHERE tenant_id = ? AND id IN" in sql:
+        # The check reads by the key (+tenant_id, C4): the same statement.
+        if "FROM episodes WHERE +tenant_id = ? AND id IN" in sql:
             raise sqlite3.OperationalError("database disk image is malformed")
         return super().execute(sql, *args)
 

@@ -8,6 +8,12 @@
  * never the session's. The negative control keeps the space in one shared
  * place, as a session would: two tabs then send the same space.
  *
+ * What a tab remembers is the account's, and only one of the person's spaces
+ * (<meta name="kazma-member-spaces">) sends it anywhere: on live a tab that
+ * remembered the owner's space sent the member who signed in next into it,
+ * and the server refused the page (2026-12-05). Its control is the owner's
+ * same tab, which still goes back to its space.
+ *
  * Only on an install that enforces Spaces. On any other install the page
  * names nothing and reloads nothing: an older multi-user install's users and
  * OIDC sign-ins are members of no space, and a page that named the space it
@@ -31,10 +37,29 @@ function assert(name, cond, detail) {
   }
 }
 
+/** What a tab remembers, as space_scope.js keeps it. */
+function entry(account, space) {
+  return JSON.stringify({ account: account, space: space });
+}
+
+/** The space a store remembers (or null), and for which account. */
+function rememberedIn(store) {
+  try {
+    const value = JSON.parse(store["kazma.space"]);
+    return value ? value.space : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+const OWNER_SPACES = ["default", "family", "layla-own", "acme"];
+
 /** A window with one tab's page: its meta space, its own sessionStorage.
- *  `enforced` is what the page says about the install (default: enforced). */
-function makeTab(pageSpace, href, sharedStorage, enforced) {
+ *  `enforced` is what the page says about the install (default: enforced);
+ *  `who` the signed-in account and its spaces (default: the owner's). */
+function makeTab(pageSpace, href, sharedStorage, enforced, who) {
   const pageEnforces = enforced === undefined ? true : enforced;
+  const person = who || { account: "owner", spaces: OWNER_SPACES };
   const sent = [];
   const store = sharedStorage || {};
   const win = {
@@ -52,6 +77,12 @@ function makeTab(pageSpace, href, sharedStorage, enforced) {
         if (sel === 'meta[name="kazma-spaces-enforced"]') {
           return { getAttribute: () => (pageEnforces ? "1" : "") };
         }
+        if (sel === 'meta[name="kazma-account"]') {
+          return { getAttribute: () => (pageEnforces ? person.account : "") };
+        }
+        if (sel === 'meta[name="kazma-member-spaces"]') {
+          return person.spaces === null ? null : { getAttribute: () => (pageEnforces ? person.spaces.join(" ") : "") };
+        }
         if (sel !== 'meta[name="kazma-space"]') return null;
         return { getAttribute: () => pageSpace };
       },
@@ -60,6 +91,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced) {
     sessionStorage: {
       getItem: (k) => (k in store ? store[k] : null),
       setItem: (k, v) => { store[k] = String(v); },
+      removeItem: (k) => { delete store[k]; },
     },
     fetch(input, init) {
       const headers = new Headers((init && init.headers) || undefined);
@@ -81,7 +113,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced) {
   const opened = new URL(win.location.assigned);
   assert("the moved chat is opened where it lives", opened.pathname === "/chat"
     && opened.searchParams.get("s") === "s & 1" && opened.searchParams.get("space") === "default", opened.href);
-  assert("and the tab stays in that space", Object.values(store).includes("default"), store);
+  assert("and the tab stays in that space", rememberedIn(store) === "default", store);
   const other = makeTab("family");
   other.win.kazmaSpace.openChat("default", "");
   other.win.kazmaSpace.openChat("//evil.example", "s1");
@@ -160,7 +192,8 @@ function makeTab(pageSpace, href, sharedStorage, enforced) {
 {
   const store = {};
   const first = makeTab("family", ORIGIN + "/chat?space=family", store);
-  assert("the tab remembers its space", store["kazma.space"] === "family", store);
+  assert("the tab remembers its space", rememberedIn(store) === "family", store);
+  assert("and for whose sign-in", JSON.parse(store["kazma.space"]).account === "owner", store);
   assert("no reload when the page matches the tab", first.win.location.replaced === null);
 
   // The same tab opens /memory with no space: the server drew the person's
@@ -172,7 +205,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced) {
   // A link that names a space is a choice: the tab moves to it.
   const third = makeTab("default", ORIGIN + "/memory?space=default", store);
   assert("a link that names a space wins", third.win.location.replaced === null);
-  assert("and the tab remembers the new space", store["kazma.space"] === "default", store);
+  assert("and the tab remembers the new space", rememberedIn(store) === "default", store);
 
   third.win.kazmaSpace.switchTo("family");
   assert("switching loads the page for the chosen space",
@@ -205,7 +238,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced) {
 
   // The tab was used by a user of tenant "acme"; now another sign-in's page
   // loads in it, drawn for "default". The page stays where the server put it.
-  const stale = { "kazma.space": "acme" };
+  const stale = { "kazma.space": entry("owner", "acme") };
   const next = makeTab("default", ORIGIN + "/memory", stale, false);
   assert("not enforced: a space remembered from another sign-in reloads nothing",
     next.win.location.replaced === null, next.win.location.replaced);
@@ -215,13 +248,93 @@ function makeTab(pageSpace, href, sharedStorage, enforced) {
   // Control: the same tab on a page that names its space whatever the
   // install is (the script as first written) is sent to the old space, and
   // names the drawn one on every call: what an older install then refused.
-  const control = makeTab("default", ORIGIN + "/memory", { "kazma.space": "acme" }, true);
+  const control = makeTab("default", ORIGIN + "/memory", { "kazma.space": entry("owner", "acme") }, true);
   assert("control: naming regardless of the install sends the tab to the old space",
     control.win.location.replaced === ORIGIN + "/memory?space=acme", control.win.location.replaced);
   const naming = makeTab("default", ORIGIN + "/chat", {}, true);
   naming.win.fetch("/api/chat/sessions");
   assert("control: naming regardless of the install names the drawn space",
     naming.sent[0].space === "default", naming.sent[0]);
+}
+
+// ── A tab's space is its account's (live, 2026-12-05) ───────────────────
+{
+  const LAYLA = { account: "layla", spaces: ["layla-own", "family"] };
+  // The owner's tab remembered the owner's space; the member signs in in the
+  // same tab and the server draws /chat for the member's own space.
+  const store = {};
+  makeTab("default", ORIGIN + "/chat?space=default", store);
+  assert("the owner's tab remembers the owner's space", rememberedIn(store) === "default", store);
+  const member = makeTab("layla-own", ORIGIN + "/chat", store, true, LAYLA);
+  assert("the member's page stays in the member's own space", member.win.location.replaced === null,
+    member.win.location.replaced);
+  assert("and the tab now remembers the member's space, as theirs",
+    rememberedIn(store) === "layla-own" && JSON.parse(store["kazma.space"]).account === "layla", store);
+  member.win.fetch("/api/chat/sessions");
+  assert("and the member's calls name the member's space", member.sent[0].space === "layla-own", member.sent[0]);
+
+  // Control: the owner's same tab, with the owner's entry, still goes back
+  // to the space it remembers.
+  const owners = { "kazma.space": entry("owner", "family") };
+  const owner = makeTab("default", ORIGIN + "/chat", owners);
+  assert("control: the owner's tab goes back to the owner's remembered space",
+    owner.win.location.replaced === ORIGIN + "/chat?space=family", owner.win.location.replaced);
+
+  // Control: the same entry read for the account it names does steer, so the
+  // member's case above is decided by the account, not by chance.
+  assert("control: the owner's entry answers the owner",
+    scope.remembered({ getItem: () => entry("owner", "default"), removeItem() {} }, "owner") === "default");
+  assert("and never another account",
+    scope.remembered({ getItem: () => entry("owner", "default"), removeItem() {} }, "layla") === "");
+
+  // An entry of the old form (a bare id: no account) is dropped.
+  const old = { "kazma.space": "default" };
+  const fromOld = makeTab("layla-own", ORIGIN + "/memory", old, true, LAYLA);
+  assert("an entry that names no account sends the page nowhere", fromOld.win.location.replaced === null);
+  assert("and is replaced by this account's", rememberedIn(old) === "layla-own", old);
+
+  // The person's own entry for a space they are no longer in: dropped.
+  const left = { "kazma.space": entry("layla", "family") };
+  const out = makeTab("layla-own", ORIGIN + "/memory", left, true, { account: "layla", spaces: ["layla-own"] });
+  assert("a space the person is not in any more sends the page nowhere", out.win.location.replaced === null,
+    out.win.location.replaced);
+  assert("and is forgotten", rememberedIn(left) === "layla-own", left);
+
+  // A page that does not say the person's spaces trusts no entry.
+  const unsaid = { "kazma.space": entry("layla", "family") };
+  const quiet = makeTab("layla-own", ORIGIN + "/memory", unsaid, true, { account: "layla", spaces: null });
+  assert("no list of spaces: no remembered space is gone to", quiet.win.location.replaced === null);
+
+  // A page drawn for no account remembers nothing and goes nowhere.
+  const none = { "kazma.space": entry("owner", "family") };
+  const anon = makeTab("default", ORIGIN + "/chat", none, true, { account: "", spaces: ["default", "family"] });
+  assert("no account: the page goes nowhere", anon.win.location.replaced === null);
+  assert("and nothing is remembered for the tab", !("kazma.space" in none), none);
+
+  // Signing out forgets the tab's space.
+  const out2 = {};
+  const tab = makeTab("family", ORIGIN + "/chat?space=family", out2);
+  assert("before signing out the tab remembers", rememberedIn(out2) === "family", out2);
+  tab.win.kazmaSpace.forget();
+  assert("signing out forgets the tab's space", !("kazma.space" in out2), out2);
+}
+
+// ── What a page keeps about where the person is names account and space ─
+{
+  assert("enforced: a key names the account and the space",
+    scope.storageKey("kazma.chatSessionId", "layla", "family", true) === "kazma.chatSessionId:layla:family");
+  assert("not enforced: the key is as it was",
+    scope.storageKey("kazma.chatSessionId", "", "default", false) === "kazma.chatSessionId");
+  assert("a malformed account or space is never part of a key",
+    scope.storageKey("k", "../x", "Bad Id", true) === "k:-:-");
+  const owner = makeTab("default", ORIGIN + "/chat?space=default", {});
+  const member = makeTab("layla-own", ORIGIN + "/chat", {}, true, { account: "layla", spaces: ["layla-own"] });
+  const team = makeTab("family", ORIGIN + "/chat?space=family", {});
+  const keys = [owner, member, team].map((t) => t.win.kazmaSpace.storageKey("kazma.chatSessionId"));
+  assert("two accounts and two spaces keep apart", new Set(keys).size === 3, keys);
+  const off = makeTab("default", ORIGIN + "/chat", {}, false);
+  assert("the page of an install that does not enforce Spaces keeps its old key",
+    off.win.kazmaSpace.storageKey("kazma.chatSessionId") === "kazma.chatSessionId");
 }
 
 // ── Negative control: a space kept where every tab reads it mixes them ───
@@ -259,7 +372,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced) {
       get firstChild() { return this.children[0] || null; },
       removeChild(node) { this.children.splice(this.children.indexOf(node), 1); },
       appendChild(node) { this.children.push(node); },
-      getAttribute(name) { return name === "data-personal-label" ? "My space" : null; },
+      getAttribute(name) { return name === "data-personal-label" ? "My Space" : null; },
       addEventListener(name, fn) { this.listeners[name] = fn; },
     };
     return select;
@@ -278,7 +391,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced) {
   ], "family", (id) => chosen.push(id));
   assert("two spaces: the switcher is shown", shown === true && two.hidden === false);
   assert("a malformed space is not offered", two.children.length === 2, two.children.length);
-  assert("a personal space with no name takes the page's word", two.children[0].textContent === "My space");
+  assert("a personal space with no name takes the page's word", two.children[0].textContent === "My Space");
   assert("a space's name is set as text, never as markup", two.children[1].textContent === "<b>Family</b>");
   assert("the tab's space is the chosen option", two.children[1].selected === true && !two.children[0].selected);
   two.value = "default";
@@ -289,7 +402,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced) {
 // ── The header says which space and which kind (Spaces S2-12) ────────────
 {
   const WORDS = { "data-personal": "Personal", "data-shared": "Shared", "data-project": "Shared, with a project",
-    "data-personal-label": "My space" };
+    "data-personal-label": "My Space" };
   function fakeDoc(switcherShown) {
     const els = {};
     for (const id of ["space-kind", "space-name", "new-private-chat", "space-switcher"]) {
@@ -334,7 +447,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced) {
   const lone = fakeDoc(false);
   scope.showSpace(lone, [SPACES[0]], "layla-own");
   assert("one personal space with no name takes the page's word",
-    lone.els["space-name"].textContent === "My space" && lone.els["space-name"].hidden === false);
+    lone.els["space-name"].textContent === "My Space" && lone.els["space-name"].hidden === false);
 }
 
 process.exit(fail ? 1 : 0);

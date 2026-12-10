@@ -56,6 +56,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "The chat store's limit removed the chat",
         "ar": "أزال حدّ مخزن المحادثات هذه المحادثة",
     },
+    "runs.ended.asker_left": {
+        "en": "The person who asked can no longer work in this space",
+        "ar": "لم يعد بإمكان صاحب الطلب العمل في هذه المساحة",
+    },
     # What became of the approval a chat's turn waited on when the chat went
     # away (kazma_core/safety/hitl_gates.py CHAT_GONE_FATES; the run's
     # ``ended_gate`` and the gate's own message), per decision. They never

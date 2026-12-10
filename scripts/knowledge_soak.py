@@ -1609,8 +1609,9 @@ def _child(plan_path: Path) -> int:
     import logging
 
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    logging.basicConfig(level=str(plan.get("log_level") or "WARNING").upper(), stream=sys.stderr,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(level=str(plan.get("log_level") or "WARNING").upper(),
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+                        handlers=[logging.StreamHandler(sys.__stderr__)])
     refused: list[str] = []
     _guard_network(refused)
 

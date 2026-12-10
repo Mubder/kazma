@@ -47,7 +47,8 @@ refused (a server may be opted in per space later). Their git runs with
 hooks and the repository's programs off (``security.git_auth.git_command_env``)
 and they write nothing under ``.git``. The filesystem MCP server is refused
 in a shared space for everyone (N27). The admin's own Development is
-unchanged.
+unchanged, except that every call that reads an MCP server there asks on a
+card (:func:`mcp_asks_here`, 2026-12).
 
 The rule is applied where a model is offered tools (``skills.switches.offered``,
 a swarm worker's list) and again where a tool is called
@@ -74,6 +75,7 @@ __all__ = [
     "ADMIN",
     "DEVELOPMENT",
     "GROUPS",
+    "MCP_SERVER_TOOLS",
     "MEMBER_DEVELOPMENT",
     "OUTSIDE",
     "SPACE",
@@ -81,6 +83,7 @@ __all__ = [
     "development_here",
     "forget_allowance",
     "host_allowance",
+    "mcp_asks_here",
     "offered_here",
     "remember_allowance",
     "tool_grants",
@@ -158,7 +161,7 @@ OUTSIDE = frozenset({
 #: A space's own tools.
 SPACE = frozenset({
     "analyze_local_image", "cancel_research_session", "cancel_scheduled",
-    "check_swarm_task", "context_info", "convert_document", "create_event",
+    "check_swarm_task", "context_info", "read_my_chats", "convert_document", "create_event",
     "critique_synthesis_gaps", "current_datetime", "delete_event", "digest_research_file",
     "discard_proposal", "dispatch_swarm", "document_cancel", "document_convert",
     "document_import", "document_index", "document_read", "document_redact",
@@ -181,11 +184,11 @@ SPACE = frozenset({
     "read_research_chunk", "research_readiness", "research_session_status",
     "run_research_pipeline", "run_status", "save_proposal", "schedule_task", "send_file",
     "spawn_agent", "spawn_agents", "sqlite_query", "start_deep_research",
-    "summarize_research_file", "synthesize_from_digests", "task_ledger_update",
-    "update_event", "update_scratchpad",
+    "summarize_research_file", "synthesize_from_digests", "task_plan",
+    "update_event", "update_scratchpad", "wait_for_child_run",
     "x_account", "x_api_act", "x_api_operations", "x_api_read", "x_cancel_scheduled_post",
     "x_delete_post", "x_download_media", "x_draft_posts", "x_list_scheduled", "x_post",
-    "x_schedule_post", "x_status", "x_upload_media",
+    "x_schedule_post", "x_schedule_repost", "x_status", "x_upload_media",
 })
 
 #: group -> its tools.
@@ -330,6 +333,27 @@ def _filesystem_server_tool(name: str) -> bool:
     except (OSError, ValueError, RuntimeError):
         return True  # a store that cannot say: refused, never guessed safe
     return any(str(s.get("name")) == server and s.get("workspace_bound") for s in servers)
+
+
+#: The tools that read the MCP servers the admin set up for the whole install
+#: (resources and prompts), besides each server's own ``mcp__<server>__``
+#: tools.
+MCP_SERVER_TOOLS = frozenset({"mcp_list_resources", "mcp_read_resource", "mcp_list_prompts", "mcp_get_prompt"})
+
+
+def mcp_asks_here(name: str) -> bool:
+    """Whether a call of *name* reaches the install's MCP servers outside the
+    admin's personal space, so it asks on a card whatever its tier, the MCP
+    allowlist or a server's trust say. No server is opted into a shared
+    space, so in one each call asks (2026-12: in a shared space with a
+    project folder, text another member wrote could steer the admin's turn
+    to read every server's resources into the shared chat with no card).
+    The admin's personal space, and an install without Spaces, are as
+    before. No I/O."""
+    if not (name in MCP_SERVER_TOOLS or name.startswith("mcp__")) or not spaces_enforced():
+        return False
+    bound = current_scope()
+    return bound is None or bound.space_id != OWNER_SPACE_ID
 
 
 def tool_grants() -> Any:

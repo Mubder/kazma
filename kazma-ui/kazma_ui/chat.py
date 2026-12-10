@@ -68,13 +68,17 @@ def create_chat_router(agent: KazmaAgent, templates: Jinja2Templates) -> APIRout
 
     @r.get("/chat", response_class=HTMLResponse)
     def chat_page(request: Request) -> HTMLResponse:
-        """Render the chat page."""
+        """Render the chat page. ``show_thinking``: whether the page draws
+        the model's thinking text (``agent.show_thinking``)."""
+        from kazma_core.agent.show_thinking import show_thinking
+
         return templates.TemplateResponse(
             request,
             "chat.html",
             {
                 "config": agent.config,
                 "command_catalog": web_commands(),
+                "show_thinking": show_thinking(),
             },
         )
 

@@ -13,17 +13,22 @@ in the tiers recall searches (a forgotten memory is not there either):
   "the whole memory": the memory's text, one page of
   ``limits.MEMORY_READ_PAGE`` characters at a time, from an offset.
 
-The text is "User: <question>" and "Assistant: <answer>" when both are
-there, as recall shows them; one side alone (a swarm result, a note) as it
-is.
+The text is labelled as recall labels it (``episode_text.labelled``,
+finding 23): "User: <question>" and "Assistant: <answer>" when both are
+there; one side of a chat turn under its label; a swarm result, a lesson or
+the model's note as it is. In a shared space another member's turn is under
+their name for the reader (*asker*), never "User:".
 """
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from typing import Any
 
 from kazma_core.memory.limits import MEMORY_READ_PAGE, MEMORY_SHOW_ANSWER, MEMORY_SHOW_MAX, MEMORY_SHOW_QUESTION
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["episode_full_text", "preview_episode", "read_episode"]
 
@@ -42,12 +47,39 @@ def _row(conn: sqlite3.Connection, episode_id: str, tenant_id: str | None) -> An
     ).fetchone()
 
 
-def episode_full_text(user_text: str | None, assistant_text: str | None, summary_text: str | None = "") -> str:
-    """A memory's whole text, labelled as recall labels it."""
+def episode_full_text(user_text: str | None, assistant_text: str | None, summary_text: str | None = "", *,
+                      who: tuple[str, str] | None = None) -> str:
+    """A memory's whole text, labelled as recall labels it (*who*:
+    ``episode_text.speakers``; None is how it read before finding 23)."""
+    from kazma_core.memory.episode_text import labelled
+
     question, answer = (user_text or "").strip(), (assistant_text or "").strip()
-    if question and answer:
-        return f"User: {question}\n\nAssistant: {answer}"
-    return question or answer or (summary_text or "").strip()
+    if question or answer:
+        return labelled(question, answer, who, between="\n\n")
+    return (summary_text or "").strip()
+
+
+def _who(row: Any, asker: str | None) -> tuple[str, str] | None:
+    """Who the memory's sides are shown as for *asker*: by its source, and
+    in a shared space by ``speakers.Room.line_author`` (another member's
+    turn under their name, one with no author under a neutral label). The
+    space's people cannot be read: ``speakers.unread_author`` -- a turn with
+    an author under its account, one with none under the neutral label,
+    never as the reader's."""
+    from kazma_core.memory.episode_text import read_metadata, speakers
+    from kazma_core.memory.speakers import room, unread_author
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    meta = read_metadata(row["metadata_json"])
+    said_by = str(meta.get("said_by") or "") or None
+    sample = str(row["user_text"] or row["assistant_text"] or "")
+    try:
+        name = room(row["tenant_id"]).line_author(said_by, asker, sample)
+    except IdentityUnavailable:
+        logger.warning("[episode_read] the space's members could not be read: a turn is shown under its "
+                       "account, or as an unknown member", exc_info=True)
+        name = unread_author(said_by, asker, sample)
+    return speakers(meta, name)
 
 
 def _open() -> sqlite3.Connection:
@@ -58,10 +90,12 @@ def _open() -> sqlite3.Connection:
     return conn
 
 
-def preview_episode(episode_id: str, *, tenant_id: str | None, conn: sqlite3.Connection | None = None
-                    ) -> tuple[str, int] | None:
+def preview_episode(episode_id: str, *, tenant_id: str | None, conn: sqlite3.Connection | None = None,
+                    asker: str | None = None) -> tuple[str, int] | None:
     """``(what a list shows of the memory, characters it leaves out)``, or
-    None when the caller has no such memory."""
+    None when the caller has no such memory. *asker*: who reads it (the
+    bound asker for ``memory_search``; None, the operator, names every
+    member's turn)."""
     from kazma_core.memory.episode_text import display_parts
 
     own = conn is None
@@ -75,11 +109,12 @@ def preview_episode(episode_id: str, *, tenant_id: str | None, conn: sqlite3.Con
         return None
     return display_parts(row["user_text"], row["assistant_text"], row["summary_text"],
                          question_max=MEMORY_SHOW_QUESTION, answer_max=MEMORY_SHOW_ANSWER,
-                         one_max=MEMORY_SHOW_MAX)
+                         one_max=MEMORY_SHOW_MAX, who=_who(row, asker))
 
 
 def read_episode(episode_id: str, *, tenant_id: str | None, offset: int = 0,
-                 length: int = MEMORY_READ_PAGE, conn: sqlite3.Connection | None = None) -> dict[str, Any] | None:
+                 length: int = MEMORY_READ_PAGE, conn: sqlite3.Connection | None = None,
+                 asker: str | None = None) -> dict[str, Any] | None:
     """One page of a memory's whole text, or None when the caller has no such
     memory: ``{"id", "tier", "created_at", "session_id", "total", "offset",
     "end", "next_offset" (None at the end), "text"}``. An offset past the end
@@ -95,7 +130,7 @@ def read_episode(episode_id: str, *, tenant_id: str | None, offset: int = 0,
             conn.close()
     if row is None:
         return None
-    whole = episode_full_text(row["user_text"], row["assistant_text"], row["summary_text"])
+    whole = episode_full_text(row["user_text"], row["assistant_text"], row["summary_text"], who=_who(row, asker))
     total = len(whole)
     start = max(0, min(int(offset or 0), total))
     size = max(1, min(int(length or MEMORY_READ_PAGE), MEMORY_READ_PAGE))

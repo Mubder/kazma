@@ -24,13 +24,6 @@
   var historyPageSize = 20;
   var historyTotal = 0;
   var historyData = [];
-  var modelOptions = {
-    models: [],
-    providers: [],
-    providerEntries: [],
-    profiles: [],
-    defaults: {}
-  };
 
   function $(id) { return document.getElementById(id); }
   function esc(str) {
@@ -117,7 +110,7 @@
     if (window.KazmaIcons && typeof window.KazmaIcons.hydrate === 'function') {
       try { window.KazmaIcons.hydrate(document.querySelector('.page-body') || document); } catch (e) { /* icons are decoration */ }
     }
-    fetchModels();
+    populateSwarmModelSelects();
     refreshStatus();
     pollInterval = setInterval(refreshStatus, 5000);
     loadOutputTarget();
@@ -133,10 +126,6 @@
     if (dispatchForm) dispatchForm.addEventListener('submit', function(e) { e.preventDefault(); dispatchTask(); });
     var addForm = $('add-worker-form');
     if (addForm) addForm.addEventListener('submit', function(e) { e.preventDefault(); addWorker(); });
-    var addProfile = $('add-profile');
-    if (addProfile) {
-      addProfile.addEventListener('change', function(e) { applySavedProfile('add', e.target.value); });
-    }
 
     // Start/Stop All are wired in the template (onclick="KazmaSwarm.start()");
     // a second listener here sent every click twice (2026-09-28).
@@ -172,6 +161,10 @@
     }, once);
 
     document.addEventListener('keydown', function(e) {
+      // An Escape meant for what is above the dialogs (a confirmation, the
+      // search palette) closes none of them (4 Dec review).
+      var guard = window.KazmaDialogGuard;
+      if (e.key === 'Escape' && guard && guard.escapeIsTaken()) return;
       if (e.key === 'Escape') {
         var modal = $('task-detail-modal');
         if (modal && modal.style.display !== 'none') {
@@ -180,8 +173,9 @@
         // The logs and edit-worker dialogs close on Escape too.
         var logs = $('logs-modal');
         if (logs && logs.style.display !== 'none') closeLogs();
+        // A changed role or model is not dropped without asking (the dialog guard).
         var edit = $('edit-worker-modal');
-        if (edit && edit.style.display !== 'none') closeEditWorker();
+        if (edit && edit.style.display !== 'none') window.KazmaDialogGuard.escape(e, $('edit-worker-modal'), closeEditWorker);
       }
     }, once);
   }
@@ -321,66 +315,90 @@
   // DATA FETCHING
   // ══════════════════════════════════════════════════════
 
-  function fetchModels() {
-    fetch('/api/swarm/models')
-      .then(function(r) { return r.json(); })
-      .then(function(data) {
-        if (!data || typeof data !== 'object') data = {};
-        modelOptions.models = Array.isArray(data.models) ? data.models : [];
-        modelOptions.providers = Array.isArray(data.providers) ? data.providers : [];
-        modelOptions.providerEntries = Array.isArray(data.provider_entries) ? data.provider_entries : [];
-        modelOptions.profiles = Array.isArray(data.profiles) ? data.profiles : [];
-        modelOptions.defaults = data.defaults && typeof data.defaults === 'object' ? data.defaults : {};
-        populateSwarmModelSelects();
-      })
-      .catch(function() {
-        populateSwarmModelSelects();
-      });
-  }
-
-  // Provider -> models map fetched from /api/providers (authoritative)
-  var providerModelMap = []; // [{ name, label, models: [] }]
-  // True while the last /api/providers read failed: the picker then says so,
-  // never "no models available" (tests/js/test_swarm_model_picker.js).
+  // Provider -> models map, from /api/models/options: the one list every
+  // picker reads (kazma_core.models.options), each model marked when its
+  // provider's location does not serve it (`served` false). It was built
+  // from /api/providers' discovered and listed models, which nothing asks
+  // the location about: a worker made with such a model got 404s (review of
+  // 2ebde9601, tests/test_unserved_model_marks.py). Each option's value is
+  // its provider:model reference, and the worker's provider is read from it:
+  // a bare name went to the first provider listing it, so a model picked
+  // under a provider that serves it could be booked on one that does not
+  // (review of 3b2daaed2).
+  var providerModelMap = []; // [{ name, label, models: [], refs: [], unserved: [] }] (unserved: refs)
+  // True while the last read failed: the picker then says so, never "no
+  // models available" (tests/js/test_swarm_model_picker.js).
   var providerModelsFailed = false;
+  // The install's default, as the list names it (`default`: provider:model).
+  var installModelRef = '';
 
   function populateSwarmModelSelects() {
-    // Fetch the authoritative provider list with discovered models
-    fetch('/api/providers')
+    fetch('/api/models/options')
       .then(function(r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
-      .then(function(providers) {
-        if (!Array.isArray(providers)) throw new Error('providers unavailable');
+      .then(function(data) {
+        var options = data && Array.isArray(data.options) ? data.options : null;
+        if (!options) throw new Error('model options unavailable');
         providerModelsFailed = false;
+        installModelRef = String(data.default || '');
+        var byName = {};
         providerModelMap = [];
-        providers.forEach(function(p) {
-          if (!p.enabled) return;
-          var models = [];
-          var visible = p.visible_models || [];
-          var disc = p.discovered_models || [];
-          var manual = p.models || [];
-          if (Array.isArray(visible) && visible.length) {
-            visible.forEach(function(m) { if (m && models.indexOf(m) === -1) models.push(m); });
-          } else {
-            if (Array.isArray(disc)) disc.forEach(function(m) { if (m && models.indexOf(m) === -1) models.push(m); });
-            if (Array.isArray(manual)) manual.forEach(function(m) { if (m && models.indexOf(m) === -1) models.push(m); });
+        options.forEach(function(o) {
+          if (!o || !o.provider || !o.model) return;
+          var ref = o.ref || (o.provider + ':' + o.model);
+          var g = byName[o.provider];
+          if (!g) {
+            g = byName[o.provider] = { name: o.provider, label: o.provider_label || o.provider, models: [], refs: [], unserved: [] };
+            providerModelMap.push(g);
           }
-          if (models.length > 0) {
-            providerModelMap.push({ name: p.name, label: p.display_name || p.name, models: models });
-          }
+          if (g.refs.indexOf(ref) !== -1) return;
+          g.models.push(o.model);
+          g.refs.push(ref);
+          if (o.served === false) g.unserved.push(ref);
         });
-        renderSwarmModelSelect('add-model-select', defaultModelOption());
+        renderSwarmModelSelect('add-model-select', defaultModelRef());
         renderSwarmModelSelect('edit-worker-model', '');
       })
       .catch(function() {
         // The models an earlier read gave are still real; with none, the
         // picker says the read failed.
         providerModelsFailed = true;
-        renderSwarmModelSelect('add-model-select', defaultModelOption());
+        renderSwarmModelSelect('add-model-select', defaultModelRef());
         renderSwarmModelSelect('edit-worker-model', '');
       });
+  }
+
+  // A picked reference as { provider, model }: the provider is the group the
+  // reference was listed under, never looked up by the model's name.
+  function splitModelRef(ref) {
+    var value = String(ref || '');
+    for (var i = 0; i < providerModelMap.length; i++) {
+      var at = providerModelMap[i].refs.indexOf(value);
+      if (at !== -1) return { provider: providerModelMap[i].name, model: providerModelMap[i].models[at] };
+    }
+    return { provider: '', model: value };
+  }
+
+  // The reference of *provider*'s *model* when listed (a worker's own pair),
+  // else of the first listing that serves *model*, else of its first
+  // listing even unserved (marked): '' left an old worker with no provider
+  // and an unserved model on no option, and saving the form replaced its
+  // model (review of 5088c16fd). '' only when no provider lists it.
+  function refFor(provider, model) {
+    if (!model) return '';
+    var served = '';
+    var first = '';
+    for (var i = 0; i < providerModelMap.length; i++) {
+      var g = providerModelMap[i];
+      var at = g.models.indexOf(model);
+      if (at === -1) continue;
+      if (provider && g.name === provider) return g.refs[at];
+      if (!first) first = g.refs[at];
+      if (!served && g.unserved.indexOf(g.refs[at]) === -1) served = g.refs[at];
+    }
+    return served || first;
   }
 
   function renderSwarmModelSelect(selectId, currentValue) {
@@ -393,9 +411,11 @@
     var html = '';
     providerModelMap.forEach(function(g) {
       html += '<optgroup label="' + esc(g.label) + '">';
-      g.models.forEach(function(m) {
-        var selAttr = (m === currentValue) ? ' selected' : '';
-        html += '<option value="' + esc(m) + '"' + selAttr + '>' + esc(m) + '</option>';
+      g.refs.forEach(function(ref, i) {
+        var m = g.models[i];
+        var selAttr = (ref === currentValue) ? ' selected' : '';
+        var label = g.unserved.indexOf(ref) !== -1 ? m + ' · ' + t('common.ui.model_not_served_here') : m;
+        html += '<option value="' + esc(ref) + '"' + selAttr + '>' + esc(label) + '</option>';
       });
       html += '</optgroup>';
     });
@@ -403,86 +423,23 @@
     if (currentValue) sel.value = currentValue;
   }
 
-  function providerForModel(modelId) {
-    if (!modelId) return '';
-    for (var i = 0; i < providerModelMap.length; i++) {
-      if (providerModelMap[i].models.indexOf(modelId) !== -1) return providerModelMap[i].name;
-    }
-    return '';
-  }
-
-  function defaultModelOption() {
-    var llmModel = (((modelOptions || {}).defaults || {}).llm_model) || '';
-    if (llmModel) return llmModel;
-    if (modelOptions.models.length) return modelOptions.models[0];
-    return 'deepseek-chat';
-  }
-
-  function defaultProviderOption() {
-    if (modelOptions.providers.length) return modelOptions.providers[0];
-    return 'deepseek';
-  }
-
-  function profileOptionLabel(profile) {
-    if (!profile || typeof profile !== 'object') return '';
-    var name = String(profile.name || '').trim();
-    var provider = String(profile.provider || '').trim();
-    var model = String(profile.model || '').trim();
-    if (!name) return '';
-    if (provider && model) return name + ' (' + provider + ' / ' + model + ')';
-    if (model) return name + ' (' + model + ')';
-    if (provider) return name + ' (' + provider + ')';
-    return name;
-  }
-
-  function findProfileByName(profileName) {
-    var target = String(profileName || '').trim();
-    if (!target) return null;
-    for (var i = 0; i < modelOptions.profiles.length; i++) {
-      var profile = modelOptions.profiles[i] || {};
-      if (String(profile.name || '').trim() === target) return profile;
-    }
-    return null;
-  }
-
-  function providerDisplayName(providerName) {
-    var name = providerName || '';
-    for (var i = 0; i < modelOptions.providerEntries.length; i++) {
-      var entry = modelOptions.providerEntries[i] || {};
-      if (entry.name === name && entry.display_name) {
-        return String(entry.display_name);
+  // The reference a new worker starts on: the install's model where a
+  // provider serves it, else the first served one ('' with nothing served,
+  // or before the list is read: the person picks).
+  function defaultModelRef() {
+    for (var k = 0; k < providerModelMap.length; k++) {
+      var listed = providerModelMap[k];
+      if (listed.refs.indexOf(installModelRef) !== -1 && listed.unserved.indexOf(installModelRef) === -1) {
+        return installModelRef;
       }
     }
-    return name;
-  }
-
-  function ensureProviderOption(select, providerName) {
-    if (!select) return;
-    var cleanName = String(providerName || '').trim();
-    if (!cleanName) return;
-    for (var i = 0; i < select.options.length; i++) {
-      if (select.options[i].value === cleanName) return;
+    for (var i = 0; i < providerModelMap.length; i++) {
+      var group = providerModelMap[i];
+      for (var j = 0; j < group.refs.length; j++) {
+        if (group.unserved.indexOf(group.refs[j]) === -1) return group.refs[j];
+      }
     }
-    var option = document.createElement('option');
-    option.value = cleanName;
-    option.textContent = providerDisplayName(cleanName) || cleanName;
-    select.appendChild(option);
-  }
-
-  function populateProviderSelect(selectId) {
-    var select = $(selectId);
-    if (!select) return;
-
-    var providers = modelOptions.providers || [];
-    if (!providers.length) {
-      select.innerHTML = '<option value="">' + esc(defaultProviderOption()) + '</option>';
-      return;
-    }
-
-    select.innerHTML = providers.map(function(providerName) {
-      var label = providerDisplayName(providerName);
-      return '<option value="' + esc(providerName) + '">' + esc(label) + '</option>';
-    }).join('');
+    return '';
   }
 
   function refreshStatus() {
@@ -544,6 +501,7 @@
     var busy = workers.filter(function(w) { return w.status === 'busy'; }).length;
     setText('metric-busy', String(busy));
     // Fetch aggregated metrics for tasks-today and total-cost
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers/metrics/all')
       .then(function(r) { return r.ok ? r.json() : {}; })
       .then(function(metricsData) {
@@ -586,6 +544,7 @@
      without waiting out the cool-down. */
   function resetBreaker(name) {
     if (!name) return;
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers/' + encodeURIComponent(name) + '/circuit-breaker/reset', { method: 'POST' })
       .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, d: d }; }); })
       .then(function(res) {
@@ -1500,14 +1459,14 @@
     if (!name.trim()) { showError(t('swarm.err_worker_name_required')); return; }
     if (!model) { showError(t('swarm.err_select_model')); return; }
 
-    var provider = providerForModel(model);
+    var picked = splitModelRef(model);
     var expertise = expertiseStr.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
     var tools = toolsStr.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
 
     var payload = {
       name: name.trim(),
-      model: model,
-      provider: provider,
+      model: picked.model,
+      provider: picked.provider,
       type: type,
       role: role,
       system_prompt: systemPrompt,
@@ -1519,6 +1478,7 @@
       },
     };
 
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1549,6 +1509,7 @@
       confirmText: t('swarm.ui.remove'),
       danger: true,
     }))) return;
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers/' + encodeURIComponent(name), { method: 'DELETE' })
       .then(function(r) {
         if (!r.ok) return r.json().then(function(d) { throw new Error(d.message || t('common.error')); });
@@ -1564,6 +1525,7 @@
   }
 
   function startWorker(name) {
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers/' + encodeURIComponent(name) + '/start', { method: 'POST' })
       .then(function(r) { return r.json(); })
       .then(function(d) {
@@ -1574,6 +1536,7 @@
   }
 
   function stopWorker(name) {
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers/' + encodeURIComponent(name) + '/stop', { method: 'POST' })
       .then(function(r) { return r.json(); })
       .then(function(d) {
@@ -1591,6 +1554,7 @@
     var modelEl = card.querySelector('[data-model]');
     var roleBadge = card.querySelector('.badge.badge-accent');
     var currentModel = modelEl ? modelEl.getAttribute('data-model') : '';
+    var currentProvider = modelEl ? (modelEl.getAttribute('data-provider') || '') : '';
     var currentRole = roleBadge ? roleBadge.textContent.trim() : '';
 
     // Populate the edit modal
@@ -1599,11 +1563,16 @@
     var roleSelect = $('edit-worker-role');
     if (roleSelect) roleSelect.value = currentRole;
     // Render the model dropdown with the current model pre-selected
-    renderSwarmModelSelect('edit-worker-model', currentModel);
+    renderSwarmModelSelect('edit-worker-model', refFor(currentProvider, currentModel));
 
     // Show the modal
     var modal = $('edit-worker-modal');
-    if (modal) modal.style.display = 'flex';
+    if (modal) {
+      // The values filled in above are not typing: only what the person
+      // changes from here asks before a click outside or Escape drops it.
+      window.KazmaDialogGuard.opened($('edit-worker-modal'));
+      modal.style.display = 'flex';
+    }
   }
 
   function closeEditWorker() {
@@ -1618,11 +1587,12 @@
     var model = modelSel ? modelSel.value : '';
     if (!name) { showError(t('swarm.err_worker_name_missing')); return; }
     if (!model) { showError(t('swarm.err_select_model')); return; }
-    var provider = providerForModel(model);
+    var picked = splitModelRef(model);
 
-    var payload = { model: model, provider: provider };
+    var payload = { model: picked.model, provider: picked.provider };
     if (role) payload.role = role;
 
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers/' + encodeURIComponent(name), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -1642,6 +1612,7 @@
 
   function loadWorkerMetrics() {
     // VAL-UI-010: Per-worker metrics
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/workers/metrics/all')
       .then(function(r) { return r.json(); })
       .then(function(data) {
@@ -1660,22 +1631,6 @@
         });
       })
       .catch(function() {});
-  }
-
-  function applyRole(role) {
-    var presets = {
-      orchestrator: { model: defaultModelOption(), provider: defaultProviderOption() },
-      observer: { model: defaultModelOption(), provider: defaultProviderOption() },
-      backend: { model: defaultModelOption(), provider: defaultProviderOption() },
-      frontend: { model: defaultModelOption(), provider: defaultProviderOption() },
-      researcher: { model: defaultModelOption(), provider: defaultProviderOption() },
-      reviewer: { model: defaultModelOption(), provider: defaultProviderOption() },
-    };
-    var p = presets[role];
-    if (!p) return;
-    var m = $('add-model'); if (m) m.value = p.model;
-    var pr = $('add-provider'); if (pr) pr.value = p.provider;
-    var profile = $('add-profile'); if (profile) profile.value = '';
   }
 
   // ══════════════════════════════════════════════════════
@@ -2041,37 +1996,6 @@
       .catch(function(err) { showError(err.message); });
   }
 
-  function applySavedProfile(target, profileName) {
-    var scope = profileName === undefined ? 'add' : String(target || '').trim();
-    var selectedName = profileName === undefined ? target : profileName;
-    if (scope !== 'add' && scope !== 'spawn') scope = 'add';
-
-    var modelInput = $(scope + '-model');
-    var providerSelect = $(scope + '-provider');
-    if (!modelInput || !providerSelect) return;
-
-    var cleanName = String(selectedName || '').trim();
-    if (!cleanName) {
-      var fallbackModel = defaultModelOption();
-      var fallbackProvider = defaultProviderOption();
-      modelInput.value = fallbackModel;
-      ensureProviderOption(providerSelect, fallbackProvider);
-      providerSelect.value = fallbackProvider;
-      return;
-    }
-
-    var profile = findProfileByName(cleanName);
-    if (!profile) return;
-
-    var profileModel = String(profile.model || '').trim();
-    var profileProvider = String(profile.provider || '').trim();
-    if (profileModel) modelInput.value = profileModel;
-    if (profileProvider) {
-      ensureProviderOption(providerSelect, profileProvider);
-      providerSelect.value = profileProvider;
-    }
-  }
-
   // ══════════════════════════════════════════════════════
   // ACTIVE TASKS (live in-flight task tracking)
   // ══════════════════════════════════════════════════════
@@ -2150,6 +2074,7 @@
   // ══════════════════════════════════════════════════════
 
   function loadOutputTarget() {
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/output-target')
       .then(function(r) { return r.ok ? r.json() : null; })
       .then(function(data) {
@@ -2199,6 +2124,7 @@
       payload = { platform: 'telegram', chat_id: chatId, enabled: enabled };
       if (botToken) payload.bot_token = botToken;
     }
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/output-target', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -2221,6 +2147,7 @@
     var id = $('output-routing-chat-id');
     var bt = $('output-routing-bot-token');
     var st = $('output-routing-status');
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/output-target', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -3322,6 +3249,9 @@
   // ══════════════════════════════════════════════════════
 
   function loadTemplates() {
+    // The autoscaler's templates (their system prompts) are the install's:
+    // the admin's once Spaces is enforced, and a member's page has no tab.
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/templates')
       .then(function(r) {
         // A refused read is a failure, never "No templates".
@@ -3408,6 +3338,7 @@
   }
 
   function editTemplate(name) {
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/templates')
       .then(function(r) { return r.json(); })
       .then(function(data) {
@@ -3443,6 +3374,7 @@
     // If editing (name changed), delete the old one first
     var delFirst = editName && editName !== name.trim();
     function doPost() {
+      if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
       fetch('/api/swarm/templates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -3482,6 +3414,7 @@
   }
 
   function reapIdle() {
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/swarm/autoscaler/reap', { method: 'POST' })
       .then(function(r) { return r.json(); })
       .then(function(data) {
@@ -3526,8 +3459,6 @@
     historyPrev: historyPrev,
     historyNext: historyNext,
     filterResults: filterResults,
-    applyRole: applyRole,
-    applySavedProfile: applySavedProfile,
     saveOutputTarget: saveOutputTarget,
     clearOutputTarget: clearOutputTarget,
     // Autoscaler templates

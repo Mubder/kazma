@@ -373,7 +373,13 @@ def _project_groups(weekly: list[sqlite3.Row]) -> list[list[sqlite3.Row]]:
     norms = np.linalg.norm(mat, axis=1, keepdims=True)
     norms[norms == 0] = 1.0
     mat /= norms
-    bar = PROJECT_BAR_FLOOR
+    # The floor was measured on bge-m3's scale; read on the running model's
+    # (2026-12: at 0.65 the Light model put 19 weeks into one group; at 0.65
+    # on its scale, 0.865, its half-marathon weeks are one project of 11, as
+    # with bge-m3).
+    from kazma_core.memory.embedder import scaled_similarity
+
+    bar = scaled_similarity(PROJECT_BAR_FLOOR, model)
     if len(rows) >= _BAR_SAMPLE_MIN:
         bar = max(bar, float(np.percentile((mat @ mat.T)[np.triu_indices(len(rows), 1)], 90)))
     groups = []
@@ -642,7 +648,7 @@ def _read_parts(conn: sqlite3.Connection, rollup_id: str, tenant_id: str) -> lis
     return conn.execute(
         "SELECT id, status, title, summary_text, period_key, period_start, period_end, updated_at "
         "FROM memory_summaries "
-        f"WHERE id IN ({','.join('?' for _ in ids)}) AND tenant_id = ? ORDER BY period_start, id",
+        f"WHERE id IN ({','.join('?' for _ in ids)}) AND +tenant_id = ? ORDER BY period_start, id",
         (*ids, tenant_id)).fetchall()
 
 
@@ -686,7 +692,7 @@ def _store(conn: sqlite3.Connection, rollup_id: str, tenant_id: str, read: dict[
         ids = list(read)
         rows = conn.execute(
             f"SELECT id, status, updated_at FROM memory_summaries WHERE id IN ({','.join('?' for _ in ids)}) "
-            "AND tenant_id = ?", (*ids, tenant_id)).fetchall()
+            "AND +tenant_id = ?", (*ids, tenant_id)).fetchall()
         if len(rows) != len(ids) or any(
                 r["status"] != "active" or float(r["updated_at"] or 0) != read[str(r["id"])] for r in rows):
             return False  # a part was forgotten, retired or written again meanwhile

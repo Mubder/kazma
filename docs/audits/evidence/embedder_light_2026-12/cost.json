@@ -1,0 +1,195 @@
+{
+ "BAAI/bge-m3": {
+  "dim": 1024,
+  "install_download": {
+   "disk_bytes": 4564612387,
+   "refs": [
+    "hub\\models--BAAI--bge-m3\\refs\\refs\\pr\\130"
+   ],
+   "revision": "5617a9f61b028005a4858fdac845db406aefb181",
+   "s": 72.3
+  },
+  "peak_ram_bytes_max": 2434015232,
+  "quietest_probe": {
+   "batch32_chars": 2241,
+   "batch32_cpu_s_median": 33.2,
+   "batch32_s_median": 8.4,
+   "load_s": 1.5,
+   "machine_busy_after_pct": 9.8,
+   "machine_busy_pct": 9.1,
+   "peak_ram_bytes": 2434015232,
+   "ram_before_load": 1705549824,
+   "rebuild_chars_mean": 112.8,
+   "rebuild_cpu_s_per_1000": 295.2,
+   "rebuild_s_per_1000": 75.2,
+   "rss_bytes": 2102915072,
+   "single_cpu_ms_median": 187.5,
+   "single_ms_median": 44.7,
+   "threads": 4
+  },
+  "revision": "5617a9f61b028005a4858fdac845db406aefb181",
+  "snapshot_bytes": 2315470508
+ },
+ "ibm-granite/granite-embedding-107m-multilingual": {
+  "dim": 384,
+  "install_download": {
+   "disk_bytes": 228830807,
+   "refs": [
+    "hub\\models--ibm-granite--granite-embedding-107m-multilingual\\refs\\main"
+   ],
+   "revision": null,
+   "s": 34.0
+  },
+  "peak_ram_bytes_max": 1399447552,
+  "quietest_probe": {
+   "batch32_chars": 2241,
+   "batch32_cpu_s_median": 1.52,
+   "batch32_s_median": 0.39,
+   "load_s": 1.4,
+   "machine_busy_after_pct": 5.9,
+   "machine_busy_pct": 5.4,
+   "peak_ram_bytes": 1399447552,
+   "ram_before_load": 457728000,
+   "rebuild_chars_mean": 112.8,
+   "rebuild_cpu_s_per_1000": 19.0,
+   "rebuild_s_per_1000": 4.8,
+   "rss_bytes": 1255583744,
+   "single_cpu_ms_median": 0.0,
+   "single_ms_median": 3.4,
+   "threads": 4
+  },
+  "revision": "d6cffd338414d6a1c1f5decfad5fec62eebc90d5",
+  "snapshot_bytes": 228152657
+ },
+ "ibm-granite/granite-embedding-97m-multilingual-r2": {
+  "dim": 384,
+  "install_download": {
+   "disk_bytes": 220293838,
+   "refs": [],
+   "revision": "835ad14087e140460703cf0fae09f97d469d65c2",
+   "s": 30.2
+  },
+  "peak_ram_bytes_max": 1202757632,
+  "quietest_probe": {
+   "batch32_chars": 2241,
+   "batch32_cpu_s_median": 4.45,
+   "batch32_s_median": 1.13,
+   "load_s": 0.8,
+   "machine_busy_after_pct": 14.4,
+   "machine_busy_pct": 9.8,
+   "peak_ram_bytes": 1148403712,
+   "ram_before_load": 457314304,
+   "rebuild_chars_mean": 112.8,
+   "rebuild_cpu_s_per_1000": 45.2,
+   "rebuild_s_per_1000": 11.4,
+   "rss_bytes": 946384896,
+   "single_cpu_ms_median": 54.7,
+   "single_ms_median": 9.0,
+   "threads": 4
+  },
+  "revision": "835ad14087e140460703cf0fae09f97d469d65c2",
+  "snapshot_bytes": 220207192
+ },
+ "intfloat/multilingual-e5-small": {
+  "dim": 384,
+  "install_download": null,
+  "peak_ram_bytes_max": 1474338816,
+  "quietest_probe": {
+   "batch32_chars": 2241,
+   "batch32_cpu_s_median": 4.69,
+   "batch32_s_median": 1.19,
+   "bulk": {
+    "chars": 232058,
+    "s": 21.9,
+    "texts": 2811
+   },
+   "dim": 384,
+   "disk_bytes": 514948334,
+   "dtype": "float32",
+   "fetch_s": 10.3,
+   "load_s": 1.8,
+   "machine_busy_after_pct": 20.2,
+   "machine_busy_pct": 18.5,
+   "max_seq_length": 512,
+   "model": "intfloat/multilingual-e5-small",
+   "peak_ram_bytes": 1474338816,
+   "peak_ram_bytes_bulk": 1493569536,
+   "ram_before_load": 825237504,
+   "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+   "single_cpu_ms_median": 62.5,
+   "single_ms_median": 9.6,
+   "snapshot": "G:\\Tools\\hf-models\\hub\\models--intfloat--multilingual-e5-small\\snapshots\\614241f622f53c4eeff9890bdc4f31cfecc418b3",
+   "threads": 4
+  },
+  "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "snapshot_bytes": 514948334
+ },
+ "intfloat/multilingual-e5-small@query-both": {
+  "dim": 384,
+  "install_download": null,
+  "peak_ram_bytes_max": 1482702848,
+  "quietest_probe": {
+   "batch32_chars": 2241,
+   "batch32_cpu_s_median": 4.88,
+   "batch32_s_median": 1.24,
+   "bulk": {
+    "chars": 232058,
+    "s": 21.5,
+    "texts": 2811
+   },
+   "dim": 384,
+   "disk_bytes": 514948334,
+   "dtype": "float32",
+   "fetch_s": 0.0,
+   "load_s": 1.8,
+   "machine_busy_after_pct": 21.3,
+   "machine_busy_pct": 18.2,
+   "max_seq_length": 512,
+   "model": "intfloat/multilingual-e5-small@query-both",
+   "peak_ram_bytes": 1482702848,
+   "peak_ram_bytes_bulk": 1482907648,
+   "ram_before_load": 457400320,
+   "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+   "single_cpu_ms_median": 39.1,
+   "single_ms_median": 8.4,
+   "snapshot": "G:\\Tools\\hf-models\\hub\\models--intfloat--multilingual-e5-small\\snapshots\\614241f622f53c4eeff9890bdc4f31cfecc418b3",
+   "threads": 4
+  },
+  "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "snapshot_bytes": 514948334
+ },
+ "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2": {
+  "dim": 384,
+  "install_download": null,
+  "peak_ram_bytes_max": 1311961088,
+  "quietest_probe": {
+   "batch32_chars": 2241,
+   "batch32_cpu_s_median": 3.97,
+   "batch32_s_median": 1.0,
+   "bulk": {
+    "chars": 232058,
+    "s": 16.1,
+    "texts": 2811
+   },
+   "dim": 384,
+   "disk_bytes": 499557407,
+   "dtype": "float32",
+   "fetch_s": 0.0,
+   "load_s": 1.9,
+   "machine_busy_after_pct": 18.3,
+   "machine_busy_pct": 22.0,
+   "max_seq_length": 128,
+   "model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+   "peak_ram_bytes": 1311961088,
+   "peak_ram_bytes_bulk": 1315291136,
+   "ram_before_load": 458715136,
+   "revision": "e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
+   "single_cpu_ms_median": 62.5,
+   "single_ms_median": 13.6,
+   "snapshot": "G:\\Tools\\hf-models\\hub\\models--sentence-transformers--paraphrase-multilingual-MiniLM-L12-v2\\snapshots\\e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
+   "threads": 4
+  },
+  "revision": "e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
+  "snapshot_bytes": 499557407
+ }
+}

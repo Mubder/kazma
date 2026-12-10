@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, NamedTuple
 
-__all__ = ["cache_write_tokens", "token_counts"]
+__all__ = ["cache_write_tokens", "output_tokens", "token_counts"]
 
 
 class _TokenCounts(NamedTuple):
@@ -46,13 +46,24 @@ def token_counts(usage: Any) -> _TokenCounts:
       cache, ``cache_read_input_tokens`` (and ``cache_creation_input_tokens``)
       beside it, so the prompt is their sum;
     * an OpenAI-shaped answer naming ``cache_read_input_tokens`` too (a proxy
-      in front of Anthropic): its ``prompt_tokens`` includes them.
+      in front of Anthropic): its ``prompt_tokens`` includes them;
+    * Google's compatible endpoints (Agent Platform, AI Studio) count a
+      thinking model's reasoning BESIDE ``completion_tokens``
+      (``total_tokens`` = prompt + completion + reasoning, measured
+      2026-12-02), and bill it as output: the completion here includes it,
+      as every other provider's does. A total that does not add up so is not
+      read.
 
     The cached share is never more than the prompt.
     """
     if not isinstance(usage, Mapping):
         return _TokenCounts(0, 0, 0)
     completion = _count(usage.get("completion_tokens")) or _count(usage.get("output_tokens"))
+    beside = usage.get("completion_tokens_details")
+    reasoning = _count(beside.get("reasoning_tokens")) if isinstance(beside, Mapping) else 0
+    if reasoning and usage.get("prompt_tokens") is not None and (
+            _count(usage.get("total_tokens")) == _count(usage.get("prompt_tokens")) + completion + reasoning):
+        completion += reasoning
     details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details")
     cached = 0
     if isinstance(details, Mapping):
@@ -68,6 +79,19 @@ def token_counts(usage: Any) -> _TokenCounts:
     else:
         prompt = _count(usage.get("input_tokens"))
     return _TokenCounts(prompt, completion, min(cached, prompt))
+
+
+def output_tokens(usage: Any) -> int | None:
+    """A call's output tokens as billed (:func:`token_counts`), or None when
+    the usage names no valid count of them: missing, not a whole number, or
+    negative. A caller that counts what it could not read says so (a usage
+    missing), never counts it as no output (the review of the Gemini fix)."""
+    if not isinstance(usage, Mapping):
+        return None
+    raw = usage["completion_tokens"] if "completion_tokens" in usage else usage.get("output_tokens")
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return None
+    return token_counts(usage).completion
 
 
 def cache_write_tokens(usage: Any) -> int:

@@ -97,10 +97,14 @@ function knowledgePage() {
   }
   // A refusal in the page's language: the route's stable code names a
   // knowledge.err.<code> entry (Knowledge audit KB-S05); its English text is
-  // the fallback and the {reason} where the entry has one.
+  // the fallback, with the {reason} and the {limit} it reached where the
+  // entry has them (a space at its limit of libraries, the soak S4-09).
   function errorText(data, fallbackKey, fallbackEn) {
     const reason = (data && data.error) || "";
-    if (data && data.code) return _k("knowledge.err." + data.code, reason || fallbackEn, { reason: reason });
+    const limit = data && data.limit != null ? String(data.limit) : "";
+    if (data && data.code) {
+      return _k("knowledge.err." + data.code, reason || fallbackEn, { reason: reason, limit: limit });
+    }
     return reason || _k(fallbackKey, fallbackEn);
   }
   // A link only for an http(s) address (KB-S09): a stored javascript: or
@@ -295,6 +299,9 @@ function knowledgePage() {
     },
 
     async refreshCredits() {
+      // Asked with the install's Firecrawl key: the admin's (a member's page
+      // draws no button).
+      if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
       if (this._destroyed || this._creditsAbort) return;
       const controller = new AbortController();
       this._creditsAbort = controller;

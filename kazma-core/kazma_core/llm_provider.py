@@ -27,8 +27,14 @@ from typing import Any
 
 import httpx
 
-from kazma_core.llm_stream import StreamDelta
-from kazma_core.reasoning_text import ThinkFilter, split_reasoning, text_of_parts
+from kazma_core.llm_stream import GenerationClock, StreamDelta, answer_deltas, tool_delta_size
+from kazma_core.reasoning_text import (
+    ThinkFilter,
+    split_reasoning,
+    text_of_parts,
+    thinking_of_parts,
+    thinking_text,
+)
 from kazma_core.token_usage import cache_write_tokens, token_counts
 from kazma_core.url_utils import get_dummy_api_key, normalize_model_name, normalize_provider_url
 
@@ -51,8 +57,9 @@ logger = logging.getLogger(__name__)
 #: ``"off"`` is the other value: thinking turned off.
 REASONING_EFFORTS = ("low", "high", "max")
 #: The body fields a reasoning switch adds: DeepSeek's ``thinking`` and
-#: ``reasoning_effort``, Qwen's ``enable_thinking``.
-_REASONING_FIELDS = ("thinking", "reasoning_effort", "enable_thinking")
+#: ``reasoning_effort``, Qwen's ``enable_thinking``, Google's
+#: ``reasoning_effort`` and ``extra_body`` (its thinking budget).
+_REASONING_FIELDS = ("thinking", "reasoning_effort", "enable_thinking", "extra_body")
 
 
 def is_deepseek_api(base_url: str) -> bool:
@@ -111,6 +118,36 @@ def _with_qwen_cache_marker(messages: list[dict[str, Any]], *, model: str,
         return messages
     marked = {**first, "content": [{"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}]}
     return [marked, *messages[1:]]
+
+
+def _is_google_api(base_url: str) -> bool:
+    """True for Google's OpenAI-compatible endpoints: Agent Platform (Vertex
+    AI, ``aiplatform.googleapis.com`` and its regions) and AI Studio
+    (``generativelanguage.googleapis.com``)."""
+    from urllib.parse import urlparse
+
+    host = (urlparse(str(base_url or "")).hostname or "").lower()
+    if host in ("aiplatform.googleapis.com", "generativelanguage.googleapis.com"):
+        return True
+    # A region's endpoint, ``us-central1-aiplatform.googleapis.com``: one
+    # label of googleapis.com that ends in "-aiplatform".
+    label, dot, domain = host.partition(".")
+    return bool(dot) and domain == "googleapis.com" and label.endswith("-aiplatform")
+
+
+def _google_thinking(reasoning: str) -> dict[str, Any]:
+    """The body fields that ask a Gemini model on Google's OpenAI-compatible
+    endpoint for *reasoning* (the recall fixes plan's B1b, measured on Agent
+    Platform 2026-12-02): an effort is ``reasoning_effort`` (``low``,
+    ``high``, ``max``); ``off`` is a thinking budget of 0, which the 2.5
+    models and gemini-3.1-flash-lite honour and gemini-3.8-flash takes as its
+    lowest level (it refuses ``minimal`` and has no off). Google refuses
+    ``reasoning_effort: none``."""
+    if reasoning == "off":
+        return {"extra_body": {"google": {"thinking_config": {"thinking_budget": 0}}}}
+    if reasoning in REASONING_EFFORTS:
+        return {"reasoning_effort": reasoning}
+    return {}
 
 
 def _is_openai_api(base_url: str) -> bool:
@@ -518,10 +555,25 @@ class LLMResponse:
     #: ``cost_usd`` is then 0.0 and means "unknown", never "free".
     cost_known: bool = True
     duration_ms: float = 0.0
+    #: Milliseconds from the first streamed chunk carrying output to the last
+    #: (``llm_stream.GenerationClock``); None when the answer was not
+    #: streamed or its window was too short to measure: such a call is in no
+    #: rate (its ``duration_ms`` holds the time to the first token).
+    generation_ms: float | None = None
+    #: The output tokens produced inside that window (``GenerationClock.
+    #: timing``: the first chunk's and unstreamed reasoning's are out); None
+    #: with no measure. The reply's rate is the one over the other.
+    generation_tokens: float | None = None
     #: Characters of hidden reasoning a thinking model returned beside the
     #: answer (DeepSeek's ``reasoning_content``). Not shown, not part of
     #: ``content``; it counts against ``max_tokens``.
     reasoning_chars: int = 0
+    #: The thinking text itself, of a call whose answer was not streamed
+    #: (the field, the reasoning parts, a think block taken out of the
+    #: content). Never part of ``content``, never sent to a model; the web
+    #: chat shows it when the owner asks (``agent/show_thinking.py``). A
+    #: streamed call sends it as ``StreamDelta.thinking`` instead.
+    thinking: str = ""
     #: True when the call that made this answer went out on the key of the
     #: person it was for (Spaces S2-04, ``LLMProvider._person_call``). The
     #: ledger records it from here (``llm_ledger.answered_with_own_key``):
@@ -713,6 +765,16 @@ def own_key_answer(response: Any) -> Any:
     return response
 
 
+def _delta_thinking(delta: Any) -> str:
+    """The thinking text an OpenAI-compatible stream delta carries: its
+    ``reasoning_content`` / ``reasoning`` field (DeepSeek, Qwen, OpenRouter)
+    and the reasoning parts of a content list (Mistral). Never answer text."""
+    if not isinstance(delta, dict):
+        return ""
+    field_text = delta.get("reasoning_content") or delta.get("reasoning") or ""
+    return str(field_text) + thinking_of_parts(delta.get("content"))
+
+
 def own_key_delta(delta: Any) -> Any:
     """A stream's *delta*, its final answer marked as made with the person's
     own key (Spaces S2-04)."""
@@ -731,6 +793,14 @@ class LLMProvider:
     - vLLM (localhost:8000/v1)
     - Any OpenAI-compatible API
     """
+
+    #: This style sends a call's reasoning level where its endpoint has a
+    #: switch Kazma knows (DeepSeek, Qwen, Google: ``_chat_payload``); a
+    #: background call's level comes from its work (``call_bounds``, the
+    #: recall fixes plan's B1b). A style with no switch says False, and the
+    #: gate holds every style to what it says
+    #: (``tests/test_background_call_bounds.py``).
+    reasoning_switch: bool = True
 
     def __init__(self, config: LLMConfig | None = None) -> None:
         self.config = config or LLMConfig()
@@ -1081,11 +1151,16 @@ class LLMProvider:
             headers = {"Content-Type": "application/json", **_attribution_headers(base)}
             apply_auth_headers(headers, scheme, safe_key)
             add_row_headers(headers, self.config.extra_headers, scheme)
+            from kazma_core.call_bounds import bound_request
+
             self._http = httpx.AsyncClient(
                 base_url=base,
                 headers=headers,
                 timeout=httpx.Timeout(self.config.timeout, connect=10.0),
                 verify=await _shared_ssl_context(),
+                # A background call's own bound on each request it sends
+                # (call_bounds, the recall fixes plan's B1).
+                event_hooks={"request": [bound_request]},
             )
             self._baked_auth = self._auth_marker(safe_key)
         else:
@@ -1938,7 +2013,14 @@ class LLMProvider:
         response_format: dict[str, Any] | None = None,
         reasoning: str | None = None,
     ) -> dict[str, Any]:
-        """Build the OpenAI-compatible request body (hoist applied)."""
+        """Build the OpenAI-compatible request body (hoist applied).
+
+        *reasoning* left unset is the level of the background work this call
+        is made for (``call_bounds.call_reasoning``): none for a person's
+        call, so a turn's body is as it was."""
+        from kazma_core.call_bounds import call_reasoning
+
+        reasoning = call_reasoning(reasoning)
         wired = LLMProvider._strip_routing_prefix(
             model or self.config.model, self.config.base_url
         )
@@ -1946,9 +2028,15 @@ class LLMProvider:
 
         if str(getattr(self.config, "auth_header", "") or "") == GOOGLE_API_KEY_HEADER:
             wired = google_model_id(wired)
+        from kazma_core.agent.message_authors import without_authors
+        from kazma_core.agent.turn_identity import without_uids
+
         payload: dict[str, Any] = {
             "model": wired,
-            "messages": hoist_system_messages(messages),
+            # A turn's id and a message's author stay Kazma's: a strict
+            # endpoint refuses a message field it does not know
+            # (agent/turn_identity.py, agent/message_authors.py).
+            "messages": hoist_system_messages(without_authors(without_uids(messages))),
             "max_tokens": max_tokens or self.config.max_tokens,
             "temperature": temperature if temperature is not None else self.config.temperature,
         }
@@ -1983,6 +2071,10 @@ class LLMProvider:
             # field; its default is "high"): the chat's own level, chosen in
             # Settings (``agent/chat_reasoning.py``).
             payload["reasoning_effort"] = reasoning
+        elif reasoning is not None and _is_google_api(str(self.config.base_url or "")):
+            # Gemini's own thinking setting on Google's compatible endpoint
+            # (B1b): the deep pass's level, when it is not the model's own.
+            payload.update(_google_thinking(reasoning))
         return payload
 
     def _is_deepseek_endpoint(self) -> bool:
@@ -2126,14 +2218,21 @@ class LLMProvider:
             return
         from kazma_core.provider_keys import MAX_SWITCHES
 
+        thought = False  # thinking text was yielded by an earlier attempt
         for attempt in range(MAX_SWITCHES + 1):
-            streamed = False
+            streamed, quiet = False, thought
             try:
                 async for delta in self._chat_stream_once(
                     messages, tools, max_tokens, temperature, model, response_format, reasoning,
                 ):
                     if getattr(delta, "content", None):
                         streamed = True
+                    if getattr(delta, "thinking", None):
+                        # A key's retry thinks again: what the page was sent
+                        # before stays, the retry's thinking is not sent twice.
+                        thought = True
+                        if quiet:
+                            continue
                     yield delta
                 return
             except LLMError as exc:
@@ -2190,6 +2289,7 @@ class LLMProvider:
         async def _run_stream(body: dict[str, Any]) -> Any:
             content_parts: list[str] = []
             thinking = ThinkFilter()
+            generation = GenerationClock()  # first to last output chunk
             tool_acc: dict[int, dict[str, str]] = {}
             finish_reason = ""
             usage: dict[str, Any] = {}
@@ -2239,11 +2339,25 @@ class LLMProvider:
                         finish_reason = str(choice["finish_reason"])
                     delta = choice.get("delta") or {}
                     text = self._delta_text(delta)
+                    # Output, timed for the reply's tokens per second: the
+                    # answer, hidden reasoning (DeepSeek's reasoning_content,
+                    # others' reasoning: output tokens too) and tool calls.
+                    if isinstance(delta, dict) and (
+                        text or delta.get("reasoning_content") or delta.get("reasoning")
+                        or delta.get("tool_calls")
+                    ):
+                        reasoned = str(delta.get("reasoning_content") or delta.get("reasoning") or "")
+                        generation.tick(len(text or "") + len(reasoned) + tool_delta_size(delta.get("tool_calls")),
+                                        reasoning=bool(reasoned))
+                    # The thinking text (its own field, reasoning parts, a
+                    # think block) goes apart from the answer, never in it.
+                    thought, shown = _delta_thinking(delta), ""
                     if text:
                         content_parts.append(text)
                         shown = thinking.feed(text)
-                        if shown:
-                            yield StreamDelta(content=shown)
+                        thought += thinking.take_thinking()
+                    for out in answer_deltas(shown, thought):
+                        yield out
                     tcs = delta.get("tool_calls")
                     if isinstance(tcs, list) and tcs:
                         self._accumulate_tool_delta(tool_acc, tcs)
@@ -2284,8 +2398,8 @@ class LLMProvider:
                 )
             duration_ms = (time.monotonic() - start) * 1000
             shown = thinking.finish(cut=finish_reason == "length")
-            if shown:
-                yield StreamDelta(content=shown)
+            for out in answer_deltas(shown, thinking.take_thinking()):
+                yield out
             if thinking.retracted:
                 yield StreamDelta(retract=thinking.retracted)
             assembled = self._response_from_stream_acc(
@@ -2296,6 +2410,7 @@ class LLMProvider:
                 usage=usage,
                 duration_ms=duration_ms,
             )
+            assembled.generation_ms, assembled.generation_tokens = generation.timing(usage)
             yield StreamDelta(response=assembled)
 
         # S3-2 (2026-08-30 incident): if this stream dies AFTER deltas were
@@ -2475,6 +2590,10 @@ class LLMProvider:
         # Reasoning a provider sent inside the content is not the answer.
         content, hidden = split_reasoning(text_of_parts(message.get("content")), cut=finish_reason == "length")
         hidden_chars = len(hidden) or len(str(message.get("reasoning_content") or message.get("reasoning") or ""))
+        thought = thinking_text(
+            (str(message.get("reasoning_content") or message.get("reasoning") or ""),
+             thinking_of_parts(message.get("content"))),
+            hidden, content)
         tool_calls: list[ToolCall] = []
 
         for tc in message.get("tool_calls") or []:
@@ -2535,6 +2654,7 @@ class LLMProvider:
             cost_known=cost_known,
             duration_ms=round(duration_ms, 1),
             reasoning_chars=hidden_chars,
+            thinking=thought,
         )
 
     async def _retry_refused_parameters(
@@ -2693,6 +2813,8 @@ class LLMProvider:
                 try:
                     import asyncio
 
+                    from kazma_core.eventloop import run_coroutine_sync
+
                     try:
                         loop = asyncio.get_running_loop()
                         task = loop.create_task(old.aclose())
@@ -2704,7 +2826,7 @@ class LLMProvider:
                     except RuntimeError:
                         # No running loop (sync context / tests) — best-effort.
                         try:
-                            asyncio.run(old.aclose())
+                            run_coroutine_sync(old.aclose(), name="kazma-llm-client-close")
                         except Exception:
                             pass
                 except Exception as exc:

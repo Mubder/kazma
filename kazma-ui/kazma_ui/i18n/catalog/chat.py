@@ -8,6 +8,25 @@ One slice of the translation catalog, extracted from the former
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    # The model's thinking text above the answer (agent.show_thinking,
+    # kazma_core/agent/show_thinking.py): its own block, never the answer.
+    "chat.thinking_block": {
+        "ar": "التفكير",
+        "en": "Thinking",
+    },
+    # The inline thinking line in the turn flow (agent.show_thinking).
+    "chat.thinking_now": {
+        "ar": "يفكّر…",
+        "en": "Thinking…",
+    },
+    "chat.thought_for": {
+        "ar": "فكّر لمدة {n} ث",
+        "en": "Thought for {n} s",
+    },
+    "chat.thinking_block_hint": {
+        "ar": "ما فكّر به النموذج قبل الرد. ليس جزءًا من الرد.",
+        "en": "What the model thought before answering. It is not part of the answer.",
+    },
     "chat.restarting_notice": {
         "ar": "يُعاد تشغيل Kazma. سيظهر الرد كاملًا في هذه المحادثة عند عودته.",
         "en": "Kazma is restarting. The full answer will appear in this chat when it is back.",
@@ -112,24 +131,25 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Thoughts",
     },
     # A step's tool, as the chat's steps name it (chat.js _TOOL_FRIENDLY).
-    "chat.tool_search": {"ar": "بحث", "en": "Search"},
-    "chat.tool_read_page": {"ar": "قراءة صفحة", "en": "Read page"},
-    "chat.tool_save_page": {"ar": "حفظ صفحة", "en": "Save page"},
-    "chat.tool_crawl_site": {"ar": "تصفّح موقع", "en": "Crawl site"},
-    "chat.tool_crawl_page": {"ar": "تصفّح صفحة", "en": "Crawl page"},
-    "chat.tool_kb_ingest": {"ar": "إضافة إلى المكتبة", "en": "KB ingest"},
-    "chat.tool_kb_crawl": {"ar": "تصفّح إلى المكتبة", "en": "KB crawl"},
-    "chat.tool_kb_search": {"ar": "بحث في المكتبة", "en": "KB search"},
-    "chat.tool_kb_create": {"ar": "إنشاء مكتبة", "en": "KB create"},
-    "chat.tool_kb_list": {"ar": "المكتبات", "en": "KB list"},
-    "chat.tool_read_file": {"ar": "قراءة ملف", "en": "Read file"},
-    "chat.tool_write_file": {"ar": "كتابة ملف", "en": "Write file"},
-    "chat.tool_delete_file": {"ar": "حذف ملف", "en": "Delete file"},
-    "chat.tool_list_files": {"ar": "عرض الملفات", "en": "List files"},
-    "chat.tool_find_files": {"ar": "البحث عن ملفات", "en": "Find files"},
-    "chat.tool_shell": {"ar": "الطرفية", "en": "Shell"},
-    "chat.tool_code": {"ar": "شيفرة", "en": "Code"},
-    "chat.tool_python": {"ar": "Python", "en": "Python"},
+    "chat.tool_search": {"ar": "بحث في الويب", "en": "Searched the web"},
+    "chat.tool_read_page": {"ar": "قرأ صفحة", "en": "Read a page"},
+    "chat.tool_save_page": {"ar": "حفظ صفحة", "en": "Saved a page"},
+    "chat.tool_crawl_site": {"ar": "تصفّح موقع", "en": "Crawled a site"},
+    "chat.tool_crawl_page": {"ar": "تصفّح صفحة", "en": "Crawled a page"},
+    "chat.tool_kb_ingest": {"ar": "أضاف إلى المكتبة", "en": "Added to the library"},
+    "chat.tool_kb_crawl": {"ar": "تصفّح إلى المكتبة", "en": "Crawled into the library"},
+    "chat.tool_kb_search": {"ar": "بحث في المكتبة", "en": "Searched the library"},
+    "chat.tool_kb_create": {"ar": "أنشأ مكتبة", "en": "Created a library"},
+    "chat.tool_kb_list": {"ar": "عرض المكتبات", "en": "Listed libraries"},
+    "chat.tool_read_file": {"ar": "قرأ ملفًا", "en": "Read a file"},
+    "chat.tool_write_file": {"ar": "كتب ملفًا", "en": "Wrote a file"},
+    "chat.tool_delete_file": {"ar": "حذف ملفًا", "en": "Deleted a file"},
+    "chat.tool_list_files": {"ar": "عرض الملفات", "en": "Listed files"},
+    "chat.tool_find_files": {"ar": "بحث عن ملفات", "en": "Found files"},
+    "chat.tool_shell": {"ar": "شغّل أمرًا", "en": "Ran a command"},
+    "chat.tool_code": {"ar": "شغّل شيفرة", "en": "Ran code"},
+    "chat.tool_python": {"ar": "شغّل بايثون", "en": "Ran Python"},
+    "chat.tool_clock": {"ar": "تحقّق من الساعة", "en": "Checked the clock"},
     "chat.tool_digest": {"ar": "استخلاص", "en": "Digest"},
     "chat.tool_chunks": {"ar": "المقاطع", "en": "Chunks"},
     "chat.tool_chunk": {"ar": "مقطع", "en": "Chunk"},
@@ -707,6 +727,42 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "خطة",
         "en": "plan",
     },
+    "chat.plan_card": {
+        "ar": "الخطة",
+        "en": "Plan",
+    },
+    "chat.plan_pending": {
+        "ar": "بانتظار",
+        "en": "Pending",
+    },
+    "chat.plan_running": {
+        "ar": "جارٍ",
+        "en": "Running",
+    },
+    "chat.plan_done": {
+        "ar": "تم",
+        "en": "Done",
+    },
+    "chat.plan_blocked": {
+        "ar": "موقوف",
+        "en": "Blocked",
+    },
+    "chat.plan_failed": {
+        "ar": "فشل",
+        "en": "Failed",
+    },
+    "chat.plan_waiting": {
+        "ar": "بانتظارك",
+        "en": "Waiting",
+    },
+    "chat.read_only_switch": {
+        "ar": "للقراءة فقط",
+        "en": "Read-only",
+    },
+    "chat.read_only_hint": {
+        "ar": "هذه الجولة تقرأ فقط. لا تكتب ولا تغيّر شيئًا.",
+        "en": "This turn only reads. It does not write or change anything.",
+    },
     "chat.task_resuming": {
         "ar": "استئناف بعد الموافقة",
         "en": "Resuming after approval",
@@ -865,13 +921,23 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "السعر غير معروف",
         "en": "price unknown",
     },
+    # A reply's tokens per second, in its footer beside the time, tokens, cost
+    # and model (kazma_ui.turn_usage.turn_rate): {rate} is a number, "42.3".
+    "chat.tokens_per_second": {
+        "ar": "{rate} رمز/ث",
+        "en": "{rate} t/s",
+    },
+    "chat.tokens_per_second_title": {
+        "ar": "رموز الإخراج في كل ثانية أمضاها النموذج في كتابة هذا الرد",
+        "en": "Output tokens per second the model spent writing this reply",
+    },
     "chat.cost_badge_unknown": {
         "ar": "$ —",
         "en": "$ —",
     },
     "chat.cost_unknown_title": {
-        "ar": "بعض طلبات هذه المحادثة إلى النموذج ليس لها سعر معروف. أضفه في الإعدادات ← المزودون والموصلات ← النماذج ← أسعار النماذج.",
-        "en": "Some of this chat’s model calls have no known price. Add it in Settings → Providers & Connectors → Models → Model prices.",
+        "ar": "بعض طلبات هذه المحادثة إلى النموذج ليس لها سعر معروف. حدّده في الإعدادات ← المزودون والموصلات ← النماذج ← تفاصيل النماذج.",
+        "en": "Some of this chat’s model calls have no known price. Set it in Settings → Providers & Connectors → Models → Model details.",
     },
     "chat.ctx_unit": {
         "ar": "سياق",
@@ -946,12 +1012,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Budget",
     },
     "chat.cap_long_hint": {
-        "ar": "ميزانية بحث أكبر، وتبقى الموافقات مفعّلة",
-        "en": "Research budget, HITL stays on",
+        "ar": "ميزانية مطوّلة للمهمة التالية. الموافقات تبقى مفعّلة",
+        "en": "Long budget for the next task. Approvals stay on",
     },
     "chat.cap_mission_hint": {
-        "ar": "يعمل حتى ينتهي (نحو 500 جولة)",
-        "en": "Run until done (~500 rounds)",
+        "ar": "مثل مطوّل: ميزانية المهمة التالية المطوّلة",
+        "en": "Same as Long: the Long budget for the next task",
     },
     "chat.cap_plan_hint": {
         "ar": "افحص واقترح — الكتابة والتنفيذ ممنوعان حتى /plan go",
@@ -1291,6 +1357,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "حُذفت هذه المحادثة أو نُقلت إلى مساحة أخرى.",
         "en": "This chat was deleted or moved to another space.",
     },
+    # A chat id that is not the caller's, answered as one that does not
+    # exist (thread_ownership.not_callers_chat, 2026-12-10).
+    "chat.chat_not_found": {
+        "ar": "لم يُعثر على هذه المحادثة.",
+        "en": "This chat was not found.",
+    },
     "chat.chat_gone": {
         "ar": "حُذفت هذه المحادثة أو نُقلت إلى مساحة أخرى، فلم تُرسل رسالتك. أرسلها في محادثة جديدة.",
         "en": "This chat was deleted or moved to another space, so your message was not sent. Send it in a new chat.",
@@ -1318,6 +1390,121 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "chat.hitl_note_git_programs": {
         "ar": "هذا المستودع يحدد برامج يشغّلها git لهذا الأمر: {items}",
         "en": "This repository sets programs git runs for this command: {items}",
+    },
+    "chat.hitl_note_readd_deletes": {
+        "ar": "طلبت إعادة إضافة المنشورات أو جدولتها؛ هذا يحذف منشورات منشورة.",
+        "en": "You asked to re-add or schedule posts; this deletes published ones.",
+    },
+    "chat.hitl_note_forget_mentions_forms": {
+        "ar": "نسيان كل ما يذكر “{text}”. ما سينساه نهائيًا: {total}. كل صيغ الكلمات في الذاكرة (✓ تُنسى، ○ تبقى):",
+        "en": "Forget everything that mentions “{text}”. What it forgets for good: {total}. Every form of the words in memory (✓ forgotten, ○ kept):",
+    },
+    "chat.hitl_note_forget_mentions_none": {
+        "ar": "نسيان كل ما يذكر “{text}”. لن يُنسى شيء الآن.",
+        "en": "Forget everything that mentions “{text}”. Nothing would be forgotten now.",
+    },
+    "chat.hitl_note_forget_not_shown": {
+        "ar": "لم يُنسَ شيء: صيغ هذه البطاقة لم تُعرض هنا. أجب عليها حيث تُعرض كل صيغة تُنسى (المحادثة، تطبيق المحادثة، واجهة الطرفية أو kazma ask).",
+        "en": "Nothing was forgotten: this card's forms were not shown here. Answer it where every form it forgets is listed (the chat, a chat app, the terminal UI or kazma ask).",
+    },
+    "chat.hitl_note_forget_receipt_stale": {
+        "ar": "لم يُنسَ شيء: إيصال هذه الموافقة لا يطابق هذه البطاقة الآن. راجع صيغها هنا ووافق مرة أخرى.",
+        "en": "Nothing was forgotten: this approval's receipt does not match this card now. Check its forms here and approve again.",
+    },
+    "chat.hitl_note_refs_settled": {
+        "ar": "لا تُحفظ ملاحظات هذه البطاقة بعد الرد عليها.",
+        "en": "This card's notes are not kept once it is answered.",
+    },
+    "chat.hitl_note_refs_unread": {
+        "ar": "تعذّرت قراءة ملاحظات هذه البطاقة، فلا يمكن الموافقة عليها هنا: ارفضها، أو افتح هذه المحادثة من جديد.",
+        "en": "This card's notes could not be read, so it cannot be approved here: deny it, or open this chat again.",
+    },
+    "chat.hitl_note_forget_form_chosen": {
+        "ar": "✓ {form} — {count}، {kind}",
+        "en": "✓ {form} — {count}, {kind}",
+    },
+    "chat.hitl_note_forget_form_kept": {
+        "ar": "○ {form} — {count}، {kind}",
+        "en": "○ {form} — {count}, {kind}",
+    },
+    "chat.hitl_note_forget_form_none_now": {
+        "ar": "لا شيء الآن",
+        "en": "none now",
+    },
+    "chat.hitl_note_forget_kind_exact": {
+        "ar": "الكلمات كما كُتبت",
+        "en": "the words as written",
+    },
+    "chat.hitl_note_forget_kind_chosen": {
+        "ar": "مختارة",
+        "en": "chosen",
+    },
+    "chat.hitl_note_forget_kind_start": {
+        "ar": "حرف كبير في أول جملة",
+        "en": "a capital that starts a sentence",
+    },
+    "chat.hitl_note_forget_kind_case": {
+        "ar": "بحالة أحرف أخرى",
+        "en": "another case",
+    },
+    "chat.hitl_note_forget_kind_spelling": {
+        "ar": "بكتابة أخرى",
+        "en": "another spelling",
+    },
+    "chat.hitl_note_forget_kind_joined": {
+        "ar": "موصولة أو مفصولة",
+        "en": "written joined or apart",
+    },
+    "chat.hitl_note_forget_kind_prefixed": {
+        "ar": "مع سابقة",
+        "en": "with a prefix",
+    },
+    "chat.hitl_note_forget_kind_article": {
+        "ar": "مع أل التعريف أو دونها",
+        "en": "with or without the article",
+    },
+    "chat.hitl_note_forget_kind_attached": {
+        "ar": "داخل معرّف أو بجانب أرقام",
+        "en": "inside a handle or beside digits",
+    },
+    "chat.hitl_note_forget_kind_id": {
+        "ar": "في اسم أو معرّف يحفظه Kazma",
+        "en": "in a name or id Kazma keeps",
+    },
+    "chat.hitl_note_forget_kind_other_alphabet": {
+        "ar": "الاسم بالحروف الأخرى",
+        "en": "the name in the other alphabet",
+    },
+    "chat.hitl_note_forget_forms_more": {
+        "ar": "صيغ لم تُذكر هنا: {more}.",
+        "en": "Forms not listed here: {more}.",
+    },
+    "chat.hitl_note_forget_own_only": {
+        "ar": "في هذه المساحة المشتركة تُنسى رسائلك أنت والحقائق عنك فقط؛ ويستطيع مالك المساحة نسيان الباقي.",
+        "en": "In this shared space it forgets only your own messages and the facts about you; the space's owner can forget the rest.",
+    },
+    "chat.hitl_note_forget_too_many": {
+        "ar": "الصيغ أكثر مما تتسع له هذه البطاقة: ضيّق الطلب، أو أجب على البطاقة في محادثة Kazma على الويب، فهي تعرض كل صيغة تُنسى.",
+        "en": "Too many forms to show here: narrow the request, or answer this card in Kazma's web chat, which lists every form it forgets.",
+    },
+    "chat.hitl_note_forget_turn_facts": {
+        "ar": "كل ذكرى تُنسى تُنسى معها الحقائق التي تعلّمها Kazma من رسالتها.",
+        "en": "Each memory forgotten takes with it the facts its message taught.",
+    },
+    "chat.hitl_note_forget_examples_web": {
+        "ar": "أمثلة كل صيغة في هذه البطاقة في محادثة Kazma على الويب.",
+        "en": "Examples of each form are on this card in Kazma's web chat.",
+    },
+    # A forget card whose examples (and the receipt that they were delivered)
+    # could not be read: it cannot be approved here (kazma_ui.forget_receipt).
+    "chat.hitl_note_forget_unread": {
+        "ar": "تعذّرت قراءة أمثلة الصيغ، فلا يمكن الموافقة على هذه البطاقة هنا: ارفضها، أو افتح هذه المحادثة من جديد.",
+        "en": "The forms' examples could not be read, so this card cannot be approved here: "
+              "deny it, or open this chat again.",
+    },
+    "chat.hitl_note_forget_forms_choose": {
+        "ar": "لنسيان صيغ أخرى، ارفض، وقل لـ Kazma أي الصيغ يُنسى.",
+        "en": "To forget other forms, deny, and tell Kazma which forms to forget.",
     },
     "chat.hitl_approve_once": {
         "ar": "موافقة لمرة واحدة",
@@ -1415,6 +1602,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "chat.hitl_public_x_schedule_post_btn": {
         "ar": "جدولة المنشور",
         "en": "Schedule post",
+    },
+    "chat.hitl_public_x_schedule_repost": {
+        "ar": "جدولة إعادة نشر على X",
+        "en": "Schedule a repost on X",
+    },
+    "chat.hitl_public_x_schedule_repost_btn": {
+        "ar": "جدولة إعادة النشر",
+        "en": "Schedule repost",
     },
     "chat.hitl_public_x_delete_post": {
         "ar": "حذف منشور من X — لا يمكن التراجع عنه",
@@ -1536,6 +1731,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "نسخ",
         "en": "Copy",
     },
+    "chat.msg_copied": {
+        "ar": "تم النسخ",
+        "en": "Copied",
+    },
     "chat.msg_regenerate": {
         "ar": "إعادة التوليد",
         "en": "Regenerate",
@@ -1625,32 +1824,32 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Show YOLO / grant status for this session",
     },
     "chat.slash.long": {
-        "ar": "اعرض ميزانية الجولات وحالة الموافقات",
-        "en": "Show iteration budget + HITL status",
+        "ar": "ميزانية مطوّلة للمهمة التالية",
+        "en": "Long budget for the next task",
     },
     "chat.slash.long_on": {
-        "ar": "ميزانية بحث (40 جولة) — الموافقات تبقى مفعّلة",
-        "en": "Research budget (40 rounds) — HITL still on",
+        "ar": "ميزانية مطوّلة — الموافقات تبقى مفعّلة",
+        "en": "Long budget — approvals stay on",
     },
     "chat.slash.long_mission": {
-        "ar": "اعمل حتى الإنجاز (حد أقصى نحو 500 جولة)",
-        "en": "Run until done (hard wall ~500 rounds)",
+        "ar": "مثل مطوّل: ميزانية المهمة التالية المطوّلة",
+        "en": "Same as Long: the Long budget for the next task",
     },
     "chat.slash.long_yolo": {
-        "ar": "ميزانية بحث مع تخطي موافقات الأدوات الخطرة",
-        "en": "Research budget AND skip danger-tool approvals",
+        "ar": "ميزانية مطوّلة مع تخطي موافقات الأدوات الخطرة",
+        "en": "Long budget and skip danger-tool approvals",
     },
     "chat.slash.unrestricted": {
-        "ar": "مهمة + YOLO — أنجز هذا العمل دون أن تسأل",
-        "en": "Mission + YOLO — finish this job, don’t ask",
+        "ar": "ميزانية بلا قيود، مع YOLO",
+        "en": "Unrestricted budget, and YOLO",
     },
     "chat.slash.unrestricted_off": {
-        "ar": "أعد ميزانية الإعدادات والموافقات",
-        "en": "Restore Settings budget + HITL",
+        "ar": "ارجع إلى الميزانية العادية وأعد الموافقات",
+        "en": "Back to Standard, and restore approvals",
     },
     "chat.slash.long_off": {
-        "ar": "أوقف الميزانية فقط (الموافقات كما هي)",
-        "en": "Budget only off (HITL unchanged)",
+        "ar": "ارجع إلى الميزانية العادية (الموافقات كما هي)",
+        "en": "Back to Standard (approvals unchanged)",
     },
     "chat.slash.plan": {
         "ar": "اعرض حالة وضع التخطيط (افحص ثم اقترح)",

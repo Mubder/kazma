@@ -46,6 +46,7 @@ import glob as _glob
 import logging
 import os
 import re
+import tarfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -215,7 +216,7 @@ NO_WALK: dict[str, str] = {
     "hostname": "names no file", "sleep": "names no file",
     "pgrep": "processes, not files",
     "mkdir": "creates the folders named", "touch": "creates the files named",
-    "unzip": "writes the archive's members (checked by name)",
+    "unzip": "writes the archive's members (checked by name; an archive of Kazma's files is refused)",
     "uv": "reads its project's own files through the build backend",
     "pytest": "imports Python files only", "ruff": "reads Python files only",
     "mypy": "reads Python files only",
@@ -805,6 +806,136 @@ def _unzip_targets(words: list[str], cwd: Path) -> list[tuple[str, Path]] | str:
     return out
 
 
+#: An extractor's listing modes print member names only, never a member's
+#: content: unzip ``-l``/``-v``/``-t``/``-Z``/``-z``.
+_UNZIP_NAMES_ONLY = "ltvZz"
+
+#: Most members of one archive read for the check below.
+_MEMBERS_READ = 20_000
+
+
+def _unzip_archive(words: list[str], cwd: Path) -> Path | None:
+    """The archive an unzip command opens, or None when it names none."""
+    archive: str | None = None
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word == "-d":
+            i += 2
+            continue
+        if not word.startswith("-") and archive is None:
+            archive = word
+        i += 1
+    if archive is None:
+        return None
+    path = Path(archive) if os.path.isabs(archive) else cwd / archive
+    if not path.is_file() and path.with_suffix(".zip").is_file():
+        path = path.with_suffix(".zip")
+    return path
+
+
+def _gunzip_names(archive: Path) -> list[str]:
+    """The names a gunzip of *archive* writes or prints: its own name without
+    the gzip suffix, and the original name its header keeps (``gzip -N``)."""
+    name = archive.name
+    lowered = name.lower()
+    names: list[str] = []
+    for suffix, becomes in ((".tgz", ".tar"), (".taz", ".tar"), (".gz", ""), ("-gz", ""),
+                            (".z", ""), ("-z", ""), ("_z", "")):
+        if lowered.endswith(suffix):
+            names.append(name[: -len(suffix)] + becomes)
+            break
+    try:
+        with archive.open("rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return names
+    if len(head) > 10 and head[:2] == b"\x1f\x8b" and head[3] & 0x08:
+        at = 10
+        if head[3] & 0x04 and len(head) > 12:  # FEXTRA: two length bytes, then the field
+            at += 2 + int.from_bytes(head[10:12], "little")
+        end = head.find(b"\x00", at)
+        if end > at:
+            names.append(head[at:end].decode("latin-1"))
+    return names
+
+
+def _extracted_members(
+    binary: str, words: list[str], cwd: Path,
+) -> tuple[Path, list[str]] | str | None:
+    """``(archive, member names)`` for a command that writes or prints the
+    content of an archive's members (``unzip`` but its listings, ``tar -x``,
+    ``gunzip`` / ``gzip -d``), a refusal when the archive cannot be read to
+    check them, or None. Blocking: it opens the archive."""
+    if binary == "unzip":
+        if any(w.startswith("-") and not w.startswith("--") and any(ch in w[1:] for ch in _UNZIP_NAMES_ONLY)
+               for w in words):
+            return None
+        archive = _unzip_archive(words, cwd)
+        if archive is None or not archive.is_file():
+            return None
+        try:
+            with zipfile.ZipFile(archive) as zf:
+                return archive, zf.namelist()[:_MEMBERS_READ]
+        except (OSError, zipfile.BadZipFile, ValueError):
+            return None  # unzip cannot read it either
+    if binary == "tar":
+        tar = _Walk(short_values="fCIT", long_values=_TAR_LONG_VALUES)
+        if "x" not in _cluster_letters(words, tar) and not _has_long(words, ("--extract", "--get")):
+            return None
+        from kazma_core.safety.shell_arguments import _tar_archive_names
+
+        names = _tar_archive_names(words)
+        if not names:
+            return None  # tar reads its archive from stdin: nothing of a file is named
+        archive = Path(names[0]) if os.path.isabs(names[0]) else cwd / names[0]
+        if not archive.is_file():
+            return None  # tar says it is not there
+        members: list[str] = []
+        try:
+            with tarfile.open(archive, "r:*") as tf:
+                for member in tf:
+                    members.append(member.name)
+                    if len(members) >= _MEMBERS_READ:
+                        break
+        except (OSError, tarfile.TarError, EOFError, ValueError):
+            return (f"shell_exec could not read which files the archive {archive.name} holds, so it does "
+                    "not extract it: an archive of Kazma's own stores is never extracted here.")
+        return archive, members
+    if binary in ("gunzip", "gzip"):
+        if binary == "gzip" and "d" not in _cluster_letters(words, WALKS["gzip"]) and not _has_long(
+                words, ("--decompress", "--uncompress")):
+            return None
+        for op in _operands(words, WALKS[binary]):
+            archive = Path(op) if os.path.isabs(op) else cwd / op
+            if archive.is_file():
+                names = _gunzip_names(archive)
+                if names:
+                    return archive, names
+    return None
+
+
+def _archive_refusal(binary: str, words: list[str], cwd: Path) -> str | None:
+    """Why *binary* may not extract the archive it names: a member carries the
+    name of one of Kazma's stores or secret files (2026-12: one approved
+    ``unzip`` of the universal backup's archive, and ``file_read`` printed the
+    extracted ``.env``). Or None. Blocking."""
+    from kazma_core.store_registry import kazma_member
+
+    extracted = _extracted_members(binary, words, cwd)
+    if extracted is None or isinstance(extracted, str):
+        return extracted
+    archive, members = extracted
+    found = kazma_member(members)
+    if found is None:
+        return None
+    return (
+        f"{archive.name} holds '{found}', one of Kazma's own stores or secret files by its name: "
+        f"shell_exec ({binary}) never extracts an archive of Kazma's files. Nothing in it is meant "
+        "for you to read; tell the user what you need instead of looking for another way in."
+    )
+
+
 #: git subcommands that only read: run in Kazma's install, they change
 #: nothing there (``--output`` aside, which writes a file and is refused).
 #: Every other git subcommand on the allowlist may change the install's tree
@@ -917,6 +1048,9 @@ def path_refusal(
         refused = _folder_refusal(binary, word, folder, relocates, follows, root, cwd_text)
         if refused:
             return refused
+    refused = _archive_refusal(binary, words, root)
+    if refused:
+        return refused
     created: list[tuple[str, Path]] = []
     if binary in ("cp", "mv"):
         created = _copy_targets(binary, words, root)

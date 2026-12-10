@@ -15,6 +15,7 @@
 - `docs/plans/DOCUMENTS_INDUSTRIAL_HARDENING_GOAL.md` — Documents hardening tracker (F01–F10, Q01–Q05): what is implemented, with evidence, and what stays open (independent review, the 48–72 h soak, Arabic OCR); handoff `docs/plans/DOCUMENTS_INDUSTRIAL_HANDOFF_2026-10-13.md`
 - `docs/plans/DOCUMENT_DOCS_REMEDIATION_GOAL.md` — Document docs remediation goal
 - `docs/plans/MEMORY_REMAINING.md` — Memory done vs later backlog
+- `docs/plans/EMBEDDER_LIGHT_2026-12.md` — Standard (bge-m3) and Light (the smaller embedding model setup offers): the five small candidates measured in English and Arabic, what Light loses, RAM, disk and speed
 - `docs/ARCHITECTURE_AND_SYSTEM_MAP.md` — Monorepo system map + remediation crosswalk
 - `docs/docs/reference/tools-catalog.md` — Built-in + native tools
 - `docs/docs/ops/production-checklist.md` — Production go-live checklist
@@ -23,6 +24,7 @@
 - `docs/audits/AUDIT_DEEP_STRUCTURE_2026-08-19.md` — Deep-structure audit (22 findings, change-impact map, CI recovery, Telegram desync §20)
 - `docs/audits/AUDIT_PRODUCTION_READINESS_2026-07-21.md` — Historical production audit (2026-07-21)
 - `docs/audits/CODEQL_TRIAGE_2026-11-26.md` — Every code-scanning alert open on 2026-11-26 (135): fixed, false positive with its reason, or the owner's; the list the owner dismisses from (section 66)
+- `docs/audits/CODEQL_TRIAGE_2026-12-06.md` — Every code-scanning alert open on 2026-12-06 (161): why 85 of 26 November's came back, the one real finding, and the 29 the owner dismisses (section 66)
 - `docs/audits/AUDIT_DOCUMENT_CERTIFICATION.md` — Document cert report (historical, 2026-08-11; not a current qualification — the current state is the hardening tracker above)
 - `docs/audits/AUDIT_{KNOWLEDGE,SWARM,MEMORY,SCHEDULED,TIME_TRAVEL}_2026-10-13.md` and their trackers `docs/plans/{KNOWLEDGE,SWARM,MEMORY,SCHEDULED,TIME_TRAVEL}_INDUSTRIAL_HARDENING_GOAL.md` — the 2026-10-13 audits of those areas (findings, AGENTS.md claims the code does not match, staged path) and the open remediation, one tracker per area, modelled on Documents
 - `docs/plans/HITL_GATE_REGISTRY_PLAN.md` — Gate registry (P6)

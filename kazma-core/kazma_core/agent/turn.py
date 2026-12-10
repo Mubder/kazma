@@ -89,11 +89,21 @@ async def peek_interrupt(graph: Any, config: dict[str, Any]) -> dict[str, Any] |
 
 
 async def _ainvoke(graph: Any, state: Any, cfg: dict[str, Any]) -> Any:
-    """The only ``graph.ainvoke`` in kazma_core production code."""
-    from kazma_core.agent.turn_workspace import turn_workspace
+    """Delegate to :func:`kazma_core.agent.task_driver.drive_turn`."""
+    from kazma_core.agent.task_driver import SurfaceProfile, TurnOutcome, TurnSink, drive_turn
 
-    async with turn_workspace(graph, state, cfg) as prepared:
-        return await graph.ainvoke(prepared, cfg)
+    _sink: TurnSink | None = None
+    tid = str((cfg.get("configurable") or {}).get("thread_id") or "")
+    outcome: TurnOutcome = await drive_turn(
+        graph=graph,
+        thread_id=tid,
+        graph_input=state,
+        config=cfg,
+        surface=SurfaceProfile(name="turn"),
+        sink=_sink,
+        enforce_budget=False,
+    )
+    return outcome.state
 
 
 async def _close_if_ui(

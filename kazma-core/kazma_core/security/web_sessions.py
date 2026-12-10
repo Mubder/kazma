@@ -10,6 +10,7 @@ import hashlib
 import logging
 import os
 import secrets
+import sqlite3
 import threading
 import time
 from typing import Any
@@ -30,10 +31,18 @@ __all__ = [
     "validate_session",
     "use_opaque_sessions",
     "purge_expired_sessions",
+    "keep_last_seen_at_stop",
 ]
 
 #: ConfigStore key prefix for session records.
 SESSION_KEY_PREFIX = "web_session."
+#: ConfigStore key holding when each live session was last used, by its
+#: record's key (Settings -> My account orders and dates the list by it).
+#: A key of its own, never written into a session's record: a write there
+#: racing a sign-out could bring the session back.
+LAST_SEEN_KEY = "web_session_seen"
+#: A session's use is kept again only when it moved by more than this.
+_SEEN_STEP_S = 60.0
 #: The user id a sign-in with the install's shared secret is given (the
 #: owner's), and the sessions of the owner's that carry none: the auto-login
 #: on this machine (or its local network) and a browser that sent the
@@ -58,6 +67,11 @@ _CACHE_MAX = 2048
 _cache: dict[str, tuple[float, dict[str, Any] | None]] = {}
 _revoked: dict[str, float] = {}  # key -> until: no reader may re-seed it
 _cache_lock = threading.Lock()
+# When each session was last presented in this process (time.time()), by
+# its record's key: noted on every resolve, no I/O; kept in the store by
+# _keep_last_seen (the session sweep, and keep_last_seen_at_stop at the
+# server's stop) and read with it by list_sessions.
+_seen: dict[str, float] = {}
 
 
 def _cache_get(key: str) -> tuple[bool, dict[str, Any] | None]:
@@ -133,11 +147,15 @@ def create_session(
     user_id: str | None = None,
     tenant_id: str | None = None,
     via: str | None = None,
+    device: dict[str, str] | None = None,
 ) -> str:
     """Mint a new opaque session id and persist its hash. Returns raw id for cookie.
 
     *via* says how an auto-login session came (``this_computer``,
     ``local_network``, ``secret_header``): the owner's session list shows it.
+    *device* is the browser and system it signed in from
+    (``session_device.device_of`` of the request's ``User-Agent``): two
+    codes from a fixed list, never the header's text.
 
     ``role`` is REQUIRED and has no default.
 
@@ -176,6 +194,14 @@ def create_session(
     }
     if via:
         payload["via"] = str(via)
+    if device:
+        from kazma_core.security.session_device import BROWSERS, SYSTEMS
+
+        browser, system = str(device.get("browser") or ""), str(device.get("os") or "")
+        if browser in {code for code, _ in BROWSERS}:
+            payload["browser"] = browser
+        if system in {code for code, _ in SYSTEMS}:
+            payload["os"] = system
     key = f"web_session.{_hash(sid)}"
     get_config_store().set(key, payload, category="auth")
     _cache_put(key, dict(payload))
@@ -211,7 +237,99 @@ def get_session_payload(session_id: str | None) -> dict[str, Any] | None:
             return None
     except (TypeError, ValueError):
         return None
+    _note_seen(key)
     return dict(raw)
+
+
+def _note_seen(key: str, when: float | None = None) -> None:
+    """Note that the session stored under *key* was just used. Memory only,
+    no I/O: every authenticated request resolves its session."""
+    with _cache_lock:
+        _seen.pop(key, None)
+        if len(_seen) >= _CACHE_MAX:
+            _seen.pop(next(iter(_seen)))
+        _seen[key] = time.time() if when is None else float(when)
+
+
+def _stored_last_seen() -> dict[str, float]:
+    from kazma_core.config_store import get_config_store
+
+    raw = get_config_store().get(LAST_SEEN_KEY)
+    out: dict[str, float] = {}
+    if isinstance(raw, dict):
+        for key, when in raw.items():
+            try:
+                out[str(key)] = float(when)
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
+def _last_seen(stored: dict[str, float]) -> dict[str, float]:
+    """The newer of the stored and this process's noted use, by key."""
+    with _cache_lock:
+        noted = dict(_seen)
+    merged = dict(stored)
+    for key, when in noted.items():
+        if when > merged.get(key, 0.0):
+            merged[key] = when
+    return merged
+
+
+def _keep_last_seen(step_s: float = _SEEN_STEP_S) -> int:
+    """Keep this process's noted uses in the store (:data:`LAST_SEEN_KEY`),
+    so a restart still knows when each session was last used, and drop the
+    entries of sessions that are gone. Runs with the session sweep and at
+    the server's stop (:func:`keep_last_seen_at_stop`); a use is kept when
+    it moved by more than *step_s*. Returns how many entries changed.
+    Blocking (the settings store)."""
+    from kazma_core.config_store import get_config_store
+
+    live = {key for key, _payload in _live_records()}
+    with _cache_lock:
+        noted = {key: when for key, when in _seen.items() if key in live}
+    changed = 0
+
+    def _update(current: Any) -> dict[str, float]:
+        nonlocal changed
+        changed = 0
+        base: dict[str, float] = {}
+        if isinstance(current, dict):
+            for key, when in current.items():
+                try:
+                    base[str(key)] = float(when)
+                except (TypeError, ValueError):
+                    changed += 1
+        out = {key: when for key, when in base.items() if key in live}
+        changed += len(base) - len(out)
+        for key, when in noted.items():
+            if when - out.get(key, 0.0) > step_s:
+                out[key] = when
+                changed += 1
+        return out
+
+    _update(get_config_store().get(LAST_SEEN_KEY))
+    if not changed:
+        return 0  # nothing new: no write
+    get_config_store().atomic_update(LAST_SEEN_KEY, _update, category="auth")
+    return changed
+
+
+def keep_last_seen_at_stop() -> int:
+    """Keep every use this process noted, at the server's stop.
+
+    The sweep keeps them only every six hours, so a reload put the session
+    list back up to six hours: the device used a moment before sat below one
+    idle all day. Every newer use is kept here (no step). Blocking (the
+    settings store): the stop calls it off the loop, bounded. A failure is
+    logged and the stop goes on: no sign-in is affected."""
+    from kazma_core.db.pg_helpers import store_errors
+
+    try:
+        return _keep_last_seen(step_s=0.0)
+    except (*store_errors(), KeyError, AttributeError):
+        logger.warning("[web_sessions] could not keep when each session was last used at the stop", exc_info=True)
+        return 0
 
 
 def validate_session(session_id: str | None) -> bool:
@@ -261,6 +379,12 @@ def purge_expired_sessions() -> int:
 
     if removed:
         logger.info("[web_sessions] purged %d expired session(s)", removed)
+    try:
+        _keep_last_seen()
+    except (sqlite3.Error, OSError, RuntimeError, ValueError, TypeError):
+        # The list then dates a session by the use this process noted, or
+        # its start: no sign-in is affected.
+        logger.warning("[web_sessions] could not keep when each session was last used", exc_info=True)
     return removed
 
 
@@ -325,26 +449,34 @@ def sessions_of_account(account_id: str) -> dict[str, Any]:
 
 def list_sessions(*, user_id: str = "", username: str = "", current: str | None = None,
                   actors: tuple[str, ...] = ()) -> list[dict[str, Any]]:
-    """The live web sessions of one signed-in person, newest first: when each
-    began and ends, and which is *current* (the raw cookie value).
+    """The live web sessions of one signed-in person: the *current* one (the
+    raw cookie value) first, then the most recently used. Each says when it
+    began, was last used (``last_active_at``; its start when no use is
+    known) and ends, and the browser and system it signed in from
+    (``browser``, ``os``: codes, empty when unknown).
 
     Settings -> Account listed ``account.sessions``, a key nothing wrote, so
     it always said "no active sessions" (2026-11 functional audit). Never the
     session id itself: ``id`` is the start of its hash."""
     mine = f"{SESSION_KEY_PREFIX}{_hash(str(current).strip())}" if current else ""
-    rows = [
-        {
+    seen = _last_seen(_stored_last_seen())
+    rows = []
+    for key, payload in _live_records():
+        if not _belongs_to(payload, user_id=user_id, username=username, actors=actors):
+            continue
+        started = float(payload.get("created_at") or 0)
+        rows.append({
             "id": key[len(SESSION_KEY_PREFIX):][:12],
             "platform": str(payload.get("actor") or "web"),
             "via": str(payload.get("via") or ""),
-            "started_at": float(payload.get("created_at") or 0),
+            "browser": str(payload.get("browser") or ""),
+            "os": str(payload.get("os") or ""),
+            "started_at": started,
+            "last_active_at": max(started, seen.get(key, 0.0)),
             "expires_at": float(payload.get("expires_at") or 0),
             "current": key == mine,
-        }
-        for key, payload in _live_records()
-        if _belongs_to(payload, user_id=user_id, username=username, actors=actors)
-    ]
-    return sorted(rows, key=lambda r: r["started_at"], reverse=True)
+        })
+    return sorted(rows, key=lambda r: (not r["current"], -r["last_active_at"], -r["started_at"]))
 
 
 def session_starts() -> list[dict[str, Any]]:
@@ -363,16 +495,48 @@ def revoke_user_sessions(*, user_id: str = "", username: str = "", keep: str | N
     from kazma_core.config_store import get_config_store
 
     kept = f"{SESSION_KEY_PREFIX}{_hash(str(keep).strip())}" if keep else ""
-    ended = 0
+    ended: list[dict[str, Any]] = []
     for key, payload in _live_records():
         if key == kept or not _belongs_to(payload, user_id=user_id, username=username, actors=actors):
             continue
         _cache_evict(key, revoked=True)
         get_config_store().delete(key)
-        ended += 1
+        ended.append(payload)
     if ended:
-        logger.info("[web_sessions] ended %d other session(s) of one user", ended)
-    return ended
+        logger.info("[web_sessions] ended %d other session(s) of one user", len(ended))
+    _tell_signed_out(ended, kept=bool(kept))
+    return len(ended)
+
+
+def _tell_signed_out(ended: list[dict[str, Any]], *, kept: bool) -> None:
+    """Tell ``spaces.departures`` whose sessions *ended* were: what those
+    sessions hold open -- a socket, a stream -- goes with them (2026-12: the
+    records went, and an open socket or stream went on working). *kept*: a
+    session of theirs stays. Whose a session is, is :func:`sessions_of_account`'s
+    answer, asked for each account. Only once Spaces is enforced: only then
+    is a socket or stream watched by its person. Blocking (the identity
+    store)."""
+    from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, spaces_enforced
+
+    if not ended or not spaces_enforced():
+        return
+    from kazma_core.spaces import departures, identity
+
+    try:
+        accounts = [OWNER_ACCOUNT_ID, *identity.read_registry()["accounts"]]
+    except identity.IdentityUnavailable:
+        logger.warning("[web_sessions] sessions were ended, but whose cannot be read: their open "
+                       "connections stay until they close or their person leaves")
+        return
+    whose: set[str] = set()
+    for account in dict.fromkeys(accounts):
+        try:
+            found = sessions_of_account(account)
+        except (LookupError, identity.IdentityUnavailable):
+            continue
+        if any(_belongs_to(payload, **found) for payload in ended):
+            whose.add(account)
+    departures.signed_out(whose, kept=kept)
 
 
 #: How the owner's auto-login sessions came by the peer address alone (the
@@ -391,7 +555,7 @@ def end_peer_trust_sessions() -> int:
     install's secret stays (it holds the key). Returns how many ended."""
     from kazma_core.config_store import get_config_store
 
-    ended = 0
+    ended: list[dict[str, Any]] = []
     for key, payload in _live_records():
         if str(payload.get("actor") or "") not in OWNER_SESSION_ACTORS:
             continue
@@ -399,10 +563,13 @@ def end_peer_trust_sessions() -> int:
             continue
         _cache_evict(key, revoked=True)
         get_config_store().delete(key)
-        ended += 1
+        ended.append(payload)
     if ended:
-        logger.warning("[web_sessions] ended %d auto-login session(s): everyone signs in now", ended)
-    return ended
+        logger.warning("[web_sessions] ended %d auto-login session(s): everyone signs in now", len(ended))
+    # The owner's sign-in with the secret may stand: their sockets connect
+    # again with it, and their streams go on.
+    _tell_signed_out(ended, kept=True)
+    return len(ended)
 
 
 def end_one_session(session_label_: str, *, user_id: str = "", username: str = "",
@@ -424,5 +591,8 @@ def end_one_session(session_label_: str, *, user_id: str = "", username: str = "
         _cache_evict(key, revoked=True)
         get_config_store().delete(key)
         logger.info("[web_sessions] ended one session of one user")
+        # Their other sessions may stand: their sockets connect again with
+        # those, and their streams go on.
+        _tell_signed_out([payload], kept=True)
         return True
     return False

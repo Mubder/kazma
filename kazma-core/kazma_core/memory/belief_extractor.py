@@ -24,6 +24,7 @@ import logging
 import re
 import sqlite3
 import time
+from collections.abc import Callable
 from typing import Any
 
 from kazma_core.memory.own_words import own_words
@@ -736,7 +737,7 @@ def _close_replaced_entry(entry: dict[str, Any], clean: dict[str, Any], method: 
 
 def _apply_ending(clean: dict[str, Any], replaced: dict[str, Any] | None, method: str, *, conn: Any,
                   ops_conn: Any, tenant_id: str, now: float | None, session_id: str | None, turn: int | None,
-                  user_text: str | None, stats: dict[str, Any]) -> None:
+                  user_text: str | None, stats: dict[str, Any], turn_uid: str = "") -> None:
     """A fact this turn says stopped being true (``"ended": true``; the
     memory framework audit's part C2, retractions): the held fact it names,
     else the current fact of the same subject, name and value, is ended
@@ -752,13 +753,13 @@ def _apply_ending(clean: dict[str, Any], replaced: dict[str, Any] | None, method
         stats["ended_unknown"] = stats.get("ended_unknown", 0) + 1
         return
     result = end_belief(conn, target, tenant_id=tenant_id, extraction_method=method, now=now, ops_conn=ops_conn,
-                        source_session=session_id, source_turn=turn)
+                        source_session=session_id, source_turn=turn, source_turn_uid=turn_uid)
     stats["actions"].append(result)
     if result.get("action") == "ended":
         stats["ended"] = stats.get("ended", 0) + 1
     elif result.get("blocked") and user_text and changes.record_pending_end(
             conn, tenant_id=tenant_id, belief_id=target, user_text=user_text, session=session_id, turn=turn,
-            now=now):
+            now=now, turn_uid=turn_uid):
         stats["end_asked"] = stats.get("end_asked", 0) + 1
 
 
@@ -979,6 +980,25 @@ def _kazmas_reading(belief: dict[str, Any]) -> bool:
     return bool(belief.get("reading"))
 
 
+def _said_now(text: str) -> Callable[[int], bool]:
+    """Whether the word at a character offset of *text* is said of the
+    present (``clause_subject.asserted``, the test the Arabic pass asks
+    too): "I wish I live in Dubai" filed Dubai until 2026-12."""
+    from bisect import bisect_right
+
+    from kazma_core.memory.clause_subject import _TOKEN_RE, asserted
+
+    tokens = list(_TOKEN_RE.finditer(text))
+    starts = [t.start() for t in tokens]
+    stated = asserted([t.group(0) for t in tokens])
+
+    def said(at: int) -> bool:
+        k = bisect_right(starts, at) - 1
+        return k < 0 or stated[k]
+
+    return said
+
+
 def extract_beliefs_heuristic(user_text: str) -> list[dict[str, Any]]:
     """Cheap offline belief extraction (no LLM call).
 
@@ -1017,8 +1037,9 @@ def extract_beliefs_heuristic(user_text: str) -> list[dict[str, Any]]:
                     r"|[\u0621-\u064a\u0671-\u06d3]+(?:\s+[\u0621-\u064a\u0671-\u06d3]+){0,2})", re.IGNORECASE), "prefers"),
         (re.compile(r"\b[Ii](?:'m| am) allergic to\s+([a-z][a-zA-Z]+(?:\s+[a-z][a-zA-Z]+){0,2})", re.IGNORECASE), "allergy"),
     ]
+    said_now = _said_now(text)
     for pat, kind in patterns:
-        m = pat.search(text)
+        m = next((found for found in pat.finditer(text) if said_now(found.start())), None)
         if not m:
             continue
         if kind == "name":
@@ -1095,6 +1116,7 @@ async def extract_and_apply_beliefs(
     extraction_method: str | None = None,
     ignore_filler: bool = False,
     said_by: str | None = None,
+    turn_uid: str = "",
 ) -> dict[str, Any]:
     """ASYNC extraction pipeline — turns conversation into bi-temporal beliefs.
 
@@ -1129,11 +1151,15 @@ async def extract_and_apply_beliefs(
         stats=stats,
         session_id=session_id,
         turn=turn,
+        turn_uid=turn_uid,
         tenant_id=tenant_id,
         cfg=cfg,
         extraction_method=extraction_method,
         user_text=user_text,
         said_by=said_by,
+        # The turn's reply; no turn before is known here.
+        answer_text=assistant_text,
+        previous=None,
     )
 
 
@@ -1273,7 +1299,7 @@ def _held_back_by_auto_store(clean: dict[str, Any], method: str, cfg: dict[str, 
 
 def _put_to_the_user(
     primary_conn, action: dict[str, Any], clean: dict[str, Any], *, user_text: str, tenant_id: str,
-    session_id: str | None, turn: int | None, now: float | None, stats: dict[str, Any],
+    session_id: str | None, turn: int | None, now: float | None, stats: dict[str, Any], turn_uid: str = "",
 ) -> None:
     """The model's reading *clean* (``mutate_belief`` answered *action*) put
     to the user: a question when the trust gate refused it over a fact the
@@ -1286,11 +1312,12 @@ def _put_to_the_user(
         if action.get("blocked") == "lower_trust_source":
             recorded = changes.record_pending(primary_conn, tenant_id=tenant_id, refused=action,
                                               new_value=clean["object"], user_text=user_text,
-                                              session=session_id, turn=turn, now=now)
+                                              session=session_id, turn=turn, now=now, turn_uid=turn_uid)
         elif action.get("action") != "noop" and not action.get("blocked") and action.get("belief_id"):
             recorded = changes.record_first_reading(primary_conn, tenant_id=tenant_id, written=action,
                                                     predicate=clean["predicate"], new_value=clean["object"],
-                                                    user_text=user_text, session=session_id, turn=turn, now=now)
+                                                    user_text=user_text, session=session_id, turn=turn, now=now,
+                                                    turn_uid=turn_uid)
         else:
             return
     except sqlite3.OperationalError as exc:
@@ -1316,8 +1343,63 @@ def _tells_an_undated_event(clean: dict[str, Any], named: str, user_text: str) -
     return clean["predicate_type"] == "set" and not _SAYS_A_NAME_RE.search((user_text or "").replace("’", "'"))
 
 
+def _about_a_person(clean: dict[str, Any]) -> tuple[bool, str]:
+    """``(whether *clean* is about the user or a member, the words that must
+    be theirs)``: its value, or its subject when the value is the person
+    ("dana sister_of user": "dana")."""
+    from kazma_core.memory.speakers import is_member_entry
+
+    subject, value = str(clean.get("subject") or ""), str(clean.get("object") or "")
+
+    def _person(name: str) -> bool:
+        return name == "user" or is_member_entry(name)
+
+    probe = subject.replace("_", " ") if _person(value) and not _person(subject) else value
+    return _person(subject) or _person(value), probe
+
+
+def _said_by_the_user(clean: dict[str, Any], method: str, user_text: str, stats: dict[str, Any],
+                      names: Any = (), *, answer_text: str | None = None,
+                      previous: tuple[str, str] | None = None) -> str | None:
+    """*method*, or None when the model pass's fact about the user or a
+    member is not filed (2026-12).
+
+    The outside stamp is a turn's own, one turn back for the deep pass: a
+    later turn whose reply repeats a page the chat read earlier ("the page
+    says you live in Paris") was unstamped, and the model's reading of the
+    reply was filed as a fact about the user. The model pass's fact about a
+    person (not an event, not an ending, which file no new value) is filed
+    when the user's own words of this turn or the one before hold its value
+    (``outside_source.users_words_hold``: own words, whole words, the prefix
+    rule, in either language); never when only Kazma's replies hold it --
+    this turn's (*answer_text*) or the turn before's (*previous*: its message
+    and reply; ``outside_source.text_holds``). A value neither holds is the
+    model's reading of the user's own words ("I'm diabetic": diabetes), filed
+    as before. Asked on a turn that read no outside text (a stamped turn is
+    :func:`_outside_method`'s); the quick pass reads the user's words only,
+    and is not asked."""
+    from kazma_core.memory.event_text import is_event_name
+    from kazma_core.memory.outside_source import text_holds, users_words_hold
+    from kazma_core.memory.provenance import LLM_INFERRED
+
+    if method != LLM_INFERRED or clean.get("ended") or clean.get("event"):
+        return method
+    if clean.get("predicate_type") == "set" and is_event_name(str(clean.get("predicate") or "")):
+        return method
+    about, probe = _about_a_person(clean)
+    if not about:
+        return method
+    before, before_answer = previous or ("", "")
+    if users_words_hold(probe, user_text, names=names) or users_words_hold(probe, before, names=names):
+        return method
+    if any(text_holds(probe, text, names=names) for text in (answer_text, before_answer)):
+        stats["not_the_users_words"] = stats.get("not_the_users_words", 0) + 1
+        return None
+    return method
+
+
 def _outside_method(clean: dict[str, Any], method: str, user_text: str, stats: dict[str, Any],
-                    sources: list[str] | None = None) -> str | None:
+                    sources: list[str] | None = None, names: Any = ()) -> str | None:
     """The source *clean* is filed with when its turn read outside text, or
     None when it is not filed (the memory poisoning fix, 2026-12-01).
 
@@ -1328,20 +1410,15 @@ def _outside_method(clean: dict[str, Any], method: str, user_text: str, stats: d
     the user's own words hold its value (``users_words_hold``); a fact about
     the user or a member they do not hold is not filed, whatever the model
     read, and any other fact is ``outside_text``. An unstamped turn is as
-    before."""
+    before (its model-pass facts are :func:`_said_by_the_user`'s). *names*:
+    the space's people's names (a word that is one of them is never a prefix
+    and a tail, ``outside_source.users_words_hold``)."""
     from kazma_core.memory.outside_source import OUTSIDE_TEXT, holds_outside, users_words_hold
-    from kazma_core.memory.speakers import is_member_entry
 
     if not sources and not holds_outside(user_text):
         return method
-    subject, value = str(clean.get("subject") or ""), str(clean.get("object") or "")
-
-    def _person(name: str) -> bool:
-        return name == "user" or is_member_entry(name)
-
-    about_user = _person(subject) or _person(value)
-    probe = subject.replace("_", " ") if _person(value) and not _person(subject) else value
-    if users_words_hold(probe, user_text):
+    about_user, probe = _about_a_person(clean)
+    if users_words_hold(probe, user_text, names=names):
         return method
     if about_user:
         stats["outside_text"] = stats.get("outside_text", 0) + 1
@@ -1351,7 +1428,8 @@ def _outside_method(clean: dict[str, Any], method: str, user_text: str, stats: d
 
 def _filed(clean: dict[str, Any], named: str, method: str, *, people: Any, said_by: str | None, user_text: str,
            now: float | None, held: list[dict[str, Any]] | None, stats: dict[str, Any],
-           outside: list[str] | None = None) -> str | None:
+           outside: list[str] | None = None, answer_text: str | None = None,
+           previous: tuple[str, str] | None = None) -> str | None:
     """*clean* as it is filed: with its day, under *named* (Kazma's name for
     it) unless it is an event, in the user's spelling and -- in a shared
     space -- under the member it is about. The source it is filed with, or
@@ -1367,9 +1445,15 @@ def _filed(clean: dict[str, Any], named: str, method: str, *, people: Any, said_
     from kazma_core.memory import fact_days
     from kazma_core.memory.event_text import is_event_name
     from kazma_core.memory.fact_names import users_predicate
+    from kazma_core.memory.outside_source import holds_outside
     from kazma_core.memory.speakers import is_member_entry
 
-    method = _outside_method(clean, method, user_text, stats, outside)
+    method = _outside_method(clean, method, user_text, stats, outside, names=people.all_names())
+    if method is not None and not outside and not holds_outside(user_text):
+        # A turn that read no outside text: the model's fact about a person
+        # only Kazma's replies hold is not filed (2026-12).
+        method = _said_by_the_user(clean, method, user_text, stats, people.all_names(), answer_text=answer_text,
+                                   previous=previous)
     if method is None:
         return None
     _read_days(clean, now, user_text)
@@ -1430,6 +1514,7 @@ def _apply_beliefs_to_v2(
     stats: dict[str, Any] | None = None,
     session_id: str | None = None,
     turn: int | None = None,
+    turn_uid: str = "",
     tenant_id: str | None = None,
     cfg: dict[str, Any] | None = None,
     extraction_method: str | None = None,
@@ -1440,8 +1525,15 @@ def _apply_beliefs_to_v2(
     not_again: set[tuple[str, ...]] | None = None,
     held: list[dict[str, Any]] | None = None,
     outside: list[str] | None = None,
+    answer_text: str | None = None,
+    previous: tuple[str, str] | None = None,
 ) -> dict[str, Any]:
     """Sync helper: fence + entity-resolve + mutate a list of raw beliefs.
+
+    *answer_text* is the turn's reply and *previous* the turn before (its
+    message and reply), which the deep pass was shown: the model's fact
+    about a person only the replies hold, never the user's own words, is not
+    filed (``_said_by_the_user``).
 
     *held* is the numbered facts the deep pass was shown (``memory.held_facts``):
     a fact that says it ``replaces`` one about the same subject goes by its
@@ -1526,7 +1618,7 @@ def _apply_beliefs_to_v2(
         # beside the user's "lives_in" (``fact_names``, F4).
         clean["subject"], named = users_names(clean.get("subject"), clean["predicate"])
         _method = _filed(clean, named, _method, people=people, said_by=said_by, user_text=user_text, now=now,
-                         outside=outside,
+                         outside=outside, answer_text=answer_text, previous=previous,
                          held=held, stats=stats)
         if _method is None:
             stats["rejected"] += 1
@@ -1550,7 +1642,8 @@ def _apply_beliefs_to_v2(
             # It stopped being true: the fact it names is ended, never written
             # anew (the memory framework audit's part C2, retractions).
             _apply_ending(clean, replaced, _method, conn=primary_conn, ops_conn=ops_conn, tenant_id=tenant_id,
-                          now=now, session_id=session_id, turn=turn, user_text=user_text, stats=stats)
+                          now=now, session_id=session_id, turn=turn, user_text=user_text, stats=stats,
+                          turn_uid=turn_uid)
             continue
         # Resolve entities through the 3-tier cascade (Tier-2 vector active).
         # Payload objects (status strings, paths) must NOT be minted as
@@ -1624,6 +1717,8 @@ def _apply_beliefs_to_v2(
             tenant_id=tenant_id,
             source_session=session_id,
             source_turn=turn,
+            source_question=user_text,
+            source_turn_uid=turn_uid,
             cfg=cfg,
             subject_id=subject_id,
             now=now,
@@ -1647,7 +1742,7 @@ def _apply_beliefs_to_v2(
         # Rotterdam"), never a question.
         if clean["subject"] == "user" and user_text and _method == "llm_inferred" and not clean.get("event"):
             _put_to_the_user(primary_conn, action, clean, user_text=user_text, tenant_id=tenant_id,
-                             session_id=session_id, turn=turn, now=now, stats=stats)
+                             session_id=session_id, turn=turn, now=now, stats=stats, turn_uid=turn_uid)
         if private:
             continue
         # Ego-graph: every non-hub subject must reach ``user``. Payload-only
@@ -1693,6 +1788,7 @@ def extract_and_apply_beliefs_sync(
     private: bool = False,
     said_by: str | None = None,
     outside: list[str] | None = None,
+    turn_uid: str = "",
 ) -> dict[str, Any]:
     """SYNC extraction pipeline (heuristic only — NO LLM, NO httpx).
 
@@ -1731,6 +1827,7 @@ def extract_and_apply_beliefs_sync(
         stats=stats,
         session_id=session_id,
         turn=turn,
+        turn_uid=turn_uid,
         tenant_id=tenant_id,
         cfg=cfg,
         extraction_method=extraction_method,

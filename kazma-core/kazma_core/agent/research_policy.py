@@ -26,6 +26,7 @@ __all__ = [
     "should_prefer_pipeline",
     "extract_topic_hint",
     "has_extractable_topic",
+    "research_on_here",
 ]
 
 # Injected into product knowledge / tool guidance.
@@ -52,18 +53,30 @@ _DEEP_RE = re.compile(
     r"comprehensive\s+(research|analysis)|"
     r"full\s+report\s+(on|about)|research\s+paper|in[- ]depth|"
     r"write\s+a\s+(report|paper)\s+(on|about)|investigate\s+deeply|"
-    r"/research\s+deep"
+    r"/research\s+deep|"
+    # Arabic, Gulf and MSA (review of b8814f3ce, M2: "ابحث بعمق في ..." was
+    # general chat): "بعمق" (in depth), "بحث معمّق / شامل / مفصّل", "تقرير
+    # شامل عن", "دراسة شاملة عن".
+    r"بعمق|بحث[اً]*\s+(?:معمّ?ق[اً]*|شامل[اً]*|مفصّ?ل[اً]*)|"
+    r"تقرير[اً]*\s+(?:شامل[اً]*|مفصّ?ل[اً]*|كامل[اً]*)\s+(?:عن|حول)|"
+    r"دراسة\s+(?:شاملة|معمّ?قة)\s+(?:عن|حول)"
     r")",
     re.I,
 )
 
 # Non-deep research as an *ask* at the start of the utterance, not a
-# mention in product copy ("runs research", "research on demand").
+# mention in product copy ("runs research", "research on demand"). Arabic
+# beside English (M2): "ابحث / ابحثي في ..." (MSA), "دوّر لي على ...",
+# "شوف لي ..." (Gulf), "تحرّى عن ...", "استقصِ ...", after an optional "من
+# فضلك / لو سمحت / ممكن / تقدر".
+_AR_POLITE = r"(?:(?:من\s+فضلك|لو\s+سمحت|ممكن|تقدر|أبي|ابي|أبغى|ابغى)\s+)?"
 _RESEARCH_ASK_RE = re.compile(
     r"(?is)\A(?:please\s+|can\s+you\s+|could\s+you\s+)?"
     r"(?:research|investigate|look\s+up|find\s+out)\b"
     r"|\b(?:what\s+do\s+sources|survey|literature|compare\s+vendors|"
-    r"market\s+analysis)\b",
+    r"market\s+analysis)\b"
+    r"|\A" + _AR_POLITE + r"(?:[اإأ]?بحث\w*|تبحث\w*|دوّ?ر\s+(?:لي\s+)?(?:على|عن)|"
+    r"شوف\s+لي|تحرّ?[ىي]\s+عن|استقص\w*)(?:\s|$)",
 )
 
 
@@ -122,6 +135,10 @@ _TOPIC_STRIP = re.compile(
     r"in[- ]depth\s+(research|analysis)\s+(on|about)|"
     r"research(\s+on)?|investigate(\s+(on|about))?"
     r"|\s*/research(\s+deep)?\s*"
+    # Arabic (M2): "ابحث (بعمق) في / عن / حول", "بحث معمّق عن", "دوّر لي على".
+    r"|بحث[اً]*\s+(?:معمّ?ق[اً]*|شامل[اً]*|مفصّ?ل[اً]*)(?:\s+(?:في|عن|حول))?"
+    r"|" + _AR_POLITE + r"(?:[اإأ]?بحث\w*|تبحث\w*)(?:\s+بعمق)?(?:\s+(?:في|عن|حول))?"
+    r"|دوّ?ر\s+(?:لي\s+)?(?:على|عن)"
     r")\s*[:\-]?\s*",
     re.I,
 )
@@ -188,12 +205,32 @@ def has_extractable_topic(text: str) -> bool:
     return bool(stripped) and stripped != t.strip(" .,:;-")
 
 
-def deep_research_route_hint(user_text: str) -> str | None:
+def research_on_here() -> bool:
+    """Whether the person of the work bound now may have research done
+    (Spaces S2-11: their Research feature; True where no rule applies).
+    Unreadable grants: False -- nothing pushes research then. Blocking (one
+    identity read): call it off the loop."""
+    from kazma_core.spaces import features
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    try:
+        grants = features.grants_here()
+    except IdentityUnavailable:
+        return False
+    return grants is None or grants.has("research")
+
+
+def deep_research_route_hint(user_text: str, *, research_on: bool) -> str | None:
     """First-turn system hint when the user asked for deep/comprehensive research.
 
     Soft routing (default): prefer ``run_research_pipeline`` over ad-hoc search.
-    Disable with ``KAZMA_RESEARCH_ROUTE=0``.
+    Disable with ``KAZMA_RESEARCH_ROUTE=0``. Nothing when *research_on* is
+    False -- the person's Research is off, or the pipeline tool is not
+    offered this turn: its "fall back to manual multi-hop" was exactly the
+    stand-in the feature-off note forbids (review of b8814f3ce, M3).
     """
+    if not research_on:
+        return None
     mode = (os.environ.get("KAZMA_RESEARCH_ROUTE") or "soft").strip().lower()
     if mode in ("0", "off", "false", "no"):
         return None
@@ -216,10 +253,12 @@ def should_prefer_pipeline(
     messages: list[dict[str, Any]],
     tool_names_this_turn: list[str],
     *,
+    research_on: bool,
     already_nudged: bool = False,
 ) -> str | None:
-    """If deep intent and model multi-hops without pipeline, nudge once."""
-    if already_nudged:
+    """If deep intent and model multi-hops without pipeline, nudge once.
+    Nothing when the person's Research is off (*research_on*, M3)."""
+    if already_nudged or not research_on:
         return None
     mode = (os.environ.get("KAZMA_RESEARCH_ROUTE") or "soft").strip().lower()
     if mode in ("0", "off", "false", "no"):
@@ -245,29 +284,22 @@ def should_prefer_pipeline(
 
 
 def _last_user_text(messages: list[dict[str, Any]]) -> str:
-    for m in reversed(messages or []):
-        if m.get("role") == "user":
-            c = m.get("content")
-            if isinstance(c, str):
-                return c
-            if isinstance(c, list):
-                parts = [
-                    str(p.get("text", ""))
-                    for p in c
-                    if isinstance(p, dict) and p.get("type") == "text"
-                ]
-                return " ".join(parts)
-    return ""
+    from kazma_core.agent.plan_fence import latest_person_text
+
+    return latest_person_text(messages)
 
 
 def should_nudge_more_sources(
     messages: list[dict[str, Any]],
     tool_names_this_turn: list[str],
     *,
+    research_on: bool,
     already_nudged: bool = False,
 ) -> str | None:
-    """Return a system nudge string if research is too shallow, else None."""
-    if already_nudged:
+    """Return a system nudge string if research is too shallow, else None.
+    Nothing when the person's Research is off (*research_on*, M3): more
+    sources by hand is the stand-in the feature-off note forbids."""
+    if already_nudged or not research_on:
         return None
     user = _last_user_text(messages)
     if not is_research_intent(user):

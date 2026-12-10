@@ -25,6 +25,7 @@ import pytest
 from kazma_core.agent.tool_refusal import KnownEffectError, RefusedBeforeEffect
 from kazma_core.safety import git_tree_writes as gtw
 from kazma_core.safety import shell_paths
+from tests._source_segment import source_segment
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER = "safety:\n  hitl:\n    enabled: true\n"
@@ -250,7 +251,8 @@ def _tree_changing_argvs():
         for path in (ROOT / root).rglob("*.py"):
             if "tests" in path.parts:
                 continue
-            tree = ast.parse(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            tree = ast.parse(text)
             for func in ast.walk(tree):
                 if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     continue
@@ -262,7 +264,7 @@ def _tree_changing_argvs():
                         continue
                     words = {e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)}
                     if words & _TREE_WORDS:
-                        yield path.relative_to(ROOT).as_posix(), func, ast.get_source_segment(path.read_text(encoding="utf-8"), func) or ""
+                        yield path.relative_to(ROOT).as_posix(), func, source_segment(text, func) or ""
 
 
 def test_every_tree_changing_git_command_is_checked():
@@ -279,5 +281,5 @@ def test_control_the_gate_finds_an_unchecked_one(tmp_path):
     planted = 'async def bring(cwd):\n    await run(["git", "checkout", "x"], cwd=cwd)\n'
     tree = ast.parse(planted)
     func = tree.body[0]
-    source = ast.get_source_segment(planted, func) or ""
+    source = source_segment(planted, func) or ""
     assert not any(check in source for check in _CHECKS)

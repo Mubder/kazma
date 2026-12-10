@@ -1,8 +1,7 @@
 """Whether the work running now was started under ``/unrestricted``.
 
-``/unrestricted`` (``long_task.enable_long_task(unified=True)``) is the
-owner's "no limits" switch for one chat: mission budgets and no approval
-cards. Work the chat starts elsewhere -- a swarm task it dispatches -- runs
+``/unrestricted`` stores the Unrestricted task preset for one chat
+(``task_preset``) and arms YOLO (``safety.yolo``, its own expiry). Work the chat starts elsewhere -- a swarm task it dispatches -- runs
 in another task, where the chat's thread is not bound, so the answer is
 carried in two ways:
 
@@ -45,19 +44,20 @@ _BOUND: ContextVar[bool | None] = ContextVar("kazma_unrestricted", default=None)
 
 
 def _thread_is_unrestricted(thread_id: str | None) -> bool:
-    """The chat *thread_id* has ``/unrestricted`` on now (not paused, not
-    expired). Reads the settings store: call it off the event loop."""
+    """The chat *thread_id* has the Unrestricted preset now.
+
+    Reads the settings store: call it off the event loop."""
     if not thread_id:
         return False
     try:
-        from kazma_core.agent.long_task import long_task_status
+        from kazma_core.agent.task_preset import chat_preset
 
-        status = long_task_status(thread_id)
+        preset = chat_preset(thread_id)
     except (RuntimeError, OSError, ValueError, LookupError, TypeError) as exc:  # a store that cannot answer: "no"
         logger.warning("[unrestricted] could not read thread %s: %s", thread_id, type(exc).__name__,
                        exc_info=True)
         return False
-    return bool(status.get("active") and status.get("unified"))
+    return preset == "unrestricted"
 
 
 def is_unrestricted() -> bool:

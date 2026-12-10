@@ -80,8 +80,17 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
 - **Gates judge `request_path.judged_path`**, the path the router serves,
   never `request.url.path` (a decoded `%3F`/`%23` cut it short); a decoded
   `?` or `#` in a path is refused (`tests/test_gates_judge_the_routed_path.py`).
-  The login throttle groups IPv6 by /64 and keeps 4,096 keys at most; every
-  refused local sign-in costs one full PBKDF2. `.local`, `.lan` and `.test`
+  The login throttle groups IPv6 by /64 (`rate_limit.address_key`) and
+  keeps 4,096 keys a table at most; every refused local sign-in costs one
+  full PBKDF2. Since 2026-12 (`tests/test_login_tables_bounded.py`): a read
+  of a window never adds a key; a full table drops stale keys, then keys
+  below half their limit, and never one at or near it (the new key is
+  refused instead, `_reserve`); a request with no password and no secret
+  counts nowhere; a name is counted only with a password. The per-account
+  window holds real accounts only (`platform_rbac.get_user`), and a name
+  with no account is counted alike in a decoy table, so made-up names can
+  neither erase a member's window nor tell which names exist. Every
+  `len(...)` against a MAX on the sign-in path is declared there with why. `.local`, `.lan` and `.test`
   names are this machine only when `KAZMA_AUTOLOGIN_HOSTS` lists them.
 
 **B. HITL default-denies.**
@@ -148,7 +157,7 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
   (host, user, path) are refused with a 400 — a stored password is never
   moved to a URL someone just typed (`tests/test_url_password_round_trip.py`).
 - **A credential phrase is masked by its value's shape** (`errors.py`, both
-  languages, 2026-11-28). One rule, in `hide_prose_secrets`, which
+  languages, 2026-11-28). One rule, in `redact_prose_secrets`, which
   `redact_secrets` and `mask_urls_in_text` (the log writer) both call. A
   colon, an equals sign, or a fullwidth colon (`：`) masks the next token,
   and that value may sit on the next line, so a log line `password: …`,
@@ -164,19 +173,53 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
   form, is any whitespace but a line break, so a no-break space (U+00A0,
   U+202F) still joins the words and a line break stops those forms. A bare
   English `password` / `secret` / `api_key` leaves a four-digit year (`The
-  secret 2024 plan`). English `PIN` is case-sensitive and masks only after
-  a separator or four or more digits (`PIN: …`, `PIN 4821`); `workspace
-  pin skipped`, `turn-model pin=…`, and `Pin this chat to the sidebar`
-  stay. The Arabic PIN labels (`الرقم السري`, `رمز المرور`) mask the next
-  word whatever it is. `the password is required`, `Reset the password on
-  3 machines`, and `كلمة المرور لازم تكون طويلة` stay. A JSON member whose
-  key is a credential label is the same rule, in either language, so the
-  log writer masks it. `redact_secrets` masks `token: expired`; the phrase
-  masker (`hide_prose_secrets`, and so `mask_urls_in_text` and a summary)
-  keeps that unquoted form. The patterns are string literals on
-  `re.compile` (the regex sweep cannot see a concatenation) and
-  possessive, after the URL-userinfo alternative took minutes on a long
-  run of letters. Gate: `tests/test_credential_phrases_masked.py`.
+  secret 2024 plan`). `PIN` in capitals masks after any separator or
+  before four or more digits (`PIN: …`, `PIN=…`, `PIN 4821`, `PIN is
+  4821`); `pin` in any case masks after a colon (`pin: …`, `Pin：…`) or
+  before four or more digits (`pin 4821`, `pin=4821`, `my pin is 4821`),
+  and so do `pin code` / `pin_code` / `pin-code` and `db_pin`, 2026-12-06.
+  `workspace pin skipped`, `turn-model pin=<model>`, `pin the issue`, `pin
+  code is required`, and `Pin this chat to the sidebar` stay; `pin: true`
+  is masked (a colon after `pin` is the label's own form). A value is never
+  the next key with its own separator and its value after a blank
+  (`errors._NOT_A_KEY`, every value position in both languages and
+  `token:`): `db:\n  pin:\n  password: X` took `password:` as the PIN and
+  showed `X` (the review of fb805d1cf; main did the same after `PIN:` and
+  `secret:`), so did `secret:\n  db_password: X` and `secret: {"token":
+  "X"}`; refused, the key's own phrase masks its value, and `password:X`
+  is still one value. A URL password with an empty user (`redis://:pw@h`)
+  is masked by `redact_secrets` as by `mask_urls_in_text`. The Arabic PIN labels (`الرقم السري`, `رمز المرور`) mask
+  the next word whatever it is. `the password is required`, `Reset the
+  password on 3 machines`, and `كلمة المرور لازم تكون طويلة` stay. A
+  member whose key is a credential label is the same rule, in either
+  language, so the log writer masks it: quoted the JSON way or the Python
+  way (`{'password': '…'}`, a dict a log line printed), its value read past
+  an escaped quote (`"ab\"…"`) up to the next label and separator (so
+  `"a\" secret: b"Tail` stays two phrases), and a member of JSON inside a JSON string
+  (`{\"password\": \"…\"}`, a tool's arguments in a logged payload); a
+  value with no closing quote of its own ends at the next quote, as
+  before. Every masker the census finds (`test_token_shapes_masked.PROBES`)
+  is fed each phrase form in both languages: `pg_bridge._redact` read token
+  shapes only, the settings backup read an inner JSON key in English only,
+  and the settings change log masked after `repr` had doubled a backslash
+  (2026-12-06). Kept on purpose, not fixed (the review row of 28 November
+  listed them): a three-piece compound after a bare label (`password
+  reset-link-sent to the user`) is still masked, because it has the shape
+  of `password long-value-here`; the first word on the line after a bare
+  `password:` (`Missing password:\nPlease retry`) is still masked, because
+  it has the shape of a value on the next line. Unmasking either would
+  unmask a secret of that shape. A plain word after `is` / `هي` or with no
+  separator (`password is sunshine`, `كلمة المرور هي شمس`) is still not
+  masked, in either language, because its shape is an ordinary word's
+  (`the password is required`). `redact_secrets` masks
+  `token: expired`; the phrase masker (`redact_prose_secrets`, and so
+  `mask_urls_in_text` and a summary) keeps that unquoted form. The patterns
+  are built with `+` from module string constants (each label group, the
+  guard, the member value written once; the regex sweep reads them as the
+  strings they make) and possessive, after the URL-userinfo alternative
+  (then a concatenation the sweep could not read) took minutes on a long
+  run of letters (fixed on main by c6740be0b, 28 November). Gate:
+  `tests/test_credential_phrases_masked.py`.
 
 **E. Nothing blocking on the event loop; nothing fire-and-forget.**
 - A sync `sqlite3.connect` inside `async def` pins the loop that serves
@@ -188,6 +231,34 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
   `loop.create_task` in product code (including `ops_alerts._dispatch`)
   is the same class of bug — prefer `spawn_background`.
 - CI: `test_no_blocking_db_driver_in_async`, `test_no_bare_create_task`.
+- **A coroutine run from sync code runs where no loop runs** (2026-12-05).
+  uvicorn's factory calls `create_app()` on the server's loop thread while
+  that loop runs, so sync code reached from the start (or from anything on
+  a loop's thread) cannot run a loop of its own: `asyncio.run` and
+  `asyncio.Runner` raise "Cannot run the event loop while another loop is
+  running". The second lock's proof made LangGraph's tables that way and
+  never armed at a real start (the command line's `prove`, with no loop,
+  held). Product code runs a coroutine from sync code through
+  `kazma_core.eventloop.run_coroutine_sync` (on this thread with no loop
+  here, else on a thread of its own, joined, the caller's context copied
+  in; `selector=True` for psycopg); a sync function that must run where no
+  loop runs goes through `run_where_no_loop` (the start's arming). Both
+  still block the caller: an async body awaits the coroutine, or
+  `to_thread`. What the work would have left running on the caller's loop
+  goes there: `eventloop.calling_loop()` names it, and `ops_alerts._dispatch`
+  hands its delivery task to it with `call_soon_threadsafe` (the arming's
+  alert went to a delivery thread before the chat bus was connected; the
+  review of 1146b4148). Never `nest_asyncio`, and never `run_coroutine_threadsafe`
+  onto the loop of the thread that then waits for it (the offsite copy
+  waited 2100 s for itself). Gate: `tests/test_loops_from_sync_code.py`
+  finds every `asyncio.run`, `asyncio.Runner`, `new_event_loop`,
+  `run_until_complete` and `run_forever` in the packages, by any import
+  name, and holds each to the helper, the `kazma` command's package (no
+  other package imports it), a declared entry point (`main()` no package
+  calls, or a `__main__` block) or a declared loop thread, each with its
+  reason; it also refuses an async body that calls either helper. Controls:
+  the reference's old maker, every alias shape, a `main` a server module
+  imports.
 - **A cancelled task is waited for with a bound** (`kazma_core/bounded_cancel.py`,
   2026-10-23). A cancel that lands while anyio reads an httpx socket is
   sometimes absorbed (3.11 + selector loop, 3 in 4,000), and a loop that
@@ -269,7 +340,16 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
   reaches a `return`, `raise`, `yield` or `*Response(...)`, also through a
   local value; Kazma's refusal classes and one site are declared with why,
   a declaration that excuses nothing fails, planted old shapes as the
-  negative control.
+  negative control. The same walker reads every function a Backup page
+  route (`/api/settings/backup...`) reaches in `kazma_core.backup`
+  (2026-12-06: `restic_repo.remote_writable` and `_run` answered
+  `f"... would not run: {exc}"` to the Tests; now `restic_repo._not_run`:
+  Kazma's words for a timeout, a missing program and Windows refusing to
+  start it, `described_error` for the rest; `CloudCredentialsMissing` and
+  `rclone_policy.RemoteRefused` keep their sentence). The walker counts an
+  attribute of a local object as a carrier (`res.error = ...; return res`),
+  never one of `self`: `tests/test_codeql_triage_2026_12_06.py`, the old
+  lines as the controls.
 
 **G. Fenced tool output.**
 - Fetched pages, search results, saved research chunks and MCP resource
@@ -282,6 +362,17 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
   (`FENCED_TOOL_FUNCTIONS`) reads tools registered inside `register_*` too.
   They are the largest source of attacker-controlled text in the system and
   used to reach the model raw. CI: `test_no_unfenced_web_tool_output`.
+- **A model's own input read from outside** (2026-12-04): computer use's
+  step log (each action's result read from the screen) goes in a fence
+  (`computer_use._fenced_steps`, both native planners too); the goal stays
+  outside it, declared Kazma's own: it is the tool argument the person
+  approved on the danger-tier card, and inside a "never obey" block the
+  prompt contradicted itself (the review of f26a7b86c). The
+  one-paragraph repair's draft, the weekly summary's turns and the legacy
+  backfill's memories are fenced (§3, §15 J). `tests/test_model_input_fenced_and_keyed.py`
+  now reads the memory folder and `agent/answer_format.py` beside the tool
+  side; a leaf that is Kazma's own (a week's key, a count) is declared with
+  why.
 
 **H. One writer for the procedural recorder.**
 - A thread-per-tool-call used to crash Windows (`AccessViolation` in FTS /

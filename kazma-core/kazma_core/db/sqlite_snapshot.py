@@ -14,11 +14,12 @@ readers do not block writers, so the cost is a longer-held read lock.
 from __future__ import annotations
 
 import errno
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-__all__ = ["snapshot_copy", "snapshot_into"]
+__all__ = ["snapshot_copy", "snapshot_into", "snapshot_to_new_file"]
 
 
 def _open_source(src: str | Path, timeout_s: float, read_only: bool) -> sqlite3.Connection:
@@ -47,6 +48,27 @@ def snapshot_copy(
             closing(sqlite3.connect(str(dest), timeout=timeout_s)) as d:
         s.backup(d)  # pages=-1: the whole database, one read transaction
         d.commit()
+
+
+def snapshot_to_new_file(
+    src: str | Path, dest: str | Path, *, timeout_s: float = 30.0, read_only: bool = False,
+) -> None:
+    """Copy *src* into a new file *dest* that appears only when whole: the
+    copy is written to ``<dest>.tmp`` beside it and renamed into place, so a
+    reader of backups (``memory.rehydrate``, a restore) never meets one
+    mid-write (the 294a3cf02 review). A failed copy leaves no ``.tmp``.
+    For a new backup file only: a database something holds open is copied
+    over with :func:`snapshot_copy`."""
+    dest = Path(dest)
+    tmp = dest.with_name(dest.name + ".tmp")
+    whole = False
+    try:
+        snapshot_copy(src, tmp, timeout_s=timeout_s, read_only=read_only)
+        os.replace(tmp, dest)
+        whole = True
+    finally:
+        if not whole:  # the failure itself goes on to the caller
+            tmp.unlink(missing_ok=True)
 
 
 def snapshot_into(

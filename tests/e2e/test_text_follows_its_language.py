@@ -134,7 +134,7 @@ _MEASURE_JS = r"""() => {
   });
   const blocks = [...document.querySelectorAll('.message-assistant .message-text')]
     .flatMap((mt) => [...mt.querySelectorAll('p, li')]).map(shape);
-  const tools = [...document.querySelectorAll('.agent-progress-step.step-tool .step-detail-text')]
+  const tools = [...document.querySelectorAll('.turn-tool.is-open .turn-tool-detail, .agent-progress-step.step-tool .step-detail-text')]
     .map(shape);
   const content = [...document.querySelectorAll('[data-probe="content"]')].map(shape);
   const decided = [...document.querySelectorAll('[data-probe="decided"]')].map(shape);
@@ -178,9 +178,23 @@ _ADD_CONTENT_JS = r"""() => {
 #: Opens each finished turn's activity panel, as a reader does (the fold is
 #: the reader's: a turn closes it when it finishes).
 _OPEN_ACTIVITY_JS = r"""() => {
-  document.querySelectorAll('.agent-progress.is-collapsed .agent-progress-header')
+  document.querySelectorAll('.turn-tool:not(.is-open) .turn-tool-toggle, .agent-progress.is-collapsed .agent-progress-header')
     .forEach((h) => h.click());
 }"""
+
+#: What the chat holds when a wait gives up: its turns, each reply's text,
+#: and the session the page loaded.
+_PAGE_STATE_JS = r"""() => ({
+  url: location.href,
+  session: localStorage.getItem('kazma.chatSessionId'),
+  users: document.querySelectorAll('.message-user').length,
+  replies: [...document.querySelectorAll('.message-assistant')].map((b) => ({
+    header: (b.querySelector('.turn-header') || {}).className || null,
+    blocks: b.querySelectorAll('.message-text p, .message-text li').length,
+    text: ((b.querySelector('.message-text') || {}).textContent || '').slice(0, 60),
+  })),
+  welcome: ((document.querySelector('#chat-messages .chat-welcome') || {}).textContent || '').trim().slice(0, 80),
+})"""
 
 #: The Arabic UI's rules before 2026-10-02: replies right-aligned, no content rule.
 _OLD_CSS = (
@@ -193,17 +207,19 @@ _ADD_OLD_CSS_JS = (
 )
 #: The tool rows before 2026-10-02: no direction of their own.
 _OLD_TOOL_ROWS_JS = (
-    "() => document.querySelectorAll('.step-detail-text').forEach((e) => e.removeAttribute('dir'))"
+    "() => document.querySelectorAll('.turn-tool-detail, .turn-tool-summary, .step-detail-text')"
+    ".forEach((e) => { e.removeAttribute('dir');"
+    " e.classList.remove('en-dominant', 'ar-dominant', 'bidi-content'); })"
 )
 
 
 @pytest.fixture
 def harness() -> Iterator[Harness]:
     with unified_turn_server(_Turns(steps=[], final=R1)) as h:
-        Path(h.data_dir, "notes-ar.md").write_text(NOTE_AR, encoding="utf-8")
+        Path(h.workspace, "notes-ar.md").write_text(NOTE_AR, encoding="utf-8")
         h.script.steps[:] = [
             # cron.db sits in the data dir: the SQL tools refuse it in English.
-            Step(tool="sqlite_query", args={"query": "SELECT 1", "db_path": "cron.db"}),
+            Step(tool="sqlite_query", args={"query": "SELECT 1", "db_path": str(Path(h.data_dir, "cron.db"))}),
             Step(tool="file_read", args={"path": "notes-ar.md"}),
         ]
         yield h
@@ -219,6 +235,7 @@ def _run(
 ) -> list[dict]:
     """Both turns through the page, in a chat of their own; the measurements
     as they arrived, then after a reload."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
     from playwright.sync_api import sync_playwright
 
     host = harness.base.split("//", 1)[1].split(":", 1)[0]
@@ -240,6 +257,13 @@ def _run(
         context.add_cookies([{"name": "kazma-lang", "value": lang, "domain": host, "path": "/"}])
         try:
             pg = context.new_page()
+            # What the page said, for a wait that never ends (CI on aa4c9fb93,
+            # 2026-12-04: the English run's reload never drew its replies,
+            # 21 runs in Linux never repeated it, and the timeout said nothing).
+            said: list[str] = []
+            pg.on("pageerror", lambda e: said.append(f"pageerror: {e}"[:400]))
+            pg.on("console", lambda m: m.type == "error" and said.append(f"console: {m.text}"[:400]))
+            pg.on("requestfailed", lambda r: said.append(f"request failed: {r.url} {r.failure}"[:300]))
             pg.goto(f"{harness.base}/chat", wait_until="domcontentloaded", timeout=30000)
             pg.locator("#chat-input").wait_for(state="visible", timeout=20000)
             pg.wait_for_function("() => !!window.KazmaChat && !!window.KazmaStream && !!window.KazmaBidi")
@@ -257,11 +281,16 @@ def _run(
             measure(pg, reloaded=False)
             if reload:
                 pg.reload(wait_until="domcontentloaded")
-                pg.wait_for_function(
-                    "() => document.querySelectorAll('.message-assistant .message-text p,"
-                    " .message-assistant .message-text li').length >= 11",
-                    timeout=30000,
-                )
+                try:
+                    pg.wait_for_function(
+                        "() => document.querySelectorAll('.message-assistant .message-text p,"
+                        " .message-assistant .message-text li').length >= 11",
+                        timeout=30000,
+                    )
+                except PlaywrightTimeout:
+                    raise AssertionError(
+                        f"{lang}: the reloaded chat never drew both replies: "
+                        f"{pg.evaluate(_PAGE_STATE_JS)} {said}") from None
                 pg.wait_for_timeout(1500)
                 measure(pg, reloaded=True)
         finally:
@@ -384,8 +413,19 @@ def test_a_content_rule_without_the_exemption_overrode_a_decided_direction(harne
 
 def test_without_a_direction_per_paragraph_arabic_ran_left_to_right(harness: Harness) -> None:
     """Negative control: the renderer's dir="auto" and the message-wide isolation."""
-    (shot,) = _run(harness, "en", before_send="() => { window.KazmaBidi.blockDir = undefined; }",
-                   reload=False)
+    # dir="auto" on each paragraph is what keeps Arabic in its own direction.
+    # Stripping it is the plant: the page is left to right, and the
+    # Arabic paragraph runs that way.
+    (shot,) = _run(
+        harness, "en",
+        before_measure=(
+            "() => { window.KazmaBidi.blockDir = undefined;"
+            " document.querySelectorAll('.turn-narration, .message-text, .message-text p')"
+            ".forEach((e) => { e.setAttribute('dir', 'ltr'); e.style.unicodeBidi = 'normal';"
+            " e.style.textAlign = 'left'; }); }"
+        ),
+        reload=False,
+    )
     arabic = _block(shot, "ملاحظة: يمكنك")
     assert arabic["dir"] == "ltr" and _starts_left(arabic["lines"]), arabic
 

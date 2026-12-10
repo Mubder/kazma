@@ -120,7 +120,13 @@ an answer ("User prefers dark mode").
   fell out of the slice (the slice gate in `test_memory_nothing_lost.py`
   covers `state_backend.py`). Recall drops every row whose local copy is a
   tombstone or whose turn the forget ledger names (`recall._locally_forgotten`),
-  whoever wrote it. Measured on the retrieval benchmark with the mirror as
+  whoever wrote it -- its facts too since 2026-12 (`recall._facts_forgotten_here`:
+  the local copy emptied by a forget, the turn id the ledger holds, also of a
+  fact only the mirror holds, or for a fact from before ids its chat and
+  question as long as it was written by the forget; they were recalled as
+  current while their tombstone had not reached Postgres; gate
+  `tests/test_memory_pg_primary_forgotten_facts.py`, every reader of the shared
+  copy in `recall.py` asks a forget check or is declared). Measured on the retrieval benchmark with the mirror as
   primary and the local vector index on the same vectors (the
   Postgres-primary keyword path, not pgvector): hit rate, MRR and precision
   equal to local (2026-11-21, dataset v8; `PRIMARY_DELTA`).
@@ -157,6 +163,22 @@ an answer ("User prefers dark mode").
   malformed metadata row must not fail the query) and never spends the push
   budget on a refused row. The two policies behaved the same until
   2026-09-27. `tests/test_memory_mirror_sync.py`.
+- **The mirror holds no `extraction_method`, on purpose** (decided
+  2026-12-02, the memory poisoning fix's review, a Low). Who stated a fact
+  is read from the install's own copy, which holds every fact it wrote
+  (`recall._add_local_methods`); a fact only the mirror holds -- another
+  install's, through the top-up -- is shown "(source unknown)" (§15 H).
+  The one case it costs: two installs sharing one mirror, where the other
+  install's fact read from outside text is shown "(source unknown)" rather
+  than with the outside tag, and does not make the turn's effects ask.
+  Every install today has its own mirror. Adding the column is: the column
+  (`ensure_schema`, §21 E3), both upserts, a trigger column
+  (`_MIRRORED_BELIEF_COLUMNS`, which needs the `beliefs_mirror_au` trigger
+  dropped and made again on every install, since `CREATE TRIGGER IF NOT
+  EXISTS` keeps the old column list), the daily comparison's digest, and the
+  primary path's reads; the relabel (`scripts/memory_relabel_provenance.py`)
+  then reaches the mirror through that trigger. Build it with the first
+  install that shares a mirror.
 
 **K2. The Neo4j copy of the graph converges (2026-11-13, `memory/graph_sync.py`).**
 `kazma setup install` sets Neo4j up by default since that day, and the copy

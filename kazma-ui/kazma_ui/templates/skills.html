@@ -8,12 +8,17 @@
         <button class="tab" :class="{ active: tab === 'installed' }" @click="tab = 'installed'">
             {{ t('skills.tab_installed') }} ({{ installed_skills|length }})
         </button>
+        {# Installing, switching and removing skills is the admin's (the
+           handlers ask): a member's page shows what is installed, and no
+           control that would be refused (2026-12-05). #}
+        {% if (install_settings_here is not defined or install_settings_here()) %}
         <button class="tab" :class="{ active: tab === 'hub' }" @click="tab = 'hub'">
             {{ t('skills.tab_hub') }}
         </button>
         <button class="tab" :class="{ active: tab === 'marketplace' }" @click="tab = 'marketplace'">
             {{ t('skills.tab_marketplace') }}
         </button>
+        {% endif %}
         <button class="tab" :class="{ active: tab === 'validate' }" @click="tab = 'validate'">
             {{ t('skills.tab_validate') }}
         </button>
@@ -51,6 +56,7 @@
                 {% if skill.integrity == 'refused' %}
                 <p class="skill-desc text-muted" dir="auto" translate="no">{{ skill.integrity_reason }}</p>
                 {% endif %}
+                {% if (install_settings_here is not defined or install_settings_here()) %}
                 <div class="skill-actions">
                     <label class="toggle">
                         <input type="checkbox" aria-label="{{ t('skills.toggle_named', name=skill.name) }}" {% if skill.enabled %}checked{% endif %}
@@ -63,6 +69,7 @@
                     <button class="btn btn-sm btn-danger" @click='uninstallSkill({{ skill.id|tojson }})'>{{ t('skills.uninstall') }}</button>
                     {% endif %}
                 </div>
+                {% endif %}
             </div>
             {% endfor %}
             {% if not installed_skills %}

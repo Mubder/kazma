@@ -39,6 +39,9 @@ class _SlowVault:
             _SlowVault.built += 1
         time.sleep(0.2)  # the key derivation
 
+    def raise_key_alert(self) -> None:
+        pass
+
     def close(self) -> None:
         pass
 
@@ -75,6 +78,9 @@ def test_a_transient_failure_is_tried_again(monkeypatch):
             calls["n"] += 1
             if calls["n"] == 1:
                 raise OSError("vault.db is locked")
+
+        def raise_key_alert(self) -> None:
+            pass
 
         def close(self) -> None:
             pass

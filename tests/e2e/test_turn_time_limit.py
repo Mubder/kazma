@@ -209,7 +209,7 @@ def test_waiting_for_an_approval_longer_than_the_limit_is_not_counted(monkeypatc
                     final="Wrote note.md.")
     thinking = Thinking({})
     with unified_turn_server(script) as harness, slow_model(script, thinking):
-        script.steps[0].args = {"path": os.path.join(harness.data_dir, "note.md"), "content": "hi"}
+        script.steps[0].args = {"path": os.path.join(harness.workspace, "note.md"), "content": "hi"}
         session_id = new_session_id()
         with api_client(harness.base) as client:
             gate, thread_id, last_seq = "", "", 0
@@ -230,7 +230,7 @@ def test_waiting_for_an_approval_longer_than_the_limit_is_not_counted(monkeypatc
                 frames = _read_until_terminal(resp, limit_s=60)
             assert _done(frames)["content"] == "Wrote note.md."
             assert "turn.timed_out" not in alerts
-            assert os.path.exists(os.path.join(harness.data_dir, "note.md"))
+            assert os.path.exists(os.path.join(harness.workspace, "note.md"))
 
 
 def test_without_the_budget_the_web_turn_runs_past_the_limit(monkeypatch, alerts) -> None:

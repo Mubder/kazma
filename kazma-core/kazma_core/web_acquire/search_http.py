@@ -380,8 +380,8 @@ def _worker():
     import runpy
     from pathlib import Path
 
-    sys.stdout.reconfigure(encoding='utf-8')
-    sys.stderr.reconfigure(encoding='utf-8')
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    sys.stderr.reconfigure(encoding='utf-8', errors='replace')
     request = json.loads(sys.stdin.buffer.read(32769))
     if (request['backend'] not in {'searxng', 'bing', 'wikipedia', 'tavily'} or not isinstance(request['query'], str)
             or len(request['query']) > 4096 or type(request['count']) is not int or not 1 <= request['count'] <= 15

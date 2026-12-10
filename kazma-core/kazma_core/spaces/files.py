@@ -254,16 +254,98 @@ def space_of_folder(path: Path) -> str | None:
     return parts[0] if parts and valid_space_id(parts[0]) else None
 
 
+#: Where a space's files are kept outside ``<data dir>/spaces``, and how the
+#: space of a file there is told (:func:`another_spaces_path`). Every
+#: data-folder entry of ``store_registry.SPACE_RULES`` that keeps spaces
+#: apart in its own folders is here or in :data:`OWNERS_FOLDERS`
+#: (``tests/test_space_erase_leftovers.py``).
+SPACE_PLACES: dict[str, str] = {
+    "spaces": "<data dir>/spaces/<space id>/: the space's own folder",
+    "document-store": "the document store's spaces/<folder>/ (documents.storage.space_folder): the blobs and "
+                      "manifests of a space's documents; the owner's space keeps the store's root",
+    "knowledge_provenance": "a Knowledge library's fetched pages, in a folder named by the library's id, "
+                            "which carries its space's mark (stores.knowledge.library_of_space)",
+}
+
+#: The data-folder entries kept apart by space that are the owner's space's
+#: folders: every other space keeps its own under ``spaces/<id>/``.
+OWNERS_FOLDERS: dict[str, str] = {
+    "attachments": "the owner's space's uploads; another space's are in its spaces/<id>/attachments",
+    "documents": "the owner's space's documents; another space's are in its spaces/<id>/documents",
+    "exports": "the owner's space's exports; another space's are in its spaces/<id>/exports",
+    "images": "the owner's space's images; another space's are in its spaces/<id>/images",
+    "workspace": "the owner's space's coding sandbox; another space works in its spaces/<id>/files",
+    "history_import": "imports are refused once a second person is here: the owner's only",
+    "vector_memory": "the Knowledge Library's vector collections, by a random id: its files are binary, "
+                     "and no file tool reads a word of them; a library's delete takes its own",
+}
+
+
 def another_spaces_path(path: Path) -> bool:
-    """True when *path* (resolved) is inside ``<data dir>/spaces`` and not
-    inside the bound space's own folder: another space's files, which no
-    tool of this work may open -- the owner's file tools and shell included
-    (the machine's workspace can hold the data folder: on the live install
-    it does). With no scope bound, every space's folder is another's."""
+    """True when *path* (resolved) is another space's files, which no tool of
+    this work may open -- the owner's file tools and shell included (the
+    machine's workspace can hold the data folder: on the live install it
+    does): inside ``<data dir>/spaces`` and not inside the bound space's own
+    folder, or in a place of :data:`SPACE_PLACES` that is not the bound
+    space's (2026-12: a space's document blobs and its libraries' fetched
+    pages, outside ``spaces/``, opened to the owner's ``file_read`` with no
+    card). With no scope bound, every space's folder is another's."""
+    bound = current_scope()
+    here = bound.space_id if bound is not None else ""
     try:
         relative = path.relative_to(_spaces_root().resolve())
     except (ValueError, OSError, RuntimeError):
-        return False
-    bound = current_scope()
+        return _another_spaces_document(path, here) or _another_spaces_pages(path, here)
     parts = relative.parts
-    return not (bound is not None and parts and parts[0] == bound.space_id)
+    return not (here and parts and parts[0] == here)
+
+
+def _document_roots() -> set[Path]:
+    """Where the document store keeps its files: the data folder's
+    ``document-store``, and the root of the store this process runs (its
+    root in the settings, which can be outside the data folder). Memory
+    only: no settings read, as every file tool asks this, on the loop too."""
+    from kazma_core.paths import data_dir
+
+    roots = {(data_dir() / "document-store").resolve()}
+    try:
+        from kazma_core.documents.ingestion import peek_ingestion_service
+    except ImportError:  # no document platform in this process
+        return roots
+    running = peek_ingestion_service()
+    if running is not None:
+        roots.add(Path(running.storage.root).resolve())
+    return roots
+
+
+def _another_spaces_document(path: Path, here: str) -> bool:
+    """Whether *path* is in the document store's folder of a space not *here*
+    (``<root>/spaces/<folder>/``): its blobs and manifests."""
+    from kazma_core.documents import storage
+
+    own = Path(storage.space_folder(here)).parts if here else ()
+    for root in _document_roots():
+        try:
+            parts = path.relative_to(root).parts
+        except ValueError:
+            continue
+        if len(parts) >= 2 and parts[0] == storage.SPACES_DIR:
+            return tuple(parts[:2]) != tuple(own)
+    return False
+
+
+def _another_spaces_pages(path: Path, here: str) -> bool:
+    """Whether *path* is in the fetched pages of a Knowledge library that is
+    not *here*'s (``<data dir>/knowledge_provenance/<library>/``); an owner's
+    library's pages are another's only to a space that is not the owner's."""
+    from kazma_core.paths import data_dir
+    from kazma_core.stores.knowledge import library_of_space
+
+    try:
+        parts = path.relative_to((data_dir() / "knowledge_provenance").resolve()).parts
+    except (ValueError, OSError, RuntimeError):
+        return False
+    if not parts:
+        return False
+    marked = "." in parts[0]
+    return not library_of_space(parts[0], here) and (marked or bool(here))

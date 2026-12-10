@@ -122,7 +122,7 @@ daily digest's "ran without asking" found it), and a path grant widens what
 every file tool may read or write for the session. It is on
 `ALWAYS_HITL_TOOLS` (and `swarm/safety._ALWAYS_HITL_FALLBACK`, the same
 list). It is not public: its card keeps the ordinary header and says it asks
-every time (chat apps: `ASKS_EVERY_TIME`; web: `chat.hitl_tip_always`), and
+every time (chat apps: `gateway.hitl.asks_every_time`; web: `chat.hitl_tip_always`), and
 `tests/test_public_action_cards.py` declares it in `NOT_PUBLIC`. **A YOLO
 window is not a gate that is off:** `get_hitl_config` gives `enabled: False`
 under YOLO and `yolo: True` when the gate is otherwise on, and the tool worker
@@ -131,6 +131,22 @@ YOLO as a disabled gate ("Re-enable safety.hitl.enabled"), X posts too; a gate
 the operator turned off still refuses them. Gate:
 `tests/test_folder_access_always_asks.py` (the old list and the config without
 `yolo` as negative controls).
+
+**A forget by text always asks** (2026-12-02, the recall fixes' review):
+`memory_forget_mentions` forgets every memory holding some words, and a
+forget is final (§15 I). As a plain danger tool a YOLO window, a task grant
+or the card's own "allow for this chat" ran it unseen, and approvals off
+ran it. It is on `ALWAYS_HITL_TOOLS` and the swarm's fallback copy, not
+public (`NOT_PUBLIC`), and its card stays its asker's: N21 never sends it to
+the admin, since it shows what the asker's memories say
+(`call_preflight.OWN_MEMORY_ASKS`). Gate:
+`tests/test_forget_mentions_always_asks.py` (the old list as control).
+Its card is approved only where its forms were shown: every surface renders
+the card's notes and says what it showed -- on the web, the receipt the
+pending list issued where it delivered them (`kazma_ui.forget_receipt`), never
+fingerprints a client names -- and the approve route and the ask resume
+refuse one that did not; the approvals panel offers Deny alone (§15 I;
+`tests/test_forget_card_every_surface.py`).
 
 **A fetch after outside text asks, narrowly** (2026-11-11, the owner's
 decision; `safety/outside_text_fetch.py`, the one decision). `read_url`,
@@ -188,6 +204,26 @@ Unicode dashes, DeepSeek's tokens) are redacted on a folded copy
 and `_SENTINEL_RE` is linear. Hosts from search results still count as named
 (the owner's call). Gates: `tests/test_outside_text_delegation.py`,
 `tests/test_fence_marker_variants.py`, `tests/test_regexes_stay_linear.py`.
+
+**Another member's message is not the asker's own text** (2026-12: in a
+shared chat a host one member named was fetched in another member's later
+turn with no card). The graph's copy of each user message names its author
+(`agent/message_authors.py`, `AUTHOR`, the stored row's key), stamped when
+the turn opens (`turn_identity.open_turn`) and kept by the history and the
+trim (`turn_input.normalize_history_messages`, the skeleton). In a turn, a
+message another member said (`said_by_another`, once Spaces is enforced)
+counts as outside text read and names no host
+(`_messages_hold_outside_text`, `_history_named_hosts`), is never the
+person's latest message (`plan_fence.latest_person_text`), and reaches the
+model as attributed, fenced data at the LLM boundary
+(`source_grounding.with_source_grounding` -> `others_as_data`; the history
+itself is unchanged). A message that names no author (from before, or
+Kazma's own prompt) is the asker's. The key never reaches a provider
+(`without_authors` in `LLMProvider._chat_payload`). Gate:
+`tests/test_shared_chat_authors.py` (a real graph: a host another member
+named asks, EN and AR; an all-asker history as the control; every reader of
+a user message in `outside_text_fetch` asks who said it, with a planted
+control).
 
 **A draft is published only after the user has seen it, on a card that says
 it publishes** (2026-10-16, the same incident: "check the metrics" saved a
@@ -282,6 +318,24 @@ Disconnect's empty write as the control).
   same object — spawn tools only if on CANONICAL)
 - **MCP tools:** `classify_mcp_tool()` name patterns (write/exec/delete → danger).
   Gate is in `UnifiedToolExecutor.execute()`
+
+**The tier follows the effect** (2026-12). `send_approval_request` (write
+tier) sent model-written text, its title unbounded, to any chat the model
+named, and `x_upload_media` (write tier) sent a workspace file to X: both
+profiled OUTBOUND, both with no card, while `send_message` and
+`dispatch_notification`, the same send, asked. A tool whose
+`side_effects` profile is OUTBOUND, EXEC or IDENTITY
+(`side_effects.CARDED_EFFECTS`), or that names a recipient
+(`OUTBOUND_TARGET_FIELDS`), is danger tier unless
+`side_effects.UNCARDED_EFFECTS` says why not. `x_upload_media` is danger;
+`send_approval_request` names no recipient (it asks in the conversation the
+turn runs in, its backend that conversation's app; title up to 500
+characters, at most four answers of 40) and is declared there. To message
+another chat is `send_message`, which asks. Gate:
+`tests/test_effect_tier_follows.py` (every profile read; a planted tool and
+the old declarations as controls; a real graph and a scripted model calling
+the tool after a fenced tool result: the card is raised before the stub
+upload, and the question never reaches the chat the page named).
 
 **Diagnosis map (multi-path “X relates to Y”):** `docs/docs/ops/diagnosis-map.md`
 

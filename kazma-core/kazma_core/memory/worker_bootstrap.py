@@ -25,6 +25,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from kazma_core.background import spawn_background
 from kazma_core.memory.task_queue import failed_because
 from kazma_core.spaces.scope import space_of_record
 
@@ -42,10 +43,10 @@ _registered = False
 # of the core V2 handlers (e.g. by tests) without re-churning either set.
 _backup_export_registered = False
 
-# Strong references to the background scheduler loops (macro_sleep / backup /
-# commitment-gc / reconsolidation). Without these, CPython may GC a scheduler
-# task mid-loop and silently halt a cadence — the exact "scheduler existed but
-# nothing ran it" failure mode (audit finding).
+# The background scheduler loops this module started (macro_sleep / backup /
+# commitment-gc / reconsolidation ...). Each is a ``spawn_background`` task
+# (2026-12: retained, named, cancelled by the stop's drain); this set is
+# what the cadence test reads to find the one a starter started.
 _scheduler_tasks: set = set()
 
 
@@ -331,7 +332,10 @@ def _micro_consolidation_prepare(episode_id: str) -> dict[str, Any] | None:
             "embedding, embedding_model_version, "
             "json_extract(metadata_json, '$.deep_pass.version') AS deep_pass, "
             "json_extract(metadata_json, '$.said_by') AS said_by, "
-            "json_extract(metadata_json, '$.outside') AS outside "
+            "json_extract(metadata_json, '$.outside') AS outside, "
+            # The turn's id (2026-12): its facts carry it, and a forget of
+            # the turn takes them by it.
+            "COALESCE(json_extract(metadata_json, '$.turn_uid'), '') AS turn_uid "
             "FROM episodes WHERE id=?",
             (episode_id,),
         ).fetchone()
@@ -365,6 +369,7 @@ def _micro_consolidation_prepare(episode_id: str) -> dict[str, Any] | None:
                     row["user_text"] or "", row["assistant_text"] or "",
                     session_id=row["session_id"], turn=row["turn_number"],
                     tenant_id=row["tenant_id"], now=row["created_at"], said_by=row["said_by"],
+                    turn_uid=row["turn_uid"],
                 )
                 if sync_stats.get("applied", 0) > 0:
                     logger.debug(
@@ -560,7 +565,7 @@ async def _handle_micro_consolidation(payload: dict[str, Any]) -> bool:
                 # its facts back (Memory audit M09).
                 stats = await asyncio.to_thread(
                     _apply_if_still_remembered, raw, primary, ops, stats=stats, episode_id=str(episode_id),
-                    session_id=row["session_id"], turn=row["turn_number"],
+                    session_id=row["session_id"], turn=row["turn_number"], turn_uid=row.get("turn_uid") or "",
                     tenant_id=row["tenant_id"], now=row["created_at"], user_text=row["user_text"] or "",
                     # The turn's author, kept on its episode (Spaces S1-11).
                     said_by=row.get("said_by"),
@@ -569,6 +574,10 @@ async def _handle_micro_consolidation(payload: dict[str, Any]) -> bool:
                     # What the turn read from outside, stamped on its episode
                     # (memory.outside_source): its facts are filed by route.
                     outside=sorted(set(_stamp(row)) | set(prep.get("previous_outside") or [])),
+                    # The turn's reply and the turn before, which the model
+                    # was shown: a fact about the user that only they hold,
+                    # never the user's own words, is not filed (2026-12).
+                    answer_text=row["assistant_text"] or "", previous=prep.get("previous"),
                 )
             await asyncio.to_thread(_mark_deep_pass, primary, str(episode_id))
             logger.info(
@@ -642,7 +651,7 @@ def _start_firing_ledger_scheduler() -> None:
         except RuntimeError:
             logger.debug("[memory_worker] no loop - firing ledger deferred")
             return
-        task = asyncio.create_task(ledger_scheduler())
+        task = spawn_background(ledger_scheduler(), name="memory-scheduler:firing-ledger", never_completes=True)
         _scheduler_tasks.add(task)
         task.add_done_callback(_scheduler_tasks.discard)
         logger.info("[memory_worker] firing ledger scheduler started")
@@ -678,7 +687,7 @@ def _start_restore_drill_scheduler() -> None:
         except RuntimeError:
             logger.debug("[memory_worker] no loop - restore drill deferred")
             return
-        task = asyncio.create_task(drill_scheduler())
+        task = spawn_background(drill_scheduler(), name="memory-scheduler:restore-drill", never_completes=True)
         _scheduler_tasks.add(task)
         task.add_done_callback(_scheduler_tasks.discard)
         logger.info("[memory_worker] restore drill scheduler started")
@@ -715,7 +724,7 @@ def _start_daily_digest_scheduler() -> None:
         except RuntimeError:
             logger.debug("[memory_worker] no loop - daily digest deferred")
             return
-        task = asyncio.create_task(digest_scheduler())
+        task = spawn_background(digest_scheduler(), name="memory-scheduler:daily-digest", never_completes=True)
         _scheduler_tasks.add(task)
         task.add_done_callback(_scheduler_tasks.discard)
         logger.info("[memory_worker] daily digest scheduler started")
@@ -729,8 +738,10 @@ async def stop_memory_worker() -> None:
 
     Call on shutdown so a handler mid-execution (e.g. an LLM belief extraction
     holding a SQLite transaction) is awaited/cancelled rather than abandoned
-    when the loop closes. The schedulers are fire-and-forget loops the loop
-    cancellation handles. (audit finding: stop_worker existed but was unwired.)
+    when the loop closes. The schedulers, the queue's poll loop and its lease
+    renewal are background tasks that never end (``spawn_background``,
+    2026-12): the stop's ``drain_background`` cancels them before this runs.
+    (audit finding: stop_worker existed but was unwired.)
     """
     try:
         from kazma_core.memory.task_queue import stop_worker
@@ -844,7 +855,7 @@ def _start_macro_sleep_scheduler() -> None:
     try:
         import asyncio
 
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
         logger.debug("[memory_worker] no loop — macro_sleep scheduler deferred")
         return
@@ -875,7 +886,7 @@ def _start_macro_sleep_scheduler() -> None:
                 return
 
     try:
-        _t = loop.create_task(_loop())
+        _t = spawn_background(_loop(), name="memory-scheduler:macro-sleep", never_completes=True)
         _scheduler_tasks.add(_t)
         _t.add_done_callback(_scheduler_tasks.discard)
         logger.info(
@@ -901,7 +912,7 @@ def _start_backup_export_scheduler() -> None:
     try:
         import asyncio
 
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
         logger.debug("[memory_worker] no loop — backup/export scheduler deferred")
         return
@@ -985,7 +996,7 @@ def _start_backup_export_scheduler() -> None:
                 return
 
     try:
-        _t = loop.create_task(_loop())
+        _t = spawn_background(_loop(), name="memory-scheduler:backup-export", never_completes=True)
         _scheduler_tasks.add(_t)
         _t.add_done_callback(_scheduler_tasks.discard)
         logger.info(
@@ -1009,7 +1020,7 @@ def _start_session_purge_scheduler() -> None:
     category bounded without any hot-path cost.
     """
     try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
         logger.debug("[memory_worker] no loop — session purge scheduler deferred")
         return
@@ -1033,7 +1044,7 @@ def _start_session_purge_scheduler() -> None:
                 return
 
     try:
-        _t = loop.create_task(_loop())
+        _t = spawn_background(_loop(), name="memory-scheduler:session-purge", never_completes=True)
         _scheduler_tasks.add(_t)
         _t.add_done_callback(_scheduler_tasks.discard)
         logger.info(
@@ -1224,11 +1235,14 @@ def _repair_entity_counts() -> None:
     # (entity_counts); a writer that forgets one leaves it wrong for good (11
     # of 377 live entities on 2026-10-03, two since an August merge). Rows
     # whose stored counts differ from the live ones are recomputed, 500 a
-    # pass; logs what it repairs.
+    # pass; logs what it repairs. And an automatic merge no remembered
+    # memory names any more is undone (2026-12, entity_retire): a forget
+    # that emptied no fact of the target still takes the merged name.
     import sqlite3
 
     from kazma_core.config_store import apply_sqlite_pragmas
     from kazma_core.memory.entity_counts import repair_entity_counts
+    from kazma_core.memory.entity_retire import retire_forgotten_merges
     from kazma_core.memory.sweep_cursors import idle_skip
     from kazma_core.paths import primary_memory_db
 
@@ -1239,7 +1253,8 @@ def _repair_entity_counts() -> None:
         try:
             apply_sqlite_pragmas(conn)
             with conn:
-                cursor.idle = not repair_entity_counts(conn)
+                undone = retire_forgotten_merges(conn)
+                cursor.idle = not repair_entity_counts(conn) and not undone
         finally:
             conn.close()
 
@@ -1489,6 +1504,16 @@ def _keep_space_door_report() -> None:
     space_doors.flush()
 
 
+def _check_second_lock_rules() -> None:
+    # Spaces S4-01 step 6: while the second lock is armed, its rules are read
+    # again: a role, policy, right or row security changed by hand (or taken
+    # by a restore) is put back and said, or the alert and an open problem.
+    # Never disarmed for it: what the rules no longer allow is refused.
+    from kazma_core.db import second_lock
+
+    second_lock.check_rules()
+
+
 def _provider_health() -> None:
     # Providers stage 4: once an hour every switched-on chat provider is
     # asked for its model list (no tokens); unreachable twice is said, a
@@ -1582,6 +1607,7 @@ _MAINTENANCE_SWEEPS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("chat moves", _settle_chat_moves),
     ("file moves", _settle_file_moves),
     ("space door report", _keep_space_door_report),
+    ("second lock rules", _check_second_lock_rules),
     ("forget convergence", _converge_forgets),
     ("memory vector repair", _repair_memory_vectors),
     ("memory vector codes", _fill_vector_codes),
@@ -1709,7 +1735,7 @@ def _start_commitment_gc_scheduler() -> None:
     try:
         import asyncio
 
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
         logger.debug("[memory_worker] no loop — commitment GC scheduler deferred")
         return
@@ -1729,7 +1755,7 @@ def _start_commitment_gc_scheduler() -> None:
                 return
 
     try:
-        _t = loop.create_task(_loop())
+        _t = spawn_background(_loop(), name="memory-scheduler:maintenance", never_completes=True)
         _scheduler_tasks.add(_t)
         _t.add_done_callback(_scheduler_tasks.discard)
         logger.info(
@@ -1745,7 +1771,7 @@ def _start_reconsolidation_scheduler() -> None:
     try:
         import asyncio
 
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
         logger.debug("[memory_worker] no loop — reconsolidation scheduler deferred")
         return
@@ -1776,7 +1802,7 @@ def _start_reconsolidation_scheduler() -> None:
                 return
 
     try:
-        _t = loop.create_task(_loop())
+        _t = spawn_background(_loop(), name="memory-scheduler:reconsolidation", never_completes=True)
         _scheduler_tasks.add(_t)
         _t.add_done_callback(_scheduler_tasks.discard)
         logger.info(
@@ -2049,6 +2075,11 @@ async def _handle_restic_maintenance(payload: dict[str, Any]) -> bool:
         # waiting for a pool connection while Postgres was away (a Docker
         # Desktop update), was one of the stalls that restarted Kazma on
         # 2026-09-28.
+        # A drill of the encrypted cloud copy that a stop cut short left a
+        # whole restored backup (vault and .env) in the temp folder.
+        from kazma_core.backup.restore_drill import sweep_drill_leftovers
+
+        await asyncio.to_thread(sweep_drill_leftovers)
         if not await asyncio.to_thread(restic_available):
             return True
         password, _ = await asyncio.to_thread(ensure_password)
@@ -2071,6 +2102,13 @@ async def _handle_restic_maintenance(payload: dict[str, Any]) -> bool:
                 policy = await asyncio.to_thread(keep_policy)
                 pruned = (await asyncio.to_thread(forget_prune, repo, password, policy)
                           if policy is not None else None)
+            elif name == "cloud":
+                # The encrypted cloud copy keeps the cloud copies' count
+                # (backups.offsite.keep) of each kind, and always the newest
+                # complete backup (encrypted_cloud.snapshots_to_forget).
+                from kazma_core.backup.encrypted_cloud import apply_retention
+
+                pruned = await asyncio.to_thread(apply_retention, repo, password)
             else:
                 pruned = await asyncio.to_thread(forget_prune, repo, password)
             if pruned is not None and pruned.interrupted:

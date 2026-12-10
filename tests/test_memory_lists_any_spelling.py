@@ -238,7 +238,7 @@ def test_without_the_fold_english_loses_nothing(lists, monkeypatch):
 def test_without_the_article_rule_the_name_after_it_is_lost(lists, monkeypatch, language):
     from kazma_core.memory import query_terms
 
-    monkeypatch.setattr(query_terms, "_AR_PROCLITIC", "")
+    monkeypatch.setattr(query_terms, "proclitic", lambda word: "")
     lists.told(tuple(m[0] for m in MEMORIES[language]))
     assert "page: facts" in _lost(lists, language, "in a sentence")
 

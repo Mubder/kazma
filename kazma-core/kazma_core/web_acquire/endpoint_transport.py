@@ -10,6 +10,7 @@ import asyncio
 import httpcore
 import httpx
 
+from kazma_core.eventloop import run_coroutine_sync
 from kazma_core.web_acquire import dns_worker
 from kazma_core.web_acquire.result import AcquisitionError, FetchErrorCode
 
@@ -52,7 +53,8 @@ class _SyncEndpointBackend(httpcore.NetworkBackend):
             pass
         else:
             raise AcquisitionError(FetchErrorCode.ROUTING, 'Synchronous proxy HTTP cannot run on an event loop; use the asynchronous client or an owned worker.')
-        pin = asyncio.run(dns_worker.resolve_endpoint(host, trusted_proxy=self.proxy_host is not None))
+        pin = run_coroutine_sync(dns_worker.resolve_endpoint(host, trusted_proxy=self.proxy_host is not None),
+                                 name='kazma-endpoint-dns')
         return self.backend.connect_tcp(pin, port, timeout=timeout,
             local_address=local_address, socket_options=socket_options)
 

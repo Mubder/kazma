@@ -47,7 +47,7 @@ def test_completion_alert_opens_saved_result_and_settings(language, monkeypatch)
                 toast = page.locator('.toast-action')
                 toast.wait_for()
                 assert toast.inner_text() == ('فتح' if language == 'ar' else 'Open')
-                assert not page.locator('.system-alerts-banner').is_visible()
+                assert not page.locator('.system-alerts-banner').is_visible()  # never shown
                 toast.click()
                 page.wait_for_url('**/research?session=' + session.id)
                 page.wait_for_function("() => document.getElementById('research-detail-output').textContent.includes('Saved fixture result')")

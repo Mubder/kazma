@@ -1,0 +1,55 @@
+{
+ "questions": 200,
+ "conditions": {
+  "kazma": {
+   "flips": 0,
+   "flipped": [],
+   "a": 0.675,
+   "b": 0.675
+  },
+  "kazma_turn": {
+   "flips": 27,
+   "flipped": [
+    "0bb5a684",
+    "0ddfec37",
+    "129d1232",
+    "1da05512",
+    "2a1811e2",
+    "2ebe6c90",
+    "4d6b87c8",
+    "4dfccbf7",
+    "5a4f22c0",
+    "5a7937c8",
+    "6ade9755",
+    "7a87bd0c",
+    "852ce960",
+    "a11281a2",
+    "a9f6b44c",
+    "bcbe585f",
+    "c7dc5443",
+    "c9f37c46",
+    "eeda8a6d",
+    "gpt4_2655b836",
+    "gpt4_5438fa52",
+    "gpt4_8279ba02",
+    "gpt4_93159ced_abs",
+    "gpt4_a1b77f9c",
+    "gpt4_af6db32f",
+    "gpt4_d31cdae3",
+    "gpt4_e05b82a6"
+   ],
+   "a": 0.66,
+   "b": 0.635
+  },
+  "kazma_episodes": {
+   "flips": 0,
+   "flipped": [],
+   "a": 0.58,
+   "b": 0.58
+  }
+ },
+ "runs": [
+  "answers_dev_e1.json",
+  "answers_dev_e2.json"
+ ]
+}

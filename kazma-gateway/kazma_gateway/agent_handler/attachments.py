@@ -202,10 +202,12 @@ def _fetch_attachment_url(url: str) -> bytes:
     """
     import asyncio
 
+    from kazma_core.eventloop import run_coroutine_sync
+
     try:
         asyncio.get_running_loop()
     except RuntimeError:
-        return asyncio.run(_fetch_attachment(url))
+        return run_coroutine_sync(_fetch_attachment(url), name="kazma-attachment-fetch")
     raise RuntimeError(
         "attachment download blocks: run build_user_content in a worker thread"
     )

@@ -119,8 +119,8 @@ _ROWS_JS = """() => {
   var c = bs.length ? bs[bs.length - 1].querySelector('.message-content') : null;
   if (!c) return null;
   var host = c.querySelector('.turn-approvals-rows');
-  var fold = c.querySelector('.agent-progress');
-  var thought = fold && fold.querySelector('.step-thought .step-detail');
+  var thought = Array.from(c.querySelectorAll('.turn-narration'))
+    .map((n) => n.textContent || '').join('\\n');
   return {
     rows: host ? Array.from(host.children).map((x) => ({
       gate: x.getAttribute('data-interrupt-id') || '',
@@ -128,7 +128,7 @@ _ROWS_JS = """() => {
       live: x.querySelectorAll('button:not([disabled])').length,
     })) : [],
     groups: c.querySelectorAll('.turn-approvals').length,
-    thought: ((thought && thought.textContent) || '').trim(),
+    thought: String(thought || '').trim(),
   };
 }"""
 

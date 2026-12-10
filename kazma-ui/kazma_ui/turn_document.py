@@ -522,12 +522,28 @@ def split_stream_and_final(streamed: str, final: str) -> tuple[str, str]:
         # remains authoritative even when the accumulated stream starts
         # with it and is longer; otherwise valid JSON becomes two objects.
         return "", final_s
+    # The stream is the narrations and then the answer. The answer is the
+    # suffix, not a second copy inside the thoughts.
+    if streamed_s.endswith(final_s):
+        return streamed_s[: -len(final_s)].strip(), final_s
     return streamed_s, final_s
 
 
 def _part_key(part: dict[str, Any]) -> tuple[Any, ...]:
     kind = str(part.get("type") or "")
     if kind == "text":
+        # One part per stretch, in event order. A legacy row has no stretch
+        # index and keeps the single answer key. Mirrors turn_document.js.
+        stretch = part.get("stretch")
+        if stretch is not None and stretch != "":
+            try:
+                n = int(stretch)
+            except (TypeError, ValueError):
+                return ("text",)
+            # Stretch 0 keeps the legacy answer key. Later stretches are
+            # their own keys. Mirrors turn_document.js:partKey.
+            if n != 0:
+                return (f"text#{n}",)
         return ("text",)
     if kind == "reasoning":
         # One thoughts fold per turn. Keying on text[:240] minted a new
@@ -557,6 +573,14 @@ def _part_key(part: dict[str, Any]) -> tuple[Any, ...]:
     if kind == "memory":
         # One per turn: the memory the turn was shown.
         return ("memory",)
+    if kind == "plan":
+        # One plan card per turn. A later frame replaces it.
+        return ("plan",)
+    if kind == "thinking":
+        # One per running stretch of the turn (a turn that pauses for
+        # approval thinks again after it): the model's thinking text
+        # (``agent/show_thinking.py``). Mirrors turn_document.js:partKey.
+        return ("thinking", str(part.get("segment") or ""))
     if kind == "hitl":
         # One slot PER GATE, keyed by interrupt id — NOT one slot per turn.
         #
@@ -663,6 +687,277 @@ def merge_tool_part(
         existing.get("result") or ""
     ).strip():
         out["result"] = existing["result"]
+    # The one-line summary (the call's arguments) survives the result.
+    if not str(incoming.get("summary") or "").strip() and str(
+        existing.get("summary") or ""
+    ).strip():
+        out["summary"] = existing["summary"]
+    return out
+
+
+def _closed_seconds(part: dict[str, Any] | None) -> int | None:
+    """A thinking part's closed duration, in whole seconds, or None."""
+    if not isinstance(part, dict):
+        return None
+    raw = part.get("seconds")
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def _merge_thinking_part(
+    existing: dict[str, Any] | None,
+    incoming: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Merge two records of the SAME stretch's thinking text.
+
+    It only grows while the stretch runs, and the page may hold more of it
+    than the last checkpoint stored (or the other way round): the longer
+    record of the same text wins, and otherwise the later one. Mirrors
+    ``turn_document.js:mergeThinkingPart``; shared cases in
+    ``tests/fixtures/unified_turn/merge/thinking_merge.json``.
+    """
+    if not isinstance(incoming, dict):
+        return dict(existing) if isinstance(existing, dict) else {}
+    old = str((existing or {}).get("text") or "") if isinstance(existing, dict) else ""
+    new = str(incoming.get("text") or "")
+    text = new
+    if not new or (old.startswith(new) and len(old) > len(new)):
+        text = old
+    out: dict[str, Any] = {
+        "type": "thinking",
+        "segment": str(incoming.get("segment") or ""),
+        "text": text,
+    }
+    # The closed duration ("Thought for N s") survives a later text-only
+    # checkpoint. A reload paints it; the live page no longer has the clock.
+    secs = _closed_seconds(incoming)
+    if secs is None and isinstance(existing, dict):
+        secs = _closed_seconds(existing)
+    if secs is not None:
+        out["seconds"] = secs
+    return out
+
+
+def _thinking_of(parts: list[dict[str, Any]] | None) -> str:
+    """The turn's thinking text: every stretch's, in order, one paragraph
+    apart; "" when the model sent none. Mirrors
+    ``turn_document.js:thinkingOf``."""
+    texts = [
+        str(p.get("text") or "").strip()
+        for p in (parts or [])
+        if isinstance(p, dict) and p.get("type") == "thinking"
+    ]
+    return "\n\n".join(t for t in texts if t)
+
+
+def _stretch_of(part: dict[str, Any] | None) -> int | None:
+    if not isinstance(part, dict) or part.get("type") != "text":
+        return None
+    stretch = part.get("stretch")
+    if stretch is None or stretch == "":
+        return None
+    try:
+        return int(stretch)
+    except (TypeError, ValueError):
+        return None
+
+
+def _any_stretch(parts: list[dict[str, Any]]) -> bool:
+    return any(_stretch_of(p) is not None for p in parts)
+
+
+def _unkeyed_text(parts: list[dict[str, Any]]) -> str:
+    text = ""
+    for part in parts:
+        if (
+            isinstance(part, dict)
+            and part.get("type") == "text"
+            and _stretch_of(part) is None
+            and str(part.get("text") or "").strip()
+        ):
+            text = str(part.get("text") or "").strip()
+    return text
+
+
+def _reasoning_already_shown(part: dict[str, Any], out: list[dict[str, Any]]) -> bool:
+    body = str(part.get("text") or "").strip()
+    if not body:
+        return True
+    chunks = [
+        str(p.get("text") or "").strip()
+        for p in out
+        if isinstance(p, dict) and p.get("type") == "text" and str(p.get("text") or "").strip()
+    ]
+    if not chunks:
+        return False
+    joined = "\n\n".join(chunks)
+    if body in joined or joined.startswith(body):
+        return True
+    for para in (bit.strip() for bit in body.split("\n\n")):
+        if not para:
+            continue
+        if not any(chunk == para or para in chunk or chunk in para for chunk in chunks):
+            return False
+    return True
+
+
+def _longer_text(current: str, incoming: str) -> str:
+    """The longer of two copies of one stretch. Never shrink."""
+    current, incoming = str(current or ""), str(incoming or "")
+    if not current or incoming.startswith(current):
+        return current if len(current) >= len(incoming) else incoming
+    if current.startswith(incoming) or current.endswith(incoming):
+        return current
+    if incoming.endswith(current) or len(incoming) > len(current):
+        return incoming
+    return current
+
+
+def _merge_ordered(
+    existing: list[dict[str, Any]],
+    incoming: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Parts in event order. Each text stretch keeps its place.
+
+    An unkeyed text (a legacy final, or the content column) updates the
+    last stretch instead of becoming a second answer. A reasoning blob
+    already present as those stretches is not copied again. Mirrors
+    ``turn_document.js:mergeOrdered``.
+    """
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+
+    def _at(key: tuple[Any, ...]) -> int:
+        for i, part in enumerate(out):
+            if _part_key(part) == key:
+                return i
+        return -1
+
+    def _add(part: dict[str, Any], *, replace: bool) -> None:
+        if part.get("type") == "text" and _stretch_of(part) is None:
+            return
+        # A terminal activity row often has no call id. The keyed row from
+        # the live checkpoint is that same call; appending the keyless copy
+        # put a second tool after the answer on reload.
+        if part.get("type") == "tool" and not tool_call_id_of(part):
+            name = str(part.get("name") or part.get("title") or "")
+            if any(
+                p.get("type") == "tool"
+                and tool_call_id_of(p)
+                and str(p.get("name") or p.get("title") or "") == name
+                for p in out
+            ):
+                return
+        key = _part_key(part)
+        at = _at(key) if key in seen else -1
+        if at >= 0:
+            if not replace:
+                return
+            kind = part.get("type")
+            if kind == "text":
+                merged = dict(out[at])
+                merged["text"] = _longer_text(str(out[at].get("text") or ""), str(part.get("text") or ""))
+                merged["type"] = "text"
+                merged["stretch"] = _stretch_of(part)
+                out[at] = merged
+            elif kind == "tool":
+                out[at] = merge_tool_part(out[at], part)
+            elif kind == "hitl":
+                out[at] = merge_hitl_part(out[at], part)
+            elif kind == "reasoning":
+                out[at] = merge_reasoning_part(out[at], part)
+            elif kind == "thinking":
+                out[at] = _merge_thinking_part(out[at], part)
+            elif kind in ("plan", "memory"):
+                out[at] = dict(part)
+            return
+        if part.get("type") == "reasoning" and _reasoning_already_shown(part, out):
+            return
+        seen.add(key)
+        out.append(dict(part))
+
+    for part in existing:
+        _add(part, replace=False)
+    for part in incoming:
+        _add(part, replace=True)
+
+    bare = _unkeyed_text(incoming) or _unkeyed_text(existing)
+    if not bare:
+        return out
+    stretches = [i for i, part in enumerate(out) if _stretch_of(part) is not None]
+    if not stretches:
+        out.append({"type": "text", "text": bare})
+        return out
+    last = stretches[-1]
+    for index in stretches[:-1]:
+        if str(out[index].get("text") or "").strip() == bare:
+            return out
+    earlier = [
+        str(out[index].get("text") or "").strip()
+        for index in stretches[:-1]
+        if str(out[index].get("text") or "").strip()
+    ]
+    prefix = "\n\n".join(earlier)
+    use = bare[len(prefix):].strip() if prefix and bare.startswith(prefix) else bare
+    if not use:
+        return out
+    current = str(out[last].get("text") or "")
+    # A tool already sits after this narration. The checkpoint's answer is
+    # the next stretch, after that tool. Writing it into the narration left
+    # the tool after the answer on reload (2026-12-09).
+    if last < len(out) - 1:
+        if current and use.startswith(current):
+            rest = use[len(current):]
+            if not rest.strip():
+                return out
+            if "\n\n" not in rest:
+                updated = dict(out[last])
+                updated["text"] = _longer_text(current, use)
+                updated["type"] = "text"
+                out[last] = updated
+                return out
+            use = rest.strip()
+        elif current.startswith(use):
+            return out
+        nxt_i = 0
+        for part in out:
+            got = _stretch_of(part)
+            if got is not None and got + 1 > nxt_i:
+                nxt_i = got + 1
+        out.append({"type": "text", "text": use, "stretch": nxt_i})
+        return out
+    # The stream is the answer twice (a model hop repeated the JSON). The
+    # terminal text is the one copy. A longer continuation of the same
+    # stretch does not end with that shorter text as its whole tail.
+    if (
+        use
+        and current.startswith(use)
+        and current.endswith(use)
+        and len(current) > len(use)
+        and current[: -len(use)].strip() == use
+    ):
+        nxt = use
+    elif use.startswith(current) or current.startswith(use):
+        nxt = _longer_text(current, use)
+    elif len(stretches) > 1:
+        # A different sentence on a stepped turn is the next stretch.
+        # Replacing the last narration with it hid that narration.
+        nxt_i = 0
+        for part in out:
+            got = _stretch_of(part)
+            if got is not None and got + 1 > nxt_i:
+                nxt_i = got + 1
+        out.append({"type": "text", "text": use, "stretch": nxt_i})
+        return out
+    else:
+        nxt = use
+    updated = dict(out[last])
+    updated["text"] = nxt
+    updated["type"] = "text"
+    out[last] = updated
     return out
 
 
@@ -670,9 +965,16 @@ def merge_parts(
     existing: list[dict[str, Any]] | None,
     incoming: list[dict[str, Any]] | None,
 ) -> list[dict[str, Any]]:
-    """Union of non-text parts; ``text`` last-write-wins; displaced text → reasoning."""
+    """Union of non-text parts; ``text`` last-write-wins; displaced text → reasoning.
+
+    A document that already names text stretches (``stretch``) keeps those
+    parts in event order instead. Legacy rows, which have no stretch, take
+    the path below.
+    """
     existing = [p for p in (existing or []) if isinstance(p, dict)]
     incoming = [p for p in (incoming or []) if isinstance(p, dict)]
+    if _any_stretch(existing) or _any_stretch(incoming):
+        return _merge_ordered(existing, incoming)
     old_text = text_of(existing)
     new_text = text_of(incoming)
 
@@ -709,6 +1011,16 @@ def merge_parts(
                     if _part_key(x) == key:
                         out[i] = dict(part)
                         return
+            if replace and part.get("type") == "plan":
+                for i, x in enumerate(out):
+                    if _part_key(x) == key:
+                        out[i] = dict(part)
+                        return
+            if replace and part.get("type") == "thinking":
+                for i, x in enumerate(out):
+                    if _part_key(x) == key:
+                        out[i] = _merge_thinking_part(x, part)
+                        return
             return
         seen.add(key)
         out.append(dict(part))
@@ -724,14 +1036,20 @@ def merge_parts(
         and old_text.strip() != new_text.strip()
         and not new_text.startswith(old_text[:80] if len(old_text) > 80 else old_text)
     ):
-        incoming_r = {"type": "reasoning", "text": old_text}
-        key = _part_key(incoming_r)
-        if key in seen:
+        # A checkpoint stored every hop, and the final text is its ending.
+        # The displaced copy is the hops, not the answer again.
+        displaced_text = old_text
+        old_s, new_s = old_text.strip(), new_text.strip()
+        if new_s and old_s.endswith(new_s):
+            displaced_text = old_s[: -len(new_s)].strip()
+        incoming_r = {"type": "reasoning", "text": displaced_text} if displaced_text else None
+        key = _part_key(incoming_r) if incoming_r else None
+        if incoming_r and key in seen:
             for i, x in enumerate(out):
                 if _part_key(x) == key:
                     out[i] = merge_reasoning_part(x, incoming_r)
                     break
-        else:
+        elif incoming_r:
             out.insert(0, incoming_r)
             seen.add(key)
 

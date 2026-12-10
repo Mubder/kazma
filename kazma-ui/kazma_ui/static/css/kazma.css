@@ -158,6 +158,22 @@
   --gradient-header: linear-gradient(135deg, var(--accent-hover) 0%, var(--accent) 50%, color-mix(in srgb, var(--accent) 60%, var(--secondary)) 100%);
   --gradient-primary: var(--gradient-header);
   --brand: var(--accent);
+
+  /* Each person's colour (Spaces; spaces/colours.py PALETTE holds the same
+     shades, tests/test_person_colours.py the two equal and their contrast).
+     Dark shades: 3:1 as a border on the card, the near-black tag ink 4.5:1
+     on them. Kazma's blue and the accent are never one of them. */
+  --person-sky: #bae6fd;
+  --person-amber: #f5b546;
+  --person-rose: #f58fb5;
+  --person-mint: #5fd3a8;
+  --person-violet: #b39bfa;
+  --person-coral: #ff8f73;
+  --person-lime: #b6e05a;
+  --person-teal: #52d4dc;
+  /* The ink on a person's name tag, and the bubble's own ground. */
+  --person-ink: #040815;
+  --person-bubble: transparent;
   --text-link: var(--accent);
 
   /* Secondary — sky blue */
@@ -189,6 +205,16 @@
   --on-danger: #040815;
   --on-info: #040815;
   --on-secondary: #040815;
+  /* One hue per message action. Ink on the 12% chip and on the filled
+     state (--msg-on). Light values are darker so the same chip clears
+     4.5:1 on the pale wall. */
+  --msg-copy: #60a5fa;
+  --msg-helpful: #4ade80;
+  --msg-unhelpful: #f87171;
+  --msg-speak: #c084fc;
+  --msg-edit: #fbbf24;
+  --msg-retry: #2dd4bf;
+  --msg-on: #040815;
 
   /* Categories (tool families, capabilities, graph kinds): six hues,
      none of them a status colour. Light values are readable on white. */
@@ -226,7 +252,7 @@
 
   /* Layout (the reference: a 270px sidebar, a 72px header; a phone keeps
      a 56px header, set in the 768px block) */
-  --sidebar-width: 270px;
+  --sidebar-width: var(--col-shell-sidebar, 270px);  /* the reader's width (resizable_columns.js) */
   --sidebar-collapsed: 64px;
   --header-height: calc(72px + env(safe-area-inset-top, 0px));
 
@@ -422,11 +448,16 @@ button { cursor: pointer; font-family: inherit; }
 }
 
 /* ── 3. Layout ──────────────────────────────────────────────────── */
+/* The shell never scrolls: its boxes clip (overflow: hidden is the fallback
+   for a browser without clip). A hidden box can still be scrolled by
+   focus(), the caret and scrollIntoView(); scrolled, it lifts the page off
+   the window's foot and opens a gap there (2026-12-06). */
 .app-layout {
   display: flex;
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
+  overflow: clip;
   background-color: var(--bg);
 }
 .main-content {
@@ -434,6 +465,7 @@ button { cursor: pointer; font-family: inherit; }
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  overflow: clip;
   min-width: 0;
   margin-inline-start: var(--sidebar-width);
   transition: margin-inline-start var(--transition);
@@ -473,6 +505,18 @@ button { cursor: pointer; font-family: inherit; }
 .sidebar.collapsed {
   width: var(--sidebar-collapsed);
 }
+/* The side menu's handle: on its inner edge, over its hairline. The folded
+   menu is icons only and keeps its fixed width: no handle. */
+.sidebar > .col-resizer {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 6px;
+}
+.sidebar.collapsed > .col-resizer { display: none; }
+/* A drag moves the menu and the page with the pointer, not after it. */
+html.col-resizing .sidebar,
+html.col-resizing .main-content { transition: none; }
 .sidebar-header {
   display: flex;
   align-items: center;
@@ -557,7 +601,7 @@ button { cursor: pointer; font-family: inherit; }
 }
 /* The first heading sits against the header already — its top padding just
    opened a gap at the top of the list. */
-.nav-links > .nav-section-title:first-child {
+.nav-links > .nav-group:first-child > .nav-section-title {
   padding-top: var(--sp-1);
 }
 .nav-link {
@@ -624,6 +668,129 @@ button { cursor: pointer; font-family: inherit; }
   padding: 0;
 }
 .sidebar.collapsed .nav-link:hover { translate: none; }
+
+/* The side menu each person arranges (kazma_ui/nav_menu.py). A group and
+   its items are blocks of the column; a group with nothing shown is not
+   drawn, but Edit mode shows it, a place to drop an item. */
+.nav-group,
+.nav-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nav-links:not(.nav-editing) .nav-group-empty { display: none; }
+.nav-group-name {
+  margin: var(--sp-3) 0 var(--sp-1);
+  min-height: 32px;
+  padding: 0 var(--sp-2);
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+.nav-group-name::placeholder { color: var(--text-muted); }
+.nav-links.nav-editing .nav-group-items {
+  min-height: var(--nav-item-height);
+  padding: 2px;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--nav-item-radius);
+}
+/* Edit mode shows a hidden item again, faded, to show it back. */
+.nav-links.nav-editing .nav-item[hidden] {
+  display: block;
+  opacity: 0.55;
+}
+.nav-links.nav-editing .nav-item { cursor: grab; }
+.nav-links.nav-editing .nav-link:hover { translate: none; }
+.nav-item-dragging { opacity: 0.4; }
+.nav-item-tools {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 2px var(--sp-2) var(--sp-2);
+}
+.nav-drag-handle {
+  color: var(--text-muted);
+  letter-spacing: -2px;
+  padding-inline-end: var(--sp-1);
+  user-select: none;
+}
+.nav-tool {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.nav-tool:hover { color: var(--accent-light); background: var(--accent-subtle); }
+.nav-tool:focus-visible,
+.nav-tool-group:focus-visible,
+.nav-group-name:focus-visible,
+.nav-arrange-start:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* The eye is crossed out only while the item is hidden. */
+.nav-tool .nav-tool-slash { display: none; }
+.nav-tool[aria-pressed="true"] .nav-tool-slash { display: inline; }
+.nav-tool[aria-pressed="true"] { color: var(--accent-light); background: var(--accent-subtle); }
+.nav-tool-group {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 32px;
+  font-size: 0.86rem;
+  color: var(--text-primary);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+.nav-tool-note {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--sp-1);
+  color: var(--text-muted);
+}
+.nav-arrange {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--border-subtle);
+}
+.nav-arrange-start {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 32px;
+  padding: 0 var(--sp-3);
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.nav-arrange-start:hover { color: var(--accent-light); background: var(--accent-subtle); }
+.nav-arrange-hint {
+  margin: 0 0 var(--sp-2);
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+  white-space: normal;
+}
+.nav-arrange-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
 
 /* Sidebar footer: the default model and the agent, at the bottom */
 .sidebar-footer {
@@ -1929,6 +2096,62 @@ button { cursor: pointer; font-family: inherit; }
   grid-template-columns: 1fr 1fr;
   gap: var(--sp-4);
 }
+/* ── Resizable columns (static/js/modules/resizable_columns.js) ──
+   A two-column split (.col-split, its tracks from components/col_resizer.html
+   split_style): the first column at the reader's width, the handle in the
+   gap's place, the rest after it. The gap is the handle's track, so the
+   split looks as it did until someone drags. */
+.col-split {
+  display: grid;
+  grid-template-columns: var(--col-w, minmax(0, 1fr)) var(--col-gap, var(--sp-4)) minmax(0, var(--col-rest, 1fr));
+  column-gap: 0;
+  row-gap: var(--col-gap, var(--sp-4));
+}
+.col-split > * { min-width: 0; }
+/* The handle: a quiet line in its track that takes the accent on hover,
+   focus and drag. Wide enough to grab; the track or the hit area is wider
+   than the line. */
+.col-resizer {
+  position: relative;
+  align-self: stretch;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+  z-index: 5;
+}
+/* The hit area reaches 4px past either side of the handle's track. */
+.col-resizer::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline: -4px;
+}
+.col-resizer::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 50%;
+  width: 2px;
+  margin-inline-start: -1px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background var(--transition-fast);
+}
+.col-resizer:hover::after,
+.col-resizer.is-dragging::after { background: var(--accent); }
+.col-resizer:focus-visible::after { background: var(--accent); width: 4px; margin-inline-start: -2px; }
+.col-resizer:focus-visible { box-shadow: 0 0 0 2px var(--accent-subtle); border-radius: 2px; }
+/* An edge handle in a flex row (the chat's session list): no track of its
+   own. Its 6px box straddles the column's edge (3px over each side), so it
+   takes no room and is still a box to grab and to focus. */
+.col-resizer.col-resizer-edge {
+  flex: 0 0 6px;
+  width: 6px;
+  margin-inline: -3px;
+}
+/* While a column is dragged nothing else is selected and the cursor holds. */
+html.col-resizing, html.col-resizing * { cursor: col-resize !important; user-select: none !important; }
 .form-error {
   font-size: 0.89rem;
   color: var(--danger);
@@ -2005,9 +2228,8 @@ tbody tr:last-child td {
 /* ── 10. Tabs ───────────────────────────────────────────────────── */
 /* Pills (the reference): the chosen tab a filled accent pill with the
    on-accent ink and a small shadow, the others transparent ink-2. The
-   row (.tabs, Settings' .settings-nav) ends on the hairline. */
-.tabs,
-.settings-nav {
+   row (.tabs) ends on the hairline. */
+.tabs {
   display: flex;
   flex-wrap: nowrap;
   gap: 6px;
@@ -2020,33 +2242,224 @@ tbody tr:last-child td {
   scrollbar-width: thin;
   scroll-snap-type: x proximity;
 }
-/* Settings' three areas (Spaces S1-23): My account, This space, Install.
-   Each area is its label over its own row of pills; the rail (.settings-nav)
-   keeps the hairline, the rows inside it draw none and never stick alone. */
+/* Settings: the section list (2026-12-04, the owner). The three areas of
+   Spaces S1-23 -- My account, This space, Install -- each a small upper
+   label, Install's tabs in four labelled groups. A wide page shows the list
+   beside the content (sticky, its own scroll); a narrower one the same
+   groups as rows of pills above it; a phone one picker
+   (.settings-nav-picker). Logical properties only: it mirrors in Arabic. */
+.settings-shell {
+  display: grid;
+  /* The list at the reader's width (resizable_columns.js), the handle in
+     the gap's place, the content after it. */
+  grid-template-columns: var(--col-settings-nav, minmax(200px, 228px)) var(--sp-6) minmax(0, 1fr);
+  column-gap: 0;
+  align-items: start;
+}
+.settings-content { grid-column: 3; min-width: 0; }
+/* The list's height is the window's less this offset, written on each
+   property that uses it so 100vh stays a fallback before 100dvh (a custom
+   property cannot fall back). */
+.settings-shell { --settings-nav-offset: calc(var(--header-height) + var(--sp-6)); }
+/* The handle stays with the list: sticky as the list is, and exactly its
+   height, so its line is the list's edge and not a line down the whole
+   page past the list's end (the owner, 2026-12-05: "the settings sub side
+   menu then look short"). */
+.settings-shell > .col-resizer {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: center;
+  align-self: start;
+  position: sticky;
+  top: 0;
+  width: 8px;
+  height: calc(100vh - var(--settings-nav-offset));
+  height: calc(100dvh - var(--settings-nav-offset));
+}
 .settings-nav {
-  align-items: flex-end;
+  grid-column: 1;
+  grid-row: 1;
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
   gap: var(--sp-4);
+  /* The list fills its column to the window's foot at any height (a tall
+     window no longer ends it mid-page), and scrolls inside when longer. */
+  height: calc(100vh - var(--settings-nav-offset));
+  height: calc(100dvh - var(--settings-nav-offset));
+  overflow-y: auto;
+  padding-block: 2px var(--sp-4);
+  padding-inline: 2px var(--sp-3);
+  border-inline-end: 1px solid var(--card-hairline);
 }
 .settings-area {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  flex: 0 0 auto;
+  gap: var(--sp-2);
+}
+.settings-area + .settings-area {
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--card-hairline);
 }
 .settings-area-label {
-  padding-inline-start: 14px;
-  font-size: 0.7rem;
-  font-weight: 600;
+  padding-inline-start: 12px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   color: var(--text-tertiary);
   white-space: nowrap;
 }
-.settings-area-tabs.tabs {
-  position: static;
-  padding: 0;
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-section + .settings-section { margin-top: var(--sp-2); }
+.settings-section-label {
+  padding-inline-start: 12px;
+  margin-bottom: 2px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.settings-area-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-nav .settings-tab {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  gap: 10px;
+  font-size: 0.95rem;
+  text-align: start;
+}
+.settings-tab-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+.settings-nav-picker { display: none; }
+
+/* A tab's own sub-tabs: the same pills, a row above its content. */
+.settings-subtabs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-5);
+  border-bottom: 1px solid var(--card-hairline);
+}
+.settings-subtabs-row > .settings-subtabs.tabs {
+  flex: 1 1 auto;
+  min-width: 0;
   margin-bottom: 0;
   border-bottom: 0;
-  background: transparent;
-  overflow: visible;
+  padding-bottom: var(--sp-3);
+}
+.settings-subtabs-row > .btn { margin-inline-start: auto; margin-bottom: var(--sp-3); }
+
+/* Narrower than the list and the page side by side with room for the
+   page's own tables (the Models table turns to cards below a 760px panel):
+   the same groups as rows of pills above the content. The width is named
+   once more as --settings-nav-rows-max, which settings_core.js reads for the
+   lists' aria-orientation (a media query cannot read a custom property);
+   tests/test_settings_nav_breakpoint.py keeps the two equal. */
+:root { --settings-nav-rows-max: 1359px; }
+@media (max-width: 1359px) {
+  .settings-shell { display: block; }
+  .settings-shell > .col-resizer { display: none; }
+  .settings-nav {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--sp-3) var(--sp-5);
+    height: auto;
+    overflow: visible;
+    margin-bottom: var(--sp-5);
+    padding: 2px 2px var(--sp-4);
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--card-hairline);
+  }
+  .settings-area + .settings-area { padding-top: 0; border-top: 0; }
+  .settings-area[data-area="install"] {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--sp-2) var(--sp-5);
+  }
+  .settings-area[data-area="install"] > .settings-area-label { flex-basis: 100%; }
+  .settings-section + .settings-section { margin-top: 0; }
+  .settings-area-tabs { flex-direction: row; flex-wrap: wrap; }
+  .settings-nav .settings-tab { width: auto; min-height: 34px; }
+}
+
+/* A phone: one picker with the same groups, kept in reach as the page
+   scrolls. */
+@media (max-width: 768px) {
+  .settings-nav { display: none; }
+  .settings-nav-picker {
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 15;
+    padding: 8px 0;
+    margin-bottom: var(--sp-4);
+    background: var(--surface-chrome);
+  }
+  .settings-nav-picker .form-select { width: 100%; }
+}
+
+/* My account's session list (2026-12-04): this device first, a row each,
+   the device, where and when at a glance. */
+.session-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.session-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding-block: 12px;
+  border-bottom: 1px solid var(--card-hairline);
+}
+.session-row:last-child { border-bottom: 0; }
+.session-main { flex: 1 1 auto; min-width: 0; }
+.session-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.session-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--sp-2);
+  margin-top: 2px;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+/* A dot only between two parts that say something: an empty date (no
+   KazmaFormat yet) is hidden (x-show) and never leaves its dot behind. */
+.session-meta > span:not(:empty) ~ span:not(:empty)::before {
+  content: "\00B7";
+  margin-inline-end: var(--sp-2);
+  color: var(--text-tertiary);
+}
+.session-actions { flex: 0 0 auto; }
+.session-more { margin-top: var(--sp-2); }
+@media (max-width: 768px) {
+  .session-meta { flex-direction: column; }
+  .session-meta > span:not(:empty) ~ span:not(:empty)::before { content: none; }
 }
 
 .tab,
@@ -2291,19 +2704,28 @@ tbody tr:last-child td {
 }
 
 /* ── 13. Chat ───────────────────────────────────────────────────── */
+/* The chat fills the room the shell leaves it (flex: 1 in the page body's
+   column, kazma.v5.css `.app-layout.is-chat` -- that rule is required: with
+   no height here, the chat has none without it); it never computes a height
+   from the viewport and an assumed header height. It clips rather than
+   hides: an overflow: hidden box is still scrolled by focus(), the caret
+   and scrollIntoView(), and a scrolled container lifted the composer and
+   the session list off the window's foot, leaving a gap (owner, Edge,
+   2026-12-06). */
 .chat-container {
   display: flex;
   flex: 1;
+  min-height: 0;
   overflow: hidden;
-  height: calc(100vh - var(--header-height));   /* was inline calc(100vh - 60px) */
-  margin: calc(-1 * var(--sp-6));               /* was inline margin:-24px (cancels page-body padding) */
+  overflow: clip;
   background-color: var(--bg);
 }
 .chat-sidebar {
   /* The session list is chrome, like the main menu: the page's colour, and
      a hairline on the edge facing the chat (the menu side already has the
      menu's own). It was the card colour, a lighter column in the page. */
-  width: 240px;
+  width: var(--col-chat-sessions, 240px);
+  flex: 0 0 auto;
   background: var(--surface-chrome);
   border-inline-end: 1px solid var(--card-hairline);
   padding: var(--sp-3);
@@ -2313,6 +2735,8 @@ tbody tr:last-child td {
   position: relative;
   z-index: 35; /* Elevate above chat-main frame */
 }
+/* The session list's width handle sits on its edge, above the list. */
+.chat-container > .col-resizer { z-index: 36; }
 .session-list {
   flex: 1;
   overflow-y: auto;
@@ -3086,6 +3510,83 @@ textarea {
   .hitl-approval-card.is-flash { animation: none; outline: 2px solid var(--warning); }
 }
 
+/* ── The runtime task's plan card ──────────────────────────────── */
+.task-plan-card {
+  width: 100%;
+  flex: 1 1 100%;
+  margin: 0 0 var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elevated, var(--bg-panel));
+  font-size: 0.85rem;
+}
+.task-plan-title {
+  margin: 0 0 var(--sp-1);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.task-plan-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.task-plan-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  margin: 0.2rem 0;
+}
+.task-plan-mark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 0.2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  line-height: 1;
+}
+.task-plan-step[data-status="pending"] .task-plan-mark {
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+.task-plan-step[data-status="pending"] .task-plan-line { color: var(--text-muted); }
+.task-plan-line { min-width: 0; flex: 1 1 auto; }
+.task-plan-spin {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-plan-spin { animation: none; border-top-color: currentColor; }
+}
+/* The label sits at the row's end (the left in Arabic). It shares the
+   mark's colour, and only through the theme tokens. */
+.task-plan-status {
+  flex: none;
+  align-self: center;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.tone-success { color: var(--success); }
+.tone-accent { color: var(--accent); }
+.tone-muted { color: var(--text-muted); }
+.tone-danger { color: var(--danger); }
+.tone-warning { color: var(--warning); }
+.task-plan-wait {
+  margin: var(--sp-1) 0 0;
+  font-size: 0.75rem;
+}
+
 /* ── Agent turn workbench (Plan + Activity) ─────────────────────── */
 .agent-progress {
   /* Same pinning as .hitl-approval-card: never a flex item sharing a line. */
@@ -3278,6 +3779,20 @@ details.kazma-working > summary {
   border-top: 1px solid var(--border-subtle);
 }
 .agent-progress.is-collapsed .agent-progress-body {
+  display: none;
+}
+/* A stepped turn's live stretch under a folded panel's header (chat.js
+   _paintLiveLine). An open panel shows the same text as its last row. */
+.agent-progress-live {
+  border-top: 1px solid var(--border-subtle);
+  padding: var(--sp-2) var(--sp-4);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  color: var(--text-primary);
+  unicode-bidi: plaintext;
+}
+.agent-progress:not(.is-collapsed) > .agent-progress-live {
   display: none;
 }
 /* The answer is a sibling of the workbench, never a child of the
@@ -4160,18 +4675,26 @@ details.kazma-working > summary {
 
 .pc-grid {
   display: grid;
-  grid-template-columns: minmax(300px, 1fr) minmax(360px, 1.35fr);
-  gap: var(--sp-3);
+  /* The list at the reader's width (resizable_columns.js), the handle in
+     the gap's place, the details after it. */
+  grid-template-columns: var(--col-settings-providers, minmax(300px, 1fr)) var(--sp-3) minmax(360px, 1.35fr);
+  gap: var(--sp-3) 0;
   align-items: start;
 }
-@media (max-width: 900px) { .pc-grid { grid-template-columns: 1fr; } }
+@media (max-width: 900px) {
+  .pc-grid { grid-template-columns: 1fr; }
+  .pc-grid > .col-resizer { display: none; }
+}
 /* The two columns need about 700px of their own, and the window's width
    does not say whether they have it: with the sidebar open a 918px window
    left the panel ~680px and clipped the detail pane on one side, in both
    directions (2026-09-28). Collapse on the width the panel actually has;
    the media query above stays for browsers without container queries. */
 .pc-scope { container-type: inline-size; }
-@container (max-width: 760px) { .pc-grid { grid-template-columns: 1fr; } }
+@container (max-width: 760px) {
+  .pc-grid { grid-template-columns: 1fr; }
+  .pc-grid > .col-resizer { display: none; }
+}
 
 .pc-panel {
   overflow: hidden;
@@ -4646,8 +5169,7 @@ details.kazma-working > summary {
 /* A panel's title is the control plane's small label, whether it is an
    h3 or an h4: the settings page's own h3 rule (1rem, underlined) made
    two panels shout beside the others. */
-.mc-scope .pc-phead > .pc-ptitle,
-.mc-scope .mc-subhead > .pc-ptitle {
+.mc-scope .pc-phead > .pc-ptitle {
   margin: 0;
   padding: 0;
   border: 0;
@@ -4733,8 +5255,7 @@ details.kazma-working > summary {
 .mc-seg button + button { border-inline-start: 1px solid var(--border); }
 .mc-seg button[aria-pressed="true"] { background: var(--tint-strong); color: var(--text); font-weight: 600; }
 .mc-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.mc-lede,
-.mc-note {
+.mc-lede {
   margin: 0;
   font-size: 0.78rem;
   color: var(--text-secondary);
@@ -4829,6 +5350,8 @@ details.kazma-working > summary {
 .mc-edit label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .mc-edit .setting-desc { font-size: 0.72rem; margin: 0; }
 .mc-edit-hint { grid-column: 1 / -1; margin: 0; }
+/* The price's fields, a row of their own under their heading. */
+.mc-edit-sub { font-weight: 600; margin-top: 4px; }
 .mc-none { padding: 18px 15px; color: var(--text-muted); font-size: 0.8rem; }
 .mc-foot {
   display: flex;
@@ -4841,30 +5364,8 @@ details.kazma-working > summary {
 .mc-foot .btn-primary { margin-inline-start: auto; }
 .mc-dirty { font-size: 0.7rem; font-weight: 600; color: var(--warning); }
 
-/* Prices and profiles, side by side */
-.mc-pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  gap: var(--sp-3);
-  align-items: start;
-}
+/* Saved profiles */
 .mc-body { padding: 12px 15px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.mc-subhead { padding: 10px 15px 0; border-top: 1px solid var(--border); }
-.mc-price-head,
-.mc-price-row {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)) 36px;
-  gap: 8px;
-  align-items: center;
-}
-.mc-price-head {
-  font-size: 0.64rem;
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-.mc-actions-row { display: flex; justify-content: flex-end; }
 .mc-line {
   display: flex;
   align-items: center;
@@ -4879,9 +5380,6 @@ details.kazma-working > summary {
 .mc-profile-name { font-size: 0.84rem; font-weight: 600; }
 
 /* A narrow panel: a row is a card naming its values */
-@container (max-width: 980px) {
-  .mc-pair { grid-template-columns: 1fr; }
-}
 @container (max-width: 760px) {
   .mc-default-body { grid-template-columns: 1fr; }
   .mc-thead { display: none; }
@@ -4905,9 +5403,6 @@ details.kazma-working > summary {
     color: var(--text-muted);
   }
   .mc-edit { grid-template-columns: 1fr 1fr; }
-  .mc-price-head { display: none; }
-  .mc-price-row { grid-template-columns: 1fr 1fr 1fr 36px; }
-  .mc-price-row > input[type="text"] { grid-column: 1 / -1; }
 }
 
 /* ── 22. Theme Toggle: a round header button (§5) ───────────────── */
@@ -4952,6 +5447,18 @@ details.kazma-working > summary {
   --accent: var(--accent-chosen-light, #2563eb);
   --accent-rgb: var(--accent-chosen-light-rgb, 37, 99, 235);
   --on-accent: var(--accent-chosen-light-on, #ffffff);
+  /* Each person's colour, light shades: white tag ink 4.5:1 on them, and
+     3:1 as a border on white. */
+  --person-sky: #0c4a6e;
+  --person-amber: #b45309;
+  --person-rose: #be185d;
+  --person-mint: #047857;
+  --person-violet: #6d28d9;
+  --person-coral: #c2410c;
+  --person-lime: #4d7c0f;
+  --person-teal: #0e7490;
+  --person-ink: #ffffff;
+  --person-bubble: #ffffff;
   --accent-hover: color-mix(in srgb, var(--accent) 82%, #0c1526);
   /* Accent as text (links, active items, accent-tinted badges): the
      darker shade, 4.5:1 on white and on the accent's own 12% tint. */
@@ -4977,6 +5484,13 @@ details.kazma-working > summary {
   --on-danger: #ffffff;
   --on-info: #ffffff;
   --on-secondary: #ffffff;
+  --msg-copy: #1e40af;
+  --msg-helpful: #166534;
+  --msg-unhelpful: #991b1b;
+  --msg-speak: #6b21a8;
+  --msg-edit: #92400e;
+  --msg-retry: #115e59;
+  --msg-on: #ffffff;
 
   --cat-1: #0369a1;
   --cat-2: #b45309;
@@ -5360,14 +5874,11 @@ details.kazma-working > summary {
   /* keep page content clear of the fixed bottom bar */
   .page-body { padding-bottom: calc(var(--sp-8) + var(--bottom-nav-height)); }
   /* Chat fills space above bottom nav; composer is sticky above the dock.
-     --app-ivh (set from visualViewport in app.js) is the real visible
-     height after the iOS soft keyboard opens; prefer it over 100dvh so
-     the composer is not covered. Falls back to 100dvh when unset
-     (desktop / older browsers). P2c. */
-  .chat-container {
-    height: calc(var(--app-ivh, 100dvh) - var(--header-height) - var(--bottom-nav-height)) !important;
-    max-height: calc(var(--app-ivh, 100dvh) - var(--header-height) - var(--bottom-nav-height)) !important;
-  }
+     The room is the shell's, not a calc: kazma.v5.css gives the chat page's
+     .app-layout the visible height (--app-ivh, set from visualViewport in
+     app.js, so the iOS soft keyboard does not cover the composer; 100dvh
+     when unset) and its page body a bottom padding of the dock's height;
+     the chat fills the rest (P2c; 2026-12-06). */
   .chat-input-area {
     position: sticky;
     bottom: 0;
@@ -5573,9 +6084,8 @@ details.kazma-working > summary {
   }
   .dash-session-delete { align-self: flex-end; }
 
-  /* Settings + Swarm tab rail: the same pills, a size smaller, on the
-     chrome's colour while it sticks. */
-  .settings-nav,
+  /* Swarm's tab rail (and any .tabs row): the same pills, a size smaller,
+     on the chrome's colour while it sticks. Settings shows its picker. */
   .tabs {
     flex-wrap: nowrap;
     position: sticky;
@@ -5605,6 +6115,11 @@ details.kazma-working > summary {
   .workspace-grid { grid-template-columns: 1fr; }
   .swarm-container .workspace-grid { grid-template-columns: 1fr; }
   .two-col-grid { grid-template-columns: 1fr !important; }   /* inline-grid helper */
+  /* Stacked columns: no handle, and no stored width applies. */
+  .col-split { grid-template-columns: minmax(0, 1fr) !important; }
+  .col-resizer { display: none !important; }
+  /* The menu drawer keeps its own width; a stored one is the desktop's. */
+  :root { --sidebar-width: 270px; }
 
   /* ── Padding reductions ──
      Use longhand, NOT the `padding` shorthand — Tier 2 (≤768px) sets
@@ -5620,12 +6135,8 @@ details.kazma-working > summary {
   .breadcrumbs { display: none; }
 
   /* ── Chat layout adjustments ──
-     Keep height clearance for bottom-nav (do not wipe --bottom-nav-height). */
-  .chat-container {
-    height: calc(100dvh - var(--header-height) - var(--bottom-nav-height, 0px)) !important;
-    max-height: calc(100dvh - var(--header-height) - var(--bottom-nav-height, 0px)) !important;
-    margin: 0 !important;
-  }
+     The chat's height is the shell's (see the Tier 2 note above). */
+  .chat-container { margin: 0 !important; }
   .chat-messages { padding: var(--sp-3); }
   .chat-input-area { padding: var(--sp-3); }
   .chat-welcome { padding: var(--sp-6) var(--sp-4); }
@@ -5948,50 +6459,75 @@ canvas { display: block; border-radius: 4px; }
   margin-left: 6px;
 }
 
-/* Message Actions */
+/* Message actions. Always on screen: a touch screen has no hover, and
+   stopping audio must not depend on discovering a hidden control. The row
+   used to fade as a whole, which composites the subtree, so a child could
+   not stay visible inside it. */
 .message-actions {
   display: flex;
-  gap: 2px;
-  margin-top: 4px;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
 }
-/* The ROW is always present; its buttons fade in on hover. It used to be the
-   row that was transparent, which cannot work here: opacity on the parent
-   composites the whole subtree, so a child cannot stay visible inside a
-   transparent parent. Read-aloud has to be reachable without hovering --
-   on a touch screen there is no hover at all, and someone trying to stop
-   audio should not have to hunt for the control. */
-.message-actions .msg-action {
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-.message:hover .message-actions .msg-action { opacity: 1; }
 .message-actions .speak-action { opacity: 1; }
-.message-actions .speak-action.is-speaking {
-  opacity: 1;
-  border-color: var(--success);
-  background: var(--success-subtle);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .message-actions .speak-action.is-speaking { animation: kazma-speak-pulse 1.2s ease-in-out infinite; }
-}
-@keyframes kazma-speak-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
-}
-/* Keyboard users must still see what they focused. */
-.message-actions .msg-action:focus-visible { opacity: 1; }
 .msg-action {
-  background: var(--tint);
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
-  color: var(--text-muted);
+  --c: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 30px;
+  min-width: 30px;
+  padding: 0 8px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
+  background: color-mix(in srgb, var(--c) 12%, transparent);
+  color: var(--c);
   cursor: pointer;
-  padding: 2px 6px;
-  font-size: 0.75rem;
-  transition: all 0.15s;
+  opacity: 1;
+  line-height: 1;
+  transition: background 0.15s, transform 0.1s;
 }
-.msg-action:hover { background: var(--bg-hover); color: var(--text-primary); }
-.msg-action.active { color: var(--accent); }
+.msg-action .ki { line-height: 0; }
+.msg-action svg { width: 17px; height: 17px; display: block; }
+.msg-act-copy { --c: var(--msg-copy); }
+.msg-act-up { --c: var(--msg-helpful); }
+.msg-act-down { --c: var(--msg-unhelpful); }
+.msg-act-speak { --c: var(--msg-speak); }
+.msg-act-edit { --c: var(--msg-edit); }
+.msg-act-retry { --c: var(--msg-retry); }
+.msg-action:hover { background: color-mix(in srgb, var(--c) 22%, transparent); }
+.msg-action:active { transform: scale(0.96); }
+.msg-action:focus-visible {
+  outline: 2px solid var(--c);
+  outline-offset: 2px;
+  opacity: 1;
+}
+.msg-action.is-on,
+.msg-action.is-on:hover {
+  background: var(--c);
+  color: var(--msg-on);
+  border-color: var(--c);
+}
+.msg-action.is-on svg { fill: currentColor; }
+.message-actions .speak-action.is-speaking { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .message-actions .speak-action.is-speaking .msg-wave {
+    animation: kazma-speak-wave 0.9s ease-in-out infinite;
+  }
+  .message-actions .speak-action.is-speaking .msg-wave-2 { animation-delay: 0.3s; }
+}
+@keyframes kazma-speak-wave {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+@media (pointer: coarse) {
+  .message-actions .msg-action {
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
+  }
+}
 
 /* Code Blocks */
 .code-block {
@@ -7669,4 +8205,381 @@ html.kazma-soft-nav #main-content {
 @media (max-width: 640px) {
   .ps-step > span:last-child { display: none; }
   .ps-step.is-current > span:last-child { display: inline; }
+}
+
+/* The model's thinking text (agent.show_thinking): its own block right above
+   the answer, plain text, never the answer. Folded by the reader only
+   (turn_preferences 'thinking'); open until the reader folds it. */
+.turn-thinking {
+  margin: 0 0 var(--sp-2, 8px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bg-surface) 55%, transparent);
+  font-size: 0.8rem;
+  overflow: hidden;
+}
+.turn-thinking-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 11px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+  text-align: start;
+}
+.turn-thinking-toggle:hover {
+  color: var(--text-primary);
+}
+.turn-thinking.is-live .turn-thinking-title::after {
+  content: "\2026";
+}
+.turn-thinking-body {
+  padding: 4px 11px 9px;
+  max-height: 16em;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  text-align: start;
+  /* Each paragraph in its own language's direction, as .message-text. */
+  unicode-bidi: plaintext;
+}
+.turn-thinking.is-collapsed .turn-thinking-body {
+  display: none;
+}
+
+/* The turn flow: narration, a tool row, thinking, then the answer.
+   Shown work stays where it appeared. Colours are the theme's. */
+.turn-narration {
+  margin: 2px 0;
+  font-size: 0.95rem;
+  line-height: 1.7;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+.turn-tool {
+  margin: 4px 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
+}
+.turn-tool-toggle {
+  width: 100%;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+  text-align: start;
+}
+.turn-tool-label { font-weight: 600; color: var(--text-primary); flex: none; }
+.turn-tool-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+.turn-tool-state { flex: none; width: 16px; text-align: center; color: var(--success); }
+.turn-tool.is-failed .turn-tool-state { color: var(--danger); }
+.turn-tool-spin {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--accent);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .turn-tool-spin { animation: none; border-top-color: var(--accent); }
+}
+.turn-tool-chev { flex: none; color: var(--text-muted); }
+.turn-tool-detail {
+  border-top: 1px solid var(--border-subtle);
+  padding: 10px 12px 12px 38px;
+  font-size: 0.82rem;
+  line-height: 1.6;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+.turn-flow-think { margin: 2px 0; }
+.turn-flow-think-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.82rem;
+  font-style: italic;
+  cursor: pointer;
+  text-align: start;
+}
+.turn-flow-think-body {
+  padding-inline-start: 18px;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+.turn-memory { margin: 2px 0; font-size: 0.85rem; color: var(--text-muted); }
+
+/* ── Each person's colour (Spaces, the owner's design of 5 Dec 2026) ──
+   person_colours.js sets html[data-person-colours="on"] only once Spaces is
+   enforced; every rule here is under it, so an install that does not
+   enforce Spaces looks exactly as before. A person's colour is a palette
+   name (data-person-colour) read through the --person-<id> tokens; Kazma's
+   replies, buttons, the side menu and the accent stay as they are. */
+[data-person-colour="sky"] { --person: var(--person-sky); }
+[data-person-colour="amber"] { --person: var(--person-amber); }
+[data-person-colour="rose"] { --person: var(--person-rose); }
+[data-person-colour="mint"] { --person: var(--person-mint); }
+[data-person-colour="violet"] { --person: var(--person-violet); }
+[data-person-colour="coral"] { --person: var(--person-coral); }
+[data-person-colour="lime"] { --person: var(--person-lime); }
+[data-person-colour="teal"] { --person: var(--person-teal); }
+/* A person with no colour (more people than colours, or one who left the
+   space): a neutral ink. */
+[data-person-colour="none"] { --person: var(--text-tertiary); }
+
+/* (a) The thin line at the very top of the app: the person's colour in
+   their own space, every member's in a shared one (its background is set
+   by the script from the tokens). */
+.person-line {
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline: 0;
+  block-size: 3px;
+  z-index: 99998;
+  pointer-events: none;
+}
+.person-line[hidden] { display: none; }
+
+/* (b) The header's space chip: a dot per member, and how many people a
+   shared space has, joined to its kind ("Shared · 2 people"). */
+.header-space-dots {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: 2px;
+}
+.header-space-dots[hidden],
+.header-space-people[hidden] { display: none; }
+.person-dot {
+  inline-size: 12px;
+  block-size: 12px;
+  border-radius: 50%;
+  background: var(--person);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.person-dot + .person-dot { margin-inline-start: -4px; }
+.header-space-kind:has(+ .header-space-people:not([hidden])) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+  padding-inline-end: 2px;
+}
+.header-space-people {
+  margin-inline-start: -6px;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  padding-inline-start: 2px;
+}
+.header-space-people::before { content: "\00B7\00A0"; }
+/* The chip and "New private chat" fill the header: where it is narrow the
+   search field is its round icon button, as on a phone, and the page's
+   title keeps its width (the shortcut ran over the title at 1280px). */
+html[data-person-colours="on"] .page-header { container: kazma-header / inline-size; }
+@container kazma-header (max-width: 1240px) {
+  html[data-person-colours="on"] .header-search {
+    flex: none;
+    inline-size: 40px;
+    padding: 0;
+    justify-content: center;
+    border-color: transparent;
+  }
+  html[data-person-colours="on"] .header-search-text,
+  html[data-person-colours="on"] .header-search-kbd { display: none; }
+  html[data-person-colours="on"] .header-left > .header-title { flex-shrink: 0; }
+}
+/* Narrower still: New Chat is its round icon too (its title names it). */
+@container kazma-header (max-width: 1100px) {
+  html[data-person-colours="on"] .header-btn.header-new-chat {
+    inline-size: 40px;
+    padding: 0;
+    border-radius: 50%;
+  }
+  html[data-person-colours="on"] .header-btn.header-new-chat > span { display: none; }
+}
+
+/* (e) Who stands where: the reader's own messages on the end side, other
+   people's and Kazma's on the start side; mirrored in Arabic by the flow
+   itself (no [dir="rtl"] rule). */
+html[data-person-colours="on"] .message { flex-direction: row; }
+html[data-person-colours="on"] .message.message-own { flex-direction: row-reverse; }
+/* The column aligns the bubble, so a bubble whose own text runs the other
+   way still stands on its side; its tag line comes first. */
+html[data-person-colours="on"] .message-user .message-content {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+html[data-person-colours="on"] .message-user.message-own .message-content { align-items: flex-end; }
+html[data-person-colours="on"] .message-user .message-meta { order: -1; margin-block-start: 0; }
+html[data-person-colours="on"] .message-user .message-text { max-inline-size: 85%; }
+
+/* (c) A person's message: an outline in their colour on the page's own
+   ground, in the normal ink; the avatar is ringed in it, with its initial. */
+html[data-person-colours="on"] .app-layout .message-user .message-text,
+html[data-person-colours="on"] .message-user .message-text {
+  background: var(--person-bubble);
+  color: var(--text-primary);
+  border: 1.5px solid var(--person);
+  box-shadow: none;
+  font-weight: 500;
+}
+html[data-person-colours="on"] .app-layout .message-user .message-avatar,
+html[data-person-colours="on"] .message-user .message-avatar {
+  background: var(--surface-card);
+  color: var(--person);
+  border: 0;
+  box-shadow: 0 0 0 2px var(--person);
+  font-weight: 700;
+}
+
+/* (d) The name tag: a pill filled with the person's colour, in its ink;
+   Kazma's own is its blue, subtle, with the accent's text. */
+html[data-person-colours="on"] .message-user .message-author {
+  display: inline-block;
+  background: var(--person);
+  color: var(--person-ink);
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 0 8px;
+  margin-inline-end: 6px;
+  line-height: 1.6;
+}
+html[data-person-colours="on"] .message-user .message-author-sep { display: none; }
+html[data-person-colours="on"] .message-assistant > .message-content > .message-meta::before {
+  content: "Kazma";
+  display: inline-block;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent-light);
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 0 8px;
+  margin-inline-end: 6px;
+  line-height: 1.6;
+  unicode-bidi: isolate;
+}
+
+/* Settings -> My account -> Your colour: the palette and a preview. */
+.person-colour-layout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+  margin-block-start: var(--sp-3);
+}
+.person-colour-grid {
+  flex: 2 1 420px;
+  min-inline-size: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-3);
+}
+.person-swatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 112px;
+  padding: 14px 8px;
+  border-radius: var(--card-radius);
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+}
+.person-swatch.is-picked {
+  background: var(--bg-hover);
+  border: 2px solid var(--person);
+}
+.person-swatch:disabled { cursor: not-allowed; }
+.person-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.person-swatch-dot {
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: 50%;
+  background: var(--person);
+}
+.person-swatch:disabled .person-swatch-dot { opacity: 0.45; }
+.person-swatch-name { font-weight: 600; }
+.person-swatch-note { font-size: 0.75rem; color: var(--text-tertiary); text-align: center; }
+.person-colour-side {
+  flex: 1 1 300px;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+.person-preview {
+  align-self: stretch;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--card-radius);
+  overflow: hidden;
+}
+.person-preview-line { block-size: 3px; background: var(--person); }
+.person-preview-body {
+  padding: var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.person-preview-tag {
+  display: inline-block;
+  background: var(--person);
+  color: var(--person-ink);
+  font-size: 0.75rem;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 0 9px;
+  line-height: 1.6;
+}
+.person-preview-bubble {
+  background: var(--person-bubble);
+  color: var(--text-primary);
+  border: 1.5px solid var(--person);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  font-weight: 500;
+}
+@media (max-width: 768px) {
+  .person-colour-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

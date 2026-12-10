@@ -31,6 +31,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from tests._source_segment import source_segment
+
 
 @pytest.fixture()
 def mem(tmp_path, monkeypatch):
@@ -47,7 +49,7 @@ def mem(tmp_path, monkeypatch):
     monkeypatch.setattr("kazma_core.memory.embedder.encode_text_to_blob", lambda text: None)
     monkeypatch.setattr("kazma_core.memory.embedder.get_embedding_model_name", lambda: "")
     monkeypatch.setattr("kazma_core.memory.task_queue.enqueue_task", lambda *a, **k: "t")
-    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key: [key] if key else [])
+    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key, **_: [key] if key else [])
     db = sqlite3.connect(str(tmp_path / "memory_state.db"), check_same_thread=False)
     db.row_factory = sqlite3.Row
     ensure_primary_schema(db)
@@ -423,7 +425,7 @@ def _undated_by_key(source: str, path: str, *, bare: bool) -> list[str]:
         if isinstance(node, ast.Call) and node.args:
             func = node.func
             name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-            arg = ast.get_source_segment(source, node.args[0]) or ""
+            arg = source_segment(source, node.args[0]) or ""
             if name in _DATING and re.search(names, arg) and "_MIDDAY_S" not in arg:
                 found.append(f"{path}:{node.lineno} {name}({arg})")
     found += [f"{path}: SQL {m.group(0)}" for m in re.finditer(r"period_start\s*[<>]=?\s*\?", source)]

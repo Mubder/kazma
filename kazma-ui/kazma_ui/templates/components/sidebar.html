@@ -3,7 +3,8 @@
    Requires Alpine.js x-data from base.html.
    ─────────────────────────────────────────── #}
 
-<aside class="sidebar" :class="{ 'collapsed': sidebarCollapsed, 'mobile-open': mobileNavOpen }" x-data="sidebarComponent()">
+{% from "components/col_resizer.html" import col_resizer with context %}
+<aside class="sidebar" data-col-panel="shell-sidebar" :class="{ 'collapsed': sidebarCollapsed, 'mobile-open': mobileNavOpen }" x-data="sidebarComponent()">
     {# Header / Logo #}
     <div class="sidebar-header">
         <a href="/chat" class="logo" style="text-decoration:none">
@@ -34,200 +35,116 @@
     {# Navigation — every destination is visible and grouped. It used to be
        four links plus a <details class="nav-more"> disclosure holding the
        other twelve, so two thirds of Kazma was behind a click that gave no
-       hint of what it held. The section vocabulary already existed in the
-       i18n catalog (Work / Activity / Capabilities / Settings) and was
-       never rendered.
+       hint of what it held.
 
-       The old warning about <details class="nav-more"> and display:flex no
-       longer applies — there is no <details> here now. #}
-    <nav class="nav-links">
-        <span class="nav-section-title">{{ t('nav.primary') }}</span>
-        <a href="/chat" class="nav-link {{ 'active' if active_page == 'chat' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.chat') }}</span>
-            <span class="nav-kbd" dir="ltr" translate="no">⌘1</span>
-        </a>
-        {% if development_here is not defined or development_here() %}
-        <a href="/workspace" class="nav-link {{ 'active' if active_page == 'workspace' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
-                    <rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.workspace') }}</span>
-            <span class="nav-kbd" dir="ltr" translate="no">⌘2</span>
-        </a>
-        <a href="/ide" class="nav-link {{ 'active' if active_page == 'ide' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.ide') }}</span>
-        </a>
-        {% endif %}
+       Drawn from the one catalog (kazma_ui/nav_menu.py: ITEMS, GROUPS) as
+       the viewer arranged it (nav_menu(): their groups, order, names and
+       hidden items; the items this page offers only). A hidden item is drawn
+       with `hidden`, so Edit mode shows it again without a reload. Edit mode
+       (sidebarComponent: startArrange) moves items by drag and drop, or by
+       the up/down buttons and the group picker on the keyboard, and saves
+       with PUT /api/nav-menu. #}
+    {% macro nav_icon(name) -%}
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5" aria-hidden="true">
+        {%- if name == 'chat' %}<path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/>
+        {%- elif name == 'workspace' %}<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
+        {%- elif name == 'ide' %}<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>
+        {%- elif name == 'memory' %}<path d="M12 2a7 7 0 0 0-7 7c0 4 7 13 7 13s7-9 7-13a7 7 0 0 0-7-7z"/><circle cx="12" cy="9" r="2.5"/>
+        {%- elif name == 'knowledge' %}<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+        {%- elif name == 'documents' %}<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/>
+        {%- elif name == 'research' %}<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+        {%- elif name == 'agents' %}<path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>
+        {%- elif name == 'skills' %}<path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/>
+        {%- elif name == 'mcp' %}<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6" stroke-width="2" stroke-linecap="round"/><line x1="6" y1="18" x2="6.01" y2="18" stroke-width="2" stroke-linecap="round"/>
+        {%- elif name == 'dashboard' %}<path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-4 0a1 1 0 01-1-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 01-1 1"/>
+        {%- elif name == 'swarm' %}<circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><line x1="6" y1="8" x2="12" y2="16"/><line x1="18" y1="8" x2="12" y2="16"/><line x1="8" y1="6" x2="16" y2="6"/>
+        {%- elif name == 'replay' %}<circle cx="12" cy="12" r="9"/><polyline points="12,7 12,12 15,14"/>
+        {%- elif name == 'activity' %}<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+        {%- elif name == 'scheduled' %}<rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
+        {%- elif name == 'x_studio' %}<path d="M4 4l11.733 16h4.267l-11.733 -16z"/><path d="M4 20l6.768 -6.768m2.46 -2.46l6.772 -6.772"/>
+        {%- elif name == 'settings' %}<circle cx="12" cy="12" r="3"/><path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72l1.42 1.42M1 12h2m18 0h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
+        {%- else %}<circle cx="12" cy="12" r="4"/>
+        {%- endif %}
+    </svg>
+    {%- endmacro %}
+    {% set menu = nav_menu() if nav_menu is defined else [] %}
+    <nav class="nav-links" :class="{ 'nav-editing': editingMenu }" @dragover.prevent="menuDragOver($event)" @drop.prevent="menuDrop($event)">
+        {% for group in menu %}
+        {% set default_name = t(group.title_key) %}
+        <div class="nav-group{{ ' nav-group-empty' if not (group['items'] | rejectattr('hidden') | list) else '' }}"
+             data-nav-group="{{ group.id }}" data-default-name="{{ default_name }}">
+            <span class="nav-section-title" x-show="!editingMenu" data-nav-group-title>{{ group.name or default_name }}</span>
+            <input type="text" class="nav-group-name" x-show="editingMenu" x-cloak dir="auto"
+                   maxlength="40" data-nav-group-name value="{{ group.name or '' }}"
+                   placeholder="{{ default_name }}"
+                   aria-label="{{ t('nav.group_name', group=default_name) }}">
+            <div class="nav-group-items" data-nav-group-items>
+                {% for entry in group['items'] %}
+                {% set item = entry.item %}
+                {% set label = t(item.label_key) %}
+                <div class="nav-item" data-nav-item="{{ item.id }}"{{ ' hidden' if entry.hidden else '' }}
+                     :draggable="editingMenu ? 'true' : 'false'"
+                     @dragstart="menuDragStart($event)" @dragend="menuDragEnd()">
+                    <a href="{{ item.href }}" class="nav-link {{ 'active' if active_page == item.page else '' }}"
+                       :tabindex="editingMenu ? -1 : null"
+                       @click="editingMenu ? $event.preventDefault() : closeMobileNav()">
+                        <span class="nav-icon">{{ nav_icon(item.id) }}</span>
+                        <span class="nav-label">{{ label }}</span>
+                        {% if item.kbd %}<span class="nav-kbd" dir="ltr" translate="no">{{ item.kbd }}</span>{% endif %}
+                    </a>
+                    <div class="nav-item-tools" x-show="editingMenu" x-cloak>
+                        <span class="nav-drag-handle" aria-hidden="true" title="{{ t('nav.drag_item', item=label) }}">⋮⋮</span>
+                        <button type="button" class="nav-tool" data-nav-move="-1" @click="menuMove($el, -1)"
+                                aria-label="{{ t('nav.move_up', item=label) }}" title="{{ t('nav.move_up', item=label) }}">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 15 12 9 18 15"/></svg>
+                        </button>
+                        <button type="button" class="nav-tool" data-nav-move="1" @click="menuMove($el, 1)"
+                                aria-label="{{ t('nav.move_down', item=label) }}" title="{{ t('nav.move_down', item=label) }}">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                        </button>
+                        <select class="nav-tool-group" data-nav-to-group @change="menuToGroup($el)"
+                                aria-label="{{ t('nav.move_to_group', item=label) }}" title="{{ t('nav.move_to_group', item=label) }}">
+                            {% for other in menu %}
+                            <option value="{{ other.id }}"{{ ' selected' if other.id == group.id else '' }}>{{ other.name or t(other.title_key) }}</option>
+                            {% endfor %}
+                        </select>
+                        {% if item.always_shown %}
+                        <span class="nav-tool-note" title="{{ t('nav.always_shown', item=label) }}">
+                            <span class="sr-only">{{ t('nav.always_shown', item=label) }}</span>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
+                        </span>
+                        {% else %}
+                        <button type="button" class="nav-tool" data-nav-hide @click="menuToggleHidden($el)"
+                                aria-pressed="{{ 'true' if entry.hidden else 'false' }}"
+                                aria-label="{{ t('nav.hide_item', item=label) }}" title="{{ t('nav.hide_item', item=label) }}">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="21" x2="21" y2="3" class="nav-tool-slash"/></svg>
+                        </button>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endfor %}
 
-        <span class="nav-section-title">{{ t('nav.section_knowledge') }}</span>
-        <a href="/memory" class="nav-link {{ 'active' if active_page == 'memory' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <path d="M12 2a7 7 0 0 0-7 7c0 4 7 13 7 13s7-9 7-13a7 7 0 0 0-7-7z"/>
-                    <circle cx="12" cy="9" r="2.5"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.memory') }}</span>
-        </a>
-        {% if feature_here is not defined or feature_here('knowledge') %}
-        <a href="/knowledge" class="nav-link {{ 'active' if active_page == 'knowledge' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
-                    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.knowledge') }}</span>
-        </a>
-        {% endif %}
-        {% if feature_here is not defined or feature_here('documents') %}
-        <a href="/documents" class="nav-link {{ 'active' if active_page == 'documents' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                    <polyline points="14 2 14 8 20 8"/>
-                    <line x1="8" y1="13" x2="16" y2="13"/>
-                    <line x1="8" y1="17" x2="16" y2="17"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.documents') }}</span>
-        </a>
-        {% endif %}
-        {% if feature_here is not defined or feature_here('research') %}
-        <a href="/research" class="nav-link {{ 'active' if active_page == 'research' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <circle cx="11" cy="11" r="8"/>
-                    <line x1="21" y1="21" x2="16.65" y2="16.65"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.research') }}</span>
-        </a>
-        {% endif %}
-
-        <span class="nav-section-title">{{ t('nav.section_automation') }}</span>
-        <a href="/agents" class="nav-link {{ 'active' if active_page == 'agents' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <path d="M12 2L2 7l10 5 10-5-10-5z"/>
-                    <path d="M2 17l10 5 10-5"/>
-                    <path d="M2 12l10 5 10-5"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.agents') }}</span>
-        </a>
-        <a href="/skills" class="nav-link {{ 'active' if active_page == 'skills' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.skills') }}</span>
-        </a>
-        <a href="/mcp" class="nav-link {{ 'active' if active_page == 'mcp' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/>
-                    <line x1="6" y1="6" x2="6.01" y2="6" stroke-width="2" stroke-linecap="round"/>
-                    <line x1="6" y1="18" x2="6.01" y2="18" stroke-width="2" stroke-linecap="round"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.mcp') }}</span>
-        </a>
-
-        <span class="nav-section-title">{{ t('nav.activity') }}</span>
-        <a href="/dashboard" class="nav-link {{ 'active' if active_page == 'dashboard' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-4 0a1 1 0 01-1-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 01-1 1"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.dashboard') }}</span>
-        </a>
-        {% if feature_here is not defined or feature_here('swarm') %}
-        <a href="/swarm" class="nav-link {{ 'active' if active_page == 'swarm' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/>
-                    <circle cx="12" cy="18" r="2"/>
-                    <line x1="6" y1="8" x2="12" y2="16"/>
-                    <line x1="18" y1="8" x2="12" y2="16"/>
-                    <line x1="8" y1="6" x2="16" y2="6"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.swarm') }}</span>
-        </a>
-        {% endif %}
-        <a href="/replay" class="nav-link {{ 'active' if active_page == 'replay' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <circle cx="12" cy="12" r="9"/>
-                    <polyline points="12,7 12,12 15,14"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.replay') }}</span>
-        </a>
-        {# Activity (Spaces S2-09): what was done in this space, under each
-           member's name. Only where Spaces is enforced. #}
-        {% if spaces_enforced is defined and spaces_enforced() %}
-        <a href="/activity" class="nav-link {{ 'active' if active_page == 'activity' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.activity') }}</span>
-        </a>
-        {% endif %}
-        {% if feature_here is not defined or feature_here('scheduled') %}
-        <a href="/scheduled" class="nav-link {{ 'active' if active_page == 'scheduled' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
-                    <line x1="16" y1="2" x2="16" y2="6"/>
-                    <line x1="8" y1="2" x2="8" y2="6"/>
-                    <line x1="3" y1="10" x2="21" y2="10"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.scheduled') }}</span>
-        </a>
-        {% endif %}
-        {% if feature_here is not defined or feature_here('x_studio') %}
-        <a href="/x" class="nav-link {{ 'active' if active_page == 'x_studio' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <path d="M4 4l11.733 16h4.267l-11.733 -16z"/>
-                    <path d="M4 20l6.768 -6.768m2.46 -2.46l6.772 -6.772"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.x_studio') }}</span>
-        </a>
-        {% endif %}
-
-        <span class="nav-section-title">{{ t('nav.configuration') }}</span>
-        <a href="/settings" class="nav-link {{ 'active' if active_page == 'settings' else '' }}" @click="closeMobileNav()">
-            <span class="nav-icon">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                    <circle cx="12" cy="12" r="3"/>
-                    <path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72l1.42 1.42M1 12h2m18 0h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
-                </svg>
-            </span>
-            <span class="nav-label">{{ t('nav.settings') }}</span>
-            <span class="nav-kbd" dir="ltr" translate="no">⌘,</span>
-        </a>
+        {# Arrange the menu: the person's own (PUT /api/nav-menu). Not in the
+           collapsed sidebar (icons only); startArrange opens it. #}
+        <div class="nav-arrange sidebar-collapsed-hide" x-show="!sidebarCollapsed" x-cloak>
+            <button type="button" class="nav-arrange-start" x-show="!editingMenu" @click="startArrange()"
+                    data-nav-arrange>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>
+                <span>{{ t('nav.arrange') }}</span>
+            </button>
+            <div class="nav-arrange-panel" x-show="editingMenu" x-cloak role="group" aria-label="{{ t('nav.arrange') }}">
+                <p class="nav-arrange-hint">{{ t('nav.arrange_hint') }}</p>
+                <div class="nav-arrange-actions">
+                    <button type="button" class="btn btn-primary btn-sm" data-nav-save @click="saveArrange()" :disabled="menuSaving">{{ t('nav.arrange_save') }}</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-nav-cancel @click="cancelArrange()" :disabled="menuSaving">{{ t('nav.arrange_cancel') }}</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-nav-reset @click="resetArrange()" :disabled="menuSaving">{{ t('nav.arrange_reset') }}</button>
+                </div>
+            </div>
+        </div>
+        <script type="application/json" id="kazma-nav-menu">{{ nav_menu_state() | tojson if nav_menu_state is defined else '{}' }}</script>
     </nav>
 
     {# Footer #}
@@ -245,7 +162,7 @@
                 <template x-for="group in modelOptions" :key="group.label">
                     <optgroup :label="group.label">
                         <template x-for="m in group.models" :key="m.ref">
-                            <option :value="m.ref" x-text="m.model"></option>
+                            <option :value="m.ref" x-text="m.label || m.model"></option>
                         </template>
                     </optgroup>
                 </template>
@@ -276,4 +193,7 @@
             </div>
         </div>
     </div>
+    {# The menu's width: a handle on its inner edge (resizable_columns.js);
+       the folded menu has none. #}
+    {{ col_resizer('shell-sidebar') }}
 </aside>

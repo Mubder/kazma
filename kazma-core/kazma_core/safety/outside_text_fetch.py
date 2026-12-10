@@ -46,7 +46,11 @@ What counts as read (2026-11-15):
   what the user and Kazma said, and a card on every turn that recalls
   something would stop meaning anything. What the kept history named (the
   user's earlier messages, its searches' results) stays named
-  (:func:`_history_named_hosts`): a follow-up turn may open them.
+  (:func:`_history_named_hosts`): a follow-up turn may open them;
+* in a chat of a shared space, a message another member said
+  (``agent/message_authors.py``, 2026-12): it is not the asker's own words,
+  so it counts as read and names no host. A host only that member named
+  asks in the asker's turn.
 
 A task a turn starts carries the turn's state (:func:`delegation_state`): a
 sub-agent's goal, a swarm task's prompt, a handoff's task, a scheduled task's
@@ -350,6 +354,13 @@ def _shows_outside_memory(content: Any) -> bool:
 #: its card takes a one-time approval only, as an always-ask tool's does.
 MEMORY_TAINT_RULE = "effect_or_write_tier_or_unnamed_fetch"
 
+#: Tools that write only the long task's own record: no effect in the world
+#: (effect NONE), and every action a step then takes is asked about as any
+#: other. Asked about, every long task in a turn whose memory quoted outside
+#: text stopped at an approval for its own plan (live burn-in, 2026-12-09).
+#: Drafts and the scratchpad keep asking: they hold content that leaves.
+TASK_BOOKKEEPING = frozenset({"task_plan"})
+
 
 def memory_taint_asks(tool: str, args: Any, seen: OutsideText, user_text: str | None) -> bool:
     """Whether this call must ask on the human's channel because the turn
@@ -361,7 +372,7 @@ def memory_taint_asks(tool: str, args: Any, seen: OutsideText, user_text: str | 
     a recall note or a memory tool's result quoted outside text
     (``OutsideText.memory``), nothing with an effect runs unasked
     (:data:`MEMORY_TAINT_RULE`), YOLO included."""
-    if not seen.memory:
+    if not seen.memory or tool in TASK_BOOKKEEPING:
         return False
     from kazma_core.safety.hitl import TOOL_TIERS
     from kazma_core.safety.side_effects import is_read_only
@@ -562,12 +573,16 @@ def _role_and_text(message: Any) -> tuple[str, str]:
 
 def _messages_hold_outside_text(messages: Any) -> bool:
     """Whether the messages kept for a call carry outside text: a tool result
-    or a user message (a quoted document) holding a data fence. System notes
-    are Kazma's own and do not count here (the module docstring says why);
-    the supervisor counts the Knowledge block where it injects it."""
+    or a user message (a quoted document) holding a data fence, or a message
+    another member of a shared chat said (``message_authors``: not the
+    asker's own words). System notes are Kazma's own and do not count here
+    (the module docstring says why); the supervisor counts the Knowledge
+    block where it injects it."""
+    from kazma_core.agent.message_authors import said_by_another
+
     for message in messages or ():
         role, text = _role_and_text(message)
-        if role in ("tool", "user", "human") and _result_is_outside_text(text):
+        if role in ("tool", "user", "human") and (_result_is_outside_text(text) or said_by_another(message)):
             return True
     return False
 
@@ -607,14 +622,18 @@ def _history_named_hosts(messages: Any, *, users: bool = True) -> set[str]:
     """The hosts the kept history named as a turn's own would: the user's
     messages (outside their fences; *users*) and the results of its searches.
     A delegated task's user message is the delegating model's words: its
-    supervisor passes ``users=False``."""
+    supervisor passes ``users=False``. A message another member of a shared
+    chat said names none (``message_authors``, 2026-12): a host they named
+    is not one the asker named."""
+    from kazma_core.agent.message_authors import said_by_another
+
     names: dict[str, str] = {}
     hosts: set[str] = set()
     for message in messages or ():
         role, text = _role_and_text(message)
         if role == "assistant":
             names.update(_call_names(message))
-        elif role in ("user", "human") and users:
+        elif role in ("user", "human") and users and not said_by_another(message):
             from kazma_core.safety.prompt_fence import outside_fences
 
             hosts |= _named_hosts(outside_fences(text))

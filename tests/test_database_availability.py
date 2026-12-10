@@ -40,6 +40,7 @@ from types import SimpleNamespace
 
 import pytest
 from kazma_core.db import availability
+from tests._source_segment import source_segment
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -517,8 +518,11 @@ DECLARED = {
         _NO_DATABASE + "the chat outbox is SQLite (chat_outbox.db) and the chat apps",
     "kazma-gateway/kazma_gateway/adapters/telegram_send.py::send_chunks_with_retry":
         _NO_DATABASE + "Telegram's send retries",
+    "kazma-core/kazma_core/agent/supervisor_watchdog.py::heartbeat_ticker._tick": _ONE_REQUEST,
     "kazma-core/kazma_core/agent/tool_builtins/system.py::register_system_tools.check_swarm_task":
         _ONE_REQUEST,
+    # One tool call's poll of its own child run. timeout_s bounds the wait.
+    "kazma-core/kazma_core/agent/child_run_tool.py::wait_for_child_run_impl": _ONE_REQUEST,
     "kazma-core/kazma_core/documents/worker.py::DocumentWorker._heartbeat": _ONE_REQUEST,
     # One upload's wait while X processes a video (bounded by wait_s).
     "kazma-core/kazma_core/x_api/client.py::XClient.upload_media": _ONE_REQUEST,
@@ -587,7 +591,7 @@ def _sleeping_loops(path: str, source: str) -> dict[str, str]:
                 name = f"{prefix}.{child.name}" if prefix else child.name
                 if isinstance(child, ast.AsyncFunctionDef) and any(
                         isinstance(n, ast.While) and _sleeps(n) for n in _own_nodes(child)):
-                    found[f"{path}::{name}"] = ast.get_source_segment(source, child) or ""
+                    found[f"{path}::{name}"] = source_segment(source, child) or ""
                 walk(child, name)
             else:
                 walk(child, prefix)

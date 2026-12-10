@@ -838,6 +838,39 @@ class _CrawlJob:
                 _ACTIVE.discard(self.token)
 
 
+async def stop(job_id, *, wait_s=5.0):
+    """Stop a crawl as its owner's Stop (long tasks, part 3d).
+
+    A background crawl runs in this process as the task ``kb-crawl:<id>``
+    (the Knowledge route). That task is cancelled and waited for at most
+    *wait_s* (``cancel_and_wait``); its own clean-up ends the row
+    ``interrupted``, and the row is then marked ``interrupted_by: stopped``,
+    never ``process_ended``, so it does not resume on its own at the next
+    start (:func:`auto_resume_due`). True when the crawl no longer runs;
+    False when its task did not end in time, or the row still runs with no
+    task here (another process owns it: nothing was stopped)."""
+    from kazma_core.background import background_tasks
+    from kazma_core.bounded_cancel import cancel_and_wait
+
+    name = f"kb-crawl:{job_id}"
+    ended = True
+    for task in [t for t in background_tasks() if t.get_name() == name and not t.done()]:
+        ended = await cancel_and_wait(task, what=f"crawl {job_id}", timeout=wait_s) and ended
+    if not ended:
+        return False
+
+    def change(row):
+        if row is None:
+            return True
+        if row['status'] == 'running':
+            return False
+        if row['status'] == 'interrupted':
+            row['interrupted_by'] = 'stopped'
+        return True
+
+    return bool(await call(_mutate_job, job_id, change))
+
+
 def _process_is_ending():
     """True once the server began its shutdown (``kazma_core.shutdown``)."""
     from kazma_core.shutdown import is_shutting_down
@@ -1010,9 +1043,16 @@ def _summary_counts(row):
         ambiguous=sum(effect['status'] == 'ambiguous' for effect in effects.values()))
 
 
-def inspect_jobs(job_id=None):
+def inspect_jobs(job_id=None, *, within=None):
+    """One job's row (*job_id*; None when there is none) or every job's
+    summary. *within* is the set of job ids the caller may see
+    (:func:`jobs_here`): a job outside it is one that does not exist. None
+    reads every job -- the install's own work, which its caller declares
+    (``tests/test_crawl_jobs_by_space.py``)."""
     try:
         jobs = _read()[1]
+        if within is not None:
+            jobs = {key: row for key, row in jobs.items() if key in within}
         if job_id is not None:
             row = jobs.get(job_id)
             if row is None:
@@ -1025,6 +1065,62 @@ def inspect_jobs(job_id=None):
             'updated_at': row['updated_at']} for row in jobs.values()]
     except _storage_failures() as exc:
         raise _storage_error() from exc
+
+
+def jobs_here():
+    """The ids of the journal's jobs the bound space may see once Spaces is
+    enforced; None while it is not (the journal is the install's, S1-13).
+
+    A job stamped with its space (``space``: every job started once Spaces
+    is enforced, S2-08) is that space's. One from before: a research job by
+    the working folder it was started in -- a sandboxed space's folder is
+    its own alone -- and a Knowledge crawl by its library. With no space
+    bound, none. The research routes kept this rule for themselves until
+    2026-12, while the readiness route and tool listed every space's jobs
+    and read any job by its id. Blocking (the journal, the workspace, the
+    Knowledge store)."""
+    from kazma_core.spaces.scope import current_scope, spaces_enforced
+
+    if not spaces_enforced():
+        return None
+    bound = current_scope()
+    space = bound.space_id if bound is not None else ''
+    if not space:
+        return frozenset()
+    try:
+        jobs = _read()[1]
+    except _storage_failures() as exc:
+        raise _storage_error() from exc
+    mine = {key for key, row in jobs.items() if row.get('space') == space}
+    older = {key: row for key, row in jobs.items() if not row.get('space')}
+    return frozenset(mine | _older_jobs_here(older)) if older else frozenset(mine)
+
+
+def _older_jobs_here(rows):
+    """Which of *rows* (jobs with no space stamped) are the bound space's:
+    a research job by its working folder, a Knowledge crawl by its library."""
+    from pathlib import Path
+
+    from kazma_core.stores.knowledge import get_knowledge_store
+    from kazma_core.workspace.binding import resolve_active_root
+
+    here = resolve_active_root().resolve()
+    libraries = None
+    found = set()
+    for key, row in rows.items():
+        folder = (row.get('policy') or {}).get('workspace')
+        if isinstance(folder, str) and folder:
+            try:
+                if Path(folder).resolve() == here:
+                    found.add(key)
+            except (OSError, RuntimeError):
+                continue
+            continue
+        if libraries is None:
+            libraries = {lib['id'] for lib in get_knowledge_store().list_libraries(include_archived=True)}
+        if row.get('library_id') in libraries:
+            found.add(key)
+    return found
 
 
 def _space_share():
@@ -1158,10 +1254,12 @@ def forget_library(library_id):
     return _mutate(change)
 
 
-def projection(job_id):
+def projection(job_id, *, within=None):
+    """What a job shows: its seed, pages, policy and usage. *within* as in
+    :func:`inspect_jobs`: a job outside it is None, as an unknown one."""
     from kazma_core.web_acquire import accounting, credits
 
-    row = inspect_jobs(job_id)
+    row = inspect_jobs(job_id, within=within)
     if row is None:
         return None
     pipeline = row.get('kind') == 'research_pipeline'

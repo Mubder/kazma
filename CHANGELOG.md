@@ -1,5 +1,2171 @@
 # CHANGELOG
 
+## Spaces: erasing a space leaves nothing behind, and an ended sign-in ends what it held open (2026-12-10)
+
+- Erasing a space kept its X post ledger and X API record, and every chat-app inbox, outbox and owed notice of its chats, as "the owner's". They are now counted, exported and erased with the space: an X row by its space, a chat-app row by the space's bound groups and its person's linked chats (retired links included), and an outbox reply by the turn that wrote it. A gate holds every kept table that has a space column to a stated reason.
+- An erase stopped part-way (a database, Neo4j or the vector store failing) and run again found less: the long-task records' settings and a library's index rows were reached only through rows the first run had already removed. Settings are now erased before rows, each database's records that name other rows go last, and a library is also found by its space's mark, so a second run erases what the first left.
+- Memory's vectors in Qdrant were never counted or erased with a space. The count now says how many points a space has there, the erase removes them and counts again, and an unreachable Qdrant, or a vector store the erase cannot reach by space, refuses the erase before anything changes, in English and Arabic.
+- A deleted person's tool and feature grants read as "no grants" rather than "left": work they had queued could still ask a tool. Their grants now refuse as a person who left, in both languages.
+- Ending a person's sign-ins (their sessions ended or their password reset) left their open chat sockets and streams running until they closed. The sockets now close as signed out and the streams stop; ending one other session leaves the person's current stream alone.
+- A file of another space's documents, kept under a document folder outside Kazma's data folder, was not refused to tools. Every place a space keeps files is now declared, and another space's documents and pages are refused wherever the document folder is.
+
+## Memory benchmarks: what the block keeps, and where each cut answer sat (2026-12-10)
+
+- The LongMemEval harness counted the memories recall returned as shown, but a full block leaves a line out, so on list questions it overstated what the reader saw. The harness now reads the lines kept from the ids in the block's own text, English and Arabic. On the dev questions 855 of 901 lines are kept: every line left out was a list question's (20 of 70), and every answer conversation was kept for 51 of 67 list questions, not 55.
+- For each answer whose text recall found and the block cut, a new free count names the line it sat in. On MemoryAgentBench 195 of the 242 cut answers sat in "possibly related" lines cut from their start, and 47 in strong lines cut around other words; none was left out. On LongMemEval dev only 2 answers are cut.
+- A turn run's cache now keeps each memory tool call's arguments, and `turn-tools` reads which tools each turn called beside its verdicts. The 2 Dec dev run kept tool names only. The report split's readings by an outside review on 6 Dec, five outside reviews and a model consult on 10 Dec are logged as looks.
+- Kazma's own turn was run twice on the dev questions for its noise ($0.56 and $0.55 at list prices). The block gave the same 135 answers both times; the turn gave 132 and 127, with 27 answers flipping. Against the block, the turn lost 21 and 26 answers and gained 18 each time, and about half of its losses answered from `memory_list` alone.
+
+## Spaces: tokens, the bell, shared Development and live voice keep to their person (2026-12-10)
+
+- An API token below admin is the owner's account, and on a space's routes and live connections it acted as the owner: an operator or viewer token read the owner's chats and memory, and an operator token ran turns with the owner's tools and answered the owner's approval cards. Once Spaces is on, such a token is refused every space's routes and sockets and keeps only the A2A endpoint; an admin token and the install's secret work as before.
+- The bell's read marks were one list for the whole install, at most 500: a member could push the owner's marks out, or mark a notice read for the owner. Each person now keeps their own.
+- In a shared space with a project folder, a person with Development saw the owner's folders outside the workspace, could list any folder of the machine, saw the owner's workspace as the space's files when the space had none of its own, and listed and deleted the owner's bookmarks; a folder grant asked there was added to the owner's list. Folders outside the workspace and folder grants now belong to the admin's personal space only, choosing a machine folder is the admin's, a shared space's files are its own folder, and each space has its own bookmarks.
+- A live-voice room (LiveKit) was named by the space and the chat only, and the owner's rooms by the chat alone: the owner's space could reach a member's room, and two members of one space could share one. A room is now one person's, in one space, for one chat; the participant is the person asking, not a name the page sends; and a room token can be used to join for five minutes.
+
+## Memory in a shared space: the Memory page keeps each member's facts theirs (2026-12-10)
+
+- In a shared space the Memory page's link filed "I" under one entry with no author, so every member read the fact as their own. Its edit let any member rewrite another member's own fact, which then still read as that member's words, and its forget, unlink, clear and hygiene let any member close one. A page write is now filed as every person's write is: under the writer's own entry, naming them, and labelled as their words about another member when it is about someone else. Only the member and the space's owner edit, move or forget a fact about that member; anyone else is told so in their language. An owner's edit or confirmed change of a member's fact is kept as the owner's words and never replaces the member's own. An edit's undo now puts back the fact's label and author too. Nothing is merged into a member's entry, and memory refuses any fact filed under no one in a shared space. With Spaces off, or in a personal space, the page works as before.
+- Questions a member asks about themself in Arabic were read as about everyone, so they were shown every member's facts: "and I" joined to the question ("وأنا وين ساكن؟"), a short "my" ("من هي أمي؟", "مين أخي؟") and "I" in the past ("وين سكنت قبل؟", "وين كنت أمس؟"). These are now read as the asker's own, except where the question names another person or member.
+## Long tasks and forgetting: a task record ends with its chat, and a forgotten task's work stops (2026-12-10)
+
+- Deleting or clearing a chat (the chat page, the Dashboard, `/reset` on the web and in the chat apps) with nothing running kept its task record, and a chat app's next chat on the same thread was handed the old goal, steps and findings. The record now goes with the chat whatever ran; the Dashboard's clear-all takes every idle chat's record too.
+- "Forget everything that mentions X" skipped the task records when memory held none of X, missed a word after a line break or standing alone in a finding, and never read or emptied the message that replaced a task. It now reads every record, in English and Arabic, as written.
+- Forgetting a task stopped the task but not its research, swarm and crawl work, which went on with the forgotten brief; each child is now cancelled where it runs. The plan tool and the task check no longer report success, or put the forgotten plan back in the prompt, when a forget lands while they write.
+- "Forget this fact" in chat only ended a fact that came from no turn, keeping its value, vector, search words and audit entries; it is now forgotten everywhere. A fact the background pass forgets late, and a member's facts forgotten when they leave a space, now leave the audit log and the search index too.
+## Secret files, remote addresses, process lines and hard links (2026-12-10)
+
+- Two secret files Kazma writes owner-only could still be read by the agent's file tools: the Postgres upgrade's journal beside the compose file (it keeps the container's password) and the container engine's client key. Both are refused now, with a restore drill's scratch folder, a migration bundle being written and a `scripts/backup_kazma.py` archive; every place Kazma writes a secret file is declared with the files it writes, each checked against every tool.
+- A git remote whose address carried a password or a token was echoed whole by the GitHub status page, the git tool and `kazma update`'s refusal when it was not a GitHub address. The address is shown without its credential.
+- The process list showed each child's command line as it was, a key passed with `--api-key` included, and cut it to 60 characters before anything was hidden. Secrets are hidden first now, in every form the product knows, English and Arabic phrases included.
+- A hard link made to one of Kazma's stores, secret files, configuration or code is judged as that file by every door, not as an ordinary file by its own name.
+## Memory: forgets outlive restores and the shared copy; "remember" and the model pass read the user's own words (2026-12-10)
+
+- A restore or an import no longer undoes what the user forgot after its copy was taken. The memory restore applied 200 forgets a pass, so a restored copy kept answering with forgotten turns for a 15-minute pass per 200; one pass now applies them all. The universal restore and the migration import put the backup's or the bundle's forget journal in place, without every forget made since; both now keep those forgets in it, say how many, and Kazma applies them when it starts on the result. When that cannot be done the restore says it failed and the import changes nothing.
+- With Postgres as memory's shared store, recall left out the turns this install forgot but not the facts: a forgotten fact whose removal had not reached Postgres was recalled as current. Now it is left out too.
+- A forgotten turn's names no longer stay on the memory map. A name the vector match folded into another entity left a redirect, an alias and a merge record after its turn was forgotten; once nothing remembered says the name, they go. Whether a memory still says the name is read in any spelling: a name with a hamza, a mark or the stretch inside it ("مأمون"), an accented one ("Renée") or one written in the other alphabet ("Ahmad", "أحمد") was missed even where a remembered turn said it, and its merge was undone.
+- "تذكر" is also "you remember" and "she mentions", and "remember" is also "I remember": "هل تذكر ذلك الفيلم؟", "المقالة تذكر أن ..." and "I remember that day" counted as asking Kazma to remember, so a note made from them was filed as the user's own words. A request now counts only where it opens its clause, and a question only after "can you" or "لو سمحت". Requests it missed are now heard, in both languages: "ما تنسى إن ...", "تذكّري أن ...", "حط ببالك", "سجّل:", "دوّن عندك:", "Remember I'm ...", "Keep in mind ...". "سجّل:" and "صحّح:" written with a shadda are no longer read as someone's name before a colon.
+- Two turns after the chat read a page, a reply repeating it ("the page says you live in Paris") was read by the model pass as a fact about the user. A fact about the user that only Kazma's replies hold, never the user's own words, is no longer filed; the model's reading of what the user said ("I'm diabetic": diabetes) still is.
+- The memory worker's loops, the tasks it runs and its schedulers are named background tasks the server's stop now sees and ends.
+
+## The header's personal space reads "My Space" (2026-12-10)
+
+- The space switcher's word for a person's own space was "My space", the one header label not in title case. It is now "My Space" in the catalog and in the Documents page's fallback; the Arabic word is unchanged (Arabic has no case), so the two languages stay paired.
+
+## Long tasks: notices reach their chat, and a departed person's task does not resume (2026-12-10)
+
+- A long task's paused notice, its question about an outcome a restart left unknown, and a child run's end note were meant for the chat app the task was asked in, but which chat that was had never been written down, so none of them reached Telegram, Discord or Slack. A task now keeps its chat from the turn that made it, and each notice reaches that chat in the task's own language, English or Arabic. A task asked on the web tells no chat app; its page shows it.
+- At start, a disabled person's cut turn and running long task went on (their tools refused, their model calls run), because only membership was checked. A turn or task now goes on only while its person may still act in its space: someone taken out, disabled or deleted, or a space being erased, has the task stopped with its research, swarm and crawl work instead, and an approval that expires no longer goes on as them. A task waiting on such a person is stopped too.
+- A departed person's task cut while a send was under way was parked and its question sent to their chat. It is now stopped first and nobody is asked; and no notice of a space's work reaches a person who may no longer act in it.
+
+## Spaces: push, mail sign-in by code, the vault tools and the X account keep to their own (2026-12-10)
+
+- A Web Push message went to the push service's address through pywebpush's own request, which looked the name up again and followed redirects after Kazma had checked it, so an address that answered public for the check could be sent to on this machine or its network. Kazma now sends every push itself on its pinned path: the address checked once, the connection held to it, no redirect followed. A deleted person's browsers are also removed from the push list; they already heard nothing.
+- Connecting a Microsoft mailbox or calendar by code finished in whatever space the page was in when the code was accepted, so a person in two spaces could file their mailbox in the other one, and an unused code was kept for good. The sign-in now finishes in the space it started in, only for the person who started it (another person is told so, in the reader's language), and at most 32 are kept.
+- The agent's vault tools listed the offsite backup's passwords and would hand one out after its approval card. They now refuse them, as they refuse every other secret Kazma keeps for itself.
+- The X account tool compared each space's account with one reading kept for the whole install. Each space now keeps its own.
+
+## Chats, research and sign-in sessions: another's id is not found (2026-12-10)
+
+- Renaming, archiving, restoring, pinning and unpinning a chat acted only on the caller's own chat store, so another space's chat was never changed, but its id was answered with 200 and an English "Session not found". Once Spaces is enforced these routes ask the one ownership check first and answer another space's chat, by its session or its thread id, as one that does not exist: 404, in the reader's language, the same answer as an id nobody has. With Spaces off they answer as before. Keeping a chat out of memory now gives the same not-found answer, in the reader's language too.
+- The route check now reads the app's own route table and takes every route that names a chat, a thread, a research session or a sign-in session: 22 more routes, each declaring whose id it takes and asking its one check. The research and sign-in routes already kept to the caller's space and account; they are now held there by the check and by tests across two spaces.
+
+## Spaces: a space is exported and erased on Postgres, and its export holds no secret (2026-12-09)
+
+- On an install whose shared state, or only memory's copy, is in Postgres, counting, exporting and erasing a space was refused, so a member could not take their data and a deleted person's chats, checkpoints, memories and documents could never be erased. The walk now reads every one of Kazma's Postgres tables by the space rule the second lock enforces (or keeps it, with why), memory's copy and pgvector's table wherever they are, and memory's Neo4j copy by tenant, each database's rows in one transaction; the SQLite stores such an install keeps are walked as before. A database or Neo4j that cannot be reached refuses the erase before anything changes. Moving a space to or from another install stays refused on Postgres.
+- A space's export wrote its settings through the resolving read: the token of an account a member connected came out in `settings.json` in plain text, for the space's owner to download. A space's settings are now read as stored for the count, the export, the erase and the move, and the export writes each secret as `{"secret": true}`.
+
+## Memory: a forget reaches only its own space's chats, and a forgotten fact stays out by the turn's id (2026-12-10)
+
+- What Kazma keeps by a chat's id rather than by space -- its Time Travel steps, its task record and a queued memory turn -- was cleared for any chat id a forget, a delete or a clear handed it. The memory page already checks whose chat it is; the stores themselves now keep to the chat's own space too, whoever calls them, and every forget names the space it acts for. A forget also reads only its own space's copies of a chat, so it no longer names another space's chat ids. A forget by text now matches task records as it matches everything else (a capital letter or an Arabic vowel mark no longer hides the word, and a form the person did not choose is left). With Spaces off nothing changes.
+- When "forget everything that mentions X" keeps a turn and forgets a fact the turn taught, the keep-out that stops the fact from being learned again now names the turn by its id: the same turn counted under another number stays out, and another turn with the same number and words is remembered. Keep-outs written before keep the old rule. The scan of old chats asks by each stored turn's id too.
+
+## Memory: Arabic statements are read as their English twins (2026-12-10)
+
+- The quick fact pass filed what the user denied, had done, wished or planned as the present: "لم أعد أسكن في دبي", "كنت أسكن في دبي", "أتمنى أسكن في دبي", "راح أسكن في دبي", and in English "I wish I live in Dubai". One test now decides for both languages whether a clause is stated of the present; a contrast word ("but", "now", "لكن", "الحين") starts a new one, so "I used to live in Oslo, now I live in Dubai" still files Dubai. The Arabic name reader no longer takes a negation or a word that describes a name ("اسمي مو أحمد", "اسمي مكتوب غلط").
+- On a turn that read outside text, a common Arabic word held a one-word name or place: "على" (on) held "علي", "مني" (from me) held "منى". A one-word value is now compared with its last letter as written, and a short list of function words never holds a value. One cost is decided: "نوره" no longer holds "نورة" on such a turn.
+- A pasted chat whose speaker's label stood on its own line ("Dana:", "دانة:") was read as the user, in both languages, and could ask to remember with the user's trust. The label now takes the lines under it to the next blank line, and a head saying a text came to the user ("I got this message:", "وصلتني هالرسالة:") takes the rest of its paragraph.
+- Arabic reports ("علي يحسب إني ...", "دانة خبرتني إني ...", "يقول علي إني ..."), "let's say" ("لنفترض", "خلنا نقول"), "in case" ("في حال"), a mail's header lines and numbered roles ("العميل رقم ١") were the user's own statements where each English twin was refused. The verbs of saying and thinking are now built from each verb in all their forms, and a gate holds every English table of the own-words reader to its Arabic twin or a stated reason.
+
+## Sign-in limits and members' mail servers (2026-12-09)
+
+- Wrong passwords for a member's account could be spread past its limit of 30 per 15 minutes: thousands of sign-ins with made-up names, which cost nothing, pushed the account's count out of a full table. The account limit now holds real accounts only and never drops one near its limit; a made-up name is paused the same way in a table of its own, so the answers still never say which names exist, and a request with no password counts nowhere.
+- The invitation pages, open before sign-in, were limited per cookie the visitor sent, so not at all; one IPv6 network counted every address on its own; and a flood of anonymous requests pushed people's own rate windows out, a member's limit on paid calls included. Every route open before sign-in is now limited per address, an IPv6 network by its /64, people's and spaces' windows are out of a flood's reach, and a bogus invitation link writes nothing.
+- A mail account added in a member's space could point at any host and port, this machine and its network included, and each failure said its own reason (a port scanner). Outside the owner's space a mail server must now be a public one on a mail port, every refusal says the same thing, and every IMAP, POP and SMTP connection goes to the address that was checked. The owner's space keeps a local mail bridge.
+
+## Shared chats: each person's task and words stay theirs (2026-12-09)
+
+- In a chat bound to a shared space, another member's message went into a member's long task: a chat app's plain message in the group, and a web or voice message while no turn ran in this process. Another member's "done", "retry", "yes" or "no" also answered the task's question. A task now names the person whose turn made it, and only that person steers it or answers it; anyone else is told whose task it is, in their language, and their message starts no turn on it. `/unrestricted` refused every space owner the same way (it read a field the scope does not have); owners can turn it on again.
+- In a shared chat, a host one member named was fetched in another member's later turn with no card, because every person's message counted as the asker's own. The chat's copy of each message now names who said it. In a turn, another member's message reaches the model as their fenced, attributed words, names no host the asker named, and counts as outside text read, so a fetch to a host only they named asks.
+
+## Files and stores: Kazma's folders are Kazma's, and a member sees no skill folder (2026-12-09)
+
+- A member in a sandboxed space could read any file under the machine's skill folders with `file_read`, which kept its own copy of the skill-folder rule without the space check; the paths were shown in `GET /api/skills`, in Validate (a 404 or a 400 said whether a folder exists) and in the skill catalog of every model call. `file_read` now asks the one rule every file tool asks. Only the admin sees where a skill is, a person other than the admin validates a skill by name, and a model call offered no skill tool has no catalog.
+- The universal backup's download archive (the vault and its key) was any file: after one approved `unzip` card that named only the archive, `file_read` printed the extracted `.env`. Every file under the data folder and Kazma's home is now Kazma's, except a person's own folders (the coding sandbox, a space's files, the images, documents, uploads and exports made for them, Kazma's configuration for a read, and the home's skill folders for a read). The universal backup's folder and migration bundles are declared as stores, and `shell_exec` refuses to extract (`unzip`, `tar --extract`, `gunzip`) an archive that holds a file with one of Kazma's store or secret names.
+- An approval card offered read access to Kazma's own data folder. A folder grant inside Kazma's folders is now refused before any card, by `request_path_access` itself and by Settings' extra folders.
+
+## Spaces: a person who may no longer act in a space has their work there ended (2026-12-09)
+
+- A member taken out of a shared space kept their long task running in it: each tool call still read and wrote the space, and a chat-app answer still reached their linked chat. Their running turns, long tasks, swarm tasks and research sessions there now end at once (stopped `asker_left`, worded in English and Arabic on Running work), their next tool call is refused, and a reply of that work is dropped, sent now or waiting in the outbox.
+- Disabling an account changed no membership, so nothing heard of it: Web Push and approval pushes kept going to it, its approvers and space owners were still asked, and its sockets stayed open. A disable is now a departure from each of the person's spaces: their work there ends, pushes skip them, a disabled approver or owner is passed over for the admin, and their sockets close.
+- One rule, `identity.may_act_here` (the account exists and is enabled, it is a member, the space is not being erased), is asked by every send, push and work door, the finish of an OAuth sign-in included; membership alone decides only what a forget replay keeps and a signed-in request's door (a disabled account holds no session).
+
+## Spaces: the install's routes are the admin's, and crawl jobs follow their space (2026-12-09)
+
+- Once Spaces was on, a member still reached about a hundred of the install's routes: they could start a whole-install backup, pull models onto the machine without limit, read the hardening report, file and change the owner's vulnerability reports, ask Firecrawl with the install's key, and read the health details, counters, model profiles, swarm templates and chat-app monitor. A member, or an API token below admin, is now refused every install route except the few their own pages need, each declared with why. Their pages stop asking for the rest. With Spaces off nothing changes.
+- A model pull runs one at a time (a second is answered "busy") and the route takes three a minute.
+- The research readiness check and its route listed every space's crawl and research jobs, and the readiness tool read any job by its id, including its seed, pages and folder. Every reader of the crawl journal now passes the caller's own jobs, and another space's job answers as an unknown one. Refreshing the Firecrawl balance from a turn is the admin's.
+
+## Approvals: a tool that sends something out asks, and MCP servers ask in a shared space (2026-12-09)
+
+- `send_approval_request` sent model-written text to any chat the model named, and `x_upload_media` sent a workspace file to X, both with no card, while `send_message` and `dispatch_notification`, the same send, asked. A tool whose effect is outbound, running code or acting as someone now asks unless a declared table says why not. `x_upload_media` asks. `send_approval_request` names no recipient: it asks the person's own conversation, its title up to 500 characters.
+- In a shared space with a project folder, the admin's turn read every MCP server's resources and prompts with no card, so text another member wrote could bring them into the shared chat. Outside the admin's own space the four MCP read tools and every MCP server tool now ask on each call, whatever the allowlist or a server's trust say. The admin's own space is unchanged.
+
+## Memory: every chat turn has an id, and forgetting keys on it (2026-12-09)
+
+- A turn was named by its number, a count of the user messages in whichever list a writer held, and its question. So a question asked twice in one chat could be written back after one of them was forgotten (in the chat and in a fork of it), a forget took the facts of another turn with the same number and words, and a later turn asking a forgotten question was refused for good. Every turn now gets an id when its message is accepted (the web chat, voice, the chat apps, the CLI, A2A, scheduled tasks), kept on its stored row and on every memory it leaves: the episode, facts, changes, notes, lessons and Time Travel steps. The forget ledger, the writers' check, turn reconcile, forks, the convergence pass and the restore journal name a turn by its id; rows from before keep the question rule. The id never reaches a model.
+- Restoring a memory backup from before a chat's past was forgotten brought back the turns the backup never held. Forgetting a chat's past now ledgers every turn the chat store holds and records them in the journal, so a restore keeps them out.
+
+## Memory: forgetting holds whatever list numbered the turn (2026-12-09)
+
+- A web turn with an attached file was written to memory twice (the live copy held the file in a fence, turn reconcile's the file's name); the second copy had no outside stamp and came back after the turn was forgotten. Every writer and the forget ledger now name a turn by the user's own words outside fences and attachment stubs, and reconcile stamps a stored file turn as a file.
+- A chat app's turn numbered differently by the live state and the stored chat was written back by reconcile after its forget. The ledger now refuses a forgotten question under any number of the chat, with a count so a question asked again is still remembered.
+- Forgetting one memory emptied the facts, notes and changes of another turn with the same number. Facts and notes now keep their turn's question hash, and a forget takes only that turn's.
+- Turns said while "Don't remember this chat" was on became memories once memory was turned on again. Remembering a chat now keeps those turns out.
+- An Arabic "forget" outside a short list of spellings was not read as a request, so the turn stayed in memory with what it forgot. An approved forget by text now always keeps its turn out, and Arabic requests are read by word shape (imperative, request plus verb or noun, erase plus "your memory", "stop remembering", "don't keep"), tested with English pairs.
+
+## Long tasks: /unrestricted YOLO lasts the task, not one hour (2026-12-09)
+
+- `/unrestricted` and `/long yolo` armed YOLO for one hour. A Long task runs for 6 hours and an Unrestricted task for 12, so danger tools asked again while the reply said they run without approval. The grant now lasts the task's active time, and the reply says how long, in English and in Arabic. A standalone `/yolo` keeps its own hour. The `/help` page lists the same capacity lines the command sends.
+
+## Long tasks: the turn no longer asks for a plan fence (2026-12-09)
+
+- The plan-execute hop is gone, but the first step of a tool turn still told the model to open a plan fence and that a plan with no tool calls is not a finished turn. A model that wrote the fence and stopped was answered by synthesis, and the tools never ran. That instruction is gone, including the same one in the IDE environment block. `plan_fence.is_graph_nudge` and `latest_person_text` stay. An older copy of the note is still stripped.
+
+## Long tasks: an old /long record is still Long (2026-12-09)
+
+- A stored `long_task` record from the old command (`research`, `deep`, `chat`, `custom`, including one written on the live install on 9 Dec) was read as Standard. A unified record (`preset: mission`, `unified: true`) was read as Long. An enabled old preset is Long. `unified` is Unrestricted. Other old fields are ignored.
+
+## Long tasks: a running task is not cut off at Settings' 15 rounds (2026-12-09)
+
+- `/long` stored a preset, and the task froze that preset's step budget, but the turn still stopped at Settings `agent.max_iterations` (default 15) with `max_iter`. A Long task died with most of its 300 steps unused, and Standard and Unrestricted did too. The hop count is now the chat's task preset when that count is higher than Settings' own hop count, on the web chat and the chat apps. Settings' round count still stops a turn that has no task, and it is never lowered. A running task under its step budget is not stopped for `max_iter`; the step budget is the stop.
+
+## Chat apps: an underscore inside a word is never emphasis (2026-12-09)
+
+- Telegram showed `config_read ... agent.max_iterations` as "configread ... maxiterations" with the text between in italics: the Markdown converter opened `_` emphasis inside a word. CommonMark never does; `_italic_` and `__bold__` now need a word boundary on the outside. The PDF and Word document renderers had the same rule and are fixed with it (gate: every underscore-emphasis pattern carries the guard).
+
+## Chat apps: a turn paused for approval keeps its plan message to the end (2026-12-09)
+
+- On Telegram the plan stayed on "1 running, the rest pending" after the turn paused for an approval and finished in the resume: the plan message belonged to the first part of the turn only. The paused turn now parks its plan (`agent_handler/plan_message.py`), shows it waiting, and the resume edits the same message while it runs and to its end.
+
+## Tools: a call that worked is judged by its own words, not the data it quotes (2026-12-09)
+
+- The loop breaker classed a successful call by refusal words anywhere in its result, quoted data included: a memory search whose recalled note said "does not exist" became a policy refusal, the task check refused it as evidence, and a long task stopped with that step open (live burn-in). Successful results are now judged by the text outside their data fences; failed calls keep their whole text. The task check reads `RefusedBeforeEffect` the same way, so reading Kazma's own source no longer counts as a refusal.
+
+## Long tasks: a task that finishes in the turn shows its last step and is not sent back to plan (2026-12-09)
+
+- The plan card, in the web chat, the chat apps, the CLI and A2A, reads a task that finished during the turn: a finished task is no longer active, so its last change never reached the card, which kept the final step running (live burn-in).
+- The no-plan bounce skips a turn that called `task_plan`: after a task finished, the check read "no active task" as "no plan", and the model answered a second time that all its steps were done.
+
+## Long tasks: the plan card shows the steps the check closed (2026-12-09)
+
+- Every save of the task check redraws the plan card. The check marks steps done when it verifies them, but only the plan tool's own saves redrew the card, so a finished task still showed its first step running (live burn-in).
+
+## Long tasks: the model's answer closes the summary step it writes (2026-12-09)
+
+- When the model ends with a plain answer while the running step is the summary step, that answer is the step's output, verified like any summary claim, and the task ends with it. The model wrote the summary as its answer and left the step open; asked to close it, it sent a second answer saying the summary was "in the previous reply", and that was what was shown (live burn-in).
+
+## Long tasks: a step claim that names its tool with a label still counts (2026-12-09)
+
+- Models write a step's evidence as the tool name with a label after it ("web_search:latest_python_release", "functions.web_search:0"). The leading tool name now resolves to a real unused call of that tool this turn, and the plan tool says the tool's name is enough (live burn-in).
+
+
+## Long tasks, stage 6: the checks follow the removal (2026-12-09)
+
+- The piece names `task_preset._record_key`. The exception counts are 3289 and 364. The progress sender's send declaration is gone. With the task runtime off, `task_plan` still refuses before it writes. A message no longer starts deep research in place of the turn, with the intent checks in or out. Settings no longer saves the old long-task default or its preset. A plan card still shows each open step, and the person is told how to continue.
+
+## Long tasks, stage 6: the old public long-task names are gone (2026-12-09)
+
+- The preset record helpers are private. Nothing slides a YOLO window when a turn starts. The structural count is 498.
+
+## Long tasks, stage 6: the old task ledger tool is gone (2026-12-09)
+
+- `task_ledger_update` is not registered and not offered, with the task runtime on or off. A task is planned with `task_plan`. Another person's task record is still not this person's to change.
+
+## Long tasks, stage 6: a plan with no tools is not nudged to run (2026-12-09)
+
+- The supervisor does not send the plan back and ask the model to execute it. A graph prompt that an older turn already stored is still not the person's words. The fence is still split out of the answer the person sees.
+
+## Long tasks, stage 6: a clear ask no longer skips the turn (2026-12-09)
+
+- The intent engine does not run a document or research handler in place of the turn. A clear ask gets its plan note and the turn runs. A message with several asks still names every step.
+
+## Long tasks, stage 6: a turn no longer posts the old progress line (2026-12-09)
+
+- The gateway no longer asks the supervisor to send a "still working" line every five rounds. A running task still shows its plan card.
+
+## Long tasks, stage 6: a turn's budgets no longer come from the old waves (2026-12-09)
+
+- The chat, deep and research presets, the mission hard wall, and the old `/long` writer are gone. A turn that is not a task turn uses Settings `agent.max_iterations` (5–100) and the hop count from that number. A preset does not raise or lower it. The repetition detector lives with the other loop checks.
+
+
+
+- The supervisor and the router stop at the turn's iteration cap. They do not reset the counter for another mission wave. A task turn's graph hop count is its budget's steps times 3, plus 20, at least 100. A turn that is not a task turn keeps the Settings formula (iterations times 5, plus 20, from 100 to 500).
+
+## Long tasks, stage 6: a Partial does not store a continue directive (2026-12-09)
+
+- A recursion Partial says the turn stopped. It does not store a "do not re-do" blob and it does not pause the chat's preset. Abort and the end of a chat stop a running task; they do not pause the preset. A short "continue", including "كمّل", is still a continuation of the open task, and vowel marks do not change the word. The next message after a token-budget stop is a new turn with a fresh budget. An older checkpoint's continue directive and "unrestricted expired" notice are stripped.
+
+## Long tasks, stage 6: a turn is no longer metered by /long (2026-12-08)
+
+- A chat's preset does not raise the turn's tool rounds, wall clock or token budget, and nothing counts down a turn or an idle clock. A running task still replaces those turn limits with its own budget. The old "unrestricted expired" notice is no longer sent.
+
+## Long tasks, stage 6: /long and /unrestricted choose a task preset (2026-12-08)
+
+- `/long`, the composer's Long button and `mission` store Long for the chat's next task. `/unrestricted` stores Unrestricted and still arms YOLO on YOLO's own expiry. `/long off` returns to Standard. The record is the same per-chat key and holds only the preset, who set it, and when. `/long status` shows that preset and the budget numbers, in English and Arabic. A turn's tool-round budget is not raised.
+
+## Long tasks, stage 6: the task runtime is on by default (2026-12-08)
+
+- `agent.task_runtime.enabled` defaults to on (the reader, `kazma.yaml`, Settings in English and Arabic). Off is the escape hatch: plain turns, no task runtime. On, a task turn is unchanged. A stored off stays off. A value that is not on or off stays off.
+
+## Long tasks: two step claims in one hop both count; a short summary closes its step (2026-12-09)
+
+- The plan tool's writes take turns. The model closed two steps in one hop; both calls read the same task record, and the second save dropped the first claim, so the step stayed open and the task stopped (live burn-in).
+- A summary step closes on at least 60 characters of output (was 200): a real three-sentence summary of 105 characters was refused and the task stopped. A bare "done" is still refused.
+
+## Long tasks: a refused step claim is logged (2026-12-09)
+
+- Each claim the task check refuses is logged (the step, the reason), as the model is told. A task that stopped with nothing done said why only to the model (live burn-in).
+
+## Long tasks: a step may be closed by naming its tool (2026-12-09)
+
+- A step's evidence may name the tool instead of the provider's call id: it resolves to the earliest successful call of that tool this turn that no other step used. deepseek-flash closed its steps with `call_id="web_search"`, every claim was "not found", and the task stopped with nothing done (live burn-in). Each call still closes one step.
+
+## Long tasks: steps done side by side, or before the plan, close (2026-12-09)
+
+- A long task's steps close on evidence from this turn's own successful tool calls, each call closing one step, in any order. The model read the clock and ran two searches at once, then made the plan and closed three steps together: only the running step could be closed, and calls that ran before the step opened or before the plan was made were refused, so the breaker stopped the task with nothing done (live burn-in). A blocked step still cannot be closed, a call is still used once, and every claim is still verified.
+
+## Long tasks: a turn whose memory quotes outside text can still plan (2026-12-09)
+
+- The memory-poisoning rule asks before every effect once recalled memory quotes a page, a file or a forward. The long task's own plan tool writes only the task's record, so every long task in such a turn stopped at an approval for its own plan (live burn-in). `task_plan` alone is exempt; every action a step takes still asks, and drafts, the scratchpad and real writes still ask.
+
+## Long tasks: a request with several parts is told to plan first (2026-12-09)
+
+- With the runtime on, a request with several parts and no task yet gets a note on the turn's first call, in the person's language: record the steps with task_plan before any other work. Told only after its answer (the no-plan bounce), the model answered all the parts, then sent a second answer saying everything was done, and that second answer was the one shown (live burn-in). The bounce stays as the fallback.
+
+## Long tasks: with the runtime on, the old ledger tool is not offered (2026-12-09)
+
+- The runtime plans with `task_plan`. The old `task_ledger_update` tool was still offered beside it, and after the no-plan bounce the model picked it; its write asked for an approval in every long task (live burn-in). With the runtime on it is no longer offered; with it off nothing changes. Stage 6 removes it.
+
+## Chat turn: the checks follow the flow (2026-12-09)
+
+- A paused turn's narration stays a text stretch, so a refresh does not file it as the answer. A finished thinking block closes. A plan fence inside an answer does not paint a second header.
+
+## Chat turn: the work shows where it happens (2026-12-09)
+
+- The folded "Thinking & Activity" panel is gone. A turn is one vertical flow in the order things happened: the text the model writes stays where it streamed, each tool call is a compact row at that point, and thinking (when shown) is a small block at that point. The answer is the last stretch of text, so finishing the turn does not move it. Earlier stretches stay above it. A plain reply is still one answer. Approvals stay one group above the answer.
+- The stored turn keeps those parts in event order, so a reload and a session switch draw the same flow. English and Arabic labels come from the catalog.
+
+## Long tasks: sending the model back never ends the request on its answer; the person's words are read past the graph's prompts (2026-12-09)
+
+- When the task check sends the model back (to plan, to finish a step, after a verified step), the request now ends with the graph's own prompt. Before, the check's note was a system note, the provider moved it to the head, and the request ended with the model's own answer: DeepSeek's thinking mode read that as a continuation that needs the answer's hidden reasoning, refused the call with HTTP 400, and the turn failed. Found in the live burn-in.
+- One reader of "what the person last said" (`plan_fence.latest_person_text`) skips the graph's own prompts. The task check, the stop summary, the commitment gate and the research policy read through it, so an Arabic task stops with an Arabic summary and the commitment gate anchors to the person's words, not a graph prompt.
+
+## Long tasks: the nudge hop never turns the model's reasoning up (2026-12-08)
+
+- When a long task sends the model back (to plan, or to finish a step), that call used reasoning "low". In a chat whose reasoning is off, that turned DeepSeek's thinking on mid-turn, and DeepSeek refused the call because the turn's earlier answers had no reasoning to pass back: the turn failed with "HTTP 400". Found in the live burn-in. The hop now uses the chat's own level turned down: off stays off, the provider's default stays default, high and max go to low.
+
+## Long tasks run in a chat kept out of memory (2026-12-08)
+
+- "Don't remember this chat" keeps Kazma's memory out of the chat; it no longer stops the chat's long tasks. The task record is the chat's own working state, like its history: it stays while the chat exists, and forgetting the chat (or its past, when it is kept out) clears it and stops the task. Before, the record was cleared every turn, so no long task could run in such a chat (owner's decision after the live burn-in).
+
+## Long tasks: a read-only task can plan (2026-12-08)
+
+- Under the read-only lock the model keeps the plan tool. Its tier is "write" (it writes Kazma's own task record), so the lock's strict list dropped it and a read-only long task never started; found in the live burn-in. Real writes stay out.
+
+## Long tasks: the whole check's gates on the merged stages 3-5 (2026-12-08)
+
+- The plan card's chat-app sends and edits, its listener and the gateway's card updates catch the errors they expect, not every exception (the debt ratchet). The last card update that fails is a warning now.
+- Five long-task modules read the runtime switch through its module, so a test that turns the switch reaches them. Three helpers used only inside their module are private.
+- The task record's one whole-row write ends its transaction when the write fails (the explicit-BEGIN gate).
+
+## Long tasks: Stop marks a swarm child cancelled only when its run ended (2026-12-08)
+
+- The swarm engine now answers whether a cancelled run ended. A long task's Stop reads that answer: a run that ignored the cancel is still going and its child stays running, not "cancelled". Stop waits past the engine's own grace for the answer.
+
+## Long tasks: a stepped turn stays one text after a session switch (2026-12-08)
+
+- Switching away and back while a turn is still streaming, after its first tool call, put the checkpoint text in the answer region and kept streaming into the live row, so the same words showed twice and grew in jumps. Sometimes the live row vanished instead. An open checkpoint is the live stretch, not the answer: the narration stays in the thoughts, the stretch stays in the live row, and the answer region fills once when the turn ends.
+- A replayed journal chunk that the checkpoint already holds is not appended again.
+
+## Long tasks: a stepped turn's live text shows under a folded panel; the plan card says a refused send (2026-12-08)
+
+- After a turn's first tool call its streamed text lives in the progress panel, and a new turn's panel is folded (the fold follows the reader), so the person saw nothing stream until the answer. The live text now also shows under the folded panel's header; an open panel shows it as its last row instead. When the turn ends the answer region takes it.
+- A chat app's plan card that the platform refused is logged as not delivered, not dropped. The Arabic read-only phrases have their pair, so the turn-input file is no longer listed as needing none.
+- Two browser tests follow the streamed text where it now lives: the continuity test reads the turn's visible text while an action's card changes state, and the session-switch test counts the visible text of the bubble.
+
+## Long tasks: a forget or a Stop is never undone by a stale copy; end notes find their task (2026-12-08)
+
+- A task's record is written whole only while it is as it was read. Stop and the supervisor's answers to a parked step read the record, changed it and wrote it back, so a forget in between brought the forgotten goal, steps and messages back and set the task running again. The one writer now checks, in the same write, that no forget, abort or Stop came between; a stale copy is dropped. A new task on a forgotten chat keeps the forget's count, so a later forget still clears the chat's saved steps. Stop marks its cancelled children one column at a time.
+- An end note reaches its task when the job ends after a restart. Research, swarm and crawl jobs pass their own space, so with Spaces on a job that ends with no one signed in still tells the chat that started it, and never a task in another space. A Knowledge crawl now sends an end note too, and a wait on a crawl that ended partial ends.
+- Tests: `tests/test_long_runs_write_fence.py` (the forget and Stop races, the generation, research, swarm and crawl notes with nothing bound, a crawl child stopped through Stop, and the gate that only the fenced writer writes a whole record).
+
+## Long tasks: the Runs page lists no chat task when no space is bound (2026-12-08)
+
+- With Spaces enforced and nothing bound, the chat-task list on the Runs page is empty. Bound to one space, it shows only that space. With Spaces off, it shows every task, as before. Before, an unbound request listed every space's tasks, and the titles included their goals.
+
+## Long tasks: plan step words come from the catalog (2026-12-08)
+
+- The CLI and the chat apps take each plan step's word from the `chat.plan_*` catalog keys, in the asker's language, English and Arabic. Before, those words were a second copy that could drift from the card the web shows.
+
+## Long tasks: the CLI plan card is read off the event loop (2026-12-08)
+
+- The CLI plan listener reads the plan in a worker thread before it prints. Before, that read of settings and the task ledger ran on the event loop.
+
+## Long tasks: a swarm cancel is not reported done while the run goes on (2026-12-08)
+
+- Cancelling a swarm task returns false when the run is still going after the grace wait. The unknown ending is still recorded. Before, the cancel returned true, so the task was reported cancelled while the work continued.
+
+## Long tasks: the linux check's gates (2026-12-08)
+
+- A swarm cancel uses a bounded wait. An answer to an unknown outcome is a phrase, so it does not grow with the answer. The restart pass is split so the new function stays under the complexity line. A database error while reading a chat's stop generation is caught as a store error, logged, and the turn goes on. The child-run wait is one request's poll. The Arabic park and end notes no longer place a word after a name. `wait_for_child_run` is in the tool catalog in both languages. The agents piece no longer names a setting the module does not define. The space check plants a runtime task first, then refuses the other space's research.
+
+## Long tasks: stage 3 and 4 cases run on every mouth that can reach them (2026-12-08)
+
+- Stop at step 3, an approval answered on another mouth, the approval window, a restart during a send, a restart during research, and a research child that is waited on now run in English and Arabic through each mouth whose code actually starts that case. A mouth with no such call is named and not pretended. Web abort stops the long task before the memory rewind. Before, the rewind scrubbed the ledger first, Stop found no active row, and the child research run kept going.
+
+## Long tasks: park and end notes come from the catalog (2026-12-08)
+
+- The paused-approval notice, the unknown-outcome question, and the child-run ending note are catalog sentences in English and Arabic. The goal still picks which language is sent. A notice is marked sent only after the chat takes it. Before, the sentences were fixed in the code, and a failed or web-only send was marked sent, so it was never tried again.
+
+## Long tasks: the supervisor applies the parked answers (2026-12-08)
+
+- The supervisor node itself is tested: "mark done" finishes the step of a task waiting on an unknown outcome and clears the wait, and "no" clears a read-only wait. Before, only the helper functions were tested.
+
+## Long tasks: a ledger error does not fail the turn (2026-12-08)
+
+- The supervisor's opening read of a chat's stop generation is caught. A database error is logged and the turn goes on. Before, that read sat outside the ledger's try, so a database error failed the turn even with the long-task switch off.
+
+## Long tasks: the Runs page hides chat tasks when the switch is off (2026-12-08)
+
+- Chat tasks appear on the Runs page only while `agent.task_runtime.enabled` is on. A bound space sees only its own rows. Before, the page listed them with the switch off.
+
+## Long tasks: a restart does not start the approval wait again (2026-12-08)
+
+- The hours a parked task waits for approval are counted from the time stored on the task when it was parked, or from the approval's own time when that stamp is missing. Before, the wait was an in-memory clock cleared at every start, so a restart gave the card another full day.
+
+## Long tasks: a child run's ending is noted when it fails or is cancelled (2026-12-08)
+
+- The note to the chat that started a long task is sent when research ends in an error or a cancel, and when a swarm task reaches a real ending, using the stop generation stored on that child. Before, only a research success or partial sent it, so a failure or a cancel left the chat waiting. A paused swarm is not an ending. A crawl still has no terminal hook (`_CrawlJob.finish`), so a crawl ending is not noted.
+
+## Long tasks: a Read-only switch (2026-12-08)
+
+- A Read-only switch under the message box sets that turn's read-only lock, and does not ask a question about it. "Review only, don't change anything" now locks a turn in Arabic as well as English, with the same exemption when the change names what is outside.
+
+## Long tasks: the plan card (2026-12-08)
+
+- While the long-task runtime is on, a turn that records a plan shows that plan as one card: each step with its status, and each title in its own direction. Chat apps edit one message, at most every 12 seconds, and only when a step changes or the task waits. WhatsApp, which cannot edit, sends at a wait and at the end. The CLI prints the step lines. A2A includes the steps in the task status. With the runtime off, none of this is sent.
+
+## Long tasks: a turn's narration stays in one place (2026-12-08)
+
+- After a turn calls its first tool, each later stretch of streamed text is the last row of the progress panel and stays there. The final stretch becomes the answer when the turn ends, and the panel closes to its one-line summary unless the reader opened it. Before, each stretch appeared in the answer, then vanished into the panel when the next tool started. A reply that calls no tool still streams in the answer. The Thinking block is unchanged: its frames do not say which step a paragraph belongs to.
+
+## Long tasks: Stop ends a crawl, and a wait on one sees it (2026-12-08)
+
+- Stop ends a long task's background crawl within its time limit. The crawl is recorded as stopped by its owner, so it never resumes on its own at the next start. Before, Stop looked for crawl functions that did not exist, and the crawl kept running.
+- `wait_for_child_run` finds a crawl and its state. Before, it read the crawl's row the wrong way, so every crawl read "not found" and a wait on one ended at once.
+
+## Long tasks: a child-run note stays in its own space (2026-12-08)
+
+- Finding the task that owns a child run matches the exact child id, and, once Spaces is enforced, only a ledger in the bound space. With nothing bound it matches nothing. Before, a substring match with no space filter could hand the note to another space's task.
+
+## Long tasks: a restart writes a task as the person who asked (2026-12-08)
+
+- After a restart, the budget stop, the asker-left stop and the unknown-outcome park run as that person, in their space. An asker who cannot be read is not written with nothing bound. Before, those writes ran unbound, so with Spaces enforced they could touch another space's task. The boot listing of every space's running tasks is unchanged.
+
+## Long tasks: a restart keeps waiting while a child still runs (2026-12-08)
+
+- After a restart, re-attach waits again, each wait still bounded at 600 seconds, until every child run is finished or the task's `stop_gen` moves. Before, one 600-second wait that was still running fell through and the graph continued while the child kept running.
+
+## Long tasks: a refused research cancel is not reported as done (2026-12-08)
+
+- Stop marks a research child cancelled only when `cancel_session` was accepted, or when this process's task was awaited until it ended. Before, a busy session owned by another process was marked cancelled while it kept running.
+
+## Long tasks: a wait attaches a child only to a running task (2026-12-08)
+
+- `wait_for_child_run` refuses, before it looks up or records a child, unless the chat has an active long task (`task_id` set). Before, it recorded the child on a plan row with an empty `task_id`, and Stop returned without cancelling that child.
+
+## Long tasks: your answer to an unknown outcome is read (2026-12-08)
+
+- When a task waits on a send of unknown outcome, your next message is read as the answer (retry, mark done or skip, in English or Arabic); anything else stays steering and the wait stays. An approval answer no longer resumes such a task. Before, the answer was never read.
+
+## Long tasks: after a restart, an unknown send is asked about (2026-12-08)
+
+- When a restart finds a send of unknown outcome, the task's origin chat now gets the question once (retry, mark done or skip). Before, the question was built and dropped, so nobody was asked.
+
+## Long tasks: an end note or a restart stop never writes forgotten text back (2026-12-08)
+
+- The end-of-job note and the restart's budget and asker-left stops write only their own fields, read inside the write, and nothing when a forget or a Stop moved the task since. Before, they saved a whole stale copy, which could put a forgotten goal back; the note is also skipped then, so it never quotes forgotten text.
+
+## Long tasks: a quick restart still parks an unknown send (2026-12-08)
+
+- At start, running long tasks are resumed before the older cut-turn pass, and that pass leaves their threads alone. Before, a restart within 30 minutes let the older pass offer Continue first, and a send of unknown outcome was never parked.
+
+## Long tasks: A2A cancel and an expired approval stop the task (2026-12-08)
+
+- An A2A `tasks/cancel` now stops the thread the task runs on (`a2a-<id>`), with its child runs. Before, it stopped `a2a:<id>`, where no task runs.
+- A task approval that waited past `approval_wait_hours` stops the task: `stop_gen` moves, child runs are cancelled, gates are settled. It no longer resumes with a denial, which gave the model one more turn with tools after the task was marked stopped.
+
+## Long tasks: a restart re-attaches as the asker (2026-12-08)
+
+- After a restart, a running task waits on its child runs as the person who asked, in their space. Before, the wait ran with no space bound, so with Spaces enforced it saw nothing. A task whose asker left the space is not re-attached.
+
+## Long tasks, stage 3f: Durable progress and Runs page `chat_task` kind (2026-12-08)
+
+- **Read-only `chat_task` runs adapter (`kazma-core/kazma_core/runs/adapters/chat_task.py`)**: registered `chat_task` in `kazma_core.runs.kinds.KINDS` (moving `task_ledgers` out of `NOT_RUNS`), reporting step `k of N`, what the task is waiting on (`approval`, `answer`, `effect_uncertain`, `child_run`), and durable budget spend (`active_s`, `tokens`, `cost_usd`) directly from SQLite so Runs page progress survives restarts.
+
+## Long tasks, stage 3e: Restarts and child-run re-attach (2026-12-08)
+
+- **Boot resume for runtime tasks (`kazma-ui/kazma_ui/turn_resume.py`)**: `turn_resume.py` remains the sole owner of boot resume; when `agent.task_runtime.enabled` is on, `_resume_runtime_tasks` resumes `running` ledger tasks with a checkpoint (governed by the task's `budget.max_active_s`, no 30-minute window), checks `tool_effects.db` first (`started` receipt parks as `effect_uncertain` and never re-runs), verifies the asker is still in the space (`asker_left` stops the task), and re-attaches active `child_runs` through `wait_for_child_run_impl`.
+
+## Long tasks, stage 3d: Stop with child runs and stop_gen fencing (2026-12-08)
+
+- **Unified task stop (`kazma-core/kazma_core/agent/task_stop.py`)**: `stop_task_and_children` bumps `stop_gen`, sets `task_state = stopped`, cancels every tracked child run (`research`, `swarm`, `crawl`) with `bounded_cancel` / bounded wait, and settles open gates. Late completions carrying an older `stop_gen` are dropped.
+- **Wired across every Stop mouth**: web `/api/chat/stop`, `turn_abort.abort_turn` (Web Abort, `/abort`, Runs Cancel), chat-app `/stop` and `/abort`, and A2A `tasks/cancel`. Safe no-op when `agent.task_runtime.enabled` is off.
+
+## Long tasks, stage 3c: Approvals, unknown outcomes, and parking (2026-12-08)
+
+- **Task approval wait TTL (`agent.task_runtime.approval_wait_hours`, default 24h)**: declared setting in `task_runtime_config.py`, `settings_restore.py`, and `settings_validation.py`; `hitl_gates.register_gate` applies it to active runtime task threads (§30 J rule added to `docs/agents/30-gate-registry.md`).
+- **Approval window parks instead of auto-denying**: `hitl_timeout.py` keeps the gate pending for active runtime tasks past `approval_timeout_seconds`, parks the task (`waiting_on = {kind: approval, ref: gate_id}`), and sends one EN/AR paused notice to the origin chat; after `approval_wait_hours`, normal expiry stops the task with `approval_expired`.
+- **Parking and `active_s` clock (`task_parking.py`, `task_driver.py`)**: `drive_turn` records elapsed `active_s` on exit and parks on interrupt so waiting time does not burn active budget; `park_task_effect_uncertain` / `apply_effect_uncertain_answer` park unknown outcomes (§30 G) without retrying and accept EN/AR `retry` / `mark done` / `skip` answers.
+
+## Long tasks, stage 3b: Child runs and wait_for_child_run (2026-12-08)
+
+- **New read-tier tool `wait_for_child_run(kind, id, timeout_s)`** (`kazma-core/kazma_core/agent/child_run_tool.py`): waits for `research`, `crawl`, or `swarm` child runs without `interrupt()`, stamps the supervisor heartbeat (`waiting:<kind>`), returns early when `stop_gen` advances, records children in `task_ledgers.child_runs`, and fences untrusted outputs.
+- **Registers and loop breaker**: declared `wait_for_child_run` in `TOOL_TIERS`, `side_effects.py`, `store_registry.py` (`TOOL_WRITES`), `spaces/features.py`, `spaces/tools.py`, `tool_loop_breaker.WAITING_TOOLS`, and `tests/_chat_space_cases.py`.
+- **End-of-job note to origin chat**: `deliver_child_run_end_note` notifies the task's origin chat (EN/AR) when a tracked child run finishes and no active waiter holds it, dropping stale completions whose `stop_gen` is behind the task.
+
+## Long tasks, stage 3a: Stage 2 merge review fixes (2026-12-08)
+
+- **Checkpoint strip runs with switch off**: `graph_supervisor.py` strips forgotten `[KAZMA:TASK-LEDGER]` notes and `[KAZMA STEER]` messages whenever `latest_stop_gen` advances past `ledger_stop_gen`, even if `agent.task_runtime.enabled` was turned off after the forget.
+- **Same-turn keep-out scrub**: when `chat_remembered` is `False`, `graph_supervisor.py` drops restored ledger and steer notes from `messages` before the same turn's model call and persists `ledger_stop_gen`.
+- **Switch-off initial state parity**: `initial_supervisor_state` omits `exit_cause`, `no_plan_bounce`, and `task_check_nudge` when `agent.task_runtime.enabled` is off.
+- **Mid-node switch refresh**: `graph_builder.py` refreshes `cached_task_runtime_enabled` at the end of `_supervisor` and `_tool_worker` so turning the switch off mid-node skips `TASK_CHECK`.
+- **Real forget calls in parity test**: `tests/test_long_runs_stage2_switch_off_parity.py` now calls `forget_episode` and `forget_mentions` directly (keeping the `runtime_only=False` negative control).
+
+## Prepush once per branch, a light check per commit (2026-12-08)
+
+- **`prepush.py --commit`** is the check of a commit in the middle of a branch: the near tests here (5 measured minutes of them), ruff and the readme part, a few minutes. The whole prepush runs once, on the branch's last commit. A branch of six commits no longer waits for six whole runs.
+- **The register gates always run on Linux.** A test that reads a register of the "Declare what you add" table (tool tiers, Spaces features and tools, stores, routes, settings, alerts, sweeps, kinds of run, turn notes, shipped defaults, the Spaces cases) runs with the source gates. These are the Spaces matrix, feature grants, shipped defaults and part inventories that turned main's CI red four times this week. No changed file is near them.
+- **Browser files near the change.** Every browser file runs only when `kazma-ui/` or `tests/e2e/` changed, or with `--all-browsers`. Otherwise prepush runs the near ones and CI's Playwright shards run the rest.
+
+## Quiet mention polls read less (2026-12-08)
+
+- X reads while nobody mentions you drop from about 290 a day to a few dozen. A mention page shorter than the size asked for is the end, so the empty second page is not read. After three polls with no new mention the wait doubles each time up to one hour, and the health block shows that wait. A new mention, Refresh, or a settings save returns to the configured interval. The cursor rule is unchanged.
+
+## X incident review: the chat reader, the cards, the booked repost (2026-12-07)
+
+- `read_my_chats` uses the past-chat reader's cuts (forgotten turns, pre-copy text, system rows) and only the bound asker's chats. The whole answer is fenced.
+- The web card shows the re-add warning. A swarm irreversible X card names the post. A card with no text keeps the post id. An unrepost and a scheduled repost say the post is published.
+- A booked repost is asked as `x_schedule_repost` when it fires, the caps are checked again, and the booking returns the id `x_cancel_scheduled_post` accepts.
+- A paging cursor (`max_id`, `since_id`, `pagination_token`) collapses in the loop signature even at 15 digits or more. A tweet id that is the target stays whole.
+
+## X incident declarations match the tools (2026-12-07)
+
+- `x_schedule_repost` is in the publish check, the work doors, the threat model (63 danger tools) and the tools catalog.
+- A card read and a chat-list read name the store and network errors they catch. The card's one read of X uses the sync runner. The daily job's fire state is private to the scheduler.
+
+## Different X posts are not a repetition loop (2026-12-07)
+
+- **A post id is not a paging offset.** The repetition signature collapsed every run of four or more digits, so four deletes of four posts were one loop and the next call (the re-post) was refused. Runs of 15 digits or more stay. Paging offsets still collapse.
+- **A delete card names the post.** Text from Kazma's records, or one read, plus the language, when it was posted, and that a published post cannot be undeleted. A missing text is said. A scheduled cancel and an unrepost are named the same way. English and Arabic.
+- **Name the posts, then ask.** The X publisher instructions say to name the excerpt and the date and ask yes or no before a delete. "Remove everything" is not that yes. "Them" is named first.
+- **Book ahead.** A photo is uploaded at booking, with alt text. A scheduled repost is booked and approved once, then fires unattended, under the same caps, and an unknown outcome is not retried. Mention auto mode is unchanged.
+- **A draft from an earlier turn can be posted.** The daily job's turn now has its own stamp, so listing a saved draft does not make it "written in this turn". A draft written in the running turn is still refused.
+- **A re-add warning.** When the recent messages ask to re-add, repost or schedule, and the call deletes a published post, the card adds one line in English and Arabic.
+- **A confirmed delete leaves the duplicate window.** The same text can be posted again. The caps still count the create.
+- **The running build.** `context_info` reports the version and commit the sidebar shows. Read it before saying a restart is needed.
+- **`read_my_chats`.** Lists and reads this person's chats in the current space. Not another space, not a deleted chat, not one they chose not to remember. The text is fenced.
+
+## Long tasks, stage 2 second review fixes (2026-12-08)
+
+- **Merge review (Grok, review 3)**: with the switch off, `task_ledger_update` keeps main's 240-character goal. A goal is kept whole only on a runtime task (`task_id` set). Stage 2 ships with `agent.task_runtime.enabled` off.
+- **Exact switch-off parity (High 4)**: gated `forget_turn`, `forget_mentions`, `forget_chat`, and supervisor `chat_remembered` ledger scrubs on `runtime_only=not task_runtime_enabled()`; kept 240-char goal cap and omitted `exit_cause` when off (`graph_supervisor.py`, `graph_tool_worker.py`); added zero-I/O `cached_task_runtime_enabled()` live bypass in `graph_builder.py` so graphs compiled while on take zero `TASK_CHECK` hops once toggled off; replaced parity test with explicit main-behavior assertions and a code-level negative control (`tests/test_long_runs_stage2_switch_off_parity.py`).
+- **Forget reaches checkpoint notes and drained steers (High 6)**: tracked `TaskLedgerStore.latest_stop_gen` and `SupervisorState.ledger_stop_gen` so when `forget_episode` / `forget_mentions` / `forget_chat` scrubs a thread's ledger, the next supervisor entry strips all `[KAZMA:TASK-LEDGER]` blocks and `[KAZMA STEER]` lines from checkpoint-restored messages before any LLM call and persists the cleaned state (`tests/test_long_runs_stage2_forget.py`).
+- **Gateway greeting steering, web SSE isolation, and `max_iter` exit cause (Medium/Low)**: moved mid-task steering ahead of the Majlis greeting fast-path (`agent_handler/graph.py`) so short greetings steer a running task; returned `max_iter` instead of `terminal` when the last assistant message still has `tool_calls` (`task_check.py`); isolated `web_sse` acceptance runs by resetting session manager, turn broker, and active turns, awaiting the drive task, and forbidding `resync`/not-running success paths (`tests/test_long_runs_stage2d_safety_and_acceptance.py`).
+- **Spaces matrix coverage for `tool:task_plan`**: added `@case("tool:task_plan", ITEM)` in `tests/_chat_space_cases.py` and wired it into `TOOLS` and the plan-guard negative control in `tests/test_chat_state_spaces.py` so `tests/test_space_matrix.py` passes.
+
+## Long tasks, stage 2 fix round (2026-12-07)
+
+Review fixes on `gemini/long-runs` (Settings -> Agent -> Task budgets UI page remains deferred to stage 5):
+
+- **Switch-off parity (High 4)**: gated `task_plan` registration (`tool_builtins/external.py`), model tool offering (`graph_supervisor.py`), and execution (`task_plan_tool.py`) on `agent.task_runtime.enabled`; built `TASK_CHECK` node/edges only when enabled at graph build time (`graph_builder.py`); restored legacy replace-and-reset `set_plan` when `task_id` is empty (`task_ledger.py`); restricted `/abort` and chat-end `scrub_thread` calls to runtime rows (`runtime_only=True`). Verified by `tests/test_long_runs_stage2_switch_off_parity.py`.
+- **Explicit exit causes (High 3)**: every forced `RESPOND` return in `graph_supervisor.py` (cost breaker, install daily limit, person daily limit, intent `execute` handler, turn token budget, LLM failure, repetition loop breaker, iteration divert, mission hard wall) and `graph_tool_worker.py` writes `exit_cause`; `task_check.py` stops before nudging and only infers `model_done` when the latest non-system message is an assistant reply without tool calls.
+- **Evidence rule enforcement (High 1)**: stamped `iteration` and `completed_at` on every `ToolResult` in `graph_tool_worker.py`; set `opened_at_iter` on every step transition to `running` (`create`, `split`, `block`, and claim promotion); refused claims when `iteration` is missing, below `opened_at_iter`, before `task_created_at`, or targeting a non-running step.
+- **Active time accounting (High 2)**: accumulated `spend['active_s']` only while `task_state == 'running'` via `running_since` and froze the clock while `waiting` (`task_check.py`, `task_plan_tool.py`), so an hour-long wait on a read-only question does not exhaust `max_active_s`.
+- **Recursion limit and presets (High 5)**: `derive_recursion_limit` and `task_driver._apply_runtime_config` read `max_steps` from the thread's active frozen ledger budget when a task is active and otherwise keep today's legacy formula (unknown presets never collapse to Standard); `/long` and mission map `task_plan(create)` to `long`, `/unrestricted` to `unrestricted` (restricted to space owners when Spaces is enforced).
+- **Forget everywhere (High 6)**: unified ledger scrubbing through `task_ledger.scrub_ledger_for_forget`, wired into `_forget_turn_steps`, `forget_mentions`, `forget_chat`, `replay_rewind`, web `/abort`, chat-end, and gateway `/abort`; declared `task_ledgers.db` in `memory/memory_stores.py`; gated ledger block injection and `steer_inbox` drain on `chat_remembered` (`graph_supervisor.py`, `task_check.py`). Verified by `tests/test_long_runs_stage2_forget.py`.
+- **Unified mid-task steering (High 7)**: Web SSE (`sse_chat/__init__.py`), Voice (`voice_turn.py`), Gateway message path (`agent_handler/graph.py`), and `/steer` (web + chat apps) all append to durable `steer_inbox` via `task_ledger.steer_running_task` without cancelling or queueing a second graph run; `graph_supervisor.py` drains `steer_inbox` exclusively for active task threads. Verified by `tests/test_long_runs_stage2_steering.py`.
+- **Single driver, honest stopped replies, synthesis rules, off-loop ledger I/O (M8–M12)**: routed `invoke_graph`, `stream_graph`, and `turn_runtime.invoke_turn` through `task_driver.drive_turn` so `drive_turn` alone touches `ainvoke`/`astream_events`; tightened the AST gate (`test_long_runs_stage2c_task_driver.py`) to cover `drive_turn`-only, `getattr`, and `aupdate_state`; replaced model completion claims with `format_stopped_task_summary` on `stopped` tasks and added unpriced-calls note on `done` (`graph_respond.py`, `task_check.py`); capped synthesis steps at 2 in `create`/`add`/`split`, required real task-created artifacts for short synthesis claims, and stopped storing raw tool output as evidence; moved plan-fence ledger persistence off the event loop (`graph_supervisor.py`).
+- **Bilingual no-plan bounce and paired-language gate (Low)**: localized the `TASK_CHECK` no-plan bounce note in EN and AR (`task_check._no_plan_bounce_note`) and replaced the whole-file exemption for `task_check.py` in `tests/test_paired_languages.py` with real EN/AR pairs.
+- **Real-mouth Stage 2 acceptance matrix (M13)**: rebuilt `tests/test_long_runs_stage2d_safety_and_acceptance.py` to drive real compiled `build_supervisor_graph` instances through real Web SSE, Gateway (Telegram/Discord/Slack/WhatsApp), A2A, CLI `ask`, cron, and sub-agent paths in EN and AR with planted controls; fixed three real-graph defects uncovered by the matrix (`TOOL_WORKER -> TASK_CHECK` immediate claim verification on `task_plan(action='done')`, allowing `task_plan` under `hard_constraints=['read_only']` in `graph_tool_worker.py`, and passing `thread_id`/`max_iterations` in `a2a_api.py`).
+- **Prepush gate polish**: kept `task_plan` registered for static tool-register gates while still stripped from offered tools and refused when off; checked `standing_grant_refusal()` before `owns_space()` using `Scope.account`/`Scope.space`; inlined `drive_turn` inside `turn_segment_budget`, used `bounded_cancel.cancel_and_wait`, and removed unused `invoke_graph` + blind except in `task_driver.py`; made `_YES_RE`/`_NO_RE` strictly linear (`task_check.py`); parsed JSON for `claim_recorded` (`graph_tool_worker.py`); split `_execute_task_plan_sync` and `_apply_task_runtime_reply` to stay under the complexity ratchet.
+
+## Long tasks, stage 2d: mid-task steering, forget/chat-end ledger scrub, and Stage 2 acceptance matrix (2026-12-07)
+
+Fourth part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
+sections 7, 8, and 16):
+
+- **Mid-task steering instead of cancel**: added `task_ledger.steer_running_task`
+  and wired Web SSE (`sse_chat/__init__.py`) to append mid-task user messages
+  to durable `steer_inbox` when `agent.task_runtime.enabled` is on instead of
+  cancelling the running turn.
+- **Forget, `/abort`, and chat-end cleanup**: wired `memory/forget.py`
+  (`forget_chat`), `kazma_ui/turn_abort.py`, and `kazma_ui/chat_runs_end.py`
+  to scrub all `task_ledgers.db` content columns (`goal`, `steps`, `findings`,
+  `steer_inbox`, `open_questions`) and stop the task.
+- **Stage 2 acceptance matrix**: `tests/test_long_runs_stage2d_safety_and_acceptance.py`
+  exercises all Stage 2 acceptance cases across every mouth in Section 9 in
+  English and Arabic with planted negative controls.
+
+## Long tasks, stage 2c: unified `task_driver` across every Kazma mouth (2026-12-07)
+
+Third part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
+section 9):
+
+- **Single turn driver (`kazma_core.agent.task_driver`)**: centralizes
+  `drive_turn`, `invoke_graph`, `stream_graph`, `SurfaceProfile`, `TurnSink`,
+  and `TurnOutcome`. Applies task-runtime recursion limits and heartbeat stamps
+  under `turn_segment_budget`.
+- **Every mouth routed through `task_driver`**: `kazma_core.agent.turn`
+  (Telegram, Discord, Slack, WhatsApp, CLI `ask`, ACP, A2A, scheduled tasks,
+  sub-agents, gateway HITL) and `kazma_ui.turn_runtime` (Web SSE and approval
+  resumes, keeping `close_turn` as the sole closer §31) now delegate all graph
+  invocations to `task_driver`.
+- **Single-driver AST gate**: `tests/test_long_runs_stage2c_task_driver.py`
+  forbids any other product module from calling `.ainvoke()`, `.astream_events()`,
+  or `.astream()` on the supervisor graph, with a planted negative control (§28).
+
+## Long tasks, stage 2b: `TASK_CHECK` node, claim verification, and task budgets (2026-12-07)
+
+Second part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
+behind `agent.task_runtime.enabled`, default off):
+
+- **`TASK_CHECK` node**: inserted on every edge from `SUPERVISOR` and
+  `TOOL_WORKER` to `RESPOND` (`graph_builder.py`, `task_check.py`). With the
+  runtime off, passes straight through to `RESPOND` with zero side effects.
+- **Evidence verification & honest stops**: verifies `task_plan(action='done')`
+  claims against this task's successful, non-refused `tool_results` (no reused
+  `call_id`, `opened_at_iter` respected; synthesis steps close on >=200-char
+  output or artifact, max 2 per plan), bounces once on multi-ask messages with
+  no plan, stops honestly after 3 no-progress hops or any hard exit/budget cap,
+  and appends an honest stopped status in `respond_node`.
+- **Read-only conflict & budgets**: keeps `task_plan` available under
+  read-only lock so the model plans honestly and `TASK_CHECK` asks EN/AR
+  confirmation; derives `recursion_limit = max_steps * 3 + 20`; tracks task
+  spend on the ledger and exempts within-cap task spend from the global
+  `CostCircuitBreaker`.
+
+## Long tasks, stage 2a: task record upgrade, `task_plan` tool, and task budgets (2026-12-07)
+
+First part of Stage 2 of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
+behind `agent.task_runtime.enabled`, default off):
+
+- **Master switch and per-preset budgets**: added `agent.task_runtime.enabled`
+  (default `false`) and the 12 `agent.task_budget.<preset>.*` settings
+  (`standard`, `long`, `unrestricted`; `mission` aliases `long`), declared in
+  settings restore, scope, and validation.
+- **Upgraded `task_ledgers.db`**: added runtime columns (`task_id`, `task_state`,
+  `waiting_on`, `stop_reason`, `budget`, `spend`, `counters`, `asker`, `origin`,
+  `child_runs`, `stop_gen`, `constraints`, `steer_inbox`, `task_created_at`)
+  via `add_missing_columns`, raised goal storage to 32,000 chars (6,000 shown),
+  upgraded `LedgerStep` with `id`, `kind`, `opened_at_iter`, `evidence`, and
+  `blocked_reason`, made `set_plan` preserve kept steps and never drop
+  unfinished steps, and moved `task_ledger_update` store I/O off the event loop.
+- **`task_plan` tool**: closed-schema tool (`create`, `add`, `split`, `done`
+  claim, `block`, `read_goal`) raising `RefusedBeforeEffect` on invalid edits,
+  registered across HITL tiers, side effects, store registry, Spaces, and EN/AR
+  catalog.
+
+## Long tasks, stage 1: a working turn is never taken for a dead one (2026-12-07)
+
+The first stage of the long-task rebuild (`G:/KazmaAudit/LONG_RUNS_SPEC.md`,
+built by Gemini, reviewed by Grok and Claude).
+
+- **A heartbeat while a tool runs or a model answers**: every 10 s, with
+  what it is doing (`tool:<name>`, `model`). Before, the heartbeat was
+  stamped only when a graph step began, so a 4-minute research step looked
+  dead: the chat apps' watchdog cancelled it after 3 minutes and ran it
+  again, a closed browser tab had its turn cancelled after 5 minutes, and
+  the Runs page called it stalled.
+- **The heartbeat only vouches for a call that has a deadline**: it stops
+  30 s after the call's own timeout, and a call with no timeout stamps once,
+  so the old stall rule and the closed-tab cleanup still end a call that
+  hangs (the review's fix round). Tool timeouts now use the bounded wait.
+- **Polling a research session is waiting, not a loop**: asking for its
+  status while it runs no longer trips the stagnation breaker.
+- **Deep research starts through `spawn_background`** (§26 E), not a bare
+  task.
+
+## A thread reply under us stays skipped, and a miss keeps the position (2026-12-07)
+
+- **A stranger under our own post is still not a summon.** That skip holds when recent search is allowed. A refused search keeps the old walk, so a trusted follow-up still reaches the original post.
+- **A composed miss keeps the position.** The miss line is added only when the joined text still fits. An evidence miss on the Informative card does not replace the Support or Against sentences. Verification checks every matched card. A pure Informative miss is the fixed line, with no model call.
+- **Settings keeps an Informative card.** The save sends its libraries. A library from another space is refused on the same save.
+- **The qualification fingerprint moves** because the reply path and publication changed. An install already in auto drops to draft until a new release report is approved.
+
+## Operations health shows the poll and X's usage (2026-12-07)
+
+- **The health block names the poll.** It shows how late the last successful mention poll is, whether the filtered stream is off or not entitled, the share of summons whose context was complete, how often the selected notes answered, and how often verification was unknown. The filtered stream stays off.
+- **One alert path.** If mention polling is on and the heartbeat is late, or if X refuses the poll twice, Kazma sends the existing operations alert. A rate limit does not. The three-failure notice stays on the X notice outbox.
+- **X usage, when X allows it.** A successful poll reads tweet usage and the health block shows it beside the local reservation of 500 reads a day. A refusal is remembered and is not read again until the process starts over. Health itself does not call X.
+
+## Draft mode holds the four behaviors (2026-12-07)
+
+- **The shadow table records the chips.** Support stays Support when the post attacks that target. Against stays Against when the post praises it. Two targets are one reply. No chip is Objective. Opposite sides of one target are held. An Informative miss does not call the drafter, and the row records that miss.
+- **Notes stay inside the selected libraries.** The chunk that answers outranks a keyword cousin, in English and in Arabic. A chunk from another library cannot take one of the eight slots.
+- **Conversations filter** Informative, a composed reply, and incomplete context. Objective is still an empty subject that was not skipped.
+- **Auto stays off** for a new install. Support and Against are not blocked on a stack of articles. Informative auto also needs a shadow case whose reply is the fixed miss line.
+- **The qualification fingerprint moves** because the reply path and the shadow report changed. An install already in auto drops to draft until a new release report is approved.
+
+## A quote or a photo is an attended post (2026-12-07)
+
+- **One publish path.** A quote and a photo go through the same post the studio already sends. The same caps, the duplicate window, and the durable row apply. An unknown outcome is not sent again. Posting, deleting, and uploading stay off `x_api_act`.
+- **Media stays off** until a capability check allows it. An upload without alt text is refused before any request. The public length stays 280 characters until note-tweet writes are verified.
+- **A like, a repost, or a bookmark** only fills the operation id. The approval card sends it. Auto mode does not post a quote or a photo.
+- **The qualification fingerprint moves** because the reply prompt, the post policy, and publication changed. An install already in auto drops to draft until a new release report is approved.
+
+## Mention polling keeps up with a burst (2026-12-07)
+
+- **Up to three pages.** A poll reads mentions 100 at a time when X accepts
+  that page size, and once at 25 when it does not. A burst is no longer cut
+  at the first 25. Each page is one read.
+- **A rate limit is not a broken poll.** Kazma waits until the reset, and
+  not longer than one poll interval plus a short cushion. Five rate limits
+  do not turn into an hour of silence. A refusal or a transport failure
+  still does. Health shows the last success, the last rate limit, and how
+  many pages the last poll read.
+- **Filtered stream stays off.** The probe can say stream rules are
+  allowed. The stream is not started. Saving the switch on is refused.
+
+## A summon can see the thread it sits in (2026-12-07)
+
+- **One recent search, or the posts already read.** When the entitlement
+  probe says recent search is allowed, a summon spends one search for that
+  conversation and at most one further read if the target post is not on
+  that page. A refused search is not followed by the ancestor walk. When
+  recent search is not allowed, the transcript is the posts the walk
+  already fetched, and the row says so.
+- **The drafter sees the transcript. The chips do not.** A name that
+  appears only in an earlier reply does not add a card. The transcript,
+  the poll, the media description, and any quote are fenced. A missing
+  sibling is a warning and does not by itself block auto. A truncated
+  target still does. The pack is stored on the reply decision, so a retry
+  does not read X again.
+- **The qualification fingerprint moves** because the reply prompt changed.
+  An install already in auto drops to draft until a new release report is
+  approved.
+
+## Unmatched mentions draft an Objective reply (2026-12-07)
+
+- **No chip is Objective.** The reply has no declared side. Emoji sets the
+  tone only. Support and Against do not search notes. Informative searches
+  only the libraries on that card. When those notes do not contain the
+  answer, the draft is one fixed sentence. Two different targets are one
+  reply that holds every side. Opposite sides of one target are held.
+- **The qualification fingerprint moves.** `reply`, `routing`, `stance`,
+  `subject_policy`, `acceptance`, and the fixed sentence are part of the
+  fingerprint, so an install already in auto drops to draft until a new
+  release report is approved.
+- **Subjects are edited in X Studio → Conversations.** Save is
+  administrator-only. The role list in the platform check does not name
+  this path yet; the handler refuses a non-administrator.
+
+## X Studio reads the current X catalog and can probe three routes (2026-12-07)
+
+- **The vendored X catalog is spec 2.175 with 276 operations.** Comparing
+  the version string alone does not mean the document is unchanged. Chat
+  writes that moved to a new path are classified on that path. A GET whose
+  path ends in `/keys` is refused (it returns a credential);
+  `getChatConversationKeys` is that read. `addConversationKeys` stays a
+  write. X Studio drafts do not call `POST /2/posts/drafts`.
+- **Operations health can check what this account may call.** One button
+  probes mentions, recent search, and stream rules, each through the shared
+  X client and its read budget. The stored word is allowed, 403, 429,
+  error, or not checked. It is not a plan name. The health page only
+  shows the last result. The same page counts skip, failure, and
+  awaiting-approval rows already in `x_replies`. Reply behaviour is
+  unchanged.
+
+## A long task no longer stops after "deep research" (2026-12-06)
+
+- **A message with several asks goes to the normal loop**: the owner's
+  seven-step long task opened with "Research (deep research): ...". The
+  model refinement of the intent engine reads only the first 500
+  characters and kept research alone, so the research shortcut answered:
+  it started the pipeline in the background and ended the turn in 1.5 s.
+  Steps 2-7 (Knowledge, compare, DOCX and Arabic report, memory, Friday
+  digest, X drafts) never ran. Now a message with two or more list items,
+  asks chained with "then" / ثم, or more kinds of work than the refinement
+  kept never takes a shortcut that ends the turn; the loop runs
+  `run_research_pipeline`, which waits for the report, then every next
+  step. A single "deep research X" still starts in the background.
+- **The research-then-document composer is gone**: it started the research
+  in the background and ended the turn, so the document was never made.
+- **"Read-only" still locks the whole turn, on purpose**: step 6 said its
+  Friday digest was "Read-only", and that pinned the whole long task
+  audit-only. Scoping the word by patterns leaked twice in review ("a
+  read-only account of what changed" would have let writes through), so
+  it stays a lock until the planned task runtime shows such rules as chips
+  the person can correct. Until then, leave "read-only" out of a long task
+  whose steps save things.
+- **The research shortcut speaks plainly**: it answered with
+  `GET /api/research/sessions/...` in English for everyone; it now says,
+  in the asker's language, that the research runs in the background and
+  links its own Research page.
+
+## The swarm soak's "7 running at once", at its root (2026-12-06)
+
+- **It was the wall clock, not the engine**: in prepush's Linux container
+  the wall clock stepped back about 2.8 seconds under load, and a task
+  admitted after the step was stamped inside the span of one that had
+  ended before it. The soak counted the store's wall-clock start and end
+  times, so it read 7, 8 or 9 tasks at once (19 of 30 runs under load)
+  while the engine never held more than its 6 slots.
+- **The soak now counts what the engine enforced, and what the store held,
+  without the wall clock**: every admission slot taken and given back
+  (on a clock that never steps, across restarts), and the rows the store
+  held as running at once in the order it committed them. A real seventh
+  slot fails the run, and so does a seventh row stored running while a
+  slot was freed before its task's ending was written. The store's
+  wall-clock count and the clock's step are reported beside them.
+
+## Masking: what the last reviews left (2026-12-06)
+
+- **A PIN in lower case is masked.** `pin: …`, `Pin：…`, `pin 4821`,
+  `pin=4821`, `my pin is 4821`, `pin code: 4821` and `pin_code=4821` hide
+  the value, as `PIN` in capitals did. `pin the issue`, `pin code is
+  required`, `workspace pin skipped` and the `turn-model pin=<model>` log
+  line stay.
+- **A value is never the next key.** In `db:` / `pin:` / `password: …`, the
+  empty `pin:` took `password:` as its value, so the password showed; so
+  did `secret:` followed by `db_password: …`, in all 21 maskers (the review
+  found it; main did the same after `PIN:` and `secret:`). A key with its
+  own separator is not a value; its own phrase masks its value. In Arabic
+  too.
+- **A URL password with no user name** (`redis://:…@cache`) is masked in
+  error texts and the problem report, as the log already did.
+- **A credential member is masked however it is quoted.** A dict a log line
+  printed (`{'password': '…'}`), a value with an escaped quote in it, and
+  JSON inside a JSON string (a tool's arguments in a logged payload) showed
+  the password in 16 to 19 of the 21 maskers; now none does, in English
+  and Arabic alike.
+- **Every masker hides every phrase.** The test that feeds every masker
+  found in the source the token shapes now feeds it the credential phrases
+  too, in both languages. Three did not hide them: the Postgres command
+  log read token shapes only (`password is …`, a fullwidth colon, `رمز
+  المرور`), the settings backup missed a JSON setting's Arabic key, and the
+  settings change log missed an escaped quote.
+- **Already on main:** the slow redactor of the receipts review (107 s on
+  100,000 letters) was fixed on 28 November (c6740be0b), and the fullwidth
+  colon, `كلمةالمرور` and `رمز المرور` were masked by then too. What this
+  change adds: the linear-pattern test now reads a pattern built from the
+  module's own strings (the old redactor was one, unseen). Reading them
+  found three more, each quadratic on a long run: the two that pick file
+  names out of an answer for the receipts line, and the `rm` entry of the
+  shell deny list. They answer as before and stay linear.
+- **Kept on purpose, not fixed:** `password reset-link-sent to the user`
+  and the first word on the line after a bare `password:` are still
+  masked, because they have the shape of a secret (`password
+  long-value-here`, a value on the next line). A plain word after `is` /
+  `هي` is still not masked, in either language, because it has the shape
+  of an ordinary word (`the password is required`).
+
+## Small fixes of 6 December (2026-12-06)
+
+- **Model details shows the price a dated Anthropic or Bedrock model is
+  charged at**: `claude-sonnet-4-20250514` was charged $3 / $15 from the
+  client's own table while the page said "Not known". The clients' tables
+  are one copy (`model_prices.VENDOR_TABLES`) and Model details reads it,
+  and a dated id of a catalogued model (`claude-sonnet-4-5-20250929`) takes
+  that model's details.
+- **A test of `scripts/agents_md.py` no longer breaks the tests after it**:
+  its `main()` set the process's streams to strict UTF-8, so a later test
+  whose output held a cp1252 byte errored in pytest's own capture. Every
+  script's stream change keeps a non-strict error handler (a gate reads them).
+- **The row-security check says a documents table is not used on this
+  install** when documents' metadata (or jobs) are on SQLite, instead of
+  "lacks what Kazma makes".
+- **"Uploads are accepted again" says when Kazma noticed**, not "refused
+  for 15 min" counted from the first check after a deploy: uploads had been
+  refused for days before.
+- **Browser tests wait for what leaves**: every immediate "is not shown"
+  read after a change waits for it to be hidden; the rest are marked as
+  never shown, and a gate holds both. The alerts tab's test waits for the
+  page's settings before changing the bot, and the instant-reply test
+  measures what closed the turn instead of a 3-second window.
+- **The swarm soak says a failed ending write as itself**: "7 running at
+  once, limit 6" under load was the slot freed before `completed_at` was
+  written, fixed on 27 November (three soaks under a saturated CPU peak at
+  6 of 6). An ending write that fails outright still frees its slot, and
+  its row reads as running: the soak no longer counts it as one task more,
+  it says the unsaved ending.
+- **The memory scale bench resumes a fill**: `scripts/memory_scale_speed.py
+  run` fills in `--work` (the system's temporary folder by default) and a
+  run stopped by a crash, a reboot or a runner's limit resumes there, the
+  episodes already written not embedded again (a 10x fill was 7.5 hours).
+- **Kazma's writers of the guard's files wait out a reader**: asking the
+  guard to reload, asking it for a test page and telling it what a boot
+  waits for failed at once when the guard was reading that file (Windows
+  refuses the rename). One retrying rename, `atomic_files.replace_shared`,
+  serves every writer of those files; the guard itself did not change.
+- **The review of these fixes**: the web search and parser children left
+  pytest's capture strict too (the gate now reads every package); the soak
+  notes an unsaved ending when the write failed, not at its next check, and
+  ends that row's interval there instead of dropping it; a resumed scale
+  fill must be the same code (a fingerprint) and two runs never fill one
+  store; the row-security "lacks" note has a kind its readers match.
+
+## The code-scanning alerts of 6 December, each judged (2026-12-06)
+
+- **161 open alerts read against the code.** 132 close with these changes;
+  29 are false positives the owner dismisses with the reason given. The
+  list is `docs/audits/CODEQL_TRIAGE_2026-12-06.md`. No log line printed a
+  secret.
+- **Why 85 came back**: the 26 November fix had closed them, and on 4
+  December a vault-name helper called `_secret_vault_name` joined the path
+  every setting is read through. The scanner takes the answer of a
+  function named like a secret for a secret, so every setting was one
+  again. The helpers are named for what they answer now, and the test
+  that holds that path to the scanner's rules reads calls too.
+- **Masked text stops reading as a secret**: the shared masker was named
+  `hide_prose_secrets`, so everything it had masked was a secret to the
+  scanner. It and four siblings are named with "redact", the scanner's own
+  word for "not sensitive", and a test holds every masker to it.
+- **The backup Test says no exception text**: when the write probe or a
+  restic run could not run, the Backup page's Test and the encrypted cloud
+  copy's Test showed the failure's own text (a host, a path, restic's
+  command line). They say in Kazma's words that it did not answer in time,
+  is not installed, or that Windows refused to start it, and anything else
+  as Kazma's sentence with a code and a reference; the reasons Kazma itself
+  gives keep their sentence. A test reads every function the Backup page
+  answers through.
+- **A repository name that cannot be a folder name** is said in the
+  reader's language when cloning or creating a workspace.
+
+## The review of the member fixes (2026-12-05)
+
+The review of 067956a42, ca4d2cec8 and b8814f3ce: isolation held; one High,
+three Medium, five Low, each fixed here with a test that fails on b8814f3ce.
+
+- **H1. An ordinary question is never refused.** The feature-off note fired
+  on any act the intent engine found: "What is a multi-agent system?", "How
+  do I fan out requests in Go?" and "Tell me about the bee swarm" (Swarm,
+  0.80, off for every new member) were told "Swarm is off for you ... Then
+  stop", and "Look up the weather" with Research off and Web on was told
+  deep research is off. Now only the primary act counts
+  (`features.intent_feature_plan`): work that would really start -- deep
+  research, an act at or above the execute threshold, the feature's
+  command -- is said to be off; plain research with Web on gets "one quick
+  search is fine"; any other loose word only loses the plan. Real turns in
+  English and Arabic, with live's 0.9 refinement played by the model stub.
+- **M1. A sign-in with no account or no space can sign out.** It was
+  refused everywhere: /login (its refusal page's link), sign-out, the
+  status and static files (the page had no stylesheet). The `open` routes
+  now let it through with no asker bound. A test follows every refusal
+  page's link.
+- **M2. Arabic research asks are found** ("ابحث في ...", "ابحث بعمق في
+  ...", "دوّر لي على ...", with Gulf and MSA openings), paired with English.
+- **M3. Nothing pushes manual research without Research.** The R4 route
+  hint ("fall back to manual multi-hop"), the pipeline nudge and the
+  more-sources nudge take a required `research_on`: the pipeline offered
+  this turn, or the person's Research. A gate holds every caller.
+- **L1.** No "Report a problem" in a member's header or bell (the route is
+  the admin's); `/report` says why, in English and Arabic.
+- **L2.** The "Try again" link is a path of this server: `/\evil.example`
+  and `/<TAB>/evil.example` lead to `/`.
+- **L3.** Page or API is the request's to say (a browser's navigation), and
+  `/v1/`, `/metrics`, `/openapi.json`, `/docs`, `/.well-known/` are never
+  pages: an operator token on `GET /v1/models` gets JSON again.
+- **L4.** A viewer refused an operator's page is not told it is the admin's.
+- **L5.** The shortcuts and the command palette offer /mcp and /setup only
+  to the admin.
+
+## A feature that is off is said, never stood in for (2026-12-05)
+
+The owner turned Research off for the test member and asked, as the member,
+"Research the history of Muscat's port". The intent engine found the act
+(research, 0.9) and, with no handler, added its plan note: "Use at least 2
+web_search calls plus read_url_to_file for depth". The member still had
+Web, so Kazma researched by hand for about 800k tokens.
+
+- **The turn says so.** The intent engine's acts name their feature
+  (`features.INTENT_ACTS`: research and deep research are Research,
+  documents, swarm). When the person lacks it, the supervisor replaces the
+  plan with a note: tell them first, in their language, "Deep research is
+  off for you on this Kazma. I can do a quick web search instead, or you
+  can ask the admin to turn Research on." (Arabic for an Arabic message;
+  without Web it says the web is off too), then stop; no run of searches
+  and page reads in its place. The research tools stay unoffered.
+- **People says what each switch covers**, from the catalog in English and
+  Arabic: under the switches ("What each feature covers") and as each
+  switch's tooltip. Web's: searching and reading pages, which is also how
+  Kazma looks a thing up by hand, so Research off alone does not stop web
+  lookups.
+- Tests: `tests/test_feature_off_says_so.py` -- a real supervisor turn with
+  Spaces enforced: the person without Research gets the note (EN and AR
+  words, the web-off wording, another feature's), the person with it gets
+  none (control), and the supervisor as it was sent live's manual-research
+  plan note (control); every feature has its words in both languages.
+
+## A member's pages ask only for what the member may have (2026-12-05)
+
+The owner's live test as a member (an operator in a personal space): the
+Memory, Documents and Agents pages called admin-only routes --
+`/api/system/status` every five seconds, `/api/memory/v2/queue`,
+`/api/import/history/status`, `/api/documents/ops/audit`,
+`/api/settings/agent` and its personalities -- each refused with a
+WARNING (`[RBAC] denied role=operator`). Nothing leaked; the warnings
+drowned real ones and the panels said "failed".
+
+- **Each admin-only call asks first**, with what the page already knows
+  (`window.kazmaInstallSettings()`, from `<meta
+  name="kazma-install-settings">`), and the member's page does not draw
+  the panel: Memory's install status, health parts, task queue, backups
+  and history import; the documents audit and clean-up; the agent's
+  personality; the Dashboard's spend, charts, answer quality and chats;
+  skills' install, switch and remove; the Swarm page's worker metrics,
+  worker management, output routing and reap; the cron timezone note,
+  X's resume, the problem report (`/api/support`) and the model picker's
+  writes.
+- **The MCP page is the admin's** (`/mcp` joins `_ADMIN_PREFIXES`; every
+  call it made was already the admin's) and the menu offers it only to
+  the admin (`shown_when="admin"`). A page the person's role may not open
+  is a refusal page in their language, never `{"detail":"Forbidden for
+  your role"}` (`auth._role_refusal`).
+- **The gate** `tests/test_member_pages_ask_only_what_they_may.py` reads
+  every page script's API paths (and the paths built from them) against
+  the role table, the handlers that ask for the admin (a declared list,
+  held both ways against the built app) and the swarm's role table;
+  scripts of admin pages and Settings > Install are declared. Controls: a
+  planted call, the Memory page without its guard, an undeclared admin
+  script, the handler scan finding the documents audit.
+  `tests/e2e/test_member_pages_browser.py` tours every page a member can
+  reach and every Settings tab they see: no refused call (the owner's
+  tour reaches the admin's panels, the control), /mcp a page in English
+  and Arabic. On the old code the tour met live's exact refusals.
+- **Left for the owner:** a member granted the swarm feature still sees
+  Dispatch, a checkpoint's Approve/Reject/Cancel/Retry and a bus
+  approval's buttons, which the swarm's role table keeps the admin's
+  "until feature grants give the swarm to others" (`KNOWN_OPEN` in the
+  gate). Bringing one's own chat history in is the admin's
+  (`/api/import`) though Spaces' feature notes call it the person's own.
+
+## A member who signs in where the owner was lands in their own space; a refused page is a page (2026-12-05)
+
+On live, Spaces enforced, the owner opened an invitation in another browser
+and signed in as the new member. The access log: `GET /chat 200`, then
+`GET /chat?space=default 403`, and the page showed the API's JSON
+(`{"ok":false,...,"code":"not_a_member"}`). Separation held; the page lied.
+
+- **The cause.** `space_scope.js` remembers a tab's space in
+  `sessionStorage`, and when a page is drawn for another space with no
+  `space` in its address it reloads it for the remembered one. The entry
+  named no account, and only an install that did not enforce Spaces ignored
+  it: the tab had been in the owner's space, so the member's own `/chat`
+  was sent to `?space=default`, which the server rightly refused.
+- **The tab's space is the account's.** The entry now names the signed-in
+  account (`<meta name="kazma-account">`); another account's entry, and one
+  in the old form, is dropped. The tab goes back to a remembered space only
+  when it is one of the person's spaces: the page says them
+  (`<meta name="kazma-member-spaces">`, read by the tenant middleware in
+  the same thread as the page's rules, a space being erased left out).
+  Signing out forgets it (`kazmaSpace.forget`, the header's Sign out).
+- **A refused page navigation is a page.** Every refusal the tenant
+  middleware answers before a route -- not a member, no account, in no
+  space, accounts unreadable, Development not here, a feature or a tool
+  off -- answers a page (a GET outside the API, static files, sockets and
+  probes: `refusal_page.page_request`) with a page in the reader's
+  language (catalog words in English and Arabic, the language's
+  direction) and one way out: their own space (`/chat?space=<own>`), the
+  sign-in page, or the same page again. API calls keep their JSON exactly.
+  `refusal_page.py` holds the page; the feature-off page uses it too.
+- **The class.** The chat page kept the open chat in one browser-wide
+  `localStorage` value (`kazma.chatSessionId`): the owner's last chat was
+  opened for the member, and one space's chat in another space's tab. It is
+  now keyed by account and space (`kazmaSpace.storageKey`; unchanged where
+  Spaces is not enforced); a chat moved out of a space leaves that space's
+  key. Every other key was read and ruled out: the chat's model, parked
+  message, delivery cursor and folded turns are keyed by the chat's own id;
+  the IDE's retry key is recorded with its sender on the server; the rest
+  are preferences.
+- **Gates.** `tests/test_browser_storage_keys.py` lists every browser
+  storage key both ways and refuses one that names a place unless it is
+  keyed by account and space or by the chat's own id (controls: a planted
+  key, the chat page's old key, a bound key without its proof).
+  `tests/test_refused_page_navigation.py`: each refusal as a page (EN/AR)
+  and as an API call, the middleware answering no refusal itself (control:
+  a planted `JSONResponse`; the page read as an API call).
+  `tests/js/test_space_scope.js`: the member's page stays, the owner's same
+  tab still goes back (the control), old-form, left-space and no-account
+  entries. `tests/e2e/test_remembered_space_browser.py` (EN/AR, the live
+  flow in one tab; on the old code the member's tab ended on the refused
+  page).
+
+## The review of the ClamAV fix: Homebrew's prefix, scans that fail said, elevated programs from Program Files only (2026-12-05)
+
+The fresh review of 5ed20a3bc found no High; each Medium and Low is fixed
+with a test that fails on 5ed20a3bc (`tests/test_malware_scanner_review_fixes.py`):
+
+- **Homebrew (M1).** `/opt/homebrew/bin/freshclam` is a link into the
+  Cellar; the layout resolved it and looked for the configuration in the
+  Cellar, so every Mac's check said it was missing, `clamav:config` failed
+  and Kazma's own refresh refused to run. `host_programs._brew_prefix` reads
+  the prefix from where the program was found (a Cellar path up to the
+  Cellar). Verified with simulated prefixes (a Cellar path, a symlinked
+  keg); there is no Mac here.
+- **A scanner whose scans fail (M2, L7).** A found scanner with a database
+  whose scans fail (a database it cannot load, a scan past 120 s) refused
+  each upload unsaid. A required scan that fails is now
+  `documents.malware_scan_failing` (error), said once and an open problem,
+  cleared by the next scan that passes (`documents.malware_scan_ready`).
+  `kazma setup system --check` and the maintenance sweep (hourly, while a
+  scan is required) scan a small clean file and expect exit 0
+  (`host_programs.clean_scan`); a version line or a folder of files is not
+  the proof. A scanner the OS will not start (`--version` raising: Windows'
+  application control, a missing DLL) refuses a required intake like a
+  missing one ("could not start"); one that did not answer in time is not
+  known either way, and is never reported "accepted again". No EICAR test:
+  Windows Defender would raise a visible threat alert on every check.
+- **Elevated programs (M3).** The `/RL HIGHEST` KazmaFreshclam task, the
+  elevated freshclam run, the elevated `--version` and the folder setup
+  writes `freshclam.conf` into come from the Program Files install only
+  (`find_clamav(..., elevated=True)`, `ClamavLayout.scanner`/`.freshclam`);
+  a ClamAV found only elsewhere is reported, and setup installs the Program
+  Files one. On Windows the install folders come before the PATH for the
+  scanner too. `host_programs.find` drops a PATH answer that is relative or
+  in the current folder (Windows' `shutil.which` looks there first) and
+  searches the PATH's own folders instead.
+- **Low.** rclone runs as found, not as a bare name (L1); a lookup of a name
+  in a variable goes through `host_programs.locate` (the environment
+  report, the document engines' version probes, post-HITL's tool folders),
+  and the gate flags any other `which(<variable>)` not declared in
+  `VARIABLE_LOOKUPS` (L2); the refusal has no cooldown, so it is said at
+  every change (L3); turning scanning off says so, not "the scan runs", and
+  the recovery's titles are "Uploads are accepted again" in both languages
+  (L4); launchd's `LastExitStatus` is decoded as the wait status it is (256
+  is freshclam's exit 1, "already current") (L5); nvm-windows' folder is
+  trusted only where `NVM_SYMLINK` names it (L6). Also: `clamdscan.exe` on
+  Windows now gets `--fdpass` (`host_programs.scan_argv`; the old check
+  compared the name with its extension).
+
+## Uploads were refused for 16 days and nobody was told: one finder per program, a check that proves ClamAV scans, and the refusal said (2026-12-05)
+
+On the live install every document upload answered "Uploads are paused: a
+malware scan is required and no scanner can run", probably since the PC
+reset on 19 Nov. ClamAV 1.5.5 was installed (winget, `C:\Program Files\ClamAV`,
+a folder winget does not put on the PATH) with no `freshclam.conf` and no
+signature database; the `KazmaFreshclam` task exited 2 every day;
+`kazma setup system --check` said "ok"; nothing alerted. Three defects, each
+a class:
+
+- **One finder per program** (`kazma_core/host_programs.py`). The scanner
+  looked for `clamscan` on the PATH only; setup's check also in Program
+  Files. `host_programs.find` (the PATH, then where the program's installer
+  puts it on this OS) and `find_clamav` (also beside the other ClamAV
+  programs) are the one answer for ClamAV, Tesseract, npx, npm, node,
+  rclone and fontconfig; Docker, uv and LibreOffice keep their own finders.
+  Siblings moved onto it: the OCR provider (`which("tesseract")` only), the
+  document parsers (a second LibreOffice rule), the MCP manager's and Kazma
+  Watch setup's npx, the CLI's and the bootstrapper skill's npm, the package
+  installer's, runtime manager's and bootstrapper's uv (now `uv_cli.find_uv`,
+  the drill VM's off-PATH uv), the offsite backup's and Settings' rclone,
+  the house font's fontconfig. `clamav_layout` says where ClamAV keeps its
+  configuration, the sample and the database. Gate:
+  `tests/test_one_finder_per_host_program.py` (a program looked up in two
+  modules, or outside its declared finder, and a program's Windows file name
+  written into a path outside its finder; the old lookups as the planted
+  violation). Tests never find this PC's own install folders (`conftest.py`).
+- **A check that proves it.** `kazma setup system --check` (and `kazma
+  doctor`, which reads the same check) is "ok" for ClamAV only with
+  signatures that `clamscan --version` dates within 7 days and a daily
+  refresh whose last run succeeded (the task's numeric `LastTaskResult`
+  through `Get-ScheduledTaskInfo`, not `schtasks`' translated words; the
+  launchd job's `LastExitStatus`; the freshclam service's `Result`).
+  Otherwise it names what is wrong -- no configuration, no database, old
+  signatures, a refresh that fails, nothing scheduled -- and the fix
+  (`kazma setup system` from an elevated terminal on Windows). On Windows and
+  Homebrew `kazma setup system` now makes ClamAV scan: `freshclam.conf` from
+  the sample without its `Example` line, the database folder, one freshclam
+  run judged by the signatures it left (not its exit code), and a refresh
+  task whose last run failed is run once more so its result is current
+  (`schtasks /Run`; launchd's `start`). No clamd is set
+  up (each scan loads the database; readiness says so), so no `clamd.conf`.
+  The steps that write into Program Files ask for an elevated terminal.
+  A scanner that prints no database (`ClamAV 1.5.5`) cannot scan: readiness
+  says `malware_signatures_missing`, and a fail-closed intake refuses as it
+  does with no scanner, saying the scanner has no signatures yet.
+- **Said once, with the fix.** New catalog alerts
+  `documents.malware_scan_blocked` (error; its recovery
+  `documents.malware_scan_ready`) and `documents.malware_refresh_failing`
+  (warn), both copies regenerated. Uploads refused because a required scan
+  cannot run are said when that begins -- by the maintenance sweep with no
+  upload tried, or by the first refused upload -- and when it ends, never
+  once per upload; a failing daily refresh is read from the scheduler at
+  most hourly and said once. Each is an open problem on the Dashboard
+  (`open_problems._malware_scanner`, the install's own, admin-only once
+  Spaces is enforced) with its fix, and leaves at the check that finds it
+  gone. Kazma's own refresh (`_refresh_signatures`) no longer runs a
+  freshclam with no configuration: it says which file is missing and what
+  makes it.
+
+Tests: `tests/test_malware_scanner_found_and_said.py` (the probe finds
+ClamAV in its install folder with an empty PATH, neither place as the
+control; the check not ok with no database, old signatures, no
+configuration, a failing or missing task, ok with fresh signatures and a
+last result of 0; freshclam.conf from the sample; a first download judged by
+its files; the refusal said once and its recovery once, an available scanner
+saying nothing; the sweep saying a refusal with no upload tried; a failing
+refresh said once), `tests/test_one_finder_per_host_program.py`, and the
+updated `tests/test_setup_system.py`, `tests/test_malware_signatures_refresh.py`,
+`tests/test_document_malware.py`.
+
+Owner steps on the live PC after the deploy (elevated terminal):
+`kazma setup system` (it writes `freshclam.conf`, makes the database
+folder, downloads the signatures and checks them, and runs
+`KazmaFreshclam` once), then `kazma setup system --check` (ClamAV "ok" once
+that run has finished with 0).
+
+## A model's price is one of its details: the Model prices card is gone (2026-12-05)
+
+The owner set DeepSeek's price in Settings → Models → **Model prices**
+(`models.prices`), and **Model details** still showed no price for the
+model: the call was priced by one setting and the page read another, so the
+two cards disagreed. A Space's daily dollar limit counts only priced calls,
+so the price has to be right and visible.
+
+- **One place.** A model's price per million tokens (input and output
+  together, cached input if you like, each 0 to $1,000) is now part of its
+  details entry (`models.details`: `input_per_1m`, `output_per_1m`,
+  `cached_input_per_1m`), edited in Model details' **Edit** row beside its
+  context window, output limit, images and tools. One reading of what the
+  owner set (`model_details.owner_details`: `provider:model`, its gaps from
+  the bare model name, a price taken whole) serves the page, `details_for`
+  and `model_prices.price_for`, whose order is unchanged: yours, free on
+  your network, the provider's list, Kazma's dated catalog, else unknown; a
+  provider-reported cost still wins per call. A price is one fact: a cached
+  price is never taken from another source beside yours (`ModelDetails.fill`).
+- **The view says where a price came from**: "your price", "the provider's
+  list", "Kazma's catalog, as of 2026-11", free on your network, or **Not
+  known** with the note that daily dollar limits can't count the model's
+  cost, so only token limits apply. The route's `price` is `price_for`'s own
+  answer. English and Arabic.
+- **Nothing the owner saved is lost.** The first start folds `models.prices`
+  into `models.details` and deletes the old row
+  (`ConfigStore.fold_retired_model_prices`; idempotent; a price Model
+  details already holds another price for, or an entry that is not a price,
+  is said in a WARNING; a write that did not land keeps the old row for the
+  next start). Restoring an older settings backup folds its `models.prices`
+  into the backup's `models.details` and never writes the retired key; a
+  write to `models.prices` is refused, naming Model details. A save of
+  Model details sends every stored entry back with only the changed rows
+  replaced: an entry for a model no provider serves now stays (the old save
+  dropped every entry no row showed).
+- **Removed**: the Model prices card, `GET /api/settings/model-prices`, its
+  JS and its words, and `llm_ledger.unpriced_models`. A write to
+  `models.details` now rebuilds the cached clients (it held the output limit
+  already, and now the price). `/cost`, the chat's cost badge and the daily
+  limit's log line point to Model details.
+- **Review round.** A save sends only the changed rows' changed fields to
+  `PUT /api/settings/model-details`, merged server-side inside one
+  `atomic_update` (`model_details.apply_row_changes`): a second tab or a
+  restore since the page loaded is no longer undone, and two rows sharing a
+  bare-name entry edited in one save no longer overwrite each other. What a
+  row shows is what its save changes: an inherited bare-name price moves
+  under `provider:model` (other rows keep their copy) and can be cleared. A
+  restore keeps a price whole (a backup's input and output no longer land
+  beside the install's cached price); merging provider rows merges their
+  details field by field, a price whole (a merged row's price was lost when
+  the kept row had only a context window). The page prices with the address
+  the client is built with. An unreadable old `models.prices` no longer stops
+  the start (kept, WARNING); a fold past 500 models keeps every price, and a
+  save still changes what is there (only adding a model past 500 is
+  refused). A gate holds `models.prices` to the fold, the restore and the
+  check (`tests/test_retired_prices_key_gate.py`).
+- Tests: `tests/test_model_details_prices.py` (a price saved in Model details
+  prices the next call as the ledger records it and shows as yours;
+  removing it falls back to the catalog or to unknown; the fold runs once and
+  twice harmlessly, and says what it cannot move; an old backup, rows and
+  nested, restores the price; the control: without the fold the restore
+  refuses the old key and the price is lost), and the browser case edits a
+  price in the row in English and in Arabic.
+
+## Person colours and the language at sign-in: the review round (2026-12-06)
+
+- **A message that names no author is nobody's**, never the reader's: a
+  member saw the owner's messages from before Spaces as their own. Only a
+  row naming the reader, or one this tab sent (`data-own`), is drawn as
+  theirs; any other is the neutral ink, on the start side, with no "You".
+- **Sky moved** off the theme's own blues: #bae6fd dark (was #7cc4fa, next to
+  the dark theme's #38bdf8) and #0c4a6e light (was #0369a1, the light theme's
+  `--secondary` and `--info`); the palette test forbids both tokens now.
+- **A colour held twice** (a registry restored or edited outside Kazma) is
+  repaired at the next write, said at WARNING; it refused every registry
+  write install-wide.
+- **A language pressed on the sign-in or invitation page wins** at the
+  sign-in and is saved on the account; only a cookie from before loses to
+  the account's choice. A browser whose session ended is a visitor (its own
+  Accept-Language), not the install's language.
+- **The language step never fails a sign-in**: it runs after the session is
+  made, outside that step's error handling (it answered 503).
+- **The Setup guide's switch saves on the account too**; every script that
+  writes the language cookie goes through `kazmaSaveLanguage`
+  (`tests/test_language_writers_save.py`).
+
+## The header's fixed buttons stand at its outer edge (2026-12-05)
+
+The owner's order: what is always there is pinned at the outer edge, from
+the edge in -- the language, the theme, the bell, Report -- then the
+account, then what changes with the page and the space (the space chip,
+New private chat, New chat). The outer edge is the right in English and the
+left in Arabic: the row follows the page's direction, and the DOM order is
+the order seen, so the keyboard follows it. The bell's list still opens
+inside the window, and on a phone the four stay inside it and uncovered.
+Test: `tests/e2e/test_header_order_browser.py` (desktop and phone, English
+and Arabic; the old order fails it).
+
+## Your interface language follows you (2026-12-05)
+
+The live install speaks Arabic and the owner reads it in English; the switch
+wrote only the browser's cookie, so every sign-in in another browser, a
+private window or after clearing cookies landed in Arabic, and the sign-in
+and invitation pages had no switch.
+
+- **Kept on the account** (`kazma_core/spaces/account_language.py`, the
+  account's `language` field; Spaces on or off). The switch saves it
+  (`PUT /api/account/language`) besides the cookie; an accepted invitation
+  keeps the language it was read in.
+- **Decided before a page is drawn** (`kazma_ui/page_language.py`): the
+  sign-in response sets the `kazma-lang` cookie from the account's choice
+  (none saved: the language the sign-in was served in); then the cookie; a
+  signed-in browser with no cookie is served the account's choice and given
+  the cookie; a visitor before sign-in gets the browser's `Accept-Language`
+  when it is Arabic or English, else the install's. A page never changes
+  language after it appears. API-token clients are served the install's
+  language as before.
+- **A switch on the sign-in and invitation pages** (`sign_in_language.js`):
+  a named button, the other language's own name; it keeps the name typed,
+  says a password was not kept, and keeps an invitation's token.
+- The one read of the cookie moved from `app.py` to
+  `page_language.cookie_value`; the gate that holds it to one place
+  (`tests/test_text_follows_its_language.py`) names the new place.
+- Tests: `tests/test_account_language.py`,
+  `tests/e2e/test_account_language_browser.py`.
+
+## Each person's colour (2026-12-05)
+
+The owner's design of 5 Dec (outline bubbles, coloured name tags, a top line
+in your colour or split among a shared space's members, and a picker), so
+it is plain who wrote what and whether you are in your own space. Only once
+Spaces is enforced: with it off, nothing is drawn and the chat is as before.
+
+- **One colour per person** (`kazma_core/spaces/colours.py`): a palette of
+  eight (Sky, Amber, Rose, Mint, Violet, Coral, Lime, Teal), each with a
+  dark- and a light-theme shade, held as the `--person-<id>` tokens in
+  `kazma.css`. Kazma's blue and the accent are not among them. The colour is
+  a field of the account in the identity registry: the registry's one
+  writer gives every account without one the first free colour (the owner
+  Sky) and refuses two accounts with one colour; a claim is one
+  `atomic_update`, so two people claiming one colour at once end with one
+  winner. Every shade was measured: the dark shade is at least 7.4:1 as a
+  border on the dark card, the tag ink 8.5:1 on it; white ink on the light
+  shade at least 4.99:1, and the light shade on white the same. Sky moved off
+  the theme's own blues in the review round (above).
+- **Settings → My account → Your colour** (`GET`/`PUT /api/account/colour`,
+  an account route, own sign-in only): a taken colour is disabled and names
+  its holder only to someone who shares a space with them, or to the admin.
+- **`/api/account/spaces`** lists, once Spaces is enforced, each of the
+  caller's spaces with its members and their colours (only people the
+  caller shares that space with), and the caller's own colour.
+- **The page** (`static/js/person_colours.js`): the 3px line at the top
+  (your colour, or equal parts of every member's in the order they joined,
+  right to left in Arabic); the header chip's dots and "Shared · N people"
+  (`spaces.people_count`, six Arabic forms); each person's message an
+  outline in its author's colour on the page's own ground, a filled name
+  tag, a ringed avatar with the initial; your own on the end side, others'
+  and Kazma's on the start side, mirrored in Arabic; Kazma's tag in its
+  blue. Where the chip and "New private chat" crowd the header, the search
+  field and New Chat become their round icons, as on a phone.
+- **Authorship** already reached the page: each user row names its author
+  (`reply_sink.authored`, in both session stores and the spool), and the
+  live `user_message` frame carries it; chat.js now passes it to the row.
+- Tests: `tests/test_person_colours.py` (contrast for every entry and
+  theme, the stylesheet's tokens, concurrent claims with a read-then-write
+  control, the privacy rule with a control, the routes, Spaces off),
+  `tests/test_message_authors_reach_the_page.py` (after a restart, from the
+  spool, the live frame), `tests/js/test_person_colours.js`,
+  `tests/e2e/test_person_colours_browser.py` (EN dark and AR light: a shared
+  space live and after a reload, the own-space line, the picker, and Spaces
+  off as the control).
+
+## The start's alerts still go out from the server's loop; the reference's statements are bounded (2026-12-05)
+
+The review of the second lock's start fix (1146b4148):
+
+- **The start's alerts.** Inline on the server's loop, the arming's
+  "Spaces' second lock is not armed" (and a `database.away` page met while
+  arming) became a delivery task on that loop, run once `create_app()` had
+  returned and the chat apps were connected. On the arming's own thread it
+  went at once to a delivery thread on a loop of its own, before the bus was
+  connected: an install that sends alerts only to Slack or Discord lost it,
+  and a bus client made there would break the server's later sends.
+  `eventloop.run_where_no_loop` now records the caller's running loop
+  (`eventloop.calling_loop()`), and `ops_alerts._dispatch` hands its
+  delivery task to that loop with `call_soon_threadsafe`; nothing waits for
+  it. Test: `test_a_start_on_the_servers_loop_says_not_armed_from_that_loop`
+  (the real `create_app()` on a running loop, the arming failing for real;
+  on 1146b4148 the alert left by the `ops-alert` thread while the app was
+  still being built).
+- **Bounded statements.** Every connection the second lock's reference
+  opens -- the maker's, the leftovers', the template's, the scratch
+  database's address every maker and `apply` use -- carries
+  `statement_timeout` (120 s, before the address's own options, which win):
+  a connected server that stopped answering held the start.
+- **The gate** also finds `asyncio.runners.run`, `from asyncio.runners
+  import run`, `from asyncio import events` and the like.
+- `scripts/row_security.py` writes stderr as UTF-8 too, and says what it
+  prints: never a password; Kazma's `[log]` lines may name the server and
+  the login, as kazma.log does.
+
+## Spaces' second lock arms at a real start; no sync code runs a loop where one already runs (2026-12-05)
+
+- **The cause.** serve.py starts the server through uvicorn's app factory:
+  uvicorn's `Server._serve` (a coroutine) calls `create_app()` on the event
+  loop's own thread while that loop runs. The second lock's arming ran
+  there inline, and its proof's reference made LangGraph's checkpoint
+  tables with `asyncio.Runner`: "Cannot run the event loop while another
+  loop is running". On the live install (5 Dec 2026) every manual step
+  held -- the command line's `prove` runs with no loop -- and the reload
+  said `the second lock is NOT armed: the proof does not hold`
+  (`reference_failed`, internal_error). Every test built the app with no
+  loop running, so none caught it.
+- **The fix.** `kazma_core.eventloop.run_coroutine_sync` runs a coroutine
+  from sync code on a loop of its own wherever it is called: on this thread
+  when no loop runs here, else on a thread of its own, joined, with the
+  caller's context (`selector=True` for psycopg). `run_where_no_loop` does
+  the same for a sync function: the start arms the lock through it and
+  waits for its verdict, as before. The reference's maker uses the first.
+- **The class.** Every other product call that ran a loop from sync code
+  now goes through the helper: the restore drill's offsite read-back (said
+  "not verifiable" when a loop ran), the offsite copy (on a loop's thread it
+  scheduled its upload on that same loop and blocked it for up to 2100 s),
+  the WAL archive's offsite push, the provider and advisory sweeps, the
+  ops alerts' delivery thread and test alert, the LLM client's close, the
+  division runtime's reset, the row stores, the swarm's routing (its
+  executor thread carried none of the caller's context), research
+  readiness, the endpoint transport's DNS pin, the interactive browser, chat
+  attachments, the gateway's MCP tools, the hardening and skill-advisory
+  routes, the document certification, the memory benchmark, and the skill
+  wizard, the hub command and the memory backfill (all three patched a
+  running loop with `nest_asyncio`, which was never a dependency). What
+  still runs a loop itself is the `kazma` command (no other package imports
+  it), three entry points (`agent_runner`'s `__main__`, `mcp.server.main`,
+  `failover_drill.main`) and the browser's own loop thread, each declared
+  with its reason. Gate: `tests/test_loops_from_sync_code.py`, from the
+  source by any import name, with controls (the old maker, every alias, a
+  `main` a server module imports); it also refuses an async body that calls
+  either helper.
+- **A missing space role is named.** `row_security.check` with the
+  reference on a server where `kazma_space` does not exist made a scratch
+  database, had `apply` refused there (roles are the server's), and said
+  "could not be made" (internal_error). Now nothing is made and the finding
+  is `reference_no_role`, with what closes it, worded on People and the
+  Dashboard in English and Arabic.
+- **The command shows its ref.** `scripts/row_security.py` prints Kazma's
+  warnings and errors on its console as one masked `[log]` line each
+  (`logging_config.command_console`); a reference failure's finding says the
+  ref is there (it named kazma.log, which the command never writes, and the
+  line reached stderr only through Python's last resort, unmasked).
+- Tests: `test_the_reference_is_made_from_the_servers_loop`,
+  `test_a_start_on_the_servers_loop_arms_the_lock`,
+  `test_create_app_on_a_running_loop_arms_where_no_loop_runs` (all three
+  fail on fa88f9afd, the first two with `reference_failed`),
+  `test_a_server_with_no_space_role_is_said_as_that`,
+  `test_a_reference_failure_on_the_command_line_shows_its_ref`, and the
+  helper's own in the gate's file. Rules: AGENTS.md §26 E, §70 (1).
+
+## A restore proof says "still being copied", not FAIL, while a copy is on its way to the bucket (2026-12-05)
+
+- On live the owner switched the encrypted cloud copy on, clicked Back Up
+  Now and then Prove a restore, as the page's steps say, and got FAIL 46/48:
+  `cloud:postgres` (Back Up Now queues the Postgres dump as its own task; its
+  snapshot reached the bucket eleven seconds after the drill listed the copy)
+  and `cloud:wal_archive` (the WAL archive's first encrypted copy waited for
+  the 15-minute sweep). Twenty minutes later the same drill passed 51/51.
+- `kazma_core/backup/copy_window.py` is the one answer to "is this copy still
+  on its way?": a universal backup's copies while the backup that wrote it is
+  running (its progress, or the `universal_backup` task), a Postgres dump
+  while `native_pg_backup` / `native_pg_offsite` waits or runs or the newest
+  dump here is newer than the copy's and younger than the grace, the WAL
+  archive until a good copy is made after the switch-on. The grace is three
+  maintenance sweeps (45 min); past it a missing copy is a FAIL, as before.
+- Every drill check that reads a copy asks it first
+  (`restore_drill._missing_copy`): the cloud proof's `cloud:generation`,
+  `cloud:current`, `cloud:postgres` and `cloud:wal_archive`; the deep drill's
+  `offsite:object` (the zip's upload still "pending" in the manifest); the
+  daily drill's newest backup folder with no manifest yet (the newest finished
+  one is proved meanwhile, `backup:newest`). Inside the window the check is
+  unverified and marked `copying`; nobody is alerted, and the scheduled drill
+  falls due again once the window has passed. A real failure beside it still
+  alerts.
+- Switching the copy on keeps the time (`system.backups.encrypted_cloud.switched_on_at`)
+  and sends the WAL archive at once (`wal_archive.push_encrypted_now`, in the
+  background, off the event loop): the switch's answer never waits for it, and
+  a copy that fails is said and alerted as the sweep's is. A copy made before
+  the switch-on is never taken as this one's.
+- Settings -> Backup -> Encrypted cloud copy says, in English and Arabic,
+  "Restore proof at <time>: what has reached the bucket restored and passed
+  every check; still being copied there: the Postgres dump."
+- Gate: `tests/test_backup_copy_window.py` (each window and its control past
+  the grace; the switch-on push; the page's words; every step that writes a
+  copy and every check that reads one enumerated from the source, with
+  negative controls).
+
+## The benchmarks page opens with where Kazma's memory falls short, and what comes next (2026-12-05)
+
+- `docs/docs/reference/benchmarks.md` (published at kazma.ai/docs/benchmarks)
+  now starts with "Where Kazma's memory falls short, and what's next": one
+  line per outside benchmark (LongMemEval's report split, LoCoMo, BEAM,
+  MemoryAgentBench), each with how often Kazma answers right from what its
+  memory recalls beside plain retrieval and, where asked, the oracle, and
+  LongMemEval's two weakest question types; when the runs were made (before
+  the recall fixes landed, whose before-and-after measures it links); then
+  that improving them is the memory work in progress. The page's "Said
+  plainly" lines used to be spread through it, the first two-thirds down.
+- Written by `scripts/benchmarks_page.py` (`_weakest_now`) from each run's
+  result file, like every other number on the page: the weakest types are
+  chosen from the file, a rate out of fewer questions than the run's says
+  "of N", "before the recall fixes" is said only of the runs it names by file
+  and score (a run made again drops it), the note makes no claim about the
+  rest of the page, promises no target number, and is left out when Kazma
+  trails no baseline. `tests/test_benchmarks_page.py` holds each line against
+  its file, with those cases as controls.
+
+## A guard file is read through its rename: `kazma update` no longer misses a running guard (2026-12-05)
+
+- A deploy's package update was refused on live with "No guard is running
+  for this install" while the guard beat 9 s before. The guard writes its
+  state, pause and reload files by renaming a new copy over the old one; on
+  Windows a read at that instant fails with `PermissionError`, and every
+  reader took that as an empty file. Measured on live: 3 of 286,461 reads in
+  two minutes. Besides the update, it could clear a reload request as done,
+  read a pause as unreadable, and page "Kazma is running without its guard".
+- Every reader now waits a rename out (up to a second): the guard's
+  `_read_shared_text` for every JSON file it reads (also the boot status,
+  Kazma's page receipts, the document broker's request, the dependencies
+  record and the test page, which a failed read could turn into a stopped
+  broker, a broker restarted on a false engine change, or a lost test), and
+  `kazma_core.atomic_files.read_shared_text` for Kazma's supervisor watch,
+  page receipts, outside watch, test-page reader and document broker, and the
+  deploy, chaos and worker-image scripts. The pause file is now renamed into
+  place too, so a reader never meets half of one.
+- `tests/test_guard_files_read_through_replace.py` finds every function that
+  names one of those files (directly, through an imported constant or its
+  class's attribute) and opens or reads it bare, and every JSON read in the
+  guard, with the guard on a bare reader ("no_guard") and planted readers as
+  controls.
+
+## The docs site's build packages are past December's advisories (2026-12-05)
+
+- `docs/package-lock.json` (the Docusaurus site, built by hand, never shipped)
+  had two critical, eight high and one moderate Dependabot alert from 2 to
+  5 December. `npm audit fix` (never `--force`) moved cross-spawn to 7.1.2,
+  DOMPurify to 3.5.1, http-proxy-middleware to 2.0.12 and terser to 5.51.4.
+  `websocket-driver` 0.8.3 comes through `overrides`: the dev server's
+  `sockjs` asks for `^0.7.4`, and 0.8 fixes its denial-of-service and memory
+  advisories with the same API. `npm audit` now finds nothing, and the
+  site builds from a clean `npm ci`.
+- `tests/test_docs_site_packages.py` holds each at its fixed release, with
+  the lock of the morning as a negative control.
+
+## filelock is at its fixed release: thirty advisories of 2026-12-05 (2026-12-05)
+
+- `filelock` has a floor of 4.3.0 in the base list and the two extras that
+  name it, and `uv.lock` pins 4.3.3. GitHub published thirty advisories
+  against 4.2.x on 2026-12-05 (ten medium, the rest low: lock files that two
+  holders could share, recovery that could touch a file it does not own,
+  timeouts that ran over), fixed in 4.3.0 (two of them in 4.2.12). Kazma
+  runs it through huggingface_hub's model cache, torch, transformers,
+  virtualenv and python-bidi. The floor makes `kazma update` raise an install
+  that still has 4.2.10.
+- The document worker's OCR build stage (`deploy/document-worker/ocr-models.in`)
+  asks for 4.3.0 too, and `ocr-models.txt` holds 4.3.3 with PyPI's hashes.
+- OSV did not list them yet, so the floor gate's record
+  (`tests/fixtures/osv_advisories.json`) carries them from the GitHub
+  advisories; `tests/test_dependency_floors.py` failed on the 4.2.10 floor
+  before the raise.
+
+## An encrypted cloud copy, and the unencrypted one says so (2026-12-05)
+
+- Settings → Backup → **Encrypted cloud copy** («نسخة سحابية مشفرة»): every
+  backup and every Postgres dump is also copied to the bucket of the S3 /
+  Backblaze B2 card (Cloudflare R2, B2, S3, MinIO), into a restic repository
+  (`<bucket>/kazma-restic`) encrypted with Kazma's backup passphrase. It
+  uses the card's key and bucket, its secret read from the vault for each
+  copy and handed to that restic run alone (never a command line, never the
+  server's environment). The first copy makes the repository; old copies go
+  by **Keep cloud copies**. **Test the cloud copy** checks restic, the
+  passphrase, the bucket and its key, writes and removes a probe there, and
+  opens the repository; **Prove a restore** restores the newest backup from
+  the bucket into a scratch folder and checks it (weekly too, in the deep
+  drill; `restore_drill --cloud`); where there is a WAL archive it also
+  lists its copy for missing segments and reads its newest base backup back.
+  Switching it on is refused, in the page's words, until it can work: a
+  bucket and its secret, restic, the passphrase, the confirmation that a copy
+  of the passphrase is kept off this machine (a new switch in the section),
+  a bucket that takes a write, and no `kazma-restic` there that the
+  passphrase does not open. The cloud keeps its count of each kind and
+  always its newest complete backup.
+- Switched on, the database's WAL archive and its weekly base backups go to
+  that repository encrypted, never to the provider unencrypted -- not when
+  the copy fails, not while it has no bucket. Before, they went to the
+  provider unencrypted whatever the zip's switch said, and the page never
+  said so; it does now.
+- The unencrypted copy says what it is: "Send an unencrypted copy (a zip)
+  after each backup", under "Offsite Backup (Cloud Sync) — not encrypted".
+  The card lists what still leaves this machine unencrypted, and the history
+  marks a backup whose encrypted copy went "☁ encrypted", not "local only".
+  A failed encrypted copy with the zip off is "Backups are LOCAL ONLY".
+- Spaces' switch-on condition "no plain copy of the backup leaves the
+  machine" can now be met without losing the cloud copy: switch the
+  encrypted copy on, Back Up Now, Prove a restore, then turn the zip off.
+  The check's fix names those controls, in English and Arabic.
+- `python -m kazma_core.backup.restore --repo cloud` restores from it; on a
+  new machine (or with the vault unreadable), the bucket's address with its
+  key set in the shell, which the restore command then uses.
+
+## Spaces: libraries per space, a quiet first turn, and a reminder refused at a limit says which (2026-12-04)
+
+The three findings of the many-spaces soak (S4-09), fixed before a second
+person gets an account.
+
+- Each space has its own limit of Knowledge libraries: 100 by default, set
+  on Settings -> People beside the space's other limits ("Knowledge
+  libraries", "مكتبات المعرفة"), where each space's count is shown too. The
+  install's 500 were counted for every space together, so one space could
+  make them all and stop every other space from making any. A space at its
+  limit is refused a new library with the limit named ("This space holds as
+  many libraries as its limit allows (100)", in English and Arabic on the
+  Knowledge page);
+  the install's ceiling still bounds every space together. Your own space
+  keeps the install's 500, as before Spaces, unless you set a limit for it.
+  With Spaces off nothing changes.
+- A member's new chat no longer logs "a read of thread ... was refused: it
+  is another space's" on its first turn: 556 of them in a 28-minute soak
+  run, drowning real warnings. The warning stays for a real crossing: a
+  chat recorded in another space, or the owner's chat from before Spaces.
+- A reminder or task refused at a job limit (500 a space, 50 a
+  conversation) is a refusal that names the limit, in the language the job
+  was written in, and the chat goes on. It answered "its effects are
+  unknown ... must not be repeated" and ended the turn, though nothing had
+  been booked; anyone could meet it, with Spaces on or off. A timing that
+  cannot be booked and an unknown kind are refusals too.
+- The same refusal, found by a new check over every tool that changes
+  something: creating a Knowledge library at a limit, a site crawl or a
+  page whose library lost the last place after it was admitted (the page is
+  refused on the Knowledge page too, with the limit named), and sharing a
+  file into a web chat at the space's disk limit.
+
+## Spaces' second lock: the merge review's leftovers (2026-12-04)
+
+- **`kazma doctor` says whether the running Kazma armed the second lock**,
+  on a line of its own in English and Arabic. It reads the record the
+  running Kazma keeps (`second_lock.json`), never the database; a record
+  from a Kazma that is no longer running is "not known".
+- **When Kazma cannot make its own copy of the rules to compare with**, the
+  People page and the Dashboard now say why, in English and Arabic: its
+  database login has no CREATEDB (`kazma setup postgres` gives it), the
+  server has no `kazma_vector_template` for pgvector's table, or that
+  template is not one the superuser made. Before, they said only "its
+  proof did not hold", and the cause was in English, in
+  `scripts/row_security.py`.
+- **Only the superuser's vector template is used.** A login allowed to
+  create databases could make a database named `kazma_vector_template`
+  first. Kazma then said the server had no template, which was false. It
+  now uses only a template that a superuser owns and no one may connect to,
+  names the owner of any other, and refuses a copy without pgvector.
+  `deploy/postgres/kazma_vector_template.sql` refuses to run as anyone but a
+  superuser, and refuses such a database.
+- **What closes rules that Kazma could not put back is now said
+  truthfully.** Kazma's check every 15 minutes puts back only Kazma's own
+  pieces and takes away what opens a space's rows. Anything else stays
+  until it is fixed by hand, and the page now says so. It used to say
+  "Kazma puts it back by itself".
+- **A scratch database that a crash left is dropped at the next start**,
+  once it is ten minutes old. Before, it stayed for a day. The process that
+  makes the database now holds a lock named after it, so one that no
+  process holds and no session uses belongs to a Kazma that stopped. The
+  ten minutes cover an older Kazma, which takes no lock, while it starts
+  using a database it has just made.
+
+## Columns drag every time, and Settings' list keeps its height (2026-12-05)
+
+- After a column's first drag, later drags on the side menu, the chat list
+  and Settings' list shook in place and did not take: while you dragged,
+  the column was put back to the width the last drag had saved. Each drag
+  now takes, as often as you like, and holds still where you leave it.
+- Settings' section list fills its column to the bottom of the window,
+  and its resize handle is exactly its edge, so the list no longer looks
+  cut short beside a long page.
+
+## "Rows to tidy" ticks the rows that do nothing (2026-12-04)
+
+- Settings → Providers → **rows to tidy** listed rows that are off and have
+  no key, but ticked none of them, so its **Tidy** button could not be
+  pressed and the dialog said nothing about why (the owner's two unused
+  Qwen rows beside the one in use). Those rows are now ticked to be removed,
+  the dialog says what removing them does, and it says when nothing is
+  ticked ("Tick a row to tidy it." / «علِّم صفًّا لترتيبه.») or nothing is left
+  to tidy. Untick a row to keep it.
+
+## 0.22.0 — WhatsApp, Kazma's own container engine, memory that keeps everything, and a Kazma you arrange (2026-12-04)
+
+Kazma talks on WhatsApp, runs its containers on its own engine with no
+Docker Desktop, and moves to PostgreSQL 18 with one command. Adding a
+provider is a guided setup that never loses what you typed. Memory keeps all
+of its text, finds an Arabic question's answer as it finds an English one,
+reads time, follow-ups and lists, and is measured on public benchmarks: every
+number is on the benchmarks page, where it trails included. The web chat
+shows the model's thinking apart from its answer when you want it; each
+person arranges their own side menu; columns are resizable; Settings groups
+its tabs. A problem report reaches the developer by email and Telegram, and
+Kazma says where it went. Spaces, a space of its own for each person, is
+built and stays off until it is switched on. Updates install the versions
+Kazma was tested with, a Windows installer needs no git and no terminal, and
+Kazma works with Windows' file check (Smart App Control).
+
+## The web chat can show the model's thinking (2026-12-04)
+
+- A new switch, Settings -> System -> "Show the model's thinking in the
+  chat" (`agent.show_thinking`, off by default), shows the model's thinking
+  text in a "Thinking" block above the answer ("التفكير" in Arabic). It
+  fills while the model thinks, folds with a click, and comes back after a
+  reload. A model that sends no thinking shows no block.
+- Every provider's thinking is read: the reasoning field of DeepSeek, Qwen,
+  OpenRouter and the other OpenAI-compatible providers, Mistral's thinking
+  parts, Anthropic's thinking blocks, Bedrock's reasoning content, and a
+  think block inside the text. Kazma asks Gemini for no thoughts, so Gemini
+  on its own API shows none.
+- The thinking text is never part of the answer, the saved answer, memory,
+  summaries or the chat apps' replies, and it is never sent to a model. The
+  answer is the same with the switch on or off. It is kept only in the
+  chat's own saved turn, so deleting or forgetting the chat removes it.
+- With the switch off, nothing is sent, kept or drawn: the page is as
+  before. Whether the model thinks, and how much, is still the "Reasoning
+  before a chat answer" setting.
+
+## Columns are resizable (2026-12-04)
+
+- You can drag the divider between two columns to resize them. This works
+  on the IDE (file tree and AI chat), Documents (the list), X Studio (the
+  composer and the datasets' collections), Swarm (task builder, workflow
+  editor, playground, workers and templates) and Agents.
+- The keyboard works too. Focus the divider, then use the arrow keys (Shift
+  for a bigger step) and Home/End. Enter or a double click puts the layout's
+  own width back.
+- In Arabic the drag follows the layout. Each divider is a named separator
+  in both languages.
+- Each browser keeps its own widths (localStorage, one key per page and
+  column), and they apply before the page paints. A broken or out-of-range
+  stored value is dropped. At phone widths the columns stack and the
+  dividers are hidden.
+- One module (`static/js/modules/resizable_columns.js`) and one macro
+  (`components/col_resizer.html`) serve every page. The IDE's own
+  mouse-only resizer is gone. `tests/test_resizable_columns_gate.py` finds
+  every side-by-side layout in the templates and fails if one has no
+  divider.
+- The shell has dividers too: the side menu (expanded; folded it keeps its
+  icon width and has no divider, and the page beside it follows the
+  width), the chat page's session list, Settings' section list and
+  Settings -> Providers' list beside the open provider. On a phone the
+  menu and session drawers keep their own widths. The gate now reads a
+  template with its `{% include %}` files in place (Settings' list is a
+  component) and skips Jinja comments.
+
+## Problem reports reach the developer, and Kazma says where they went (2026-12-04)
+
+- A report sent from the web's `?` said "Sent" and reached no one's email:
+  Kazma Watch paged it to Telegram only, with no link, and emailed nothing.
+  Kazma Watch now emails each report, with the subject
+  `Kazma problem report <number> (<version>)`. The email holds the person's
+  words, the version and system, the last error lines and the report's link.
+  It goes to `REPORTS_EMAIL_TO`, else the owner's alert address, else
+  `EMAIL_TO`.
+- The Telegram message carries the link too, and can go to a chat for
+  reports alone (`REPORTS_TELEGRAM_CHAT_ID`).
+- Everything in the email and the message is the sender's text. It is
+  plain, one line per part, and its links are made inert.
+- The reports page (`/reports`, behind Access) groups reports by their top
+  error, with a count, newest first. Each report is new, seen or done, set
+  from the page: Access, the page's own origin and its form token are each
+  required.
+- The web dialog, `kazma report` and `/report` in Telegram, Discord and
+  Slack now say where a report went: "Sent to Kazma's developers
+  (status.kazma.ai)", or the host of another inbox. They say it in English
+  or Arabic. Settings -> System says where problem reports go now.
+
+## Settings lists its tabs in groups, and My account its sessions by use (2026-12-04)
+
+- Settings' tabs stand in labelled groups under its three areas: My
+  account; This space; and Install as AI & models, Tools & connections,
+  Interface and Operations. A wide window shows the list beside the page, a
+  narrower one the same groups in rows above it, and a phone one picker.
+  Every tab keeps its address (`?tab=`), the old ones included, and a
+  member is shown the same tabs as before. The Providers tab's sub-tabs are
+  the same pills as the tabs.
+- Account -> Active sessions lists this device first, then the rest by when
+  each was last used. Each row names the browser and system, how it signed
+  in, when it was last active and when it began. The first five are shown,
+  and "Show N more" opens the rest.
+- Each new sign-in keeps its browser and system as two short names, never
+  the browser's own text. When each session was last used is kept in one
+  settings key with the session sweep, apart from the session itself.
+
+## The Swarm page's Edit Worker dialog asks before dropping a change (2026-12-04)
+
+- A changed role or model in Swarm → a worker's Edit was lost on any click
+  outside the dialog or on Escape. It now asks "Discard what you typed?"
+  («تجاهل ما كتبته؟»), as every other dialog with typed input has since the
+  guided provider setup (26 Nov). Opened and left as filled in, it still
+  closes at once.
+- The dialog guard asks once the Escape key press has gone round. A dialog
+  that hears Escape before the question does (the swarm's listens on the
+  document) no longer has its question dismissed by that same key press.
+- `tests/test_dialogs_keep_typed_input.py` now reads plain-script dialogs
+  too: the guard in the overlay's `onclick`, and its script forgetting the
+  filled-in values on open and asking on Escape, by the overlay's id. The
+  swarm dialog is no longer an exception.
+
+## Spaces' second lock can compare pgvector's table (2026-12-04)
+
+- The second lock compares each of its tables with the same table Kazma
+  makes in a scratch database. pgvector is not a trusted extension, and
+  Kazma's login is no superuser, so on every install with memory's vectors
+  in pgvector that comparison failed and no second person could come in.
+  A superuser now runs `deploy/postgres/kazma_vector_template.sql` once:
+  Kazma copies the template it makes, and refuses a copy that holds
+  anything but pgvector. Without it the second lock names the script.
+- CI on main is green again: a test of the `agent.model` setting name, two
+  `say` names in `chat.js`, the environment variables index, and a recall
+  test that compared run times on a busy runner (it now counts the work).
+- A source test of memory's summaries read each call's text in a way that
+  re-read the whole module every time: 49 s on Python 3.11, past CI's
+  120 s limit on a runner. Source tests now read a module's text once
+  (`tests/_source_segment.py`), and a test refuses the slow way anywhere.
+- When the text-direction browser test's reloaded chat never shows both
+  replies, the failure now says what the page held and any error it raised.
+- Kazma's console log writes to the output the process started with. It used
+  to keep the output that was there when logging was set up; when that
+  output was later closed (a test's capture), every log line printed a
+  "Logging error" report instead. Log lines also never reach a command's own
+  result (`--json` output, the MCP protocol). The tools that set up their
+  own logging (restore, the drills, the document broker, the MCP server, the
+  scripts) write to the process's own error output the same way.
+
+## Each person arranges their own side menu (2026-12-04)
+
+- **Arrange menu**, at the end of the sidebar, moves a page between groups
+  and inside one, renames a group and hides a page. It works by drag and
+  drop, and by up, down, group and hide buttons a keyboard reaches, each
+  with its name, in English and Arabic. Settings can never be hidden.
+  **Reset to default** brings the shipped menu back. The owner asked for
+  this on 19 November.
+- The IDE moved from Work to Agents & tools.
+- The menu is one catalog, `kazma_ui/nav_menu.py`, and the sidebar is
+  drawn from it. A page a new build adds goes into its default group.
+- Each account's layout is one setting, `ui.nav_menu`, saved by
+  `PUT /api/nav-menu`. It is the person's own: with Spaces off the menu is
+  the owner's, with Spaces on each person's. A backup carries it, and every
+  write checks its shape.
+
+## The HTML cleaner for outside pages is at its fixed release (2026-12-04)
+
+- `lxml-html-clean` has a floor of 0.4.7, which fixes GHSA-5gvf-7wqf-r4cv
+  and GHSA-vfhw-gfwp-vxfj. Kazma uses it through trafilatura and justext to
+  clean the pages it reads. The floor makes `kazma update` raise an install
+  that still has 0.4.5, and `uv.lock` pins 0.4.7 for fresh installs.
+
+## The benchmarks page shows BEAM 1M and GroupMemBench, measured on Gemini (2026-12-04)
+
+- D2 wrote the two runs W9 could not finish fresh: BEAM 1M (37,315 rounds)
+  and GroupMemBench's Healthcare domain (29,932 messages). The writer was
+  gemini-3.1-flash-lite, with the product's quick and deep pass, weekly
+  summaries, roll-ups and nightly merge, on main at `a44d07cf7`. They were
+  answered on main at `b9f43766c` with D1's reader and judges.
+- GroupMemBench: Kazma's recall scores 49.2 %. That is above every
+  baseline: bge-m3's ten nearest score 43.1 % and BM25's ten best 45.4 %.
+- BEAM 1M: Kazma's recall scores 26.9 %. That is above the plain methods
+  at its block budget (21.6 %), and below bge-m3's ten nearest (30.7 %) and
+  BM25's ten best (28.0 %), which read about seven times the tokens.
+- D2 spent $76.64 at list price. The plan's runs have spent $106.08 of the
+  owner's $150. The plan records the change from gemini-3.8-flash to D1's
+  reader and judges.
+
+## Mail analysis uses the chat's model, and says when it could not (2026-12-03)
+
+- `email_analyze` asks the model the chat runs on, with its real key. It
+  read the install's default with a masked key, so on any keyed provider
+  the model was never reached and a keyword check answered without saying
+  so. A failed call now says, in English or Arabic, that the keyword
+  check's reading follows. The call counts toward the daily limit and is
+  in the usage ledger.
+- The mail reaches the model inside a data fence, and the tool's answer
+  fences the sender's words. Research's synthesis and its gap check fence
+  the saved pages and the draft too, and a failed synthesis names its code,
+  not the error's text. Research and the Arabic translation run on a swarm
+  worker's own model inside a worker.
+
+## The benchmarks page shows the recall fixes' after (2026-12-03)
+
+- The benchmarks page prints D1, the after: LoCoMo, MemoryAgentBench and
+  BEAM 100K again, the dev split, and the LongMemEval report split's one
+  look with every baseline. All of it ran on A1's stores, reader and judges
+  on main at `67f94198f`. It names its build only when a D1 result is
+  committed.
+- Kazma's recall went from 34.3 % to 39.8 % on LoCoMo's original answers,
+  and its own turn from 36.7 % to 48.7 % on its fixed sample.
+  MemoryAgentBench and BEAM 100K hold, and the dev split's blocks are
+  unchanged.
+- Each of these runs ends saying plainly where Kazma trails, with the
+  tokens each condition read. On the report split it is below the oracle,
+  the conversations read whole and bge-m3's ten nearest. On
+  MemoryAgentBench, A1's baselines, which D1 did not ask again, still lead
+  it at Kazma's median block budget.
+
+## Each answer's footer shows its tokens per second (2026-12-03)
+
+- Beside the time, tokens, cost and model: "42.3 t/s", in Arabic
+  "42.3 رمز/ث". It is the turn's output tokens over the time its model
+  calls spent streaming them: from the first output chunk to the last,
+  counting only the tokens after the first chunk, never the tools' time.
+  Reasoning a provider counts but never streams (OpenAI's o-series and
+  gpt-5, Gemini's hidden thinking) is left out, and a call that did not
+  stream, or streamed under a quarter of a second or in fewer than four
+  chunks, is in no rate. A turn with no such call shows none. It is kept
+  with the answer, so a reload shows it too.
+
+## A chat asked which model it is names the model it runs on (2026-12-03)
+
+- A web chat set to a local Ollama model answered "I'm running on
+  deepseek-flash": the `context_info` tool read the install's default, not
+  the model the turn ran on (the one the reply's footer showed). The tool,
+  `config_read`'s `model` and `provider`, and the chat apps' `/context` and
+  `/config` now name the model the turn or chat runs on, and the install's
+  default beside it when it is another (EN and AR words in the catalog).
+- Deep research's planner and report, and the Arabic translation tool, ask
+  the turn's client for its own model; they asked a chat's local model for
+  the install's by name. The computer-use planner picks its kind by the
+  turn's model.
+
+## A chat's plans and drafts are kept in the data folder it is in now (2026-12-03)
+
+- The task ledger and draft stores follow the data folder: a store made
+  for another folder no longer keeps every later plan or draft where the
+  space walks, a chat's move and the retention sweep never look. A test
+  that leaves such a store behind fails, named, and it is put back.
+
+## A paid benchmark run never sends past its stop (2026-12-03)
+
+- Every request a priced benchmark client sends reserves its worst case
+  first, the provider's own resends and retries included, and settles to
+  its own usage. Kazma's own turn on LongMemEval is capped and counted (the
+  dev run's turns had gone uncounted). A run stops at the first request
+  its stop refuses, instead of retrying and counting the question failed.
+- A 200 with no usage, a 5xx and a timeout after sending are charged; a
+  priced poisoning run no longer hangs; Bedrock's bounded client makes one
+  attempt in all; a second verdict never given is not read as a "no".
+- `--prices` needs `--stop-usd` on every benchmark script.
+- A capped run fails closed: a model it cannot price is never sent, and no
+  client built after the cap can send past it (one guard on the whole
+  process). A run its stop ended is written apart as `*_stopped.json`,
+  exits 3, and is refused by the benchmarks page. A request that cost more
+  than its reservation stops the run.
+- Every benchmark command that calls a model needs `--stop-usd`, and each
+  request is priced at its own model's list price (`--prices` can only
+  raise one). A local gateway is refused whatever its path; a refused hub
+  check no longer stops a run.
+- The real-use run (`memory_real_use.py`) caps the private Kazma's own
+  model calls: each goes through a spend proxy in the run and is reserved
+  before it is sent, the private install's ledger is checked against it
+  (a gap stops the run), and past `--stop-usd` the private install's whole
+  process tree is stopped. Every stop, the judge's included, is said and
+  exits 3.
+- The private install reaches nothing but this machine (every connection
+  and name lookup elsewhere is refused, whatever client makes it), reads no
+  sign-in or proxy of this machine's, and a stop is killed by its own
+  process tree, never by a process id looked up again. A run that ends any
+  other way, Ctrl-C included, still writes what it spent.
+- On this machine, too, the private install reaches only the run's spend
+  proxy, its own port and its own sockets: a local relay (a debugging
+  proxy, a LiteLLM gateway) holding its own key is refused, and no
+  registry proxy or gateway is read.
+- A turn that replays an Anthropic or Bedrock tool call (a read_url's
+  address among its arguments) is no longer refused as a file the provider
+  fetches; a Gemini tool answer's own file still is. What the private
+  install's fence refused is counted in the run's report.
+- A benchmark request that asks for several answers, names its output
+  limit another way, or has the provider fetch a file by address is
+  reserved for all of it, or refused.
+- The poisoning bench on Google Agent Platform (`--provider vertex-key`)
+  is held the same way: its answer run needs `--stop-usd`, an unpriced
+  model is refused before a case is read, and each request is reserved as
+  it is sent, its tool rounds' signatures included.
+
+## The background bound's review fixes (2026-12-03)
+
+- A swarm task's lesson step runs before the task's result returns, so it
+  keeps the client's own 60 s again; only the chat's lesson refiner, which
+  nobody waits on, gets the 300 s background bound.
+- The bound only ever lengthens a wait: a longer configured timeout is
+  kept. Bedrock's bounded client makes one attempt, so a bounded call is
+  not retried five times.
+- An output count that is missing, not a number or negative is counted as
+  missing usage again in X's model selection, never as zero.
+- The benchmarks' `--stop-usd` is a hard stop: each call reserves its worst
+  case before it is sent. The page prints each judge's rate with its own
+  count, and the judges' agreement leaves out a verdict that was never given.
+
+## Spaces: the second lock can be switched on (2026-12-02)
+
+- When Kazma's database is Postgres, `KAZMA_PG_ROW_SECURITY=1` in `.env`
+  switches on Spaces' second lock: each space's rows are held apart by the
+  database as well as by Kazma's own code. It arms only when Kazma starts,
+  and only with Spaces on. Before arming, Kazma puts the rules in place,
+  proves them and checks that its connections fit the server's limit. If
+  anything is missing it stays unarmed, says why in the log, sends an
+  alert and shows it among the Dashboard's open problems. Nothing changes
+  on an install that does not set the variable.
+- On Postgres, a second person waits for the lock. With Spaces on, People
+  refuses a new account until the lock is armed and its rules are in
+  place. `kazma spaces migrate --check` lists it after what the switch
+  needs, says why it is missing and what closes it, and reads "n/a" on
+  SQLite. Switching Spaces on never waits for it: the lock can only arm
+  at a start with Spaces on.
+- While armed, Kazma reads the lock's rules again every 15 minutes. Some
+  changes made by hand open a space's rows to the others until then: row
+  security switched off, a second policy that lets more through, rights
+  given to PUBLIC, or BYPASSRLS on the role. Kazma puts its own rules back,
+  removes as the tables' owner a policy that is not its own and lets the
+  role see more, PUBLIC's rights on a table or its columns, rights the role
+  was given beyond its rules and the role's BYPASSRLS, and reads the rules
+  again. A policy that only narrows what is seen is kept. The rules it
+  reads include rights on single columns, what Kazma's own policy calls,
+  rewrite rules and triggers on its tables, and what the role can reach in
+  other schemas. Only a clean reading is said as put back. Anything still
+  there (a view, a SECURITY DEFINER function, a rewrite rule, a right only a
+  superuser can take away) is an alert and an open problem that names it. A
+  problem never disarms the lock. While the database is away the check
+  waits, and the outage is said as an outage.
+- Each space connection fixes where its names point when it signs in (the
+  schema `public` only, no space until a statement sets one), whatever the
+  database's or the login's own defaults say.
+- Only what Kazma itself makes may be on or around its tables: Kazma makes
+  its own schema in a scratch database beside the real one (its database
+  login needs CREATEDB, which the role file gives it) and compares
+  every column, constraint, default, index, trigger and policy with it, by
+  structure, and anything more or different, or anything attached from
+  another table, holds a second person back. It reads Postgres' catalog
+  only from Postgres' own schema, also reads event triggers and look-alike
+  tables, and Kazma remakes its own functions when they differ. Functions
+  and operators in the public schema are read too: only Kazma's own and
+  pgvector's may be there. The Dashboard names what each such problem is
+  about.
+- A start without `KAZMA_PG_ROW_SECURITY` after an armed one, or while
+  Spaces is on with people besides the owner, is an alert and an open
+  problem, never a silent "off". So is a start that cannot read either; it
+  is read again within 15 minutes.
+- With Spaces on, listing or clearing the chats' saved states with no
+  space named is refused, and Kazma's start-up scan of interrupted turns
+  reads every space's chats, not only the owner's.
+- When People refuses a new account, the page now lists what it waits for,
+  in English or Arabic, instead of only pointing to
+  `kazma spaces migrate --check`; the Dashboard's open problem for the lock
+  says why in the page's language too. The check says "stale" when what it reads
+  was kept by a Kazma that is no longer running.
+- The proof now also compares memory's copies on that database with the
+  memories they copy. A copy kept under another space, or a memory kept
+  under an older tenant that is not a space, stops the arming: with the
+  lock armed, forgetting such a memory would have reported a copy erased
+  while the copy stayed.
+- Switching Spaces off while the lock is armed disarms it at once, with an
+  alert and an open problem until a start arms it again. Without this,
+  every piece of work that names no space would have been refused until a
+  restart.
+- A restore of the shared tables takes the lock's rights on them. The first
+  statement refused for that makes Kazma put the rights back by itself; if
+  it cannot, an alert says so.
+- A memory copy on another server that is down now reads as that server's
+  outage, not as a refusal: recall goes on without it.
+- `kazma doctor`, `kazma spaces migrate --check` and the Spaces guide say
+  how to arm and disarm the lock.
+
+## The outside benchmarks say what each number rests on (2026-12-02)
+
+- LoCoMo, MemoryAgentBench, BEAM, GroupMemBench and LongMemEval's answer
+  runs ask each plain retrieval method at Kazma's own size too: its
+  nearest memories read whole while they fit Kazma's block at its median
+  and its 95th percentile. W9 read the baselines at three to seven times
+  Kazma's tokens, so no gap could say how much of it was size.
+- Every answer row carries the free proxies, with no model: an evidence
+  memory shown, every answering conversation shown, the answer's text read.
+  Each harness writes them alone with `proxies`.
+- Kazma's own chat turn runs on LoCoMo, MemoryAgentBench and BEAM 100K, on a
+  fixed sample of 300 questions each, drawn by category before any run.
+- A judge works on any provider the bench reaches: Google's endpoint gets
+  its own thinking setting and room for thinking it cannot turn off, and an
+  empty verdict is asked again instead of being kept as a "no". Every answer
+  run takes `--stop-usd` at list prices.
+- The benchmarks page has a section for the recall fixes' runs that prints
+  each rate with the questions it is out of, and refuses a rate without one.
+
+## Memory's background model calls are not cut at a person's 60 seconds (2026-12-02)
+
+- Every client bounded every call at 60 s. Memory's own calls (the deep
+  pass, the weekly summaries and roll-ups, the lesson refiner, the V1
+  backfill) are not streamed, so on a thinking model 60 s covered all of the
+  thinking, and the turns with the most in them lost their facts: W9 lost
+  250 of MemoryAgentBench's 1,461 chunks' deep passes, and GroupMemBench
+  crawled at about 230 messages an hour on timeouts. One table
+  (`kazma_core/call_bounds.py`) now gives each kind of background work its
+  bound, 300 s (16,384 tokens at 55 a second), and every client style
+  applies it to the request it sends. A call a person waits on keeps 60 s.
+- The same table carries the deep pass's reasoning level, and Google's
+  endpoint gets its own thinking setting. It stays at the model's own
+  default until the recall fixes plan's B1b measures a lower one.
+
+## Gemini's thinking is counted and billed (2026-12-02)
+
+- Google's endpoint reports a thinking model's reasoning beside its
+  completion, and bills it as output. Kazma counted the completion alone,
+  so every Gemini call's cost, ledger row and token budget left the
+  thinking out (gemini-3.8-flash thinks on every call). The one reading of
+  a call's tokens now counts it, and every place that summed the
+  completion itself asks that reading.
+
+## Memory poisoning (2026-12-02)
+
+- **Security: memory poisoning fixed.** Text Kazma read from outside (web
+  pages, files, mail, forwarded messages) could be saved as the user's own
+  words and acted on later. Memory now keeps where each memory came from,
+  shows outside text as quoted, and asks before acting whenever
+  outside-sourced memory is in play, YOLO included.
+
+## A lighter memory model for smaller PCs (2026-12-02)
+
+- Settings -> Memory -> Model size offers two local embedding models by
+  name: **Standard** (`BAAI/bge-m3`, the model every install has used, and
+  the better one) and **Light**
+  (`ibm-granite/granite-embedding-97m-multilingual-r2`, about half the memory
+  and a 0.22 GB download against 4.6). Light finds fewer memories, most of all
+  in Arabic; the measured numbers in both languages are in
+  `docs/plans/EMBEDDER_LIGHT_2026-12.md`.
+- The page suggests a size from the machine and says why; it never switches by
+  itself. A switch applies after a restart, and every memory is then
+  re-embedded (Rebuild embeddings, or a few at a time by the maintenance
+  pass). The thresholds that compare meanings read each model's own scale.
+- Every install path asks for it once, with the same paragraph in English
+  and Arabic (what each costs and loses, which suits the PC and why, where to
+  change it): `kazma setup install --memory-model standard|light`,
+  `setup.cmd -MemoryModel`, `setup.sh --memory-model`, the Windows
+  installer's page and the /setup guide. An install that asks nothing keeps
+  Standard, a model chosen before is kept, and the install downloads the
+  model chosen. An embedder chosen by kazma.yaml or the `KAZMA_EMBED_*`
+  variables counts as chosen, and a remote one downloads no local model.
+- Kazma's read-only database reads no longer leave `-wal`/`-shm` files
+  beside a store, and never create a missing one.
+
+## Your workspace is a projects folder, never Kazma's own install (2026-12-01)
+
+- Kazma's workspace is the folder where it creates and clones your
+  projects: the setting `workspace.home`, by default `~/kazma-workspace`
+  (`%USERPROFILE%\kazma-workspace` on Windows). A clone and a new project
+  each get a folder of their own there; the active project stays one of the
+  Workspace page's workspaces. Clones no longer go to `~/kazma-repos`
+  (`KAZMA_CLONE_DIR` is retired; `KAZMA_WORKSPACE_HOME` moves the default).
+- A folder inside Kazma's install, one holding it, or Kazma's data folder (or
+  a folder in it) is refused everywhere a workspace is chosen, with the
+  reason in English and Arabic. A fresh install's first workspace is never the folder the server
+  started in. On the live install it was the install folder itself (seeded
+  on 17 Jul), and on 1 Dec Kazma's tools edited its own running code there.
+- Every install path asks for the folder once, with a one-paragraph
+  explanation in both languages: `kazma setup install` (`--workspace-folder`),
+  `setup.cmd -WorkspaceFolder`, `setup.sh --workspace-folder`, the Windows
+  installer's page and the `/setup` guide's step. Later: the Workspace page,
+  Settings -> System, or `kazma setup workspace [FOLDER]`.
+- An install whose workspace is inside the install says so once at start
+  (the alert `workspace.inside_install`, naming each workspace and where)
+  and moves with one click; nothing is moved or deleted. Until then, the
+  owner's own files there are worked on as before; only Kazma's code is
+  refused. New page: "Your workspace: where Kazma keeps your projects"
+  (English and Arabic).
+- A shared space clones into its own project folder (one with none says
+  so); a repository name like `.github` or `con` gets a folder; an upgrade
+  never replaces the folder chosen before; the container keeps the folder on
+  a volume of its own (`kazma_projects`).
+
+## Spaces switch-on: the owner's GitHub token is one value, and a fresh install sends no plain copy (2026-12-02)
+
+- The owner's GitHub sign-in (and X account) could sit in two vault rows,
+  one with no tenant and one under the owner's space, with different
+  tokens: live's web requests used a July token while work with no tenant
+  used a September one. The switch-on check "one value per secret" refuses
+  that. Now a save of either copy gives the other the same value at once,
+  and a disconnect removes both. Once Spaces is on, this holds for every
+  secret of the owner's space, so saving a token after the switch no longer
+  splits what `kazma spaces migrate` settled and refuses the next person.
+  Other secrets with Spaces off keep a copy per tenant, as before. Copies
+  already split are settled by `kazma spaces migrate`. Saving the same
+  token again through Settings, which used to be skipped as unchanged, now
+  also settles the two copies.
+- A secret still stored as plain text in the settings (saved while the
+  vault was off, say) now moves into the vault by one rule, on read and
+  at start. The newest value wins, judged by when each copy was really
+  saved: a copy that can't be opened holds nothing, and a value saved while
+  the vault was off beats an older vault copy. The value moves only into
+  its owner's copies, and only during the owner's own work or work for no
+  one. A member reading the setting no longer moves the owner's token into
+  the member's space, and never sees the owner's plain-text value. A save
+  that lands while an older read is still moving the old value now stands.
+  `kazma spaces migrate` and the install-key consolidation follow the same
+  rule and keep each copy's real date. A date later than now (a clock that
+  jumped) no longer wins. One secret that fails to move at start no longer
+  stops the others.
+- The vault now checks that `KAZMA_VAULT_KEY` is the key it was written
+  with. If it is not, the vault refuses every write instead of replacing
+  copies it cannot open, changes nothing, and raises the alert "The vault's
+  key does not open its secrets", which says how many secrets the key
+  opens. Before, a start with the wrong key could lose a saved token for
+  good. A vault from before the check is judged by what the key opens: a
+  clear majority of its secrets proves it, and a key that opens some but
+  not most is not trusted either way, so nothing is written until the
+  operator decides. While the key is proven only that way, a copy the key
+  can open never replaces a newer copy it cannot. A secret saved in Settings
+  while the key is wrong is refused with a message in English or Arabic
+  instead of being kept as plain text. The new `kazma vault check-key`
+  says what the key opens and, with `--reseal`, seals a stale check again
+  after asking; without a clear majority it also needs `--force`.
+- `kazma.yaml` ships the offsite backup switched on with no provider and no
+  remote, so nothing leaves the machine. The switch-on check "copies that
+  leave the machine are encrypted" read the switch alone and refused every
+  fresh install, and the cloud profile said a backup copy left the machine.
+  A plain copy now counts only when it has somewhere to go. The backup's
+  own offsite settings give the same answer, so a fresh install's backup
+  skips the upload with "no offsite provider configured". Offsite settings
+  that can't be read now log a warning, and the backup says "the offsite
+  settings could not be read" instead of treating the copy as switched off
+  without saying so (once per backup).
+
+
 ## A crash-reset WAL archive is not called stale while segments are arriving (2026-12-01)
 
 - After a crash, PostgreSQL can reset `pg_stat_archiver`, so the last
@@ -41,8 +2207,8 @@
   No partial number is published. The stores and replies are kept.
 - W9 spend, the amounts named in the memory plan: $180.65. The parallel
   set's translation has no dollar in that record. Poisoning's rates are
-  published with a later memory release. W10 and
-  LongMemEval-M are postponed.
+  on the benchmarks page, before and after the fix (see Memory poisoning,
+  2026-12-02). W10 and LongMemEval-M are postponed.
 
 ## The English and Arabic parallel set, measured (2026-12-01)
 
@@ -692,6 +2858,7 @@
   tested never to share a keystream. Documents, a document's move and a
   Knowledge URL answer their refusal's sentence too, and a refusal with no
   sentence is answered in the reader's language.
+
 ## Kazma reaches its database when Windows refuses psycopg's library (2026-11-26)
 
 - **Postgres's own client library stands in**: from 11:30 UTC Windows'

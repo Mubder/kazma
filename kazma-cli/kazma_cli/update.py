@@ -184,6 +184,14 @@ def _origin_remote_url(cwd: str) -> str:
     return ""
 
 
+def _shown_remote(url: str) -> str:
+    """*url* as the refusal prints it: a password or a token in the remote's
+    address hidden (2026-12; ``url_credentials.mask_url_userinfo``)."""
+    from kazma_core.security.url_credentials import mask_url_userinfo
+
+    return mask_url_userinfo(url)
+
+
 def _origin_is_trusted(cwd: str) -> tuple[bool, str]:
     """True when ``origin`` points at a canonical/trusted Kazma repo."""
     url = _origin_remote_url(cwd)
@@ -2397,7 +2405,7 @@ def do_git_update(
     if not trusted:
         console.print(
             "[red]Refusing update: origin remote is not the canonical Kazma repo.[/red]\n"
-            f"  origin = {origin_url or '(unreadable)'}\n"
+            f"  origin = {_shown_remote(origin_url) or '(unreadable)'}\n"
             "kazma update pulls and runs the installer from origin/main — an "
             "untrusted origin could execute arbitrary code.\n\n"
             "[yellow]If this is a legitimate fork, allow it with:[/yellow]\n"

@@ -75,20 +75,18 @@ class TestSidebarWorkspaceLink:
     """Sidebar workspace link must point to /workspace."""
 
     def test_sidebar_links_to_workspace(self) -> None:
-        sidebar = (_TEMPLATES_DIR / "components" / "sidebar.html").read_text(encoding="utf-8")
-        # The workspace nav link must have href="/workspace"
-        assert 'href="/workspace"' in sidebar
+        from tests._sidebar_markup import rendered_sidebar
+
+        # The workspace nav link must have href="/workspace" (drawn from the
+        # menu's catalog, kazma_ui/nav_menu.py).
+        assert 'href="/workspace"' in rendered_sidebar()
 
     def test_sidebar_no_workspace_link_to_root(self) -> None:
         """The workspace nav link must NOT point to bare '/'."""
-        sidebar = (_TEMPLATES_DIR / "components" / "sidebar.html").read_text(encoding="utf-8")
-        lines = sidebar.split("\n")
-        for line in lines:
-            if "active_page == 'workspace'" in line:
-                # The line with workspace active check must point to /workspace
-                assert 'href="/workspace"' in line, (
-                    "Workspace nav link does not point to /workspace"
-                )
+        from kazma_ui.nav_menu import ITEMS
+
+        (workspace,) = [item for item in ITEMS if item.page == "workspace"]
+        assert workspace.href == "/workspace", "Workspace nav link does not point to /workspace"
 
 
 # ══════════════════════════════════════════════════════════════════════════

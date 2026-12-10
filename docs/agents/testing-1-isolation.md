@@ -81,6 +81,16 @@ sent. Gate: `tests/test_answer_quality_monitor.py`.
   test built loaded the model at boot) and the Hugging Face offline
   switches. Gate: `tests/test_egress_guard.py` (planted tests in a child
   pytest as the negative control).
+- **The console log ends with its test** (2026-12-04). The console writes
+  to the process's own stdout from the log writer thread, so a record it
+  wrote while pytest had paused its capture reached the run's output (a
+  planted secret's traceback between test_self_check's dots). The root
+  conftest's `_log_console_ends_with_its_test` takes the console, and any
+  handler on a process stream a test added to the root logger, off after
+  every test (`tests/_log_console.py`); the file handler stays.
+  `KAZMA_TEST_LOG_CONSOLE_GUARD=0` turns it off. Gate:
+  `tests/test_log_console_ends_with_its_test.py` (a child pytest run with
+  `-s` as the negative control).
 - **No test reaches the Kazma running on this machine** (2026-11-13). The
   terminal app's tests mount the real app, and its polling went to
   `127.0.0.1:9090`: the live install's log held 33-44 unauthenticated
@@ -122,6 +132,20 @@ sent. Gate: `tests/test_answer_quality_monitor.py`.
   `tests/test_pg_child_switches_database.py` (any other switch of
   `KAZMA_DATABASE_URL` in the tests; planted switches and the old copies'
   behaviour as controls).
+- **A store the process keeps follows the data folder** (2026-12-02). A
+  benchmark turn run with `KAZMA_DATA_DIR` on a test's own folder made the
+  task ledger store there and `get_ledger_store` kept it: four tests of
+  `test_chat_move_old_ids.py`, later in the same fast_test process, saved a
+  chat's plan in that dead folder. `get_ledger_store` and
+  `get_artifact_store` compare their file with the folder on every call (a
+  file pinned by `reset_ledger_store(path)` stays). The root conftest puts
+  back a store of its `FOLLOWING_STORES` a test left in another folder and
+  fails the test when the getter still answers from it. A new getter that
+  makes its store once in a module that reads the data folder fails the
+  gate; the known ones are listed and the list only shrinks. Gate:
+  `tests/test_data_folder_stores.py` (a store left pinned in a test's folder,
+  in a child pytest, and the old getter's source planted; isolation off as
+  the control).
 - **A file a child process publishes is renamed into place and read with
   `tests/_published_files.read_published_text`** (2026-11-14): a child that
   wrote in place was read empty, and on Windows a file just renamed can be

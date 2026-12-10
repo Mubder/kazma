@@ -308,6 +308,7 @@ function scheduledPage() {
 
         async loadCronTz() {
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 const resp = await fetch('/api/settings/cron-timezone', { credentials: 'same-origin' });
                 const data = await resp.json().catch(() => ({}));
                 this.cronTz = String((data && data.timezone) || '');

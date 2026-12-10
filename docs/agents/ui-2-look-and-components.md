@@ -132,3 +132,42 @@
 - **Responsive grids:** use `class="two-col-grid"` (collapses to one column
   ≤768px via `kazma.css`) on any inline `grid-template-columns:1fr 1fr;` —
   bare inline 2-col grids don't collapse and crush on mobile.
+- **Every side-by-side layout has a resizer, and one module draws them all**
+  (2026-12-04, the owner: "can we make all the columns in kazma resizable?").
+  `static/js/modules/resizable_columns.js` is a classic script that
+  `base.html` loads in `<head>` (it is in nav.js's `GLOBAL_LIB_PATHS`).
+  Its `COLUMNS` table holds each column's `--col-<id>` variable, range,
+  side and `mainMin`. It writes the stored widths as one `<style>` before
+  first paint, and it handles the drag, the keys, the reset and the aria
+  values for every page. A layout:
+  - draws its handle with `components/col_resizer.html`'s `col_resizer(id)`
+    (a separator named `columns.<id>` in EN and AR);
+  - marks its column `data-col-panel="<id>"`;
+  - and either uses `.col-split` with `split_style(id, ...)` (a grid: the
+    handle sits in the gap's track) or reads `var(--col-<id>, <its own
+    width>)` in its CSS.
+  Unset, a column keeps the layout's own width. Where a layout stacks, its
+  CSS hides the handle and ignores the variable. Never add a second
+  resizer. The shell's columns use it too: the side menu (`--sidebar-width`
+  reads `--col-shell-sidebar`; the phone block puts 270px back, so a
+  stored width is the desktop's), the chat session list, Settings' section
+  list and Settings -> Providers. Gates: `tests/test_resizable_columns_gate.py`
+  (every `<aside>` and every grid of two or more panels in a template, read
+  with its includes in place, has a handle or a declared reason; every
+  handle is whole; planted layouts, an included column among them, as
+  controls),
+  `tests/js/test_resizable_columns.js` (clamping, RTL, keys, a broken
+  stored value; the RTL flip and the range check removed as controls),
+  `tests/e2e/test_resizable_columns_browser.py` (by the sidebar, EN/AR:
+  drag, reload, keys, reset, phone).
+  - **The column being dragged is the pointer's** (2026-12-05, the owner:
+    the first drag took, every later one "shaking"). A drag resizes its
+    layout's box; the box's observer asks for a fit, and `fitToRoom` must
+    skip the dragged column (it would put the last stored width back every
+    frame). A lost pointer capture ends a drag. Held by three drags in a
+    row on each shell column, held still with no width change and no style
+    write, before and after a reload; the guard removed is the control.
+  - **A handle that stands beside a sticky column is sticky with it and
+    exactly its height** (Settings' list: the list fills its column to the
+    window's foot, `100dvh` less `--settings-nav-offset`, and its handle is its edge, not
+    a line down the whole page).

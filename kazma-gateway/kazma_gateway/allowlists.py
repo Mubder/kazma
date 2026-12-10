@@ -195,17 +195,17 @@ def _admin_by_link(sender_id: str, platform: str) -> bool:
     return bool(plat and user) and linked_admin(plat, user)
 
 
-def admin_hint() -> str:
+def admin_hint(lang: str = "en") -> str:
     """How someone becomes able to run an admin-only chat command, as the
     install decides it: once Spaces is enforced, from a chat app linked to
     the admin's account (S3-08); before, the environment list or the
-    allowlist. English, as every chat-app refusal. No I/O."""
+    allowlist. In *lang*, from the catalog (``gateway.admin_hint.*``): English
+    for the chat commands' refusals, the install's for an approval press
+    (the review of 699e2edc6, M2). No I/O."""
     from kazma_core.spaces.scope import spaces_enforced
+    from kazma_ui.i18n import t
 
-    if spaces_enforced():
-        return ("Only the admin may, from a chat app linked to the admin's Kazma account "
-                "(Settings → My account → Chat apps).")
-    return "Set `KAZMA_GATEWAY_ADMINS` or join the platform user allowlist."
+    return t("gateway.admin_hint.spaces" if spaces_enforced() else "gateway.admin_hint.lists", lang)
 
 
 def _admin_by_lists(sender_id: str, platform: str) -> bool:

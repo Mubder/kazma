@@ -1,12 +1,13 @@
 """Switching chat sessions mid-stream and back keeps the live turn whole.
 
 Seen once on 2026-09-24 while probing another report: after a sidebar
-session switch and back, the live reply briefly had no Thoughts/Activity
-fold until the turn finished. It did not recur in four further runs, and
-the resume path was traced end to end (journal re-attach from the cursor,
-tokens reaching the document from the bus and the re-attached stream), so
-this locks the behaviour rather than a guessed fix: if the fold drops or
-the stream stops after a switch again, this fails with the evidence.
+session switch and back, the live reply briefly lost the work that was
+already on screen until the turn finished. It did not recur in four
+further runs, and the resume path was traced end to end (journal re-attach
+from the cursor, tokens reaching the document from the bus and the
+re-attached stream). The same promise in the flow (2026-12-09): the
+narration and the tool row are still there, the text is not copied into
+a second place, and the stream keeps growing.
 
 Runs the real app with a scripted, deliberately slow model: narration, one
 tool, then a long answer streamed over ~20 seconds.
@@ -30,10 +31,16 @@ BUBBLE_JS = """() => {
     .filter(n => !n.parentElement.closest('.message-assistant'));
   var b = bs[bs.length - 1];
   if (!b) return null;
+  // The streamed text, wherever it is: after the first tool call it is the
+  // live last row of the progress panel until the turn ends, then the answer
+  // (the steady-steps design, 2026-12-08). The bubble's visible text holds
+  // both; a folded panel's hidden rows are not counted.
+  var all = (b.innerText || '').trim();
   var t = ((b.querySelector('.message-text') || {}).textContent || '').trim();
-  return {fold: !!b.querySelector('.agent-progress'),
-          rows: b.querySelectorAll('.agent-progress-step').length,
-          chars: t.length, done: t.indexOf('sentence59') >= 0};
+  return {fold: b.querySelectorAll('.turn-narration, .turn-tool').length > 0,
+          rows: b.querySelectorAll('.turn-tool').length,
+          chars: all.length, done: all.indexOf('sentence59') >= 0,
+          answered: t.indexOf('sentence59') >= 0};
 }"""
 
 
@@ -66,6 +73,26 @@ def _click_session(pg, sid: str) -> None:
         "(sid) => document.querySelector('.session-item[data-session-id=\"' + sid + '\"]').click()",
         sid,
     )
+
+
+# After the switch back, while the turn is still running: the answer region
+# stays empty (the stretch is the live row), and that visible text never
+# shrinks. On bdaaedf0c the answer region held a second copy that grew in
+# jumps, or the live row vanished and the visible text stopped.
+RUNNING_JS = """() => {
+  var bs = Array.from(document.querySelectorAll('.message-assistant'))
+    .filter(n => !n.parentElement.closest('.message-assistant'));
+  var b = bs[bs.length - 1];
+  if (!b) return null;
+  var t = b.querySelector('.message-text');
+  var narrs = b.querySelectorAll('.turn-narration');
+  var line = narrs.length ? narrs[narrs.length - 1] : null;
+  var ans = t ? (t.textContent || '').trim() : '';
+  var live = line ? (line.textContent || '').trim() : '';
+  return {ans: ans.length, live: live.length,
+          vis: (b.innerText || '').trim().length,
+          done: !!b.querySelector('.turn-header.is-completed')};
+}"""
 
 
 def test_switching_sessions_mid_stream_keeps_the_fold_and_the_stream(slow_task_server):
@@ -108,6 +135,22 @@ def test_switching_sessions_mid_stream_keeps_the_fold_and_the_stream(slow_task_s
             pg.wait_for_timeout(2500)
             _click_session(pg, mine)
 
+            pg.wait_for_timeout(800)
+            running = []
+            for _ in range(8):
+                running.append(pg.evaluate(RUNNING_JS))
+                pg.wait_for_timeout(350)
+            live = [s for s in running if s and not s["done"]]
+            assert live, running
+            for s in live:
+                assert s["ans"] == 0, running
+            grew = False
+            for prev, nxt in zip(live, live[1:]):
+                assert nxt["vis"] >= prev["vis"], running
+                if nxt["vis"] > prev["vis"]:
+                    grew = True
+            assert grew, running
+
             pg.wait_for_timeout(1500)
             first = pg.evaluate(BUBBLE_JS)
             pg.wait_for_timeout(1800)
@@ -117,13 +160,14 @@ def test_switching_sessions_mid_stream_keeps_the_fold_and_the_stream(slow_task_s
             assert second["chars"] > first["chars"] or second["done"], (
                 f"the reply stopped streaming after the switch: {first} -> {second}")
 
+            # The turn has ended when the answer region holds the last words.
             pg.wait_for_function(
-                "() => { var bs = document.querySelectorAll('.message-assistant');"
+                "() => { var bs = document.querySelectorAll('.message-assistant .message-text');"
                 " var t = bs.length ? bs[bs.length - 1].textContent : '';"
                 " return t.indexOf('sentence59') >= 0; }",
                 timeout=60000,
             )
             final = pg.evaluate(BUBBLE_JS)
-            assert final["fold"] and final["done"], final
+            assert final["fold"] and final["answered"], final
         finally:
             browser.close()

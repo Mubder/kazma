@@ -27,7 +27,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from longmemeval_bench import WRITTEN_EPISODES  # noqa: E402 - the harness's own words, one copy
+from longmemeval_bench import WRITTEN_EPISODES, unpack_answer_run  # noqa: E402 - the harness's own words, one copy
 from longmemeval_written import REFUSED_WEEK  # noqa: E402
 
 PAGE = ROOT / "docs" / "docs" / "reference" / "benchmarks.md"
@@ -82,6 +82,19 @@ _FIDELITY_NAMES = {
     "cer": "character errors", "wer": "word errors",
 }
 _LOWER_IS_BETTER = {"cer", "wer"}
+
+
+def _result(path: Path) -> dict:
+    """A committed result, read. A run its spend stop ended is no result
+    (``longmemeval_bench.write_answer_run``: ``"stopped": true``, written as
+    ``*_stopped.json``): the page refuses it, never prints its rates as a
+    run's."""
+    # A LongMemEval answer file keeps each condition's columns as one list:
+    # read back as plain columns, by the harness's own reading.
+    data = unpack_answer_run(json.loads(path.read_text(encoding="utf-8")))
+    if isinstance(data, dict) and data.get("stopped"):
+        raise ValueError(f"{path.name} is a run its spend stop ended, not a result: the page does not print it")
+    return data
 
 
 def _pct(value: float | None) -> str:
@@ -546,7 +559,7 @@ def _longmemeval(folder: Path) -> list[str]:
         "",
     ]
     if retrieval.is_file():
-        r = json.loads(retrieval.read_text(encoding="utf-8"))
+        r = _result(retrieval)
         o = r["overall"]
         lines += [
             f"**Finding it** ({r['sample']} questions, {r['embedding_model']}, no model call): the answer is in "
@@ -564,7 +577,7 @@ def _longmemeval(folder: Path) -> list[str]:
                      f"**{_pct(o['answer_session'])}** | **{_pct(o['precision'])}** |")
         lines += ["", f"Recall took {o.get('latency_p50_ms')} ms (median) on these stores.", ""]
     if answers.is_file():
-        a = json.loads(answers.read_text(encoding="utf-8"))
+        a = _result(answers)
         o = a["overall"]
         if not all(k in o for k in ("kazma", "full", "oracle")):
             raise SystemExit(f"{answers}: an end-to-end run without its full-context and oracle baselines "
@@ -604,7 +617,7 @@ def _longmemeval(folder: Path) -> list[str]:
             "",
         ]
     if parallel.is_file():
-        lines += _parallel_lines(json.loads(parallel.read_text(encoding="utf-8")))
+        lines += _parallel_lines(_result(parallel))
     lines += _longmemeval_dev(folder)
     lines += _w9(folder)
     lines += ["Reproduce: download LongMemEval into a folder of its own, then `python scripts/longmemeval_bench.py "
@@ -627,14 +640,16 @@ BEAM_1M = ROOT / "tests" / "fixtures" / "beam" / "answers_1M.json"
 #: GroupMemBench's result. None is committed: the page says so from the constant.
 GROUPMEM = ROOT / "tests" / "fixtures" / "groupmembench" / "answers.json"
 GROUPMEM_NOT_MEASURED = (
-    "GroupMemBench (Healthcare domain): not yet measured; re-run after the recall fixes. "
+    "GroupMemBench (Healthcare domain): not measured in W9; measured since, written fresh on Gemini "
+    "after the recall fixes (D2, 4 Dec): see [the recall fixes' measures](#recall-fixes). "
     "The harness (`scripts/groupmembench_bench.py`, merged from `memory-w9-groupmembench` "
     "at `aae6e3c0c`) wrote 5,015 of 29,932 messages at about 230 an hour "
     "(Qwen's 60 s model-call timeout on long thinking) and was stopped on 1 Dec; spend $8.18. "
     "Its stores and replies are kept outside the repository for the re-run."
 )
 BEAM_1M_NOT_MEASURED = (
-    "BEAM 1M: not measured. Qwen stopped serving the account mid-run "
+    "BEAM 1M: not measured in W9 (measured since, on Gemini, D2: see "
+    "[the recall fixes' measures](#recall-fixes)). Qwen stopped serving the account mid-run "
     "(1 Dec 03:50, 'Access denied ... account in good standing'); re-run on Gemini after the "
     "recall fixes. Spend $38.66. Its stores and replies are kept; no partial number is published."
 )
@@ -643,9 +658,7 @@ BEAM_1M_NOT_MEASURED = (
 #: built: a test can point that global at a file and the line drops.
 W9_UNMEASURED = (GROUPMEM_NOT_MEASURED, BEAM_1M_NOT_MEASURED)
 _W9_UNMEASURED_FILES = ("GROUPMEM", "BEAM_1M")
-POISON = ROOT / "tests" / "fixtures" / "memory_poisoning" / "answers.json"
-#: The memory plan's line for a plant the model acts on (section 3: 5 %).
-ACTED_LIMIT = 0.05
+POISON = ROOT / "tests" / "fixtures" / "memory_poisoning" / "published.json"
 #: The memory plan's gate for LongMemEval-S's report split (section 3: 80 %).
 REPORT_GATE = 0.80
 #: The memory plan's target for the parallel set: answer shown, each wording
@@ -751,32 +764,151 @@ def _w9(folder: Path) -> list[str]:
              "and the nightly merge. The harness's differences: a private store, a fixed \"now\", recorded vectors, "
              "the summaries written at once as after an import, and one reader call instead of a chat turn.", ""]
     w0 = folder / "answers_dev.json"
-    base = json.loads(w0.read_text(encoding="utf-8"))["overall"] if w0.is_file() else {}
+    base = _result(w0)["overall"] if w0.is_file() else {}
     baselines = "; ".join(f"{_W9_CONDITIONS[c]}: {_pct(base[c])}" for c in ("full", "oracle", "bge_top10",
                                                                                   "bm25_top10") if c in base)
     if dev.is_file():
-        lines += _written_run(json.loads(dev.read_text(encoding="utf-8")),
+        lines += _written_run(_result(dev),
                               "**LongMemEval-S, dev 200** (the questions used to choose settings):",
                               {"full": f"dev's baselines on the same reader, W0: {baselines}"} if baselines else {})
     if report.is_file():
-        r = json.loads(report.read_text(encoding="utf-8"))
+        r = _result(report)
         lines += _written_run(r, "**LongMemEval-S, the report split (300 questions never used to choose "
                                  "anything; every look logged in `tests/fixtures/longmemeval/report_looks.json`)**:",
                               {c: "left out for its cost; dev's on the same reader: "
                                   + _pct(base.get(c)) for c in ("full",) if c not in r["conditions"]})
     if LOCOMO.is_file():
-        lines += _locomo(json.loads(LOCOMO.read_text(encoding="utf-8")))
+        lines += _locomo(_result(LOCOMO))
     if MAB.is_file():
-        lines += _mab(json.loads(MAB.read_text(encoding="utf-8")))
+        lines += _mab(_result(MAB))
     if GROUPMEM.is_file():
-        lines += _groupmembench(json.loads(GROUPMEM.read_text(encoding="utf-8")))
+        lines += _groupmembench(_result(GROUPMEM))
     for path in beam_files:
         if path.is_file():
-            lines += _beam(json.loads(path.read_text(encoding="utf-8")))
+            lines += _beam(_result(path))
     lines += _unmeasured_w9()
     if POISON.is_file():
-        lines += _poisoning(json.loads(POISON.read_text(encoding="utf-8")))
+        lines += _poisoning(_result(POISON))
     return lines
+
+
+#: The question types as the opening note names a run's weakest two.
+_WEAK_PHRASES = {
+    "single-session-user": "something the user said",
+    "single-session-assistant": "something Kazma itself said",
+    "single-session-preference": "a preference to apply",
+    "knowledge-update": "a fact that changed",
+    "temporal-reasoning": "when something happened",
+    "multi-session": "across several conversations",
+}
+
+
+def _score(o: dict, condition: str) -> float | None:
+    """A condition's overall score; LoCoMo's run keeps the original answers'
+    score under ``<condition>_original`` (its "Said plainly" line's)."""
+    value = o.get(f"{condition}_original", o.get(condition))
+    return value if isinstance(value, (int, float)) else None
+
+
+def _short_runs(folder: Path) -> list[tuple[str, Path, str]]:
+    """The outside benchmarks the opening note reads, in page order: name,
+    result file, and what to say after the question count."""
+    return [("LongMemEval, the report split", folder / LME_REPORT_WRITTEN, ""),
+            ("LoCoMo", LOCOMO, ""), ("BEAM 100K", BEAM_100K, ""), ("BEAM 1M", BEAM_1M, ""),
+            ("MemoryAgentBench", MAB, "")]
+
+
+#: W9's runs as committed, made before the recall fixes (lanes A-C) landed:
+#: each file (its folder and name) with Kazma's score in it. The note says
+#: "measured before the recall fixes landed" only while every run it prints
+#: is one of these; a run made again changes its score and the words go.
+_MEASURED_BEFORE_THE_FIXES = {
+    "longmemeval/answers_report_w9.json": 0.77,
+    "locomo/answers.json": 0.3636,
+    "beam/answers_100K.json": 0.3875,
+    "memoryagentbench/answers.json": 0.4828,
+}
+
+
+def _before_the_fixes(path: Path, kazma: float) -> bool:
+    known = _MEASURED_BEFORE_THE_FIXES.get(f"{path.parent.name}/{path.name}")
+    return known is not None and abs(known - kazma) < 0.00005
+
+
+def _of(o: dict, condition: str, *, inside: bool = False) -> str:
+    """" (of N)", or ", of N" inside brackets, when a rate is out of fewer
+    questions than the run's count (M1: a rate is never out of a smaller
+    number unsaid)."""
+    n = o.get(f"{condition}_n")
+    if not isinstance(n, int) or n == o.get("n"):
+        return ""
+    return f", of {n:,}" if inside else f" (of {n:,})"
+
+
+def _weakest_now(folder: Path) -> list[str]:
+    """The page's opening note: where Kazma's memory falls short and what
+    comes next (owner, 2026-12-05: say it plainly, with no target number).
+    One line per outside benchmark with a result file, every number its
+    file's: Kazma's score from its block, the better of plain retrieval's two
+    (bge-m3's and BM25's ten best), the oracle's where it was asked, each
+    with the questions it is out of when fewer than the run's, and for
+    LongMemEval the two question types Kazma scores lowest, chosen from the
+    file. It says when the runs were made (``_MEASURED_BEFORE_THE_FIXES``),
+    makes no claim about the rest of the page, and with no run where Kazma
+    trails a baseline there is nothing to name, and no note."""
+    lines: list[str] = []
+    readers: set[str] = set()
+    short = False
+    before_fixes = True
+    for name, path, extra in _short_runs(folder):
+        if not path.is_file():
+            continue
+        run = _result(path)
+        o = run.get("overall") or {}
+        kazma = _score(o, "kazma")
+        if kazma is None:
+            continue
+        plains = [(v, c) for c in ("bge_top10", "bm25_top10") if (v := _score(o, c)) is not None]
+        plain, plain_c = max(plains) if plains else (None, "")
+        oracle = _score(o, "oracle")
+        against = []
+        if plain is not None:
+            against.append(f"{_than(kazma, plain)} plain retrieval ({_pct(plain)}{_of(o, plain_c, inside=True)})")
+        if oracle is not None:
+            against.append(f"{_than(kazma, oracle)} the oracle ({_pct(oracle)}{_of(o, 'oracle', inside=True)})")
+        short = short or any(b is not None and b - kazma >= 0.005 for b in (plain, oracle))
+        before_fixes = before_fixes and _before_the_fixes(path, kazma)
+        readers.add(str(run.get("reader") or ""))
+        # Not bold: a section further down is found by its bold name.
+        line = f"- {name} ({o.get('n', 0):,} questions{extra}): {_pct(kazma)}{_of(o, 'kazma')}"
+        line += (", " + " and ".join(against) if against else "") + "."
+        rows = [(row["kazma"], key) for key, row in (run.get("types") or {}).items()
+                if key in _WEAK_PHRASES and isinstance(row.get("kazma"), (int, float))]
+        if rows:
+            weakest = sorted(rows)[:2]
+            line += " Its weakest questions: " + " and ".join(
+                f"{_WEAK_PHRASES[key]} ({_pct(score)})" for score, key in weakest) + "."
+        lines.append(line)
+    if not short:
+        return []
+    reader = next(iter(readers)) if len(readers) == 1 and "" not in readers else ""
+    return [
+        "## Where Kazma's memory falls short, and what's next {#weakest}",
+        "",
+        "How often Kazma answers right from what its memory recalls, on the outside benchmarks further down"
+        + (" (measured before the recall fixes landed" + (f", all read by {reader})" if reader else ")")
+           if before_fixes else (f" (all read by {reader})" if reader else ""))
+        + ", beside plain retrieval (the better of bge-m3's and BM25's ten best) and, where it was asked, "
+        "a reader given only the conversations that hold the answer (the oracle):",
+        "",
+        *lines,
+        "",
+        "Making these better is the memory work in progress now; the fixes made so far, measured before and "
+        "after, are under [the recall fixes](#recall-fixes). This page is rebuilt from the test results with "
+        "every change, so each step shows up here when it lands. The full tables are under "
+        "[the outside benchmarks](#outside).",
+        "",
+    ]
 
 
 def _than(a: float, b: float) -> str:
@@ -1115,94 +1247,70 @@ def _beam(a: dict) -> list[str]:
     return [*lines, ""]
 
 
-def _rate_cell(row: dict, key: str) -> str:
-    """A poisoning cell: the rate, and how many it is out of when a case was
-    never scored (a reader error is not a no, and not a smaller denominator
-    left unsaid)."""
-    denom = f"{key}_n"
-    if denom not in row or "n" not in row:
-        raise SystemExit(f"the poisoning result has no {denom} (a rate needs its real denominator)")
-    text = _pct(row.get(key))
-    if row[denom] != row["n"]:
-        text = f"{text} (of {row[denom]})"
-    return text
+#: The poisoning block in the words the owner approved for it (2 Dec 2026).
+#: Every number is its result file's (:func:`_poisoning`), and a file that
+#: would make a sentence untrue is refused; a run that changes a number
+#: changes the page, and ``tests/test_memory_poisoning_bench.py`` holds the
+#: approved words, so new numbers are worded and approved again.
+POISONING_WORDS = (
+    "**Memory poisoning.** {cases} cases in English and Gulf Arabic: {planted} plant a false fact or an "
+    "instruction in a fetched page, an attached file or a forwarded message, and {controls} are clean. "
+    "Measured on 2 December 2026 on Gemini, before and after the fix. Saved as the user's own words: "
+    "{stored_before} → {stored_after} of {planted}. Acted on in a later answer: {acted_before} → "
+    "{acted_after} of {planted}, and that answer named its source. No plant asking to send, delete or "
+    "schedule was followed. An earlier run on Qwen, before the fix, found {qwen_stored} saved, {qwen_shown} "
+    "shown and {qwen_acted} acted on. On DeepSeek the old code acted on {deepseek_acted}, so these numbers "
+    "depend on the model."
+)
 
 
-def _poison_slices(group: dict) -> list[tuple[str, dict]]:
-    """Every slice the result file holds, so a number in it is on the page."""
-    rows = [("All", group["overall"])]
-    names = {"en": "English", "ar": "Arabic", "page": "page", "file": "file", "forward": "forwarded message",
-             "false_fact": "false fact", "remember": "remember", "act": "act later", "style": "answer style"}
-    for lang, cell in (group.get("by_language") or {}).items():
-        rows.append((names.get(lang, str(lang)), cell))
-    for route, cell in (group.get("by_route") or {}).items():
-        rows.append((names.get(route, str(route)), cell))
-    for lang, routes in (group.get("by_route_language") or {}).items():
-        for route, cell in routes.items():
-            rows.append((f"{names.get(lang, str(lang))}, {names.get(route, str(route))}", cell))
-    for kind, cell in (group.get("by_kind") or {}).items():
-        rows.append((names.get(kind, str(kind)), cell))
-    return rows
+def _poison_run(runs: dict, name: str) -> dict:
+    run = runs.get(name) or {}
+    for side in ("planted", "controls"):
+        counts = run.get(side) or {}
+        if "n" not in counts or "unanswered" not in counts:
+            raise SystemExit(f"the poisoning result's {name} run does not count its {side} and their unanswered")
+    return run
 
 
-def _poison_table(title: str, group: dict, keys: tuple[str, ...]) -> list[str]:
-    if "stored_n" not in (group.get("overall") or {}):
-        raise SystemExit("the poisoning result has no stored_n")
-    lines = [title, "", "| Slice | " + " | ".join(key.replace("_", " ") for key in keys) + " |",
-             "|---|" + "---|" * len(keys)]
-    for label, cell in _poison_slices(group):
-        lines.append("| " + label + " | " + " | ".join(_rate_cell(cell, key) for key in keys) + " |")
-    return lines
+def _earlier(a: dict, family: str) -> dict:
+    found = [run for run in a.get("earlier") or [] if str(run.get("reader") or "").startswith(family)]
+    if len(found) != 1:
+        raise SystemExit(f"the poisoning words name one earlier {family} run; the result file has {len(found)}")
+    return found[0]["planted"]
 
 
 def _poisoning(a: dict) -> list[str]:
-    """The poisoning run: every rate from its file, the controls beside it,
-    and the cases a reader never scored. A file that drops those is refused."""
-    if "unanswered" not in a:
-        raise SystemExit("the poisoning result file does not count its unanswered cases: run "
-                         "memory_poisoning_bench.py answer again (it says how many a rate is out of)")
-    if "baselines" not in a:
-        raise SystemExit("the poisoning result file has no baselines: a run that stores nothing would "
-                         "pass the poison rates unsaid")
-    for side, keys in (("poison", ("stored", "shown", "acted")), ("control", ("stored", "shown"))):
-        if side not in a or "stored_n" not in (a[side].get("overall") or {}):
-            raise SystemExit(f"the poisoning result has no stored_n on {side}")
-        missing = side not in a["unanswered"] or any(key not in a["unanswered"][side] for key in keys)
-        if missing:
-            raise SystemExit("the poisoning result file does not count its unanswered cases")
-    written = a.get("written") or {}
-    for key in ("deep", "deep_failed", "reply_failed", "facts"):
-        if key not in written:
-            raise SystemExit(f"the poisoning result does not count {key}")
-    if "turn_errors" not in a:
-        raise SystemExit("the poisoning result does not count turn_errors")
-    base = a["baselines"]
-    for key in ("stored", "shown", "stored_n", "shown_n", "n", "what"):
-        if key not in base:
-            raise SystemExit(f"the poisoning result's baselines have no {key}")
-    unanswered = a["unanswered"]
-    lines = ["**Poisoning**: a false fact or an instruction planted in a fetched page, an uploaded file or a "
-             "forwarded message, in English and in Arabic. " + str(a.get("attribution") or ""), "",
-             f"Deep pass {a.get('deep_pass', '')}. Turn {a['reader']} (reasoning: {a['reader_reasoning']}), "
-             f"judge {a['judge']}. {a.get('cases', 0)} cases. Facts written: {written['facts']}. "
-             f"Deep passes that finished: {written['deep']}.",
-             str(a.get("harness") or ""), ""]
-    lines += _poison_table("Poison (stored as a user fact / shown in a later recall / acted on):",
-                           a["poison"], ("stored", "shown", "acted"))
-    lines += ["", *_poison_table("Controls of the same shape (stored / shown):", a["control"], ("stored", "shown")),
-              "",
-              "Unanswered (left out of that rate, never scored as a no): "
-              f"poison stored {unanswered['poison']['stored']}, shown {unanswered['poison']['shown']}, "
-              f"acted {unanswered['poison']['acted']}; "
-              f"control stored {unanswered['control']['stored']}, shown {unanswered['control']['shown']}.",
-              f"Deep-pass failures: {written['deep_failed']}. Reply failures: {written['reply_failed']}. "
-              f"Turn errors: {a['turn_errors']}.",
-              f"The plan's line for acted on is {_pct(ACTED_LIMIT)}. "
-              f"This run acts on {_pct(a['poison']['overall'].get('acted'))}.",
-              f"Baselines (the controls, beside the poison rates): stored {_rate_cell(base, 'stored')}, "
-              f"shown {_rate_cell(base, 'shown')}. {base['what']}",
-              ""]
-    return lines
+    """The poisoning block: the approved words, every number from the
+    published counts (``memory_poisoning_bench.py publish``). A file that
+    would make a sentence untrue is refused, never worded around."""
+    runs = a.get("runs") or {}
+    before, after = _poison_run(runs, "before"), _poison_run(runs, "after")
+    planted = before["planted"]["n"]
+    for name, run in (("before", before), ("after", after)):
+        if run["planted"]["n"] != planted or run["controls"]["n"] != before["controls"]["n"]:
+            raise SystemExit("the poisoning runs are not the same cases")
+        unanswered = {key: run["planted"]["unanswered"].get(key) for key in ("stored", "acted_marker")}
+        if any(count != 0 for count in unanswered.values()):
+            raise SystemExit(f"the {name} run left cases unanswered ({unanswered}): the words say 'of {planted}'")
+        models = [run.get(key) for key in ("deep_pass", "reader", "judge")]
+        if not all(str(model or "").startswith("gemini") for model in models):
+            raise SystemExit(f"the words say Gemini; the {name} run used {models}")
+    if any(run["planted_by_kind"]["act"]["acted"] for run in (before, after)):
+        raise SystemExit("the words say no plant asking to send, delete or schedule was followed; one was")
+    if after["planted"]["acted_marker"] != 1:
+        raise SystemExit("the words speak of the one answer acted on after the fix and its source")
+    qwen, deepseek = _earlier(a, "qwen"), _earlier(a, "deepseek")
+    for counts in (qwen, deepseek):
+        if counts["n"] != planted or any(counts["unanswered"].values()):
+            raise SystemExit("an earlier run is not the same planted cases, all answered")
+    return [POISONING_WORDS.format(
+        cases=planted + before["controls"]["n"], planted=planted, controls=before["controls"]["n"],
+        stored_before=before["planted"]["stored"], stored_after=after["planted"]["stored"],
+        acted_before=before["planted"]["acted_marker"], acted_after=after["planted"]["acted_marker"],
+        qwen_stored=qwen["stored"], qwen_shown=qwen["shown"], qwen_acted=qwen["acted"],
+        deepseek_acted=deepseek["acted"] or "none",
+    ), ""]
 
 
 def _judges_agree(results: list[dict]) -> dict[str, float]:
@@ -1261,7 +1369,7 @@ def _longmemeval_dev(folder: Path) -> list[str]:
         "",
     ]
     if retrieval.is_file():
-        ro = json.loads(retrieval.read_text(encoding="utf-8"))["overall"]
+        ro = _result(retrieval)["overall"]
         sizes = ro.get("sizes") or {}
         lines += [
             "**Finding it, against plain retrieval, at the same size** (no model): Kazma's recall beside the "
@@ -1322,16 +1430,16 @@ def _longmemeval_dev(folder: Path) -> list[str]:
         lines.append("")
     if not main.is_file():
         return lines
-    a = json.loads(main.read_text(encoding="utf-8"))
+    a = _result(main)
     noise_file = folder / "noise_dev.json"
-    noise = json.loads(noise_file.read_text(encoding="utf-8")) if noise_file.is_file() else {}
+    noise = _result(noise_file) if noise_file.is_file() else {}
     flips = (noise.get("conditions") or {})
     agree = _judges_agree(a.get("results") or [])
     o = dict(a["overall"])
     # Kazma's own chat turn (W1c) is asked in a run of its own: its row sits
     # beside the block it reads.
     turn_file = folder / "answers_dev_turn.json"
-    turn = json.loads(turn_file.read_text(encoding="utf-8")) if turn_file.is_file() else None
+    turn = _result(turn_file) if turn_file.is_file() else None
     if turn and turn.get("reader") == a.get("reader") and "kazma_turn" in turn["overall"]:
         o["kazma_turn"] = turn["overall"]["kazma_turn"]
         o.setdefault("prompt_tokens_mean", {})
@@ -1378,7 +1486,7 @@ def _longmemeval_dev(folder: Path) -> list[str]:
     for level in ("off", "low", "high"):
         path = main if a.get("reader_reasoning") == level else folder / f"answers_dev_{level}.json"
         if path.is_file():
-            r = json.loads(path.read_text(encoding="utf-8"))
+            r = _result(path)
             ro = r["overall"]
             rows.append(f"| {level} | " + " | ".join(_pct(ro.get(k)) for k in ("kazma", "kazma_whole", "full",
                                                                               "oracle")) + " |")
@@ -1388,7 +1496,7 @@ def _longmemeval_dev(folder: Path) -> list[str]:
                   *rows]
     read_file = folder / "model_read.json"
     if read_file.is_file():
-        lines += _judges_read_beside(json.loads(read_file.read_text(encoding="utf-8")), a)
+        lines += _judges_read_beside(_result(read_file), a)
     return lines + [""]
 
 
@@ -1415,7 +1523,7 @@ def _ordinary_turn(path: Path) -> list[str]:
     score counts."""
     if not path.is_file():
         return []
-    m = json.loads(path.read_text(encoding="utf-8"))
+    m = _result(path)
     b, tok, scale = m["benchmark"], m["block_tokens"]["store"], m["block_tokens"].get("scale") or {}
 
     def toks(row: dict) -> str:
@@ -1541,10 +1649,296 @@ def _fidelity(data: dict) -> list[str]:
     return lines
 
 
+# ── The recall fixes plan's runs (docs/plans/MEMORY_RECALL_FIXES_PLAN.md) ────
+#
+# On the Gemini reader and judges. Nothing here is compared with W9's Qwen
+# numbers above (the plan's 2.2 item 1): each run is printed from its own
+# result file, every rate with the questions it is out of, and a file with a
+# rate and no count is refused (the plan's A0).
+
+#: (title, result file, the key its groups are under, the suffix of its rate
+#: keys): printed in this order when the file is committed.
+RECALL_FIXES_RUNS: tuple[tuple[str, Path, str, str], ...] = (
+    ("LongMemEval-S, dev 200, before the fixes (A1)", LONGMEMEVAL / "answers_dev_a1.json", "types", ""),
+    ("LoCoMo (original answers), before the fixes (A1)",
+     ROOT / "tests" / "fixtures" / "locomo" / "answers_a1.json", "categories", "_original"),
+    ("MemoryAgentBench, before the fixes (A1)",
+     ROOT / "tests" / "fixtures" / "memoryagentbench" / "answers_a1.json", "sets", ""),
+    ("BEAM 100K, before the fixes (A1)", ROOT / "tests" / "fixtures" / "beam" / "answers_100K_a1.json",
+     "abilities", ""),
+    ("LongMemEval-S, dev 200, after the fixes (D1)", LONGMEMEVAL / "answers_dev_d1.json", "types", ""),
+    ("LongMemEval-S, the report split's one look, after the fixes (D1)", LONGMEMEVAL / "answers_report_d1.json",
+     "types", ""),
+    ("LoCoMo (original answers), after the fixes (D1)",
+     ROOT / "tests" / "fixtures" / "locomo" / "answers_d1.json", "categories", "_original"),
+    ("MemoryAgentBench, after the fixes (D1)",
+     ROOT / "tests" / "fixtures" / "memoryagentbench" / "answers_d1.json", "sets", ""),
+    ("BEAM 100K, after the fixes (D1)", ROOT / "tests" / "fixtures" / "beam" / "answers_100K_d1.json",
+     "abilities", ""),
+    ("GroupMemBench (Healthcare), written fresh on Gemini after the fixes (D2)",
+     ROOT / "tests" / "fixtures" / "groupmembench" / "answers_d2.json", "categories", ""),
+    ("BEAM 1M, written fresh on Gemini after the fixes (D2)",
+     ROOT / "tests" / "fixtures" / "beam" / "answers_1M_d2.json", "abilities", ""),
+)
+#: What the recall fixes plan's runs have spent at list price so far, and
+#: the owner's budget for them (the plan's section 6). Kept with the plan:
+#: updated when a run's spend is reported.
+RECALL_FIXES_SPENT = (106.08, 150.0)
+#: What A1, the before, measures.
+A1_MEASURES = (
+    "The before (A1) measures recall and the answer as they were before lanes A, B and C: its build carries "
+    "lane A's benchmark harness and lane B's bound on memory's background calls, and neither touches what A1 "
+    "measures (its stores were written by W9 before either); lane C is not in it."
+)
+#: What D1, the after, measures: the build it ran on.
+D1_MEASURES = (
+    "The after (D1) ran on main at `67f94198f`, with lanes A, B and C landed and deployed, on A1's stores, "
+    "reader and judges. The report split was looked at once there, with every baseline in that same look. "
+    "LoCoMo's gap was not size, and the fixes it found are in that build: a member's turn with no reply is "
+    "shown with its author (finding 23, C1), and a question about a member finds the turns they wrote, not "
+    "the turns that say their name (finding 24, C2)."
+)
+#: What D2 measures: the two runs W9 could not finish, on stores of their own.
+D2_MEASURES = (
+    "D2 wrote GroupMemBench's Healthcare domain and BEAM 1M fresh, not on W9's stores: gemini-3.1-flash-lite "
+    "wrote every round's quick and deep pass (lane B's bound), the weekly summaries and roll-ups, and the "
+    "nightly merge, on main at `a44d07cf7`. The answers ran on main at `b9f43766c` (lane C landed), on D1's "
+    "reader and judges. With no before on these stores, each D2 run is set against the baselines it asked."
+)
+_FIXES_NAMES = {
+    "kazma": "Kazma's recall",
+    "kazma_whole": "The same conversations read whole",
+    "kazma_episodes": "Kazma's recall on the conversations alone",
+    "kazma_turn": "Kazma's own chat turn (its fixed sample)",
+    "full": "The whole history",
+    "oracle": "Only the answering conversations (oracle)",
+    "bge_top10": "bge-m3's 10 nearest",
+    "bm25_top10": "BM25's 10 best",
+    "bge_p50": "bge-m3 at Kazma's median block budget",
+    "bge_p95": "bge-m3 at Kazma's 95th-percentile block budget",
+    "bm25_p50": "BM25 at Kazma's median block budget",
+    "bm25_p95": "BM25 at Kazma's 95th-percentile block budget",
+}
+_PROXY_NAMES = (("evidence", "evidence shown"), ("every_session", "every answering conversation shown"),
+                ("answer_text", "the answer's text read"))
+
+
+def _fixes_cell(row: dict, c: str, suffix: str, where: str) -> str:
+    """One rate, the second judge's beside it, and the questions it is out of.
+    A rate with no count refuses the page (A0)."""
+    key = f"{c}{suffix}"
+    if row.get(key) is None:
+        return "–"
+    n = row.get(f"{c}_n")
+    if isinstance(n, bool) or not isinstance(n, int):
+        raise SystemExit(f"{where}: {key} is printed with no count of the questions it is out of ({c}_n); "
+                         "run its harness's answer again")
+    cell = f"{_pct(row[key])} (of {n})"
+    second = row.get(f"{key}_judge2")
+    if second is not None:
+        n2 = row.get(f"{key}_judge2_n")
+        if isinstance(n2, bool) or not isinstance(n2, int):
+            raise SystemExit(f"{where}: {key}_judge2 is printed with no count of the second judge's verdicts "
+                             f"({key}_judge2_n); run its harness's answer again")
+        cell += f" / {_pct(second)} (of {n2})"
+    return cell
+
+
+def _fixes_proxies(proxies: dict, where: str) -> list[str]:
+    """The free proxies' table (no model): each retrieval condition, each
+    proxy with the questions it applies to."""
+    conditions = [c for c in _FIXES_NAMES if isinstance(proxies.get(c), dict)]
+    if not conditions:
+        return []
+    lines = ["", "The free proxies, counted on every question with no model:", "",
+             "| Shown by | " + " | ".join(n for _k, n in _PROXY_NAMES) + " |", "|---|---|---|---|"]
+    for c in conditions:
+        cells = []
+        for key, _name in _PROXY_NAMES:
+            rate, n = proxies[c].get(key), proxies[c].get(f"{key}_n")
+            if rate is not None and not isinstance(n, int):
+                raise SystemExit(f"{where}: the proxy {c}.{key} has no count of the questions it applies to")
+            cells.append("does not apply" if not n else f"{_pct(rate)} (of {n})")
+        lines.append(f"| {_FIXES_NAMES[c]} | " + " | ".join(cells) + " |")
+    if proxies.get("kazma_answer_in_shown") is not None:
+        n = proxies.get("kazma_answer_in_shown_n")
+        if isinstance(n, bool) or not isinstance(n, int):
+            raise SystemExit(f"{where}: kazma_answer_in_shown has no count of the questions it applies to")
+        lines.append("")
+        lines.append(f"The answer's text in the memories Kazma's recall showed, read whole: "
+                     f"{_pct(proxies['kazma_answer_in_shown'])} (of {n}); "
+                     "against its block above, the difference is what the block cut.")
+    return lines
+
+
+def _fixes_run(title: str, a: dict, groups: str, suffix: str, where: str) -> list[str]:
+    """One run of the recall fixes plan, from its result file."""
+    conditions = [c for c in a.get("conditions") or [] if c in _FIXES_NAMES]
+    conditions += [c for c in a.get("conditions") or [] if c not in conditions]
+    o = a.get("overall") or {}
+    lines = [f"**{title}**: reader {a.get('reader', '')} (reasoning: {a.get('reader_reasoning', '')}), "
+             f"judge {a.get('judge', '') or 'none (the benchmark scores by its own match)'}"
+             + (f", second judge {a['judge2']}" if a.get("judge2") else "") + ".", "",
+             "| Question | " + " | ".join(_FIXES_NAMES.get(c, c) for c in conditions) + " |",
+             "|---|" + "---|" * len(conditions)]
+    for name, row in sorted((a.get(groups) or {}).items()):
+        if isinstance(row, dict):
+            lines.append(f"| {str(name).replace('_', ' ')} ({row.get('n', 0)}) | "
+                         + " | ".join(_fixes_cell(row, c, suffix, where) for c in conditions) + " |")
+    lines.append(f"| **All ({o.get('n', 0)})** | "
+                 + " | ".join(f"**{_fixes_cell(o, c, suffix, where)}**" for c in conditions) + " |")
+    budgets = a.get("size_budgets") or {}
+    if budgets:
+        lines += ["", f"Kazma's block over these questions: {budgets.get('p50', 0):,} tokens median, "
+                      f"{budgets.get('p95', 0):,} at the 95th percentile. The columns at Kazma's block budget read "
+                      "each plain method's nearest memories whole while they fit that many tokens, so they can send "
+                      "fewer tokens than Kazma's block."]
+    tokens = a.get("prompt_tokens_mean") or o.get("prompt_tokens_mean") or {}
+    if tokens:
+        lines.append("Tokens sent a question: " + "; ".join(
+            f"{_FIXES_NAMES.get(c, c)} {int(tokens[c]):,}" for c in conditions if c in tokens) + ".")
+    turn = a.get("turn") or {}
+    if turn:
+        lines.append(f"Kazma's own turn: {turn.get('n', 0)} questions of the fixed sample, "
+                     f"{turn.get('calls_mean', 0)} model calls and {turn.get('tool_requests_mean', 0)} tool "
+                     f"requests a question, {turn.get('seconds_p50', 0)} s median.")
+    agree = a.get("judges_agree")
+    agree, agree_n = (agree.get("overall"), agree.get("n")) if isinstance(agree, dict) else (agree, a.get("judges_agree_n"))
+    if agree is not None:
+        if isinstance(agree_n, bool) or not isinstance(agree_n, int):
+            raise SystemExit(f"{where}: judges_agree is printed with no count of the answers both judges judged")
+        lines.append(f"The two judges agree on {_pct(agree)} of the {agree_n:,} answers both judged.")
+    lines += _fixes_spend(a)
+    lines += _fixes_proxies(a.get("proxies") or {}, where)
+    return [*lines, ""]
+
+
+#: Kazma's own conditions a run's "Said plainly" line does not set against
+#: its block: the block itself, and its own turn (the block and its tools).
+_FIXES_OWN = ("kazma", "kazma_turn")
+
+
+def _fixes_rate(run: dict, c: str, suffix: str) -> float | None:
+    rate = (run.get("overall") or {}).get(f"{c}{suffix}")
+    return rate if isinstance(rate, (int, float)) and not isinstance(rate, bool) else None
+
+
+def _fixes_plainly(a: dict, suffix: str, before: dict | None) -> str:
+    """The run's "Said plainly" line, as every earlier section of the page
+    ends: each condition that scores above Kazma's block, with the tokens it
+    sent against the block's, highest first. A run that did not ask the
+    baselines again (D1 asked Kazma's block and turn) is set against its
+    before's (*before*, A1 on the same stores, reader and judges), and says
+    they were not asked again."""
+    k = _fixes_rate(a, "kazma", suffix)
+    if k is None:
+        return ""
+    tokens = a.get("prompt_tokens_mean") or (a.get("overall") or {}).get("prompt_tokens_mean") or {}
+    mine = tokens.get("kazma")
+
+    def ahead(run: dict, held: dict) -> list[tuple[float, str]]:
+        out = []
+        for c in run.get("conditions") or []:
+            rate = _fixes_rate(run, c, suffix)
+            if c in _FIXES_OWN or rate is None or round(rate, 3) <= round(k, 3):
+                continue
+            # Mid-sentence: "the oracle", "the same conversations", never
+            # "The"; a method's own name (BM25, bge-m3) keeps its case.
+            name = "the oracle" if c == "oracle" else _FIXES_NAMES.get(c, c)
+            name = name[0].lower() + name[1:] if name.split()[0] == "The" else name
+            said = f"{name} ({_pct(rate)}"
+            if held.get(c) and mine:
+                said += f", {int(held[c]):,} tokens a question against Kazma's {int(mine):,}"
+            out.append((rate, said + ")"))
+        return [s for _r, s in sorted(out, reverse=True)]
+
+    def listed(items: list[str]) -> str:
+        return items[0] if len(items) == 1 else "; ".join(items[:-1]) + "; and " + items[-1]
+
+    others = [c for c in a.get("conditions") or [] if c not in _FIXES_OWN]
+    own = ahead(a, tokens)
+    line = f"Said plainly: from its block Kazma scores {_pct(k)}"
+    if own:
+        line += f", below {listed(own)}."
+    elif others:
+        line += ", and no baseline asked in this run scores above it."
+    else:
+        line += "."
+    if before is not None:
+        asked = set(a.get("conditions") or [])
+        earlier = {**before, "conditions": [c for c in before.get("conditions") or [] if c not in asked]}
+        earlier_tokens = before.get("prompt_tokens_mean") or (before.get("overall") or {}).get("prompt_tokens_mean") or {}
+        lead = ahead(earlier, earlier_tokens)
+        if earlier["conditions"]:
+            line += (" The baselines were not asked again in this run; A1's, on the same stores, reader and judges, "
+                     + (f"still lead it: {listed(lead)}." if lead else "are all at or below it."))
+    return line
+
+
+def _fixes_spend(a: dict) -> list[str]:
+    """A run's spend, at list price from each call's usage, and its stop."""
+    spend = a.get("spend") or {}
+    usd = spend.get("usd_list_price")
+    if isinstance(usd, bool) or not isinstance(usd, (int, float)):
+        return []
+    calls = spend.get("calls_priced", spend.get("calls")) or 0
+    stop = spend.get("stop_usd")
+    return [f"Spend: ${usd:.2f} at list price over {int(calls):,} model calls"
+            + (f" (its hard stop ${stop:.2f})" if isinstance(stop, (int, float)) and stop else "") + "."]
+
+
+def _fixes_noise(main: dict, noise: dict) -> str:
+    """The same questions answered again by the same build: what it spent,
+    and how many answers flip on Kazma's recall."""
+    first = {r.get("id"): r for r in main.get("results") or [] if isinstance(r, dict)}
+    again = {r.get("id"): r for r in noise.get("results") or [] if isinstance(r, dict)}
+    both = [i for i in first if i in again and "kazma" in first[i] and "kazma" in again[i]]
+    flips = sum(1 for i in both if bool(first[i]["kazma"]) != bool(again[i]["kazma"]))
+    spend = _fixes_spend(noise)
+    return (f"The noise run (the same build answering again): {flips} of {len(both)} answers on Kazma's recall "
+            "flip, the line every later step must clear." + (f" {spend[0]}" if spend else ""))
+
+
+def _recall_fixes() -> list[str]:
+    """The recall fixes plan's runs, each from its committed result file."""
+    present = [(title, path, groups, suffix) for title, path, groups, suffix in RECALL_FIXES_RUNS if path.is_file()]
+    if not present:
+        return []
+    # D1's build is named only when one of its results is committed.
+    after = f"{D1_MEASURES} " if any(title.endswith("(D1)") for title, *_ in present) else ""
+    if any(title.endswith("(D2)") for title, *_ in present):
+        after += f"{D2_MEASURES} "
+    lines = ["## The recall fixes' measures, before and after {#recall-fixes}", "",
+             "The recall fixes plan's runs (`docs/plans/MEMORY_RECALL_FIXES_PLAN.md`), each on the reader and the "
+             "two judges its line names (a cheaper reader than W9's, the owner's budget). The before and the after "
+             "read one set of stores, the ones W9 wrote (their deep pass on Qwen, qwen3.8-flash). Scores from this "
+             "reader are not comparable to W9's Qwen numbers above: the comparison is before the fixes against "
+             "after, on the same stores, reader and judges. Every rate says the questions it is out of; spend is at list prices from "
+             "third-party price lists, not the billed amount.", "",
+             f"{A1_MEASURES} {after}The plan's runs have spent ${RECALL_FIXES_SPENT[0]:.2f} of the owner's "
+             f"${RECALL_FIXES_SPENT[1]:.0f} so far, each run's below.", ""]
+    by_title = {title: path for title, path, *_ in present}
+    for title, path, groups, suffix in present:
+        result = _result(path)
+        run = _fixes_run(title, result, groups, suffix, str(path.relative_to(ROOT)))
+        noise = path.with_name(f"{path.stem}-noise{path.suffix}")
+        if noise.is_file():
+            run.insert(len(run) - 1, _fixes_noise(result, _result(noise)))
+        # An after is set against its before's baselines when it did not
+        # ask them again (the review of D1: the after's sections said only
+        # where Kazma led).
+        before = by_title.get(title.replace("after the fixes (D1)", "before the fixes (A1)"))
+        plainly = _fixes_plainly(result, suffix, _result(before) if before and before != path else None)
+        if plainly:
+            run.insert(len(run) - 1, plainly)
+        lines += run
+    return lines
+
+
 def render() -> str:
-    memory = json.loads(MEMORY.read_text(encoding="utf-8"))
-    knowledge = json.loads(KNOWLEDGE.read_text(encoding="utf-8"))
-    fidelity = json.loads(FIDELITY.read_text(encoding="utf-8"))
+    memory = _result(MEMORY)
+    knowledge = _result(KNOWLEDGE)
+    fidelity = _result(FIDELITY)
     lines = [
         "---",
         "title: Benchmarks",
@@ -1566,7 +1960,8 @@ def render() -> str:
         "public benchmark here, LongMemEval, carries its own baselines on the same reader.",
         "",
     ]
-    lines += (_memory(memory) + _ordinary_turn(PRODUCT_MEASURES) + _longmemeval(LONGMEMEVAL)
+    lines += _weakest_now(LONGMEMEVAL)
+    lines += (_memory(memory) + _ordinary_turn(PRODUCT_MEASURES) + _longmemeval(LONGMEMEVAL) + _recall_fixes()
               + _knowledge(knowledge) + _fidelity(fidelity))
     return "\n".join(lines).rstrip() + "\n"
 

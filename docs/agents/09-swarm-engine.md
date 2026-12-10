@@ -78,7 +78,36 @@ compatibility. **All public API methods and constructors are unchanged.**
   not overlap. The slot is released when that write returns, before the
   write is marked done (`_release_admission_slot`); a cancelled write
   releases from its done callback so the slot cannot stay held. A new task
-  cannot start until that `completed_at` is stored. A refusal before a
+  cannot start until that `completed_at` is stored. An ending write that
+  fails (after its retries) still frees the slot -- a store that is away
+  never holds the limit -- and its row reads as running: the soak leaves it
+  out of the count and says it as an unsaved ending, never as one task more
+  (`swarm_soak.stored_intervals`, `unsaved_problems`, 2026-12-06).
+  **The soak counts what the engine enforced, never the wall clock**
+  (2026-12-06, root of "7 running at once, limit 6"): in prepush's Linux
+  container the wall clock stepped back about 2.8 s under load (the soak's
+  own log ran backwards), and a task admitted after the step was stamped
+  inside the span of one that had ended before it -- the store read 7 to 9
+  at once in 19 of 30 runs while the engine held 6. `started_at` and
+  `completed_at` are wall-clock times, so overlap read from them is not
+  admission. Two counts replace it, live and in `check_store`, neither
+  reading a clock: the soak's `SlotBook` records every slot the engines take
+  and give back (their `_active_tasks`, counted as `_at_capacity` counts,
+  PAUSED left out, across restarts, on the monotonic clock), and
+  `StoredRunning` counts the rows the store held as running at once in its
+  own commit order (`soak_status_log.seq`), leaving out an unsaved ending.
+  The second is the check for the d11aa27f9 class (a slot freed, then the
+  ending written): the slots never pass the limit there, the store does. A
+  slot given back while an ending write is already pending is said too. The
+  store's wall-clock peak and the clock's largest step back are reported,
+  not checked. Tests: a real engine whose wall clock steps back (the store's
+  times read over the limit, the slots and the stored order do not); the old
+  order on a real engine (slot freed, then the ending written: the slots say
+  nothing, the stored count says 7, live and after); a held ending write (the
+  slot stays until it lands); a real seventh slot; every change of the table
+  told; a ledger with no slots said. The engine's own watchdog
+  still reads the wall clock (`reap_stale_tasks`): a step forward of more
+  than a task's budget would reap it early. A refusal before a
   RUNNING row (`_store_refused`, a share refusal, a duplicate, a stop during
   admission) still drops the slot at once: nothing of this run was stored as
   running.
@@ -89,7 +118,11 @@ compatibility. **All public API methods and constructors are unchanged.**
   Active tab, the `kazma_active_tasks` gauge and the run list do too.
   `cancel_task` returns false and the watchdog does not reap it: those
   callers wrote "cancelled" or "timeout" over a success and told the user
-  the success was cancelled. The cap still counts the slot.
+  the success was cancelled. A run that is still going after the stop
+  grace is the same lie the other way: `cancel_task` records that unknown
+  ending and returns false, so a caller does not say the run was cancelled
+  (`tests/test_swarm_cancel_unstoppable.py`; the old `return True` is the
+  control). The cap still counts the slot.
   An exception while the ending is recorded releases the slot in
   `_finalize_task`'s `finally` (the id is recorded in `_endings_recorded`
   before the checkpoint close, the history, the chat delivery and the

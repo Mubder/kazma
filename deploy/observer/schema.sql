@@ -143,3 +143,17 @@ CREATE TABLE IF NOT EXISTS problem_reports (
 );
 CREATE INDEX IF NOT EXISTS problem_reports_time ON problem_reports (received_at);
 CREATE INDEX IF NOT EXISTS problem_reports_source ON problem_reports (source, received_at);
+
+-- What the owner did with each report (2026-12-04; src/reports.js): its
+-- status (new, seen, done), set from the reports page, and its top error's
+-- signature, by which the page groups reports of one fault. A table of its
+-- own, not columns on problem_reports: an ALTER TABLE would make applying
+-- this file a second time fail. A report kept before it has no row: it is
+-- "new", its signature read from its body.
+CREATE TABLE IF NOT EXISTS report_triage (
+  id         TEXT PRIMARY KEY,
+  signature  TEXT NOT NULL DEFAULT '',
+  status     TEXT NOT NULL DEFAULT 'new',
+  status_at  INTEGER
+);
+CREATE INDEX IF NOT EXISTS report_triage_signature ON report_triage (signature);

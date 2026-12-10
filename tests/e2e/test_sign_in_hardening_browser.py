@@ -172,8 +172,8 @@ def test_an_invitation_a_second_factor_and_a_session_ended(lang):
             gp.click("#second-factor-codes-kept")
             gp.locator("[data-second-factor-on]").wait_for(state="visible", timeout=20000)
             # Nothing of the owner's secret on a person's page.
-            assert not gp.locator("[data-install-secret-note]").is_visible()
-            assert not gp.locator("[data-second-factor-auto-login]").is_visible()
+            assert not gp.locator("[data-install-secret-note]").is_visible()  # never shown
+            assert not gp.locator("[data-second-factor-auto-login]").is_visible()  # never shown
 
             # ── A new browser: the password, then the code ───────────────
             fresh = browser.new_context()

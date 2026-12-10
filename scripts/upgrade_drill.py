@@ -199,12 +199,16 @@ def install(python: Path, wheel: Path, locked: Path | None, env: dict[str, str])
 class Server:
     """``kazma serve`` from the drill's environment, its output in a file."""
 
-    def __init__(self, python: Path, env: dict[str, str], cwd: Path, log: Path, port: int) -> None:
+    def __init__(self, python: Path, env: dict[str, str], cwd: Path, log: Path, port: int, *,
+                 suspended: bool = False) -> None:
+        """*suspended*: on Windows the process starts with its first thread
+        waiting (``CREATE_SUSPENDED``), for its caller to put it in a job and
+        resume it (``scripts/child_tree.py``)."""
         self.base = f"http://127.0.0.1:{port}"
         self.log = log
         flags: dict[str, Any] = {}
         if os.name == "nt":
-            flags["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            flags["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | (0x00000004 if suspended else 0)
         else:
             flags["start_new_session"] = True
         self._out = log.open("w", encoding="utf-8")

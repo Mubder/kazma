@@ -387,15 +387,18 @@ def _database_service_rows() -> list[tuple[str, str]]:
 
 
 def _second_lock_rows() -> list[tuple[str, str]]:
-    """Spaces' second lock on Postgres (S4-01): whether its role exists and
-    every Kazma table holds its rule, read from the catalog. Shown, never
-    counted, until the lock is armed: nothing uses it yet. Read-only."""
+    """Spaces' second lock on Postgres (S4-01): whether it is asked for
+    (``KAZMA_PG_ROW_SECURITY``), whether its role exists and every Kazma
+    table holds its rule, read from the catalog; then whether the running
+    Kazma armed it (:func:`_second_lock_running`). Not asked for, shown and
+    never counted. Asked for, what keeps the next start from arming it --
+    Spaces off, a missing role or rule -- is a warning (step 6). Read-only."""
     from kazma_core.db.backend import get_database_url, is_postgres
 
     url = get_database_url() or ""
     if not url or not is_postgres():
         return []
-    from kazma_core.db import row_security
+    from kazma_core.db import second_lock
     from kazma_core.spaces import identity
 
     try:
@@ -403,7 +406,57 @@ def _second_lock_rows() -> list[tuple[str, str]]:
     except identity.IdentityUnavailable:
         on = None
     state = {True: "Spaces is on", False: "Spaces is off", None: "the Spaces switch could not be read"}[on]
-    title = "the second lock is not armed"
+    running = _second_lock_running(url)
+    if not second_lock.wanted():
+        return [*_second_lock_found(url, state, f"the second lock is not asked for ({second_lock.SWITCH} is not "
+                                                "set here)"), running]
+    title = f"the second lock is asked for ({second_lock.SWITCH}=1): it arms at Kazma's next start"
+    if on is not True:
+        return [_line(WARN, title, f"{state}: it arms only once Spaces is on (kazma spaces migrate --switch-on)"),
+                running]
+    return [*_second_lock_found(url, state, title), running]
+
+
+#: Doctor's indent for a row's further lines (``_line``'s).
+_MORE = "\n         "
+
+
+def _second_lock_running(url: str) -> tuple[str, str]:
+    """Whether the running Kazma armed the second lock, in English and
+    Arabic (the catalog's words): read from the record the server keeps
+    (``second_lock.running_kazma``) -- the file and nothing else, never
+    the database. Armed and whole as kept, ok; not asked for here and not
+    armed, or nothing to read, shown only; otherwise a warning with why
+    (the People page's sentence for the same code)."""
+    from datetime import UTC, datetime
+
+    from kazma_core.db import second_lock
+    from kazma_ui.i18n import TRANSLATIONS, t
+
+    try:
+        running = second_lock.running_kazma(url)
+    except (OSError, ValueError):
+        running, why = second_lock.Running(None, "", 0.0), "settings.second_lock_now.unreadable"
+    else:
+        why = f"settings.people_pre_why.{running.reason}" if running.reason else ""
+    when = f"{datetime.fromtimestamp(running.at, UTC):%Y-%m-%d %H:%M} UTC" if running.at else ""
+    if running.armed:
+        title = "settings.second_lock_now.armed_missing" if running.reason else "settings.second_lock_now.armed"
+    elif running.armed is False:
+        title = "settings.second_lock_now.not_armed"
+    else:
+        title = "settings.second_lock_now.unknown"
+    quiet = (running.armed is None or running.reason == second_lock.OFF) and not second_lock.wanted()
+    status = OK if running.armed and not running.reason else INFO if quiet else WARN
+    said = [t(why, "en")] if why in TRANSLATIONS else []
+    said += [t(title, "ar", when=when), *([t(why, "ar")] if why in TRANSLATIONS else [])]
+    return _line(status, t(title, "en", when=when), _MORE.join(said))
+
+
+def _second_lock_found(url: str, state: str, title: str) -> list[tuple[str, str]]:
+    """One line: the role and the rules as the catalog has them."""
+    from kazma_core.db import row_security, second_lock
+
     try:
         import psycopg
     except ImportError:
@@ -419,7 +472,9 @@ def _second_lock_rows() -> list[tuple[str, str]]:
     rules = (f"{len(blocking)} difference(s) from its rules: python scripts/row_security.py check"
              if blocking else "every Kazma table holds its rule")
     who = f"the role {row_security.SPACE_ROLE}: {role}" if role else f"the role {row_security.SPACE_ROLE} is in place"
-    return [_line(INFO, title, f"{state}; {who}; {rules}")]
+    # Asked for, a missing piece keeps the next start from arming: counted.
+    status = WARN if second_lock.wanted() and (role or blocking) else INFO
+    return [_line(status, title, f"{state}; {who}; {rules}")]
 
 
 def _cloud_profile_rows() -> list[tuple[str, str]]:

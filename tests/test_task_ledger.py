@@ -164,10 +164,11 @@ def test_supervisor_wires_ledger_end_to_end() -> None:
 
 
 def test_task_ledger_tool_registered() -> None:
+    """The 2026-08-27 tool is gone. The plan tool is the writer now."""
     src = module_source(Path(__file__).resolve().parents[1]
         / "kazma-core" / "kazma_core" / "agent" / "tool_builtins.py")
-    assert src.count('"task_ledger_update"') >= 1
-    assert "DURABLE TASK LEDGER" in src
+    assert '"task_ledger_update"' not in src
+    assert "DURABLE TASK LEDGER" not in src
 
 
 # ── Post-clarify unlock (2026-08-27 live report: clarify → "proceed" →

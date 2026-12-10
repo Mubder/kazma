@@ -35,6 +35,7 @@ Every line below describes that setup.
 | Install Kazma as an app on a computer or phone (its own window and icon); while Kazma restarts the app shows a page that tries again by itself | Shipped — browsers install only from https or this computer | the browser's "Install app" / "Add to Home Screen" |
 | Spoken replies (text-to-speech) and speech input; click-to-play in web chat | Shipped | Settings → Voice |
 | Live two-way voice in the browser through LiveKit | Opt-in | `LIVEKIT_URL` + keys |
+| A side menu each person arranges: move pages between groups and inside one, rename a group, hide a page (Settings always stays), by drag and drop or with buttons a keyboard reaches; kept per account, so per person with Spaces; Reset brings the default back | Shipped | the sidebar → Arrange menu |
 | English and Arabic interface, full right-to-left layout; your words, the model's replies, names and server diagnostics are shown as written, each paragraph in its own language's direction (English left to right, Arabic right to left) in either interface | Shipped | every page, the login page included |
 
 ## Models
@@ -50,7 +51,8 @@ Every line below describes that setup.
 | The backup model is checked: Settings shows which provider would answer it, refuses one nothing serves, and suggests working ones | Shipped | Settings → System → Non-stop |
 | Best model per task for multi-agent workers; image questions go to a vision-capable model | Shipped | `models/selection.py`, `vision_capability.py` |
 | When a model fails over to another, you are told (page + banner) | Shipped | `observability/model_fallback.py` |
-| Token and cost per answer, each cost the model's own price or shown as unknown (you can set a model's price); a cost breaker that halts runaway spending | Shipped | chat footer, dashboard, Settings → Providers & Connectors → Models → Model prices |
+| The model's thinking text, shown in the web chat in its own "Thinking" block above the answer, for every model that sends it (a reasoning field, Anthropic's thinking, Bedrock's reasoning, a think block in the text); never part of the answer, memory or the chat apps, and kept with its chat | Shipped — off until switched on; chat apps show none | Settings → System → "Show the model's thinking in the chat" |
+| Token and cost per answer, each cost the model's own price or shown as unknown (you can set a model's price); a cost breaker that halts runaway spending | Shipped | chat footer, dashboard, Settings → Providers & Connectors → Models → Model details |
 
 ## Safety and control
 

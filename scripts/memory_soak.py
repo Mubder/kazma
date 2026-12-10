@@ -267,7 +267,7 @@ def _settled_turns(data_dir: Path) -> list[tuple[str, int, str]]:
 
 def _check(data_dir: Path, asked: dict[str, bool]) -> list[str]:
     """The invariants, read from the stores. Returns the violations."""
-    from kazma_core.memory.forget import question_sha
+    from kazma_core.memory.forget import question_shas
 
     problems: list[str] = []
     state = data_dir / "memory_state.db"
@@ -293,8 +293,10 @@ def _check(data_dir: Path, asked: dict[str, bool]) -> list[str]:
     finally:
         conn.close()
     kept_out = {key for key, turn, sha in ledger if turn == 0 and not sha}
+    # A forgotten question, under any number the chat gave it (2026-12).
+    forgotten_q = {(key, sha) for key, turn, sha in ledger if sha}
     for sid, turn, question in _settled_turns(data_dir):
-        if sid in kept_out or (sid, turn, question_sha(question)) in ledger:
+        if sid in kept_out or any((sid, sha) in forgotten_q for sha in question_shas(question)):
             continue
         rows = [r for r in held.get((sid, question), []) if r["tier"] != "forgotten"]
         if not rows:

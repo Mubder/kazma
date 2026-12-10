@@ -390,11 +390,8 @@ html[data-theme="light"] { color-scheme: only light; }
   background: color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
-/* Message reactions — was indigo */
-.reaction-btn.active {
-  background: var(--accent-subtle);
-  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-}
+/* Message reactions take their own colour (.msg-action.is-on in kazma.css).
+   An accent wash here painted Helpful and Not helpful the same hue. */
 
 /* Global search result kind chip — was indigo */
 .search-result-kind {
@@ -405,8 +402,12 @@ html[data-theme="light"] { color-scheme: only light; }
 
 /* ═══════════════════════════════════════════════════════════════════
    Chat as the product — immersive shell + composer dock + message craft
-   Rollback of this slice: remove .app-layout.is-chat rules. Templates
-   still work unstyled (G8).
+   The chat's layout lives here and is not optional: the page body's
+   column, the chat filling it, the composer's bound and the phone's height
+   are the .app-layout.is-chat rules below (A1). kazma.css gives
+   .chat-container no height of its own (2026-12-06), so removing these
+   rules leaves the chat with none. Only the look (A2 onward: the dock,
+   the bar, the message craft) can be rolled back on its own.
    ═══════════════════════════════════════════════════════════════════ */
 
 /* A1 — chat keeps the page header (operator decision 2026-08-27: the header
@@ -416,24 +417,43 @@ html[data-theme="light"] { color-scheme: only light; }
 .app-layout.is-chat .page-body {
   padding: 0;
   overflow: hidden;
+  overflow: clip;
   display: flex;
   flex-direction: column;
-}
-.app-layout.is-chat .chat-container {
-  height: 100%;
-  max-height: 100%;
-  margin: 0;
-  flex: 1;
   min-height: 0;
 }
+/* The chat fills the page body's column (2026-12-06, the owner's footer gap
+   in Edge): no height of its own, so a taller header (the space chooser,
+   the kind, the people count) or a banner above the body never leaves the
+   chat a size that is not the room left. */
+.app-layout.is-chat .chat-container {
+  margin: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* Its column never holds more than it shows: the transcript yields first;
+   on a short window the composer keeps at most 70% of the column and
+   scrolls inside itself. Before, the transcript's padding plus the composer
+   (its notices, the capacity bar wrapping as the turn's figures grew) could
+   outgrow the chat; the composer was cut off at the window's foot, and the
+   focus or the caret scrolled the clipped container, lifting the composer
+   and the session list off the foot. */
+.app-layout.is-chat .chat-main { min-height: 0; }
+.app-layout.is-chat .chat-input-area {
+  flex-shrink: 1;
+  min-height: 0;
+  max-height: 70%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 @media (max-width: 768px) {
-  .app-layout.is-chat .chat-container {
-    /* Header is back on chat (2026-08-27) — subtract its height like the
-    base mobile rule does, or the transcript over-fills and the composer
-    clips under .page-body's overflow:hidden. */
-    height: calc(var(--app-ivh, 100dvh) - var(--header-height) - var(--bottom-nav-height)) !important;
-    max-height: calc(var(--app-ivh, 100dvh) - var(--header-height) - var(--bottom-nav-height)) !important;
-  }
+  /* The room is the visible height (--app-ivh follows the soft keyboard,
+     app.js) less the fixed bottom dock; the header takes what it needs and
+     the chat fills the rest, never a height computed from an assumed
+     header height. */
+  .app-layout.is-chat { height: var(--app-ivh, 100dvh); }
+  .app-layout.is-chat .page-body { padding-bottom: var(--bottom-nav-height); }
 }
 
 /* A2/A3 — composer dock: model + ⋯ on a quiet row; capacity behind details */

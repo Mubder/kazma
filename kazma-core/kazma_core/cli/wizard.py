@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -63,17 +62,12 @@ class SkillInstallationWizard:
         return True
 
     def run_sync(self) -> bool:
-        """Synchronous wrapper around run()."""
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                import nest_asyncio
+        """Synchronous wrapper around run(), on a loop of its own wherever it
+        is called (``eventloop.run_coroutine_sync``). It patched a running
+        loop with nest_asyncio until 2026-12-05."""
+        from kazma_core.eventloop import run_coroutine_sync
 
-                nest_asyncio.apply()
-                return loop.run_until_complete(self.run())
-            return loop.run_until_complete(self.run())
-        except RuntimeError:
-            return asyncio.run(self.run())
+        return run_coroutine_sync(self.run(), name="kazma-skill-wizard")
 
     async def _execute_step(self, step: str) -> bool | None:
         """Execute a single wizard step. Returns False to cancel."""

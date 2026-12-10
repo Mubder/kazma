@@ -85,7 +85,7 @@ def drill(tmp_path, monkeypatch):
     monkeypatch.setenv("KAZMA_MEMORY_OPS_DB", str(tmp_path / "memory_ops.db"))
     monkeypatch.setattr("kazma_core.memory.embedder.get_embedder", lambda: None)
     monkeypatch.setattr("kazma_core.memory.embedder.encode_text_to_blob", lambda text: None)
-    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key: [key] if key else [])
+    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key, **_: [key] if key else [])
     monkeypatch.setattr(sb, "get_state_backend", lambda: backend)
     monkeypatch.setattr(sb, "is_state_primary", lambda cfg=None: True)
     monkeypatch.setattr(sb, "_this_install_id", lambda: "d" * 32)

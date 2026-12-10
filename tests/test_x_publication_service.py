@@ -19,7 +19,7 @@ def env(tmp_path, monkeypatch):
                   account_id="123", max_posts_per_day=2, max_posts_per_month=10,
                   max_mentions=2, max_cashtags=1, max_hashtags=4, max_chars=280,
                   duplicate_window_days=30, kill_switch=False)
-    state = {"cfg": cfg, "calls": [], "error": None, "wait": None}
+    state = {"cfg": cfg, "calls": [], "error": None, "wait": None, "entered": None}
     posts = ledger.XPostLedger(tmp_path / "posts.db")
     scheduled = schedule.XScheduledStore(tmp_path / "schedule.db")
     monkeypatch.setattr(config, "get_x_config", lambda: state["cfg"])
@@ -29,6 +29,8 @@ def env(tmp_path, monkeypatch):
     class Client:
         async def create_tweet(self, text, *, reply_to_id=""):
             state["calls"].append((text, reply_to_id))
+            if state["entered"] is not None:
+                state["entered"].set()
             if state["wait"]:
                 await state["wait"].wait()
             if state["error"]:
@@ -104,14 +106,36 @@ async def test_account_change_holds_approved_schedule(env):
     assert scheduled.get(result["id"]).status == "held"
 
 
+async def test_a_text_post_does_not_read_media_capability(env, monkeypatch):
+    service, _, _, _, state = env
+
+    def boom(_meta):
+        raise AssertionError("a text post checked media")
+
+    monkeypatch.setattr(service, "_media_hold", boom)
+    ok, result = await service.publish(text="Plain words", idempotency_key="plain")
+    assert ok and result["posted"] is True and state["calls"]
+
+    def hold(meta):
+        state["held"] = list(meta.get("media_ids") or [])
+        return "Media stays off until a capability check allows it."
+
+    monkeypatch.setattr(service, "_media_hold", hold)
+    ok, result = await service.publish(
+        text="A photo", idempotency_key="photo", metadata={"media_ids": ["m1"]},
+    )
+    assert not ok and result["outcome"] == "not_sent"
+    assert state["held"] == ["m1"]
+    assert "Media stays off" in result["error"]
+    assert len(state["calls"]) == 1
+
+
 async def test_cancellation_during_network_stays_unknown(env):
     service, store, _, _, state = env
+    state["entered"] = asyncio.Event()
     state["wait"] = asyncio.Event()
     task = asyncio.create_task(service.publish(text="Interrupted", idempotency_key="cancel"))
-    for _ in range(200):
-        if state["calls"]:
-            break
-        await asyncio.sleep(0.005)
+    await asyncio.wait_for(state["entered"].wait(), timeout=10)
     assert state["calls"]
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -140,6 +164,63 @@ def test_stale_outbox_ack_does_not_hide_new_transition(env):
     entry = store.outbox(tenant_id="default")[0]
     assert not store.finish_projection(entry["id"], tenant_id="default", expected_version=row["version"])
     assert store.outbox(tenant_id="default")
+
+
+def test_a_booked_repost_returns_the_cancel_id(env):
+    service, store, _, scheduled, _ = env
+    ok, result = service.schedule_repost(tweet_id="1999000000000000001", fire_at=time.time() + 120)
+    assert ok and isinstance(result["id"], int)
+    assert scheduled.get(result["id"]).operation_id == result["operation_id"]
+    assert service.cancel_schedule(result["id"])
+    assert store.get(result["operation_id"], tenant_id="default")["state"] == "cancelled"
+
+
+async def test_a_due_repost_asks_its_switch_and_the_live_cap(env, monkeypatch):
+    service, store, _, _, state = env
+    state["cfg"] = replace(state["cfg"], max_posts_per_day=1000, max_posts_per_month=1000)
+    tools: list[str] = []
+    real = service._work_scope
+
+    async def watch(tenant, booker="", *, tool=""):
+        tools.append(tool)
+        return await real(tenant, booker, tool=tool)
+
+    class Client:
+        async def repost_post(self, user_id, tweet_id):
+            state.setdefault("reposts", []).append(tweet_id)
+            return tweet_id
+
+        async def create_tweet(self, text, *, reply_to_id="", **_extra):
+            state.setdefault("posts", []).append(text)
+            return {"id": "9001"}
+
+    monkeypatch.setattr(service, "_work_scope", watch)
+    monkeypatch.setattr(service, "_client", lambda cfg: Client())
+    ok, post = service.schedule(text="A booked post", fire_at=time.time() + 90)
+    ok_repost, repost = service.schedule_repost(
+        tweet_id="1999000000000000002", fire_at=time.time() + 90)
+    assert ok and ok_repost
+    with store._connection() as conn:
+        conn.execute("UPDATE x_operations SET due_at = ? WHERE id IN (?, ?)",
+                     (time.time() - 1, post["operation_id"], repost["operation_id"]))
+    await service.fire_due_operations()
+    assert "x_schedule_post" in tools
+    assert "x_schedule_repost" in tools
+    assert state["reposts"] == ["1999000000000000002"]
+    # Booked while the cap still allows it. Lowering the cap after that
+    # stops the fire.
+    ok_held, held = service.schedule_repost(
+        tweet_id="1999000000000000003", fire_at=time.time() + 90)
+    assert ok_held, held
+    state["cfg"] = replace(state["cfg"], max_posts_per_day=0, max_posts_per_month=0)
+    state["reposts"] = []
+    with store._connection() as conn:
+        conn.execute("UPDATE x_operations SET due_at = ? WHERE id = ?",
+                     (time.time() - 1, held["operation_id"]))
+    await service.fire_due_operations()
+    row = store.get(held["operation_id"], tenant_id="default")
+    assert row["state"] == "awaiting_approval"
+    assert "1999000000000000003" not in state["reposts"]
 
 
 async def test_unbound_legacy_booking_is_held_not_redirected(env):

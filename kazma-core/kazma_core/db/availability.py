@@ -30,15 +30,20 @@ This module holds that fact once (plan A3):
 
 Only Postgres failures count: a locked SQLite file or a cancelled statement
 says nothing about whether the database server answers (:func:`is_outage`).
+Nor does work on a database that is not Kazma's, run by Kazma's own stores:
+under :func:`elsewhere` (the second lock's reference schema, made in a
+scratch database), their reports are not taken.
 """
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -214,6 +219,11 @@ _IDENTITIES_LOCK = threading.Lock()
 UNTOLD_FOR_SECONDS = 30.0
 #: Address -> the clock reading before which it is not read again.
 _UNTOLD: dict[str, float] = {}
+#: The addresses whose last identity read failed because their server did
+#: not answer (``is_outage``): told apart from a server that answered and
+#: would not say (S4-01 step 6: a memory store elsewhere that is down is its
+#: own outage, never a space refusal).
+_UNTOLD_AWAY: set[str] = set()
 
 
 def _first(cur: Any, sql: str) -> Any:
@@ -269,11 +279,26 @@ def server_identity(dsn: str, *, timeout: float = 5.0) -> tuple[str, str, str] |
         logger.debug("[db] a database's identity could not be read: %s", type(exc).__name__)
         with _IDENTITIES_LOCK:
             _UNTOLD[dsn] = _clock() + UNTOLD_FOR_SECONDS
+            if is_outage(exc):
+                _UNTOLD_AWAY.add(dsn)
+            else:
+                _UNTOLD_AWAY.discard(dsn)
         return None
     with _IDENTITIES_LOCK:
         _IDENTITIES[dsn] = found
         _UNTOLD.pop(dsn, None)
+        _UNTOLD_AWAY.discard(dsn)
     return found
+
+
+def identity_away(dsn: str | None) -> bool:
+    """Whether *dsn*'s identity was last not read because its server did not
+    answer (an outage of that server), as opposed to a server that answered
+    and could not tell. No I/O: what :func:`server_identity` last found."""
+    if not dsn:
+        return False
+    with _IDENTITIES_LOCK:
+        return dsn in _UNTOLD_AWAY and dsn not in _IDENTITIES
 
 
 def _same_identity(theirs: tuple[str, str, str], mine: tuple[str, str, str], *,
@@ -362,13 +387,36 @@ def now() -> float:
     return _clock()
 
 
+#: Why the work running now is on a database that is not Kazma's ("" when
+#: it is Kazma's own): set by :func:`elsewhere`, read by the two reports.
+#: A context variable, so the asyncio tasks a store starts inside see it.
+_elsewhere: contextvars.ContextVar[str] = contextvars.ContextVar("kazma_db_elsewhere", default="")
+
+
+@contextmanager
+def elsewhere(why: str) -> Iterator[None]:
+    """Kazma's own stores run here on a database that is not Kazma's (the
+    second lock's reference schema in a scratch database, S4-01 step 6): a
+    failure there says nothing about Kazma's database, and a success does
+    not end its outage. :func:`note_failure` and :func:`note_success` take
+    no report inside the block; the caller says what failed."""
+    token = _elsewhere.set(why or "another database")
+    try:
+        yield
+    finally:
+        _elsewhere.reset(token)
+
+
 def note_failure(kind: str, exc: BaseException | None = None, *, reason: str | None = None) -> bool:
     """Report a failure to reach Postgres. True when it counts as an outage.
 
     *kind* names who noticed (``pool``, ``settings``...), shown in the
     WARNING. *reason* is Postgres's own answer in words
-    (``postgres_pool.refusal_reason``), when the caller read one.
+    (``postgres_pool.refusal_reason``), when the caller read one. Inside
+    :func:`elsewhere` it is not Kazma's database: never an outage.
     """
+    if _elsewhere.get():
+        return False
     if reason is None and not is_outage(exc):
         return False
     start = 0
@@ -402,9 +450,9 @@ def note_success(kind: str, *, since: float | None = None) -> None:
 
     *since* is :func:`now` when the operation began: a statement that
     started before the outage and finished during it says nothing about the
-    database now, and is ignored.
+    database now, and is ignored. So is one inside :func:`elsewhere`.
     """
-    if _state.away_since is None:  # the common case, without the lock
+    if _state.away_since is None or _elsewhere.get():  # the common case, without the lock
         return
     with _lock:
         away_since = _state.away_since
@@ -501,6 +549,7 @@ def reset() -> None:
     with _IDENTITIES_LOCK:
         _IDENTITIES.clear()
         _UNTOLD.clear()
+        _UNTOLD_AWAY.clear()
 
 
 # ── the prober ───────────────────────────────────────────────────────────

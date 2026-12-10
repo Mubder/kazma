@@ -554,10 +554,12 @@ def parse_rich_blocks(body: str) -> list[dict[str, Any]]:
     return blocks
 
 
+# "_" never opens or closes emphasis inside a word (CommonMark), so
+# "config_read" or "max_iterations" stays whole (telegram_format, 2026-12-09).
 _INLINE_RE = re.compile(
-    r"\*\*(.+?)\*\*|__(.+?)__|"
+    r"\*\*(.+?)\*\*|(?<![\w_])__(?!\s)(.+?)(?<!\s)__(?![\w_])|"
     r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)|"
-    r"(?<!_)_(?!_)(.+?)(?<!_)_(?!_)|"
+    r"(?<![\w_])_(?![_\s])(.+?)(?<![_\s])_(?![\w_])|"
     r"`([^`]+)`|"
     r"\[([^\]]+)\]\(([^)]+)\)"
 )

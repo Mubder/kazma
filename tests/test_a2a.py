@@ -203,3 +203,22 @@ def test_the_endpoint_needs_sign_in_and_the_card_does_not() -> None:
 
     assert is_sensitive_path("/api/a2a") and not is_sensitive_path("/.well-known/agent-card.json")
     assert not role_allows("operator", "/api/settings/single", "PUT"), "switching it on is an administrator's"
+
+
+def test_cancel_stops_the_thread_the_task_runs_on(a2a, monkeypatch) -> None:
+    """The 3a-3f review (2026-12-08): cancel stopped ``a2a:<id>`` while the task
+    ran on ``a2a-<id>``, so the task's ledger and child runs were never stopped."""
+    from kazma_core.agent import task_stop
+
+    stopped: list[str] = []
+
+    async def _record(thread_id: str, **_kw) -> bool:
+        stopped.append(thread_id)
+        return True
+
+    monkeypatch.setattr(task_stop, "stop_task_and_children", _record)
+    a2a.calls["release"] = asyncio.Event()  # never set: the turn waits
+    task = _send(a2a.client, configuration={"blocking": False})["result"]
+    a2a.client.post("/api/a2a", json={"jsonrpc": "2.0", "id": 5, "method": "tasks/cancel",
+                                      "params": {"id": task["id"]}})
+    assert stopped == [f"a2a-{task['id']}"]

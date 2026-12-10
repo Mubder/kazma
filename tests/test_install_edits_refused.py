@@ -499,9 +499,9 @@ async def test_npm_in_the_install_folder_does_not_make_its_package_there(
     docker build's context, beside the code). Before its card too."""
     from kazma_core.safety.call_preflight import call_refusal
     from kazma_core.store_registry import install_reached_from, is_kazma_install_path
-    from kazma_skills.native.environment_bootstrapper import tools as bootstrapper
+    from kazma_core import host_programs
 
-    monkeypatch.setattr(bootstrapper.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(host_programs, "find", lambda name, *_a, **_k: f"/bin/{name}")
     for made in ("node_modules", "package.json", "package-lock.json"):
         assert is_kazma_install_path(install / made), made
     assert install_reached_from("npm", install) == install / "node_modules"
@@ -516,9 +516,9 @@ async def test_npm_in_the_install_folder_does_not_make_its_package_there(
 async def test_npm_still_installs_into_the_owners_own_package(install, ran, monkeypatch):
     """Control: a package of the owner's in the install's folder (npm stops
     at its package.json) and the sandbox (npm makes its package there)."""
-    from kazma_skills.native.environment_bootstrapper import tools as bootstrapper
+    from kazma_core import host_programs
 
-    monkeypatch.setattr(bootstrapper.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(host_programs, "find", lambda name, *_a, **_k: f"/bin/{name}")
     web = install / "web"
     web.mkdir()
     (web / "package.json").write_text("{}\n", encoding="utf-8")
@@ -533,9 +533,9 @@ async def test_npm_never_runs_a_packages_own_scripts(install, ran, monkeypatch):
     package's postinstall is node running code the model wrote, which no check
     reads). Every install passes --ignore-scripts before the packages, and a
     call may not name an option that turns them back on."""
-    from kazma_skills.native.environment_bootstrapper import tools as bootstrapper
+    from kazma_core import host_programs
 
-    monkeypatch.setattr(bootstrapper.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(host_programs, "find", lambda name, *_a, **_k: f"/bin/{name}")
     web = install / "web"
     web.mkdir()
     (web / "package.json").write_text("{}\n", encoding="utf-8")

@@ -186,7 +186,7 @@ def test_composer_survives_reload_and_mobile_bilingual_layout():
                     page.locator("#xr-mood-0").wait_for()
                     assert page.locator("#xr-mood-0").input_value() == "supportive"
                     assert page.locator("#xr-side-0").input_value() == "support"
-                    assert not page.locator("#xr-id-0").is_visible()
+                    assert not page.locator("#xr-id-0").is_visible()  # never shown
                     page.get_by_role("button", name="Advanced subject settings" if language == "en" else "إعدادات الموضوع المتقدمة", exact=True).click()
                     page.locator("#xr-scope-0").wait_for(state="visible")
                     assert page.locator("#xr-scope-0").is_visible()
@@ -216,7 +216,7 @@ def test_composer_survives_reload_and_mobile_bilingual_layout():
                     card.locator("input[id^='xr-target-']").fill(target)
                     card.locator("select[id^='xr-side-']").select_option("support")
                     card.locator("select[id^='xr-mood-']").select_option("professional")
-                    assert not card.locator("input[id^='xr-id-']").is_visible()
+                    assert not card.locator("input[id^='xr-id-']").is_visible()  # never shown
                     card.get_by_text("Customize language for this subject" if language == "en" else "تخصيص اللغة لهذا الموضوع", exact=True).click()
                     card.locator("select[id$='-language']").select_option(language)
                     with page.expect_response(lambda response: response.url.endswith("/api/x/reply") and response.request.method == "PUT") as policy_saved:

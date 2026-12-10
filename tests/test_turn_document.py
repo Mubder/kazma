@@ -169,6 +169,21 @@ def test_reasoning_merges_into_one_fold() -> None:
     assert grown["text"] == "Let me look. Found it."
 
 
+def test_a_stream_that_ends_with_the_answer_keeps_the_answer_out_of_thoughts() -> None:
+    """The checkpoint glues every hop, then the final text is the ending."""
+    from kazma_ui.turn_document import merge_parts, parts_from_stream, text_of
+
+    full = "First I check the date.\n\nNow I check the time again.\n\nIt is Tuesday."
+    final = "It is Tuesday."
+    parts = parts_from_stream(streamed=full, final=final)
+    assert text_of(parts) == final
+    thoughts = [p["text"] for p in parts if p.get("type") == "reasoning"]
+    assert thoughts == ["First I check the date.\n\nNow I check the time again."]
+    merged = merge_parts([{"type": "text", "text": full}], parts)
+    assert text_of(merged) == final
+    assert all(final not in p["text"] for p in merged if p.get("type") == "reasoning")
+
+
 def test_merge_displaced_text_becomes_reasoning() -> None:
     existing = [{"type": "text", "text": "let me pull the texts…"}]
     incoming = [{"type": "text", "text": "Posted all 4 Arabic tweets."}]
@@ -247,7 +262,10 @@ def test_chat_js_restores_cot_from_parts() -> None:
         / "chat.js"
     ).read_text(encoding="utf-8")
     assert "KazmaTurnDocument.activityForMessage" in chat
-    assert "KazmaTurnDocument.activityOf" in chat
+    # History paints through the turn document (fromMessage → renderTurn).
+    # activityOf is called on that document, as TD.activityOf.
+    assert "fromMessage" in chat
+    assert "activityOf(" in chat
     begin = chat.split("function beginTurn(opts)", 1)[1].split("\n  function ", 1)[0]
     assert "oldProg.remove()" not in begin
 
@@ -534,3 +552,31 @@ def test_chat_js_forwards_the_revision() -> None:
     assert src.count("rev: lastMsg.rev,") == hydrates, (
         "a hydrate event is built without forwarding the stored revision"
     )
+
+
+def test_a_final_after_a_tool_stays_after_it() -> None:
+    """The checkpoint answer is shorter than the stream.
+
+    Merging it used to rewrite the narration the last tool already
+    followed, so a reload drew that tool under the answer.
+    """
+    existing = [
+        {"type": "text", "text": "First I check the date.", "stretch": 0},
+        {"type": "tool", "name": "current_datetime", "call_id": "s1", "state": "done", "result": "ok"},
+        {"type": "text", "text": "Now I check the time again.", "stretch": 1},
+        {"type": "tool", "name": "current_datetime", "call_id": "s2", "state": "done", "result": "ok"},
+    ]
+    incoming = parts_from_stream(
+        streamed=(
+            "First I check the date.\n\nNow I check the time again.\n\nIt is Tuesday."
+        ),
+        final="It is Tuesday.",
+    )
+    merged = merge_parts(existing, incoming)
+    assert [(p["type"], p.get("text") or p.get("call_id")) for p in merged] == [
+        ("text", "First I check the date."),
+        ("tool", "s1"),
+        ("text", "Now I check the time again."),
+        ("tool", "s2"),
+        ("text", "It is Tuesday."),
+    ]

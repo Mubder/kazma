@@ -1088,8 +1088,9 @@ def _nodes_without_the_hold(builder: str, sources: dict[str, str]) -> list[str]:
 
 
 def _agent_sources() -> dict[str, str]:
-    return {p.name: p.read_text(encoding="utf-8")
-            for p in (REPO / "kazma-core" / "kazma_core" / "agent").glob("graph_*.py")}
+    agent_dir = REPO / "kazma-core" / "kazma_core" / "agent"
+    files = list(agent_dir.glob("graph_*.py")) + [agent_dir / "task_check.py"]
+    return {p.name: p.read_text(encoding="utf-8") for p in files if p.is_file()}
 
 
 def test_every_graph_node_holds_the_turn_to_her_own_keys() -> None:
@@ -1097,7 +1098,7 @@ def test_every_graph_node_holds_the_turn_to_her_own_keys() -> None:
     assert _nodes_without_the_hold(sources["graph_builder.py"], sources) == []
     builder = ast.parse(sources["graph_builder.py"])
     assert sum(getattr(c.func, "attr", "") == "add_node" for c in ast.walk(builder)
-               if isinstance(c, ast.Call)) == 3
+               if isinstance(c, ast.Call)) == 4
 
 
 def test_control_a_node_that_does_not_hold_is_found() -> None:

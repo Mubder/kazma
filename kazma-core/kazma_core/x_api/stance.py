@@ -55,12 +55,7 @@ __all__ = [
     "SUMMON_ALLOWLIST",
     "SUMMON_ANYONE",
     "mood_from_text",
-    "ClassifierUnavailable",
-    "no_match_detail",
     "implicit_voice_subject",
-    "implicit_summon_subject",
-    "side_from_summon",
-    "is_opinion_ask",
     "marker_in_text",
     "VOICE_SUBJECT_ID",
     "SUMMON_SUBJECT_ID",
@@ -78,7 +73,7 @@ def _classifier_failure(exc: BaseException) -> str:
     sentences stay; a provider's or a library's text (its endpoint, its
     answer) is logged by the caller and said here by kind only.
     """
-    if isinstance(exc, (ClassifierUnavailable, _InvalidDecision)):
+    if isinstance(exc, (_ClassifierUnavailable, _InvalidDecision)):
         return str(exc)[:200]
     if isinstance(exc, json.JSONDecodeError):
         return "the model's answer was not JSON"
@@ -87,7 +82,7 @@ def _classifier_failure(exc: BaseException) -> str:
     return f"the model call failed ({said})"
 
 
-class ClassifierUnavailable(Exception):
+class _ClassifierUnavailable(Exception):
     """The LLM classifier could not run — which is NOT "no match".
 
     Live, 2026-09-17: the poller found two real summons, the keyword pass
@@ -193,7 +188,25 @@ def implicit_voice_subject(*, mood: str = "dry") -> Subject:
     return Subject(id=VOICE_SUBJECT_ID, match=("*",), view=_VOICE_VIEW, mood=m)
 
 
-def implicit_summon_subject(*, side: str, mood: str = "dry") -> Subject:
+OBJECTIVE_SUBJECT_ID = "objective"
+
+
+def objective_subject(*, mood: str = "dry") -> Subject:
+    """The in-memory fallback when no named card matches.
+
+    Not a stored card. Callers record an empty subject id. Emoji may set
+    tone and must not set a side.
+    """
+    m = (mood or "dry").strip().lower()
+    if m not in MOODS:
+        m = "dry"
+    return Subject(
+        id=OBJECTIVE_SUBJECT_ID, match=(), view="", mood=m, side="",
+        target="", evidence_policy="opinion_only", allow_draft=True, allow_auto=False,
+    )
+
+
+def _implicit_summon_subject(*, side: str, mood: str = "dry") -> Subject:
     """No Settings card matched; the summoner set the side in the mention.
 
     Not a catch-all: stance check still runs. ``id`` is ``post`` so the
@@ -210,7 +223,7 @@ def implicit_summon_subject(*, side: str, mood: str = "dry") -> Subject:
     )
 
 
-def side_from_summon(text: str) -> str:
+def _side_from_summon(text: str) -> str:
     """Against/support from the mention: magic words first, then emoji.
 
     Declared subjects still win in :func:`classify`. This is only the
@@ -259,7 +272,7 @@ _QUESTION_EN = re.compile(
 )
 
 
-def is_opinion_ask(text: str) -> bool:
+def _is_opinion_ask(text: str) -> bool:
     """True when the mention is asking for a take, not voting a side.
 
     Live 2026-09-19: ``How er can make use of this into Kazma framework?``
@@ -345,6 +358,8 @@ class Subject:
     owner: str = ""
     change_reason: str = ""
     reply_style: dict[str, Any] = field(default_factory=dict)
+    #: Knowledge libraries for an Informative card. Empty on every other side.
+    libraries: tuple[str, ...] = ()
 
     def is_sided(self) -> bool:
         return self.side in _SIDES
@@ -531,7 +546,7 @@ def _parse_subjects(raw: Any) -> tuple[Subject, ...]:
 
     cards, _ = normalize_cards(raw)
     tuple_keys = ("match", "aliases", "exclusions", "exceptions", "hard_lines", "examples",
-                  "counterexamples", "allowed_moods", "required_checks")
+                  "counterexamples", "allowed_moods", "required_checks", "libraries")
     return tuple(Subject(**{key: tuple(value) if key in tuple_keys else value for key, value in card.items()})
                  for card in cards if card["id"] and (card["match"] or card["aliases"])
                  and ("*" in card["match"] or card["side"] or card["view"]))
@@ -667,9 +682,11 @@ def _keyword_hit(text: str, subjects: tuple[Subject, ...]) -> Subject | None:
     from kazma_core.x_api.routing import AmbiguousSubjectError, route_subject
 
     decision = route_subject(text, subjects)
-    if decision.state in ("ambiguous", "needs_review", "rejected"):
+    if decision.state in ("hold", "rejected"):
         raise AmbiguousSubjectError(decision)
-    return decision.selected
+    if decision.state == "ready":
+        return decision.selected
+    return None
 
 
 @x_model_call
@@ -710,7 +727,7 @@ async def _llm_pick(text: str, subjects: tuple[Subject, ...]) -> Subject | None:
         # another vendor (audit 2026-09-17, and measured live: 0/4).
         provider = await get_x_client("classification")
         if provider is None:
-            raise ClassifierUnavailable("No LLM provider is configured for X classification.")
+            raise _ClassifierUnavailable("No LLM provider is configured for X classification.")
         resp = await x_chat("classification",
             [{"role": "user", "content": prompt}],
             # A reasoning model emits reasoning before content; 16 tokens
@@ -738,7 +755,7 @@ async def _llm_pick(text: str, subjects: tuple[Subject, ...]) -> Subject | None:
         # NOT a no-match. Swallowing this told the operator their subject did
         # not fit a post the classifier never read.
         logger.warning("[x-reply] subject classifier could not run: %s", exc)
-        raise ClassifierUnavailable(_classifier_failure(exc)) from exc
+        raise _ClassifierUnavailable(_classifier_failure(exc)) from exc
 
     from kazma_core.x_api.routing import AmbiguousSubjectError, RoutingDecision, route_subject
 
@@ -791,7 +808,7 @@ async def classify(
     return None
 
 
-def no_match_detail(text: str, subjects: tuple[Subject, ...]) -> str:
+def _no_match_detail(text: str, subjects: tuple[Subject, ...]) -> str:
     """Name the keywords that were checked and found absent.
 
     "no declared subject matched" is true and unactionable — it does not say

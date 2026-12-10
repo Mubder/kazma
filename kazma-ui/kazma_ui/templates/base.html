@@ -21,6 +21,9 @@
     <meta name="kazma-space" content="{{ kazma_space() if kazma_space is defined else '' }}">
     <meta name="kazma-spaces-enforced" content="{{ '1' if (spaces_enforced is defined and spaces_enforced()) else '' }}">
     <meta name="kazma-account" content="{{ kazma_account() if kazma_account is defined else '' }}">
+    {# The person's spaces: a tab goes back to the space it remembers only
+       when it is one of them (space_scope.js, 2026-12-05). #}
+    <meta name="kazma-member-spaces" content="{{ kazma_member_spaces() if kazma_member_spaces is defined else '' }}">
     {# Whether this page may read the install's settings (the appearance, the
        active model, the providers, the voice settings): a member's page never
        asks a route the server refuses them. #}
@@ -63,10 +66,17 @@
     {# DS v5 "Abyss" — token remap + shell polish, loaded last so it wins.
        Rollback = delete this one line. #}
     <link rel="stylesheet" href="/static/css/kazma.v5.css?v={{ css_version() }}">
+    {# Resizable columns: the widths this browser keeps, applied here, before
+       the first paint, so no column opens at its default and jumps. #}
+    <script src="/static/js/modules/resizable_columns.js?v={{ js_version() }}"></script>
     {% block head %}{% endblock %}
     {% block head_extra %}{% endblock %}
 </head>
 <body>
+    {# The thin line in the colour of the people of this space (Spaces,
+       person colours): person_colours.js draws it once Spaces is enforced;
+       an install that does not enforce it never shows it. #}
+    <div id="person-line" class="person-line" hidden aria-hidden="true"></div>
     <div class="app-layout{% if active_page == 'chat' %} is-chat{% endif %}">
         {# Mobile nav backdrop — fades in when drawer is open (≤768px) #}
         <div class="sidebar-backdrop" x-show="mobileNavOpen" x-transition.opacity
@@ -307,6 +317,7 @@
     {# The page names its space on every call (Spaces S1-06). Before the
        auth guard and every other script that makes a request. #}
     <script src="/static/js/space_scope.js?v={{ js_version() }}"></script>
+    <script src="/static/js/person_colours.js?v={{ js_version() }}"></script>
     <script src="/static/js/auth-guard.js?v={{ js_version() }}"></script>
     {# Dates, times and numbers in the page's language (window.KazmaFormat). #}
     <script src="/static/js/locale_format.js?v={{ js_version() }}"></script>
@@ -326,6 +337,7 @@
       "imports": {
         "/static/js/modules/nav.js": "/static/js/modules/nav.js?v={{ js_version() }}",
         "/static/js/modules/dialog_guard.js": "/static/js/modules/dialog_guard.js?v={{ js_version() }}",
+        "/static/js/modules/resizable_columns.js": "/static/js/modules/resizable_columns.js?v={{ js_version() }}",
         "/static/js/modules/stores.js": "/static/js/modules/stores.js?v={{ js_version() }}",
         "/static/js/modules/search_pages.js": "/static/js/modules/search_pages.js?v={{ js_version() }}",
         "/static/js/modules/components.js": "/static/js/modules/components.js?v={{ js_version() }}",

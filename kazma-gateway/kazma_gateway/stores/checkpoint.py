@@ -24,8 +24,8 @@ from langchain_core.runnables import RunnableConfig
 from kazma_core.checkpoint_serde import kazma_checkpoint_serde
 from kazma_core.config_store import apply_sqlite_pragmas_async
 from kazma_core.spaces import threads as _threads
-from kazma_core.spaces.row_work import statements_of
-from kazma_core.spaces.scope import OWNER_SPACE_ID, current_scope, spaces_enforced
+from kazma_core.spaces.row_work import listing_space, statements_of
+from kazma_core.spaces.scope import OWNER_SPACE_ID, NoSpaceBound, current_scope, spaces_enforced
 from kazma_core.tenant_context import get_current_tenant_id
 from langgraph.checkpoint.base import (
     BaseCheckpointSaver,
@@ -131,13 +131,14 @@ class CheckpointManager(BaseCheckpointSaver):
         return (get_current_tenant_id() or "").strip() or None
 
     @staticmethod
-    async def _home(thread_id: str) -> str:
-        """The space a thread belongs to (``spaces.threads.thread_home``),
-        from memory when the record is known, else read in a thread."""
+    async def _home(thread_id: str) -> tuple[str, bool]:
+        """The space a thread belongs to and whether a record says so
+        (``spaces.threads.recorded_home``), from memory when the record is
+        known, else read in a thread."""
         known = _threads.known_space(thread_id)
         if known is not None:
-            return known
-        return await asyncio.to_thread(_threads.thread_home, thread_id)
+            return known, True
+        return await asyncio.to_thread(_threads.recorded_home, thread_id)
 
     async def _open(self, thread_id: str | None, *, write: bool = False) -> Any | None:
         """The saver of :meth:`_opened`, without its space."""
@@ -173,22 +174,58 @@ class CheckpointManager(BaseCheckpointSaver):
         """
         if not spaces_enforced():
             return await self._get_saver(), None
-        asked = self._asked_space()
         if not thread_id:
-            # A listing or a clear names no thread: the bound space's saver,
-            # and the owner's for install work that bound nothing (its door
-            # is the one it said, or none).
-            return await self._saver_of(asked or OWNER_SPACE_ID), asked
-        home = await self._home(str(thread_id))
+            # A listing or a clear names no thread: the space it said or is
+            # bound to (``row_work.listing_space``), its saver and its door;
+            # the install's door is None (the owner's file, or the shared
+            # table: a listing walks every space's, :meth:`alist`). Nothing
+            # said is refused (NoSpaceBound), never the owner's.
+            listed = listing_space()
+            return await self._saver_of(listed or OWNER_SPACE_ID), listed
+        asked = self._asked_space()
+        home, recorded = await self._home(str(thread_id))
         if asked is not None and asked != home:
             if write:
                 raise _threads.ThreadInAnotherSpace(
                     "this chat belongs to another space: its state can only be changed there"
                 )
-            logger.warning("[Checkpoint] a read of thread %s was refused: it is another space's",
-                           str(thread_id)[:12])
+            if await self._read_crosses(str(thread_id), home, recorded=recorded):
+                logger.warning("[Checkpoint] a read of thread %s was refused: it is another space's",
+                               str(thread_id)[:12])
             return None, None
         return await self._saver_of(home), home
+
+    async def _read_crosses(self, thread_id: str, home: str, *, recorded: bool) -> bool:
+        """Whether a refused read of *thread_id* reached another space's chat:
+        one recorded there (*recorded*: what :meth:`_home` read, never the
+        memo asked again -- a full memo is cleared, and a crossing was then
+        said at DEBUG; the S4-09 review), or one with no record (from before
+        Spaces, the owner's: N19) whose home already holds its state.
+
+        A thread with neither is a new chat of the asker's own space whose
+        first turn has not recorded it yet: the reads its request makes
+        before that turn (the card checks, the turn's messages) find nothing
+        either way, and are no crossing. Said as a WARNING on every first
+        turn of every member's chat, 556 times in a 28-minute soak (S4-09),
+        it drowned the real ones. Asked only on a refused read; a home that
+        cannot be read is said as a crossing."""
+        if recorded:
+            return True
+        from kazma_core.db.pg_helpers import store_errors
+
+        try:
+            saver = await self._saver_of(home)
+            with self._door(home):
+                held = await saver.aget_tuple({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})
+        except store_errors():  # unknown is said, never taken for a new chat
+            logger.warning("[Checkpoint] thread %s: its home's state could not be read", thread_id[:12],
+                           exc_info=True)
+            return True
+        if held is None:
+            logger.debug("[Checkpoint] thread %s has no record and no state yet: a new chat, read as empty",
+                         thread_id[:12])
+            return False
+        return True
 
     async def _saver_of(self, tenant_id: str) -> AsyncSqliteSaver:
         """The saver of one space: the shared table on Postgres (once Spaces
@@ -335,9 +372,15 @@ class CheckpointManager(BaseCheckpointSaver):
         saver, space = await self._opened(named)
         if saver is None:
             return
-        # A listing over every thread of a shared table shows a bound space
-        # its own threads only. The space's threads are asked once.
-        only = self._asked_space() if (named is None and self._filters_by_thread()) else None
+        if named is None and space is None and spaces_enforced() and not self._shared_table():
+            # The install's listing (a start's scan of cut turns): every
+            # space's file, not the owner's alone.
+            async for item in self._every_space(config, filter=filter, before=before, limit=limit):
+                yield item
+            return
+        # A listing over every thread of a shared table shows a space its
+        # own threads only. The space's threads are asked once.
+        only = space if (named is None and self._filters_by_thread()) else None
         if only is None:
             rows = saver.alist(config, filter=filter, before=before, limit=limit)
             async for item in self._each_in(rows, space):
@@ -355,6 +398,29 @@ class CheckpointManager(BaseCheckpointSaver):
             shown += 1
             if limit is not None and shown >= limit:
                 return
+
+    async def _every_space(self, config: Any, *, filter: dict[str, Any] | None, before: dict[str, Any] | None,
+                           limit: int | None) -> Any:
+        """Every space's checkpoints on SQLite, newest first: the owner's
+        file and each space's own that is there (none is made by a listing).
+        Each file's newest *limit* are read, then merged by checkpoint id
+        (uuid6: by time). For the install's door only."""
+        from kazma_core.paths import space_checkpoints_db
+        from kazma_core.spaces import identity
+
+        def _spaces() -> list[str]:
+            known = identity.read_registry().get("spaces") or {}
+            return [s for s in sorted(known) if s != OWNER_SPACE_ID and space_checkpoints_db(s).is_file()]
+
+        items: list[Any] = []
+        for space in [OWNER_SPACE_ID, *await asyncio.to_thread(_spaces)]:
+            saver = await self._saver_of(space)
+            async for item in saver.alist(config, filter=filter, before=before, limit=limit):
+                items.append(item)
+        items.sort(key=lambda item: str(((getattr(item, "config", None) or {}).get("configurable") or {})
+                                        .get("checkpoint_id") or ""), reverse=True)
+        for item in items[:limit] if limit is not None else items:
+            yield item
 
     @classmethod
     async def _each_in(cls, rows: Any, space: str | None) -> Any:
@@ -422,13 +488,12 @@ class CheckpointManager(BaseCheckpointSaver):
         A raw ``DELETE … ?`` against the Postgres pool is what made the
         dashboard clear-all route return 500 on a Postgres install.
         """
-        saver = await self._open(None, write=True)
+        saver, only = await self._opened(None, write=True)
+        if spaces_enforced() and only is None:
+            raise NoSpaceBound("clearing every chat is a space's act: the install's door clears none")
         tables = ("checkpoint_writes", "checkpoint_blobs", "checkpoints")
         if self._filters_by_thread():
             # One table, several spaces: only the bound space's threads go.
-            from kazma_core.spaces.scope import require_space_id
-
-            only = require_space_id()
             is_mine = await self._threads_of(only)
             mine = [t for t in await self._thread_ids(saver) if t and is_mine(t)]
             for thread_id in mine:
@@ -473,7 +538,10 @@ class CheckpointManager(BaseCheckpointSaver):
     @property
     def conn(self) -> Any:
         """Expose the underlying connection."""
-        tenant_id = get_current_tenant_id() or OWNER_SPACE_ID
+        if spaces_enforced():
+            tenant_id = listing_space() or OWNER_SPACE_ID  # nothing said: NoSpaceBound
+        else:
+            tenant_id = get_current_tenant_id() or OWNER_SPACE_ID
         if tenant_id == OWNER_SPACE_ID:
             return self._saver.conn if hasattr(self._saver, "conn") else None
         saver = self._tenant_savers.get(tenant_id)
@@ -520,12 +588,14 @@ class CheckpointManager(BaseCheckpointSaver):
 
         Only the root graph's checkpoints count (``checkpoint_ns = ''``).
         """
-        saver = await self._open(None)
+        saver, listed = await self._opened(None)
+        if spaces_enforced() and listed is None:
+            raise NoSpaceBound("the list of chats' checkpoints is a space's: the install's door lists none")
         saver_type = type(saver).__name__
 
         # ── Postgres backend ──────────────────────────────────────────
         if "Postgres" in saver_type:
-            if self._filters_by_thread() and (only := self._asked_space()) is not None:
+            if self._filters_by_thread() and (only := listed) is not None:
                 # One table, several spaces: the bound space's threads only,
                 # chosen by the statement itself.
                 own, ids = await asyncio.to_thread(_threads.space_threads, only)
@@ -544,7 +614,7 @@ class CheckpointManager(BaseCheckpointSaver):
             return []
         # One table, several spaces (never a SQLite install's own layout,
         # where each space has its file; kept so the rule is one rule).
-        only = self._asked_space() if self._filters_by_thread() else None
+        only = listed if self._filters_by_thread() else None
         try:
             if only is not None:
                 own, ids = await asyncio.to_thread(_threads.space_threads, only)
@@ -721,10 +791,10 @@ async def create_checkpoint_manager(
         raise ValueError(f"a checkpoint store is Postgres (as set up) or sqlite, not {backend!r}")
     if backend is None and use_postgres():
         try:
-            from kazma_core.checkpoints_pg import open_postgres_checkpointer
+            from kazma_core.checkpoints_pg import CHAT_APPS_POOL_MAX, open_postgres_checkpointer
             from kazma_core.db.backend import get_database_url
 
-            saver = await open_postgres_checkpointer(get_database_url() or "", max_size=10)
+            saver = await open_postgres_checkpointer(get_database_url() or "", max_size=CHAT_APPS_POOL_MAX)
             manager = CheckpointManager(saver)  # type: ignore[arg-type]
             logger.info(
                 "[Checkpoint] CheckpointManager using AsyncPostgresSaver (multi-replica)"

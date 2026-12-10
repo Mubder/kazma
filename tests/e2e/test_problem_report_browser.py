@@ -112,3 +112,65 @@ def test_the_report_dialog_shows_the_report_then_keeps_it(kazma) -> None:
         finally:
             browser.close()
     assert errors == [], errors
+
+
+def test_the_dialog_and_settings_say_a_report_went_to_kazmas_developers(kazma, monkeypatch) -> None:
+    """2026-12-04: the dialog said "Sent" and not to whom. A report sent to
+    Kazma's own inbox now says it went to Kazma's developers and names the
+    host, in English and Arabic; Settings -> System says where reports go."""
+    from playwright.sync_api import sync_playwright
+
+    from kazma_core.config_store import get_config_store
+    from kazma_core.support import problem_report
+
+    # The inbox itself is not reached: the send answers as Kazma's inbox does.
+    get_config_store().set("support.report_url", problem_report.DEFAULT_REPORT_URL, category="support")
+    monkeypatch.setattr(problem_report, "send", lambda report, **k: problem_report.SendResult(
+        True, "k7m2p9q4rt", host="status.kazma.ai", developers=True))
+    base = kazma
+    host = base.split("//", 1)[1].split(":", 1)[0]
+    errors: list[str] = []
+    expected = {
+        "en": ("Sent to Kazma's developers", "Problem reports now go to Kazma's developers"),
+        "ar": ("أُرسل إلى مطوّري Kazma", "تذهب بلاغات المشكلات الآن إلى مطوّري Kazma"),
+    }
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            for lang, (sent_words, settings_words) in expected.items():
+                ctx = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US")
+                if lang == "ar":
+                    ctx.add_cookies([{"name": "kazma-lang", "value": "ar", "domain": host, "path": "/"}])
+                pg = ctx.new_page()
+                pg.on("pageerror", lambda exc: errors.append(str(exc)))
+                pg.goto(base + "/", wait_until="domcontentloaded")
+                pg.locator("a.nav-link[href='/settings']").first.click()
+                pg.wait_for_function("location.pathname === '/settings'", timeout=15000)
+                pg.locator("#report-problem").click()
+                pg.locator("#report-dialog").wait_for(state="visible", timeout=10000)
+                pg.locator("#report-note").fill("The PDF of my notes came out empty")
+                pg.locator("#report-show").click()
+                pg.locator(".report-preview").wait_for(state="visible", timeout=60000)
+                pg.locator("#report-send").click()
+                result = pg.locator("#report-result")
+                result.wait_for(state="visible", timeout=60000)
+                said = result.inner_text()
+                assert sent_words in said and "status.kazma.ai" in said and "k7m2p9q4rt" in said, said
+                pg.keyboard.press("Escape")
+
+                pg.locator("button.settings-tab[role='tab']").nth(_tab_index(pg, "system")).click()
+                goes = pg.locator("#report-url-goes")
+                goes.wait_for(state="visible", timeout=20000)
+                line = goes.inner_text()
+                assert settings_words in line and "status.kazma.ai" in line, line
+                ctx.close()
+        finally:
+            browser.close()
+    assert errors == [], errors
+
+
+def _tab_index(pg, name: str) -> int:
+    """The index of the Settings tab whose click handler opens *name*."""
+    handlers = pg.locator("button.settings-tab[role='tab']").evaluate_all(
+        "els => els.map(e => e.getAttribute('@click') || '')")
+    return handlers.index(f"onTabChange('{name}')")

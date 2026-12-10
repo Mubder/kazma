@@ -93,6 +93,14 @@ KINDS: dict[str, KindSpec] = {spec.kind: spec for spec in (
         announced_by={"failed": "the memory.dead_letter ops alert"},
     ),
     KindSpec(
+        kind="chat_task",
+        adapter="kazma_core.runs.adapters.chat_task:ADAPTER",
+        label="Chat task", label_ar="مهمة محادثة",
+        source="task_ledgers.db (durable runtime task plans, step states, waits, and budget spend)",
+        tables=("task_ledgers",),
+        read_only=True,
+    ),
+    KindSpec(
         kind="maintenance",
         adapter="kazma_core.runs.adapters.maintenance:ADAPTER",
         label="Maintenance sweep", label_ar="صيانة دورية",
@@ -120,7 +128,6 @@ NOT_RUNS: dict[str, str] = {
     "memory_summary_periods": "which weeks were summarized; the work is a memory_task run",
     "procedural_dags": "learned tool procedures (memory content)",
     "reports": "security disclosure reports (documents, not work)",
-    "task_ledgers": "a chat's goal and plan steps; the work is its chat_turn run",
     "tool_effects": "tool invocation receipts inside a turn (the effect journal)",
     "x_audit_log": "the X API audit log",
     "x_replies": "auto-reply drafts waiting for the owner; publishing them is an x_post run",

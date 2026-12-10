@@ -13,26 +13,51 @@ fails (the whole output of each is in ``.pytest-tmp/prepush/``):
 * ``tests``   the test files near the change (they import, name or read a
   changed file, or are one; from git, against ``origin/main``), here, in
   ``scripts/fast_test.py``;
-* ``linux``   the same near files and every gate that reads the source
-  (``GATE_PATTERN``) on Linux, Python 3.11 and no psycopg, as CI's Tests job
+* ``linux``   the same near files, every gate that reads the source
+  (``source_gates``: itself, or through a script it names) and every gate
+  that reads a register (``register_gates``) on Linux, Python 3.11 and no psycopg, as CI's Tests job
   has them, in a container (``deploy/prepush/Dockerfile``) built once per
   ``uv.lock``; the source is copied in, not mounted. The gates read files,
   and a file read is what Windows is slow at: 327 files took 25 minutes here
   and 5 there (``--gates-here`` runs them here as well; ``--whole`` runs the
   whole suite there);
-* ``browser`` every file of ``tests/e2e``, several at a time, each a pytest
-  process of its own (``--near``: only those near the change);
+* ``browser`` the files of ``tests/e2e`` near the change, several at a time,
+  each a pytest process of its own; every one of them when the change
+  touches the web UI (``UI_ROOTS``) or ``--all-browsers`` is given
+  (``--near``: only the near ones, always);
 * ``ruff`` and ``bandit`` as ci.yml runs them, from the locked versions;
 * ``readme``  ``generate_metrics.py --check-readme``, the JavaScript syntax
   check and ``agents_md.py check``.
 
+Quiet (2026-12-02, the owner: "any pre-push and tests should be performed
+with less pc resources"). The machine's one setting -- the MAIN checkout's
+``.kazma/fast_test.json``, read through ``fast_test``'s own functions, so a
+worktree obeys it too -- or ``--cores N`` holds the whole run to C cores
+(``--cores 0``: every core, whatever the setting says). This process, and so
+every pytest, server and browser it starts, is held to ``max(2, C // 2)``
+of them (its CPU affinity); the Linux container gets the rest as its
+``--cpus`` (at least one). A part runs no more processes than its cores, and
+the budgets that assume the whole machine grow as ``fast_test``'s do
+(``fast_test.budget_factor``). With no setting, or outside its hours,
+nothing changes. See :class:`Quiet`.
+
+Per commit and per branch (2026-12-08, the owner: "It's incredibly waste to
+do 6 full pre-push on a task have 6 commits"). A commit in the middle of a
+branch gets ``--commit``: the near tests here (``COMMIT_NEAR_MINUTES`` of
+them), ruff and the readme part, a few minutes. The whole prepush runs once,
+on the branch's last commit, before it is handed over or pushed: a branch is
+merged whole, so its last commit is the one that has to pass.
+
 Usage::
 
-    python scripts/prepush.py                     # everything
+    python scripts/prepush.py                     # everything: once, on the branch's last commit
+    python scripts/prepush.py --commit            # the light check of a commit in the middle of a branch
     python scripts/prepush.py --near              # browser files near the change only
+    python scripts/prepush.py --all-browsers      # every browser file, whatever the change touches
     python scripts/prepush.py --whole             # the whole suite on Linux, not only the near files
     python scripts/prepush.py --only tests,linux  # a part
     python scripts/prepush.py --skip browser
+    python scripts/prepush.py --cores 0           # every core, whatever the machine's setting says
     python scripts/prepush.py --list              # what would run, and run nothing
 
 Exit code: 0 when every part that was asked for ran and passed; 1 when one
@@ -55,7 +80,9 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
+from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 REPO = Path(__file__).resolve().parent.parent
 if str(REPO / "scripts") not in sys.path:
@@ -66,7 +93,62 @@ PARTS = ("tests", "linux", "browser", "ruff", "bandit", "readme")
 LOG_DIR = REPO / ".pytest-tmp" / "prepush"
 
 #: A test file holding one of these reads the repository's own source.
-GATE_PATTERN = re.compile(r'ls-files|_test_sources|rglob\(|glob\("test_')
+#: ``"git", "grep"`` is a test that runs git grep over the checkout:
+#: tests/test_source_segment.py does, was never in the plan, and main went
+#: red on 2026-12-09 after two branches added a gate that read source the
+#: way it forbids.
+GATE_PATTERN = re.compile(r'ls-files|_test_sources|rglob\(|glob\("test_|"git",\s*"grep"')
+
+#: A test that names a script by its path (``scripts/x.py`` or
+#: ``"scripts" / "x.py"``). When that script reads the source, the test is a
+#: gate as well: tests/test_env_reference.py hands the scan to
+#: scripts/generate_env_reference.py, was never in the plan, and main went
+#: red on 2026-12-05 after a merge that added one reader of a variable.
+_SCRIPT_REF = re.compile(r'scripts/([A-Za-z0-9_]+\.py)|"scripts"\s*/\s*"([A-Za-z0-9_]+\.py)"')
+
+
+def source_gates(tests: dict[str, str], scripts: dict[str, str]) -> list[str]:
+    """The tests that read the repository's own source, themselves or through a script they name.
+
+    ``tests`` and ``scripts`` map a file name to its text; ``scripts`` holds
+    the files under ``scripts/``, keyed by their path from the repository.
+    """
+    scanning = {Path(n).name for n, t in scripts.items() if GATE_PATTERN.search(t)}
+    gates = []
+    for name, text in tests.items():
+        if GATE_PATTERN.search(text) or any((a or b) in scanning for a, b in _SCRIPT_REF.findall(text)):
+            gates.append(name)
+    return sorted(gates)
+
+
+#: A test holding one of these reads a register of AGENTS.md's "Declare what
+#: you add" table (tools, stores, routes, settings, alerts, sweeps, kinds of
+#: run, turn notes, shipped defaults, the Spaces cases). Such a test fails when
+#: something new is added and not declared, wherever the new thing lives, so
+#: it is near no changed file: a register named by hundreds of tests also
+#: scores too low to fit the near budget. Main's CI went red four times in
+#: the week of 2026-12-07 on the Spaces matrix, the feature grants, the shipped
+#: defaults and the Spaces part inventories after branches that passed prepush.
+REGISTER_PATTERN = re.compile(
+    r"\bTOOL_TIERS\b|\bTOOL_WRITES\b|\bspaces\.(?:features|tools)\b|\bspaces\s+import\s+(?:features|tools)\b"
+    r"|\bstore_registry\b|\bmemory_stores\b|\bKAZMA_PG_TABLES\b|\brow_security\b|\broute_scopes\b"
+    r"|\bsettings_restore\b|\bsettings_scope\b|\balert_catalog\b|\b_MAINTENANCE_SWEEPS\b"
+    r"|\bruns\.kinds\b|\bruns\s+import\s+kinds\b|\bturn_notes\b|\bconfig_defaults\b|\bshipped_defaults\b"
+    r"|\b_\w*space_cases\b|website-pages\.json")
+
+
+def register_gates(tests: dict[str, str]) -> list[str]:
+    """The tests that read a register a new tool, store, route or setting is declared in."""
+    return sorted(name for name, text in tests.items() if REGISTER_PATTERN.search(text))
+
+
+#: A change under one of these reaches the pages: every browser file runs.
+UI_ROOTS = ("kazma-ui/", "tests/e2e/")
+
+#: ``--commit``: the parts, and the measured minutes of near tests, of the
+#: light check a commit in the middle of a branch gets.
+COMMIT_PARTS = ("tests", "ruff", "readme")
+COMMIT_NEAR_MINUTES = 5.0
 
 #: How many at a time, measured on this machine (32 logical cores, 31 GB):
 #: docs/agents/testing-2-full-suite.md has the numbers. ``sized`` takes them
@@ -76,8 +158,20 @@ TEST_PROCESSES = 8
 BROWSER_PROCESSES = 8
 LINUX_PROCESSES = 8
 LINUX_WHOLE_PROCESSES = 14
+#: The Linux container's ``--cpus`` when nothing holds the run (:class:`Quiet`).
 LINUX_CPUS = 18
+
+#: Budgets, in seconds, that assume the whole machine: one browser test, one
+#: browser process, the tests part, preparing the container, the Linux run
+#: and the container's own life (a little longer), one of CI's quick
+#: commands. A run held to fewer cores grows each by ``fast_test.budget_factor``.
 E2E_TEST_TIMEOUT = 600
+E2E_PROCESS_TIMEOUT = 1800
+TESTS_TIMEOUT = 3600
+LINUX_PREPARE_TIMEOUT = 600
+LINUX_RUN_TIMEOUT = 5000
+LINUX_LIFETIME = 5400
+COMMAND_TIMEOUT = 1200
 
 #: A browser file longer than this (measured seconds) runs as several pytest
 #: processes, its tests dealt among them: one file of nine minutes decided how
@@ -90,7 +184,9 @@ SPLIT_BROWSER_SECONDS, SPLIT_BROWSER_WAYS = 200.0, 4
 TEST_GB, BROWSER_GB, LINUX_GB, LINUX_FILES_GB, LEFT_FREE_GB = 0.9, 0.8, 0.8, 2.0, 2.0
 
 #: Near tests are cut at this many measured minutes of one process (the
-#: nearest first); what is left is said and is CI's.
+#: nearest first); what is left is said and is CI's. A choice of files, not a
+#: time limit: the minutes are CI's, so a held run tests the same files, and
+#: its budgets, not this, grow.
 NEAR_MINUTES = 25.0
 
 IMAGE = "kazma-prepush"
@@ -106,16 +202,102 @@ LINUX_TMPFS = ("/tmp:exec,size=4g,mode=1777", "/work:exec,size=1g,mode=1777")
 LINUX_NOFILE = "nofile=65536:1048576"
 
 
-def sized(parts: list[str], whole: bool, available_gb: float) -> dict[str, int]:
-    """How many at a time each part runs in the memory that is free."""
+class Quiet(NamedTuple):
+    """The cores a run may use, and where they go.
+
+    ``cap`` is what the machine's setting or ``--cores`` allows (``cpus``
+    when nothing holds the run). ``host`` is this process and everything it
+    starts, held by its CPU affinity; ``container`` is the Linux container's
+    ``--cpus`` (``LINUX_CPUS`` when nothing holds the run, 0 when a held run
+    has no Linux part). ``source`` is where the cap comes from; ``note`` what
+    to say when the setting could not be read.
+
+    A NamedTuple, not a dataclass: the tests load this script by path without
+    registering it, and a dataclass looks its module up in ``sys.modules``."""
+
+    cpus: int
+    cap: int
+    host: int
+    container: int
+    source: str = ""
+    note: str = ""
+
+    @classmethod
+    def unheld(cls, cpus: int, note: str = "") -> Quiet:
+        return cls(cpus, cpus, cpus, LINUX_CPUS, "", note)
+
+    @property
+    def held(self) -> bool:
+        return self.cap < self.cpus
+
+    def host_factor(self) -> float:
+        """How much longer than at full speed work here may take."""
+        import fast_test
+
+        return fast_test.budget_factor(self.host, self.cpus) if self.held else 1.0
+
+    def container_factor(self) -> float:
+        """How much longer than at ``LINUX_CPUS`` the Linux run may take."""
+        import fast_test
+
+        return fast_test.budget_factor(self.container, LINUX_CPUS) if self.held else 1.0
+
+    def line(self) -> str:
+        split = f"host {self.host}, container {self.container}" if self.container else f"host {self.host}"
+        return f"[prepush] quiet: {self.cap} of {self.cpus} cores ({split}) -- {self.source}; --cores 0 for every core"
+
+
+def quiet_cores(cores: int | None, cpus: int, with_linux: bool, now: datetime | None = None) -> Quiet:
+    """How many of *cpus* cores the run may use, and where: ``--cores``
+    (*cores*; 0 is every core), else the machine's one setting, read by
+    ``fast_test`` (one reader, §35). Under a cap C this process takes
+    ``max(2, C // 2)`` and the Linux container the rest, at least one; a run
+    with no Linux part keeps all C here."""
+    import fast_test
+
+    if cores is not None:
+        cap, source, note = (cores if 0 < cores < cpus else cpus), f"--cores {cores}", ""
+    else:
+        cap, note = fast_test.scheduled_cores(fast_test.read_schedule(), cpus, now=now)
+        source = fast_test.schedule_label()
+    if cap >= cpus:
+        return Quiet.unheld(cpus, note)
+    host = max(2, cap // 2) if with_linux else cap
+    container = max(1, cap - host) if with_linux else 0
+    return Quiet(cpus, cap, host, container, source)
+
+
+def whole_machine() -> Quiet:
+    return Quiet.unheld(os.cpu_count() or 1)
+
+
+def hold(quiet: Quiet) -> Quiet:
+    """Hold this process -- and so every process it starts -- to *quiet*'s
+    host cores; every core, said, when the system refuses."""
+    import fast_test
+
+    if not quiet.held or fast_test.limit_to_cores(quiet.host):
+        return quiet
+    print(f"[prepush] could not hold the run to {quiet.host} cores; using all {quiet.cpus}", flush=True)
+    return Quiet.unheld(quiet.cpus)
+
+
+def sized(parts: list[str], whole: bool, available_gb: float, quiet: Quiet | None = None) -> dict[str, int]:
+    """How many at a time each part runs on the cores *quiet* leaves it and
+    in the memory that is free: under a cap the tests and the browser files
+    at most this process's cores, the Linux part at most the container's
+    CPUs, never below one."""
     full = {"tests": TEST_PROCESSES, "browser": BROWSER_PROCESSES,
             "linux": LINUX_WHOLE_PROCESSES if whole else LINUX_PROCESSES}
+    if quiet is not None and quiet.held:
+        cores = {"tests": quiet.host, "browser": quiet.host, "linux": quiet.container}
+        full = {p: max(1, min(n, cores[p])) for p, n in full.items()}
     each = {"tests": TEST_GB, "browser": BROWSER_GB, "linux": LINUX_GB}
     files = LINUX_FILES_GB if "linux" in parts else 0.0
     need = sum(full[p] * each[p] for p in full if p in parts)
     room = available_gb - LEFT_FREE_GB - files
     share = min(1.0, max(0.0, room / need)) if need else 1.0
-    return {p: max(2, int(full[p] * share)) for p in full}
+    return {p: min(full[p], max(2, int(full[p] * share))) for p in full}
 
 
 def available_gb() -> float:
@@ -174,7 +356,11 @@ def imports_this_checkout(python: Path) -> str:
 
 
 def lower_priority() -> None:
-    """Below a normal program; every process started from here inherits it."""
+    """Below a normal program; every process started from here inherits it.
+    The CPU class only, never the disk's: low I/O priority made SQLite-heavy
+    tests two times slower and timed a full run out (``fast_test.py``'s
+    ``_BACKGROUND_BOOTSTRAP`` has the measurements). Fewer cores is
+    :func:`hold`'s."""
     with contextlib.suppress(Exception):
         import psutil
 
@@ -421,11 +607,18 @@ def write_list(name: str, files: Iterable[str]) -> Path:
     return path
 
 
-def run_tests(part: Part, files: list[str], processes: int, near: Iterable[str] = ()) -> None:
+def run_tests(part: Part, files: list[str], processes: int, near: Iterable[str] = (), quiet: Quiet | None = None) -> None:
+    """The near tests here, in ``fast_test.py``. It is told the cores this
+    run decided on (``--cores 0`` when nothing holds it): reading the
+    schedule again, it would widen a ``--cores`` the operator gave, or this
+    process's own hold, to the schedule's."""
+    quiet = quiet or whole_machine()
     listing = write_list("tests.txt", files)
     code, output = run_logged([sys.executable, "-P", str(REPO / "scripts" / "fast_test.py"), "--files-from", str(listing),
                                "--chunks", str(processes), "--files-per-process", "40",
-                               "--durations-json", str(LOG_DIR / "tests-durations.json")], part.log)
+                               "--cores", str(quiet.host if quiet.held else 0),
+                               "--durations-json", str(LOG_DIR / "tests-durations.json")], part.log,
+                              timeout=TESTS_TIMEOUT * quiet.host_factor())
     judge(part, code, output, near, lambda ids: run_logged(
         [sys.executable, "-P", "-m", "pytest", *ids, *ALONE], part.log.with_name("tests-alone.log")))
 
@@ -443,15 +636,18 @@ def browser_units(name: str, seconds: float, python: str) -> list[list[str]]:
     return [ids[n::ways] for n in range(ways)]
 
 
-def run_browser(part: Part, files: list[str], processes: int) -> None:
+def run_browser(part: Part, files: list[str], processes: int, quiet: Quiet | None = None) -> None:
     """Each browser file in a pytest process of its own, several at a time.
 
     One that fails beside the others is run again alone, and both answers are
     said: CI runs a shard's files one after another, so what it does alone is
-    what CI will see."""
+    what CI will see. On a held run a test and a process get longer."""
     import ci_shards
     import fast_test
 
+    quiet = quiet or whole_machine()
+    factor = quiet.host_factor()
+    test_timeout, process_timeout = round(E2E_TEST_TIMEOUT * factor), E2E_PROCESS_TIMEOUT * factor
     seconds = ci_shards.load_table("e2e")
     units: list[tuple[str, list[str], float]] = []
     for name in files:
@@ -459,7 +655,7 @@ def run_browser(part: Part, files: list[str], processes: int) -> None:
         units += [(name if len(each) == 1 else f"{name} ({n} of {len(each)})", ids, seconds.get(name, 30.0) / len(each))
                   for n, ids in enumerate(each, 1)]
     units.sort(key=lambda unit: (-unit[2], unit[0]))
-    fast_test.THREADS_PER_PROCESS = 2
+    fast_test.THREADS_PER_PROCESS = max(1, min(2, quiet.host // max(1, processes))) if quiet.held else 2
     took: dict[str, float] = {}
     logs: dict[str, str] = {}
 
@@ -468,7 +664,7 @@ def run_browser(part: Part, files: list[str], processes: int) -> None:
         if _stopping.is_set():
             return 130
         started = time.monotonic()
-        code, log = fast_test.run_pytest([*ids, f"--timeout={E2E_TEST_TIMEOUT}"], 1800.0)
+        code, log = fast_test.run_pytest([*ids, f"--timeout={test_timeout}"], process_timeout)
         took[name], logs[name] = time.monotonic() - started, log
         with _processes_lock, open(part.log, "a", encoding="utf-8", newline="\n") as out:
             out.write(f"\n===== {name}: exit {code}, {took[name]:.0f} s =====\n{log}\n")
@@ -630,7 +826,14 @@ def send_file(docker: list[str], name: str, source: Path, target: str) -> str:
     return sent.stderr.decode(errors="replace") or "the copy failed" if sent.returncode else ""
 
 
-def run_linux(part: Part, files: list[str], processes: int, whole: bool = False, near: Iterable[str] = ()) -> None:
+def run_linux(part: Part, files: list[str], processes: int, whole: bool = False, near: Iterable[str] = (),
+              quiet: Quiet | None = None) -> None:
+    """The near files and the gates in a Linux container. On a held run the
+    container gets the cores the run leaves it (``--cpus``), its
+    ``fast_test.py`` is held to them as well (its threads and its budgets
+    follow), and the container lives, and the run may take, longer."""
+    quiet = quiet or whole_machine()
+    factor = quiet.container_factor()
     context = docker_context()
     if not context:
         part.failures = f"no Docker answers (contexts {', '.join(CONTEXTS)}); start Docker Desktop, or --skip linux"
@@ -647,10 +850,10 @@ def run_linux(part: Part, files: list[str], processes: int, whole: bool = False,
     try:
         # --rm and a bounded sleep: whatever happens here, it goes away.
         code, output = run_logged(docker(["run", "-d", "--rm", "--init", "--name", name, "--label", "io.kazma.prepush=run",
-                                   "--memory", memory, "--memory-swap", memory, "--cpus", str(LINUX_CPUS),
+                                   "--memory", memory, "--memory-swap", memory, "--cpus", str(quiet.container),
                                    "--cpu-shares", "256", "--pids-limit", "4096", "--ulimit", LINUX_NOFILE,
                                    *(word for mount in LINUX_TMPFS for word in ("--tmpfs", mount)),
-                                   tag, "sleep", "5400"]), part.log)
+                                   tag, "sleep", str(round(LINUX_LIFETIME * factor))]), part.log)
         if code:
             part.failures = "\n".join(output.splitlines()[-10:])
             return
@@ -665,7 +868,8 @@ def run_linux(part: Part, files: list[str], processes: int, whole: bool = False,
                    "git reset -q --hard FETCH_HEAD; rm /work/repo.bundle; mkdir -p .pytest-tmp; "
                    "pip install -q --no-deps --no-build-isolation --root-user-action=ignore -e .; "
                    "! python -c 'import psycopg' 2>/dev/null")
-        code, output = run_logged(docker(["exec", name, "sh", "-c", prepare]), part.log, timeout=600)
+        code, output = run_logged(docker(["exec", name, "sh", "-c", prepare]), part.log,
+                                  timeout=LINUX_PREPARE_TIMEOUT * factor)
         if code:
             part.failures = "the container could not be prepared:\n" + "\n".join(output.splitlines()[-15:])
             return
@@ -675,7 +879,8 @@ def run_linux(part: Part, files: list[str], processes: int, whole: bool = False,
             return
         code, output = run_logged(docker(["exec", "-w", "/work/kazma", name, "python", "scripts/fast_test.py",
                                    *([] if whole else ["--files-from", ".pytest-tmp/files.txt"]), "--chunks", str(processes),
-                                   "--files-per-process", "40"]), part.log, timeout=5000)
+                                   "--files-per-process", "40", *(["--cores", str(quiet.container)] if quiet.held else [])]),
+                                  part.log, timeout=LINUX_RUN_TIMEOUT * factor)
         part.failures = ""
         judge(part, code, output, near, lambda ids: run_logged(
             docker(["exec", "-w", "/work/kazma", name, "python", "-m", "pytest", *ids, *ALONE]),
@@ -717,14 +922,15 @@ def locked_tool(group: str, words: list[str]) -> list[str]:
     return ["uv", "run", "--isolated", "--frozen", "--only-group", group, "--python", sys.executable, *words]
 
 
-def run_commands(part: Part, commands: list[list[str]]) -> None:
+def run_commands(part: Part, commands: list[list[str]], factor: float = 1.0) -> None:
+    """*commands* at once; *factor* grows their budget on a held run."""
     problems = []
 
     def one(numbered: tuple[int, list[str]]) -> str:
         n, cmd = numbered
         log = part.log.with_name(f"{part.name}-{n}.log")
         log.unlink(missing_ok=True)
-        code, output = run_logged(cmd, log, timeout=1200)
+        code, output = run_logged(cmd, log, timeout=COMMAND_TIMEOUT * factor)
         return "" if code == 0 else f"$ {' '.join(cmd)}\n{output[-6000:]}"
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(commands))) as pool:
@@ -751,9 +957,16 @@ def plan_files(base: str, near_minutes: float) -> dict[str, list[str]]:
     if any(n.endswith(".js") for n in changed) and "tests/test_js_suites.py" in unit and "tests/test_js_suites.py" not in near:
         near.append("tests/test_js_suites.py")
     near, left = cut_to_budget(near, ci_shards.load_table("unit"), near_minutes * 60)
+    script_names = [n for n in git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "scripts").split("\0")
+                    if n.endswith(".py") and (REPO / n).is_file()]
     return {"changed": changed, "near": near, "left": left,
-            "gates": sorted(n for n, t in unit.items() if GATE_PATTERN.search(t)),
+            "gates": sorted({*source_gates(unit, read_texts(script_names)), *register_gates(unit)}),
             "browser": sorted(e2e), "browser near": near_tests(changed, e2e)}
+
+
+def touches_ui(changed: Iterable[str]) -> bool:
+    """Whether the change reaches the pages, so every browser file runs."""
+    return any(name.startswith(UI_ROOTS) for name in changed)
 
 
 def choose_parts(only: str | None, skip: str | None) -> list[str]:
@@ -772,18 +985,29 @@ def choose_parts(only: str | None, skip: str | None) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--base", default="origin/main", help="what the change is measured against")
+    ap.add_argument("--commit", action="store_true",
+                    help=f"the light check of a commit in the middle of a branch: {','.join(COMMIT_PARTS)}, "
+                         f"{COMMIT_NEAR_MINUTES:g} minutes of near tests; the whole prepush runs on the last commit")
     ap.add_argument("--near", action="store_true", help="only the browser files near the change")
+    ap.add_argument("--all-browsers", action="store_true",
+                    help="every browser file (default: every one when the web UI changed, else the near ones)")
     ap.add_argument("--only", default=None, metavar="PARTS", help=f"only these parts: {','.join(PARTS)}")
     ap.add_argument("--skip", default=None, metavar="PARTS", help="every part but these")
     ap.add_argument("--whole", action="store_true", help="the whole suite in the Linux container")
     ap.add_argument("--gates-here", action="store_true", help="the source-reading gates here as well as on Linux")
-    ap.add_argument("--near-minutes", type=float, default=NEAR_MINUTES,
-                    help="measured minutes of near tests, the nearest first (default %(default)s); the rest is CI's")
+    ap.add_argument("--near-minutes", type=float, default=None,
+                    help=f"measured minutes of near tests, the nearest first (default {NEAR_MINUTES:g}, "
+                         f"--commit {COMMIT_NEAR_MINUTES:g}); the rest is CI's")
     ap.add_argument("--processes", type=int, default=None, help="pytest processes of the tests part")
     ap.add_argument("--browsers", type=int, default=None, help="browser files at a time")
+    ap.add_argument("--cores", type=int, default=None,
+                    help="use at most this many CPU cores, 0 for all (default: the machine's setting in the main "
+                         "checkout's .kazma/fast_test.json, else all); split between here and the Linux container")
     ap.add_argument("--list", action="store_true", help="say what would run, and run nothing")
     args = ap.parse_args(argv)
-    parts = choose_parts(args.only, args.skip)
+    if args.near_minutes is None:
+        args.near_minutes = COMMIT_NEAR_MINUTES if args.commit else NEAR_MINUTES
+    parts = choose_parts(args.only or (",".join(COMMIT_PARTS) if args.commit else None), args.skip)
 
     python = find_python()
     prepare_environment(python)
@@ -808,15 +1032,27 @@ def main(argv: list[str] | None = None) -> int:
 def run_parts(args: argparse.Namespace, parts: list[str]) -> int:
     started = time.monotonic()
     lower_priority()
+    quiet = quiet_cores(args.cores, os.cpu_count() or 1, "linux" in parts)
+    if not args.list:
+        quiet = hold(quiet)
     plan = plan_files(args.base, args.near_minutes)
-    browser = plan["browser near"] if args.near else plan["browser"]
+    every_browser = args.all_browsers or (not args.near and touches_ui(plan["changed"]))
+    browser = plan["browser"] if every_browser else plan["browser near"]
     tests = sorted({*plan["near"], *(plan["gates"] if args.gates_here else [])})
     linux = sorted({*plan["near"], *plan["gates"]})
-    count = sized(parts, args.whole, available_gb())
+    count = sized(parts, args.whole, available_gb(), quiet)
     count = {**count, "tests": args.processes or count["tests"], "browser": args.browsers or count["browser"]}
     print(f"[prepush] {len(plan['changed'])} files changed against {args.base}: {len(plan['near'])} test files near them, "
-          f"{len(plan['gates'])} source gates, {len(browser)} browser files; parts: {', '.join(parts)}", flush=True)
+          f"{len(plan['gates'])} source and register gates, {len(browser)} browser files; parts: {', '.join(parts)}", flush=True)
+    if quiet.held or quiet.note:
+        print(quiet.line() if quiet.held else f"[prepush] {quiet.note}", flush=True)
     print("[prepush] at a time: " + ", ".join(f"{p} {n}" for p, n in count.items() if p in parts), flush=True)
+    if "browser" in parts and not every_browser:
+        print(f"[prepush] browser: the {len(browser)} files near the change; the web UI did not change "
+              f"({', '.join(UI_ROOTS)}), so the rest is CI's (--all-browsers for every one)", flush=True)
+    if args.commit:
+        print("[prepush] --commit: the light check of one commit; run the whole prepush once, "
+              "on the branch's last commit", flush=True)
     if plan["left"] and not args.whole:
         print(f"[prepush] {len(plan['left'])} more test files refer to the change and are left to CI "
               f"(--near-minutes {args.near_minutes:g}): {', '.join(plan['left'][:5])}...")
@@ -833,14 +1069,16 @@ def run_parts(args: argparse.Namespace, parts: list[str]) -> int:
     shutil.rmtree(LOG_DIR, ignore_errors=True)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     py = sys.executable
+    slower = quiet.host_factor()
     work = {
-        "tests": lambda p: run_tests(p, tests, count["tests"], plan["near"]),
-        "linux": lambda p: run_linux(p, linux, count["linux"], args.whole, plan["near"]),
-        "browser": lambda p: run_browser(p, browser, count["browser"]),
-        "ruff": lambda p: run_commands(p, [locked_tool("lint", c) for c in ci_commands("lint", "ruff")]),
-        "bandit": lambda p: run_commands(p, [locked_tool("scan", c) for c in ci_commands("security", "bandit")]),
+        "tests": lambda p: run_tests(p, tests, count["tests"], plan["near"], quiet),
+        "linux": lambda p: run_linux(p, linux, count["linux"], args.whole, plan["near"], quiet),
+        "browser": lambda p: run_browser(p, browser, count["browser"], quiet),
+        "ruff": lambda p: run_commands(p, [locked_tool("lint", c) for c in ci_commands("lint", "ruff")], slower),
+        "bandit": lambda p: run_commands(p, [locked_tool("scan", c) for c in ci_commands("security", "bandit")], slower),
         "readme": lambda p: run_commands(p, [[py, "-P", "scripts/generate_metrics.py", "--check-readme"],
-                                             [py, "-P", "scripts/check_js_syntax.py"], [py, "-P", "scripts/agents_md.py", "check"]]),
+                                             [py, "-P", "scripts/check_js_syntax.py"], [py, "-P", "scripts/agents_md.py", "check"]],
+                                         slower),
     }
     empty = {"tests": not tests, "browser": not browser}
 

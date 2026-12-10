@@ -6,6 +6,13 @@ GET    /api/workspaces              — list all registered workspaces
 POST   /api/workspaces/create       — create a new workspace on the filesystem
 POST   /api/workspaces/switch       — switch to a different workspace dynamically
 POST   /api/workspaces/delete       — unregister (+ optional on-disk delete)
+GET    /api/workspaces/projects-folder       — the projects folder and its repos
+POST   /api/workspaces/projects-folder       — keep another projects folder
+POST   /api/workspaces/projects-folder/move  — make it the workspace (one click)
+
+The projects folder (``kazma_core.workspace.projects_folder``) is where Kazma
+creates and clones projects; a new workspace with no path is a folder in it,
+and no workspace is ever inside Kazma's own install (``root_policy``).
 """
 
 from __future__ import annotations
@@ -13,13 +20,14 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from kazma_core.errors import described_error, validation_error
+from kazma_core.errors import described_error, refusal_message, validation_error
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +42,18 @@ __all__ = [
 # ── Pydantic models ────────────────────────────────────────────────────
 
 class WorkspaceCreateRequest(BaseModel):
-    """Request body for creating/registering a workspace."""
+    """Request body for creating/registering a workspace. With no *path*, a
+    new folder for *name* in the projects folder; *init_git* makes it a git
+    repository (a new project)."""
     name: str
-    path: str
+    path: str = ""
+    init_git: bool = False
+
+
+class _ProjectsFolderRequest(BaseModel):
+    """The projects folder to keep (empty: the default)."""
+
+    path: str = Field(default="", max_length=1024)
 
 
 class WorkspaceSwitchRequest(BaseModel):
@@ -55,12 +72,21 @@ class WorkspaceDeleteRequest(BaseModel):
 
 
 def _clone_base_dirs() -> list[Path]:
-    """Directories where cloned/user workspaces are allowed to be wiped."""
+    """Directories where cloned/user workspaces are allowed to be wiped: the
+    projects folder (where clones and new projects land), and where clones
+    landed before it: ``~/kazma-repos`` and the folder the retired
+    ``KAZMA_CLONE_DIR`` names (the 538b42073 review, L7)."""
     bases: list[Path] = []
-    env = os.environ.get("KAZMA_CLONE_DIR", "").strip()
-    if env:
-        bases.append(Path(env).expanduser().resolve())
+    from kazma_core.workspace.projects_folder import ProjectsFolderRefused, projects_folder
+
+    try:
+        bases.append(projects_folder())
+    except (OSError, RuntimeError, ProjectsFolderRefused) as exc:
+        logger.warning("[workspaces] the projects folder could not be read: %s", type(exc).__name__)
     bases.append((Path.home() / "kazma-repos").resolve())
+    retired = os.environ.get("KAZMA_CLONE_DIR", "").strip()
+    if retired:
+        bases.append(Path(retired).expanduser().resolve())
     # Optional extra allow-root for custom layouts
     allow = os.environ.get("KAZMA_WORKSPACE_ROOT", "").strip()
     if allow:
@@ -120,7 +146,7 @@ def _is_safe_to_delete_files(root: Path) -> tuple[bool, str]:
 
     return (
         False,
-        "path is outside ~/kazma-repos (and KAZMA_CLONE_DIR / KAZMA_WORKSPACE_ROOT); "
+        "path is outside the projects folder (and ~/kazma-repos / KAZMA_WORKSPACE_ROOT); "
         "unregister without delete_files, or move the clone under the allowlist",
     )
 
@@ -167,6 +193,7 @@ def create_workspaces_router() -> APIRouter:
         Request body::
 
             {"name": "My New Project", "path": "g:/GitHubRepos/my-new-project"}
+            {"name": "My New Project", "init_git": true}   # in the projects folder
         """
         raw_name = body.name.strip()
         raw_path = body.path.strip()
@@ -174,7 +201,21 @@ def create_workspaces_router() -> APIRouter:
         if not raw_name:
             raise HTTPException(status_code=422, detail="Workspace name must not be empty.")
         if not raw_path:
-            raise HTTPException(status_code=422, detail="Workspace path must not be empty.")
+            # A new project: a folder of its own in the projects folder.
+            from kazma_core.workspace import projects_folder as pf
+
+            try:
+                raw_path = str(pf.new_project_dir(raw_name))
+            except pf.ProjectsFolderRefused as exc:
+                raise HTTPException(status_code=409, detail=refusal_message(exc)) from None
+            except ValueError:
+                # Its code lets the page word it in the reader's language
+                # (``workspace.err_bad_folder_name``), as the clone's does.
+                return JSONResponse({"detail": "That name cannot be a folder name.", "code": "bad_folder_name"},
+                                    status_code=422)
+            except OSError as exc:
+                raise HTTPException(status_code=500, detail=described_error(
+                    "The projects folder could not be made", exc)) from None
         # Before resolve()/makedirs(): each would connect to the host a
         # network path names (workspace/remote_paths).
         from kazma_core.workspace.remote_paths import remote_path_reason
@@ -214,6 +255,15 @@ def create_workspaces_router() -> APIRouter:
         except Exception as exc:
             logger.error("[workspaces] Failed to create workspace directory: %s", exc)
             raise HTTPException(status_code=500, detail="Failed to create workspace directory.") from exc
+
+        if body.init_git and not (resolved_path / ".git").exists():
+            from kazma_core.workspace.projects_folder import init_repository
+
+            try:
+                init_repository(resolved_path)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise HTTPException(status_code=500, detail=described_error(
+                    "git init did not run in the new folder", exc)) from None
 
         from kazma_core.stores import get_workspace_store
         try:
@@ -297,8 +347,8 @@ def create_workspaces_router() -> APIRouter:
 
             {"workspace_id": "...", "delete_files": true}
 
-        Safety: on-disk delete is limited to paths under ``~/kazma-repos``
-        (or ``KAZMA_CLONE_DIR`` / ``KAZMA_WORKSPACE_ROOT``). Never deletes
+        Safety: on-disk delete is limited to paths inside the projects
+        folder (or ``~/kazma-repos`` / ``KAZMA_WORKSPACE_ROOT``). Never deletes
         home, drive roots, process cwd, or a tree whose pyproject is Kazma.
         """
         ws_id = (body.workspace_id or "").strip()
@@ -395,6 +445,64 @@ def create_workspaces_router() -> APIRouter:
             "files_deleted": files_deleted,
             "active_workspace": active,
             "active_workspace_id": active["id"] if active else None,
+        })
+
+    # ------------------------------------------------------------------
+    # The projects folder (kazma_core.workspace.projects_folder)
+    # ------------------------------------------------------------------
+
+    @router.get("/projects-folder")
+    def get_projects_folder() -> JSONResponse:
+        """The projects folder: where it is, the default, its problem (a code
+        the page words), the repos in it, the other registered workspaces,
+        and whether the active workspace is inside Kazma's install."""
+        from kazma_core.workspace.projects_folder import describe
+
+        try:
+            return JSONResponse({"status": "ok", **describe()})
+        except (OSError, RuntimeError) as exc:
+            raise HTTPException(status_code=500, detail=described_error(
+                "The projects folder could not be read", exc)) from None
+
+    @router.post("/projects-folder")
+    def set_projects_folder(body: _ProjectsFolderRequest) -> JSONResponse:
+        """Keep another projects folder (empty: the default). Refused, with
+        the reason's code, for a folder inside Kazma's install, one holding
+        it, or Kazma's data folder. The active workspace stays as it is."""
+        from kazma_core.workspace import projects_folder as pf
+
+        try:
+            folder = pf.save(body.path.strip() or str(pf.default_folder()))
+        except pf.ProjectsFolderRefused as exc:
+            return JSONResponse({"status": "refused", "problem": exc.code,
+                                 "error": refusal_message(exc)}, status_code=422)
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=described_error(
+                "The projects folder could not be made", exc)) from None
+        return JSONResponse({"status": "ok", **pf.describe(), "folder": str(folder)})
+
+    @router.post("/projects-folder/move")
+    def move_projects_folder(body: _ProjectsFolderRequest) -> JSONResponse:
+        """The one-click move: the projects folder (*path*, else the default)
+        becomes the active workspace, and the workspaces inside Kazma's install
+        are unregistered. Never moves or deletes a file."""
+        from kazma_core.workspace import projects_folder as pf
+
+        try:
+            moved = pf.move_to(body.path.strip() or None)
+        except pf.ProjectsFolderRefused as exc:
+            return JSONResponse({"status": "refused", "problem": exc.code,
+                                 "error": refusal_message(exc)}, status_code=422)
+        except (OSError, RuntimeError) as exc:
+            raise HTTPException(status_code=500, detail=described_error(
+                "The workspace could not be moved", exc)) from None
+        # The IDE re-resolves its root on every read (IdeService.root), and
+        # the binding bus moved the pin and the MCP servers.
+        return JSONResponse({
+            "status": "ok",
+            "folder": moved.folder,
+            "workspace_id": moved.workspace_id,
+            "unregistered": [{"name": name, "path": path} for name, path in moved.unregistered],
         })
 
     return router

@@ -184,6 +184,7 @@
     var counts = $('answer-quality-counts');
     var recent = $('answer-quality-recent');
     if (!status || !counts || !recent) return;
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/dashboard/answer-quality')
       .then(function(r) { if (!r.ok) throw new Error('unavailable'); return r.json(); })
       .then(function(data) {
@@ -250,6 +251,7 @@
     var value = $('metric-spend-today');
     var sub = $('metric-spend-limit');
     if (!value || !sub) return;
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     var get = window.kazmaGetJson ? window.kazmaGetJson('/api/dashboard/spend-today')
       : fetch('/api/dashboard/spend-today').then(function(r) { return r.ok ? r.json() : null; });
     Promise.resolve(get).then(function(data) {
@@ -288,6 +290,7 @@
     var card = $('spend-people-card');
     var body = $('spend-people-rows');
     if (!card || !body) return;
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     var get = window.kazmaGetJson ? window.kazmaGetJson('/api/dashboard/spend-by-person')
       : fetch('/api/dashboard/spend-by-person').then(function(r) { return r.ok ? r.json() : null; });
     Promise.resolve(get).then(function(data) {
@@ -504,6 +507,7 @@
   function refreshCharts(range) {
     if (range) chartRange = range;
     var asked = chartRange;
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     fetch('/api/dashboard/usage?range=' + encodeURIComponent(asked))
       .then(function(r) { if (!r.ok) throw new Error('unavailable'); return r.json(); })
       .then(function(data) {
@@ -921,6 +925,7 @@
 
     async function loadSessions() {
       try {
+        if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
         var resp = await fetch('/api/sessions', { credentials: 'same-origin' });
         var data = {};
         try { data = await resp.json(); } catch (e) { data = {}; }
@@ -981,6 +986,7 @@
         danger: true,
       }))) return;
       try {
+        if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
         await window.kazmaSave('/api/sessions/' + encodeURIComponent(threadId), { method: 'DELETE', credentials: 'same-origin' });
         loadSessions();
       } catch (e) {
@@ -998,6 +1004,7 @@
         danger: true,
       }))) return;
       try {
+        if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
         await window.kazmaSave('/api/sessions/clear-all', { method: 'POST', credentials: 'same-origin' });
         loadSessions();
       } catch (e) {

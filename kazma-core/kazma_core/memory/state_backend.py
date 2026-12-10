@@ -120,6 +120,13 @@ class StateBackend(Protocol):
     ) -> list[dict[str, Any]]: ...
 
 
+#: The memory mirror's own pool. Armed, on Kazma's own database the mirror
+#: takes the shared pool's door instead; on Kazma's server in another
+#: database it keeps this pool, which the second lock's connection budget
+#: counts (``db.second_lock``, S4-01 step 6).
+MIRROR_POOL_MAX = 4
+
+
 class _NullStateBackend:
     """No-op remote state (local SQLite is the only store)."""
 
@@ -235,7 +242,7 @@ class PostgresStateBackend:
             ours, kazmas = bool(on_its_server), database
         else:
             ours, kazmas = self._ours, self._kazmas_database
-        held = _armed_door(kazmas)
+        held = _armed_door(kazmas, store="the memory mirror", dsn=self._dsn)
         if held is not None:
             return held
         if kazmas:
@@ -284,7 +291,7 @@ class PostgresStateBackend:
                 self._pool = ConnectionPool(
                     conninfo=self._dsn,
                     min_size=1,
-                    max_size=4,
+                    max_size=MIRROR_POOL_MAX,
                     timeout=self._timeout,
                     kwargs=pool_connection_kwargs(self._dsn, autocommit=False),
                     # A connection the server closed is replaced at checkout
@@ -710,12 +717,13 @@ class PostgresStateBackend:
         The question's content words only (``memory/query_terms.py``): ORing
         every token as a substring matched "is" and "my" everywhere, so this
         returned the newest memories whatever was asked. ``LIKE`` prefilters;
-        whole words are confirmed in Python.
+        whole words are confirmed in Python. *query*: the words recall chose
+        (``recall._search_words``), a question's forms among them (C3).
         """
         tenant_id = space_named_or_bound(tenant_id)
         from kazma_core.memory.query_terms import mentions, search_terms
 
-        terms = search_terms(query)[:8]
+        terms = search_terms(query, asked="")[:8]
         if not terms or not self._dsn:
             return []
         try:
@@ -822,11 +830,12 @@ class PostgresStateBackend:
         self, query: str, *, tenant_id: str | None = None, limit: int = 10, strict: bool = False
     ) -> list[dict[str, Any]]:
         """Keyword search over mirrored active beliefs (content words, whole words).
-        *strict*: a failure raises, never [] (recall's primary path)."""
+        *strict*: a failure raises, never [] (recall's primary path). *query*:
+        the words recall chose (``recall._search_words``)."""
         tenant_id = space_named_or_bound(tenant_id)
         from kazma_core.memory.query_terms import mentions, search_terms
 
-        terms = search_terms(query)[:8]
+        terms = search_terms(query, asked="")[:8]
         if not terms or not self._dsn:
             return []
         try:
@@ -907,7 +916,7 @@ class PostgresStateBackend:
                 cur.execute(
                     f"""
                     SELECT id, session_id, turn_number, user_text, assistant_text, summary_text,
-                           tier, structural_importance, created_at
+                           tier, structural_importance, created_at, metadata_json
                     FROM kazma_episodes
                     WHERE tenant_id = %s AND id IN ({placeholders}) AND tier IN ({tiers})
                     """,
@@ -989,7 +998,27 @@ class _UntoldDatabase(NoSpaceBound):
     whether it is cannot be told now -- is refused (S4-01 step 5)."""
 
 
-def _armed_door(kazmas_database: bool | None) -> Any | None:
+def _store_away(store: str, dsn: str) -> BaseException | None:
+    """Armed, the outage that kept a memory store's address untold, as an
+    outage (S4-01 step 6): its own server not answering (a mirror or pgvector
+    elsewhere that is down), or Kazma's own database away (AGENTS.md section
+    44). Not a space refusal: recall reads on without the copy and says it
+    lacks it, the forget journal retries, memory health names the store's
+    outage. None when the servers answered and could not tell."""
+    import psycopg
+
+    from kazma_core.db import availability
+    from kazma_core.db.backend import get_database_url
+
+    if availability.identity_away(dsn):
+        return psycopg.OperationalError(f"{store}'s server does not answer: its own outage, not a refusal")
+    if availability.identity_away(get_database_url()):
+        return psycopg.OperationalError("Kazma's database does not answer: whether "
+                                        f"{store}'s address is it cannot be told")
+    return None
+
+
+def _armed_door(kazmas_database: bool | None, *, store: str, dsn: str) -> Any | None:
     """Once the second lock is armed (S4-01 step 3), a connection to Kazma's
     own database is a checkout of the shared pool's door: a space's
     statements as the space role, the install's as the owner, none refused.
@@ -1000,12 +1029,17 @@ def _armed_door(kazmas_database: bool | None) -> Any | None:
     identity could not be read) is refused, a space refusal, said and asked
     again at the next connection -- never reached on its own sign-in as the
     tables' owner, whom the lock does not hold: through another name for
-    Kazma's database that read every space's rows (step 5 review M1)."""
+    Kazma's database that read every space's rows (step 5 review M1). When
+    it was not told because a server did not answer, that outage is raised
+    instead (:func:`_store_away`, step 6): never connected, never a refusal."""
     from kazma_core.db import row_security
 
     if kazmas_database is False or not row_security.armed():
         return None
     if kazmas_database is None:
+        away = _store_away(store, dsn)
+        if away is not None:
+            raise away
         raise _UntoldDatabase("whether a memory store's address is Kazma's own database cannot be told now (a "
                               "server's identity could not be read): armed, it is not reached as the tables' owner")
     from kazma_core.db.postgres_pool import get_postgres_pool
@@ -1542,6 +1576,11 @@ def _mirror_went_back(conn: sqlite3.Connection, backend: Any, now: float) -> boo
             logger.warning(
                 "[memory] mirror sync: the Postgres mirror lacks the newest %ss it was sent "
                 "(a restore of the shared database?); comparing in full now", kind)
+            # A restore takes the second lock's rights on the tables it
+            # makes again: armed, they are checked and put back (S4-01 step 6).
+            from kazma_core.db.second_lock import look_after_restore
+
+            look_after_restore("the memory mirror lacks rows it was sent")
             return True
     return False
 

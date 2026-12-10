@@ -62,13 +62,13 @@ def split_statements(ddl: str) -> list[str]:
 
 
 def _exists(cur: Any, name: str) -> bool:
-    cur.execute("SELECT to_regclass(%s) IS NOT NULL", (name,))
+    cur.execute("SELECT pg_catalog.to_regclass(%s) IS NOT NULL", (name,))
     return bool(_first(cur.fetchone()))
 
 
 def _has_column(cur: Any, table: str, column: str) -> bool:
     cur.execute(
-        "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(%s) AND attname = %s "
+        "SELECT 1 FROM pg_attribute WHERE attrelid = pg_catalog.to_regclass(%s) AND attname = %s "
         "AND attnum > 0 AND NOT attisdropped",
         (table, column),
     )
@@ -93,7 +93,7 @@ def ensure_schema(cur: Any, statements: str | Iterable[str], *, vector_table: st
     """
 
     items = split_statements(statements) if isinstance(statements, str) else [s.strip() for s in statements]
-    cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (SCHEMA_LOCK_KEY,))
+    cur.execute("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0::bigint))", (SCHEMA_LOCK_KEY,))
     sent: list[str] = []
     made: list[str] = []
     for statement in items:

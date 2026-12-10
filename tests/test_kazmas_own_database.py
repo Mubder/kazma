@@ -221,11 +221,12 @@ def test_during_an_outage_a_store_elsewhere_reads_no_identity_unarmed(monkeypatc
     """The review's case: Spaces off, Kazma's address unreachable, the mirror
     elsewhere. Not armed, ``_connect`` opens no connection for an identity
     (9351979cb opened two, 5 s each). Armed (the control): at most one try
-    each, with the store's own timeout, then refused; the next connection in
-    the window tries none."""
+    each, with the store's own timeout, then not reached; the next connection
+    in the window tries none. Armed, what stopped it is said as the outage it
+    is, never a space refusal (S4-01 step 6; before, ``NoSpaceBound``)."""
     psycopg = pytest.importorskip("psycopg")
     from kazma_core.db import backend as db_backend
-    from kazma_core.spaces.scope import NoSpaceBound
+    from kazma_core.db.pg_helpers import is_space_refusal
 
     elsewhere = "postgresql://kazma@127.0.0.1:2/memory"
     monkeypatch.setattr(db_backend, "get_database_url", lambda: OWN)
@@ -247,14 +248,115 @@ def test_during_an_outage_a_store_elsewhere_reads_no_identity_unarmed(monkeypatc
     assert store_backend._connect() == "its own sign-in"
     assert refusing.tried == [], "no identity read while not armed"
     lock_armed(monkeypatch, True)
-    with pytest.raises(NoSpaceBound):
+    with pytest.raises(psycopg.OperationalError) as away:
         store_backend._connect()
+    assert availability.is_outage(away.value) and not is_space_refusal(away.value), "an outage, not a refusal"
     assert sorted(dsn for dsn, _ in refusing.tried) == sorted([elsewhere, OWN])
     assert {timeout for _, timeout in refusing.tried} == {2}, "the store's own timeout, not a fixed 5 s"
-    with pytest.raises(NoSpaceBound):
+    with pytest.raises(psycopg.OperationalError):
         store_backend._connect()
     assert len(refusing.tried) == 2, "not told is kept for a while: no second try"
     assert opened == [store, store], "armed, never reached on its own sign-in"
+    availability.reset()
+
+
+def _elsewhere_and_down(store: str, monkeypatch: pytest.MonkeyPatch, opened: list[str],
+                        refusing: _Refusing) -> tuple[Any, str]:
+    """*store* on another server that does not answer, Kazma's own database
+    answering (its identity read), the real identity reader."""
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.db import backend as db_backend
+
+    elsewhere = "postgresql://kazma@127.0.0.1:2/memory"
+    monkeypatch.setattr(db_backend, "get_database_url", lambda: OWN)
+    monkeypatch.setattr(availability, "server_identity", REAL_SERVER_IDENTITY)
+    availability.reset()
+    availability._IDENTITIES[OWN] = ("system", SERVER, "kazma")
+    store_backend = _store_on(store, elsewhere, monkeypatch, opened)
+    real_or_refusing = psycopg.connect
+
+    def identity_connect(conninfo: str, **kwargs: Any) -> Any:
+        if kwargs.get("autocommit"):
+            return refusing(conninfo, **kwargs)
+        return real_or_refusing(conninfo, **kwargs)
+
+    monkeypatch.setattr(psycopg, "connect", identity_connect)
+    return store_backend, elsewhere
+
+
+@pytest.mark.parametrize("store", ["mirror", "pgvector"])
+def test_armed_a_store_elsewhere_that_is_down_is_its_own_outage(monkeypatch: pytest.MonkeyPatch,
+                                                                store: str) -> None:
+    """S4-01 step 6 (step 5 delta review, Info): armed, a memory store on
+    another server that is down could not have its identity read, and was
+    refused as a space refusal -- a refused recall, a refusal in memory
+    health. Now it is that store's outage, named, never reached as the
+    owner. Control: a server that answered and cannot be told (a start time
+    only) is still the space refusal of step 5."""
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.db.pg_helpers import is_space_refusal
+    from kazma_core.spaces.scope import NoSpaceBound
+
+    opened: list[str] = []
+    store_backend, elsewhere = _elsewhere_and_down(store, monkeypatch, opened, _Refusing())
+    lock_armed(monkeypatch, True)
+    with pytest.raises(psycopg.OperationalError) as away:
+        store_backend._connect()
+    name = "the memory mirror" if store == "mirror" else "pgvector"
+    assert f"{name}'s server does not answer: its own outage" in str(away.value)
+    assert availability.is_outage(away.value) and not is_space_refusal(away.value)
+    assert not isinstance(away.value, NoSpaceBound) and opened == []
+    # The control: answered, and untold.
+    availability.reset()
+    availability._IDENTITIES[OWN] = ("system", SERVER, "kazma")
+    availability._IDENTITIES[elsewhere] = ("start", "2026-11-27 10:00:00+00", "memory")
+    with pytest.raises(NoSpaceBound) as refused:
+        store_backend._connect()
+    assert is_space_refusal(refused.value) and opened == []
+    availability.reset()
+
+
+def test_armed_kazmas_own_database_away_is_its_outage_not_a_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The other side of it: the store answers, Kazma's own database does not
+    (AGENTS.md section 44): an outage, never a refusal, never reached."""
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.db import backend as db_backend
+    from kazma_core.db.pg_helpers import is_space_refusal
+    from kazma_core.memory.state_backend import PostgresStateBackend
+
+    elsewhere = "postgresql://kazma@127.0.0.1:2/memory"
+    monkeypatch.setattr(db_backend, "get_database_url", lambda: OWN)
+    monkeypatch.setattr(availability, "server_identity", REAL_SERVER_IDENTITY)
+    availability.reset()
+    availability._IDENTITIES[elsewhere] = ("system", "another", "memory")
+    monkeypatch.setattr(psycopg, "connect", _Refusing())
+    opened: list[str] = []
+    backend = PostgresStateBackend(elsewhere, timeout_s=2.0)
+    monkeypatch.setattr(backend, "_open_connection", lambda: opened.append("mirror") or "its own sign-in")
+    lock_armed(monkeypatch, True)
+    with pytest.raises(psycopg.OperationalError) as away:
+        backend._connect()
+    assert "Kazma's database does not answer" in str(away.value) and not is_space_refusal(away.value)
+    assert opened == []
+    availability.reset()
+
+
+def test_armed_a_search_of_a_mirror_elsewhere_and_down_is_a_top_up_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What recall sees: a top-up search answers nothing (the answer says the
+    mirror was not read) instead of raising a refusal that failed the whole
+    recall; on the primary path (strict) it raises the store's outage, which
+    memory health names. Before step 6 both raised ``NoSpaceBound``."""
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.memory import state_backend as sb
+
+    opened: list[str] = []
+    backend, _elsewhere = _elsewhere_and_down("mirror", monkeypatch, opened, _Refusing())
+    monkeypatch.setattr(sb, "get_state_backend", lambda: backend)
+    lock_armed(monkeypatch, True)
+    assert sb.search_state_episodes("plan", tenant_id="default") == []
+    with pytest.raises(psycopg.OperationalError, match="the memory mirror's server does not answer"):
+        sb.search_state_episodes("plan", tenant_id="default", strict=True)
+    assert opened == []
     availability.reset()
 
 
@@ -384,6 +486,42 @@ def _reads_kazmas_address(node: ast.AST) -> bool:
     return False
 
 
+def _holding_the_address(nodes: list[ast.AST]) -> set[str]:
+    """The names assigned Kazma's own address among *nodes* (a module's
+    statements, or every node of a function): ``ours = get_database_url()``,
+    ``URL = os.environ["KAZMA_DATABASE_URL"]`` (step 5 delta2 review D1: a
+    comparison with such a name is a comparison with the address)."""
+    held: set[str] = set()
+    for n in nodes:
+        if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None and _reads_kazmas_address(n.value):
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            held |= {t.id for t in targets if isinstance(t, ast.Name)}
+    return held
+
+
+def _root(node: ast.AST) -> str:
+    """The name *node* is, or the name a chain of attributes, methods and
+    subscripts starts from (``ours.rstrip('/')``); "" for anything else (a
+    name passed to a call is not the address compared)."""
+    while True:
+        if isinstance(node, ast.Name):
+            return node.id
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            node = node.func.value
+        elif isinstance(node, (ast.Attribute, ast.Subscript)):
+            node = node.value
+        else:
+            return ""
+
+
+def _compares_a_held_address(compare: ast.Compare, held: set[str]) -> bool:
+    """A comparison of a name holding Kazma's address (or a method chain on
+    it) with something other than a literal: ``dsn == ours``, not
+    ``"@" in ours`` and not ``reason(ours) is None``."""
+    sides = (compare.left, *compare.comparators)
+    return any(_root(side) in held for side in sides) and not any(isinstance(side, ast.Constant) for side in sides)
+
+
 def _second_answers(sources: dict[str, str]) -> list[str]:
     """Every own-database decision outside the one answer: the identity read
     in SQL (the identifier, the start time, the server's address and port), a
@@ -399,13 +537,16 @@ def _second_answers(sources: dict[str, str]) -> list[str]:
             tree = ast.parse(source)
         except SyntaxError:
             continue
+        module_held = _holding_the_address(tree.body)
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             where = f"{rel}::{node.name}"
             called = _called(node)
+            held = module_held | _holding_the_address(list(ast.walk(node)))
             compares = [c for c in ast.walk(node) if isinstance(c, ast.Compare)
-                        and any(_reads_kazmas_address(side) for side in (c.left, *c.comparators))]
+                        and (any(_reads_kazmas_address(side) for side in (c.left, *c.comparators))
+                             or _compares_a_held_address(c, held))]
             if compares and where not in READS_ITS_ADDRESS:
                 found.append(f"{where}: compares with Kazma's own address")
             elif _reads_kazmas_address(node) and called & PARSERS and where not in READS_ITS_ADDRESS:
@@ -459,14 +600,29 @@ def test_the_gate_sees_a_second_answer() -> None:
         "kazma-core/kazma_core/name.py": ("def named(line):\n"
                                           "    name, _, value = line.partition('=')\n"
                                           "    return name.strip() == 'KAZMA_DATABASE_URL'\n"),
+        # The delta2 review's D1: the address put in a name first.
+        "kazma-core/kazma_core/h.py": "def held(dsn):\n    ours = get_database_url()\n    return dsn == ours\n",
+        "kazma-core/kazma_core/i.py": ("def stripped(dsn):\n    ours = get_database_url()\n"
+                                       "    return dsn.rstrip('/') == ours.rstrip('/')\n"),
+        "kazma-core/kazma_core/j.py": ("import os\nURL = os.environ['KAZMA_DATABASE_URL']\n"
+                                       "def module_level(dsn):\n    return dsn == URL\n"),
+        "kazma-core/kazma_core/kept.py": "def kept():\n    ours = get_database_url()\n    return ours or ''\n",
+        # Parsed to tell, with no comparison at all.
+        "kazma-core/kazma_core/k.py": ("def differs(dsn):\n    return set(conninfo_to_dict(dsn).items()) - "
+                                       "set(conninfo_to_dict(get_database_url()).items())\n"),
     }
     assert _second_answers(planted) == [
         "kazma-core/kazma_core/a.py: reads a server's identity (pg_control_system)",
         "kazma-core/kazma_core/b.py::same: compares with Kazma's own address",
         "kazma-core/kazma_core/c.py::mine: uses _database_of",
         "kazma-core/kazma_core/d.py::equal: compares with Kazma's own address",
-        "kazma-core/kazma_core/e.py::parsed: parses Kazma's own address to compare",
+        "kazma-core/kazma_core/e.py::parsed: compares with Kazma's own address",  # its name holds it (D1)
         "kazma-core/kazma_core/f.py: reads a server's identity (inet_server_addr)",
         "kazma-core/kazma_core/f.py: reads a server's identity (inet_server_port)",
         "kazma-core/kazma_core/g.py::env: compares with Kazma's own address",
-    ], "reading Kazma's address (reads.py) or naming its variable (name.py) is no decision; each other form is one"
+        "kazma-core/kazma_core/h.py::held: compares with Kazma's own address",
+        "kazma-core/kazma_core/i.py::stripped: compares with Kazma's own address",
+        "kazma-core/kazma_core/j.py::module_level: compares with Kazma's own address",
+        "kazma-core/kazma_core/k.py::differs: parses Kazma's own address to compare",
+    ], ("reading Kazma's address (reads.py, kept.py) or naming its variable (name.py) is no decision; each "
+        "other form is one")

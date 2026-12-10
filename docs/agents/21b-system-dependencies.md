@@ -92,3 +92,43 @@ lines as controls), and the 5.1 run in `tests/test_powershell_scripts_start.py`
 reads the arguments the stand-in uv received (`--inexact`, each extra once,
 those the venv held).
 
+**One finder per program; ClamAV judged by what a scan needs** (the live
+install, 5 Dec 2026: every upload refused for 16 days). ClamAV was in
+`C:\Program Files\ClamAV`, off the PATH: setup's check looked there and said
+"ok", the scanner looked on the PATH only. Every program Kazma runs from the
+machine is found by ONE module: `kazma_core/host_programs.py`
+(`find`: the PATH, then the folders its installer uses on this OS;
+`find_clamav`: also beside the other ClamAV programs; `expected_path` for a
+step written before the install), or the finder `host_programs.FINDERS`
+names (Docker `docker_cli`, uv `uv_cli`, LibreOffice `documents.binaries`).
+Never a `shutil.which("<program>")` or an install folder of your own: add
+the program to `FINDERS` and ask the finder. Gate:
+`tests/test_one_finder_per_host_program.py` (a program looked up in two
+modules or outside its finder, a program's Windows file name built into a
+path elsewhere; the old lookups planted as the control). Tests never see
+this machine's install folders: `conftest._machine_program_folders_hidden`
+(a test names its own `PROGRAMFILES`). The ClamAV check (`_check_malware`)
+is ok only with signatures `clamscan --version` dates within
+`SIGNATURE_MAX_AGE_DAYS`, a configuration freshclam accepts
+(`host_programs.freshclam_config_problem`: Windows and Homebrew ship only
+the sample, whose `Example` line freshclam refuses) and a daily refresh
+whose last run did not fail (`freshclam_refresh_state`: the task's numeric
+`LastTaskResult` from `Get-ScheduledTaskInfo` -- `schtasks`' words follow
+the Windows language --, launchd's `LastExitStatus`, the service's
+`Result`); otherwise it names what is wrong and the fix. Its plan
+(`_clamav_repair_steps`) makes freshclam.conf from the sample
+(`clamav:config`), downloads once and checks the database folder holds
+signatures (`clamav:refresh`: an exit code is not the proof), and runs a
+failing task once; writing into Program Files is `admin=True`. No clamd is
+set up, so no clamd.conf. **What runs elevated comes from Program Files
+only** (the review of 5ed20a3bc): the `/RL HIGHEST` task, the elevated
+freshclam and `--version`, the folder setup writes into
+(`find_clamav(..., elevated=True)`, `ClamavLayout.scanner`/`.freshclam`);
+`find` never answers a relative or current-folder PATH hit. The check
+scans a small clean file (`host_programs.clean_scan`, exit 0); a version
+line is not the proof. Homebrew's prefix is read from where the program was
+found, never through its link (`_brew_prefix`); launchd's `LastExitStatus` is
+a wait status (`system_deps._launchd_exit`). A program named in a variable goes through
+`host_programs.locate`; the gate flags any other `which(<variable>)` not in
+its `VARIABLE_LOOKUPS`. Gates: `tests/test_malware_scanner_found_and_said.py`,
+`tests/test_malware_scanner_review_fixes.py`, `tests/test_setup_system.py`.
