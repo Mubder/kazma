@@ -21,6 +21,7 @@
 - The LongMemEval harness counted the memories recall returned as shown, but a full block leaves a line out, so on list questions it overstated what the reader saw. The harness now reads the lines kept from the ids in the block's own text, English and Arabic. On the dev questions 855 of 901 lines are kept: every line left out was a list question's (20 of 70), and every answer conversation was kept for 51 of 67 list questions, not 55.
 - For each answer whose text recall found and the block cut, a new free count names the line it sat in. On MemoryAgentBench 195 of the 242 cut answers sat in "possibly related" lines cut from their start, and 47 in strong lines cut around other words; none was left out. On LongMemEval dev only 2 answers are cut.
 - A turn run's cache now keeps each memory tool call's arguments, and `turn-tools` reads which tools each turn called beside its verdicts. The 2 Dec dev run kept tool names only. The report split's readings by an outside review on 6 Dec, five outside reviews and a model consult on 10 Dec are logged as looks.
+- Kazma's own turn was run twice on the dev questions for its noise ($0.56 and $0.55 at list prices). The block gave the same 135 answers both times; the turn gave 132 and 127, with 27 answers flipping. Against the block, the turn lost 21 and 26 answers and gained 18 each time, and about half of its losses answered from `memory_list` alone.
 
 ## Spaces: tokens, the bell, shared Development and live voice keep to their person (2026-12-10)
 

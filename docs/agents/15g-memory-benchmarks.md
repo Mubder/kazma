@@ -714,6 +714,12 @@
   call's arguments and reply size in its cache (`tool_calls`, outside the
   repository: the words are the reader's). `log-reading` logs, as a look in
   `report_looks.json`, a review that read the report split's results with
-  no run, by the report files it read. Gate: `tests/test_bench_block_lines.py`
+  no run, by the report files it read. The turn's noise, two runs on dev
+  (`answers_dev_e1.json`, `answers_dev_e2.json`, gemini-2.5-flash-lite, $0.56
+  and $0.55 under a $1 stop each): the block 135 and 135 (no flip), the turn
+  132 and 127 (27 flips, `noise_dev_turn.json`); against the block the turn
+  lost 21 and 26 and gained 18; it answered from `memory_list` alone on 9 of
+  the 21 and 13 of the 26 losses, 12 of 114 both-right
+  (`turn_tools_dev_e1.json`, `turn_tools_dev_e2.json`). Gate: `tests/test_bench_block_lines.py`
   (a block that keeps every line, an id in a memory's text and a dev file
   as the controls).
