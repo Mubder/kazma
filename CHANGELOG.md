@@ -10,6 +10,12 @@
 - "Forget everything that mentions X" skipped the task records when memory held none of X, missed a word after a line break or standing alone in a finding, and never read or emptied the message that replaced a task. It now reads every record, in English and Arabic, as written.
 - Forgetting a task stopped the task but not its research, swarm and crawl work, which went on with the forgotten brief; each child is now cancelled where it runs. The plan tool and the task check no longer report success, or put the forgotten plan back in the prompt, when a forget lands while they write.
 - "Forget this fact" in chat only ended a fact that came from no turn, keeping its value, vector, search words and audit entries; it is now forgotten everywhere. A fact the background pass forgets late, and a member's facts forgotten when they leave a space, now leave the audit log and the search index too.
+## Secret files, remote addresses, process lines and hard links (2026-12-10)
+
+- Two secret files Kazma writes owner-only could still be read by the agent's file tools: the Postgres upgrade's journal beside the compose file (it keeps the container's password) and the container engine's client key. Both are refused now, with a restore drill's scratch folder, a migration bundle being written and a `scripts/backup_kazma.py` archive; every place Kazma writes a secret file is declared with the files it writes, each checked against every tool.
+- A git remote whose address carried a password or a token was echoed whole by the GitHub status page, the git tool and `kazma update`'s refusal when it was not a GitHub address. The address is shown without its credential.
+- The process list showed each child's command line as it was, a key passed with `--api-key` included, and cut it to 60 characters before anything was hidden. Secrets are hidden first now, in every form the product knows, English and Arabic phrases included.
+- A hard link made to one of Kazma's stores, secret files, configuration or code is judged as that file by every door, not as an ordinary file by its own name.
 
 ## The header's personal space reads "My Space" (2026-12-10)
 
