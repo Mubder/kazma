@@ -298,9 +298,11 @@ def retire_forgotten_merges(
         # Only the shell the merge wrote: a redirect to this target, nothing else.
         if not isinstance(shape, dict) or shape != {"merged_into": target}:
             continue
-        tenant = space_of_record(rtenant)
+        # The row's own tenant for every read and write; the cheap checks
+        # before the search of the remembered texts.
+        tenant = str(rtenant)
         spoken = str(name or "").strip() or str(shell).replace("_", " ")
-        if _still_said(conn, spoken, tenant_id=tenant) or _holds_anything_else(conn, str(shell), tenant_id=tenant):
+        if _holds_anything_else(conn, str(shell), tenant_id=tenant) or _still_said(conn, spoken, tenant_id=tenant):
             continue
         _undo_merge(conn, tenant_id=tenant, shell=str(shell), name=spoken, target=str(target))
         removed.append(str(shell))

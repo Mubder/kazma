@@ -57,6 +57,7 @@ its length.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from kazma_core.memory.arabic_facts import first_person_words
 from kazma_core.memory.arabic_verbs import saying_forms, thinking_forms
@@ -1075,9 +1076,18 @@ def _names_a_speaker(label: str) -> bool:
     ("dana_92"), a role ("the customer", "my sister"), or a single
     lower-case name ("dana"). Never the user, one of the user's own labels or
     a form field, a greeting ("Good morning"), a heading ("Random thought",
-    "Step 2"), a phrase in lower case ("just saying"), or a head of its own
-    (an instruction, someone reported)."""
-    label = label.strip()
+    "Step 2"), a phrase in lower case ("just saying"), a head of its own
+    (an instruction, someone reported), or a request to remember ("سجّل:",
+    "دوّن عندك:", "Remember:").
+
+    Read without its marks (2026-12): a shadda split "سجّل" into two words
+    the verb check never knew, so "سجّل: موعدي الأحد" and "صحّح: اسمي أحمد"
+    were someone else's line and the user's request was dropped."""
+    from kazma_core.memory.remember_request import asks_to_remember
+
+    label = "".join(ch for ch in label.strip() if not unicodedata.combining(ch))
+    if asks_to_remember(label + ":"):
+        return False  # the user asking Kazma to keep what follows
     if _PHONE_RE.fullmatch(label) and sum(ch.isdigit() for ch in label) >= 7:
         return True  # "+965 9999 1234:": a contact an export shows by number
     if label in _SIDES:

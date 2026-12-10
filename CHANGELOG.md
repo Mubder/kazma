@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## Memory: forgets outlive restores and the shared copy; "remember" and the model pass read the user's own words (2026-12-10)
+
+- A restore or an import no longer undoes what the user forgot after its copy was taken. The memory restore applied 200 forgets a pass, so a restored copy kept answering with forgotten turns for a 15-minute pass per 200; one pass now applies them all. The universal restore and the migration import put the backup's or the bundle's forget journal in place, without every forget made since; both now keep those forgets in it, say how many, and Kazma applies them when it starts on the result. When that cannot be done the restore says it failed and the import changes nothing.
+- With Postgres as memory's shared store, recall left out the turns this install forgot but not the facts: a forgotten fact whose removal had not reached Postgres was recalled as current. Now it is left out too.
+- A forgotten turn's names no longer stay on the memory map. A name the vector match folded into another entity left a redirect, an alias and a merge record after its turn was forgotten; once nothing remembered says the name, they go.
+- "تذكر" is also "you remember" and "she mentions", and "remember" is also "I remember": "هل تذكر ذلك الفيلم؟", "المقالة تذكر أن ..." and "I remember that day" counted as asking Kazma to remember, so a note made from them was filed as the user's own words. A request now counts only where it opens its clause, and a question only after "can you" or "لو سمحت". Requests it missed are now heard, in both languages: "ما تنسى إن ...", "تذكّري أن ...", "حط ببالك", "سجّل:", "دوّن عندك:", "Remember I'm ...", "Keep in mind ...". "سجّل:" and "صحّح:" written with a shadda are no longer read as someone's name before a colon.
+- Two turns after the chat read a page, a reply repeating it ("the page says you live in Paris") was read by the model pass as a fact about the user. A fact about the user that only Kazma's replies hold, never the user's own words, is no longer filed; the model's reading of what the user said ("I'm diabetic": diabetes) still is.
+- The memory worker's loops, the tasks it runs and its schedulers are named background tasks the server's stop now sees and ends.
+
 ## Chats, research and sign-in sessions: another's id is not found (2026-12-10)
 
 - Renaming, archiving, restoring, pinning and unpinning a chat acted only on the caller's own chat store, so another space's chat was never changed, but its id was answered with 200 and an English "Session not found". Once Spaces is enforced these routes ask the one ownership check first and answer another space's chat, by its session or its thread id, as one that does not exist: 404, in the reader's language, the same answer as an id nobody has. With Spaces off they answer as before. Keeping a chat out of memory now gives the same not-found answer, in the reader's language too.

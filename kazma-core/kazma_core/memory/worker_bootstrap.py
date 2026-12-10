@@ -574,6 +574,10 @@ async def _handle_micro_consolidation(payload: dict[str, Any]) -> bool:
                     # What the turn read from outside, stamped on its episode
                     # (memory.outside_source): its facts are filed by route.
                     outside=sorted(set(_stamp(row)) | set(prep.get("previous_outside") or [])),
+                    # The turn's reply and the turn before, which the model
+                    # was shown: a fact about the user that only they hold,
+                    # never the user's own words, is not filed (2026-12).
+                    answer_text=row["assistant_text"] or "", previous=prep.get("previous"),
                 )
             await asyncio.to_thread(_mark_deep_pass, primary, str(episode_id))
             logger.info(
