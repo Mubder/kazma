@@ -103,7 +103,12 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   - **One scan, every column** (`forget_by_text.scan`): each store's rows
     that may hold a form (`kazma_maybe`), then every column of each read in
     Python -- SQLite's `OR` stopped at the first column that matched, and a
-    form only a later column held was never seen. Lessons are read without
+    form only a later column held was never seen. `Needle.maybe` reads a
+    text once with `mention_match.look_text` (`_loose_text`: `loose`'s steps
+    over the whole text, held to `loose` for every character there is) and
+    asks a form's pattern only where the text holds each of its `parts`
+    (2026-12; the same answers, fifty times faster on a long turn;
+    `tests/test_forgotten_name_said_in_any_spelling.py`). Lessons are read without
     the legacy migration (`self_improvement.lesson_items`; a write on a read
     path), and forgotten by id (`forget_lessons`).
   - **The card holds references, never text** (H3): each form with its
