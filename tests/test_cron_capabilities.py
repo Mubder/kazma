@@ -153,6 +153,9 @@ async def test_a_fire_passes_its_capabilities_and_labels_the_stored_instruction(
         # A fire is a new turn: drive_turn names it with a turn id (section 15 I).
         asked = dict(rec.states[0]["messages"][1])
         assert len(asked.pop("turn_uid", "")) == 32
+        # And it names who asked: the job's owner, the account its fire binds
+        # (message_authors.stamp_author; a shared chat tells members apart).
+        assert asked.pop("author", "") == "owner"
         assert asked == {"role": "user", "content": "summarize the overnight alerts"}
     finally:
         await store.close()
