@@ -372,7 +372,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced, who) {
       get firstChild() { return this.children[0] || null; },
       removeChild(node) { this.children.splice(this.children.indexOf(node), 1); },
       appendChild(node) { this.children.push(node); },
-      getAttribute(name) { return name === "data-personal-label" ? "My space" : null; },
+      getAttribute(name) { return name === "data-personal-label" ? "My Space" : null; },
       addEventListener(name, fn) { this.listeners[name] = fn; },
     };
     return select;
@@ -391,7 +391,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced, who) {
   ], "family", (id) => chosen.push(id));
   assert("two spaces: the switcher is shown", shown === true && two.hidden === false);
   assert("a malformed space is not offered", two.children.length === 2, two.children.length);
-  assert("a personal space with no name takes the page's word", two.children[0].textContent === "My space");
+  assert("a personal space with no name takes the page's word", two.children[0].textContent === "My Space");
   assert("a space's name is set as text, never as markup", two.children[1].textContent === "<b>Family</b>");
   assert("the tab's space is the chosen option", two.children[1].selected === true && !two.children[0].selected);
   two.value = "default";
@@ -402,7 +402,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced, who) {
 // ── The header says which space and which kind (Spaces S2-12) ────────────
 {
   const WORDS = { "data-personal": "Personal", "data-shared": "Shared", "data-project": "Shared, with a project",
-    "data-personal-label": "My space" };
+    "data-personal-label": "My Space" };
   function fakeDoc(switcherShown) {
     const els = {};
     for (const id of ["space-kind", "space-name", "new-private-chat", "space-switcher"]) {
@@ -447,7 +447,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced, who) {
   const lone = fakeDoc(false);
   scope.showSpace(lone, [SPACES[0]], "layla-own");
   assert("one personal space with no name takes the page's word",
-    lone.els["space-name"].textContent === "My space" && lone.els["space-name"].hidden === false);
+    lone.els["space-name"].textContent === "My Space" && lone.els["space-name"].hidden === false);
 }
 
 process.exit(fail ? 1 : 0);

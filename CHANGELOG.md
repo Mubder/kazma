@@ -6,6 +6,10 @@
 - For each answer whose text recall found and the block cut, a new free count names the line it sat in. On MemoryAgentBench 195 of the 242 cut answers sat in "possibly related" lines cut from their start, and 47 in strong lines cut around other words; none was left out. On LongMemEval dev only 2 answers are cut.
 - A turn run's cache now keeps each memory tool call's arguments, and `turn-tools` reads which tools each turn called beside its verdicts. The 2 Dec dev run kept tool names only. The report split's readings by an outside review on 6 Dec, five outside reviews and a model consult on 10 Dec are logged as looks.
 
+## The header's personal space reads "My Space" (2026-12-10)
+
+- The space switcher's word for a person's own space was "My space", the one header label not in title case. It is now "My Space" in the catalog and in the Documents page's fallback; the Arabic word is unchanged (Arabic has no case), so the two languages stay paired.
+
 ## Chats, research and sign-in sessions: another's id is not found (2026-12-10)
 
 - Renaming, archiving, restoring, pinning and unpinning a chat acted only on the caller's own chat store, so another space's chat was never changed, but its id was answered with 200 and an English "Session not found". Once Spaces is enforced these routes ask the one ownership check first and answer another space's chat, by its session or its thread id, as one that does not exist: 404, in the reader's language, the same answer as an id nobody has. With Spaces off they answer as before. Keeping a chat out of memory now gives the same not-found answer, in the reader's language too.
