@@ -430,6 +430,14 @@ async def deliver_child_run_end_note(
         chat = str(origin.get("chat") or "").strip()
         if not platform or not chat:
             continue
+        # Nothing more of the space's work reaches a person who may no
+        # longer act in it (2026-12), as no reply of theirs does.
+        from kazma_core.agent.task_parking import notices_reach_person
+
+        if not await asyncio.to_thread(notices_reach_person, led):
+            logger.info("[child_run] the end note of %s:%s is not sent: its task's person may no longer act "
+                        "in its space", norm_kind, cid)
+            continue
 
         text = _format_child_end_note(led.goal or "", norm_kind, cid, state, summary)
 
@@ -483,7 +491,11 @@ async def _default_send_origin_note(platform: str, chat: str, text: str) -> bool
 
         target = chat if ":" in chat else f"{platform}:{chat}"
         answer = await send_message(target, text, backend=platform)
-        return not send_failed(answer)
+        if send_failed(answer):
+            logger.warning("[child_run] the end-of-job note did not reach its %s chat: %s", platform,
+                           str(answer)[:200])
+            return False
+        return True
     except (RuntimeError, ValueError, OSError, LookupError, TypeError, AttributeError):
         logger.warning(
             "[child_run] Failed to deliver end-of-job note to %s:%s",
