@@ -72,6 +72,11 @@ by `mark_working_folder`, taken off by `import_bundle` however the run ends;
 `_working_folder_in_use` keeps a folder whose mark it cannot read or rule
 out). It was swept with `max_age_s=inf`, kept forever. Gate:
 `tests/test_failed_import_staging_expires.py` (the old age as the control).
+**The swap never takes back a store marked `newer_kept`** (2026-12): before
+the bundle's forget journal replaces the one in place, what the one in
+place holds beyond it is kept in it (`_keep_newer_copy`, `backup.newer_kept`;
+§15 I), and the report says how many; when it cannot be kept the import
+installs nothing.
 
 **What restoring the old Kazma after the PC reset taught it** (2026-11-19):
 - **`kazma migrate import` holds Kazma itself.** It runs the whole check

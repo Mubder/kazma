@@ -100,6 +100,7 @@ __all__ = [
     "kazma_files_in",
     "kazma_member",
     "kazma_paths_among",
+    "newer_kept_stores",
     "readers_for_store",
     "space_rule",
     "store_name_for",
@@ -130,6 +131,16 @@ class Store:
     #: Generic filename (``sessions.db``): recognised by LOCATION only, never
     #: by bare name — a user's own ``sessions.db`` must not trip anything.
     ambiguous_name: bool = False
+    #: An older copy put in place -- a universal restore's, a migration
+    #: bundle's -- keeps what the copy in place holds beyond it
+    #: (``backup.newer_kept``, 2026-12): the forget journal brought back as a
+    #: backup had it undid every forget made since, and nothing said so.
+    newer_kept: bool = False
+
+
+def newer_kept_stores() -> tuple[str, ...]:
+    """The stores an older copy never takes back (:attr:`Store.newer_kept`)."""
+    return tuple(name for name, store in STORES.items() if store.newer_kept)
 
 
 STORES: dict[str, Store] = {
@@ -145,7 +156,8 @@ STORES: dict[str, Store] = {
     "memory_ops.db": Store(
         "the memory task queue and the memory audit log", "bundle"),
     "memory_forget_journal.db": Store(
-        "every forget, keep-out and summary forget, in order: ids and hashes, never text", "bundle"),
+        "every forget, keep-out and summary forget, in order: ids and hashes, never text", "bundle",
+        newer_kept=True),
     "knowledge_graph.db": Store("the swarm memory property graph", "bundle"),
     "checkpoints.db": Store("conversation state checkpoints", "bundle"),
     # Time Travel audit TT-05 (2026-10-14): not carried, not backed up

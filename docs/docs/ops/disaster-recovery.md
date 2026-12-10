@@ -348,10 +348,12 @@ Copy `.env`, `kazma.yaml` and `kazma-data/` into the install root, or point
 - `GET /health/ready` → `ready`, all checks ok
 - **Forgets made after the backup stay forgotten.** Restoring an older
   `memory_state.db` brings back the turns forgotten since; the forget journal
-  (`memory_forget_journal.db`, beside it, NOT restored from the older copy)
-  names them, and Kazma applies them again at start and every 15 minutes
-  ("forget convergence"). Keep the journal you have when you restore the
-  memory database; the drill reports how many forgets a backup would replay.
+  (`memory_forget_journal.db`, beside it) names them, and Kazma applies them
+  again at start, all in one pass ("forget convergence"). The restore keeps in
+  the restored journal every forget this install made since the backup (its
+  step "newer entries kept" says how many), and `kazma migrate import` does
+  the same for a bundle's journal; the drill reports how many forgets a backup
+  would replay.
 - **Memory catches up to the chat store.** Turn reconcile's cursor lives in
   `memory_state.db`, so a restored copy reads every chat changed since its
   backup again and writes the turns since then back as memories. Restoring

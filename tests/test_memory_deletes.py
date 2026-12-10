@@ -49,6 +49,12 @@ DECLARED = {
         "page's Hygiene, memory_purge_empty_entities) lists -- only a plain concept shell "
         "(own name and hash as aliases, no metadata, grouping, merge row or redirect); "
         "its facts stay as history and the next fact naming it mints it again",
+    ("kazma-core/kazma_core/memory/entity_retire.py", "_undo_merge"):
+        "the redirect shell of an automatic merge (the vector match folded a turn's name into "
+        "an entity) once no remembered turn, note or fact says that name: forgetting is final "
+        "(AGENTS.md section 15 I), so a copy would keep the forgotten name; only a shell holding "
+        "exactly its redirect, with no fact, grouping, protection or other merge naming it, and "
+        "never an entity's own name; the next memory that says the name mints it again",
     ("kazma-core/kazma_core/memory/eval_golden.py", "run_golden_eval"):
         "the golden eval's own private database; it refuses the live one",
 }

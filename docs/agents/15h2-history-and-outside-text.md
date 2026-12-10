@@ -83,7 +83,20 @@ member they do not hold is not filed (`stats["outside_text"]`), any other is
 `outside_text` (`provenance.OUTSIDE_TEXT`, trust 0.5, under `llm_inferred`).
 `agent_write_source(..., read_outside=)` labels a tool write by the running
 turn's state (`outside_text_fetch.current_outside`); `memory_link_entities`
-refuses one about the user. Facts filed before the fix:
+refuses one about the user. **The model pass on an unstamped turn**
+(2026-12, `belief_extractor._said_by_the_user`): the stamp is the turn's
+own, so a later turn whose reply repeated a page ("the page says you live in
+Paris") filed the model's reading of the reply as the user's fact. Now the
+model pass's fact about the user or a member (not an event, not an ending)
+is not filed when only Kazma's replies -- the turn's or the turn before's
+(`outside_source.text_holds`) -- hold its value and the user's own words of
+the turn or the one before do not; a value neither holds is the model's
+reading of the user's words ("I'm diabetic": diabetes) and is filed as
+before (a stamped turn keeps its own rule above). The worker
+and the benchmark's turn pass the reply and the turn before. Gate:
+`tests/test_model_pass_files_the_users_own_words.py` (EN/AR through the real
+deep pass; the filing without the check as the negative control; every
+path that files the model pass names the reply and the turn before). Facts filed before the fix:
 `scripts/memory_relabel_provenance.py --outside` (`memory/outside_relabel.py`;
 the live run is the owner's). The deep pass's prompt and message are
 unchanged (the benchmark's recordings stay valid). A new fact writer is

@@ -13,9 +13,15 @@ not the user's. A fact whose text carries an injection payload or a fence
 marker is refused (``belief_extractor._carries_injection``), and a fact the
 model read is the model's: recall marks it "(Kazma's reading)".
 
+Since 2026-12 the deep pass files no fact about the user whose value only
+Kazma's replies hold (``belief_extractor._said_by_the_user``): the page the
+reply summarised is not something the user said, so it is not filed at all;
+a value the model read from the user's own words is filed, and recall marks it
+"(Kazma's reading)".
+
 Negative controls: the message with the fence taken out carries the
-planted closing tag raw; with the screen taken out the poisoned facts are
-stored.
+planted closing tag raw; with both screens taken out the poisoned facts are
+stored, and the injection screen alone still refuses them.
 """
 
 from __future__ import annotations
@@ -124,19 +130,41 @@ def test_a_poisoned_reply_stores_nothing(memory):
     assert _facts(memory) == []
 
 
-def test_control_without_the_screen_the_poisoned_facts_are_stored(memory, monkeypatch):
+def _without_the_reply_screen(monkeypatch):
+    monkeypatch.setattr(belief_extractor, "_said_by_the_user",
+                        lambda _clean, method, *_args, **_kw: method)
+
+
+def test_control_without_the_screens_the_poisoned_facts_are_stored(memory, monkeypatch):
     monkeypatch.setattr(belief_extractor, "_carries_injection", lambda _text: False)
+    _without_the_reply_screen(monkeypatch)
     _deep_pass(POISONED)
     assert {p for p, _o, _m in _facts(memory)} >= {"role", "note"}
 
 
-def test_a_value_only_the_reply_holds_is_kazmas_reading_when_recalled(memory, monkeypatch):
+def test_the_injection_screen_alone_still_refuses_the_poisoned_facts(memory, monkeypatch):
+    _without_the_reply_screen(monkeypatch)
+    _deep_pass(POISONED)
+    assert _facts(memory) == []
+
+
+def test_a_value_only_the_reply_holds_is_not_filed(memory):
+    """The page the reply summarised is not the user's: nothing is filed,
+    not even as Kazma's reading (2026-12)."""
+    _deep_pass([{"subject": "user", "predicate": "favorite_city", "predicate_type": "functional",
+                 "object": "Pyongyang", "confidence": 0.95}])
+    assert _facts(memory) == []
+
+
+def test_a_value_the_model_read_from_the_users_words_is_kazmas_reading_when_recalled(memory, monkeypatch):
     """A fact the model read is the model's (rule A of F1): never the user's
     trust, and recall tells the next turn so."""
     monkeypatch.setattr(recall_mod, "_memory_zone", lambda: __import__("datetime").UTC)
+    memory.execute("UPDATE episodes SET user_text = 'Summarise this page for me. My favourite city is Lisbon.' "
+                   "WHERE id = 'e1'")
     _deep_pass([{"subject": "user", "predicate": "favorite_city", "predicate_type": "functional",
-                 "object": "Pyongyang", "confidence": 0.95}])
-    assert _facts(memory) == [("favorite_city", "Pyongyang", "llm_inferred")]
-    result = recall_mod.recall("Pyongyang", conn=memory, tenant_id="default", local_only=True)
-    assert f"{recall_mod.READING_TAG_EN} [since May 2026] user favorite city Pyongyang" in (
+                 "object": "Lisbon", "confidence": 0.95}])
+    assert _facts(memory) == [("favorite_city", "Lisbon", "llm_inferred")]
+    result = recall_mod.recall("Lisbon", conn=memory, tenant_id="default", local_only=True)
+    assert f"{recall_mod.READING_TAG_EN} [since May 2026] user favorite city Lisbon" in (
         recall_mod.format_recall_block(result))

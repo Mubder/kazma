@@ -120,7 +120,13 @@ an answer ("User prefers dark mode").
   fell out of the slice (the slice gate in `test_memory_nothing_lost.py`
   covers `state_backend.py`). Recall drops every row whose local copy is a
   tombstone or whose turn the forget ledger names (`recall._locally_forgotten`),
-  whoever wrote it. Measured on the retrieval benchmark with the mirror as
+  whoever wrote it -- its facts too since 2026-12 (`recall._facts_forgotten_here`:
+  the local copy emptied by a forget, the turn id the ledger holds, also of a
+  fact only the mirror holds, or for a fact from before ids its chat and
+  question as long as it was written by the forget; they were recalled as
+  current while their tombstone had not reached Postgres; gate
+  `tests/test_memory_pg_primary_forgotten_facts.py`, every reader of the shared
+  copy in `recall.py` asks a forget check or is declared). Measured on the retrieval benchmark with the mirror as
   primary and the local vector index on the same vectors (the
   Postgres-primary keyword path, not pgvector): hit rate, MRR and precision
   equal to local (2026-11-21, dataset v8; `PRIMARY_DELTA`).
