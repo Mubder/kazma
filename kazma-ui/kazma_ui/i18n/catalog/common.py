@@ -14,7 +14,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "common.request_refused": {"en": "The request was refused.", "ar": "رُفض الطلب."},
     # The header's space switcher (space_scope.js, Spaces S1-06).
     "spaces.switcher": {"en": "Space", "ar": "المساحة"},
-    "spaces.personal": {"en": "My space", "ar": "مساحتي"},
+    "spaces.personal": {"en": "My Space", "ar": "مساحتي"},
     # The space's kind and "New private chat" in the header (Spaces S2-12).
     "spaces.kind_personal": {"en": "Personal", "ar": "شخصية"},
     "spaces.kind_shared": {"en": "Shared", "ar": "مشتركة"},
