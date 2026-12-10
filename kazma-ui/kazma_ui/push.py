@@ -33,6 +33,16 @@ Design (industry standard: RFC 8030 Web Push + VAPID auth):
   S2-05, :func:`notify_push_approval`): on an install that enforces Spaces,
   the devices of the accounts the card names (``answered_by``), under the
   same switch. Nothing is pushed for a pause elsewhere.
+- **Sent on the pinned path** (2026-12): a push service's address is chosen
+  by a browser, so the message goes where every chosen address goes
+  (``security.pinned_request``): the name resolved and checked public once,
+  the socket pinned to that address, no redirect followed. pywebpush only
+  encrypts and signs (:class:`_PinnedPushSession` is the session it posts
+  through); its own ``requests.post`` resolved the name again and followed
+  redirects, so a name that answered public for the check could be posted
+  to on the loopback or the LAN.
+- **A deleted person's devices go with them** (:func:`forget_account_devices`,
+  from ``people.delete_person``).
 """
 
 from __future__ import annotations
@@ -52,6 +62,7 @@ __all__ = [
     "subscribe",
     "unsubscribe",
     "list_subscriptions",
+    "forget_account_devices",
     "notify_push_approval",
     "notify_push_turn_complete",
     "turn_complete_notifications_on",
@@ -60,6 +71,10 @@ __all__ = [
 _SUBS_KEY = "notifications.push.subscriptions"
 _MAX_SUBSCRIPTIONS = 50
 _PUSH_TTL_SECONDS = 24 * 3600
+#: One push's whole request (resolve, connect, send, answer).
+_SEND_TIMEOUT_S = 20.0
+#: A push service answers with a few bytes; more is not read.
+_ANSWER_MAX_BYTES = 64 * 1024
 
 
 def turn_complete_notifications_on() -> bool:
@@ -240,6 +255,83 @@ def list_subscriptions() -> list[dict[str, Any]]:
     return [s for s in _load_subs() if s.get("endpoint")]
 
 
+def forget_account_devices(account_id: str) -> None:
+    """Remove every device subscribed by *account_id* (the person was
+    deleted, ``people.delete_person``): the list keeps no endpoint of an
+    account that is gone. A settings store that refuses is said in the
+    log, never raised: the devices already reach nobody, since every push
+    asks who may act. Blocking (a settings transaction): call off the event
+    loop."""
+    from kazma_core.db.pg_helpers import store_errors
+
+    who = str(account_id or "")
+    if not who:
+        return
+
+    def _drop(subs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [s for s in subs if str(s.get("_account") or "") != who]
+
+    try:
+        _update_subs(_drop)
+    except (*store_errors(), OSError, RuntimeError, ValueError, TypeError):
+        logger.warning("[Push] the devices of deleted account %s were not removed", who[:40],
+                       exc_info=True)
+
+
+class _PushNotSent(OSError):
+    """The pinned send failed before a push service answered (refused
+    address, no connection, timeout). The text names no address."""
+
+
+class _PushAnswer:
+    """A push service's answer as pywebpush reads it (``status_code``,
+    ``reason``, ``text``, ``headers``)."""
+
+    def __init__(self, status_code: int, reason: str, text: str, headers: dict[str, str]) -> None:
+        self.status_code = status_code
+        self.reason = reason
+        self.text = text
+        self.headers = headers
+
+
+class _PinnedPushSession:
+    """The session pywebpush posts through: the encrypted, signed message
+    goes out on the pinned path (``security.pinned_request``) on *loop*,
+    the event loop the push started on. Its ``post`` blocks its worker
+    thread until the answer, and never follows a redirect: a 3xx is the
+    answer, and pywebpush counts it a failure."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+
+    def post(self, endpoint: str, *, timeout: Any = None, data: Any = None,
+             headers: dict[str, Any] | None = None, **_unused: Any) -> _PushAnswer:
+        import concurrent.futures
+
+        import httpx
+
+        from kazma_core.security.pinned_request import pinned_request
+
+        body = data if isinstance(data, bytes) else (str(data).encode("utf-8") if data is not None else b"")
+        sent = asyncio.run_coroutine_threadsafe(pinned_request(
+            "POST", str(endpoint),
+            headers={str(k): str(v) for k, v in (headers or {}).items()},
+            content=body, timeout=_SEND_TIMEOUT_S, max_bytes=_ANSWER_MAX_BYTES,
+        ), self._loop)
+        try:
+            answer = sent.result(timeout=_SEND_TIMEOUT_S + 5)
+        except ValueError:
+            raise  # the address was refused (SSRFError is a ValueError)
+        except (concurrent.futures.TimeoutError, TimeoutError) as exc:
+            sent.cancel()
+            raise _PushNotSent("the push service did not answer in time") from exc
+        except (httpx.HTTPError, OSError, RuntimeError) as exc:
+            # httpx's transport errors, the resolver's OSError, a closed loop.
+            raise _PushNotSent(f"the push could not be sent ({type(exc).__name__})") from exc
+        return _PushAnswer(answer.status_code, answer.reason_phrase or "", answer.text,
+                           dict(answer.headers))
+
+
 def _recipient(thread_id: str | None) -> str | None:
     """The one account a finished turn of *thread_id* is pushed to on an
     install that enforces Spaces, or None for nobody: the thread's opener
@@ -349,6 +441,7 @@ async def notify_push_approval(card: dict[str, Any]) -> int:
         return 0
     (_pub, priv), subs = plan
     tool = str(card.get("tool") or "")[:80]
+    session = _PinnedPushSession(asyncio.get_running_loop())
 
     def _send_one(sub: dict[str, Any]) -> bool:
         refusal = _endpoint_refusal(str(sub.get("endpoint") or ""))
@@ -364,6 +457,7 @@ async def notify_push_approval(card: dict[str, Any]) -> int:
                 vapid_private_key=priv,
                 vapid_claims={"sub": "mailto:admin@kazma.local"},
                 ttl=_PUSH_TTL_SECONDS,
+                requests_session=session,
             )
             return True
         except (WebPushException, OSError, ValueError, TypeError):
@@ -388,6 +482,7 @@ async def notify_push_turn_complete(summary: str, *, thread_id: str | None = Non
     if plan is None:
         return 0
     (pub, priv), subs = plan
+    session = _PinnedPushSession(asyncio.get_running_loop())
 
     def _send_one(sub: dict[str, Any]) -> bool:
         # AUD-103: checked again at send time -- a stored endpoint from an
@@ -407,6 +502,7 @@ async def notify_push_turn_complete(summary: str, *, thread_id: str | None = Non
                 vapid_private_key=priv,
                 vapid_claims={"sub": "mailto:admin@kazma.local"},
                 ttl=_PUSH_TTL_SECONDS,
+                requests_session=session,
             )
             return True
         except WebPushException as exc:

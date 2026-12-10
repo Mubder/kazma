@@ -183,15 +183,20 @@ CONFIG_SECRET_PREFIX = "cfg:"
 def is_kazma_owned_secret(name: str) -> bool:
     """True if *name* is one of Kazma's own vault rows, never the agent's.
 
-    A settings secret (``cfg:``) or an install-scoped one
-    (:data:`INSTALL_SCOPED_SECRETS`: mail and calendar sign-ins among them).
+    A settings secret (``cfg:``), an install-scoped one
+    (:data:`INSTALL_SCOPED_SECRETS`: mail and calendar sign-ins among them),
+    or one the install's own work reads with no space bound
+    (:data:`_INSTALL_NAMES_ONCE_ENFORCED`: the offsite backup's passwords --
+    2026-12, they were left to the agent's vault tools, so text the agent
+    read could ask for them and only the approval card stood between).
     The agent's vault tools refuse these names both ways and leave them out of
     their list: a retrieve put a provider key or a bot token into the model's
     context, and a store overwrote a setting Settings guards
     (``safety.protected_config``) -- the memory mirror's address, say.
     """
     clean = str(name or "").strip()
-    return clean.startswith(CONFIG_SECRET_PREFIX) or is_install_scoped_secret(clean)
+    return (clean.startswith(CONFIG_SECRET_PREFIX) or is_install_scoped_secret(clean)
+            or clean.startswith(_INSTALL_NAMES_ONCE_ENFORCED))
 
 
 # ── The space scope (Spaces S1-18) ─────────────────────────────────────────

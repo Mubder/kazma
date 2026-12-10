@@ -188,7 +188,16 @@
     person no longer a member, is refused (`no_space`, worded in both
     languages); one whose membership cannot be read (the database away) is
     the refusal `identity_unavailable`, never a 500 (S1-17 follow-up). X's
-    and GitHub's callbacks bind theirs (parts b and c).
+    and GitHub's callbacks bind theirs (parts b and c). **Microsoft's sign-in
+    by code too** (2026-12): `oauth_ms.start_device_code_flow` records the
+    bound space and person (`device_attempt`), and the poll route
+    (`email_api.ms_device_poll`) enters that scope through `attempt_scope`
+    -- another person polling the code is refused `other_browser`, worded
+    in both languages; it kept the account in the poll request's own space.
+    At most `oauth_ms.MAX_PENDING` flows are kept, an expired one dropped
+    at the next start. Gate: `tests/test_device_code_sign_in_space.py`
+    (every route calling a sign-in finisher binds its attempt's scope; the
+    poll of before as the control).
   - **The practice mailbox and calendar are each space's** (S1-17
     follow-up): `sandbox_emails.db` keys a message by space and id
     (`backends/sandbox.py`; a file from before is rebuilt once, every
@@ -209,6 +218,11 @@
   X key and row was already kept per tenant (`x_api.ownership.x_config_key`,
   `tenant.<t>.connectors.x.*`; the stores "apart"), and a space is a tenant.
   Guards act only where Spaces is enforced; one account as before.
+  - **`x_account`'s last reading is the space's** (2026-12): it was one
+    install key, `system.x.account_counts`, so a member's account was
+    compared with the owner's. Gate: `tests/test_x_account_counts_per_space.py`
+    (every settings-store key in the X code goes through `x_config_key` or
+    is declared the install's in `INSTALL_X_KEYS`).
   - **The tenant X work is under is the bound space**
     (`ownership.x_tenant_id`, a tenant bound by older code naming its space
     as `require_space_id` reads it): work bound to no space reads no X

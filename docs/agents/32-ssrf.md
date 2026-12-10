@@ -71,5 +71,16 @@ name kept for TLS. Gate: `tests/test_mail_sockets_checked.py` (every mail
 client and `socket.create_connection` in the product is checked or
 declared with why no member chooses its address); section 34 has the rest.
 
+**Web Push goes out pinned** (2026-12). A push service's address is the
+subscribing browser's choice, and pywebpush posted it with its own
+`requests.post` (the name resolved again, redirects followed) after
+`push._endpoint_refusal` had checked it. pywebpush now only encrypts and
+signs: it posts through `push._PinnedPushSession`, which sends on
+`pinned_request` (raw body: its `content=`) on the push's event loop; a 3xx
+is the answer and is not delivered. Gate: `tests/test_push_sent_pinned.py`
+(every call of a library function that sends HTTP itself,
+`LIBRARY_SENDERS`, is handed a session on the pinned path; the send of
+before as the control).
+
 
 

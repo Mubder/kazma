@@ -186,6 +186,12 @@ def _p_urls_in_text(text):
     return mask_urls_in_text(text)
 
 
+def _p_url_userinfo(text):
+    from kazma_core.security.url_credentials import mask_url_userinfo
+
+    return mask_url_userinfo(text)
+
+
 def _p_url_deep(text):
     from kazma_core.security.url_credentials import mask_url_credentials_deep
 
@@ -293,6 +299,7 @@ PROBES = {
     "kazma-skills/kazma_skills/native/system_health_monitor/tools.py::_sanitize_log_text": _p_system_logs,
     "kazma-core/kazma_core/security/url_credentials.py::mask_urls_in_text": _p_urls_in_text,
     "kazma-core/kazma_core/security/url_credentials.py::mask_url_credentials_deep": _p_url_deep,
+    "kazma-core/kazma_core/security/url_credentials.py::mask_url_userinfo": _p_url_userinfo,
     "kazma-core/kazma_core/security/config_mask.py::mask_deep": _p_mask_deep,
     "kazma-core/kazma_core/security/approval_args.py::redact_arguments": _p_redact_arguments,
     "kazma-core/kazma_core/security/approval_args.py::redact_text": _p_redact_text,

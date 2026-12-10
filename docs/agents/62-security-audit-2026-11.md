@@ -141,8 +141,11 @@ the old code:
 - **Secrets.**
   - `vault_retrieve`, `vault_store` and `vault_delete` are in
     `ALWAYS_HITL_TOOLS`, and the vault tools refuse Kazma's own rows
-    (`vault.is_kazma_owned_secret`: `cfg:` names and install-scoped ones) and
-    leave them out of `vault_list`. Gate: `tests/test_vault_tools_kazma_secrets.py`.
+    (`vault.is_kazma_owned_secret`: `cfg:` names, install-scoped ones, and
+    the offsite backup's passwords, `backups.offsite.*`, since 2026-12) and
+    leave them out of `vault_list`. Gate: `tests/test_vault_tools_kazma_secrets.py`;
+    `tests/test_vault_names_kazma_owned.py` reads every literal vault name
+    the product keeps and requires the predicate to call it Kazma's.
   - The universal backup keeps registry entries out by pattern
     (`store_registry.kept_out_of_backups`; `.migrate-*` is not backed up),
     and the offsite copy drops every secret-named file at any depth. The

@@ -58,7 +58,21 @@ four injected were noise.
   تذكر، لا تنسى، احفظ، سجل عندك، خلك فاكر، حط في بالك ...) compared folded
   and as whole words with an optional و/ف prefix -- "تذكرة" (a ticket) is
   not "تذكر". It promotes the turn to the recall tier (`episode_row`) and is
-  a durable cue (`is_filler_turn`: "تذكر هذا" is eight characters).
+  a durable cue (`is_filler_turn`: "تذكر هذا" is eight characters). **A
+  request opens its clause** (2026-12): "تذكر" is also "you remember" and
+  "she mentions", "احفظ" "I memorise", "لا تنسى" "she does not forget",
+  "remember" "I remember", so "هل تذكر ذلك الفيلم؟", "المقالة تذكر أن ..."
+  and "I remember that day" were requests and a note from them the user's
+  own. A phrase asks only where it opens its clause (nothing before it but
+  a greeting, an "and", a "please" or a way to ask), and a clause ending in
+  a question mark only after a way to ask ("Can you remember that ...?");
+  "ما تنسى إن"، "تذكّري"، "حط ببالك"، "سجّل:"، "دوّن عندك:"، "Remember I'm
+  ..."، "Keep in mind ..." are heard. `own_words` reads a label before a
+  colon without its marks ("سجّل:" was someone's name) and never takes a
+  request to remember for a speaker. Gate:
+  `tests/test_remember_request_opens_its_clause.py` (every phrase of the
+  lists opens / after a subject / as a question, in its language; the old
+  reader as the negative control).
 - **Write-path details** (2026-10-13, Memory audit M26): English "remember"
   phrases match whole words, and one right after "do/did you" is a question
   ("Can you denote that" matched "note that" and became a recall-tier

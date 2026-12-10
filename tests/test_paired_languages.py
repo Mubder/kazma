@@ -1363,6 +1363,17 @@ PAIRS: list[Pair] = [
          "What do I like to eat?", "شنو أحب آكل؟", _asker_meant, True),
     Pair("asker_not_meant", (M + "memory/speakers.py",),
          "Where does Omar live?", "وين ساكن عمر؟", _asker_meant, False),
+    # The forms of "I" the reading missed (2026-12): "and" joined to it, a
+    # three-letter possessive, a first-person past -- and that past with
+    # another person's pronoun, which is theirs.
+    Pair("asker_joined_pronoun", (M + "memory/speakers.py",),
+         "And where do I live?", "وأنا وين ساكن؟", _asker_meant, True),
+    Pair("asker_short_possessive", (M + "memory/speakers.py",),
+         "Who is my mother?", "من هي أمي؟", _asker_meant, True),
+    Pair("asker_past", (M + "memory/speakers.py",),
+         "Where did I live before?", "وين سكنت قبل؟", _asker_meant, True),
+    Pair("asker_past_of_another", (M + "memory/speakers.py",),
+         "Where did you live before?", "انت وين سكنت قبل؟", _asker_meant, False),
     Pair("member_named", (M + "memory/speakers.py",),
          "When is Omar's birthday?", "متى عيد ميلاد عمر؟", _members_named, ["omar"]),
     # Whose facts the deep pass is shown (the memory plan's W6, step 1).

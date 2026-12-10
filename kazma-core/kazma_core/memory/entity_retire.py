@@ -22,6 +22,17 @@ the Memory page's Hygiene and the agent's ``memory_purge_empty_entities``
 deleted every entity with no live fact, merge redirects included -- a
 redirect is how a merged-away name keeps reaching its target
 (``entity_resolution.canonical_entity_id``).
+
+**An automatic merge goes with the last memory that says its name**
+(:func:`retire_forgotten_merges`, 2026-12). A turn's name that the vector
+match folded into an existing entity (``entity_resolution._auto_merge``)
+leaves three traces of the turn's words: a redirect shell named by it, the
+name and its alias hash among the target's aliases, and the merge's ledger
+row. The turn's facts are filed under the target, so a forget of the turn
+emptied them and left all three: "Zorblaxquint Q", forgotten, still named an
+entity, an alias of another and a merge. Once no remembered turn, note or
+fact says the name, the three go; a merge the operator made, a shell that
+holds anything else and a name still said anywhere are kept.
 """
 
 from __future__ import annotations
@@ -35,7 +46,7 @@ from kazma_core.spaces.scope import space_of_record
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["plain_empty_shells", "retire_empty_entities"]
+__all__ = ["plain_empty_shells", "retire_empty_entities", "retire_forgotten_merges"]
 
 
 def _own_aliases(eid: str, name: str) -> set[str]:
@@ -146,7 +157,16 @@ def retire_empty_entities(
 
     removed: list[str] = []
     self_ids: set[str] | None = None
-    for eid in dict.fromkeys(str(e) for e in entity_ids if e):
+    entity_ids = list(dict.fromkeys(str(e) for e in entity_ids if e))
+    # First the automatic merges into these entities whose name nothing
+    # remembered says any more: a forgotten turn's last traces, and what
+    # kept a target from being a plain shell.
+    try:
+        removed += retire_forgotten_merges(conn, tenant_id=tenant_id, targets=entity_ids)
+    except sqlite3.Error:
+        logger.warning("[entity_retire] could not check the automatic merges into %d entit(ies)",
+                       len(entity_ids), exc_info=True)
+    for eid in entity_ids:
         try:
             if self_ids is None:
                 self_ids = collect_self_entity_ids(conn, tenant_id)
@@ -159,4 +179,134 @@ def retire_empty_entities(
             logger.warning("[entity_retire] could not check entity %r", eid[:60], exc_info=True)
     if removed:
         logger.info("[entity_retire] removed %d empty entit(ies): %s", len(removed), removed[:10])
+    return removed
+
+
+#: An automatic merge: a turn's name the vector match folded into an entity
+#: (``entity_resolution._auto_merge``), never one the operator decided.
+_AUTOMATIC_ROW = "status = 'auto_merged' AND merge_tier = 'tier2_vector'"
+_AUTOMATIC = "m.status = 'auto_merged' AND m.merge_tier = 'tier2_vector'"
+
+
+def _still_said(conn: sqlite3.Connection, name: str, *, tenant_id: str) -> bool:
+    """Whether a memory still remembered says *name*: a turn or a note not
+    forgotten, or a fact (current or past, not emptied by a forget), in any
+    of its forms (``mention_match.Needle``: case, marks, letter forms,
+    prefixes). The rows are found by the letters inside the name's longest
+    word (a first or last letter is where the forms differ) and confirmed by
+    the needle; a form the search cannot find counts as not said, so a
+    forgotten name never stays because of a guess."""
+    from kazma_core.memory.mention_match import Needle
+
+    needle = Needle.of(name)
+    if needle.pattern is None:
+        return False
+    longest = max(needle.folded.split(), key=len)
+    core = longest[1:-1] if len(longest) > 3 else longest
+    for sql, terms in (
+        ("SELECT user_text, assistant_text, summary_text FROM episodes WHERE tenant_id = ? "
+         "AND tier != 'forgotten' AND (instr(lower(COALESCE(user_text, '')), ?) > 0 "
+         "OR instr(lower(COALESCE(assistant_text, '')), ?) > 0 "
+         "OR instr(lower(COALESCE(summary_text, '')), ?) > 0)", 3),
+        ("SELECT subject, object FROM beliefs WHERE tenant_id = ? AND (subject != '' OR object != '') "
+         "AND (instr(lower(COALESCE(subject, '')), ?) > 0 OR instr(lower(COALESCE(object, '')), ?) > 0)", 2),
+    ):
+        rows = conn.execute(sql, (tenant_id, *([core] * terms)))
+        if any(needle.maybe(value) for row in rows for value in tuple(row) if value):
+            return True
+    return False
+
+
+def _holds_anything_else(conn: sqlite3.Connection, shell: str, *, tenant_id: str) -> bool:
+    """Whether the redirect shell *shell* is more than a turn's merged name: a
+    fact names it, someone protected or grouped it, another entity is merged
+    into it, or another merge names it."""
+    from kazma_core.memory.entity_protection import protection
+
+    if protection(conn, shell, tenant_id=tenant_id):
+        return True
+    return conn.execute(
+        "SELECT 1 FROM beliefs WHERE tenant_id = ? AND (subject = ? OR object = ?) "
+        "UNION ALL SELECT 1 FROM graph_associations WHERE tenant_id = ? AND (member = ? OR group_root = ?) "
+        "UNION ALL SELECT 1 FROM entities WHERE tenant_id = ? AND CASE WHEN json_valid(metadata_json) "
+        "THEN json_extract(metadata_json, '$.merged_into') END = ? "
+        "UNION ALL SELECT 1 FROM entity_merges m WHERE m.tenant_id = ? AND (m.source_entity_id = ? "
+        f"OR m.target_entity_id = ?) AND NOT ({_AUTOMATIC}) LIMIT 1",
+        (tenant_id, shell, shell, tenant_id, shell, shell, tenant_id, shell, tenant_id, shell, shell),
+    ).fetchone() is not None
+
+
+def _undo_merge(conn: sqlite3.Connection, *, tenant_id: str, shell: str, name: str, target: str) -> None:
+    """The traces of one automatic merge: its ledger rows, the shell, and the
+    name with its alias hash among the target's aliases (never the target's
+    own name)."""
+    from kazma_core.memory.entity_resolution import alias_hash
+
+    conn.execute(
+        f"DELETE FROM entity_merges WHERE tenant_id = ? AND source_entity_id = ? "  # nosec B608 - constants only
+        f"AND target_entity_id = ? AND {_AUTOMATIC_ROW}", (tenant_id, shell, target))
+    conn.execute("DELETE FROM entity_merges_archive WHERE tenant_id = ? AND source_entity_id = ? "
+                 "AND target_entity_id = ? AND status = 'auto_merged'", (tenant_id, shell, target))
+    conn.execute("DELETE FROM entities WHERE tenant_id = ? AND id = ?", (tenant_id, shell))
+    row = conn.execute("SELECT name, aliases_json FROM entities WHERE tenant_id = ? AND id = ?",
+                       (tenant_id, target)).fetchone()
+    if row is None:
+        return
+    target_name, raw = tuple(row)
+    try:
+        aliases = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return
+    drop = {name, alias_hash(name)} - _own_aliases(target, str(target_name or ""))
+    kept = [a for a in aliases if a not in drop]
+    if kept != aliases:
+        conn.execute("UPDATE entities SET aliases_json = ? WHERE tenant_id = ? AND id = ?",
+                     (json.dumps(kept), tenant_id, target))
+
+
+def retire_forgotten_merges(
+    conn: sqlite3.Connection, *, tenant_id: str | None = None, targets: Iterable[str] | None = None,
+) -> list[str]:
+    """Undo each automatic merge whose name no remembered memory says any
+    more (the module's last section): the shell, its ledger rows and the
+    name among the target's aliases. *targets*: only the merges into these
+    entities (a fact's entities, as it is forgotten or replaced); None: every
+    one of *tenant_id* (None: every tenant, the maintenance pass).
+
+    Returns the shells removed. The caller owns the commit."""
+    sql = (
+        "SELECT m.tenant_id, m.source_entity_id, m.target_entity_id, e.name, e.metadata_json "
+        "FROM entity_merges m JOIN entities e ON e.tenant_id = m.tenant_id AND e.id = m.source_entity_id "
+        f"WHERE {_AUTOMATIC} AND m.source_entity_id != m.target_entity_id"
+    )
+    params: list[str] = []
+    if tenant_id is not None:
+        sql += " AND m.tenant_id = ?"
+        params.append(tenant_id)
+    if targets is not None:
+        wanted = [str(t) for t in dict.fromkeys(targets) if t]
+        if not wanted:
+            return []
+        sql += f" AND m.target_entity_id IN ({','.join('?' for _ in wanted)})"
+        params += wanted
+    removed: list[str] = []
+    for rtenant, shell, target, name, meta in [tuple(r) for r in conn.execute(sql, params).fetchall()]:
+        try:
+            shape = json.loads(meta or "{}")
+        except (TypeError, ValueError):
+            continue
+        # Only the shell the merge wrote: a redirect to this target, nothing else.
+        if not isinstance(shape, dict) or shape != {"merged_into": target}:
+            continue
+        # The row's own tenant for every read and write; the cheap checks
+        # before the search of the remembered texts.
+        tenant = str(rtenant)
+        spoken = str(name or "").strip() or str(shell).replace("_", " ")
+        if _holds_anything_else(conn, str(shell), tenant_id=tenant) or _still_said(conn, spoken, tenant_id=tenant):
+            continue
+        _undo_merge(conn, tenant_id=tenant, shell=str(shell), name=spoken, target=str(target))
+        removed.append(str(shell))
+    if removed:
+        logger.info("[entity_retire] %d automatic merge(s) no remembered memory names any more were undone",
+                    len(removed))
     return removed

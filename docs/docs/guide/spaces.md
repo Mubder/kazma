@@ -104,6 +104,12 @@ those of the spaces they are a member of only:
 - a finished answer's push notification, which goes to the devices of the
   person whose chat it is.
 
+In a shared space, memory keeps each member's facts about themselves apart
+too. What you tell Kazma about yourself, in a chat or on the Memory page, is
+filed as yours and names you. Only you and the space's owner can edit or
+forget a fact about you. What another member says about you is kept as
+their words, and never replaces your own.
+
 The admin's own Settings, `/config` and the agent's `config_read` show the
 install's settings and their own space's, never another space's, and none
 of Kazma's own records.

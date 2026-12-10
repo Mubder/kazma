@@ -51,11 +51,15 @@ async def pinned_request(
     headers: dict[str, str] | None = None,
     data: dict[str, Any] | None = None,
     json_body: Any = None,
+    content: bytes | None = None,
     timeout: float = 20.0,
     max_bytes: int = DEFAULT_MAX_BYTES,
     require_https: bool = True,
 ) -> httpx.Response:
     """Send one request to the public address *url* names; never follow a redirect.
+
+    *content* is a raw body (bytes), for a request that is not a form or
+    JSON -- a Web Push message, encrypted by its sender.
 
     Returns the response with its body read (bounded). Raises
     :class:`~kazma_core.security.ssrf.SSRFError` (or the acquisition layer's
@@ -93,7 +97,7 @@ async def pinned_request(
             verify=tls,
         ) as client:
             async with client.stream(
-                method, url, headers=headers, data=data, json=json_body,
+                method, url, headers=headers, data=data, json=json_body, content=content,
             ) as response:
                 assert_peer_public(response, url=url, validated_ips=ips, require_peer=True)
                 answer, _text, truncated = await read_response_capped(response, max_bytes)

@@ -367,6 +367,22 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   failed (`forget_remote_pending`, also in the journal file). The writer's
   ledger check and insert are one `BEGIN IMMEDIATE`, and it pushes the row
   as it is now to the mirror and the remote index, never its arguments.
+  **One pass applies every pending entry, and no older copy of the journal
+  takes back a newer one** (2026-12): `apply_pending` tried 200 a pass, so a
+  restored copy answered with what the user had taken back for a 15-minute
+  pass per 200 forgets, and a universal restore or a migration import put
+  the backup's or bundle's journal in place, without every forget made since
+  -- the memory restored with it held those turns whole, and nothing said
+  so. Both now keep in the older journal what the one in place holds beyond
+  it (`forget_journal.keep_later_forgets`, asked through `backup.newer_kept`
+  for every store `store_registry` marks `newer_kept`), in order and with
+  their numbers when the copy is the journal's own beginning; the restore's
+  step "newer entries kept" and the import's report say how many, and a
+  journal that cannot be kept fails the restore and installs nothing in the
+  import. Gate: `tests/test_forget_journal_outlives_restores.py` (EN/AR
+  turns; the old pass limit, restore and import as negative controls; the
+  registry and the keepers both ways; every path that lays out or swaps
+  stores asks the keeper).
   Recovery and `scripts/scan_old_sessions.py` ask the ledger. The scan files
   a chat's facts in the chat's own space, under its speaker (2026-11-25: it
   put every space's under one `--tenant-id`, the owner's): the chats through
@@ -536,6 +552,36 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   real tenant middleware: each store and forget path called as the other
   space leaves the chat's step, task and queued turn; called as its own
   space takes them; Spaces off as before).
+- **A forget reaches every task record, and its work stops** (2026-12).
+  A forget by text reads the task records whatever memory holds ("nothing
+  holds it" returned first, and the record kept the words). It reads each
+  record's words as written (`task_ledger.record_text`): decoded from its
+  JSON (a line break or a tab before a word was stored as `\n` and read as
+  a letter of it), every value an item and not prose (a finding that was
+  the name alone read as a sentence's start, a form no default forget
+  chose), Kazma's own codes (a step's id, kind, status) left out, and
+  `superseded_by` -- the first words of the message that replaced the task
+  -- read, and emptied by every scrub. A scrubbed record is a stopped task
+  and its work stops: each child run it still names as running is
+  cancelled on the loop it runs on (`task_stop.stop_children_soon`, never
+  waited for; a research session with nothing here is ended in its row).
+  A save the store refuses after a forget is said: the plan tool refuses
+  (`RefusedBeforeEffect`), and the task check ends without routing on the
+  copy it read (it put the forgotten goal back as the task note). Gate:
+  `tests/test_task_record_ends_with_its_chat.py` (each probe EN/AR; every
+  write that marks a record forgotten stops its work, every save of a
+  record reads its result, each with yesterday's code as the control).
+- **A fact forgotten by its id leaves every copy** (2026-12). "Forget this
+  fact" in chat (`memory_invalidate` with `forget_source_turn`) forgets the
+  fact itself whatever its turn (`forget.forget_fact`, journaled as a
+  forget by ids): it only ended a fact with no source turn, so its value,
+  vector, index words and audit rows stayed. The facts the convergence pass
+  sweeps late, a member's entry forgotten and old tombstones finished reach
+  the mirror, the remote vector index and the audit log after the commit
+  (`_facts_gone_everywhere`); each emptied the row alone. Gate:
+  `tests/test_forgotten_fact_leaves_every_copy.py` (every function of
+  `forget.py` that empties facts reaches them; every chat tool that forgets
+  a fact's turn forgets the fact; yesterday's code planted as the control).
 - **What a chat said while kept out stays out** (2026-12): "remember again"
   writes a ledger row for every stored turn asked from the keep-out's time
   to now before the whole-chat row goes (`set_chat_remembered`,
