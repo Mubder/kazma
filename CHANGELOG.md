@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## The header's personal space reads "My Space" (2026-12-10)
+
+- The space switcher's word for a person's own space was "My space", the one header label not in title case. It is now "My Space" in the catalog and in the Documents page's fallback; the Arabic word is unchanged (Arabic has no case), so the two languages stay paired.
+
 ## Long tasks: notices reach their chat, and a departed person's task does not resume (2026-12-10)
 
 - A long task's paused notice, its question about an outcome a restart left unknown, and a child run's end note were meant for the chat app the task was asked in, but which chat that was had never been written down, so none of them reached Telegram, Discord or Slack. A task now keeps its chat from the turn that made it, and each notice reaches that chat in the task's own language, English or Arabic. A task asked on the web tells no chat app; its page shows it.
