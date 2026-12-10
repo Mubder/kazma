@@ -31,7 +31,7 @@ def mem(tmp_path, monkeypatch):
     monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("KAZMA_MEMORY_STATE_DB", str(state))
     monkeypatch.setenv("KAZMA_MEMORY_OPS_DB", str(tmp_path / "memory_ops.db"))
-    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key: [key] if key else [])
+    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key, **_: [key] if key else [])
     monkeypatch.setattr("kazma_core.memory.embedder.get_embedder", lambda: None)
     monkeypatch.setattr("kazma_core.memory.embedder.get_embedding_model_name", lambda: "new-model")
     monkeypatch.setattr("kazma_core.memory.reembed._MODEL_DIMS", {})

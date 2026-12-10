@@ -31,7 +31,7 @@ CHAT = "thread-kept-out"
 def _memory(tmp_path, monkeypatch):
     keep_models_out(monkeypatch, llm=False)
     monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key: [key] if key else [])
+    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key, **_: [key] if key else [])
     from kazma_core.memory import dual_write
 
     dual_write._reset_mirror()

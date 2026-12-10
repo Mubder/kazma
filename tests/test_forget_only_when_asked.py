@@ -103,7 +103,7 @@ def mem(tmp_path, monkeypatch):
     monkeypatch.setenv("KAZMA_MEMORY_OPS_DB", str(tmp_path / "memory_ops.db"))
     monkeypatch.setattr("kazma_core.memory.embedder.encode_text_to_blob", lambda text: None)
     # A chat's keys come from the chat store; these chats are only in memory.
-    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key: [key])
+    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key, **_: [key])
     db = sqlite3.connect(str(tmp_path / "memory_state.db"))
     db.row_factory = sqlite3.Row
     ensure_primary_schema(db)

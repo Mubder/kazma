@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Memory: a forget reaches only its own space's chats, and a forgotten fact stays out by the turn's id (2026-12-10)
+
+- What Kazma keeps by a chat's id rather than by space -- its Time Travel steps, its task record and a queued memory turn -- was cleared for any chat id a forget, a delete or a clear handed it. The memory page already checks whose chat it is; the stores themselves now keep to the chat's own space too, whoever calls them, and every forget names the space it acts for. A forget also reads only its own space's copies of a chat, so it no longer names another space's chat ids. A forget by text now matches task records as it matches everything else (a capital letter or an Arabic vowel mark no longer hides the word, and a form the person did not choose is left). With Spaces off nothing changes.
+- When "forget everything that mentions X" keeps a turn and forgets a fact the turn taught, the keep-out that stops the fact from being learned again now names the turn by its id: the same turn counted under another number stays out, and another turn with the same number and words is remembered. Keep-outs written before keep the old rule. The scan of old chats asks by each stored turn's id too.
+
 ## Shared chats: each person's task and words stay theirs (2026-12-09)
 
 - In a chat bound to a shared space, another member's message went into a member's long task: a chat app's plain message in the group, and a web or voice message while no turn ran in this process. Another member's "done", "retry", "yes" or "no" also answered the task's question. A task now names the person whose turn made it, and only that person steers it or answers it; anyone else is told whose task it is, in their language, and their message starts no turn on it. `/unrestricted` refused every space owner the same way (it read a field the scope does not have); owners can turn it on again.

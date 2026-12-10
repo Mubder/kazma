@@ -112,7 +112,7 @@ def group(request, tmp_path, monkeypatch):
     bag = _Bag()
     monkeypatch.setattr("kazma_core.memory.embedder.get_embedder", lambda: bag)
     monkeypatch.setattr("kazma_core.memory.embedder.get_embedding_model_name", lambda: bag.model)
-    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key: [key] if key else [])
+    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key, **_: [key] if key else [])
     get_config_store().delete(identity.REGISTRY_KEY)
 
     def people(reg: dict[str, Any]) -> None:

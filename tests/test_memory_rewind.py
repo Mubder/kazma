@@ -65,7 +65,7 @@ def mem(tmp_path, monkeypatch):
     monkeypatch.setenv("KAZMA_MEMORY_OPS_DB", str(tmp_path / "memory_ops.db"))
     monkeypatch.setattr("kazma_core.memory.embedder.get_embedder", lambda: None)
     monkeypatch.setattr("kazma_core.memory.embedder.encode_text_to_blob", lambda text: None)
-    monkeypatch.setattr(forget, "chat_keys", lambda key: [key] if key else [])
+    monkeypatch.setattr(forget, "chat_keys", lambda key, **_: [key] if key else [])
     db = sqlite3.connect(str(tmp_path / "memory_state.db"), check_same_thread=False)
     db.row_factory = sqlite3.Row
     ensure_primary_schema(db)

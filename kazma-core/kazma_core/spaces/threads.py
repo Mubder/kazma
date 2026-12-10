@@ -36,7 +36,10 @@ answer to "may this work touch this thread", asked by the checkpoint saver
 and by the routes and tools that take a thread id. It refuses only on an
 install that enforces Spaces; elsewhere a thread is reached as it was before.
 A thread with no record on such an install is from before Spaces, and those
-stay the owner's (decision N19).
+stay the owner's (decision N19). A store that takes a chat's keys from its
+caller -- the steps, the task record, the memory queue, which a forget, a
+delete or a clear empties -- holds them to :func:`keys_of_space` itself
+(2026-12).
 """
 
 from __future__ import annotations
@@ -45,7 +48,7 @@ import logging
 import sqlite3
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -58,12 +61,14 @@ __all__ = [
     "ThreadEnded",
     "ThreadInAnotherSpace",
     "ThreadRecord",
+    "acting_space",
     "begin_again",
     "bound",
     "copied_threads",
     "end_thread",
     "ensure_store",
     "forget_thread",
+    "keys_of_space",
     "record_new_thread",
     "record_of",
     "recorded_home",
@@ -469,30 +474,79 @@ def thread_home(thread_id: str) -> str:
     return recorded_home(thread_id)[0]
 
 
+def acting_space(space_id: str | None = None) -> str | None:
+    """The space this work acts for when it touches what is kept by chat:
+    *space_id*, else the one bound (the bound scope's, else the bound
+    tenant's). None on an install that does not enforce Spaces, and for
+    work that bound nothing -- a watchdog, a resume at start, Kazma's own
+    sweep -- which acts for the thread itself. :func:`thread_refusal` asks
+    it, and so does a store that keeps a chat's rows by the tenant each row
+    names (the memory queue, ``memory.forget._scrub_queue``). No I/O."""
+    if not _scope.spaces_enforced():
+        return None
+    if space_id is not None:
+        return space_id
+    bound_scope = _scope.current_scope()
+    if bound_scope is not None:
+        return bound_scope.space_id
+    from kazma_core.tenant_context import get_current_tenant_id
+
+    return (get_current_tenant_id() or "").strip() or None
+
+
 def thread_refusal(thread_id: str, *, space_id: str | None = None) -> str | None:
     """Why this work may not touch *thread_id*, or None when it may.
 
     Only an install that enforces Spaces refuses. The work's space is
-    *space_id*, else the one bound (``require_space_id``); work that bound
+    *space_id*, else the one bound (:func:`acting_space`); work that bound
     nothing -- a watchdog, a resume at start -- acts for the thread itself
     and is not refused here. Reads the record store on a first asking.
     """
-    if not _scope.spaces_enforced() or not thread_id:
+    if not thread_id:
         return None
-    asked = space_id
-    if asked is None:
-        bound_scope = _scope.current_scope()
-        if bound_scope is not None:
-            asked = bound_scope.space_id
-        else:
-            from kazma_core.tenant_context import get_current_tenant_id
-
-            asked = (get_current_tenant_id() or "").strip() or None
+    asked = acting_space(space_id)
     if asked is None:
         return None
     if thread_home(thread_id) != asked:
         return "this chat belongs to another space"
     return None
+
+
+def keys_of_space(keys: Iterable[str] | None, *, space_id: str | None = None) -> list[str]:
+    """The keys of a chat that a store kept by chat may act on for this
+    work: each of *keys* (a chat's session and thread ids,
+    ``memory.chat_history.ids_of``) that :func:`thread_refusal` does not
+    refuse, once each, in order.
+
+    Kazma keeps a chat's Time Travel steps, its task record and its queued
+    memory work by the chat's id, not by its space. A forget, a delete or a
+    clear hands those stores the chat's keys, and they acted on a key of
+    another space's chat like any other (2026-12: forgetting a chat by
+    another space's chat id emptied that space's saved steps, its task
+    record and its queued turn). Each such store holds its keys to this
+    before it acts, whoever called it, and every forget names the space it
+    acts for (*space_id*; else the bound one, :func:`acting_space`). With
+    Spaces off every key is kept, as before.
+
+    A key held back that another space recorded is a WARNING (a real
+    crossing); one with no record -- a chat's session id, which is no
+    thread, or a thread from before Spaces -- is said at DEBUG. Reads the
+    record store on a first asking (blocking: async code calls it in a
+    thread); a store that cannot be read raises, and nothing is acted on.
+    """
+    held: list[str] = []
+    for key in dict.fromkeys(k for k in (str(x or "").strip() for x in (keys or ())) if k):
+        if thread_refusal(key, space_id=space_id) is None:
+            held.append(key)
+            continue
+        home, recorded = recorded_home(key)
+        if recorded:
+            logger.warning("[spaces] a chat of space %s was held back from work of space %s: %r",
+                           home, acting_space(space_id), key[:64])
+        else:
+            logger.debug("[spaces] a key with no thread record held back from work of space %s: %r",
+                         acting_space(space_id), key[:64])
+    return held
 
 
 def record_new_thread(thread_id: str, *, copied_at: float | None = None) -> ThreadRecord | None:

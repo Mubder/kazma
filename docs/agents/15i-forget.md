@@ -488,8 +488,54 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   `tests/test_forget_turn_uid_gates.py` (every ledger row written with its
   id, every ledger read and take of one turn names the id, every writer
   call that hands memory a turn's number hands its id; each with the
-  question rule as the negative control). The fact keep-outs of a forget by
-  text still name a turn by number and question.
+  question rule as the negative control).
+  - **The fact keep-outs of a forget by text key on it too** (2026-12):
+    `memory_fact_keepouts.turn_uid`, in its primary key
+    (`schema_v2._keepouts_keyed_by_turn_uid` rebuilt an older table once,
+    rows kept with `''`). `_keep_outs` writes the forgotten fact's own id
+    (an archived fact's copy's); the journal's entry and its replay carry
+    it (five items; an entry from before has four), and a fork inherits
+    it. `fact_kept_out(turn_uid=)`: a keep-out of that id holds the write
+    whatever number either was counted under, one of another id is another
+    turn's; a keep-out from before ids, and any keep-out asked by a write
+    with no id, go by number and question (such a turn may be one of them).
+    The old-session scan and the live cleanup script ask the ledger and the
+    fact writers by each stored turn's id like every writer (only the
+    benchmarks' synthetic turns are exempt). Gates: the turn-id gates read
+    the keep-outs as they read the ledger (rows written with the id, every
+    reader names it, `fact_kept_out` is a writer call that hands the id);
+    `tests/test_fact_keepouts_by_turn_id.py` (EN/AR: the kept turn under
+    another number, another turn of the same number and words, the replay,
+    a fork, the rebuild, the scan; the number rule for rows from before).
+- **A forget touches what is kept by chat only for its own space's chats**
+  (2026-12). The Time Travel steps, the task record and the memory queue
+  keep a chat by its id, and they acted on any id a caller handed them: a
+  member forgetting the owner's chat-app chat by its id (or a note filed
+  under it) deleted its steps, stopped and emptied its running task and
+  blanked its queued turn. Now each store holds its keys to the thread's
+  space itself, through one helper, `spaces.threads.keys_of_space`
+  (`thread_refusal` per key; the work's space is `acting_space`: the one a
+  forget names, else the bound one): `SnapshotStore.clear_threads`,
+  `delete_turns_from`, `delete_after`, `TaskLedgerStore.scrub_thread`,
+  `save` (a whole-row write), and the scrub entry point
+  `scrub_ledger_for_forget(tenant_id=)`; a forget by text's task records
+  are matched in its own space's rows and as the forget reads text
+  (`Needle.in_text`: the bare pattern missed a capital, a vowel mark or a
+  taa marbuta, and took forms not chosen). The memory queue keeps to the
+  tenant a queued turn's payload names (`_scrub_queue`, `_scrub_ops_ids`).
+  Every forget names its space to them (a journal replay binds nothing),
+  and reads only its own space's copies of a chat's ids
+  (`chat_history.ids_of(tenant_id=)`, `conversations_for(tenant_id=)`):
+  another space's chat under the same id adds none of its ids to the
+  answer. With Spaces off nothing is held back. Gates:
+  `tests/test_forget_store_space_gates.py` (every write of steps or a task
+  record by thread holds it, every queued-turn scrub keeps to its space,
+  every core call names its space, every forget reads its own space's keys;
+  each with yesterday's code planted as the control),
+  `tests/test_forget_stores_keep_to_their_space.py` (two spaces behind the
+  real tenant middleware: each store and forget path called as the other
+  space leaves the chat's step, task and queued turn; called as its own
+  space takes them; Spaces off as before).
 - **What a chat said while kept out stays out** (2026-12): "remember again"
   writes a ledger row for every stored turn asked from the keep-out's time
   to now before the whole-chat row goes (`set_chat_remembered`,

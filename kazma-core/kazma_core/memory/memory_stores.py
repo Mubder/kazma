@@ -140,8 +140,8 @@ MEMORY_TABLES: tuple[MemoryStore, ...] = (
         "memory_fact_keepouts", "state", "no_turn_text", "ids_only",
         forget="written by a forget by text: for each turn it kept that taught a forgotten fact, the chosen "
                "forms as marks (an id's salted hash, or the number and hash of a form's words) with the turn's "
-               "question hash, never text; mutate_belief asks it first (forget.fact_kept_out). Never the "
-               "forget ledger: a row there is a forgotten turn",
+               "id (2026-12) and question hash, never text; mutate_belief asks it first by the turn's id "
+               "(forget.fact_kept_out). Never the forget ledger: a row there is a forgotten turn",
         export="", excluded="hashes: what the export's 'forgotten' section would show adds nothing to read",
         bound="one row per forgotten fact per chat key",
     ),
@@ -297,7 +297,8 @@ MEMORY_TABLES: tuple[MemoryStore, ...] = (
     ),
     MemoryStore(
         "memory_task_queue", "ops", "forget", "turn_text",
-        forget="forget._scrub_queue: a queued turn the user forgot loses its question and answer",
+        forget="forget._scrub_queue: a queued turn the user forgot loses its question and answer -- one of "
+               "the forget's own space, by the tenant its payload names (2026-12)",
         export="", excluded="work in flight, not memory",
         retention="finished tasks purged after 7 days", bound="pending tasks plus 7 days of finished ones",
     ),
@@ -379,8 +380,9 @@ EXTERNAL_STORES: tuple[MemoryStore, ...] = (
         "time-travel snapshots (snapshots.db)", "external", "forget", "turn_text",
         forget="forget._forget_snapshots: forgetting a turn deletes the chat's steps from that turn "
                "on (each holds the conversation up to it), forgetting the chat all of them, under "
-               "every key (time_travel.forget_turn_snapshots / forget_thread_snapshots, TT-05); a "
-               "rewind drops the steps after the restored one (kazma_ui.thread_rewind). Not backed "
+               "every key of the forget's own space (time_travel.forget_turn_snapshots / "
+               "forget_thread_snapshots, TT-05; the store holds the keys to threads.keys_of_space, "
+               "2026-12); a rewind drops the steps after the restored one (kazma_ui.thread_rewind). Not backed "
                "up or carried in a migration (store_registry), so no restore brings one back",
         export="", excluded="the chat's state, not memory",
         retention="time_travel.retention_days (30) and the per-chat and total budgets",
@@ -415,7 +417,8 @@ EXTERNAL_STORES: tuple[MemoryStore, ...] = (
         "task ledgers (task_ledgers.db)", "external", "forget", "turn_text",
         forget="task_ledger.scrub_ledger_for_forget: forgetting a turn, mentions, or a chat, or "
                "rewinding/aborting, blanks goal, next_action, steps, findings, open_questions and "
-               "steer_inbox, stops any runtime task and bumps stop_gen. A chat kept out of memory keeps "
+               "steer_inbox, stops any runtime task and bumps stop_gen -- for threads of the forget's own "
+               "space (scrub_thread holds them to threads.keys_of_space, 2026-12). A chat kept out of memory keeps "
                "its task record like its history and runs its tasks (owner, 2026-12-08); keeping it "
                "out with its past forgotten (forget_chat) clears the record",
         export="", excluded="the chat's task plan, not memory",

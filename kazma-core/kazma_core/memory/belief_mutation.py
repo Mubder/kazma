@@ -481,13 +481,14 @@ def _canonical_ids(conn: sqlite3.Connection, sub: str, obj: str, *, tenant_id: s
 
 def _forgotten_from_its_turn(conn: sqlite3.Connection, tenant_id: str | None, session: str | None,
                              turn: int | None, subject: str, predicate: str, obj: str = "", *,
-                             turn_sha: str | None = None) -> dict[str, Any] | None:
+                             turn_sha: str | None = None, turn_uid: str = "") -> dict[str, Any] | None:
     """The write's refusal when a forget by text kept this fact's forms out
-    of this turn (``forget.fact_kept_out``), else None."""
+    of this turn (``forget.fact_kept_out``: by the turn's id *turn_uid*, the
+    number and question for a turn from before ids), else None."""
     from kazma_core.memory.forget import fact_kept_out
 
     if not fact_kept_out(conn, tenant_id=str(tenant_id or ""), session=session, turn=turn,
-                         subject=subject, predicate=predicate, obj=obj, turn_sha=turn_sha):
+                         subject=subject, predicate=predicate, obj=obj, turn_sha=turn_sha, turn_uid=turn_uid):
         return None
     logger.info("[belief_mutate] a forgotten fact of %r turn %r was not written again", session, turn)
     return {"action": "noop", "belief_id": "", "superseded_id": None, "rejected": "forgotten"}
@@ -698,7 +699,7 @@ def mutate_belief(
             # turn that taught it (§15 I; the recall fixes' review: the turn
             # was kept, and the deep pass or a scan brought the fact back).
             refused = _forgotten_from_its_turn(primary_conn, tenant_id, source_session, source_turn, sub, pred,
-                                               str(obj or ""), turn_sha=turn_sha)
+                                               str(obj or ""), turn_sha=turn_sha, turn_uid=turn_uid)
             if refused:
                 return refused
             ptype = _established_kind(primary_conn, tenant_id=tenant_id, subject=sub,

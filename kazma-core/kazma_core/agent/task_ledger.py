@@ -49,7 +49,7 @@ from typing import Any
 from kazma_core.config_store import apply_sqlite_pragmas
 from kazma_core.db.sqlite_columns import add_missing_columns
 from kazma_core.spaces.scope import OWNER_SPACE_ID, require_space_id
-from kazma_core.spaces.threads import require_thread, thread_refusal
+from kazma_core.spaces.threads import keys_of_space, require_thread, thread_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -528,8 +528,14 @@ class TaskLedgerStore:
         check and the write are one transaction. ``stop_gen`` never goes down:
         a new ledger on a thread whose old row was scrubbed keeps the old
         generation, so a later forget still strips the checkpoint.
+
+        A ledger of a thread of another space than the work's is not
+        written (``threads.keys_of_space``; 2026-12): the row is the
+        thread's, and a whole-row write replaced that space's task.
         """
         tid = str(ledger.thread_id)
+        if not keys_of_space([tid]):
+            return False
         with self._lock:
             conn = self._connect()
             try:
@@ -583,14 +589,20 @@ class TaskLedgerStore:
         *,
         reason: str = "forgotten",
         runtime_only: bool = False,
+        space_id: str | None = None,
     ) -> int:
         """Scrub all content columns of *thread_id*'s ledger row (Forget / abort / delete).
 
         When *runtime_only* is True, only rows created by the long-task runtime
         (``task_id <> ''``) are touched, leaving legacy continuation ledgers intact.
+
+        Only a thread of the work's space (*space_id*, else the bound one) is
+        scrubbed: a thread of another space is left as it is and 0 returned
+        (``threads.keys_of_space``; 2026-12, a forget by another space's chat
+        id stopped that space's running task and emptied its record).
         """
         tid = str(thread_id or "").strip()
-        if not tid:
+        if not tid or not keys_of_space([tid], space_id=space_id):
             return 0
         where = "WHERE thread_id = ? AND task_id <> ''" if runtime_only else "WHERE thread_id = ?"
         with self._lock:
@@ -695,7 +707,11 @@ class TaskLedgerStore:
         """Scrub every ledger row whose content columns match *matcher*.
 
         *matcher* may be a callable ``fn(text) -> truthy`` (e.g. ``pattern.search``)
-        or a case-insensitive substring ``str``.
+        or a case-insensitive substring ``str``. With a *tenant_id*, the rows
+        read are that tenant's and those with none, and each scrub is held to
+        the tenant's space (:meth:`scrub_thread`): a row with no tenant is
+        from before Spaces, the owner's (N19), and another space's forget by
+        text emptied it.
         """
         if matcher is None:
             return 0
@@ -733,9 +749,10 @@ class TaskLedgerStore:
             finally:
                 conn.close()
 
+        space = tenant_id if tenant_id and tenant_id not in ("*", "all") else None
         total = 0
         for tid in matched_tids:
-            total += self.scrub_thread(tid, reason=reason, runtime_only=runtime_only)
+            total += self.scrub_thread(tid, reason=reason, runtime_only=runtime_only, space_id=space)
         return total
 
     def prune_finished(self, *, days: int, now: float | None = None) -> int:
@@ -898,13 +915,16 @@ def scrub_ledger_for_forget(
 
     Called from forget-turn, forget-mentions, forget-chat, rewind, and both
     abort paths (web + chat apps). Never raises on empty inputs.
+
+    *tenant_id* is the space the work acts for: a forget names it (its
+    journal's replay binds nothing), a request's own abort is bound to it.
+    Only threads of that space are scrubbed (:meth:`TaskLedgerStore.scrub_thread`).
     """
     store = get_ledger_store()
+    space = tenant_id if tenant_id and tenant_id not in ("*", "all") else None
     count = 0
-    for tid in thread_ids or ():
-        t = str(tid or "").strip()
-        if t:
-            count += store.scrub_thread(t, reason=reason, runtime_only=runtime_only)
+    for t in keys_of_space(thread_ids, space_id=space):
+        count += store.scrub_thread(t, reason=reason, runtime_only=runtime_only, space_id=space)
     if text_matcher is not None:
         count += store.scrub_matching(
             text_matcher,

@@ -260,15 +260,20 @@ CREATE TABLE IF NOT EXISTS memory_forgotten (
 -- from it again. Never a forgotten turn: the ledger above is, and every
 -- reader of it would forget the kept turn's other facts. fact_key marks a
 -- chosen form (forget_by_text.form_mark: an id's salted hash, or the number
--- and hash of a text form's words), never the words; question_sha the turn's
--- question then, so a turn number reused after an undo is another turn.
+-- and hash of a text form's words), never the words; turn_uid the kept
+-- turn's id (agent/turn_identity.py, 2026-12), which names it whatever
+-- number a writer counts; question_sha the turn's question then, for a
+-- keep-out from before ids (a turn number reused after an undo is another
+-- turn).
 CREATE TABLE IF NOT EXISTS memory_fact_keepouts (
   tenant_id     TEXT NOT NULL DEFAULT 'default',
   session_key   TEXT NOT NULL,
   turn_number   INTEGER NOT NULL,
   fact_key      TEXT NOT NULL,
   forgotten_at  REAL NOT NULL,
-  PRIMARY KEY (tenant_id, session_key, turn_number, fact_key)
+  question_sha  TEXT NOT NULL DEFAULT '',
+  turn_uid      TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (tenant_id, session_key, turn_number, fact_key, turn_uid)
 );
 
 -- Which entries of the forget journal (memory_forget_journal.db, outside
@@ -611,6 +616,44 @@ def _ledger_keyed_by_turn_uid(conn: Any) -> None:
             conn.execute("ROLLBACK")
 
 
+_KEEPOUT_COLUMNS = "tenant_id, session_key, turn_number, fact_key, forgotten_at, question_sha"
+
+
+def _keepouts_keyed_by_turn_uid(conn: Any) -> None:
+    """Give the fact keep-outs of a forget by text their turn's id, in their
+    primary key (2026-12), as :func:`_ledger_keyed_by_turn_uid` did the
+    ledger's: two turns of one chat under one number each keep their own
+    forms out, and a writer asks by the id. An older table is rebuilt once,
+    in one transaction, its rows kept as they were (``turn_uid`` '': the
+    number and question rule holds them). Runs after the table has its
+    ``question_sha``."""
+    if "turn_uid" in {r[1] for r in conn.execute("PRAGMA table_info(memory_fact_keepouts)")}:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    committed = False
+    try:
+        if "turn_uid" not in {r[1] for r in conn.execute("PRAGMA table_info(memory_fact_keepouts)")}:
+            conn.execute("DROP TABLE IF EXISTS tmp_memory_fact_keepouts")
+            conn.execute(
+                "CREATE TABLE tmp_memory_fact_keepouts ("
+                " tenant_id TEXT NOT NULL DEFAULT 'default', session_key TEXT NOT NULL,"
+                " turn_number INTEGER NOT NULL, fact_key TEXT NOT NULL, forgotten_at REAL NOT NULL,"
+                " question_sha TEXT NOT NULL DEFAULT '', turn_uid TEXT NOT NULL DEFAULT '',"
+                " PRIMARY KEY (tenant_id, session_key, turn_number, fact_key, turn_uid))"
+            )
+            conn.execute(
+                f"INSERT INTO tmp_memory_fact_keepouts ({_KEEPOUT_COLUMNS}) "
+                f"SELECT {_KEEPOUT_COLUMNS} FROM memory_fact_keepouts"
+            )
+            conn.execute("DROP TABLE memory_fact_keepouts")
+            conn.execute("ALTER TABLE tmp_memory_fact_keepouts RENAME TO memory_fact_keepouts")
+        conn.execute("COMMIT")
+        committed = True
+    finally:
+        if not committed:
+            conn.execute("ROLLBACK")
+
+
 def ensure_primary_schema(conn: Any) -> None:
     """Create all primary cognitive-state tables on a sync connection.
 
@@ -636,8 +679,10 @@ def ensure_primary_schema(conn: Any) -> None:
                                                  # (agent/turn_identity.py, 2026-12): a forget
                                                  # of that turn takes it, whatever its number.
                                                  ("source_turn_uid", "TEXT NOT NULL DEFAULT ''")))
-    # The kept turn's question, for a keep-out (forget.fact_kept_out).
+    # The kept turn's question, for a keep-out (forget.fact_kept_out), and
+    # its id in the key (2026-12).
     add_missing_columns(conn, "memory_fact_keepouts", (("question_sha", "TEXT NOT NULL DEFAULT ''"),))
+    _keepouts_keyed_by_turn_uid(conn)
     # A summary's level: week, or a month or project roll-up (topic_rollups).
     add_missing_columns(conn, "memory_summaries", (("level", "TEXT NOT NULL DEFAULT 'week'"),))
     add_missing_columns(

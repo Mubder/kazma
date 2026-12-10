@@ -8,7 +8,11 @@
     owner's for a thread from before Spaces (N19); `thread_refusal` and
     `require_thread` refuse work bound to another space. Work that bound
     nothing (a sweep, the start pass) acts for the thread and is not
-    refused. A new store or reader keyed by thread asks them.
+    refused. A new store or reader keyed by thread asks them. A store that
+    takes a chat's keys from its caller (the steps, the task record; a
+    forget, a delete, a clear) holds them itself through
+    `threads.keys_of_space`, and the memory queue keeps to its payload's
+    tenant (2026-12, section 15 I; `tests/test_forget_store_space_gates.py`).
   - **Checkpoints** (`kazma_gateway/stores/checkpoint.py`, `_open`): once
     enforced the saver is the THREAD's, whoever asks: a read of another
     space's thread is "no checkpoints", a write raises

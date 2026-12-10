@@ -331,7 +331,7 @@ def test_asking_the_ledger_for_the_writers_key_alone_let_it_in(mem, monkeypatch)
     code until 2026-10-02) -- the kept-out chat reaches memory."""
     forget.set_chat_remembered("s1", False, tenant_id="default")
     _chat(mem)
-    monkeypatch.setattr(forget, "chat_keys", lambda key: [key] if key else [])
+    monkeypatch.setattr(forget, "chat_keys", lambda key, **_: [key] if key else [])
     assert _reconcile(mem)["turns_written"] == 3
 
 
