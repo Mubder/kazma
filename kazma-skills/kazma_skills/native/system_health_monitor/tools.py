@@ -98,17 +98,42 @@ async def list_active_processes() -> str:
                 status = p.status()
                 cpu = p.cpu_percent(interval=None)
                 mem = p.memory_info().rss / (1024 * 1024)  # MB
-                cmdline = " ".join(p.cmdline() or [])
-                if len(cmdline) > 60:
-                    cmdline = cmdline[:57] + "..."
+                cmdline = shown_command_line(p.cmdline() or [])
                 report.append(f"| `{pid}` | `{name}` | {status} | {cpu:.1f}% | {mem:.1f} | `{cmdline or '-'}` |")
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
 
         return "\n".join(report)
     except Exception as e:
-        logger.error("Error listing processes: %s", e)
-        return f"Error listing active processes: {e}"
+        from kazma_core.errors import described_error
+
+        return str(described_error("Error listing active processes", e))
+
+
+#: How much of a command line the table shows.
+_COMMAND_LINE_WIDTH = 60
+
+
+def shown_command_line(argv: list[str], width: int = _COMMAND_LINE_WIDTH) -> str:
+    """*argv* as the process table shows it to the model: every secret hidden
+    FIRST, then cut to *width*. A child's command line can carry a key (an
+    MCP server started with ``--api-key``, a URL with a password, a token on
+    its own); until 2026-12 it was shown as it was, and a cut made before the
+    masks could leave a token too short to be recognised. The flag and URL
+    masks of ``mcp.secrets.redacted_argv``, then the product's redactors
+    (``url_credentials.mask_urls_in_text``: token shapes and credential
+    phrases in both languages; ``errors.redact_secrets``). Every reader of a
+    process's command line in a tool goes through here
+    (``tests/test_process_lines_masked.py``)."""
+    from kazma_core.errors import redact_secrets
+    from kazma_core.mcp.secrets import redacted_argv
+    from kazma_core.security.url_credentials import mask_urls_in_text
+
+    text = " ".join(redacted_argv([str(a) for a in argv]))
+    text = redact_secrets(mask_urls_in_text(text))
+    if len(text) > width:
+        text = text[: width - 3] + "..."
+    return text
 
 
 def _sanitize_log_text(text: str) -> str:

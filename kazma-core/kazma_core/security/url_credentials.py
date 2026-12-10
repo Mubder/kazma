@@ -22,6 +22,7 @@ __all__ = [
     "URL_PASSWORD_MASK",
     "mask_url_credentials",
     "mask_url_credentials_deep",
+    "mask_url_userinfo",
     "mask_urls_in_text",
     "restore_masked_url",
     "same_address",
@@ -140,6 +141,26 @@ def mask_urls_in_text(text: str) -> str:
             lambda q: q["key"] + (URL_PASSWORD_MASK if q["value"] else ""), text
         )
     return mask_tokens(redact_prose_secrets(text, URL_PASSWORD_MASK), URL_PASSWORD_MASK)
+
+
+#: A URL's whole userinfo, after its ``://`` up to the authority's LAST ``@``
+#: (an unencoded ``@`` in a password, as libpq reads it). Bounded: linear on
+#: any text.
+_WHOLE_USERINFO = re.compile(r"://(?P<userinfo>[^/?#\s'\"]{1,512})@")
+
+
+def mask_url_userinfo(text: str) -> str:
+    """*text* with the whole userinfo of every URL in it hidden, and all
+    :func:`mask_urls_in_text` hides. For an address a repository wrote (a git
+    remote) shown to a person or a model: a token alone in the user name
+    (``https://<token>@host/...``) is a credential too, and only the password
+    form was masked. Until 2026-12 a remote that failed the GitHub pattern
+    was echoed whole, password and all. ``git@`` (the SSH user) is kept."""
+    if "://" in text:
+        text = _WHOLE_USERINFO.sub(
+            lambda m: "://" + (m["userinfo"] if m["userinfo"] == "git" else URL_PASSWORD_MASK) + "@", text
+        )
+    return mask_urls_in_text(text)
 
 
 def mask_url_credentials_deep(node: Any, _depth: int = 0) -> Any:
