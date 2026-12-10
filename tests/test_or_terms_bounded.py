@@ -110,6 +110,8 @@ DECLARED = {
     ("kazma-core/kazma_core/observability/answer_quality.py", "snapshot", "SIGNALS"): "SIGNALS: a fixed set",
     ("kazma-core/kazma_core/security/vault.py", "erase_space", "prefixes"): "a space's name prefixes: a fixed few",
     ("kazma-core/kazma_core/spaces/space_data.py", "_vault_rows", "prefixes"): "a space's name prefixes: a fixed few",
+    ("kazma-core/kazma_core/spaces/space_data.py", "_pg_where", "clauses"):
+        "at most two tests: the space column and the threads, which go as one array",
     ("kazma-core/kazma_core/stores/knowledge.py", "fts_search", "dict.fromkeys(terms)"):
         "an FTS5 MATCH expression, not SQL",
     ("kazma-ui/kazma_ui/memory_api.py", "_fts_match_expr", "toks"): "an FTS5 MATCH expression, not SQL",

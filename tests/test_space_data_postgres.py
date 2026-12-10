@@ -39,11 +39,10 @@ from kazma_core.db.pg_backup import KAZMA_PG_TABLES
 from kazma_core.spaces import space_data
 from kazma_core.spaces.space_data import PG_KEPT, _pg_table_rule
 
-try:
-    import psycopg
-    from psycopg.types.json import Jsonb
-except ImportError:  # CI's light job has no psycopg
-    psycopg = None
+
+def _psycopg() -> Any:
+    """psycopg, or the test skips: CI's light job does not install it."""
+    return pytest.importorskip("psycopg")
 
 
 def _unruled(tables: list[str], rules: dict[str, Any], kept: dict[str, str]) -> list[str]:
@@ -122,17 +121,14 @@ _NO_SPACE_COLUMN = "checkpoint_blobs"
 
 
 def _with_db(base: str, name: str) -> str:
-    from psycopg.conninfo import make_conninfo
-
-    return make_conninfo(base, dbname=name)
+    return pytest.importorskip("psycopg.conninfo").make_conninfo(base, dbname=name)
 
 
 @pytest.fixture(scope="module")
 def pg_dsn() -> Iterator[str]:
     """A database of this module's own on the throwaway server, every
     Postgres table made by its store's own code."""
-    if psycopg is None:
-        pytest.skip("psycopg is not installed")
+    psycopg = _psycopg()
     base = os.environ.get("KAZMA_DATABASE_URL", "")
     if not base or os.environ.get("KAZMA_TEST_ALLOW_REAL_DB") != "1":
         pytest.skip("needs a throwaway Postgres (KAZMA_DATABASE_URL + KAZMA_TEST_ALLOW_REAL_DB=1)")
@@ -197,7 +193,7 @@ def _value(dtype: str, name: str, word: str) -> Any:
     if dtype in ("text", "character varying"):
         return f"{word}-{name}-{uuid.uuid4().hex[:6]}"
     if dtype in ("json", "jsonb"):
-        return Jsonb({"w": word})
+        return pytest.importorskip("psycopg.types.json").Jsonb({"w": word})
     if dtype == "bytea":
         return word.encode()
     if dtype in ("integer", "bigint", "smallint"):
@@ -216,7 +212,7 @@ def _plant_pg(dsn: str, space: str, word: str, thread: str, ids: dict[str, str])
     table that holds a space's rows, the space found by the table's rule.
     *ids*: a table's ``id``, where a SQLite row hangs from it."""
     planted = []
-    with psycopg.connect(dsn, autocommit=True) as conn:
+    with _psycopg().connect(dsn, autocommit=True) as conn:
         for table in KAZMA_PG_TABLES:
             if not conn.execute("SELECT to_regclass(%s) IS NOT NULL", (f'public."{table}"',)).fetchone()[0]:
                 continue
@@ -238,7 +234,7 @@ def _plant_pg(dsn: str, space: str, word: str, thread: str, ids: dict[str, str])
             if rule.how == "column":
                 row[rule.column] = space
             elif rule.how == "json":
-                row[rule.column] = Jsonb({rule.path: space, "w": word})
+                row[rule.column] = pytest.importorskip("psycopg.types.json").Jsonb({rule.path: space, "w": word})
             if "thread_id" in row:
                 row["thread_id"] = thread
             if table in ids:
@@ -254,7 +250,7 @@ def _pg_where_word(dsn: str, word: str) -> dict[str, int]:
     """``table:column`` -> rows holding *word*, over every table of the
     database's ``public`` schema."""
     out: dict[str, int] = {}
-    with psycopg.connect(dsn, autocommit=True) as conn:
+    with _psycopg().connect(dsn, autocommit=True) as conn:
         for table, column in conn.execute(
                 "SELECT c.table_name, c.column_name FROM information_schema.columns c "
                 "JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name "
