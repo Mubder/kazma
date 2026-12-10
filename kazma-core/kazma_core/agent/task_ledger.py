@@ -470,6 +470,49 @@ class TaskLedger:
         )
 
 
+def _turn_origin() -> dict[str, str]:
+    """The chat of the turn running now, where a task it makes says what
+    happens to it: ``{"platform": ..., "chat": "<platform>:<id>"}`` for a
+    chat app's turn, ``{"platform": "web"}`` for a web turn (its page shows
+    the task; the delivery target bound for a web turn is where a reminder
+    rings, not the conversation), ``{}`` outside a turn. Read from what the
+    tool worker binds from the turn's routing block (``tools.send_message``).
+    No I/O."""
+    from kazma_core.tools.send_message import (
+        get_current_delivery_target,
+        get_current_platform,
+        is_valid_delivery_target,
+    )
+
+    platform = str(get_current_platform() or "").strip().lower()
+    if not platform:
+        return {}
+    origin = {"platform": platform}
+    target = str(get_current_delivery_target() or "").strip()
+    if is_valid_delivery_target(target) and target.split(":", 1)[0].strip().lower() == platform:
+        origin["chat"] = target
+    return origin
+
+
+def _first_origin(ledger: TaskLedger, stored_task_id: str | None) -> None:
+    """Write *ledger*'s origin where a task's is first written: the save that
+    starts a task (a task id its row does not hold) takes the chat of the
+    turn that made it, and a task with none yet takes it from the next turn
+    of its chat that saves it. Kept after that: a later save from a page or a
+    watchdog changes nothing. Outside a turn the copy's own is kept.
+
+    2026-12: it was read (the paused notice, the unknown-outcome question
+    after a restart, a child run's end note) and never written, so none of
+    them reached a chat app."""
+    if not ledger.task_id:
+        return
+    if stored_task_id == ledger.task_id and ledger.origin:
+        return
+    origin = _turn_origin()
+    if origin:
+        ledger.origin = origin
+
+
 def _moved_since_read(ledger: TaskLedger, stored: Any) -> bool:
     """True when the row *ledger* was read from is gone, forgotten, has a
     newer ``stop_gen`` (a forget, an abort or a Stop) or was stopped since
@@ -541,7 +584,7 @@ class TaskLedgerStore:
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 stored = conn.execute(
-                    "SELECT stop_gen, status, task_state FROM task_ledgers WHERE thread_id = ?",
+                    "SELECT stop_gen, status, task_state, task_id FROM task_ledgers WHERE thread_id = ?",
                     (tid,),
                 ).fetchone()
                 if ledger._read_stop_gen is not None and _moved_since_read(ledger, stored):
@@ -552,6 +595,7 @@ class TaskLedgerStore:
                         tid,
                     )
                     return False
+                _first_origin(ledger, None if stored is None else str(stored[3] or ""))
                 row = ledger.to_row()
                 if stored is not None:
                     row["stop_gen"] = max(int(row["stop_gen"]), int(stored[0] or 0))

@@ -715,19 +715,27 @@ def _was_a_person(registry: dict[str, Any], who: str) -> bool:
 
 
 def asker_left(space_id: str, asker: str | None) -> bool:
-    """Whether work *asker* asked for in *space_id* is refused because they
-    are no longer a member of it (:class:`AskerLeft`): once Spaces is
-    enforced, in a space of the install other than the owner's (whose work
-    from before Spaces names principals that are no accounts). Blocking."""
-    from kazma_core.spaces.scope import OWNER_SPACE_ID, spaces_enforced
+    """Whether work *asker* asked for in *space_id* may no longer go on as
+    theirs: once Spaces is enforced, they are a person who may no longer act
+    there (:func:`left_here`, the one rule the tool refusal and the chat
+    apps' reply drop ask too: taken out, gone, disabled, deleted, or the
+    space being erased), or the space is no space of this install. Work no
+    person asked for, and a principal that never was a person (work from
+    before Spaces), goes on -- in the owner's space as in any other.
 
-    space = str(space_id or "")
-    if not spaces_enforced() or not asker or space == OWNER_SPACE_ID:
+    What a turn cut by a restart, a long task found running at a start, and
+    a card whose approval expired ask before they go on as their asker
+    (2026-12: membership alone was asked, so a disabled person's cut turn
+    and running task went on at a start, their tools refused and their
+    model calls run). Blocking; an unreadable store raises
+    :class:`IdentityUnavailable`."""
+    from kazma_core.spaces.scope import spaces_enforced
+
+    if not spaces_enforced() or not asker:
         return False
-    try:
-        return work_scope(space, asker) is None
-    except AskerLeft:
-        return True
+    registry = read_registry()
+    space = str(space_id or "")
+    return space not in (registry.get("spaces") or {}) or left_here(registry, space, asker)
 
 
 def admin_accounts(reg: dict[str, Any]) -> frozenset[str]:
