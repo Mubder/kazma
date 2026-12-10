@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Long tasks and forgetting: a task record ends with its chat, and a forgotten task's work stops (2026-12-10)
+
+- Deleting or clearing a chat (the chat page, the Dashboard, `/reset` on the web and in the chat apps) with nothing running kept its task record, and a chat app's next chat on the same thread was handed the old goal, steps and findings. The record now goes with the chat whatever ran; the Dashboard's clear-all takes every idle chat's record too.
+- "Forget everything that mentions X" skipped the task records when memory held none of X, missed a word after a line break or standing alone in a finding, and never read or emptied the message that replaced a task. It now reads every record, in English and Arabic, as written.
+- Forgetting a task stopped the task but not its research, swarm and crawl work, which went on with the forgotten brief; each child is now cancelled where it runs. The plan tool and the task check no longer report success, or put the forgotten plan back in the prompt, when a forget lands while they write.
+- "Forget this fact" in chat only ended a fact that came from no turn, keeping its value, vector, search words and audit entries; it is now forgotten everywhere. A fact the background pass forgets late, and a member's facts forgotten when they leave a space, now leave the audit log and the search index too.
+
 ## Chats, research and sign-in sessions: another's id is not found (2026-12-10)
 
 - Renaming, archiving, restoring, pinning and unpinning a chat acted only on the caller's own chat store, so another space's chat was never changed, but its id was answered with 200 and an English "Session not found". Once Spaces is enforced these routes ask the one ownership check first and answer another space's chat, by its session or its thread id, as one that does not exist: 404, in the reader's language, the same answer as an id nobody has. With Spaces off they answer as before. Keeping a chat out of memory now gives the same not-found answer, in the reader's language too.

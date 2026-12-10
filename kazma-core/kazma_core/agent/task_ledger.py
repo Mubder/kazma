@@ -68,6 +68,8 @@ __all__ = [
     "format_ledger_block",
     "get_ledger_store",
     "is_git_write_command",
+    "live_child_runs",
+    "record_text",
     "resolve_continuation",
     "reset_ledger_store",
     "scrub_ledger_for_forget",
@@ -470,6 +472,86 @@ class TaskLedger:
         )
 
 
+#: The columns of a record that hold its words: the plain ones, then those
+#: stored as JSON (read by :func:`record_text`).
+_PLAIN_TEXT_COLUMNS = ("goal", "next_action", "superseded_by")
+_JSON_TEXT_COLUMNS = ("steps", "findings", "open_questions", "steer_inbox", "waiting_on")
+_TEXT_COLUMNS = _PLAIN_TEXT_COLUMNS + _JSON_TEXT_COLUMNS
+#: Keys whose values are Kazma's own codes, never anyone's words: a forget
+#: of "running" is not a forget of every running step.
+_CODE_KEYS = frozenset({"id", "kind", "status", "ref", "call_id", "opened_at_iter"})
+
+
+def _words_in(value: Any, out: list[str]) -> None:
+    """Every string *value* holds, nested lists and dicts walked, codes left out."""
+    if isinstance(value, str):
+        if value.strip():
+            out.append(value)
+    elif isinstance(value, dict):
+        for key, inner in value.items():
+            if str(key) not in _CODE_KEYS:
+                _words_in(inner, out)
+    elif isinstance(value, (list, tuple)):
+        for inner in value:
+            _words_in(inner, out)
+
+
+def record_text(row: Any) -> str:
+    """A task record's words as written, one value to a line: its goal, next
+    action, the message that superseded it, and every step, finding, open
+    question, steer and wait it holds, decoded from their JSON. *row* is a
+    ``sqlite3.Row`` or a dict with :data:`_TEXT_COLUMNS`. A column that does
+    not read as JSON is read as it is stored."""
+    out: list[str] = []
+    for column in _PLAIN_TEXT_COLUMNS:
+        _words_in(str(row[column] or ""), out)
+    for column in _JSON_TEXT_COLUMNS:
+        raw = row[column]
+        try:
+            _words_in(json.loads(raw) if raw else None, out)
+        except (TypeError, ValueError):
+            _words_in(str(raw or ""), out)
+    return "\n".join(out)
+
+
+#: A child run in one of these states has ended: nothing is left to stop.
+_ENDED_CHILD_STATES = frozenset({
+    "done", "partial", "error", "cancelled", "interrupted", "completed", "failed", "stopped", "timeout",
+})
+
+
+def live_child_runs(raw: Any) -> list[dict[str, str]]:
+    """The child runs a record's ``child_runs`` (*raw*, its JSON or the list)
+    names as not ended, each ``{"kind", "id"}``. A state the record never
+    learned (it is written when the task waits on the child) counts as
+    running: stopping a child that has ended does nothing."""
+    try:
+        runs = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return []
+    live: list[dict[str, str]] = []
+    for item in runs if isinstance(runs, list) else []:
+        if not isinstance(item, dict):
+            continue
+        kind, cid = str(item.get("kind") or "").strip().lower(), str(item.get("id") or "").strip()
+        if kind and cid and str(item.get("state") or "").strip().lower() not in _ENDED_CHILD_STATES:
+            live.append({"kind": kind, "id": cid})
+    return live
+
+
+def _stop_children_of(thread_id: str, children: list[dict[str, str]], *, reason: str) -> None:
+    """Hand the stop of a scrubbed record's *children* to where each runs
+    (``task_stop.stop_children_soon``). Never raises: the record is already
+    scrubbed, and a child that could not be asked to stop is said at WARNING."""
+    from kazma_core.agent.task_stop import stop_children_soon
+
+    try:
+        stop_children_soon(thread_id, children, reason=reason)
+    except (RuntimeError, ValueError, OSError, LookupError, TypeError, AttributeError, sqlite3.Error):
+        logger.warning("[task-ledger] the child runs of thread %s were not asked to stop after its record "
+                       "was scrubbed (%s)", thread_id[:12], reason, exc_info=True)
+
+
 def _moved_since_read(ledger: TaskLedger, stored: Any) -> bool:
     """True when the row *ledger* was read from is gone, forgotten, has a
     newer ``stop_gen`` (a forget, an abort or a Stop) or was stopped since
@@ -600,6 +682,15 @@ class TaskLedgerStore:
         scrubbed: a thread of another space is left as it is and 0 returned
         (``threads.keys_of_space``; 2026-12, a forget by another space's chat
         id stopped that space's running task and emptied its record).
+
+        ``superseded_by`` goes too: it holds the first words of the message
+        that replaced the task (2026-12: a forgotten message stayed there).
+
+        A scrubbed record is a stopped task, and its work stops with it: each
+        child run the row still names as running (research, swarm, crawl) is
+        cancelled where it runs (``task_stop.stop_children_soon``, after this
+        write and never waited for). A forget emptied the record and the
+        children went on with a brief made from the forgotten text (2026-12).
         """
         tid = str(thread_id or "").strip()
         if not tid or not keys_of_space([tid], space_id=space_id):
@@ -609,20 +700,25 @@ class TaskLedgerStore:
             conn = self._connect()
             try:
                 with conn:
+                    held = conn.execute("SELECT child_runs FROM task_ledgers " + where, (tid,)).fetchone()
                     cur = conn.execute(
                         "UPDATE task_ledgers SET "
                         "status = 'forgotten', goal = '', next_action = '', "
                         "steps = '[]', findings = '[]', open_questions = '[]', "
-                        "steer_inbox = '[]', waiting_on = '{}', "
+                        "steer_inbox = '[]', waiting_on = '{}', superseded_by = NULL, "
                         "task_state = CASE WHEN task_id <> '' THEN 'stopped' ELSE task_state END, "
                         "stop_reason = CASE WHEN task_id <> '' THEN ? ELSE stop_reason END, "
                         "stop_gen = stop_gen + 1, updated_at = ? "
                         + where,
                         (reason, time.time(), tid),
                     )
-                    return int(cur.rowcount or 0)
+                    scrubbed = int(cur.rowcount or 0)
             finally:
                 conn.close()
+        children = live_child_runs(held[0] if held is not None else None) if scrubbed else []
+        if children:
+            _stop_children_of(tid, children, reason=reason)
+        return scrubbed
 
     def set_child_run_state(self, thread_id: str, kind: str, child_id: str, state: str, *, stop_gen: int) -> bool:
         """Set one child run's state, reading the row inside the write.
@@ -704,7 +800,7 @@ class TaskLedgerStore:
         reason: str = "forgotten",
         runtime_only: bool = False,
     ) -> int:
-        """Scrub every ledger row whose content columns match *matcher*.
+        """Scrub every ledger row whose text matches *matcher*.
 
         *matcher* may be a callable ``fn(text) -> truthy`` (e.g. ``pattern.search``)
         or a case-insensitive substring ``str``. With a *tenant_id*, the rows
@@ -712,6 +808,12 @@ class TaskLedgerStore:
         the tenant's space (:meth:`scrub_thread`): a row with no tenant is
         from before Spaces, the owner's (N19), and another space's forget by
         text emptied it.
+
+        The text is the record's as written (:func:`record_text`), never its
+        stored JSON: a line break or a tab before a word was stored as
+        ``\\n`` or ``\\t`` and read as a letter of the word, so a forget by
+        text kept a finding that held it, and a step's status matched a
+        forget of "running" (2026-12). ``superseded_by`` is read too.
         """
         if matcher is None:
             return 0
@@ -727,25 +829,23 @@ class TaskLedgerStore:
 
         matched_tids: list[str] = []
         rt_filter = " AND task_id <> ''" if runtime_only else ""
+        columns = "thread_id, " + ", ".join(_TEXT_COLUMNS)
         with self._lock:
             conn = self._connect()
             try:
                 if tenant_id and tenant_id not in ("*", "all"):
                     rows = conn.execute(
-                        "SELECT thread_id, goal, next_action, steps, findings, open_questions, steer_inbox "
-                        "FROM task_ledgers WHERE (tenant_id = ? OR tenant_id = '')" + rt_filter,
+                        f"SELECT {columns} FROM task_ledgers "  # nosec B608 - constants only
+                        "WHERE (tenant_id = ? OR tenant_id = '')" + rt_filter,
                         (tenant_id,),
                     ).fetchall()
                 else:
                     where = " WHERE task_id <> ''" if runtime_only else ""
-                    rows = conn.execute(
-                        "SELECT thread_id, goal, next_action, steps, findings, open_questions, steer_inbox "
-                        "FROM task_ledgers" + where
-                    ).fetchall()
+                    rows = conn.execute(f"SELECT {columns} FROM task_ledgers" + where).fetchall()  # nosec B608 - constants only
                 for r in rows:
-                    blob = "\n".join(str(r[i] or "") for i in range(1, 7))
-                    if blob and pred(blob):
-                        matched_tids.append(str(r[0]))
+                    text = record_text(r)
+                    if text and pred(text):
+                        matched_tids.append(str(r["thread_id"]))
             finally:
                 conn.close()
 
@@ -754,6 +854,25 @@ class TaskLedgerStore:
         for tid in matched_tids:
             total += self.scrub_thread(tid, reason=reason, runtime_only=runtime_only, space_id=space)
         return total
+
+    def scrub_where(self, thread_test: Any, *, reason: str, space_id: str | None = None,
+                    runtime_only: bool = False) -> int:
+        """Scrub the record of every thread *thread_test* (thread id -> bool)
+        says goes: a clear of every chat at once (the Dashboard's clear-all),
+        which ends only the chats that have work running and left every idle
+        chat's task record to come back as its next turn's task note
+        (2026-12). Each scrub is held to *space_id*, else the bound space
+        (:meth:`scrub_thread`). Blocking: *thread_test* may read the thread
+        records."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                threads = [str(r[0]) for r in conn.execute(
+                    "SELECT thread_id FROM task_ledgers WHERE status <> 'forgotten'").fetchall()]
+            finally:
+                conn.close()
+        return sum(self.scrub_thread(tid, reason=reason, runtime_only=runtime_only, space_id=space_id)
+                   for tid in threads if thread_test(tid))
 
     def prune_finished(self, *, days: int, now: float | None = None) -> int:
         """Remove done and superseded ledgers past *days* (2026-11, FA-141).
