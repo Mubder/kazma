@@ -192,6 +192,36 @@
     `test_every_writer_from_a_turn_passes_its_speaker`.
   - **Whose words** (`Room.label`): another member's words about a member
     are `member_stated`, which never replaces that member's own (N34).
+  - **A person's write takes one step** (`Room.writing`, 2026-12): where it
+    is filed, its label and its author (`said_by`). The Memory page's link
+    and edit and a confirmed change (`changes._confirmed_as_said`) ask it;
+    with no member bound in a shared space a page write is refused
+    (`no_member`). The page's link filed "I" under the one `user` entry with
+    no author, every member's to read as their own; its edit kept another
+    member's fact as that member's words; a confirm named no one. **The hub
+    is no one in a shared space**: `mutate_belief` refuses a fact naming
+    `user` there (`hub_in_a_shared_space`; the space's people unread:
+    `people_unread`), for a writer that did not ask, and the hub anchor
+    leaves a shared space's subjects unanchored (`ego_anchor`). **Nothing is
+    merged into a member's entry**, nor into a shared space's hub
+    (`entity_protection.merge_refusal`: `member_entry`): a merge moves facts
+    as they were labelled, and others' words would read as theirs.
+  - **Who may change a fact** (`speakers.may_change_fact`, the one answer,
+    2026-12): a fact under a member's entry is edited, moved, closed
+    (forget one or many, unlink, the hygiene's near copies, the clear) and
+    its change decided (`changes._not_theirs_to_decide`) by that member or
+    an owner of the space only (`not_theirs`, worded on the page in both
+    languages); a shared thing's fact is any member's. An edit by the
+    owner of a member's fact is the owner's words (`member_stated`); an
+    edit's undo puts back the label and the author too. The page asks it
+    through `memory_api._change_refusal`. Open: the chat's forget-a-fact
+    tool (`memory_invalidate`) does not ask yet (a follow-up, declared in the
+    gate). Gates: `tests/test_memory_page_writes_per_member.py` (the real
+    routes as each member, EN/AR, the code of before as controls),
+    `tests/test_memory_writes_name_their_speaker.py` (every `mutate_belief`
+    call passes `said_by` or is declared; every change a person reaches
+    asks the rule; a label set in place is the helper's; one copy of the
+    decision; the code of before planted).
   - **One vector text** (`speakers.fact_vector_text`): a member's facts
     embed as `user <predicate> <object>` (the study's 4.3). No fact vector is
     built by hand (`test_one_text_for_a_facts_vector`).
@@ -201,8 +231,14 @@
     chosen before ranking (`recall._whose_facts`: named first, then self
     first; `speakers.refers_to_asker` reads the first person, from the
     grammar: a three-letter imperfect, an object "me" on another person's
-    verb and MSA "لديّ" are named apart); chosen after, another member's
-    best match pushed the asker's own out by the gap.
+    verb and MSA "لديّ" are named apart, and (2026-12) "and"/"so" joined to
+    "I" ("وأنا"), a three-letter possessive ("أمي", "أخي") and a
+    first-person past ("سكنت", "كنت"; `_past_of_mine`), read only where no
+    other person's pronoun and no member's name is said); chosen after,
+    another member's best match pushed the asker's own out by the gap.
+    Gate: `tests/test_memory_asker_forms.py` (each form in both languages,
+    through real recall too; the look-alikes; the module's own word lists
+    read back; the reading of before as the control).
   - **The speakers benchmark** (`benchmark_data/speakers.json`,
     `run_speaker_benchmark`) has its own ratchet (`thresholds.json`
     `speakers`, `scripts/memory_bench.py lock`); the study's vectors are
