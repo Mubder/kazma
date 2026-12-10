@@ -720,6 +720,6 @@
   132 and 127 (27 flips, `noise_dev_turn.json`); against the block the turn
   lost 21 and 26 and gained 18; it answered from `memory_list` alone on 9 of
   the 21 and 13 of the 26 losses, 12 of 114 both-right
-  (`turn_tools_dev_e1.json`, `_e2`). Gate: `tests/test_bench_block_lines.py`
+  (`turn_tools_dev_e1.json`, `turn_tools_dev_e2.json`). Gate: `tests/test_bench_block_lines.py`
   (a block that keeps every line, an id in a memory's text and a dev file
   as the controls).
