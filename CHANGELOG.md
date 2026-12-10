@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Memory benchmarks: what the block keeps, and where each cut answer sat (2026-12-10)
+
+- The LongMemEval harness counted the memories recall returned as shown, but a full block leaves a line out, so on list questions it overstated what the reader saw. The harness now reads the lines kept from the ids in the block's own text, English and Arabic. On the dev questions 855 of 901 lines are kept: every line left out was a list question's (20 of 70), and every answer conversation was kept for 51 of 67 list questions, not 55.
+- For each answer whose text recall found and the block cut, a new free count names the line it sat in. On MemoryAgentBench 195 of the 242 cut answers sat in "possibly related" lines cut from their start, and 47 in strong lines cut around other words; none was left out. On LongMemEval dev only 2 answers are cut.
+- A turn run's cache now keeps each memory tool call's arguments, and `turn-tools` reads which tools each turn called beside its verdicts. The 2 Dec dev run kept tool names only. The report split's readings by an outside review on 6 Dec, five outside reviews and a model consult on 10 Dec are logged as looks.
+
 ## Spaces: tokens, the bell, shared Development and live voice keep to their person (2026-12-10)
 
 - An API token below admin is the owner's account, and on a space's routes and live connections it acted as the owner: an operator or viewer token read the owner's chats and memory, and an operator token ran turns with the owner's tools and answered the owner's approval cards. Once Spaces is on, such a token is refused every space's routes and sockets and keeps only the A2A endpoint; an admin token and the install's secret work as before.

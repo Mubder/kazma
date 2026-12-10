@@ -169,6 +169,11 @@ def test_the_turn_opens_a_cut_memory_whole_with_memory_read(scripts, quiet):
     assert client.inner.calls[0]["reasoning"] == "low"
     assert outcome.usage["calls"] == 2 and outcome.usage["tool_requests"] == 1
     assert outcome.usage["tools"] == {"memory_read": 1}
+    # Each call kept with what it asked and the size of its reply (2026-12:
+    # a run that kept only the names could not say what a turn looked for).
+    [call] = outcome.usage["tool_calls"]
+    assert call["tool"] == "memory_read" and call["arguments"] == {"id": re.search(
+        r"memory_read\(\"(e_[0-9a-f]{8,})\"\)", seen["block"]).group(1)} and call["found"] > 0
     assert outcome.usage["prompt_tokens"] == 220 and outcome.usage["prompt_cache_hit_tokens"] == 120
     assert outcome.usage["reasoning_tokens"] == 4 and outcome.usage["failed_calls"] == 0
     # Nothing is left behind: the store, its address, the setting.
@@ -184,6 +189,7 @@ def test_at_most_three_tool_rounds_run(scripts, quiet):
 
     outcome, _ = _turn(scripts, item, Scripted(ask_forever))
     assert outcome.text and outcome.usage["tools"] == {"memory_search": 3}
+    assert [c["arguments"]["query"] for c in outcome.usage["tool_calls"]] == ["degree 1", "degree 2", "degree 3"]
     # The fourth round was asked for and refused by the turn's own budget.
     assert outcome.usage["tool_requests"] == 4
     # Control: with room for five rounds, five run: the cap is what stops it.
