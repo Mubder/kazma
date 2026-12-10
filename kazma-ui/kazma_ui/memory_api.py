@@ -409,7 +409,7 @@ def _filed_as_said(tenant: str, subject: str, obj: str) -> Any:
         return "identity_unavailable"
     if people.shared and people.entry_for(asker) is None:
         return NO_MEMBER
-    writing = people.writing(subject, obj, "user_explicit", asker)
+    writing = people.writing(subject, obj, extraction_method="user_explicit", speaker=asker)
     return (people, writing) if writing is not None else NO_MEMBER
 
 

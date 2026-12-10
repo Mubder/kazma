@@ -547,6 +547,25 @@ def _the_hub_in_a_shared_space(sub: str, obj: object, tenant_id: str) -> str | N
     return None
 
 
+def _refused_as_filed(sub: str, obj: object, tenant_id: str) -> str | None:
+    """Why the fact as filed (slugged, merges followed) is not written, else
+    None: the hub in a shared space (:func:`_the_hub_in_a_shared_space`,
+    asked before the mutation lock, for a writer that did not ask
+    ``speakers.Room.writing``), or a blocked subject after slugify (spaces
+    -> underscores)."""
+    hub = _the_hub_in_a_shared_space(sub, obj, tenant_id)
+    if hub:
+        return hub
+    try:
+        from kazma_core.memory.hygiene import is_blocked_belief_subject
+
+        if is_blocked_belief_subject(sub):
+            return "blocked_subject"
+    except Exception:
+        pass
+    return None
+
+
 def mutate_belief(
     primary_conn: sqlite3.Connection,
     subject: str,
@@ -691,25 +710,9 @@ def mutate_belief(
                 "rejected": "empty_subject"}
     sub = subject_id if subject_id else _slug(subject)
     sub, obj = _canonical_ids(primary_conn, sub, obj, tenant_id=tenant_id)
-    # The hub is no one in a shared space (speakers.Room.writing files "I"
-    # under the speaker's entry): asked here, before the mutation lock, for
-    # a writer that did not ask.
-    hub = _the_hub_in_a_shared_space(sub, obj, tenant_id)
-    if hub:
-        return {"action": "noop", "belief_id": "", "superseded_id": None, "rejected": hub}
-    # Re-check after slugify (spaces → underscores)
-    try:
-        from kazma_core.memory.hygiene import is_blocked_belief_subject
-
-        if is_blocked_belief_subject(sub):
-            return {
-                "action": "noop",
-                "belief_id": "",
-                "superseded_id": None,
-                "rejected": "blocked_subject",
-            }
-    except Exception:
-        pass
+    refused = _refused_as_filed(sub, obj, tenant_id)
+    if refused:
+        return {"action": "noop", "belief_id": "", "superseded_id": None, "rejected": refused}
     trust = _trust_weight(extraction_method, cfg)
     mem_class = derive_memory_class(ptype, importance, cfg=cfg)
     recorded = time.time()

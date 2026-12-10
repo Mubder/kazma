@@ -65,15 +65,17 @@ def _clear_refusal(tid: str) -> str | None:
     None: a member's entry among them that is not theirs to close
     (``speakers.may_change_fact``, asked through ``memory_api
     ._change_refusal``). Blocking."""
+    from kazma_core.memory.speakers import is_member_entry
     from kazma_ui.memory_api import _change_refusal
 
     conn = open_memory_db()
     try:
-        entries = [str(r[0]) for r in conn.execute(
+        subjects = [str(r[0]) for r in conn.execute(
             "SELECT DISTINCT subject FROM beliefs WHERE tenant_id = ? AND valid_until IS NULL "
-            "AND invalidated_at IS NULL AND subject LIKE 'member\\_%' ESCAPE '\\'", (tid,))]
+            "AND invalidated_at IS NULL", (tid,))]
     finally:
         conn.close()
+    entries = [s for s in subjects if is_member_entry(s)]
     return next((code for entry in entries if (code := _change_refusal(tid, entry))), None)
 
 

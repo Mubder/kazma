@@ -416,10 +416,11 @@ class Room:
         as they were)."""
         return speaker if self.shared and speaker else None
 
-    def writing(self, subject: str, obj: str, method: str, speaker: str | None) -> Writing | None:
-        """*speaker*'s statement ``subject -> obj`` with source *method*, as
-        this room files it: :meth:`filed` for the subject, and for the object
-        when it is ``user``; :meth:`label`; :meth:`said_by`. The one step a
+    def writing(self, subject: str, obj: str, *, extraction_method: str, speaker: str | None) -> Writing | None:
+        """*speaker*'s statement ``subject -> obj`` with source
+        *extraction_method*, as this room files it: :meth:`filed` for the
+        subject, and for the object when it is ``user``; :meth:`label`;
+        :meth:`said_by`. The one step a
         person's write takes (the Memory page's link and edit, a confirmed
         change).
 
@@ -435,7 +436,7 @@ class Room:
         if self.shared and any(is_member_entry(v) and account_of_entry(v) not in self.members
                                for v in (sub, object_)):
             return None
-        return Writing(subject=sub, obj=object_, method=self.label(method, sub, speaker),
+        return Writing(subject=sub, obj=object_, method=self.label(extraction_method, sub, speaker),
                        said_by=self.said_by(speaker))
 
     # ── Reading ─────────────────────────────────────────────────────────

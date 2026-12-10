@@ -168,7 +168,7 @@ def _confirmed_as_said(tenant_id: str, subject: str, value: str) -> Any:
     from kazma_core.spaces.scope import bound_asker
 
     try:
-        written = room(tenant_id).writing(subject, value, "user_explicit", bound_asker())
+        written = room(tenant_id).writing(subject, value, extraction_method="user_explicit", speaker=bound_asker())
     except IdentityUnavailable as exc:
         raise ChangeRefusedError("identity_unavailable") from exc
     if written is None:
