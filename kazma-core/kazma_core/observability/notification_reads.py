@@ -18,6 +18,15 @@ At most :data:`KEEP` ids, the oldest read dropped first. An id is the
 alert's own (``AlertPayload.id``, a run incident's, a research or crawl
 event's), stable while its condition lasts; an alert raised again later has
 another id and is unread again.
+
+**Each person's own** (2026-12). Once Spaces is enforced the bell is a
+person's (``route_scopes`` ACCOUNT), and so are its marks: the owner's stay
+under :data:`READ_KEY`, as before, and every other account's are kept apart
+under :data:`READ_BY_KEY` (``{account: {id: when}}``), at most :data:`KEEP`
+each. Until then one install list held everyone's: a member marking 500 ids
+pushed the owner's marks out, and marking a notice id they knew marked it
+read for the owner. Work with no account bound reads none and marks none
+(:class:`NoReader`), never the owner's. Before Spaces nothing changes.
 """
 
 from __future__ import annotations
@@ -28,13 +37,31 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["KEEP", "MAX_IDS", "READ_KEY", "clean_ids", "mark_read", "read_ids"]
+__all__ = [
+    "KEEP",
+    "MAX_IDS",
+    "READ_BY_KEY",
+    "READ_KEY",
+    "NoReader",
+    "bell_reader",
+    "clean_ids",
+    "mark_read",
+    "read_ids",
+]
 
 READ_KEY = "system.notifications.read"
+#: Every account's marks but the owner's, once Spaces is enforced:
+#: ``{account: {id: when}}``.
+READ_BY_KEY = "system.notifications.read_by"
 KEEP = 500
 #: Ids one request may mark (the bell lists at most a few dozen).
 MAX_IDS = 200
 _MAX_ID_LEN = 200
+
+
+class NoReader(LookupError):
+    """Spaces is enforced and the work bound names no account: there is no
+    bell whose marks it could read or write."""
 
 
 def _store(store: Any = None) -> Any:
@@ -45,10 +72,46 @@ def _store(store: Any = None) -> Any:
     return get_config_store()
 
 
-def read_ids(store: Any = None) -> set[str]:
-    """The ids of the notifications read. Blocking (the settings store)."""
-    value = _store(store).get(READ_KEY) or {}
-    return {str(k) for k in value} if isinstance(value, dict) else set()
+def bell_reader() -> str:
+    """The account whose bell the work bound now reads: the owner's while
+    Spaces is not enforced (one bell, as before), else the bound account's.
+    Raises :class:`NoReader` when none is bound -- never the owner's then.
+    No I/O (the bound scope)."""
+    from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, bound_asker, spaces_enforced
+
+    if not spaces_enforced():
+        return OWNER_ACCOUNT_ID
+    asker = bound_asker()
+    if not asker:
+        raise NoReader("no account is bound to this work")
+    return str(asker)
+
+
+def _marks(value: Any) -> dict[str, float]:
+    """One list of marks, ``{id: when}``, with anything else left out."""
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): float(v) for k, v in value.items() if isinstance(v, (int, float))}
+
+
+def _kept(seen: dict[str, float]) -> dict[str, float]:
+    """*seen* with at most :data:`KEEP` marks, the oldest read dropped."""
+    if len(seen) > KEEP:
+        for old in sorted(seen, key=seen.__getitem__)[: len(seen) - KEEP]:
+            seen.pop(old, None)
+    return seen
+
+
+def read_ids(store: Any = None, *, account: str | None = None) -> set[str]:
+    """The ids of the notifications *account* has read (:func:`bell_reader`
+    when None). Blocking (the settings store)."""
+    from kazma_core.spaces.scope import OWNER_ACCOUNT_ID
+
+    reader = account or bell_reader()
+    if reader == OWNER_ACCOUNT_ID:
+        return set(_marks(_store(store).get(READ_KEY)))
+    every = _store(store).get(READ_BY_KEY)
+    return set(_marks(every.get(reader) if isinstance(every, dict) else None))
 
 
 def clean_ids(ids: Any) -> list[str]:
@@ -65,22 +128,31 @@ def clean_ids(ids: Any) -> list[str]:
     return out
 
 
-def mark_read(ids: list[str], *, store: Any = None, now: float | None = None) -> int:
-    """Record *ids* (cleaned by :func:`clean_ids`) as read; returns how many.
-    Blocking (the settings store)."""
+def mark_read(ids: list[str], *, store: Any = None, now: float | None = None,
+              account: str | None = None) -> int:
+    """Record *ids* (cleaned by :func:`clean_ids`) as read by *account*
+    (:func:`bell_reader` when None); returns how many. Blocking (the
+    settings store)."""
+    from kazma_core.spaces.scope import OWNER_ACCOUNT_ID
+
+    reader = account or bell_reader()
     if not ids:
         return 0
     at = time.time() if now is None else now
 
-    def change(current: Any) -> dict[str, float]:
-        seen = {str(k): float(v) for k, v in current.items() if isinstance(v, (int, float))} \
-            if isinstance(current, dict) else {}
+    def marked(seen: dict[str, float]) -> dict[str, float]:
         for notification in ids:
             seen[notification] = at
-        if len(seen) > KEEP:
-            for old in sorted(seen, key=seen.__getitem__)[: len(seen) - KEEP]:
-                seen.pop(old, None)
-        return seen
+        return _kept(seen)
 
-    _store(store).atomic_update(READ_KEY, change, category="system")
+    if reader == OWNER_ACCOUNT_ID:
+        _store(store).atomic_update(READ_KEY, lambda current: marked(_marks(current)), category="system")
+        return len(ids)
+
+    def change(current: Any) -> dict[str, dict[str, float]]:
+        every = {str(k): _marks(v) for k, v in current.items()} if isinstance(current, dict) else {}
+        every[reader] = marked(every.get(reader, {}))
+        return every
+
+    _store(store).atomic_update(READ_BY_KEY, change, category="system")
     return len(ids)
