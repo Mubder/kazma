@@ -54,6 +54,18 @@ the gate to pass. Full list with evidence: `docs/KNOWN_GAPS.md`.
   Travel steps, the task record, queued work), so the route asks
   `thread_ownership.caller_chat` (the session store, then the thread record)
   before it reads or changes anything (`tests/test_chat_memory_route_owner.py`).
+  Since 2026-12-10 the gate walks the real app's route table (`create_app`)
+  and takes every route whose path, inputs (a body model's fields included)
+  or handler names a `thread_id`, a `chat_id` or a `session_id` -- a chat's,
+  a research session's, a person's sign-in session's; a route the source
+  defines and no app serves is reported too. Each family asks its one
+  answer: a chat or thread `thread_ownership` (`caller_chat`; a route that
+  changes a whole chat in the caller's own chat store asks `refused_chat`,
+  once Spaces is enforced), a research session `research_session.session_here`
+  or `session_to_change`, a sign-in session `web_sessions.end_one_session`.
+  Another space's or person's id answers 404 as one that does not exist,
+  words in the reader's language (`thread_ownership.not_callers_chat`), and
+  names nothing of theirs (`tests/test_chat_route_owners.py`).
 - **Closures scheduled from a loop bind the loop's names** as defaults or
   method arguments (`test_no_deferred_closure_reads_loop_rebound_names`).
 - **`asyncio.to_thread`, never `run_in_executor`** — only `to_thread` carries

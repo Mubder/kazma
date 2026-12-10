@@ -72,7 +72,7 @@ from kazma_core.exceptions import sanitize_error
 from kazma_ui import reply_sink as _reply_sink
 from kazma_ui.rate_limit import rate_limit
 from kazma_ui.session_manager import ChatDeleted
-from kazma_ui.thread_ownership import resolve_caller_thread
+from kazma_ui.thread_ownership import refused_chat, resolve_caller_thread
 from kazma_ui.json_body import InvalidJsonBody, invalid_json_response, read_json
 
 logger = logging.getLogger(__name__)
@@ -1961,6 +1961,10 @@ def create_sse_chat_router(
     def rename_session(session_id: str, body: dict[str, Any]) -> Any:
         """Rename a chat session (set a custom title)."""
         try:
+            # The caller's own chat, asked first (2026-12-10): another
+            # space's id is answered as one that does not exist.
+            if (refused := refused_chat(session_id)) is not None:
+                return refused
             title = str(body.get("title") or "").strip()
             if not title:
                 return {"status": "error", "error": "Title cannot be empty"}
@@ -1986,6 +1990,8 @@ def create_sse_chat_router(
         in the archived chat, as before. A thread another chat shows goes on
         there."""
         try:
+            if (refused := await asyncio.to_thread(refused_chat, session_id)) is not None:
+                return refused
             if (refused := await asyncio.to_thread(_whole_chat_refusal_sync, session_id)) is not None:
                 return refused
             session = await asyncio.to_thread(_get_store().set_archived, session_id, True)
@@ -2008,6 +2014,8 @@ def create_sse_chat_router(
     def unarchive_session(session_id: str) -> Any:
         """Restore an archived chat session back to the sidebar."""
         try:
+            if (refused := refused_chat(session_id)) is not None:
+                return refused
             if (refused := _whole_chat_refusal_sync(session_id)) is not None:
                 return refused
             session = _get_store().set_archived(session_id, False)
@@ -2024,6 +2032,8 @@ def create_sse_chat_router(
     def pin_session(session_id: str) -> Any:
         """Pin a chat session (stays at the top of the sidebar)."""
         try:
+            if (refused := refused_chat(session_id)) is not None:
+                return refused
             if (refused := _whole_chat_refusal_sync(session_id)) is not None:
                 return refused
             session = _get_store().set_pinned(session_id, True)
@@ -2040,6 +2050,8 @@ def create_sse_chat_router(
     def unpin_session(session_id: str) -> Any:
         """Unpin a chat session (back to normal updated_at ordering)."""
         try:
+            if (refused := refused_chat(session_id)) is not None:
+                return refused
             if (refused := _whole_chat_refusal_sync(session_id)) is not None:
                 return refused
             session = _get_store().set_pinned(session_id, False)

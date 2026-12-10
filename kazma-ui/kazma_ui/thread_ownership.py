@@ -30,8 +30,10 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "caller_chat",
     "chats_by_thread",
+    "not_callers_chat",
     "owned_threads",
     "owned_threads_async",
+    "refused_chat",
     "require_thread_owned",
     "resolve_caller_thread",
 ]
@@ -155,6 +157,39 @@ def caller_chat(chat_id: str, *, store: Any = None) -> bool:
     except (sqlite3.Error, OSError):
         logger.warning("[ownership] thread record lookup failed — denying", exc_info=True)
         return False
+
+
+def not_callers_chat() -> JSONResponse:
+    """The answer for a chat that is not the caller's: the same as one that
+    does not exist -- 404, a code, and a line in the reader's language --
+    and nothing of the chat it was asked about, not even its id. It carries
+    both the ``ok`` and the ``status`` shape: the pages read one or the other."""
+    from kazma_ui.i18n import current_language, t
+
+    return JSONResponse(
+        {"ok": False, "status": "error", "error": "not_found", "code": "not_found",
+         "message": t("chat.chat_not_found", current_language())},
+        status_code=404,
+    )
+
+
+def refused_chat(chat_id: str, *, store: Any = None) -> JSONResponse | None:
+    """:func:`not_callers_chat` when the chat *chat_id* is not the caller's
+    (:func:`caller_chat`), else None: the first question of a route that
+    changes a whole chat in the caller's own chat store -- rename, pin,
+    archive (2026-12-10). Until then they answered another space's chat id
+    with 200 and an English line, and only the store's partition kept the
+    chat out of reach.
+
+    Asked once the install enforces Spaces. Before, the chat store a request
+    reads is its tenant's alone, so an id it does not hold changes nothing,
+    and the routes answer it as they always have. Blocking: callers run it
+    in a thread."""
+    from kazma_core.spaces.scope import spaces_enforced
+
+    if not spaces_enforced() or caller_chat(chat_id, store=store):
+        return None
+    return not_callers_chat()
 
 
 async def resolve_caller_thread(session_id: str, thread_id: str, *, store: Any = None) -> str:

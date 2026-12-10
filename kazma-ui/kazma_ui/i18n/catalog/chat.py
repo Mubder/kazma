@@ -1357,6 +1357,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "حُذفت هذه المحادثة أو نُقلت إلى مساحة أخرى.",
         "en": "This chat was deleted or moved to another space.",
     },
+    # A chat id that is not the caller's, answered as one that does not
+    # exist (thread_ownership.not_callers_chat, 2026-12-10).
+    "chat.chat_not_found": {
+        "ar": "لم يُعثر على هذه المحادثة.",
+        "en": "This chat was not found.",
+    },
     "chat.chat_gone": {
         "ar": "حُذفت هذه المحادثة أو نُقلت إلى مساحة أخرى، فلم تُرسل رسالتك. أرسلها في محادثة جديدة.",
         "en": "This chat was deleted or moved to another space, so your message was not sent. Send it in a new chat.",

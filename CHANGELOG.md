@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Chats, research and sign-in sessions: another's id is not found (2026-12-10)
+
+- Renaming, archiving, restoring, pinning and unpinning a chat acted only on the caller's own chat store, so another space's chat was never changed, but its id was answered with 200 and an English "Session not found". Once Spaces is enforced these routes ask the one ownership check first and answer another space's chat, by its session or its thread id, as one that does not exist: 404, in the reader's language, the same answer as an id nobody has. With Spaces off they answer as before. Keeping a chat out of memory now gives the same not-found answer, in the reader's language too.
+- The route check now reads the app's own route table and takes every route that names a chat, a thread, a research session or a sign-in session: 22 more routes, each declaring whose id it takes and asking its one check. The research and sign-in routes already kept to the caller's space and account; they are now held there by the check and by tests across two spaces.
+
 ## Shared chats: each person's task and words stay theirs (2026-12-09)
 
 - In a chat bound to a shared space, another member's message went into a member's long task: a chat app's plain message in the group, and a web or voice message while no turn ran in this process. Another member's "done", "retry", "yes" or "no" also answered the task's question. A task now names the person whose turn made it, and only that person steers it or answers it; anyone else is told whose task it is, in their language, and their message starts no turn on it. `/unrestricted` refused every space owner the same way (it read a field the scope does not have); owners can turn it on again.

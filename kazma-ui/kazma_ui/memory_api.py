@@ -2488,12 +2488,6 @@ def forget_memory(episode_id: str) -> dict[str, Any]:
         return {"ok": False, "error": safe_error(exc)}
 
 
-def _not_callers_chat() -> JSONResponse:
-    """The answer for a chat that is not the caller's: the same as one that
-    does not exist (``thread_ownership``)."""
-    return JSONResponse({"ok": False, "error": "not found", "code": "not_found"}, status_code=404)
-
-
 @router.get("/api/memory/v2/chats/{chat_id}/memory")
 def chat_memory(chat_id: str) -> dict[str, Any]:
     """Whether Kazma remembers this chat, and how many memories it has left.
@@ -2526,14 +2520,14 @@ async def set_chat_memory(chat_id: str, request: Request) -> Any:
 
     ``forget_past`` also forgets what the chat has left in memory already.
     """
-    from kazma_ui.thread_ownership import caller_chat
+    from kazma_ui.thread_ownership import caller_chat, not_callers_chat
 
     # The caller's own chat (its space's; inside a shared space the opener's
     # or the owner's, below), checked before anything is read or changed:
     # forgetting a chat also clears its steps, its task record and its queued
     # work, which are keyed by the chat.
     if not await asyncio.to_thread(caller_chat, chat_id):
-        return _not_callers_chat()
+        return not_callers_chat()
     return await asyncio.to_thread(_set_chat_memory_sync, chat_id, await _read_json(request))
 
 
