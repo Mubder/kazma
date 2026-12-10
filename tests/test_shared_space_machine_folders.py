@@ -167,6 +167,28 @@ def test_a_shared_space_with_no_workspace_row_never_shows_the_owner_s(world) -> 
     assert answer.status == 200, answer.body
 
 
+def test_a_link_out_of_the_space_s_folder_is_never_named_in_its_tree(world) -> None:
+    """The tree walks the space's own folder now: an entry whose real path
+    leaves it (a junction, a link) is skipped, never entered or named."""
+    import os
+    import sys
+
+    outside = world["tmp"] / "outside"
+    outside.mkdir()
+    (outside / f"{MARK}-linked.txt").write_text("outside", encoding="utf-8")
+    link = world["project"] / "elsewhere"
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(link))
+    else:
+        os.symlink(outside, link, target_is_directory=True)
+    answer = _ask(world, "GET", "/api/workspace/tree")
+    assert answer.status == 200, answer.body
+    text = answer.body.decode()
+    assert "shared.txt" in text and MARK not in text and "elsewhere" not in text, text[:400]
+
+
 def test_a_member_never_lists_or_deletes_the_owner_s_bookmarks(world) -> None:
     listed = _ask(world, "GET", "/api/bookmarks")
     assert listed.status == 200 and MARK not in listed.body.decode(), "a member listed the owner's bookmarks"

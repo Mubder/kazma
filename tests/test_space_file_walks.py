@@ -555,6 +555,12 @@ REVIEWED: dict[str, frozenset[str]] = {
     }),
     "the admin's folder picker: the names of one folder": frozenset({
         "kazma-core/kazma_core/backup/folder_copy.py::browse",
+        # A person other than the admin is refused before it (2026-12).
+        "kazma-gateway/kazma_gateway/routers/workspace.py::create_workspace_select_router.suggest_dirs",
+    }),
+    "the workspace tree: names and sizes; every entry's real path is checked inside the root, so a "
+    "link out of it is skipped, never entered or named": frozenset({
+        "kazma-gateway/kazma_gateway/routers/workspace.py::_scan_tree",
     }),
     "the projects folder's own folders, one level: a linked folder is skipped, never entered or named":
         frozenset({
