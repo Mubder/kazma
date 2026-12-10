@@ -257,8 +257,10 @@ def approvals_decide(matrix: Matrix) -> None:
         assert _state(w.gates, w.planted["b"]["chat_gate"]) == "pending"
         assert _state(w.gates, w.planted["b"]["bridge_gate"]) == "pending"
         # A's own bridge gate is A's to decide.
+        # Named: an approve naming no gate is refused (2026-12).
         mine = w.client.post(f"/api/approve/{w.planted['a']['bridge']}",
-                             json={"action": "approve"}, headers=_as("a"))
+                             json={"action": "approve", "gate_id": w.planted["a"]["bridge_gate"]},
+                             headers=_as("a"))
         assert mine.status_code == 200, mine.text
         assert _state(w.gates, w.planted["a"]["bridge_gate"]) != "pending"
 

@@ -254,6 +254,10 @@ async def _decide_bridge_gate(
     from kazma_core.spaces.scope import space_of_record
 
     tenant = _current_tenant()
+    # The gate the answer names, and no other: the first pending bridge gate
+    # of the thread was decided whatever the body named, so a retried
+    # Approve decided the client's next call (2026-12).
+    named = _body_interrupt_id(body)
     match = next(
         (
             r
@@ -261,6 +265,7 @@ async def _decide_bridge_gate(
             if str(getattr(r, "mechanism", "")) == "bus_bridge"
             and str(getattr(r, "thread_id", "")) == thread_id
             and space_of_record(getattr(r, "tenant_id", "")) == tenant
+            and (not named or named in (str(r.gate_id or ""), str(getattr(r, "alias_id", "") or "")))
         ),
         None,
     )
@@ -274,6 +279,16 @@ async def _decide_bridge_gate(
         refusal_for_card, thread_id, match.gate_id, match.payload(), row=match)
     if refusal:
         return _not_yours_response(thread_id, refusal, match.payload())
+    if approved and not named:
+        # No id, no approve (2026-12), as on the graph path below.
+        from kazma_ui.i18n import current_language
+        from kazma_ui.i18n import t as _t
+
+        logger.warning("[HITL] an approve naming no bridge gate on thread=%s refused", thread_id[:12])
+        return _JSONResponse({"ok": False, "status": "refused", "thread_id": thread_id,
+                              "reason": "names_no_card", "bridge": True,
+                              "error": _t("chat.approve_names_no_card", current_language())},
+                             status_code=409)
 
     decision = "approve" if approved else "deny"
     # AUD-100: the actor is the caller's server-side session (``actor``,

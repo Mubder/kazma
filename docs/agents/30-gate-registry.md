@@ -44,7 +44,9 @@ denied). **No id, no approve** (2026-12): an Approve that names no card
 answered whatever card was live, so a retry from a TUI, a script or a lost
 200 approved the next card, one nobody had read. The route answers 409
 `names_no_card` (catalog `chat.approve_names_no_card`, EN/AR) before
-anything is claimed, and a chat app's typed `/hitl approve` naming no card
+anything is claimed -- its bus-bridge branch too, which decided the
+thread's first pending bridge gate whatever the body named and now decides
+only the gate named (`_decide_bridge_gate`) -- and a chat app's typed `/hitl approve` naming no card
 is refused (`gateway.hitl.approve_names_no_card`,
 `hitl._approves_no_named_card`); a Deny may still name none. Gate:
 `tests/test_no_card_no_approve.py`. An id the registry has no row for can

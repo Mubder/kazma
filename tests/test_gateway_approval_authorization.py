@@ -276,7 +276,9 @@ async def test_real_checkpoint_resume_after_restart_records_owner_decision(monke
         graph = builder.compile(checkpointer=AsyncSqliteSaver(connection))
         manager = SimpleNamespace(send=AsyncMock())
         store = SimpleNamespace(get=AsyncMock(return_value={}))
-        assert await hitl._handle_hitl_resume(_message("telegram:42", f"/hitl {action}"),
+        # The decision names its card (2026-12: an approve that names none
+        # is refused, tests/test_no_card_no_approve.py).
+        assert await hitl._handle_hitl_resume(_message("telegram:42", f"/hitl {action} {thread}~{gate_id}"),
                                               graph, {}, thread, store, manager)
         assert not (await graph.aget_state(config)).next
         assert len(executions) == (1 if action == "approve" else 0)

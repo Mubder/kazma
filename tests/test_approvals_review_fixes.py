@@ -802,7 +802,9 @@ def _gateway_decides(team: Any, monkeypatch: Any) -> tuple[list[str], str]:
             manager = SimpleNamespace(send=send)
             store = SimpleNamespace(get=AsyncMock(return_value={}))
             graph = SimpleNamespace(aget_state=AsyncMock(), ainvoke=AsyncMock(), astream=AsyncMock())
-            msg = IncomingMessage("telegram", "telegram:42", f"/hitl approve {thread}",
+            # The press names its card: one that names none is refused first
+            # (2026-12, tests/test_no_card_no_approve.py).
+            msg = IncomingMessage("telegram", "telegram:42", f"/hitl approve {thread}~i-gw",
                                   context_metadata={"chat_id": 42})
 
             async def decide() -> None:
