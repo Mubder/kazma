@@ -299,6 +299,9 @@ function knowledgePage() {
     },
 
     async refreshCredits() {
+      // Asked with the install's Firecrawl key: the admin's (a member's page
+      // draws no button).
+      if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
       if (this._destroyed || this._creditsAbort) return;
       const controller = new AbortController();
       this._creditsAbort = controller;

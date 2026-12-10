@@ -299,8 +299,10 @@
     when it runs, never a copy made at booking.
   - **People disables and enables a person** (`people.set_enabled`, `PUT
     /api/people/{account_id}/enabled`, events `account_disabled` /
-    `account_enabled`; disabling ends their sessions; the owner cannot be
-    disabled). Disabled, `features.Grants.disabled` holds nothing for them:
+    `account_enabled`; disabling ends their sessions, and is a departure
+    from each of their spaces, which ends their running work, sockets and
+    pushes there (section 70 (6), "One rule of who may act here"; the owner
+    cannot be disabled). Disabled, `features.Grants.disabled` holds nothing for them:
     every door (`work_refusal`, which answers `features._disabled_refusal`) and
     every tool refuses their work, so it waits as work of a feature that is
     off does; their switches stay as stored (People shows them).

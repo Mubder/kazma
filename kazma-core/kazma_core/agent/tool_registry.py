@@ -72,7 +72,7 @@ __all__ = [
     # the import line and breaks every native skill at import time — which is
     # exactly what happened during the 2026-09-16 audit cleanup, caught by
     # tests/test_imports.py. If you want them gone, move the call sites first.
-    "_is_under_agent_skill_dir",
+    # (The skill-folder test is tool_scope's own, private: 2026-12.)
     "_python_type_to_json_schema",
     "_workspace_scope_error",
     # The per-call HITL authority (safety/call_authority.py), imported from
@@ -90,7 +90,7 @@ from kazma_core.agent.tool_schema import (
     filter_tool_arguments,
     strict_tools_enabled,
 )
-from kazma_core.agent.tool_scope import _is_under_agent_skill_dir, _workspace_scope_error
+from kazma_core.agent.tool_scope import _workspace_scope_error
 
 # The per-call HITL authority lives in ``safety/call_authority.py`` (the
 # detached-work starters need it without importing this module); these names

@@ -1509,6 +1509,63 @@ def token_acts_for_the_owner(principal: dict[str, Any] | None, path: str, method
     return (verb, path.rstrip("/") or "/") not in TOKEN_MAY_ASK
 
 
+#: The install's routes (``route_scopes`` INSTALL) a principal below admin
+#: still reaches once Spaces is enforced, with why: each serves a page in a
+#: member's own menu, or checks the caller against the space it names
+#: itself, and shows no other space's content. Every other install route is
+#: the admin's then (:func:`kept_from_the_install`). Until 2026-12 the role
+#: table alone decided, and a member started a whole-install backup, pulled
+#: models onto the machine, read the hardening report and changed the
+#: owner's vulnerability reports. ``tests/test_member_install_routes.py``
+#: walks every install route of the built app with a member's own sign-in.
+MEMBER_INSTALL_ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/settings"): "Settings is everyone's page (S1-23): My account and This space are each person's",
+    ("GET", "/skills"): "the Skills page of every member's menu: what is installed, with no control",
+    ("GET", "/api/skills"): "the Skills page's list of what is installed",
+    ("GET", "/api/models/options"): "the chat's and the swarm's model picker: the models this person may use",
+    ("GET", "/api/voice/livekit/status"): "the chat's voice button asks whether live voice is on (no secret) "
+    "before it asks its own room's token",
+    ("GET", "/api/dashboard/status"): "the Dashboard page: its counts and traces are the bound space's own (S1-22)",
+    ("GET", "/api/telemetry/stream"): "the Dashboard page's machine load: two numbers, CPU and memory",
+    ("GET", "/api/documents/health"): "the Documents page: which engines read and render a document",
+    ("GET", "/api/documents/ops/readiness"): "the Documents page's storage status",
+    ("GET", "/api/pipelines/scaffold"): "the Swarm page's workflow editor: the steps a design may use; nothing is kept",
+    ("POST", "/api/pipelines/validate"): "the Swarm page's workflow editor checks a design; nothing is kept",
+    ("GET", "/api/spaces/{space_id}/counts"): "a space the caller is in, counted (spaces_api._refusal asks)",
+    ("GET", "/api/spaces/{space_id}/members"): "the people of a space the caller is in (spaces_api._refusal asks)",
+    ("DELETE", "/api/spaces/{space_id}/members/{account_id}"): "an owner of a shared space removes a member "
+    "(spaces_api._refusal asks)",
+    ("POST", "/api/spaces/{space_id}/leave"): "a member leaves a shared space (spaces_api._refusal asks)",
+    ("POST", "/api/spaces/{space_id}/export"): "an owner exports their own space (spaces_api._refusal asks)",
+    ("POST", "/api/spaces/{space_id}/move"): "an owner moves their own shared space out (spaces_api._refusal asks)",
+    ("DELETE", "/api/spaces/{space_id}"): "an owner erases their own shared space (spaces_api._refusal asks)",
+}
+
+@lru_cache(maxsize=1)
+def _member_install_rules() -> tuple[Any, ...]:
+    """:data:`MEMBER_INSTALL_ROUTES` in the form ``route_scopes`` matches
+    a request with: each its own route, that route alone."""
+    from kazma_ui.route_scopes import INSTALL, compile_rules
+
+    return compile_rules(((verb, route + "$"), INSTALL) for verb, route in MEMBER_INSTALL_ROUTES)
+
+
+def kept_from_the_install(path: str, method: str = "GET") -> bool:
+    """Whether ``method path`` is an install route (``route_scopes``) that
+    a principal below admin is refused once Spaces is enforced: every one
+    not in :data:`MEMBER_INSTALL_ROUTES`. Before Spaces nothing changes.
+    Reads nothing but memory."""
+    from kazma_core.spaces.scope import spaces_enforced
+
+    if not spaces_enforced():
+        return False
+    from kazma_ui.route_scopes import INSTALL, deciding_rule, scope_of
+
+    if scope_of(method, path) != INSTALL:
+        return False
+    return deciding_rule(method, path, _member_install_rules()) is None
+
+
 def principal_allows(principal: dict[str, Any], path: str, method: str) -> bool:
     """Whether *principal* may do what ``method path`` does over HTTP.
 
@@ -1516,12 +1573,16 @@ def principal_allows(principal: dict[str, Any], path: str, method: str) -> bool:
     ``platform_rbac.role_allows``, the rule the HTTP middleware applies. A
     socket that does what an HTTP route does asks with that route. An API
     token below admin never acts on the person's own routes once Spaces is
-    enforced (:func:`token_acts_for_the_owner`).
+    enforced (:func:`token_acts_for_the_owner`), and no one below admin
+    reaches the install's routes then, but those declared for a member
+    (:func:`kept_from_the_install`).
     """
     if token_acts_for_the_owner(principal, path, method):
         return False
     if principal.get("source") == "secret" or principal.get("role") == "admin":
         return True
+    if kept_from_the_install(path, method):
+        return False
     from kazma_core.security.platform_rbac import role_allows
 
     return role_allows(str(principal.get("role") or "viewer"), path, method)
@@ -1559,15 +1620,15 @@ def _role_refusal(principal: dict[str, Any] | None, path: str, method: str, *,
     if page:
         # A page navigation is answered with a page in the reader's language,
         # never the API's JSON (refusal_page, 2026-12-05).
-        from kazma_core.security.platform_rbac import role_allows
-
         from kazma_ui.i18n import current_language, t
         from kazma_ui.refusal_page import refusal_page
 
         lang = current_language()
         # Word it by the role the page needs: an operator's page refused to a
-        # viewer is not "the admin's" (review of b8814f3ce, L4).
-        body = "refused.role_body_operator" if role_allows("operator", path, method) else "refused.role_body"
+        # viewer is not "the admin's" (review of b8814f3ce, L4), and an
+        # install page refused to a member is (2026-12): the one rule asked.
+        operator_may = principal_allows({"role": "operator", "source": "session"}, path, method)
+        body = "refused.role_body_operator" if operator_may else "refused.role_body"
         return refusal_page(title=t("refused.role_title", lang), text=t(body, lang),
                             link_href="/chat", link_label=t("spaces.refused.back_to_chat", lang),
                             status_code=403, element_id="role-refused", lang=lang, code="forbidden_role")

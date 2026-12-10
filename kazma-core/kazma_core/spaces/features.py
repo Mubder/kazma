@@ -761,6 +761,9 @@ class Grants:
     #: The identity store could not be read: nothing is known about them, so
     #: nothing is theirs to use now (fail closed, the S2-01 second review).
     unreadable: bool = False
+    #: The person may no longer act in the space the work is bound to
+    #: (``identity.left_here``, 2026-12): no tool of theirs runs there.
+    left: bool = False
 
     def has(self, feature: str) -> bool:
         return not self.disabled and not self.unreadable and feature in self.on
@@ -799,15 +802,22 @@ def grants_of(registry: dict[str, Any], account_id: str) -> Grants:
 
 def grants_here() -> Grants | None:
     """What the person of the work bound now has, or None when no rule
-    applies (Spaces not enforced, or no person bound). Blocking."""
+    applies (Spaces not enforced, or no person bound). Marked ``left`` when
+    they may no longer act in the bound space: a turn that was running when
+    they were taken out or disabled asks this at each tool call (2026-12).
+    Blocking."""
     if not spaces_enforced():
         return None
     bound = current_scope()
     if bound is None or not bound.asker:
         return None
+    from dataclasses import replace
+
     from kazma_core.spaces import identity
 
-    return grants_of(identity.read_registry(), bound.asker)
+    registry = identity.read_registry()
+    grants = grants_of(registry, bound.asker)
+    return replace(grants, left=True) if identity.left_here(registry, bound.space_id, bound.asker) else grants
 
 
 def _english(feature: str) -> str:
@@ -839,6 +849,16 @@ def _disabled_refusal(lang: str = "both") -> str:
     return ar if lang == "ar" else en if lang == "en" else f"{ar}\n{en}"
 
 
+def _left_refusal(lang: str = "both") -> str:
+    """Why work of a person who may no longer act in its space does not go on
+    (2026-12), in *lang* ("en", "ar", or "both": Arabic first)."""
+    ar = ("غير متاح: لم يعد هذا الشخص قادرًا على العمل في هذه المساحة (غادرها أو أُخرج منها أو عُطّل حسابه "
+          "أو تُمحى المساحة)، فانتهى عمله هنا.")
+    en = ("Not available: this person can no longer work in this space (they left it, were taken out of it, "
+          "their account was disabled, or the space is being erased), so their work here has ended.")
+    return ar if lang == "ar" else en if lang == "en" else f"{ar}\n{en}"
+
+
 def tool_refusal(name: str, grants: Grants | None = None) -> str | None:
     """Why the tool *name* is not for the person of the work bound now, or
     None. With *grants* none (no rule), never refused here. Said to the
@@ -853,6 +873,8 @@ def tool_refusal(name: str, grants: Grants | None = None) -> str | None:
                 "away). Tell the user to try again in a moment.")
     if grants.disabled:
         return f"Tool '{name}' is not run. " + _disabled_refusal("en")
+    if grants.left:
+        return f"Tool '{name}' is not run. " + _left_refusal("en")
     for feature in _features_of_tool(name):
         if not grants.has(feature):
             return (f"Tool '{name}' is not available to this person: {_english(feature)} is off for "

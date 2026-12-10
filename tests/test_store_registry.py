@@ -30,6 +30,10 @@ declaration in ``kazma_core/store_registry.py``; do not loosen the gate.
     it crosses machines, and a bundle carries the data dir by that one rule:
     the registry's workers, the default workspace and the operator's own
     files travel; the install id, backups and logs never do
+11. every file under the data dir and Kazma's home is Kazma's but a
+    person's own folders; an archive of the stores (the universal backup's,
+    a migration bundle) is refused at every door and never extracted; no
+    folder grant, and no card for one, reaches Kazma's folders
 """
 
 from __future__ import annotations
@@ -1240,3 +1244,236 @@ def test_an_unreadable_file_is_named_and_the_bundle_refused(tmp_path, monkeypatc
     error = manifest.table_counts["_files"]["error"]
     assert "branding/b.txt (Permission denied)" in error, error
     assert (tmp_path / "out" / "branding" / "a.txt").is_file()
+
+
+# ── 11. an archive of the stores is a store; no grant opens Kazma's folders ──
+#
+# 2026-12: ``kazma-data/backups/universal/<ts>.zip`` (the universal backup's
+# download archive: the vault and its key) was any file. Under the data dir
+# only a database counted, so one approved ``shell_exec unzip`` card that
+# named only the ``.zip`` and ``file_read`` printed the extracted ``.env``;
+# ``cp <zip> research/x.zip`` and ``file_read(<zip>)`` were open too. And a
+# ``request_path_access`` card offered read access to ``kazma-data`` itself
+# (live 2026-12-06).
+
+_TS = "20261201-030000"
+
+
+def _backup_members() -> dict[str, bytes]:
+    return {
+        f"{_TS}/.env": b"KAZMA_VAULT_KEY=demo-vault-key-not-real\n",
+        f"{_TS}/settings.db": b"SQLite format 3\x00" + b"\x00" * 84,
+    }
+
+
+def _plant_zip(path: Path, members: dict[str, bytes]) -> Path:
+    import zipfile
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, body in members.items():
+            zf.writestr(name, body)
+    return path
+
+
+def _plant_tar(path: Path, members: dict[str, bytes]) -> Path:
+    import io
+    import tarfile
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(path, "w:gz") as tf:
+        for name, body in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            tf.addfile(info, io.BytesIO(body))
+    return path
+
+
+def _shell(command: str, cwd: Path) -> str | None:
+    """``shell_exec``'s check of what *command* opens, as it runs and before
+    its card (``safety/shell_paths.path_refusal``)."""
+    from kazma_core.safety.shell_arguments import program_name, split_command_line, split_subcommand
+    from kazma_core.safety.shell_paths import path_candidates, path_refusal
+
+    words = split_command_line(command)
+    binary, rest = program_name(words[0]), words[1:]
+    _index, sub = split_subcommand(binary, rest)
+    return path_refusal(binary, sub, rest, path_candidates(binary, rest), cwd)
+
+
+def test_the_universal_backup_archive_is_refused_at_every_door(data):
+    from kazma_core.store_registry import is_kazma_store
+
+    archive = _plant_zip(data / "backups" / "universal" / f"{_TS}.zip", _backup_members())
+    assert is_kazma_store(archive)
+    doors = _doors(archive)
+    open_doors = [d for d, verdict in doors.items() if not verdict]
+    assert not open_doors, f"open through {open_doors}"
+    assert "file tools may not open it" in str(doors["file_read"]), doors["file_read"]
+    assert "the universal backup" in str(doors["file_read"]), doors["file_read"]
+    assert "request_path_access" not in str(doors["file_read"])
+    work = data.parent
+    rel = archive.relative_to(work).as_posix()
+    for command in (f"unzip {rel} -d out", f"unzip -p {rel}", f"cp {rel} research/x.zip", f"cat {rel}",
+                    "grep -r -a KAZMA_VAULT_KEY kazma-data/backups"):
+        assert _shell(command, work), command
+    assert not (work / "out").exists() and not (work / "research").exists()
+
+
+def test_a_copy_of_the_archive_outside_the_data_dir_is_never_extracted(data):
+    """A copy that left the data dir (downloaded, or copied before 2026-12) is
+    judged by what it holds: unzip, tar and gunzip refuse it, a listing of
+    its names does not (``tar -x`` is refused by shell_exec's options
+    already: ``--extract`` is the form that runs)."""
+    work = data.parent
+    _plant_zip(work / "copy.zip", _backup_members())
+    _plant_tar(work / "copy.tar.gz", _backup_members())
+    import gzip
+
+    (work / "vault.db.gz").write_bytes(gzip.compress(b"SQLite format 3\x00"))
+    for command in ("unzip copy.zip -d out", "unzip -o copy.zip", "unzip -p copy.zip",
+                    "tar --extract -f copy.tar.gz -C out", "tar --get -z -f copy.tar.gz",
+                    "tar --extract --file=copy.tar.gz",
+                    "gunzip vault.db.gz", "gzip -d -c vault.db.gz"):
+        refused = _shell(command, work)
+        assert refused and "Kazma's own" in refused, (command, refused)
+    assert _shell("unzip -l copy.zip", work) is None
+    assert _shell("tar -t -f copy.tar.gz", work) is None
+    assert not (work / "out").exists()
+
+
+def test_an_archive_of_the_users_own_is_extracted(data):
+    """Negative control: a project's archive, with a database of a generic
+    name, is the user's: every extractor runs it."""
+    work = data.parent
+    own = {"site/index.html": b"<p>hi</p>", "site/app.db": b"SQLite format 3\x00", "site/.env.example": b"X=1"}
+    _plant_zip(work / "site.zip", own)
+    _plant_tar(work / "site.tar.gz", own)
+    for command in ("unzip site.zip -d out", "tar --extract -f site.tar.gz -C .", "cp site.zip site-copy.zip"):
+        assert _shell(command, work) is None, command
+
+
+def test_control_the_old_location_rule_missed_the_archive(data):
+    """Negative control: until 2026-12 a file under the data dir counted only
+    as a database (by suffix, a copy's name, or the SQLite header)."""
+    from kazma_core.store_registry import _DB_COPY_NAME, _DB_SUFFIXES, _has_sqlite_header
+
+    archive = _plant_zip(data / "backups" / "universal" / f"{_TS}.zip", _backup_members())
+    name = archive.name.lower()
+    assert not (name.endswith(_DB_SUFFIXES) or _DB_COPY_NAME.search(name) or _has_sqlite_header(archive))
+
+
+def test_a_migration_bundle_is_a_store_wherever_it_is(data):
+    from kazma_core.store_registry import is_kazma_store, kazma_member
+
+    bundle = _plant_zip(data.parent / "kazma-bundles" / f"kazma-bundle-{_TS}.zip", {"meta.env": b"K=v"})
+    assert is_kazma_store(bundle)
+    assert _shell(f"unzip {bundle} -d out", data.parent)
+    for kazmas in ("x/vault.db", "memory_state.db.pre_relabel", "kazma-bundle-1.zip", "restic.pass"):
+        assert kazma_member([kazmas]) == kazmas
+    for anyones in ("sessions.db", ".env.example"):
+        assert kazma_member([anyones]) is None
+    assert kazma_member(["a/readme.md", "b/.env", "c/settings.db"]) == "b/.env"
+    assert kazma_member(["a/readme.md"]) is None
+
+
+def test_kazmas_folders_are_whole_and_a_persons_folders_are_theirs(data):
+    """Every file under the data dir is Kazma's (logs, the settings' snapshot
+    for a write, the install id), but the person's own folders: the coding
+    sandbox, the images and documents made for them, a space's files."""
+    from kazma_core.store_registry import is_kazma_store
+
+    for rel in ("kazma.log", "install_id", "history_import/export.json", "backups/pg/dump.sql",
+                ".migrate-staging/meta.txt", "knowledge_provenance/lib/page.txt"):
+        (data / rel).parent.mkdir(parents=True, exist_ok=True)
+        (data / rel).write_text("x", encoding="utf-8")
+        assert is_kazma_store(data / rel), rel
+    for rel in ("workspace/notes.md", "workspace/app.db", "images/cat.png", "documents/report.pdf",
+                "exports/chat.md", "attachments/upload.txt"):
+        (data / rel).parent.mkdir(parents=True, exist_ok=True)
+        (data / rel).write_text("x", encoding="utf-8")
+        assert not is_kazma_store(data / rel), rel
+    (data / "images" / "copy.db").write_bytes(b"")
+    assert is_kazma_store(data / "images" / "copy.db")  # a database there is still Kazma's
+    # Kazma's configuration there: read, never written (section 62).
+    (data / "swarm_templates.json").write_text("{}", encoding="utf-8")
+    assert not is_kazma_store(data / "swarm_templates.json")
+    assert is_kazma_store(data / "swarm_templates.json", write=True)
+
+
+def test_kazmas_home_is_whole_but_its_skill_folders_are_read(data, tmp_path, monkeypatch):
+    from kazma_core.store_registry import is_kazma_store
+
+    home = tmp_path / "home"
+    monkeypatch.setenv("KAZMA_USER_HOME", str(home))
+    for rel in ("guard.log", "preferences.json", "themes/dark.json"):
+        (home / rel).parent.mkdir(parents=True, exist_ok=True)
+        (home / rel).write_text("x", encoding="utf-8")
+        assert is_kazma_store(home / rel), rel
+    skill = home / "agent-skills" / "demo" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: demo\n---\n", encoding="utf-8")
+    assert not is_kazma_store(skill)
+    assert is_kazma_store(skill, write=True)
+    (skill.parent / "restic.pass").write_text("x", encoding="utf-8")
+    assert is_kazma_store(skill.parent / "restic.pass")
+
+
+def test_no_grant_and_no_card_for_kazmas_folders(data):
+    """Every door that asks for a folder: the check before the card, the
+    tool, the Settings' extra folders. A folder of the user's passes."""
+    import asyncio
+
+    from kazma_core.agent.tool_builtins.filesystem import _request_path_access_sync
+    from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+    from kazma_core.safety.call_preflight import PREFLIGHT_TOOLS, call_refusal
+    from kazma_core.workspace.path_grants import grant_refusal, set_durable_roots
+
+    assert "request_path_access" in PREFLIGHT_TOOLS
+    for folder in (data, data / "backups", data / "backups" / "universal" / f"{_TS}.zip"):
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        for mode in ("read", "write"):
+            assert grant_refusal(str(folder), mode), (folder, mode)
+            before_card = asyncio.run(call_refusal("request_path_access", {"path": str(folder), "mode": mode}))
+            assert before_card and "Kazma's own folders" in before_card, before_card
+            with pytest.raises(RefusedBeforeEffect):
+                _request_path_access_sync(str(folder), mode, "session", "")
+    (data / "backups").mkdir(exist_ok=True)
+    with pytest.raises(ValueError, match="Kazma's own folders"):
+        set_durable_roots([{"path": str(data / "backups"), "mode": "read"}])
+    mine = data.parent / "docs"
+    mine.mkdir()
+    assert grant_refusal(str(mine)) is None
+    assert grant_refusal(str(data / "workspace")) is None  # the coding sandbox is the user's
+    assert asyncio.run(call_refusal("request_path_access", {"path": str(mine)})) is None
+    assert asyncio.run(call_refusal("request_path_access", {})) is None  # the tool says a path is needed
+
+
+def _grant_writers_unasked(sources: dict[str, str]) -> list[str]:
+    """Product functions that write a session grant without asking
+    ``grant_refusal`` first (a durable root asks it inside ``set_durable_roots``)."""
+    found: list[str] = []
+    for path, source in sources.items():
+        if "grant_session_path(" not in source:
+            continue
+        for fn in ast.walk(ast.parse(source)):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or fn.name == "grant_session_path":
+                continue
+            called = {getattr(n.func, "id", getattr(n.func, "attr", ""))
+                      for n in ast.walk(fn) if isinstance(n, ast.Call)}
+            if "grant_session_path" in called and "grant_refusal" not in called:
+                found.append(f"{path}:{fn.name}")
+    return found
+
+
+def test_every_grant_writer_asks_first():
+    assert _grant_writers_unasked(_product_sources()) == []
+
+
+def test_a_grant_writer_that_does_not_ask_is_caught():
+    planted = {"kazma-core/kazma_core/x.py": (
+        "def grant_for_chat(tid, path):\n"
+        "    from kazma_core.workspace.path_grants import grant_session_path\n"
+        "    return grant_session_path(tid, path)\n"
+    )}
+    assert _grant_writers_unasked(planted) == ["kazma-core/kazma_core/x.py:grant_for_chat"]

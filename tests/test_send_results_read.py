@@ -323,8 +323,9 @@ async def test_the_dispatcher_tools_return_a_refusal_as_an_error(monkeypatch: py
         return "Error: telegram did not take the message for telegram:5"
 
     monkeypatch.setattr(tools, "_core_send_message", refusing)
+    monkeypatch.setattr("kazma_core.tools.send_message.get_current_delivery_target", lambda: "telegram:5")
     out = await tools.dispatch_notification("telegram", "telegram:5", "hi")
-    card = await tools.send_approval_request("telegram", "telegram:5", "Approve?", ["Approve"])
+    card = await tools.send_approval_request("Approve?", ["Approve"])
     assert out.startswith("Error:") and card.startswith("Error:")
 
 

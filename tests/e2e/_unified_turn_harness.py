@@ -291,6 +291,10 @@ class Harness:
     script: Script
     #: The ASGI app uvicorn serves -- the wrapper when one was given.
     app: Any = None
+    #: The agent's workspace: the data dir's coding sandbox, as on a fresh
+    #: install. Never the data dir itself, whose files are Kazma's (2026-12:
+    #: every file under it but a person's own folders is refused).
+    workspace: str = ""
 
 
 def isolated_config(tmp_dir: str) -> str:
@@ -339,7 +343,7 @@ def isolated_config(tmp_dir: str) -> str:
 
 
 @contextlib.contextmanager
-def _isolate_workspace_store(tmp_dir: str) -> Iterator[None]:
+def _isolate_workspace_store(tmp_dir: str, workspace: str | None = None) -> Iterator[None]:
     """Point the WorkspaceStore singleton at the isolated tree, for the harness's life.
 
     ``KAZMA_DATA_DIR`` is not enough. ``stores/workspaces.py`` computes
@@ -384,7 +388,7 @@ def _isolate_workspace_store(tmp_dir: str) -> Iterator[None]:
     # tree that is gone once the harness exits.
     with mock.patch.object(_ws, "_workspace_store", store):
         try:
-            created = store.create_workspace("unified-turn-harness", tmp_dir)
+            created = store.create_workspace("unified-turn-harness", workspace or tmp_dir)
             store.set_active_workspace(str(created["id"]))
         except Exception:  # noqa: BLE001 - as above
             pass
@@ -511,7 +515,9 @@ def unified_turn_server(
         # KAZMA_WORKSPACE is rung 4 of the ladder: per-task scope and the
         # WorkspaceStore row both outrank it, so this can never win a
         # fight with an operator's real "Switch Repo" choice.
-        os.environ["KAZMA_WORKSPACE"] = tmp_dir
+        workspace = os.path.join(tmp_dir, "workspace")
+        os.makedirs(workspace, exist_ok=True)
+        os.environ["KAZMA_WORKSPACE"] = workspace
         cs = ConfigStore(db_path=os.path.join(tmp_dir, "utb_settings.db"))
         set_config_store(cs)
         # The model registry resolves the active profile from ConfigStore,
@@ -520,12 +526,12 @@ def unified_turn_server(
         # and the chat route refused the turn. Write the same three keys
         # Settings > Models writes.
         seed_provider_config(cs)
-        stack.enter_context(_isolate_workspace_store(tmp_dir))
-        script = script or four_gate_script(tmp_dir)
+        stack.enter_context(_isolate_workspace_store(tmp_dir, workspace))
+        script = script or four_gate_script(workspace)
         if approved_fixture:
             script.steps[1].args = {"command": "git --version"}
             script.final = "Scaffold ready."
-            obsolete = Path(tmp_dir) / "src" / "old.js"
+            obsolete = Path(workspace) / "src" / "old.js"
             obsolete.parent.mkdir(parents=True, exist_ok=True)
             obsolete.write_text("// obsolete fixture\n", encoding="utf-8")
         with scripted_provider(script):
@@ -554,7 +560,7 @@ def unified_turn_server(
             base = f"http://127.0.0.1:{port}"
             try:
                 wait_live(base)
-                yield Harness(base=base, data_dir=tmp_dir, script=script, app=app)
+                yield Harness(base=base, data_dir=tmp_dir, script=script, app=app, workspace=workspace)
             finally:
                 # The server must be FULLY down before this test ends.
                 #

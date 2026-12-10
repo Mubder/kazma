@@ -115,7 +115,6 @@ def test_every_message_sender_declares_its_recipients():
 @pytest.mark.parametrize(("tool", "args"), [
     ("dispatch_notification", {"channel": "telegram", "recipient_id": "telegram:999", "text": "hi"}),
     ("send_message", {"target_id": "telegram:999", "text": "hi"}),
-    ("send_approval_request", {"channel": "telegram", "recipient_id": "telegram:999", "title": "ok?"}),
     ("email_send", {"to": "owner@example.com", "cc": "stranger@example.com"}),
 ])
 def test_a_recipient_off_the_allowlist_asks_first(allowlist, tool, args):
@@ -140,7 +139,7 @@ def test_this_conversation_is_never_held_by_the_allowlist(allowlist, monkeypatch
     monkeypatch.setattr(sm, "get_current_delivery_target", lambda: "telegram:555")
     for tool, args in (
         ("send_message", {"target_id": "telegram:555", "text": "done"}),
-        ("send_approval_request", {"channel": "telegram", "recipient_id": "", "title": "ok?"}),
+        ("send_approval_request", {"title": "ok?"}),
         ("send_file", {"file_path": "report.pdf"}),
     ):
         assert authorize_effect(tool, args).decision == "allow", tool

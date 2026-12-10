@@ -240,8 +240,10 @@
     account that subscribed it (`_account`, always stamped, from the
     request's sign-in). Once enforced a finished turn goes only to its
     thread's opener's devices (`_recipient`: the thread's record, the
-    owner's for a thread from before Spaces), while they are still a member
-    of the thread's space; a turn with no thread, or a device with no
+    owner's for a thread from before Spaces), while they may still act in
+    the thread's space (`identity.may_act_here`: a member, enabled); a card's
+    push goes to the accounts it names that are enabled, its asker only
+    while they may act there (2026-12); a turn with no thread, or a device with no
     account, reaches nobody. `TurnBroker._push_terminal` hands its thread
     over. Gate: `tests/test_push_per_person.py` (every device, whatever the
     thread, as the control; nothing else reads the stored devices).
