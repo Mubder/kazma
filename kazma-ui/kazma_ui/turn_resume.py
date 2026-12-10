@@ -239,12 +239,25 @@ async def _end_archived_cut_turn(graph: Any, turn: CutTurn) -> bool:
     return ended.recorded
 
 
+#: The words of a turn whose asker may no longer act in its space
+#: (:func:`_whose_turn_goes_on`); :func:`_asker_gone` knows them.
+_LEFT_WORDS = "The person who started this turn is no longer in its space, so it does not go on."
+
+
+def _asker_gone(refusal: str) -> bool:
+    """Whether :func:`_whose_turn_goes_on`'s *refusal* says the asker may no
+    longer act in the turn's space (not that who it is cannot be read)."""
+    return "no longer in its space" in str(refusal or "")
+
+
 async def _whose_turn_goes_on(thread_id: str) -> tuple[Any, str]:
     """``(whose, "")`` for a cut turn that may go on as its asker.
 
-    ``(whose, words)`` when the asker left the space: the caller stops the
-    task, still bound to that space. ``(None, words)`` when who it is cannot
-    be read: the caller writes nothing unbound. ``(None, "")`` while the
+    ``(whose, words)`` when the asker may no longer act in the space --
+    taken out, gone, disabled, deleted, or the space being erased
+    (``identity.asker_left``, the one rule): the caller stops the task,
+    still bound to that space. ``(None, words)`` when who it is cannot be
+    read: the caller writes nothing unbound. ``(None, "")`` while the
     install does not enforce Spaces (nothing is read or bound)."""
     from kazma_core.spaces.scope import spaces_enforced
 
@@ -267,8 +280,43 @@ async def _whose_turn_goes_on(thread_id: str) -> tuple[Any, str]:
                        thread_id[:12], exc_info=True)
         return None, "Whose turn this is cannot be read right now; try again."
     if left:
-        return whose, "The person who started this turn is no longer in its space, so it does not go on."
+        return whose, _LEFT_WORDS
     return whose, ""
+
+
+async def _stop_task_of_one_who_left(thread_id: str, whose: Any, led: Any) -> None:
+    """Stop the long task of an asker who may no longer act in its space, as
+    their departure ends it (``spaces.departure_ends``): ``asker_left``, its
+    research, swarm and crawl children cancelled, its open approvals
+    settled, bound to the task's space as that person. It is never parked,
+    asked about, re-attached or continued (2026-12: a started effect was
+    parked first, and its question sent to the chat of the person who had
+    left; a task waiting on its person waited for good). A tool whose
+    effect is unknown is said here, since nobody is asked about it."""
+    import sqlite3
+
+    from kazma_core.agent.task_stop import stop_task_and_children
+    from kazma_core.spaces.departure_ends import REASON
+
+    from kazma_ui.hitl_answerers import as_the_asker
+
+    with as_the_asker(whose):
+        result = await stop_task_and_children(thread_id, reason=REASON)
+    if not result.get("stopped"):
+        logger.warning("[turn_resume] the task of thread=%s, whose asker may no longer act in its space, "
+                       "could not be stopped", thread_id[:12])
+        return
+    since = float(getattr(led, "task_created_at", 0.0) or 0.0)
+    unknown: list[str] = []
+    if since:
+        try:
+            unknown = await asyncio.to_thread(_open_effects, thread_id, since)
+        except (sqlite3.Error, OSError):
+            logger.warning("[turn_resume] the receipts of thread=%s cannot be read", thread_id[:12], exc_info=True)
+    logger.warning("[turn_resume] the task of thread=%s was stopped at start: its asker may no longer act in "
+                   "its space (%d child run(s) cancelled)%s", thread_id[:12],
+                   len(result.get("children_cancelled") or ()),
+                   f"; the effect of {', '.join(unknown)} is unknown and nobody is asked" if unknown else "")
 
 
 async def continue_turn(graph: Any, turn: CutTurn, *, drive: Any = None) -> tuple[bool, str]:
@@ -338,6 +386,7 @@ async def _reattach_and_continue(
     from kazma_core.agent.child_run_tool import wait_for_child_run_impl
     from kazma_core.agent.task_ledger import get_ledger_store
     from kazma_core.safety.hitl import _current_thread_id
+
     from kazma_ui.hitl_answerers import as_the_asker
 
     whose, refusal = await _whose_turn_goes_on(turn.thread_id)
@@ -398,13 +447,15 @@ async def _continue_running_task(
     snapshot: Any,
     drive: Any,
 ) -> int:
-    """Park an uncertain effect, stop an asker who left, or continue the task.
+    """Park an uncertain effect, or continue the task.
 
     Returns 1 when the task was continued. An unknown effect is parked and
-    not continued.
+    not continued. A task whose asker may no longer act never comes here:
+    :func:`_resume_runtime_tasks` stops it first.
     """
     from kazma_core.agent.task_parking import _park_task_effect_uncertain
     from kazma_core.background import spawn_background
+
     from kazma_ui.hitl_answerers import as_the_asker
 
     # Check effect journal FIRST: any 'started' receipt -> park effect_uncertain, never re-run.
@@ -451,12 +502,9 @@ async def _continue_running_task(
         )
         return 0
 
-    # The asker was resolved above. One who left is stopped in their
-    # space; one who cannot be read is left untouched.
+    # An asker who cannot be read is left untouched (one who may no longer
+    # act was stopped before this).
     if refusal:
-        if "no longer in its space" in refusal:
-            with as_the_asker(whose):
-                await asyncio.to_thread(store.set_stopped, tid, "asker_left", stop_gen=int(led.stop_gen or 0))
         return 0
 
     active_children = [
@@ -483,12 +531,18 @@ async def _resume_runtime_tasks(
 ) -> int:
     """Resume ``running`` runtime ledger tasks after a restart (Spec §12).
 
+    - An asker who may no longer act in the task's space -- taken out, gone,
+      disabled, deleted, the space being erased -- has the task stopped
+      ``asker_left`` first, whatever else it is, running or waiting on them,
+      with its children (:func:`_stop_task_of_one_who_left`). A departure is
+      heard in memory only (``spaces.departures``), so a restart is where
+      what it missed is ended; never parked, asked or continued (2026-12).
     - No 30-minute window: the task's own ``budget.max_active_s`` applies.
     - Any ``started`` receipt in ``tool_effects.db`` parks the task with
       ``effect_uncertain`` and NEVER re-runs it (§30 G).
-    - Runs as the asker in the asker's space; if the asker left, stops the task
-      with ``asker_left`` (no fallback to owner).
+    - Runs as the asker in the asker's space (no fallback to owner).
     - Active ``child_runs`` re-attach through ``wait_for_child_run_impl``.
+    - A task waiting on its person (an approval, an unknown outcome) waits.
     - Every thread this pass acts on is added to *handled*, so the legacy
       cut-turn pass never offers Continue for it (the 3a-3f review: a restart
       inside 30 minutes made the legacy pass take the thread first, and a
@@ -500,14 +554,15 @@ async def _resume_runtime_tasks(
         return 0
 
     from kazma_core.agent.task_ledger import get_ledger_store
+
     from kazma_ui.hitl_answerers import as_the_asker
 
     store = get_ledger_store()
-    with install_statements("every space's running long tasks, listed at a start"):
-        running_tasks = await asyncio.to_thread(store.list_runtime_tasks, states=("running",))
+    with install_statements("every space's long tasks, listed at a start"):
+        open_tasks = await asyncio.to_thread(store.list_runtime_tasks, states=("running", "waiting"))
 
     continued = 0
-    for led in running_tasks:
+    for led in open_tasks:
         tid = led.thread_id
         if not tid or tid in already_seen:
             continue
@@ -515,9 +570,15 @@ async def _resume_runtime_tasks(
         # above stays cross-space on purpose. An asker who cannot be read is
         # not written with nothing bound.
         whose, refusal = await _whose_turn_goes_on(tid)
-        # A left asker is still named (bound below). An asker who cannot be
-        # read is not written with nothing bound.
-        identity_unread = whose is None and bool(refusal) and "no longer in its space" not in refusal
+        if _asker_gone(refusal):
+            # Still named (``whose``): stopped bound to the task's space.
+            if handled is not None:
+                handled.add(tid)
+            await _stop_task_of_one_who_left(tid, whose, led)
+            continue
+        if led.task_state != "running":
+            continue                      # waits for its own person's answer
+        identity_unread = bool(refusal)
         # Check active-time budget (no 30-minute window for runtime tasks).
         max_active_s = float((led.budget or {}).get("max_active_s") or 0)
         spent_active_s = float((led.spend or {}).get("active_s") or 0)
@@ -567,8 +628,11 @@ async def resume_cut_turns(graph_getter: Any, checkpointer_getter: Any, *, delay
         if turn.thread_id in runtime_handled:
             continue
         if turn.safe:
-            started, _ = await continue_turn(graph, turn)
+            started, words = await continue_turn(graph, turn)
             continued += started
+            if not started:
+                logger.info("[turn_resume] thread=%s, cut off by a restart, is not continued: %s",
+                            turn.thread_id[:12], words)
         else:
             _left[turn.thread_id] = turn
             logger.warning("[turn_resume] thread=%s was cut off by a restart while %s ran; its effect is "
