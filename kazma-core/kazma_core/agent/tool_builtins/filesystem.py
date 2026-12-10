@@ -276,6 +276,7 @@ def _request_path_access_sync(path: str, mode: str, scope: str, label: str) -> s
     """``request_path_access``'s body: stores read and written, so it runs in a thread."""
     from kazma_core.safety.hitl import get_current_thread_id
     from kazma_core.workspace.path_grants import (
+        grant_refusal,
         grant_session_path,
         list_durable_roots,
         set_durable_roots,
@@ -284,6 +285,11 @@ def _request_path_access_sync(path: str, mode: str, scope: str, label: str) -> s
 
     if not path or not str(path).strip():
         raise RefusedBeforeEffect("Error: path is required.")
+    # Kazma's own folders: no grant, and no card (asked before it too,
+    # safety.call_preflight; live 2026-12-06).
+    refused = grant_refusal(str(path), str(mode))
+    if refused:
+        raise RefusedBeforeEffect(f"Error: {refused}")
     mode_n = "write" if str(mode).lower() in ("write", "rw", "readwrite") else "read"
     scope_n = "durable" if str(scope).lower() in ("durable", "permanent", "always") else "session"
     # Resolved once, here, the way every file tool resolves it -- so the

@@ -91,3 +91,22 @@ the uninstall test could delete a developer's skill. Gates:
 folders; only `skills_home()` reads the home; negative control without the
 pin), `tests/test_agent_skills.py`.
 
+**I. A sandboxed space reads no skill folder and is not told where one is**
+(2026-12). The file tools read a skill's scripts and references in the skill
+folders by one rule, `agent.tool_scope._workspace_scope_error` (after the
+store check, never from a sandboxed space); `_is_under_agent_skill_dir` is
+private to it. `file_read` kept a second copy without the space check, and a
+member read any file under the machine's skill folders, whose absolute paths
+the member was shown. Now `file_read` asks `tool_scope.resolve_in_scope`;
+`GET /api/skills`, the Skills page and Validate leave the folder out for
+anyone but the admin (`skills_ui._without_host_paths`: the folder, a local
+install source, text quoting the folder), and a person other than the admin
+validates by name only (a path answers 404 whether or not it exists); the
+catalog in the base prompt is cut from a model call offered no skill tool
+(`catalog.offers_skills`, `catalog.without_catalog`, in the supervisor,
+through `prompt_fence.without_whole_fences`, the cut the baked Soul uses).
+Gates: `tests/test_skill_folder_reads.py` (only `tool_scope` names
+`_is_under_agent_skill_dir`, the old copies planted; the old `file_read`
+check, the admin's answers and the cut taken out as negative controls), and
+a skill-folder file in `World.foreign()` (`tests/_files_space_cases.py`), at
+which the space matrix drives every path tool.

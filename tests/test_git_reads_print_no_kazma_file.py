@@ -1079,7 +1079,11 @@ def test_a_content_read_runs_only_in_a_work_tree_git_itself_accepts(
     for command in ("diff kazma-data src", "diff . src", "show HEAD", "blame src/app.py"):
         answer = _ide(command)
         assert not _leaked(answer), (command, answer)
-    assert "git diff kazma-data src" in carded and "git diff . src" in carded, carded
+    assert "git diff . src" in carded, carded
+    # Kazma's own folder is refused before any card (2026-12: every file
+    # under the data dir is Kazma's; until then this read went to a card).
+    assert "git diff kazma-data src" not in carded, carded
+    assert "Kazma" in _text(_ide("diff kazma-data src")), _ide("diff kazma-data src")
 
 
 # ── The exclusions agree with git; the screen through a link ────────────

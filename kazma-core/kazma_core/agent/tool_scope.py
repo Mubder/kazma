@@ -11,6 +11,12 @@ def _is_under_agent_skill_dir(resolved_p: Path) -> bool:
     Allows progressive disclosure (tier 3) — agents can ``file_read``
     scripts/references/assets under installed skills without opening the
     whole filesystem. Write/delete ops must still reject these paths.
+
+    Private to this module: :func:`_workspace_scope_error` is the one rule
+    that asks it, after the store check and the sandboxed-space check.
+    ``file_read`` kept a second copy without the space check, and a
+    sandboxed member read the machine's skill folders (2026-12);
+    ``tests/test_skill_folder_reads.py`` fails on a caller elsewhere.
     """
     try:
         from kazma_core.agent_skills.discovery import skill_base_dirs
