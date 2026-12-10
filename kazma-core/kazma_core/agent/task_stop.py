@@ -14,6 +14,10 @@ chat-app stop, A2A cancel, chat delete/space erase):
 
 When ``agent.task_runtime.enabled`` is off, returns immediately without
 touching legacy ledgers or child runs.
+
+:func:`stop_children_soon` is the same child cancel from any thread, never
+waited for: a task record scrubbed (``task_ledger.TaskLedgerStore.scrub_thread``)
+asks it for every child the record still names as running (2026-12).
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ from kazma_core.bounded_cancel import cancel_and_wait, wait_for_bounded
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["DEFAULT_CHILD_CANCEL_WAIT_S", "stop_task_and_children"]
+__all__ = ["DEFAULT_CHILD_CANCEL_WAIT_S", "stop_children_soon", "stop_task_and_children"]
 
 DEFAULT_CHILD_CANCEL_WAIT_S = 10.0
 _STOP_ERRORS = (RuntimeError, ValueError, OSError, LookupError, TypeError, AttributeError, asyncio.TimeoutError)
@@ -102,6 +106,106 @@ async def _cancel_crawl_child(child_id: str, *, wait_s: float) -> bool:
     except (*_STOP_ERRORS, AcquisitionError):
         logger.warning("[task_stop] crawl stop(%s) failed", child_id, exc_info=True)
         return False
+
+
+_CANCELS = {"research": _cancel_research_child, "swarm": _cancel_swarm_child, "crawl": _cancel_crawl_child}
+
+
+def _loop_of(kind: str, child_id: str) -> asyncio.AbstractEventLoop | None:
+    """The loop the child run *child_id* runs on in this process, or None
+    when nothing of it runs here: a research session's task, a swarm task's
+    run (else, for one paused or queued, the loop the swarm engine keeps its
+    watch on), a crawl's ``kb-crawl:<id>`` task."""
+    task: Any = None
+    if kind == "research":
+        from kazma_core.tools import research_session as rs
+
+        task = rs._running_task(child_id)
+    elif kind == "swarm":
+        from kazma_core.swarm import get_swarm_engine
+
+        engine = get_swarm_engine()
+        if engine is not None:
+            task = engine.get_task_handle(child_id)
+            if not (isinstance(task, asyncio.Future) and not task.done()) and engine.get_active_task(child_id):
+                # Active with no run of its own (paused at a checkpoint):
+                # cancelled on the loop the engine keeps its watch on.
+                task = getattr(engine, "_maintenance_task", None)
+    elif kind == "crawl":
+        from kazma_core.background import background_tasks
+
+        task = next((t for t in background_tasks() if t.get_name() == f"kb-crawl:{child_id}"), None)
+    if not isinstance(task, asyncio.Future) or task.done():
+        return None
+    loop = task.get_loop()
+    return None if loop.is_closed() else loop
+
+
+async def _stop_one(kind: str, child_id: str, *, thread_id: str, reason: str) -> bool:
+    """Cancel one child run of a task whose record was scrubbed; said either way."""
+    try:
+        stopped = await _CANCELS[kind](child_id, wait_s=DEFAULT_CHILD_CANCEL_WAIT_S)
+    except _STOP_ERRORS:
+        logger.warning("[task_stop] %s child %s of thread %s (%s) raised while stopping", kind, child_id,
+                       thread_id[:12], reason, exc_info=True)
+        return False
+    if stopped:
+        logger.info("[task_stop] %s child %s of thread %s stopped (%s)", kind, child_id, thread_id[:12], reason)
+    else:
+        logger.warning("[task_stop] %s child %s of thread %s did NOT stop after its task's record was "
+                       "scrubbed (%s)", kind, child_id, thread_id[:12], reason)
+    return bool(stopped)
+
+
+def stop_children_soon(thread_id: str, children: list[dict[str, Any]], *, reason: str) -> int:
+    """Ask each child run of *thread_id*'s task (``{"kind", "id"}``) to stop,
+    from any thread and without waiting: a task whose record was scrubbed --
+    forgotten, rewound, aborted, its chat deleted or cleared -- keeps none of
+    its work running (2026-12: a forget emptied the record, and its research,
+    swarm and crawl children went on with a brief made from the forgotten
+    text). Each cancel is handed to the loop its child runs on
+    (:func:`_loop_of`), as :func:`stop_task_and_children` cancels them, and
+    its outcome is logged there. A research session with no task in this
+    process is ended in its row (``research_session.cancel_session``). A
+    child that runs nowhere in this process has nothing here to stop.
+    Returns how many were asked."""
+    try:
+        here = asyncio.get_running_loop()
+    except RuntimeError:
+        here = None
+    asked = 0
+    for child in children:
+        kind = str(child.get("kind") or "").strip().lower()
+        cid = str(child.get("id") or "").strip()
+        if kind not in _CANCELS or not cid:
+            continue
+        loop = _loop_of(kind, cid)
+        if loop is None:
+            if kind == "research":
+                from kazma_core.tools import research_session as rs
+
+                try:
+                    rs.cancel_session(cid)
+                    asked += 1
+                except _STOP_ERRORS:
+                    logger.warning("[task_stop] research child %s of thread %s was not cancelled (%s)", cid,
+                                   thread_id[:12], reason, exc_info=True)
+            continue
+        coro = _stop_one(kind, cid, thread_id=thread_id, reason=reason)
+        if loop is here:
+            from kazma_core.background import spawn_background
+
+            spawn_background(coro, name=f"task-stop:{kind}:{cid}")
+        else:
+            try:
+                asyncio.run_coroutine_threadsafe(coro, loop)
+            except RuntimeError:  # its loop stopped meanwhile: what ran on it went with it
+                coro.close()
+                logger.info("[task_stop] %s child %s of thread %s: its loop closed before the stop", kind, cid,
+                            thread_id[:12])
+                continue
+        asked += 1
+    return asked
 
 
 async def stop_task_and_children(

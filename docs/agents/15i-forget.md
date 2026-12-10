@@ -536,6 +536,36 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   real tenant middleware: each store and forget path called as the other
   space leaves the chat's step, task and queued turn; called as its own
   space takes them; Spaces off as before).
+- **A forget reaches every task record, and its work stops** (2026-12).
+  A forget by text reads the task records whatever memory holds ("nothing
+  holds it" returned first, and the record kept the words). It reads each
+  record's words as written (`task_ledger.record_text`): decoded from its
+  JSON (a line break or a tab before a word was stored as `\n` and read as
+  a letter of it), every value an item and not prose (a finding that was
+  the name alone read as a sentence's start, a form no default forget
+  chose), Kazma's own codes (a step's id, kind, status) left out, and
+  `superseded_by` -- the first words of the message that replaced the task
+  -- read, and emptied by every scrub. A scrubbed record is a stopped task
+  and its work stops: each child run it still names as running is
+  cancelled on the loop it runs on (`task_stop.stop_children_soon`, never
+  waited for; a research session with nothing here is ended in its row).
+  A save the store refuses after a forget is said: the plan tool refuses
+  (`RefusedBeforeEffect`), and the task check ends without routing on the
+  copy it read (it put the forgotten goal back as the task note). Gate:
+  `tests/test_task_record_ends_with_its_chat.py` (each probe EN/AR; every
+  write that marks a record forgotten stops its work, every save of a
+  record reads its result, each with yesterday's code as the control).
+- **A fact forgotten by its id leaves every copy** (2026-12). "Forget this
+  fact" in chat (`memory_invalidate` with `forget_source_turn`) forgets the
+  fact itself whatever its turn (`forget.forget_fact`, journaled as a
+  forget by ids): it only ended a fact with no source turn, so its value,
+  vector, index words and audit rows stayed. The facts the convergence pass
+  sweeps late, a member's entry forgotten and old tombstones finished reach
+  the mirror, the remote vector index and the audit log after the commit
+  (`_facts_gone_everywhere`); each emptied the row alone. Gate:
+  `tests/test_forgotten_fact_leaves_every_copy.py` (every function of
+  `forget.py` that empties facts reaches them; every chat tool that forgets
+  a fact's turn forgets the fact; yesterday's code planted as the control).
 - **What a chat said while kept out stays out** (2026-12): "remember again"
   writes a ledger row for every stored turn asked from the keep-out's time
   to now before the whole-chat row goes (`set_chat_remembered`,

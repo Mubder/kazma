@@ -415,12 +415,17 @@ EXTERNAL_STORES: tuple[MemoryStore, ...] = (
     ),
     MemoryStore(
         "task ledgers (task_ledgers.db)", "external", "forget", "turn_text",
-        forget="task_ledger.scrub_ledger_for_forget: forgetting a turn, mentions, or a chat, or "
-               "rewinding/aborting, blanks goal, next_action, steps, findings, open_questions and "
-               "steer_inbox, stops any runtime task and bumps stop_gen -- for threads of the forget's own "
-               "space (scrub_thread holds them to threads.keys_of_space, 2026-12). A chat kept out of memory keeps "
-               "its task record like its history and runs its tasks (owner, 2026-12-08); keeping it "
-               "out with its past forgotten (forget_chat) clears the record",
+        forget="task_ledger.scrub_ledger_for_forget: forgetting a turn, mentions (whatever memory holds: "
+               "a record is read even when no memory holds the words), or a chat, or rewinding/aborting, "
+               "blanks goal, next_action, superseded_by, steps, findings, open_questions, steer_inbox and "
+               "waiting_on (a forget by text matches the record's words as written, task_ledger.record_text, "
+               "never its stored JSON), stops any runtime task, asks each child run it still names as "
+               "running to stop where it runs (task_stop.stop_children_soon) and bumps stop_gen -- for "
+               "threads of the forget's own space (scrub_thread holds them to threads.keys_of_space, "
+               "2026-12). A chat deleted, cleared, erased with its space or removed by the chat store's "
+               "limit loses its whole record whatever ran (chat_runs_end.RECORD_GOES). A chat kept out of "
+               "memory keeps its task record like its history and runs its tasks (owner, 2026-12-08); "
+               "keeping it out with its past forgotten (forget_chat) clears the record",
         export="", excluded="the chat's task plan, not memory",
     ),
     MemoryStore(

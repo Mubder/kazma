@@ -39,6 +39,11 @@ What it had ends the same way each time:
   its drive started (``cut``, ``error``: its call may have run), denied, or
   expired; in a chat that stays its card is stamped settled; the
   commitments it held are dropped;
+* its task record: a chat deleted, cleared, erased with its space or removed
+  by the store's limit loses its whole record whatever ran
+  (:data:`RECORD_GOES`; a clear of every chat scrubs every idle chat's too);
+  a chat that stays loses its runtime task's when something ran; the
+  record's child runs are asked to stop with it;
 * its steers, its paused mark and an active ``/long`` go, its reply turn is
   closed, a cut turn is no longer offered -- archived, it is ended in its
   checkpoint (the abandonment marker) and the chat says why, in the
@@ -89,6 +94,7 @@ __all__ = [
     "CHAT_MECHANISMS",
     "GATE_OUTCOME",
     "REASONS",
+    "RECORD_GOES",
     "ChatRunsEnded",
     "begin_drive",
     "chat_went_away",
@@ -112,6 +118,14 @@ REASONS = (
     "chat_store_full",
     "asker_left",
 )
+
+#: The reasons whose chat is gone or emptied: its task record goes with it,
+#: whatever was running (2026-12: a chat deleted or cleared with no turn live
+#: returned before the record was scrubbed, and a chat app's next chat on the
+#: same thread got the old goal, steps and findings as its task note). Every
+#: other reason keeps the chat, and its record ends only with its runtime
+#: task, when something ran.
+RECORD_GOES = frozenset({"chat_deleted", "chat_cleared", "space_erased", "chat_store_full"})
 
 #: How the gates of a chat that went away are settled: nobody decided them,
 #: and they are no longer needed.
@@ -564,6 +578,12 @@ def _end_what_is_left(thread_id: str, reason: str, *, session_id: str, title: st
     turn_id = take_reply_turn(thread_id)
     cut = forget_cut_turn(thread_id)
     ran = bool(cancelled or turn_id or cut)
+    record_goes = reason in RECORD_GOES
+    if record_goes or ran or gates:
+        # The chat gone or emptied: its whole record, a plan from before the
+        # long-task runtime included. A chat that stays: its runtime task's.
+        _step("scrubbing its task ledger", thread_id,
+              lambda: _scrub_record(thread_id, reason, space=space, whole=record_goes), 0)
     if not (ran or gates):
         return ChatRunsEnded(thread_id, reason)
     if session_id and gates and turn_id:
@@ -581,13 +601,6 @@ def _end_what_is_left(thread_id: str, reason: str, *, session_id: str, title: st
             return abort_pending_for_thread(thread_id, reason=f"chat_gone:{reason}")
 
         _step("dropping its commitments", thread_id, drop_commitments, 0)
-
-    def scrub_ledger() -> int:
-        from kazma_core.agent.task_ledger import scrub_ledger_for_forget
-
-        return scrub_ledger_for_forget(thread_ids=[thread_id], reason=reason, runtime_only=True)
-
-    _step("scrubbing its task ledger", thread_id, scrub_ledger, 0)
     if turn_id and session_id:
         _step("closing its reply row", thread_id, lambda: close_reply_turn(thread_id, session_id, turn_id), None)
     if cut and session_id:
@@ -611,6 +624,17 @@ def _end_what_is_left(thread_id: str, reason: str, *, session_id: str, title: st
                 cut)
     return ChatRunsEnded(thread_id, reason, cancelled=cancelled, gates=gates, turn=bool(turn_id),
                          recorded=ran, approval=approval)
+
+
+def _scrub_record(thread_id: str, reason: str, *, space: str | None, whole: bool) -> int:
+    """Scrub the chat's task record for *reason*: every row of the thread
+    when *whole* (:data:`RECORD_GOES`), else its runtime task's only. In
+    *space* when the caller names it (a space erased), else the bound one.
+    Its child runs are asked to stop with it (``scrub_thread``). Blocking."""
+    from kazma_core.agent.task_ledger import scrub_ledger_for_forget
+
+    return scrub_ledger_for_forget(thread_ids=[thread_id], tenant_id=space, reason=reason,
+                                   runtime_only=not whole)
 
 
 def _open_row_turn(held: Any) -> str:
@@ -780,7 +804,12 @@ async def end_person_runs(account: str, space: str) -> int:
 async def end_every_chat_run(*, reason: str, mine: Any = None) -> int:
     """:func:`end_chat_runs` for every thread with work that *mine* (a
     blocking test, thread id -> bool; None: every one) says goes. For a clear
-    of every chat at once (the Dashboard's clear-all). Returns how many."""
+    of every chat at once (the Dashboard's clear-all). Returns how many.
+
+    For a reason that empties the chats (:data:`RECORD_GOES`), the task
+    record of every chat *mine* says goes is scrubbed too, an idle chat's as
+    well: only chats with work running were ended, and every other chat's
+    record came back as its next turn's task note (2026-12)."""
     _checked(reason)
 
     def busy() -> list[str]:
@@ -789,4 +818,18 @@ async def end_every_chat_run(*, reason: str, mine: Any = None) -> int:
     ended = 0
     for thread_id in await asyncio.to_thread(busy):
         ended += (await end_chat_runs(thread_id, reason=reason)).recorded
+    if reason in RECORD_GOES:
+        await asyncio.to_thread(_step, "scrubbing the task records of the chats cleared", "-",
+                                lambda: _scrub_every_record(reason, mine), 0)
     return ended
+
+
+def _scrub_every_record(reason: str, mine: Any) -> int:
+    """Scrub the task record of every thread *mine* says goes (None: every
+    one this work may touch). Blocking."""
+    from kazma_core.agent.task_ledger import get_ledger_store
+    from kazma_core.spaces.threads import thread_refusal
+
+    return get_ledger_store().scrub_where(
+        lambda thread_id: (mine is None or bool(mine(thread_id))) and thread_refusal(thread_id) is None,
+        reason=reason, space_id=None)
