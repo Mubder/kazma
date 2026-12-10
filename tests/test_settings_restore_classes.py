@@ -59,6 +59,9 @@ DYNAMIC_WRITES: dict[str, tuple[str, ...] | str] = {
     # The papers index of the space the work is in (papers_index_key):
     # research.papers_index, under tenant.<id>. for every space but the owner's.
     "kazma-core/kazma_core/tools/research_final_paper.py::keep_final_paper": ("research.papers_index",),
+    # The X account's last counts, per space (x_config_key): the account
+    # counts key, under tenant.<id>. for every space but the owner's.
+    "kazma-skills/kazma_skills/native/x_publisher/tools.py::_save_account_snapshot": ("system.x.account_counts",),
     # ``mutate(name, ...)`` writes acquisition.<name> and its revision; the
     # names are read from its callers by test_every_durable_state_name_is_declared.
     "kazma-core/kazma_core/web_acquire/durable_state.py::mutate": (

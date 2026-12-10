@@ -535,9 +535,14 @@ def register_memory_tools(registry: Any) -> None:
                 # The user asked to forget: the turn the fact came from goes
                 # too, or recall finds it and the next turn learns it again
                 # (memory.forget.forget_belief_source, live 2026-10-19).
-                from kazma_core.memory.forget import forget_belief_source
+                from kazma_core.memory.forget import forget_belief_source, forget_fact
 
                 result["source_turn"] = forget_belief_source(bid, tenant_id=tenant)
+                # And the fact itself, whatever its turn: ended alone, a fact
+                # with no source turn kept its value, vector, index words and
+                # audit rows (2026-12). After the source turn, which reads
+                # its value to find the memories that repeat it.
+                result["fact_forgotten"] = forget_fact(bid, tenant_id=tenant)
                 result["this_turn_kept_out"] = _keep_this_turn_out()
             return json.dumps(result, ensure_ascii=False, indent=2)
         except RefusedBeforeEffect:
@@ -572,8 +577,15 @@ def register_memory_tools(registry: Any) -> None:
             return f"Error: memory_forget_mentions failed — {exc}"
         about_me = ("'About me' holds it: that is the user's own text, which Kazma never edits; "
                     "they change it in Settings, Memory, About me.") if result.get("about_me_holds_it") else ""
-        if result.get("error") == "nothing_holds_it":
+        if result.get("error") == "nothing_holds_it" and not result.get("task_records"):
             raise RefusedBeforeEffect(f"Error: no memory or fact holds {needle!r}." + (f" {about_me}" if about_me else ""))
+        if result.get("error") == "nothing_holds_it":
+            # Memory held none of it, but a task record did, and it was
+            # emptied and its work stopped (2026-12): that is an effect.
+            result = {"ok": True, "task_records_emptied": result["task_records"],
+                      "note": f"No memory or fact held {needle!r}; {result['task_records']} task record(s) that "
+                              "held it were emptied and their work stopped.",
+                      "about_me_holds_it": result.get("about_me_holds_it", False)}
         if about_me:
             result["about_me_note"] = about_me
         # The person approved this forget's card in this turn: the turn names

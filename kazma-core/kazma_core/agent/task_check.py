@@ -184,15 +184,31 @@ def _planned_this_turn(messages: list[dict[str, Any]]) -> bool:
     return False
 
 
-async def _save_ledger(ledger: TaskLedger) -> None:
+async def _save_ledger(ledger: TaskLedger) -> bool:
     """Save the task's record and redraw its plan card. Every save of the
     check comes here: it marks steps done when it verifies them, and only the
     plan tool's own saves redrew the card, so a finished task showed its
-    first step still running (live burn-in, 2026-12-09)."""
-    await asyncio.to_thread(get_ledger_store().save, ledger)
+    first step still running (live burn-in, 2026-12-09).
+
+    False when the store refused it: the task was forgotten, stopped or
+    aborted after the check read it (``TaskLedgerStore.save``). The caller
+    then ends the check with :func:`_gone_meanwhile` -- it never routes on
+    the copy it read, whose goal and steps went back into the prompt as the
+    task note when the record had been forgotten (2026-12)."""
+    saved = bool(await asyncio.to_thread(get_ledger_store().save, ledger))
     from kazma_core.agent.plan_card import notify_plan
 
     notify_plan(ledger.thread_id)
+    return saved
+
+
+def _gone_meanwhile(ledger: TaskLedger) -> dict[str, Any]:
+    """The check's end when its save was refused (:func:`_save_ledger`):
+    the task was forgotten or stopped while the check ran. Nothing of the
+    copy it read is said or routed on: the answer goes out."""
+    logger.info("[task_check] thread=%s task=%s was forgotten or stopped while it was checked: "
+                "nothing written, the turn answers", str(ledger.thread_id)[:12], str(ledger.task_id)[:8])
+    return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
 
 def _call_named(name: str, tool_results: dict[str, dict[str, Any]], used: set[str]) -> str:
@@ -623,7 +639,8 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         ledger.task_state = "done"
         ledger.stop_reason = ""
         ledger.complete()
-        await _save_ledger(ledger)
+        if not await _save_ledger(ledger):
+            return _gone_meanwhile(ledger)
         if exit_cause == "claim_check":
             # Let the supervisor write the final user-facing answer now that all steps are verified done.
             return _back_to_supervisor(messages, task_check_nudge=False, exit_cause="")
@@ -634,7 +651,8 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     # so the model can continue without counting a no_progress hop.
     if exit_cause == "claim_check" and any_accepted:
         ledger.counters["no_progress"] = 0
-        await _save_ledger(ledger)
+        if not await _save_ledger(ledger):
+            return _gone_meanwhile(ledger)
         return _back_to_supervisor(messages, task_check_nudge=False, exit_cause="")
 
     # Hard exit causes stop the task honestly. Settings' iteration cap and
@@ -649,7 +667,8 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         ledger.task_state = "stopped"
         ledger.stop_reason = exit_cause
         ledger.touch()
-        await _save_ledger(ledger)
+        if not await _save_ledger(ledger):
+            return _gone_meanwhile(ledger)
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
     # Task budget caps stop the task honestly.
@@ -659,7 +678,8 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         ledger.task_state = "stopped"
         ledger.stop_reason = budget_hit
         ledger.touch()
-        await _save_ledger(ledger)
+        if not await _save_ledger(ledger):
+            return _gone_meanwhile(ledger)
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
     # Read-only conflict question (Spec section 4.2 & 13).
@@ -682,7 +702,8 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
             ledger.spend["running_since"] = 0.0
             ledger.waiting_on = {"kind": "answer", "ref": "read_only"}
             ledger.touch()
-            await _save_ledger(ledger)
+            if not await _save_ledger(ledger):
+                return _gone_meanwhile(ledger)
             from kazma_core.agent.plan_card import notify_plan
 
             notify_plan(ledger.thread_id)
@@ -701,10 +722,12 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
         ledger.task_state = "stopped"
         ledger.stop_reason = "no_progress"
         ledger.touch()
-        await _save_ledger(ledger)
+        if not await _save_ledger(ledger):
+            return _gone_meanwhile(ledger)
         return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
-    await _save_ledger(ledger)
+    if not await _save_ledger(ledger):
+        return _gone_meanwhile(ledger)
     return _nudge_open_step(ledger, messages, refusal_notes)
 
 
@@ -727,7 +750,8 @@ async def _route_without_task(
         if bounced == 0 and has_several_asks(user_text) and not _planned_this_turn(messages):
             if ledger is not None:
                 ledger.counters["no_plan_bounce"] = 1
-                await _save_ledger(ledger)
+                if not await _save_ledger(ledger):
+                    return _gone_meanwhile(ledger)
             note = _no_plan_bounce_note(user_text)
             return _back_to_supervisor(
                 _replace_task_ledger_note(messages, note),

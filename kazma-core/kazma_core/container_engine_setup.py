@@ -75,6 +75,7 @@ __all__ = [
     "egress_installed",
     "egress_network_ok",
     "egress_rules_in_effect",
+    "engine_client_dir",
     "install_steps",
     "preflight",
     "remove",
@@ -176,8 +177,10 @@ def _own_cli_installed_check() -> bool:
     return (bin_dir() / "docker.exe").is_file() and compose_plugin().is_file()
 
 
-def _client_dir() -> Path:
-    """The client certificate Windows presents to the engine (account only)."""
+def engine_client_dir() -> Path:
+    """The folder of the client certificate and key Windows presents to the
+    engine (this account only). Every file in it is one of Kazma's secrets
+    (``store_registry.is_kazma_secret_file``): ``key.pem`` opens the engine."""
     raw = (os.environ.get("DOCKER_CONFIG") or "").strip()
     return (Path(raw) if raw else Path.home() / ".docker") / "kazma-engine"
 
@@ -837,7 +840,7 @@ def _action_context(run: Runner, log: Callable[[str], None], opener: Any) -> tup
     from kazma_core.docker_cli import engine_installed, find_docker_cli
     from kazma_core.security.file_access import restrict_to_owner, write_private
 
-    folder = _client_dir()
+    folder = engine_client_dir()
     folder.mkdir(parents=True, exist_ok=True)
     if not restrict_to_owner(folder):
         return False, f"{folder} could not be made readable by this account only"
@@ -1153,7 +1156,7 @@ def remove(run: Runner = subprocess.run, log: Callable[[str], None] | None = Non
         if _current_context() == CONTEXT:
             _out(run, [cli, "context", "use", "default"])
         _out(run, [cli, "context", "rm", "-f", CONTEXT])
-    shutil.rmtree(_client_dir(), ignore_errors=True)
+    shutil.rmtree(engine_client_dir(), ignore_errors=True)
     shutil.rmtree(bin_dir(), ignore_errors=True)
     plugin = compose_plugin()
     # The compose plugin setup put there, never one the owner installed.

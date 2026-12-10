@@ -15,6 +15,12 @@ the author of Kazma as the owner every install protects.
 
 A ``self`` entity may still be merged INTO the hub: that is how a stray person
 shell for the owner goes back where it belongs.
+
+Nothing is merged INTO a member's entry, nor into the hub of a shared space
+(``member_entry``, 2026-12): a merge moves the source's facts as they were
+labelled, and another person's words would then read as that member's own --
+or, under a shared space's hub, as every member's. Facts reach a member's
+entry only as their speaker says them (``speakers.Room.writing``).
 """
 
 from __future__ import annotations
@@ -83,10 +89,35 @@ def merge_refusal(
     *,
     tenant_id: str | None = None,
 ) -> str | None:
-    """Why *source_id* may not be merged into *target_id* (its protection), or None."""
+    """Why *source_id* may not be merged into *target_id* (its protection,
+    or ``member_entry`` for a target that takes no merge: module docstring),
+    or None. ``unknown`` when the space's people cannot be read."""
     from kazma_core.memory.self_hub import HUB_ID
 
+    target = str(target_id or "").strip()
+    refusal = _target_refusal(target, tenant_id)
+    if refusal:
+        return refusal
     kind = protection(conn, source_id, tenant_id=tenant_id)
-    if kind == "self" and str(target_id or "").strip() == HUB_ID:
+    if kind == "self" and target == HUB_ID:
         return None
     return kind
+
+
+def _target_refusal(target: str, tenant_id: str | None) -> str | None:
+    """``member_entry`` for a member's entry, and for the hub of a shared
+    space; ``unknown`` when whether the space is shared cannot be read."""
+    from kazma_core.memory.self_hub import HUB_ID
+    from kazma_core.memory.speakers import is_member_entry
+
+    if is_member_entry(target):
+        return "member_entry"
+    if target != HUB_ID:
+        return None
+    from kazma_core.memory.speakers import room
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    try:
+        return "member_entry" if room(space_named_or_bound(tenant_id)).shared else None
+    except IdentityUnavailable:
+        return "unknown"
