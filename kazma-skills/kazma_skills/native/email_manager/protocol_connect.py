@@ -23,6 +23,28 @@ def _vault_delete(*names: str) -> None:
     vault_delete(*names)
 
 
+def _provider_name(provider: str) -> str:
+    """``provider`` as this module names it: gmail, microsoft or what was given."""
+    p = (provider or "").strip().lower()
+    if p in ("microsoft_graph", "outlook", "m365", "office365"):
+        return "microsoft"
+    if p in ("google", "workspace"):
+        return "gmail"
+    return p
+
+
+def _hosts_refusal(*pairs: tuple[str, int]) -> str | None:
+    """Outside the owner's space only public mail servers on mail ports, one
+    answer for every refusal (2026-12); every connection checks again. A pair
+    with no host (no SMTP server named) is not asked."""
+    from kazma_core.security.ssrf import mail_host_refusal
+
+    for host, port in pairs:
+        if host and (refused := mail_host_refusal(host, port)) is not None:
+            return refused
+    return None
+
+
 def connect_protocol(
     *,
     provider: str,
@@ -37,12 +59,8 @@ def connect_protocol(
     smtp_port: int | None = None,
 ) -> dict[str, Any]:
     """Persist IMAP or POP credentials. ``provider``: gmail|microsoft|generic."""
-    p = (provider or "").strip().lower()
+    p = _provider_name(provider)
     proto = (protocol or "").strip().lower()
-    if p in ("microsoft_graph", "outlook", "m365", "office365"):
-        p = "microsoft"
-    if p in ("google", "workspace"):
-        p = "gmail"
     if proto not in ("imap", "pop"):
         return {"ok": False, "error": "protocol must be imap or pop"}
     address = (address or "").strip()
@@ -61,6 +79,7 @@ def connect_protocol(
             return {"ok": False, "error": "imap_host required for generic IMAP"}
         if not ih:
             return {"ok": False, "error": f"No IMAP host preset for {p}"}
+        receive = (ih, ip)
     else:
         ph = (pop_host or preset.get("pop_host") or "").strip()
         pp = int(pop_port or preset.get("pop_port") or 995)
@@ -68,19 +87,12 @@ def connect_protocol(
             return {"ok": False, "error": "pop_host required for generic POP"}
         if not ph:
             return {"ok": False, "error": f"No POP host preset for {p}"}
+        receive = (ph, pp)
 
     sh = (smtp_host or preset.get("smtp_host") or "").strip()
     sp = int(smtp_port or preset.get("smtp_port") or 587)
-    # Outside the owner's space only public mail servers on mail ports, one
-    # answer for every refusal (2026-12); every connection checks again.
-    from kazma_core.security.ssrf import mail_host_refusal
-
-    pairs = [(ih, ip) if proto == "imap" else (ph, pp)]
-    if sh:
-        pairs.append((sh, sp))
-    for host, port in pairs:
-        if (refused := mail_host_refusal(host, port)) is not None:
-            return {"ok": False, "error": refused}
+    if (refused := _hosts_refusal(receive, (sh, sp))) is not None:
+        return {"ok": False, "error": refused}
 
     if p == "gmail":
         _set_env("EMAIL_GMAIL_ADDRESS", address)

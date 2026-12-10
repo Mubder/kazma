@@ -115,14 +115,14 @@ PUBLIC_MAIL_IP = "93.184.216.34"
 def public_mail_names() -> Iterator[None]:
     """Every ``*.example`` name resolves to :data:`PUBLIC_MAIL_IP` (any other
     to nothing) for the block, with no DNS lookup."""
+    import pytest
+
     from kazma_core.security import ssrf
 
-    real = ssrf._resolve_host_ips
-    ssrf._resolve_host_ips = lambda host: [PUBLIC_MAIL_IP] if str(host).endswith(".example") else []
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(ssrf, "_resolve_host_ips",
+                   lambda host: [PUBLIC_MAIL_IP] if str(host).endswith(".example") else [])
         yield
-    finally:
-        ssrf._resolve_host_ips = real
 
 
 def _plant(who_scope: Any, mark: str) -> None:

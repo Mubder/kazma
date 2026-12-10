@@ -628,12 +628,12 @@ def _login_refusal(exc: BaseException, kind: str, cfg: dict[str, str]) -> str:
     import ssl
 
     from kazma_core.errors import described_error, validation_error
-    from kazma_core.security.ssrf import MailHostRefused
+    from kazma_core.security.ssrf import MAIL_HOST_REFUSED, MailHostRefused
     from kazma_skills.native.email_manager.backends.imap_smtp import MailboxRefused
 
     if isinstance(exc, MailHostRefused):
         # One answer, whatever was refused, before any connection (2026-12).
-        return str(exc)
+        return MAIL_HOST_REFUSED
     server_said = (imaplib.IMAP4.error, poplib.error_proto, smtplib.SMTPException, OSError, MailboxRefused)
     if not isinstance(exc, server_said):
         return described_error("The login could not be tried", exc)
