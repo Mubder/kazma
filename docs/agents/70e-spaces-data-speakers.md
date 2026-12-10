@@ -246,7 +246,11 @@
     while they may act there (2026-12); a turn with no thread, or a device with no
     account, reaches nobody. `TurnBroker._push_terminal` hands its thread
     over. Gate: `tests/test_push_per_person.py` (every device, whatever the
-    thread, as the control; nothing else reads the stored devices).
+    thread, as the control; nothing else reads the stored devices). A
+    deleted person's devices are removed (`push.forget_account_devices`,
+    from `people.delete_person`, 2026-12). Gate:
+    `tests/test_deleted_person_leaves_no_devices.py` (after a delete no
+    setting names the person but those declared in `KEPT_AFTER_DELETE`).
   - **An echo of every setting** (`settings_scope.echo_view`,
     `shown_in_echo`): Settings' `GET /api/settings`, `/config show` and
     `/config export` (`slash_commands._load_config`) and `config_read` show

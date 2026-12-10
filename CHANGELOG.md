@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Spaces: push, mail sign-in by code, the vault tools and the X account keep to their own (2026-12-10)
+
+- A Web Push message went to the push service's address through pywebpush's own request, which looked the name up again and followed redirects after Kazma had checked it, so an address that answered public for the check could be sent to on this machine or its network. Kazma now sends every push itself on its pinned path: the address checked once, the connection held to it, no redirect followed. A deleted person's browsers are also removed from the push list; they already heard nothing.
+- Connecting a Microsoft mailbox or calendar by code finished in whatever space the page was in when the code was accepted, so a person in two spaces could file their mailbox in the other one, and an unused code was kept for good. The sign-in now finishes in the space it started in, only for the person who started it (another person is told so, in the reader's language), and at most 32 are kept.
+- The agent's vault tools listed the offsite backup's passwords and would hand one out after its approval card. They now refuse them, as they refuse every other secret Kazma keeps for itself.
+- The X account tool compared each space's account with one reading kept for the whole install. Each space now keeps its own.
+
 ## Chats, research and sign-in sessions: another's id is not found (2026-12-10)
 
 - Renaming, archiving, restoring, pinning and unpinning a chat acted only on the caller's own chat store, so another space's chat was never changed, but its id was answered with 200 and an English "Session not found". Once Spaces is enforced these routes ask the one ownership check first and answer another space's chat, by its session or its thread id, as one that does not exist: 404, in the reader's language, the same answer as an id nobody has. With Spaces off they answer as before. Keeping a chat out of memory now gives the same not-found answer, in the reader's language too.
