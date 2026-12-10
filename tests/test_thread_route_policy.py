@@ -208,7 +208,7 @@ POLICY: dict[tuple[str, str, str], tuple[str, str]] = {
     ("POST", "/api/voice/livekit/token", "kazma-ui/kazma_ui/routes_voice.py"): (
         "session",
         "the chat id names a voice room inside the caller's own space "
-        "(_livekit_room prefixes every other space's mark); no store is read",
+        "(_livekit_room digests the space, the asker and the chat id); no store is read",
     ),
     ("GET", "/api/swarm/output-target", "kazma-ui/kazma_ui/swarm_panel/routes_general.py"): (
         "not_taken",
