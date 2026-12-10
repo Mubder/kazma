@@ -29,6 +29,7 @@ from kazma_core.agent.task_ledger import TaskLedger, get_ledger_store
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "notices_reach_person",
     "notify_approval_parked",
     "notify_origin",
     "park_task_for_approval",
@@ -198,30 +199,68 @@ def remember_parked_at(thread_id: str, parked_at: float) -> None:
     store.save(led)
 
 
+def notices_reach_person(ledger: TaskLedger) -> bool:
+    """Whether a notice of *ledger*'s task may go to its chat now: once
+    Spaces is enforced, only while the task's person (its asker, else its
+    chat's opener) may act in the task's space -- the rule the chat apps'
+    reply drop and the tool refusal ask (``identity.left_here``). A person
+    taken out, gone, disabled or deleted hears nothing more of the space's
+    work (2026-12: a departed person's task was parked and its question
+    sent to their chat). A person who cannot be read is not sent to (said).
+    Before Spaces, always. Blocking."""
+    from kazma_core.spaces.scope import spaces_enforced
+
+    if not spaces_enforced():
+        return True
+    import sqlite3
+
+    from kazma_core.agent.task_ledger import _task_person
+    from kazma_core.spaces import identity
+
+    try:
+        person = _task_person(ledger)
+        return not identity.left_here(identity.read_registry(), ledger.tenant_id, person)
+    except (identity.IdentityUnavailable, sqlite3.Error, OSError):
+        logger.warning("[task_parking] whose task thread=%s is cannot be read; its notice is not sent",
+                       str(ledger.thread_id)[:12], exc_info=True)
+        return False
+
+
 async def notify_origin(ledger: TaskLedger, text: str) -> bool:
     """Send *text* once to *ledger*'s origin chat; True when it was delivered.
 
-    A web origin has no chat to send to: its page shows the parked task."""
+    A web origin has no chat to send to: its page shows the parked task.
+    Nothing goes to the chat of a person who may no longer act in the task's
+    space (:func:`notices_reach_person`). A send that does not arrive is
+    said at WARNING."""
     origin = ledger.origin if isinstance(ledger.origin, dict) else {}
     platform = str(origin.get("platform") or "").strip().lower()
     chat = str(origin.get("chat") or "").strip()
     sent = False
-    if platform and chat:
-        if _parking_notifier is not None:
-            res = _parking_notifier(platform, chat, text)
-            if asyncio.iscoroutine(res) or hasattr(res, "__await__"):
-                sent = bool(await res)
-            else:
-                sent = bool(res)
-        elif platform in ("telegram", "discord", "slack", "whatsapp"):
-            try:
-                from kazma_core.tools.send_message import send_failed, send_message
+    if not platform or not chat:
+        return False
+    if not await asyncio.to_thread(notices_reach_person, ledger):
+        logger.info("[task_parking] the task of thread=%s is of a person who may no longer act in its space; "
+                    "its notice is not sent", str(ledger.thread_id)[:12])
+        return False
+    if _parking_notifier is not None:
+        res = _parking_notifier(platform, chat, text)
+        if asyncio.iscoroutine(res) or hasattr(res, "__await__"):
+            sent = bool(await res)
+        else:
+            sent = bool(res)
+    elif platform in ("telegram", "discord", "slack", "whatsapp"):
+        try:
+            from kazma_core.tools.send_message import send_failed, send_message
 
-                target = chat if ":" in chat else f"{platform}:{chat}"
-                ans = await send_message(target, text, backend=platform)
-                sent = not send_failed(ans)
-            except (RuntimeError, ValueError, OSError, LookupError, TypeError, AttributeError):
-                logger.warning("[task_parking] failed to notify %s:%s", platform, chat, exc_info=True)
+            target = chat if ":" in chat else f"{platform}:{chat}"
+            ans = await send_message(target, text, backend=platform)
+            sent = not send_failed(ans)
+            if not sent:
+                logger.warning("[task_parking] the notice of thread=%s did not reach its %s chat: %s",
+                               str(ledger.thread_id)[:12], platform, str(ans)[:200])
+        except (RuntimeError, ValueError, OSError, LookupError, TypeError, AttributeError):
+            logger.warning("[task_parking] failed to notify %s:%s", platform, chat, exc_info=True)
     return sent
 
 

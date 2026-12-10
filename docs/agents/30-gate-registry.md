@@ -455,5 +455,14 @@ the origin chat without denying the card. Only after `approval_wait_hours`
 does today's auto-deny expiry run and stop the task (`approval_expired`). With
 `agent.task_runtime.enabled` off, the 30-minute TTL and immediate auto-deny
 behaviour are unchanged. Gate: `tests/test_long_runs_stage3c_approvals_parking.py`.
+The origin chat is written with the task's first save, from the turn that
+made it (`task_ledger._first_origin`, from the platform and chat the tool
+worker binds; a web task's is `{"platform": "web"}` and tells no chat app):
+until 2026-12 it was read by every notice and written by nothing, so no
+paused notice, unknown-outcome question or child end note reached a chat
+app. Gates: `tests/test_task_notices_reach_their_chat.py` (the real
+`task_plan` tool in Telegram, Discord and Slack turns, EN and AR),
+`tests/test_task_resume_gates.py` (a task record field read and never
+written, with the old origin as the control).
 
 
