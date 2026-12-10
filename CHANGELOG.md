@@ -10,6 +10,13 @@
 - At start, a disabled person's cut turn and running long task went on (their tools refused, their model calls run), because only membership was checked. A turn or task now goes on only while its person may still act in its space: someone taken out, disabled or deleted, or a space being erased, has the task stopped with its research, swarm and crawl work instead, and an approval that expires no longer goes on as them. A task waiting on such a person is stopped too.
 - A departed person's task cut while a send was under way was parked and its question sent to their chat. It is now stopped first and nobody is asked; and no notice of a space's work reaches a person who may no longer act in it.
 
+## Spaces: push, mail sign-in by code, the vault tools and the X account keep to their own (2026-12-10)
+
+- A Web Push message went to the push service's address through pywebpush's own request, which looked the name up again and followed redirects after Kazma had checked it, so an address that answered public for the check could be sent to on this machine or its network. Kazma now sends every push itself on its pinned path: the address checked once, the connection held to it, no redirect followed. A deleted person's browsers are also removed from the push list; they already heard nothing.
+- Connecting a Microsoft mailbox or calendar by code finished in whatever space the page was in when the code was accepted, so a person in two spaces could file their mailbox in the other one, and an unused code was kept for good. The sign-in now finishes in the space it started in, only for the person who started it (another person is told so, in the reader's language), and at most 32 are kept.
+- The agent's vault tools listed the offsite backup's passwords and would hand one out after its approval card. They now refuse them, as they refuse every other secret Kazma keeps for itself.
+- The X account tool compared each space's account with one reading kept for the whole install. Each space now keeps its own.
+
 ## Chats, research and sign-in sessions: another's id is not found (2026-12-10)
 
 - Renaming, archiving, restoring, pinning and unpinning a chat acted only on the caller's own chat store, so another space's chat was never changed, but its id was answered with 200 and an English "Session not found". Once Spaces is enforced these routes ask the one ownership check first and answer another space's chat, by its session or its thread id, as one that does not exist: 404, in the reader's language, the same answer as an id nobody has. With Spaces off they answer as before. Keeping a chat out of memory now gives the same not-found answer, in the reader's language too.
@@ -172,6 +179,7 @@
 ## Long tasks, stage 6: the task runtime is on by default (2026-12-08)
 
 - `agent.task_runtime.enabled` defaults to on (the reader, `kazma.yaml`, Settings in English and Arabic). Off is the escape hatch: plain turns, no task runtime. On, a task turn is unchanged. A stored off stays off. A value that is not on or off stays off.
+
 ## Long tasks: two step claims in one hop both count; a short summary closes its step (2026-12-09)
 
 - The plan tool's writes take turns. The model closed two steps in one hop; both calls read the same task record, and the second save dropped the first claim, so the step stayed open and the task stopped (live burn-in).
@@ -236,6 +244,7 @@
 ## Long tasks: Stop marks a swarm child cancelled only when its run ended (2026-12-08)
 
 - The swarm engine now answers whether a cancelled run ended. A long task's Stop reads that answer: a run that ignored the cancel is still going and its child stays running, not "cancelled". Stop waits past the engine's own grace for the answer.
+
 ## Long tasks: a stepped turn stays one text after a session switch (2026-12-08)
 
 - Switching away and back while a turn is still streaming, after its first tool call, put the checkpoint text in the answer region and kept streaming into the live row, so the same words showed twice and grew in jumps. Sometimes the live row vanished instead. An open checkpoint is the live stretch, not the answer: the narration stays in the thoughts, the stretch stays in the live row, and the answer region fills once when the turn ends.
@@ -252,6 +261,7 @@
 - A task's record is written whole only while it is as it was read. Stop and the supervisor's answers to a parked step read the record, changed it and wrote it back, so a forget in between brought the forgotten goal, steps and messages back and set the task running again. The one writer now checks, in the same write, that no forget, abort or Stop came between; a stale copy is dropped. A new task on a forgotten chat keeps the forget's count, so a later forget still clears the chat's saved steps. Stop marks its cancelled children one column at a time.
 - An end note reaches its task when the job ends after a restart. Research, swarm and crawl jobs pass their own space, so with Spaces on a job that ends with no one signed in still tells the chat that started it, and never a task in another space. A Knowledge crawl now sends an end note too, and a wait on a crawl that ended partial ends.
 - Tests: `tests/test_long_runs_write_fence.py` (the forget and Stop races, the generation, research, swarm and crawl notes with nothing bound, a crawl child stopped through Stop, and the gate that only the fenced writer writes a whole record).
+
 ## Long tasks: the Runs page lists no chat task when no space is bound (2026-12-08)
 
 - With Spaces enforced and nothing bound, the chat-task list on the Runs page is empty. Bound to one space, it shows only that space. With Spaces off, it shows every task, as before. Before, an unbound request listed every space's tasks, and the titles included their goals.
@@ -299,6 +309,7 @@
 ## Long tasks: a child run's ending is noted when it fails or is cancelled (2026-12-08)
 
 - The note to the chat that started a long task is sent when research ends in an error or a cancel, and when a swarm task reaches a real ending, using the stop generation stored on that child. Before, only a research success or partial sent it, so a failure or a cancel left the chat waiting. A paused swarm is not an ending. A crawl still has no terminal hook (`_CrawlJob.finish`), so a crawl ending is not noted.
+
 ## Long tasks: a Read-only switch (2026-12-08)
 
 - A Read-only switch under the message box sets that turn's read-only lock, and does not ask a question about it. "Review only, don't change anything" now locks a turn in Arabic as well as English, with the same exemption when the change names what is outside.
@@ -427,6 +438,7 @@
 - **A confirmed delete leaves the duplicate window.** The same text can be posted again. The caps still count the create.
 - **The running build.** `context_info` reports the version and commit the sidebar shows. Read it before saying a restart is needed.
 - **`read_my_chats`.** Lists and reads this person's chats in the current space. Not another space, not a deleted chat, not one they chose not to remember. The text is fenced.
+
 ## Long tasks, stage 2 second review fixes (2026-12-08)
 
 - **Merge review (Grok, review 3)**: with the switch off, `task_ledger_update` keeps main's 240-character goal. A goal is kept whole only on a runtime task (`task_id` set). Stage 2 ships with `agent.task_runtime.enabled` off.
@@ -546,6 +558,7 @@ built by Gemini, reviewed by Grok and Claude).
   status while it runs no longer trips the stagnation breaker.
 - **Deep research starts through `spawn_background`** (§26 E), not a bare
   task.
+
 ## A thread reply under us stays skipped, and a miss keeps the position (2026-12-07)
 
 - **A stranger under our own post is still not a summon.** That skip holds when recent search is allowed. A refused search keeps the old walk, so a trusted follow-up still reaches the original post.
@@ -719,6 +732,7 @@ built by Gemini, reviewed by Grok and Claude).
   long-value-here`, a value on the next line). A plain word after `is` /
   `هي` is still not masked, in either language, because it has the shape
   of an ordinary word (`the password is required`).
+
 ## Small fixes of 6 December (2026-12-06)
 
 - **Model details shows the price a dated Anthropic or Bedrock model is
@@ -949,6 +963,7 @@ and signed in as the new member. The access log: `GET /chat 200`, then
   entries. `tests/e2e/test_remembered_space_browser.py` (EN/AR, the live
   flow in one tab; on the old code the member's tab ended on the refused
   page).
+
 ## The review of the ClamAV fix: Homebrew's prefix, scans that fail said, elevated programs from Program Files only (2026-12-05)
 
 The fresh review of 5ed20a3bc found no High; each Medium and Low is fixed
@@ -1072,6 +1087,7 @@ Owner steps on the live PC after the deploy (elevated terminal):
 folder, downloads the signatures and checks them, and runs
 `KazmaFreshclam` once), then `kazma setup system --check` (ClamAV "ok" once
 that run has finished with 0).
+
 ## A model's price is one of its details: the Model prices card is gone (2026-12-05)
 
 The owner set DeepSeek's price in Settings → Models → **Model prices**
@@ -1135,6 +1151,7 @@ so the price has to be right and visible.
   nested, restores the price; the control: without the fold the restore
   refuses the old key and the price is lost), and the browser case edits a
   price in the row in English and in Arabic.
+
 ## Person colours and the language at sign-in: the review round (2026-12-06)
 
 - **A message that names no author is nobody's**, never the reader's: a
@@ -1510,6 +1527,7 @@ person gets an account.
   page whose library lost the last place after it was admitted (the page is
   refused on the Knowledge page too, with the limit named), and sharing a
   file into a web chat at the space's disk limit.
+
 ## Spaces' second lock: the merge review's leftovers (2026-12-04)
 
 - **`kazma doctor` says whether the running Kazma armed the second lock**,
@@ -1541,6 +1559,7 @@ person gets an account.
   process holds and no session uses belongs to a Kazma that stopped. The
   ten minutes cover an older Kazma, which takes no lock, while it starts
   using a database it has just made.
+
 ## Columns drag every time, and Settings' list keeps its height (2026-12-05)
 
 - After a column's first drag, later drags on the side menu, the chat list
@@ -1596,6 +1615,7 @@ Kazma works with Windows' file check (Smart App Control).
 - With the switch off, nothing is sent, kept or drawn: the page is as
   before. Whether the model thinks, and how much, is still the "Reasoning
   before a chat answer" setting.
+
 ## Columns are resizable (2026-12-04)
 
 - You can drag the divider between two columns to resize them. This works
@@ -1662,6 +1682,7 @@ Kazma works with Windows' file check (Smart App Control).
 - Each new sign-in keeps its browser and system as two short names, never
   the browser's own text. When each session was last used is kept in one
   settings key with the session sweep, apart from the session itself.
+
 ## The Swarm page's Edit Worker dialog asks before dropping a change (2026-12-04)
 
 - A changed role or model in Swarm → a worker's Edit was lost on any click
@@ -1676,6 +1697,7 @@ Kazma works with Windows' file check (Smart App Control).
   too: the guard in the overlay's `onclick`, and its script forgetting the
   filled-in values on open and asking on Escape, by the overlay's id. The
   swarm dialog is no longer an exception.
+
 ## Spaces' second lock can compare pgvector's table (2026-12-04)
 
 - The second lock compares each of its tables with the same table Kazma
@@ -1701,6 +1723,7 @@ Kazma works with Windows' file check (Smart App Control).
   result (`--json` output, the MCP protocol). The tools that set up their
   own logging (restore, the drills, the document broker, the MCP server, the
   scripts) write to the process's own error output the same way.
+
 ## Each person arranges their own side menu (2026-12-04)
 
 - **Arrange menu**, at the end of the sidebar, moves a page between groups
@@ -1770,6 +1793,7 @@ Kazma works with Windows' file check (Smart App Control).
   the conversations read whole and bge-m3's ten nearest. On
   MemoryAgentBench, A1's baselines, which D1 did not ask again, still lead
   it at Kazma's median block budget.
+
 ## Each answer's footer shows its tokens per second (2026-12-03)
 
 - Beside the time, tokens, cost and model: "42.3 t/s", in Arabic
@@ -2786,6 +2810,7 @@ Kazma works with Windows' file check (Smart App Control).
   tested never to share a keystream. Documents, a document's move and a
   Knowledge URL answer their refusal's sentence too, and a refusal with no
   sentence is answered in the reader's language.
+
 ## Kazma reaches its database when Windows refuses psycopg's library (2026-11-26)
 
 - **Postgres's own client library stands in**: from 11:30 UTC Windows'

@@ -152,7 +152,10 @@ async def x_status(recent: int = 5, offset: int = 0, metrics: bool = False) -> s
 
 
 #: The account's last counts and followers seen, for "since the last check".
-#: Kazma's own state (``system.``): never in a settings backup.
+#: Kazma's own state (``system.``): never in a settings backup. Each space's
+#: X account keeps its own (``x_api.ownership.x_config_key``, as every X key):
+#: one install key let a member's account be compared with the owner's
+#: reading, and named the followers another space's account had (2026-12).
 _ACCOUNT_KEY = "system.x.account_counts"
 _COUNTS = ("followers_count", "following_count", "tweet_count", "listed_count")
 _KEEP_FOLLOWER_IDS = 1000
@@ -160,15 +163,17 @@ _KEEP_FOLLOWER_IDS = 1000
 
 def _account_snapshot() -> dict:
     from kazma_core.config_store import get_config_store
+    from kazma_core.x_api.ownership import x_config_key
 
-    found = get_config_store().get(_ACCOUNT_KEY, None)
+    found = get_config_store().get(x_config_key(_ACCOUNT_KEY), None)
     return found if isinstance(found, dict) else {}
 
 
 def _save_account_snapshot(snapshot: dict) -> None:
     from kazma_core.config_store import get_config_store
+    from kazma_core.x_api.ownership import x_config_key
 
-    get_config_store().set(_ACCOUNT_KEY, snapshot)
+    get_config_store().set(x_config_key(_ACCOUNT_KEY), snapshot)
 
 
 async def x_account(followers: bool = False) -> str:

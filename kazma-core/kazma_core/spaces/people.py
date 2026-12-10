@@ -1025,6 +1025,10 @@ def delete_person(account_id: str, *, by: str) -> None:
     except (SecondFactorUnavailable, sqlite3.Error, OSError, RuntimeError):
         logger.warning("[people] the second factor of deleted account %s was not removed",
                        account_id, exc_info=True)
+    # Their browsers' push subscriptions go too (2026-12: they stayed listed).
+    from kazma_ui.push import forget_account_devices
+
+    forget_account_devices(account_id)
     logger.warning("[people] account deleted id=%s by=%s", account_id, by)
     # Every shared space they were in forgets the facts under their entry,
     # as if they had left it (N36); all are tried before a failure is said.

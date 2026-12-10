@@ -568,12 +568,55 @@ async def ms_device_start(body: _DeviceStartBody | None = None) -> JSONResponse:
         return _safe_error(exc)
 
 
+def _device_sign_in_scope(attempt: dict[str, Any]) -> Any:
+    """The scope a device-code sign-in finishes in: the space and person it
+    started in (``oauth_sign_in.attempt_scope``, as a browser sign-in's
+    callback), and only for that person -- another person polling the code
+    is refused ``other_browser``. Spaces not enforced: nothing is bound, as
+    before. Raises ``oauth_attempts.AttemptRefused``. Blocking (the
+    identity store): call from a thread."""
+    from kazma_core.security.oauth_attempts import AttemptRefused
+    from kazma_core.spaces.scope import bound_asker, spaces_enforced
+
+    from kazma_ui.oauth_sign_in import attempt_scope
+
+    if spaces_enforced() and str(bound_asker() or "") != str(attempt.get("asker") or ""):
+        raise AttemptRefused("other_browser")
+    return attempt_scope(attempt)
+
+
 @protected_router.post("/oauth/microsoft/device/poll", dependencies=[Depends(_verify_same_origin)])
 async def ms_device_poll(body: DevicePollBody) -> JSONResponse:
+    """Finish a device-code sign-in (mail, an extra account, or the
+    calendar's) in the space it started in (2026-12: it was kept in the
+    space of the poll's own request, so a person in two spaces could file
+    their mailbox into the other one)."""
     try:
-        from kazma_skills.native.email_manager.oauth_ms import poll_device_code_flow
+        import contextlib
 
-        result = await poll_device_code_flow(body.device_code)
+        from kazma_core.security.oauth_attempts import AttemptRefused
+        from kazma_skills.native.email_manager.oauth_ms import (
+            device_attempt,
+            forget_device_code,
+            poll_device_code_flow,
+        )
+
+        attempt = device_attempt(body.device_code)
+        in_its_space: Any = contextlib.nullcontext()
+        if attempt is not None:
+            try:
+                in_its_space = await asyncio.to_thread(_device_sign_in_scope, attempt)
+            except AttemptRefused as exc:
+                logger.warning("[email.oauth] Microsoft device-code sign-in refused: %s", exc.reason)
+                if exc.reason != "other_browser":
+                    forget_device_code(body.device_code)
+                from kazma_ui.i18n import current_language, t
+
+                return JSONResponse({"ok": False, "status": "failed", "code": exc.reason,
+                                     "error": t(f"oauth.failed.{exc.reason}", current_language())},
+                                    status_code=403)
+        with in_its_space:
+            result = await poll_device_code_flow(body.device_code)
         return JSONResponse(result)
     except Exception as exc:
         return _safe_error(exc)
@@ -686,6 +729,7 @@ async def email_account_add(body: _AccountAddBody) -> JSONResponse:
     """Add an extra account that signs in with a password. Its login is
     tried first -- with the same code chat will use -- and a login that does
     not work is refused with the server's answer, never kept."""
+    from kazma_core.errors import validation_error
     from kazma_skills.native.email_manager.accounts import (
         add_password_account,
         alias_problem,
