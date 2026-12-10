@@ -346,8 +346,9 @@ def test_the_stores_an_older_copy_never_takes_back_and_their_keepers_are_one_lis
 #: live ones into the import's backup folder reads the same map).
 _LAYS_OUT = "_flatten_into_data_dir"
 _SWAP_MAP = "_dest_map_for"
-#: What asks the keeper there.
-_ASKS_THE_KEEPER = frozenset({"_keep_newer_copies", "_keep_newer_copy"})
+#: What asks the keeper there (the import's ``_staged_copy`` writes the
+#: bundle's copy, then asks ``_keep_newer_copy``).
+_ASKS_THE_KEEPER = frozenset({"_keep_newer_copies", "_keep_newer_copy", "_staged_copy"})
 
 
 def _calls(fn: ast.AST) -> set[str]:
@@ -386,20 +387,20 @@ def test_every_path_that_puts_stores_in_place_asks_the_keeper():
                 placers[f"{name}:{fn.name}"] = fn
         assert _placers_without_the_keeper(source) == [], name
     assert {"restore.py:restore_files", "importer.py:_import_bundle"} <= set(placers), sorted(placers)
-    for name in ("_keep_newer_copies", "_keep_newer_copy"):
+    for name, asks in (("_keep_newer_copies", "keep_newer"), ("_keep_newer_copy", "keep_newer"),
+                       ("_staged_copy", "_keep_newer_copy")):
         fn = next(f for src in _modules().values() for f in ast.parse(src).body
                   if isinstance(f, ast.FunctionDef) and f.name == name)
-        assert "keep_newer" in _calls(fn), name
+        assert asks in _calls(fn), name
 
 
 def test_negative_control_the_old_restore_and_import_are_caught():
     mods = _modules()
     old_restore = mods["restore.py"].replace("    res.add(*_keep_newer_copies(data_dir))\n", "")
+    # The import as it was: the bundle's copy written, nothing kept.
     old_import = mods["importer.py"].replace(
-        "        if not _keep_newer_copy(arc_name, swap_tmp, dest, report, _log):\n"
-        "            install_failures.append(arc_name)\n"
-        "            swap_tmp.unlink(missing_ok=True)\n"
-        "            continue\n", "")
+        "        if not _staged_copy(arc_name, src_staged, swap_tmp, dest, report, _log):\n",
+        "        if not _backup_one(src_staged, swap_tmp):\n")
     assert old_restore != mods["restore.py"] and old_import != mods["importer.py"]
     assert _placers_without_the_keeper(old_restore) == ["restore_files"]
     assert _placers_without_the_keeper(old_import) == ["_import_bundle"]

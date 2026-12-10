@@ -484,7 +484,7 @@ def _keep_newer_copies(data_dir: Path) -> tuple[str, bool, str]:
     The journal came back as the backup had it, and the forgets made since
     were undone with nothing said. This install's copies are only read."""
     from kazma_core import paths
-    from kazma_core.backup.newer_kept import keep_newer
+    from kazma_core.backup.newer_kept import KEEP_ERRORS, keep_newer
     from kazma_core.store_registry import newer_kept_stores
 
     kept: list[str] = []
@@ -496,7 +496,7 @@ def _keep_newer_copies(data_dir: Path) -> tuple[str, bool, str]:
                 count = keep_newer(name, restored, here / name)
                 if count:
                     kept.append(f"{name}: {count}")
-    except Exception as exc:  # noqa: BLE001 - said in the step: the restore is not ok
+    except KEEP_ERRORS as exc:  # said in the step: the restore is not ok
         return ("newer entries kept", False,
                 f"this install's later entries could not be kept ({type(exc).__name__}): the forgets made "
                 "since the backup would come back on the restore")

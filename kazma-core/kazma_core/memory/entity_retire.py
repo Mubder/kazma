@@ -203,15 +203,15 @@ def _still_said(conn: sqlite3.Connection, name: str, *, tenant_id: str) -> bool:
         return False
     longest = max(needle.folded.split(), key=len)
     core = longest[1:-1] if len(longest) > 3 else longest
-    for table, columns, alive in (
-        ("episodes", ("user_text", "assistant_text", "summary_text"), "tier != 'forgotten'"),
-        ("beliefs", ("subject", "object"), "(subject != '' OR object != '')"),
+    for sql, terms in (
+        ("SELECT user_text, assistant_text, summary_text FROM episodes WHERE tenant_id = ? "
+         "AND tier != 'forgotten' AND (instr(lower(COALESCE(user_text, '')), ?) > 0 "
+         "OR instr(lower(COALESCE(assistant_text, '')), ?) > 0 "
+         "OR instr(lower(COALESCE(summary_text, '')), ?) > 0)", 3),
+        ("SELECT subject, object FROM beliefs WHERE tenant_id = ? AND (subject != '' OR object != '') "
+         "AND (instr(lower(COALESCE(subject, '')), ?) > 0 OR instr(lower(COALESCE(object, '')), ?) > 0)", 2),
     ):
-        found = " OR ".join(f"instr(lower(COALESCE({c}, '')), ?) > 0" for c in columns)
-        rows = conn.execute(
-            f"SELECT {', '.join(columns)} FROM {table} WHERE tenant_id = ? AND {alive} AND ({found})",  # nosec B608 - constants only
-            (tenant_id, *([core] * len(columns))),
-        )
+        rows = conn.execute(sql, (tenant_id, *([core] * terms)))
         if any(needle.maybe(value) for row in rows for value in tuple(row) if value):
             return True
     return False

@@ -1892,6 +1892,8 @@ def _facts_forgotten_here(rows: dict[str, dict[str, Any]], *, tenant_id: str) ->
             f"WHERE +tenant_id = ? AND id IN ({marks})", (tenant_id, *ids))}
         reach = ledger_reach(tenant_id)
         uids: dict[str, str] = {}
+        # A fact from before ids: (its chat, its question, when it was written).
+        older: dict[str, tuple[str, str, float]] = {}
         for bid, row in rows.items():
             local = here.get(bid)
             meta = _meta(local[6] if local is not None else _field(row, "metadata_json"))
@@ -1901,17 +1903,26 @@ def _facts_forgotten_here(rows: dict[str, dict[str, Any]], *, tenant_id: str) ->
             uid, sha = str(meta.get(TURN_UID) or ""), str(meta.get(TURN_SHA) or "")
             if uid:
                 uids[bid] = uid
-            elif local is not None and local[4] and sha and conn.execute(
-                    "SELECT 1 FROM memory_forgotten WHERE tenant_id IN (?, ?) AND session_key = ? "
-                    "AND question_sha = ? AND turn_uid = '' AND forgotten_at >= ? LIMIT 1",
-                    (*reach, str(local[4]), sha, float(local[5] or 0))).fetchone():
-                gone.add(bid)
+            elif local is not None and local[4] and sha:
+                older[bid] = (str(local[4]), sha, float(local[5] or 0))
         if uids:
             wanted = sorted(set(uids.values()))
             held = {str(r[0]) for r in conn.execute(
                 f"SELECT DISTINCT turn_uid FROM memory_forgotten WHERE tenant_id IN (?, ?) "
                 f"AND turn_uid IN ({','.join('?' for _ in wanted)})", (*reach, *wanted))}
             gone |= {bid for bid, uid in uids.items() if uid in held}
+        if older:
+            # One statement for them all: each (chat, question)'s latest forget
+            # of a turn from before ids; a fact written by then is its turn's.
+            chats = sorted({chat for chat, _sha, _at in older.values()})
+            shas = sorted({sha for _chat, sha, _at in older.values()})
+            last = {(str(r[0]), str(r[1])): float(r[2] or 0) for r in conn.execute(
+                f"SELECT session_key, question_sha, MAX(forgotten_at) FROM memory_forgotten "
+                f"WHERE tenant_id IN (?, ?) AND turn_uid = '' AND session_key IN ({','.join('?' for _ in chats)}) "
+                f"AND question_sha IN ({','.join('?' for _ in shas)}) GROUP BY session_key, question_sha",
+                (*reach, *chats, *shas))}
+            gone |= {bid for bid, (chat, sha, at) in older.items()
+                     if (chat, sha) in last and last[(chat, sha)] >= at}
     except sqlite3.Error:
         logger.warning("[recall] could not check the shared store's facts against this install's forgets",
                        exc_info=True)

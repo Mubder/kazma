@@ -19,12 +19,17 @@ both registers to each other and every such path to this call.
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["KEEPERS", "keep_newer"]
+__all__ = ["KEEPERS", "KEEP_ERRORS", "keep_newer"]
+
+#: What keeping can raise: a copy that cannot be read or written, a row of an
+#: unexpected shape. The callers catch these, say so and install nothing.
+KEEP_ERRORS: tuple[type[Exception], ...] = (sqlite3.Error, OSError, ValueError, TypeError)
 
 
 def _forget_journal(installed: Path, current: Path) -> int:
