@@ -27,9 +27,8 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
-
 from kazma_core.errors import validation_error
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +137,28 @@ def _scan_tree(
             )
 
     return nodes
+
+
+def _folders_not_yours() -> str | None:
+    """Why the folder suggestions -- the names of the machine's folders --
+    are not for the person bound now, or None. A person other than the admin
+    with Development in a shared space (``spaces.tools.HostAllowance.member``)
+    chooses no folder (choosing one is the admin's), and listed any folder of
+    the owner's machine until 2026-12. Blocking (the identity store)."""
+    from kazma_core.spaces.scope import spaces_enforced
+
+    if not spaces_enforced():
+        return None
+    from kazma_core.spaces.tools import host_allowance
+
+    if not host_allowance().member:
+        return None
+    try:
+        from kazma_ui.i18n import current_language, t
+
+        return t("workspace.folders_not_yours", current_language())
+    except ImportError:  # the gateway without the web app
+        return "Only the admin chooses among this machine's folders."
 
 
 # ── Pydantic model ────────────────────────────────────────────────────────
@@ -251,6 +272,10 @@ def create_workspace_select_router() -> APIRouter:
         raw = (path or "").strip()
         if not raw:
             return JSONResponse({"suggestions": []})
+        refused = _folders_not_yours()
+        if refused:
+            return JSONResponse({"suggestions": [], "error": "not_yours", "detail": refused},
+                                status_code=403)
         # Before resolve()/is_dir()/iterdir(): each would connect to the host
         # a network path names, and this GET is reachable by a cross-site
         # navigation (2026-11-10 audit).
@@ -331,13 +356,24 @@ def create_workspace_select_router() -> APIRouter:
         max_depth = min(max(1, max_depth), 8)
 
         try:
-            from kazma_core.stores import get_workspace_store
-            active_ws = get_workspace_store().get_active_workspace()
-            if active_ws:
-                raw_root = active_ws["root_path"]
+            from kazma_core.spaces.files import host_space_root
+
+            if host_space_root() is not None:
+                # A shared space with a project folder: its own workspace or
+                # its own folder (binding.resolve_active_root), never the
+                # install's selected path -- the owner's workspace, which
+                # this fell back to until 2026-12.
+                from kazma_core.workspace.binding import resolve_active_root
+
+                raw_root = str(resolve_active_root())
             else:
-                from kazma_core.config_store import get_config_store
-                raw_root = get_config_store().get("workspace.selected_path")
+                from kazma_core.stores import get_workspace_store
+                active_ws = get_workspace_store().get_active_workspace()
+                if active_ws:
+                    raw_root = active_ws["root_path"]
+                else:
+                    from kazma_core.config_store import get_config_store
+                    raw_root = get_config_store().get("workspace.selected_path")
         except Exception as exc:
             logger.error("[workspace/tree] WorkspaceStore/ConfigStore unavailable: %s", exc)
             raise HTTPException(status_code=500, detail="Store unavailable.") from exc

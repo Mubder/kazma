@@ -32,6 +32,7 @@ __all__ = [
     "grant_session_path",
     "list_durable_roots",
     "list_session_grants",
+    "machine_folders_refusal",
     "mode_rank",
     "path_under_root",
     "revoke_session_grant",
@@ -44,6 +45,28 @@ AccessMode = Literal["read", "write"]
 
 _MODE_RANK = {"read": 1, "write": 2}
 _DEFAULT_SESSION_TTL = 60 * 60  # 1 hour
+
+
+def machine_folders_refusal() -> str | None:
+    """Why the machine's folders outside the workspace -- the durable extra
+    roots, a folder grant -- are not the bound work's, or None when they are:
+    while Spaces is not enforced, and in the owner's own space.
+
+    In every other space the file tools work in that space's own folder and
+    nowhere else (``workspace.path_policy``): no extra root or grant opens
+    anything there. Until 2026-12 a grant asked there was written all the
+    same -- into the owner's install-wide list, where it opened the folder in
+    the owner's space -- and the extra roots were listed to whoever had
+    Development in a shared space. No I/O (the bound scope)."""
+    from kazma_core.spaces.scope import OWNER_SPACE_ID, current_scope, spaces_enforced
+
+    if not spaces_enforced():
+        return None
+    bound = current_scope()
+    if bound is not None and bound.space_id == OWNER_SPACE_ID:
+        return None
+    return ("folders outside the workspace are the admin's personal space's; in this space "
+            "the file tools work in the space's own folder only")
 
 
 def mode_rank(mode: str) -> int:
@@ -173,6 +196,10 @@ def grant_refusal(path: str, mode: str = "read") -> str | None:
     raw = (path or "").strip()
     if not raw or remote_path_reason(raw):
         return None  # nothing to check, or refused on its text before anything resolves it
+    # Outside the owner's own space no grant opens anything (2026-12).
+    elsewhere = machine_folders_refusal()
+    if elsewhere:
+        return elsewhere
     from kazma_core.store_registry import in_another_spaces_folder, is_kazma_store, store_refusal
     from kazma_core.workspace.binding import resolve_tool_path
 
@@ -242,6 +269,9 @@ def set_durable_roots(entries: list[dict[str, Any]]) -> list[PathGrant]:
     Roots already kept pass as they are -- removing one entry must not fail
     because another sits on a drive that is unplugged today.
     """
+    refused = machine_folders_refusal()
+    if refused:
+        raise ValueError(refused)
     kept = {g.path for g in list_durable_roots()}
     cleaned: list[dict[str, str]] = []
     for item in entries:

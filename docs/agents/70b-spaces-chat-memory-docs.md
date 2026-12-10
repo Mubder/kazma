@@ -65,8 +65,12 @@
     `space_binding.space_for_socket` checks membership at the handshake of
     `/ws/chat/{session_id}` and `/ws/voice` (close 4003 with the refusal's
     code) and `space_binding.bound_to` binds it. A live-voice room is its
-    space's (`routes_voice._livekit_room`: the owner's keeps its name), and
-    so is an A2A task or conversation (`a2a_api.py`).
+    person's, in one space, for one chat (`routes_voice._livekit_room`: a
+    digest of the space, the asker and the chat, the owner's space too, since
+    2026-12; the participant is the asker, the token joins for five minutes
+    and `mint_livekit_token` refuses a name it would change; gate
+    `tests/test_livekit_rooms.py`); an A2A task or conversation is its
+    space's (`a2a_api.py`).
   - **Messages name their author.** `reply_sink.authored` stamps `author`
     (the bound account) on a user's row; history and the `user_message`
     frame add `author_name` for another member only where Spaces is

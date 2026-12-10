@@ -16,11 +16,19 @@ Concurrency model
 Schema
 ------
   bookmarks(
-      id     INTEGER PRIMARY KEY AUTOINCREMENT,
-      name   TEXT NOT NULL,
-      type   TEXT NOT NULL CHECK(type IN ('file', 'url')),
-      target TEXT NOT NULL
+      id       INTEGER PRIMARY KEY AUTOINCREMENT,
+      name     TEXT NOT NULL,
+      type     TEXT NOT NULL CHECK(type IN ('file', 'url')),
+      target   TEXT NOT NULL,
+      space_id TEXT NOT NULL DEFAULT 'default'
   )
+
+A bookmark is its space's (2026-12), as a workspace is
+(``WorkspaceStore``): once Spaces is enforced each call lists, reads, makes
+and deletes the bound space's bookmarks only -- work with no space bound
+reads and writes none -- and a bookmark made before is the owner's. Until then the
+Workspace page of a shared space listed and deleted the owner's. While
+Spaces is not enforced there is one list, as before.
 """
 
 from __future__ import annotations
@@ -94,30 +102,53 @@ class BookmarkStore:
         return self._conn
 
     def _init_db(self) -> None:
+        from kazma_core.db.sqlite_columns import add_missing_columns
+
         with self._lock:
             conn = self._get_conn()
             conn.executescript(_SCHEMA)
+            # The space a bookmark belongs to; every older row is the owner's.
+            add_missing_columns(conn, "bookmarks", (("space_id", "TEXT NOT NULL DEFAULT 'default'"),))
+
+    @staticmethod
+    def _space() -> str | None:
+        """The space whose bookmarks a call reads and changes: None while
+        Spaces is not enforced (one list, as before); once it is, the bound
+        space's -- work with no space bound is refused (``NoSpaceBound``),
+        never the owner's."""
+        from kazma_core.spaces.scope import require_space_id, spaces_enforced
+
+        if not spaces_enforced():
+            return None
+        return require_space_id()
+
+    @staticmethod
+    def _where_space(space: str | None) -> tuple[str, tuple[Any, ...]]:
+        return ("", ()) if space is None else (" AND space_id = ?", (space,))
 
     # ------------------------------------------------------------------
     # CRUD helpers
     # ------------------------------------------------------------------
 
     def list_bookmarks(self) -> list[dict[str, Any]]:
-        """Return all bookmarks ordered by id."""
+        """Return the space's bookmarks (:meth:`_space`) ordered by id."""
+        where, args = self._where_space(self._space())
         with self._lock:
             conn = self._get_conn()
             rows = conn.execute(
-                "SELECT id, name, type, target FROM bookmarks ORDER BY id"
+                f"SELECT id, name, type, target FROM bookmarks WHERE 1 = 1{where} ORDER BY id", args
             ).fetchall()
         return [dict(row) for row in rows]
 
     def get_bookmark(self, bookmark_id: int) -> dict[str, Any] | None:
-        """Return a single bookmark by *bookmark_id*, or ``None`` if not found."""
+        """Return a single bookmark of the space by *bookmark_id*, or ``None``
+        if the space has none of that id."""
+        where, args = self._where_space(self._space())
         with self._lock:
             conn = self._get_conn()
             row = conn.execute(
-                "SELECT id, name, type, target FROM bookmarks WHERE id = ?",
-                (bookmark_id,),
+                f"SELECT id, name, type, target FROM bookmarks WHERE id = ?{where}",
+                (bookmark_id, *args),
             ).fetchone()
         return dict(row) if row else None
 
@@ -138,13 +169,16 @@ class BookmarkStore:
         if type_str not in ("file", "url"):
             raise ValueError(f"Invalid bookmark type: {type_str!r}. Must be 'file' or 'url'.")
 
+        from kazma_core.spaces.scope import OWNER_SPACE_ID
+
+        space = self._space() or OWNER_SPACE_ID
         with self._lock:
             conn = self._get_conn()
             try:
                 conn.execute("BEGIN")
                 cursor = conn.execute(
-                    "INSERT INTO bookmarks (name, type, target) VALUES (?, ?, ?)",
-                    (name.strip(), type_str, target.strip()),
+                    "INSERT INTO bookmarks (name, type, target, space_id) VALUES (?, ?, ?, ?)",
+                    (name.strip(), type_str, target.strip(), space),
                 )
                 new_id = cursor.lastrowid
                 conn.execute("COMMIT")
@@ -159,17 +193,19 @@ class BookmarkStore:
         return record
 
     def delete_bookmark(self, bookmark_id: int) -> bool:
-        """Delete a bookmark by *bookmark_id*.
+        """Delete a bookmark of the space by *bookmark_id*.
 
         Returns:
-            ``True`` if a row was deleted, ``False`` if not found.
+            ``True`` if a row was deleted, ``False`` if the space has none
+            of that id (another space's is never deleted).
         """
+        where, args = self._where_space(self._space())
         with self._lock:
             conn = self._get_conn()
             try:
                 conn.execute("BEGIN")
                 cursor = conn.execute(
-                    "DELETE FROM bookmarks WHERE id = ?", (bookmark_id,)
+                    f"DELETE FROM bookmarks WHERE id = ?{where}", (bookmark_id, *args)
                 )
                 conn.execute("COMMIT")
                 deleted = cursor.rowcount > 0

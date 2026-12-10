@@ -151,7 +151,9 @@ it on in **Settings → System → Agent-to-agent (A2A)**.
   tokens (**Settings → Account → API tokens**) as `Authorization: Bearer`.
   A token acts with the role chosen when it was made: operator by default
   (chat, approvals, the IDE), never settings, MCP servers, other tokens or
-  the install's credentials unless you made it an admin token. Give each
+  the install's credentials unless you made it an admin token. Once Spaces
+  is on, a token below admin reaches `/api/a2a` only: no chat, memory,
+  file or approval route of any space. Give each
   agent its own token and revoke it when you are done.
 - **What it can do:** each request is one agent turn with read tools only --
   web search, the Knowledge Library, memory, reading email -- so it never

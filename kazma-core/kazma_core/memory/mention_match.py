@@ -58,8 +58,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import NamedTuple
 
-__all__ = ["KINDS", "MIN_LETTERS", "Form", "Found", "Needle", "forget_fold", "forget_name_fold", "id_key", "loose",
-           "register", "same_letters"]
+__all__ = ["KINDS", "MIN_LETTERS", "Form", "Found", "Needle", "forget_fold", "forget_name_fold", "id_key", "look_text",
+           "loose", "register", "same_letters"]
 
 #: The marks an Arabic word may or may not carry: harakat, tanwin, shadda,
 #: sukun, the dagger alef, Quranic marks.
@@ -143,6 +143,37 @@ def loose(text: object) -> tuple[str, list[int]]:
                 out.append(folded)
                 at.append(i)
     return "".join(out), at
+
+
+@functools.lru_cache(maxsize=1)
+def _not_loose() -> dict[int, None]:
+    """What :func:`loose` leaves out of a decomposed text, as a translation
+    table: every combining character there is, and the invisible ones."""
+    import sys
+
+    return {code: None for code in range(sys.maxunicode + 1)
+            if unicodedata.combining(chr(code)) or chr(code) in _INVISIBLE}
+
+
+def _loose_text(text: object) -> str:
+    """:func:`loose`'s text without where each letter came from: the same
+    steps over the whole text at once, fifty times faster (a 2,000-letter
+    turn: 20 microseconds, not a millisecond), for a scan that folds every
+    row (``entity_retire``) and :meth:`Needle.maybe`.
+    ``tests/test_forgotten_name_said_in_any_spelling.py`` holds it to
+    :func:`loose` for every character there is."""
+    plain = unicodedata.normalize("NFKD", str(text or "").replace(_ZWNJ, " "))
+    return plain.translate(_not_loose()).translate(_LOOSE).translate(_DIGITS).casefold()
+
+
+def look_text(value: object) -> str:
+    """*value* as :meth:`Needle.maybe` reads it: a data fence's own wording
+    left out (``prompt_fence.without_fence_wording``), then
+    :func:`_loose_text`. Read once, it is asked of many needles
+    (:meth:`Needle.maybe_in`)."""
+    from kazma_core.safety.prompt_fence import without_fence_wording
+
+    return _loose_text(without_fence_wording(str(value or "")))
 
 
 #: The fewest letters (or digits) a forget by text takes, read loosely, in
@@ -258,25 +289,34 @@ class Needle:
         return tuple(w for w in _ID_WORD_BREAK.split(self.folded) if w)
 
     @functools.cached_property
-    def pattern(self) -> re.Pattern[str] | None:
-        """Every candidate form, on :func:`loose` text. None for no text."""
+    def parts(self) -> tuple[str, ...]:
+        """The pieces every form holds in this order, on :func:`loose` text,
+        with only a space or what an id writes between two of them: the
+        needle's words (an Arabic name's article and a compound's two parts
+        apart). A text without one of them holds no form."""
         words = self.folded.split()
-        if not words:
-            return None
-        # Between two words: space, or what an id writes there ("_").
-        if not self.is_arabic:
-            core = r"[\s\-_]*".join(re.escape(w) for w in words)
-            return re.compile(_NO_LETTER_BEFORE + r"(?P<pre>)(?P<word>" + core + ")" + _NO_LETTER_AFTER)
+        if not words or not self.is_arabic:
+            return tuple(words)
         first, rest = words[0], words[1:]
         if self._article:
             # "العنود": with the article ("العنود", "بالعنود", "للعنود"), or
             # without it ("عنود", a form of its own).
             first = first[2:]
-        head = re.escape(first)
         for compound in ("عبد", "ابو"):
             if not rest and first.startswith(compound) and len(first) > len(compound) + 1:
-                head = re.escape(compound) + r"[\s_]*" + re.escape(first[len(compound):])
-        core = r"[\s_]*".join([head, *(re.escape(w) for w in rest)])
+                return (compound, first[len(compound):])
+        return (first, *rest)
+
+    @functools.cached_property
+    def pattern(self) -> re.Pattern[str] | None:
+        """Every candidate form, on :func:`loose` text. None for no text."""
+        if not self.parts:
+            return None
+        # Between two words: space, or what an id writes there ("_").
+        if not self.is_arabic:
+            core = r"[\s\-_]*".join(re.escape(w) for w in self.parts)
+            return re.compile(_NO_LETTER_BEFORE + r"(?P<pre>)(?P<word>" + core + ")" + _NO_LETTER_AFTER)
+        core = r"[\s_]*".join(re.escape(w) for w in self.parts)
         return re.compile(_NO_LETTER_BEFORE + _AR_BEFORE + r"(?P<word>" + core + ")" + _NO_LETTER_AFTER)
 
     @functools.cached_property
@@ -295,10 +335,17 @@ class Needle:
         fence's own wording is not read (``prompt_fence.without_fence_wording``)."""
         if value is None or self.pattern is None:
             return False
-        from kazma_core.safety.prompt_fence import without_fence_wording
+        return self.maybe_in(look_text(value))
 
-        text = loose(without_fence_wording(str(value)))[0]
-        return bool(self.pattern.search(text)) or any(o.pattern and o.pattern.search(text) for o in self.others)
+    def maybe_in(self, text: str) -> bool:
+        """:meth:`maybe` on a text :func:`look_text` read (one read, many
+        needles). A form is looked for only where the text holds each of its
+        :attr:`parts` (a substring test, a microsecond; the pattern costs
+        forty to three hundred on a long turn)."""
+        if self.pattern is None:
+            return False
+        return any(n.pattern is not None and all(p in text for p in n.parts) and n.pattern.search(text)
+                   for n in (self, *self.others))
 
     def find(self, value: object, *, prose: bool = True) -> list[Found]:
         """Every form of the needle the text *value* holds, in order, and

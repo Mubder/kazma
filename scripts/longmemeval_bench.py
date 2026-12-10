@@ -51,6 +51,16 @@ script does not default to that path.
         # a sheet of each new question (English, Gulf, MSA, the answer and
         # its translation) in DIR, for a reader. --labels FILE --read-by NAME
         # reads the reader's ok/wrong labels back into the result as counts
+    python scripts/longmemeval_bench.py kept --data DIR --written LABEL --answers FIXTURE --cache CACHE
+        # no model call: what each dev block keeps of what recall returned
+        # (the lines, by the ids in its text), and the line (strong or weak,
+        # cut short or left out) of each answer it cut; kept.json
+    python scripts/longmemeval_bench.py turn-tools --answers FIXTURE --cache CACHE
+        # no model call: which memory tools each of a turn run's turns
+        # called, beside the block's and the turn's verdicts
+    python scripts/longmemeval_bench.py log-reading --date D --commit C --reason WHY --read FILE...
+        # a review that read the report split's results without a run,
+        # logged as a look in report_looks.json
 
 ``answer`` asks a model (``--model``, ``deepseek-flash`` by default, on
 DeepSeek's API, ``--base-url`` for another OpenAI-shaped one; the key from
@@ -434,6 +444,87 @@ def holds_answer(text: str, words: str) -> bool:
     return bool(words) and f" {words} " in f" {_words(text)} "
 
 
+# ── The lines the block keeps (a model consult's step 0, 2026-12) ──────────
+
+#: A kept episode line's own id, as ``recall.format_recall_block`` writes it:
+#: ``(memory ID[, joined ids])`` after a whole line, ``memory_read("ID")`` in
+#: the note after a cut one (English or Arabic).
+_LINE_ID = re.compile(r'\(memory ([^),\s]+)|memory_read\("([^"]+)"\)')
+
+
+def kept_ids(result: Any, block: str) -> list[str]:
+    """The ids of *result*'s episodes whose line *block* keeps, in recall's
+    order. Recall returns up to its limit (more for a list) and the block
+    leaves out a line that does not fit its budget, so a count of what recall
+    returned overstates what the reader is shown on a full block. Every
+    episode line carries its own id; a turn joined to another line is shown
+    inside that line, not as a line of its own."""
+    written = {a or b for a, b in _LINE_ID.findall(block or "")}
+    return [h.id for h in result.episodes if h.id and h.id in written]
+
+
+#: Where the memory of an answer the block cut went (:func:`cut_line`):
+#: its line kept and cut short, or left out of the block; and whether that
+#: line was strong or weak (recall's "possibly related", thin evidence).
+#: ``spread``: no one memory recall returned holds the whole answer.
+CUT_KINDS = ("strong_cut", "weak_cut", "strong_left_out", "weak_left_out", "spread")
+
+
+def _weak(hit: Any) -> bool:
+    """Whether the block shows *hit* as "possibly related" (its own rule)."""
+    return (hit.metadata or {}).get("strength") == "weak"
+
+
+def cut_line(result: Any, kept: list[str], holds: Callable[[Any], bool]) -> str:
+    """For an answer recall returned and the block does not hold, the line
+    its memory had (``CUT_KINDS``): the memories that hold it (*holds*, read
+    whole), the kept ones first. A kept strong line was cut around other
+    words; a kept weak line was cut from its start (only weak lines: the pool
+    a change to weak lines can reach); a memory with no line was left out."""
+    holders = [h for h in result.episodes if holds(h)]
+    if not holders:
+        return "spread"
+    inside = [h for h in holders if h.id in set(kept)]
+    if inside:
+        return "weak_cut" if all(_weak(h) for h in inside) else "strong_cut"
+    return "weak_left_out" if all(_weak(h) for h in holders) else "strong_left_out"
+
+
+def kept_summary(rows: list[dict[str, Any]], *, verdict: str | None = None) -> dict[str, Any]:
+    """What the block keeps of what recall returned, over *rows*
+    (:func:`block_lines` rows, or MemoryAgentBench's): lines, the list
+    questions apart, the answers cut and their kinds; with *verdict*, how
+    many of each kind the reader answered wrong (the row's key)."""
+    def part(held: list[dict[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {"n": len(held)}
+        if not held:
+            return out
+        out.update({"returned": sum(r["returned"] for r in held), "kept": sum(r["kept"] for r in held),
+                    "questions_with_a_line_left_out": sum(1 for r in held if r["kept"] < r["returned"])})
+        out["returned_mean"] = round(out["returned"] / len(held), 2)
+        out["kept_mean"] = round(out["kept"] / len(held), 2)
+        sessions = [r for r in held if r.get("every_answer_session") is not None]
+        if sessions:
+            out["every_answer_session"] = sum(1 for r in sessions if r["every_answer_session"])
+            out["every_answer_session_kept"] = sum(1 for r in sessions if r["every_answer_session_kept"])
+            out["every_answer_session_n"] = len(sessions)
+        worded = [r for r in held if r.get("answer_in_block") is not None]
+        out.update({"worded": len(worded), "answer_in_shown": sum(1 for r in worded if r["answer_in_shown"]),
+                    "answer_in_block": sum(1 for r in worded if r["answer_in_block"])})
+        cut = [r for r in worded if r.get("cut")]
+        out["cut"] = {k: sum(1 for r in cut if r["cut"] == k) for k in CUT_KINDS}
+        out["cut"]["all"] = len(cut)
+        if verdict:
+            judged = [r for r in cut if r.get(verdict) is not None]
+            out["cut_wrong"] = {k: sum(1 for r in judged if r["cut"] == k and not r[verdict]) for k in CUT_KINDS}
+            out["cut_wrong"]["all"] = sum(1 for r in judged if not r[verdict])
+            out["cut_judged"] = len(judged)
+        return out
+
+    return {"overall": part(rows), "lists": part([r for r in rows if r.get("listing")]),
+            "not_lists": part([r for r in rows if not r.get("listing")])}
+
+
 def ask(item: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
     """*item*'s question through ``recall()`` on a private database holding
     its history: what was shown, whether it holds the evidence, and the free
@@ -469,11 +560,16 @@ def ask(item: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
     shown_sessions = {e["session"] for e in shown}
     words = answer_words(item)
     in_shown = holds_answer(" ".join(f"{e['row']['user_text']} {e['row']['assistant_text']}" for e in shown), words)
+    kept = [back[i] for i in kept_ids(result, block) if i in back]
     return {
         "id": str(item["question_id"]),
         "type": str(item["question_type"]),
         "abstention": is_abstention(item),
         "shown": len(shown),
+        # The lines the block keeps of them, by the ids in its text (a full
+        # block leaves a line out: "shown" counts what recall returned).
+        "kept": len(kept),
+        "every_answer_session_kept": bool(answer_sessions) and answer_sessions <= {e["session"] for e in kept},
         "facts_shown": len(result.beliefs),
         # This question's own evidence: a round of one of its answer sessions
         # that holds the answer. A store shared by many questions (the
@@ -644,6 +740,10 @@ def summarise(results: list[dict[str, Any]]) -> dict[str, Any]:
                 "every_answer_session": round(sum(r["every_answer_session"] for r in answerable) / len(answerable), 4),
                 "precision": round(statistics.fmean(precisions), 4) if precisions else 0.0,
             })
+            if all("every_answer_session_kept" in r for r in answerable):
+                # The same, of the lines the block keeps (a model consult's step 0).
+                out["every_answer_session_kept"] = round(
+                    sum(r["every_answer_session_kept"] for r in answerable) / len(answerable), 4)
             for key in sorted({k for r in answerable for k in r if _PLAIN_FOUND.fullmatch(k)}):
                 if all(key in r for r in answerable):
                     out[key] = round(sum(r[key] for r in answerable) / len(answerable), 4)
@@ -660,6 +760,8 @@ def summarise(results: list[dict[str, Any]]) -> dict[str, Any]:
         if quiet:
             out["abstention_quiet"] = round(sum(1 for r in quiet if r["shown"] == 0) / len(quiet), 4)
         out["shown_mean"] = round(statistics.fmean(r["shown"] for r in rows), 2) if rows else 0.0
+        if rows and all("kept" in r for r in rows):
+            out["kept_mean"] = round(statistics.fmean(r["kept"] for r in rows), 2)
         chars = sorted(r["block_chars"] for r in rows if "block_chars" in r)
         if chars:
             out["block_chars_p50"] = chars[len(chars) // 2]
@@ -933,6 +1035,18 @@ def kazma_history(item: dict[str, Any], rows: list[dict[str, Any]],
     *store*, else its episodes alone); and the same recalled rounds read
     whole, dated, oldest first (the block bounds each memory, and points the
     model at ``memory_read`` for the rest)."""
+    result, block, back = recall_on(item, rows, store)
+    whole = read_whole([back[h.id] for h in result.episodes if h.id in back])
+    return (block or NO_MEMORIES, whole or NO_MEMORIES,
+            {"shown": len(result.episodes), "facts": len(result.beliefs), "summaries": len(result.summaries)})
+
+
+def recall_on(item: dict[str, Any], rows: list[dict[str, Any]],
+              store: Path | None = None) -> tuple[Any, str, dict[str, dict[str, Any]]]:
+    """*item*'s question through ``recall()`` on a private database holding
+    its history (its written *store*, else its episodes alone): the result,
+    the block a chat turn's model is given ("" when recall found nothing),
+    and episode id -> where it came from."""
     from unittest import mock
 
     from kazma_core.memory.recall import format_recall_block, recall
@@ -950,7 +1064,6 @@ def kazma_history(item: dict[str, Any], rows: list[dict[str, Any]],
                             local_only=True, now=parse_date(item["question_date"]))
             # The block a chat turn's model is given (the one function).
             block = format_recall_block(result) if not result.empty else ""
-        whole = read_whole([back[h.id] for h in result.episodes if h.id in back])
     finally:
         conn.close()
         for suffix in ("", "-wal", "-shm"):
@@ -958,8 +1071,45 @@ def kazma_history(item: dict[str, Any], rows: list[dict[str, Any]],
                 os.remove(path + suffix)
             except OSError:
                 pass
-    return (block or NO_MEMORIES, whole or NO_MEMORIES,
-            {"shown": len(result.episodes), "facts": len(result.beliefs), "summaries": len(result.summaries)})
+    return result, block, back
+
+
+def block_lines(item: dict[str, Any], rows: list[dict[str, Any]], store: Path | None = None) -> dict[str, Any]:
+    """What *item*'s block keeps of what recall returned (a model consult's
+    step 0, 2026-12, parts (a) and (b)): the lines it keeps, by the ids in
+    its text; every answer session among what recall returned and among the
+    kept lines; the answer's text in the memories returned and in the block;
+    and, for an answer the block cut, the line its memory had
+    (:func:`cut_line`). Ids and counts only."""
+    result, block, back = recall_on(item, rows, store)
+    kept = kept_ids(result, block)
+    answer_sessions = {str(s) for s in item.get("answer_session_ids") or []}
+
+    def text(hit: Any) -> str:
+        entry = back.get(hit.id)
+        return f"{entry['row']['user_text']} {entry['row']['assistant_text']}" if entry else ""
+
+    def sessions(ids: list[str]) -> set[str]:
+        return {back[i]["session"] for i in ids if i in back}
+
+    words = answer_words(item)
+    in_shown = holds_answer(" ".join(text(h) for h in result.episodes), words) if words else None
+    in_block = holds_answer(block, words) if words else None
+    row: dict[str, Any] = {
+        "id": str(item["question_id"]), "type": str(item["question_type"]), "abstention": is_abstention(item),
+        "listing": bool(result.listing), "returned": len(result.episodes), "kept": len(kept),
+        "facts": len(result.beliefs), "summaries": len(result.summaries),
+        "every_answer_session": (answer_sessions <= sessions([h.id for h in result.episodes])
+                                 if answer_sessions and not is_abstention(item) else None),
+        "every_answer_session_kept": (answer_sessions <= sessions(kept)
+                                      if answer_sessions and not is_abstention(item) else None),
+        "answer_in_shown": in_shown, "answer_in_block": in_block,
+        "block_tokens": shown_tokens(block) if block else 0,
+        "block_sha": _prompt_digest(block or NO_MEMORIES),
+    }
+    if in_shown and not in_block:
+        row["cut"] = cut_line(result, kept, lambda h: holds_answer(text(h), words))
+    return row
 
 
 #: Today's seeding, kept as a labelled row beside Kazma's written memory: the
@@ -3842,6 +3992,171 @@ def _cmd_retrieve(data: Path, limit: int | None, split: str = "sample", look: st
     return 0
 
 
+#: What the block keeps of what recall returned, on dev (``kept``).
+KEPT = FIXTURES / "kept.json"
+
+
+def _cmd_kept(data: Path, split: str, look: str | None, written: str, answers: Path | None,
+              cache: Path | None, out: Path | None) -> int:
+    """Each question's block on *split*, as the answer run builds it (its
+    written stores when *written* names them): the lines it keeps, every
+    answer session kept, and each answer it cut, by the line its memory had
+    (:func:`block_lines`). No model call: the question vectors come from the
+    data folder's cache (a missing one is embedded by the local model, not
+    saved). With *answers*, each row carries that run's first-judge verdict
+    on the block (``kazma``); with *cache*, that run's answer cache,
+    whether today's block is the one its turns were shown."""
+    log_look(split, look, "kept" + (f" --written {written}" if written else ""))
+    _private_data_folder()
+    _limit_cpu_threads()
+    from unittest import mock
+
+    from kazma_core.memory.embedder import get_embedder, get_embedding_model_name
+
+    by_id = {str(x["question_id"]): x for x in load(data)}
+    items = [by_id[q] for q in question_ids(split)]
+    stores: dict[str, Path] = {}
+    if written:
+        stores, _steps, lacking = written_stores(data, written, [str(i["question_id"]) for i in items])
+        if lacking:
+            print(f"written run {written}: {len(lacking)} stores lack a step (e.g. {lacking[0]})", file=sys.stderr)
+            return 2
+    verdicts: dict[str, Any] = {}
+    if answers is not None:
+        verdicts = {str(r["id"]): r.get("kazma") for r in read_answer_run(answers)["results"]}
+    turn_blocks: dict[str, str] = {}
+    if cache is not None:
+        held = json.loads(cache.read_text(encoding="utf-8"))
+        turn_blocks = {qid: str((entry.get(TURN) or {}).get("block_sha") or "") for qid, entry in held.items()
+                       if (entry.get(TURN) or {}).get("same_block")}
+    embedder = CachedEmbedder(get_embedder(), data / "cache" / "kazma_vectors.npz", get_embedding_model_name())
+    rows = []
+    with mock.patch("kazma_core.memory.embedder.get_embedder", lambda: embedder), \
+            mock.patch("kazma_core.memory.recall._recall_deadline_s", lambda: 600.0):
+        for n, item in enumerate(items, 1):
+            qid = str(item["question_id"])
+            row = block_lines(item, history_rows(item), stores.get(qid))
+            sha = row.pop("block_sha")
+            if answers is not None:
+                row["kazma"] = verdicts.get(qid)
+            if qid in turn_blocks:
+                # The turn kept a digest of its block; on the turns whose block
+                # was the block condition's, it says whether today's is the same.
+                row["same_block"] = sha == turn_blocks[qid]
+            rows.append(row)
+            if n % 20 == 0:
+                print(f"  {n} of {len(items)} blocks", flush=True)
+    summary = kept_summary(rows, verdict="kazma" if answers is not None else None)
+    if turn_blocks:
+        compared = [r for r in rows if "same_block" in r]
+        summary["same_block"] = {"compared": len(compared), "same": sum(1 for r in compared if r["same_block"])}
+    (out or KEPT).write_text(dump_result({
+        "source": SOURCE, "split": split, "written": written or WRITTEN_EPISODES, "limit": LIMIT,
+        "answers": answers.name if answers is not None else None,
+        "made_on": datetime.now(UTC).date().isoformat(),
+        "what": "What the recall block keeps of what recall returned (a model consult's step 0, 2026-12): the "
+                "lines kept, by the ids in the block's text; every answer session among them; and each answer "
+                "whose text recall returned and the block cut, by the line its memory had (strong or weak, cut "
+                "short or left out). No model call. Ids and counts only.",
+        "cut_kinds": list(CUT_KINDS), **summary, "results": rows,
+    }), encoding="utf-8", newline="\n")
+    print(json.dumps(summary, indent=1))
+    return 0
+
+
+#: Which tools Kazma's turns called, from a turn run's cache (``turn-tools``).
+TURN_TOOLS = FIXTURES / "turn_tools.json"
+
+
+def turn_tools(cache: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Each question's turn's tool calls from a run's *cache* (tool names and
+    counts; each call's arguments only where the cache kept them: runs after
+    2026-12-10), beside the run's verdicts (*rows*: ``kazma`` the block,
+    ``kazma_turn`` the turn): what the turns that lost an answer the block
+    had, and the ones that gained one, called."""
+    out_rows = []
+    for row in rows:
+        entry = (cache.get(str(row["id"])) or {}).get(TURN) or {}
+        usage = entry.get("reader_usage") or {}
+        calls = usage.get("tool_calls")
+        out_rows.append({
+            "id": str(row["id"]), "type": row.get("type"), "kazma": row.get("kazma"),
+            "kazma_turn": row.get(TURN), "tool_requests": int(usage.get("tool_requests") or 0),
+            "tools": dict(usage.get("tools") or {}),
+            # A call's kind, never its words (the words are the dataset's).
+            **({"calls": [{"tool": c.get("tool"), "arguments": sorted(c.get("arguments") or {}),
+                           "found": c.get("found")} for c in calls]} if isinstance(calls, list) else {}),
+        })
+
+    def part(held: list[dict[str, Any]]) -> dict[str, Any]:
+        tools: dict[str, int] = {}
+        for r in held:
+            for name, count in r["tools"].items():
+                tools[name] = tools.get(name, 0) + int(count)
+        return {"n": len(held), "no_tool": sum(1 for r in held if not r["tools"]), "tools": dict(sorted(tools.items())),
+                "questions_calling": {name: sum(1 for r in held if name in r["tools"]) for name in sorted(tools)},
+                "tool_requests": {str(k): sum(1 for r in held if r["tool_requests"] == k)
+                                  for k in sorted({r["tool_requests"] for r in held})}}
+
+    judged = [r for r in out_rows if r["kazma"] is not None and r["kazma_turn"] is not None]
+    groups = {"lost": [r for r in judged if r["kazma"] and not r["kazma_turn"]],
+              "gained": [r for r in judged if not r["kazma"] and r["kazma_turn"]],
+              "both_right": [r for r in judged if r["kazma"] and r["kazma_turn"]],
+              "both_wrong": [r for r in judged if not r["kazma"] and not r["kazma_turn"]]}
+    return {"arguments_kept": sum(1 for r in out_rows if "calls" in r), "overall": part(out_rows),
+            **{name: {**part(held), "ids": [r["id"] for r in held]} for name, held in groups.items()},
+            "results": out_rows}
+
+
+def _cmd_turn_tools(answers: Path, cache: Path, out: Path | None) -> int:
+    """The turn run *answers* (a result file)'s tool calls, from its *cache*
+    (outside the repository): no model call."""
+    run = read_answer_run(answers)
+    if TURN not in (run.get("conditions") or ()):
+        print(f"{answers.name} has no {TURN} condition", file=sys.stderr)
+        return 2
+    entries = json.loads(cache.read_text(encoding="utf-8"))
+    missing = [str(r["id"]) for r in run["results"]
+               if r.get(TURN) is not None and not ((entries.get(str(r["id"])) or {}).get(TURN) or {}).get("reader_usage")]
+    # The cache's own verdict on each turn is the result file's: else it is
+    # another run's cache (the same questions, another build or reader).
+    judge = run.get("judge")
+    differ = [str(r["id"]) for r in run["results"] if r.get(TURN) is not None and str(r["id"]) not in missing
+              and _says_yes(verdict_of((entries.get(str(r["id"])) or {}).get(TURN) or {}, judge)) != bool(r[TURN])]
+    if missing or differ:
+        print(f"{len(missing)} judged turns are not in {cache.name} and {len(differ)} hold another verdict "
+              f"(e.g. {(missing or differ)[0]}): not that run's cache", file=sys.stderr)
+        return 2
+    held = turn_tools(entries, run["results"])
+    (out or TURN_TOOLS).write_text(dump_result({
+        "answers": answers.name, "split": run.get("split"), "reader": run.get("reader"),
+        "made_on": datetime.now(UTC).date().isoformat(),
+        "what": "Which memory tools each of Kazma's turns called, from the run's answer cache (no model call), "
+                "beside the block's and the turn's first-judge verdicts. A call's arguments are kept by the "
+                "cache only for runs after 2026-12-10; here only their names. Ids and counts only.",
+        **{k: v for k, v in held.items() if k != "results"}, "results": held["results"],
+    }), encoding="utf-8", newline="\n")
+    print(json.dumps({k: v for k, v in held.items() if k != "results"}, indent=1))
+    return 0
+
+
+def log_reading(date: str, commit: str, reason: str, read: list[str]) -> None:
+    """A reading of the report split's per-question results that ran no
+    command (a review reading the committed result files) logged as a look:
+    its date, the commit it read, why, and which files. Refused without a
+    reason or a file of the report split."""
+    if not (reason or "").strip():
+        raise SystemExit("a reading is logged only with its reason")
+    report = {p.name for p in FIXTURES.glob("*report*.json")}
+    if not read or any(name not in report for name in read):
+        raise SystemExit(f"name the report split's result files read (of {sorted(report)})")
+    datetime.strptime(date, "%Y-%m-%d")
+    held = json.loads(LOOKS.read_text(encoding="utf-8")) if LOOKS.is_file() else {"looks": []}
+    held["looks"].append({"date": date, "reason": reason.strip(), "commit": commit,
+                          "command": "read " + ", ".join(read)})
+    LOOKS.write_text(json.dumps(held, indent=1) + "\n", encoding="utf-8", newline="\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -3889,6 +4204,27 @@ def main(argv: list[str] | None = None) -> int:
     add_bench_provider(judge_p)
     judge_p.add_argument("--workers", type=int, default=4)
     add_spend_cap(judge_p)
+    kept_p = sub.add_parser("kept", help="what each question's block keeps of what recall returned, and the line "
+                                         "of each answer it cut (no model call)")
+    kept_p.add_argument("--data", required=True, type=Path, help="the folder LongMemEval was downloaded into")
+    kept_p.add_argument("--split", choices=SPLITS, default="dev")
+    kept_p.add_argument("--look", default=None, help="why the report split is looked at (logged)")
+    kept_p.add_argument("--written", default="", help="the written run whose stores the blocks read "
+                                                     "(scripts/longmemeval_written.py); none: the episodes alone")
+    kept_p.add_argument("--answers", type=Path, default=None, help="a result file: its block verdicts on each row")
+    kept_p.add_argument("--cache", type=Path, default=None,
+                        help="that run's answer cache: whether today's block is the one its turns were shown")
+    kept_p.add_argument("--out", type=Path, default=None)
+    tools_p = sub.add_parser("turn-tools", help="which tools Kazma's turns called, from a turn run's cache")
+    tools_p.add_argument("--answers", required=True, type=Path, help="the turn run's result file")
+    tools_p.add_argument("--cache", required=True, type=Path, help="its answer cache (outside the repository)")
+    tools_p.add_argument("--out", type=Path, default=None)
+    read_look = sub.add_parser("log-reading", help="log a reading of the report split's per-question results "
+                                                   "that ran no command (a review), as a look")
+    read_look.add_argument("--date", required=True, help="YYYY-MM-DD")
+    read_look.add_argument("--commit", required=True, help="the commit the reading read")
+    read_look.add_argument("--reason", required=True)
+    read_look.add_argument("--read", required=True, nargs="+", help="the report split's result files read")
     size_p = sub.add_parser(
         "size", help="count LongMemEval-M's rounds and tokens and estimate the embedding; retrieve and answer nothing")
     size_p.add_argument("--data", required=True, type=Path, help="the folder LongMemEval was downloaded into")
@@ -3956,6 +4292,13 @@ def main(argv: list[str] | None = None) -> int:
                           args.key_env, args.workers, args.provider, stop_usd=args.stop_usd)
     if args.cmd == "size":
         return _cmd_size(args.data, args.sample)
+    if args.cmd == "kept":
+        return _cmd_kept(args.data, args.split, args.look, args.written, args.answers, args.cache, args.out)
+    if args.cmd == "turn-tools":
+        return _cmd_turn_tools(args.answers, args.cache, args.out)
+    if args.cmd == "log-reading":
+        log_reading(args.date, args.commit, args.reason, args.read)
+        return 0
     if args.cmd == "sample":
         return _cmd_sample(args.data)
     if args.cmd == "split":

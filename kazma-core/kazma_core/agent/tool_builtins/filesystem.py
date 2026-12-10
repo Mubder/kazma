@@ -285,6 +285,14 @@ def _request_path_access_sync(path: str, mode: str, scope: str, label: str) -> s
 
     if not path or not str(path).strip():
         raise RefusedBeforeEffect("Error: path is required.")
+    # Outside the owner's own space no grant opens anything (the file tools
+    # work in the space's own folder), and a durable one was written into the
+    # owner's install-wide list (2026-12).
+    from kazma_core.workspace.path_grants import machine_folders_refusal
+
+    elsewhere = machine_folders_refusal()
+    if elsewhere:
+        raise RefusedBeforeEffect(f"Error: {elsewhere}. No folder grant is made here; tell the user.")
     # Kazma's own folders: no grant, and no card (asked before it too,
     # safety.call_preflight; live 2026-12-06).
     refused = grant_refusal(str(path), str(mode))

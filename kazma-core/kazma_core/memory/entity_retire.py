@@ -188,33 +188,43 @@ _AUTOMATIC_ROW = "status = 'auto_merged' AND merge_tier = 'tier2_vector'"
 _AUTOMATIC = "m.status = 'auto_merged' AND m.merge_tier = 'tier2_vector'"
 
 
-def _still_said(conn: sqlite3.Connection, name: str, *, tenant_id: str) -> bool:
-    """Whether a memory still remembered says *name*: a turn or a note not
-    forgotten, or a fact (current or past, not emptied by a forget), in any
-    of its forms (``mention_match.Needle``: case, marks, letter forms,
-    prefixes). The rows are found by the letters inside the name's longest
-    word (a first or last letter is where the forms differ) and confirmed by
-    the needle; a form the search cannot find counts as not said, so a
-    forgotten name never stays because of a guess."""
-    from kazma_core.memory.mention_match import Needle
+#: The remembered texts a merged name may still be said in: a fact (current or
+#: past, not emptied by a forget), then a turn or a note not forgotten.
+_REMEMBERED_TEXTS = (
+    "SELECT subject, object FROM beliefs WHERE tenant_id = ? AND (subject != '' OR object != '')",
+    "SELECT user_text, assistant_text, summary_text FROM episodes WHERE tenant_id = ? AND tier != 'forgotten'",
+)
 
-    needle = Needle.of(name)
-    if needle.pattern is None:
-        return False
-    longest = max(needle.folded.split(), key=len)
-    core = longest[1:-1] if len(longest) > 3 else longest
-    for sql, terms in (
-        ("SELECT user_text, assistant_text, summary_text FROM episodes WHERE tenant_id = ? "
-         "AND tier != 'forgotten' AND (instr(lower(COALESCE(user_text, '')), ?) > 0 "
-         "OR instr(lower(COALESCE(assistant_text, '')), ?) > 0 "
-         "OR instr(lower(COALESCE(summary_text, '')), ?) > 0)", 3),
-        ("SELECT subject, object FROM beliefs WHERE tenant_id = ? AND (subject != '' OR object != '') "
-         "AND (instr(lower(COALESCE(subject, '')), ?) > 0 OR instr(lower(COALESCE(object, '')), ?) > 0)", 2),
-    ):
-        rows = conn.execute(sql, (tenant_id, *([core] * terms)))
-        if any(needle.maybe(value) for row in rows for value in tuple(row) if value):
-            return True
-    return False
+
+def _unsaid(conn: sqlite3.Connection, names: Iterable[str], *, tenant_id: str) -> set[str]:
+    """Which of *names* no memory still remembered says (:data:`_REMEMBERED_TEXTS`),
+    in any of its forms (``mention_match.Needle``: case, marks, the stretch,
+    letter forms, the article and prefixes, the name table's other
+    alphabet). Each text is read once for every name
+    (``mention_match.look_text``) and asked of each name not found yet; the
+    read stops when every name is found. A name with no letter to look for
+    counts as unsaid.
+
+    Memory's text is compared folded, never as written: an instr() on the
+    stored text missed a name with a hamza, a mark or the stretch inside it
+    ("مأمون" in "مأمون" itself), an accent ("Renée") or the other alphabet,
+    and undid the merge of a name a remembered turn still said."""
+    from kazma_core.memory.mention_match import Needle, look_text
+
+    needles = {name: Needle.of(name) for name in dict.fromkeys(names)}
+    left = {name: needle for name, needle in needles.items() if needle.pattern is not None}
+    for sql in _REMEMBERED_TEXTS:
+        if not left:
+            break
+        for row in conn.execute(sql, (tenant_id,)):
+            for value in row:
+                if value:
+                    text = look_text(value)
+                    for name in [n for n, needle in left.items() if needle.maybe_in(text)]:
+                        del left[name]
+            if not left:
+                break
+    return set(left) | {name for name, needle in needles.items() if needle.pattern is None}
 
 
 def _holds_anything_else(conn: sqlite3.Connection, shell: str, *, tenant_id: str) -> bool:
@@ -289,7 +299,9 @@ def retire_forgotten_merges(
             return []
         sql += f" AND m.target_entity_id IN ({','.join('?' for _ in wanted)})"
         params += wanted
-    removed: list[str] = []
+    # The row's own tenant for every read and write; the cheap checks first,
+    # then one read of each tenant's remembered texts for all its names.
+    candidates: dict[str, list[tuple[str, str, str]]] = {}
     for rtenant, shell, target, name, meta in [tuple(r) for r in conn.execute(sql, params).fetchall()]:
         try:
             shape = json.loads(meta or "{}")
@@ -298,14 +310,18 @@ def retire_forgotten_merges(
         # Only the shell the merge wrote: a redirect to this target, nothing else.
         if not isinstance(shape, dict) or shape != {"merged_into": target}:
             continue
-        # The row's own tenant for every read and write; the cheap checks
-        # before the search of the remembered texts.
         tenant = str(rtenant)
-        spoken = str(name or "").strip() or str(shell).replace("_", " ")
-        if _holds_anything_else(conn, str(shell), tenant_id=tenant) or _still_said(conn, spoken, tenant_id=tenant):
+        if _holds_anything_else(conn, str(shell), tenant_id=tenant):
             continue
-        _undo_merge(conn, tenant_id=tenant, shell=str(shell), name=spoken, target=str(target))
-        removed.append(str(shell))
+        spoken = str(name or "").strip() or str(shell).replace("_", " ")
+        candidates.setdefault(tenant, []).append((str(shell), spoken, str(target)))
+    removed: list[str] = []
+    for tenant, merges in candidates.items():
+        unsaid = _unsaid(conn, [spoken for _shell, spoken, _target in merges], tenant_id=tenant)
+        for shell, spoken, target in merges:
+            if spoken in unsaid and shell not in removed:
+                _undo_merge(conn, tenant_id=tenant, shell=shell, name=spoken, target=target)
+                removed.append(shell)
     if removed:
         logger.info("[entity_retire] %d automatic merge(s) no remembered memory names any more were undone",
                     len(removed))

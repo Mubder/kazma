@@ -89,6 +89,48 @@
    "reason": "D1: the report split's one look after lane C, on A1's reader and judges (gemini-2.5-flash-lite, gemini-3.1-flash-lite)",
    "commit": "67f94198fbc032f46a00d853c973fffc5f68e98f",
    "command": "answer --model gemini-2.5-flash-lite --judge gemini-2.5-flash-lite --reasoning default --run d1"
+  },
+  {
+   "date": "2026-12-06",
+   "reason": "An outside review of memory read the report split's per-question results (cross-tabulated its missed questions) to find causes and proposals; no run, nothing chosen in code",
+   "commit": "fa88f9afd",
+   "command": "read answers_report_w9.json, answers_report_d1.json, retrieval_report.json"
+  },
+  {
+   "date": "2026-12-10",
+   "reason": "Outside review 1 of 5 (blind, read-only) cited the report split's per-question results in its causes; no run",
+   "commit": "cde87731f",
+   "command": "read answers_report_d1.json"
+  },
+  {
+   "date": "2026-12-10",
+   "reason": "Outside review 2 of 5 (blind, read-only): its text cites only dev files and says it ran no report results; logged because it read the fixtures at that commit, which hold the report split's per-question results",
+   "commit": "cde87731f",
+   "command": "read answers_report_w9.json, answers_report_d1.json, retrieval_report.json"
+  },
+  {
+   "date": "2026-12-10",
+   "reason": "Outside review 3 of 5 (blind, read-only) cited the report split's one D1 look in its causes; no run",
+   "commit": "cde87731f",
+   "command": "read answers_report_d1.json"
+  },
+  {
+   "date": "2026-12-10",
+   "reason": "Outside review 4 of 5 (blind, read-only) cited the report questions where the episodes alone beat the written memory; no run",
+   "commit": "cde87731f",
+   "command": "read answers_report_w9.json"
+  },
+  {
+   "date": "2026-12-10",
+   "reason": "Outside review 5 of 5 (blind, read-only) counted the report split's misses per question; no run",
+   "commit": "cde87731f",
+   "command": "read answers_report_w9.json"
+  },
+  {
+   "date": "2026-12-10",
+   "reason": "A model consult on the outside reviews read the report split's per-question results (time questions, unanswerable questions); no run. The report split's next run is a confirmation, not a choice",
+   "commit": "fa3929800",
+   "command": "read answers_report_d1.json, answers_report_w9.json"
   }
  ]
 }
