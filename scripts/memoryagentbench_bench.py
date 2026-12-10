@@ -40,6 +40,9 @@ drawn by set before any run (``tests/fixtures/memoryagentbench/turn_sample.json`
 
     python scripts/memoryagentbench_bench.py sample --data DIR
     python scripts/memoryagentbench_bench.py proxies --data DIR --out FILE
+    python scripts/memoryagentbench_bench.py kept --data DIR --answers FIXTURE
+        # what each block keeps of what recall returned, and the line of
+        # each answer it cut (strong or weak, cut short or left out)
 
     DASHSCOPE_API_KEY=... python scripts/memoryagentbench_bench.py extract --data DIR --base-url URL
     DASHSCOPE_API_KEY=... python scripts/memoryagentbench_bench.py answer --data DIR --base-url URL
@@ -65,6 +68,7 @@ import locomo_bench as locomo  # noqa: E402
 
 bench, pilot = locomo.bench, locomo.pilot
 ANSWERS = REPO / "tests" / "fixtures" / "memoryagentbench" / "answers.json"
+KEPT = REPO / "tests" / "fixtures" / "memoryagentbench" / "kept.json"
 SOURCE = {"dataset": "ai-hyz/MemoryAgentBench", "revision": "7ea066982b140a19337e17e60d45d4076e042faf",
           "licence": "MIT",
           "sha256": {"Accurate_Retrieval-00000-of-00001.parquet":
@@ -281,6 +285,13 @@ def kazma_block(inst: dict[str, Any], question: str, store: Path) -> str:
 
 def kazma_recall(inst: dict[str, Any], question: str, store: Path) -> tuple[str, list[str]]:
     """The recall block for *question*, and the ids of the chunks it showed."""
+    result, block = recall_on(inst, question, store)
+    return block, [h.id for h in result.episodes]
+
+
+def recall_on(inst: dict[str, Any], question: str, store: Path) -> tuple[Any, str]:
+    """*question* through ``recall()`` on a copy of *inst*'s store: the
+    result, and the block a chat turn's model is given."""
     import sqlite3
     import tempfile
     from unittest import mock
@@ -300,7 +311,7 @@ def kazma_recall(inst: dict[str, Any], question: str, store: Path) -> tuple[str,
             result = recall(question, conn=conn, tenant_id=TENANT, limit=bench.LIMIT, local_only=True,
                             now=asked_at(inst))
             block = (format_recall_block(result) if not result.empty else "") or bench.NO_MEMORIES
-            return block, [h.id for h in result.episodes]
+            return result, block
     finally:
         conn.close()
         for suffix in ("", "-wal", "-shm"):
@@ -352,6 +363,94 @@ def row_proxies(golds: list[str], ctx: dict[str, Any]) -> dict[str, Any]:
     return {"proxies": {c: proxies(golds, ctx["entries"][c], ctx[c], ctx["holding"]) for c in RETRIEVED
                         if c in ctx["entries"]},
             "kazma_answer_in_shown": right(read_chunks(ctx["entries"]["kazma"]), golds)}
+
+
+def block_lines(inst: dict[str, Any], n: int, store: Path, by_id: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """What question *n*'s block keeps of what recall returned (a model
+    consult's step 0, 2026-12; ``bench.block_lines`` for LongMemEval): the
+    chunks returned and the lines kept, by the ids in the block's text; a
+    chunk holding a gold answer among each; a gold answer in the chunks
+    returned and in the block; and, for an answer the block cut, the line its
+    chunk had (``bench.cut_line``)."""
+    golds = inst["answers"][n]
+    result, block = recall_on(inst, inst["questions"][n], store)
+    kept = bench.kept_ids(result, block)
+
+    def text(hit_id: str) -> str:
+        entry = by_id.get(hit_id)
+        return entry["row"]["user_text"] if entry else ""
+
+    returned = [h.id for h in result.episodes]
+    in_shown = right(read_chunks([by_id[i] for i in returned if i in by_id]), golds)
+    in_block = right(block, golds)
+    row: dict[str, Any] = {
+        "id": f"{inst['id']}_q{n}", "set": inst["set"], "listing": bool(result.listing),
+        "returned": len(returned), "kept": len(kept), "facts": len(result.beliefs),
+        "answer_chunk_returned": any(right(text(i), golds) for i in returned),
+        "answer_chunk_kept": any(right(text(i), golds) for i in kept),
+        "answer_in_shown": in_shown, "answer_in_block": in_block,
+        "block_tokens": bench.shown_tokens(block),
+    }
+    if in_shown and not in_block:
+        row["cut"] = bench.cut_line(result, kept, lambda h: right(text(h.id), golds))
+    return row
+
+
+def _cmd_kept(args: argparse.Namespace) -> int:
+    """What every question's block keeps of what recall returned, and the
+    line of each answer it cut, with no model call."""
+    bench._private_data_folder()
+    bench._limit_cpu_threads()
+    from unittest import mock
+
+    from kazma_core.memory.embedder import get_embedder, get_embedding_model_name
+
+    items = instances(args.data)
+    folder = locomo.work_folder(args.data, args.label)
+    lacking = [i["id"] for i in items if not (folder / "done" / f"{i['id']}.json").is_file()]
+    if lacking:
+        print(f"instances not written yet: {lacking} (run extract first)", file=sys.stderr)
+        return 2
+    verdicts: dict[str, Any] = {}
+    if args.answers:
+        verdicts = {str(r["id"]): r.get("kazma") for r in bench.read_answer_run(Path(args.answers))["results"]}
+    # The question vectors from the data folder's cache; a missing one is
+    # embedded by the local model and not saved (no fill: other runs read it).
+    embedder = bench.CachedEmbedder(get_embedder(), args.data / "cache" / "kazma_vectors.npz",
+                                    get_embedding_model_name())
+    rows = []
+    with mock.patch("kazma_core.memory.embedder.get_embedder", lambda: embedder), \
+            mock.patch("kazma_core.memory.recall._recall_deadline_s", lambda: 600.0):
+        for inst in items:
+            by_id = {e["row"]["id"]: e for e in history_rows(inst)}
+            store = folder / "stores" / f"{inst['id']}.db"
+            for n, _q in enumerate(inst["questions"]):
+                row = block_lines(inst, n, store, by_id)
+                if args.answers:
+                    row["kazma"] = verdicts.get(row["id"])
+                rows.append(row)
+            print(f"  {inst['id']}: blocks read", flush=True)
+    verdict = "kazma" if args.answers else None
+    summary = bench.kept_summary(rows, verdict=verdict)
+    sets = sorted({r["set"] for r in rows})
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(bench.dump_result({
+        "source": SOURCE, "questions": len(rows), "label": args.label, "limit": bench.LIMIT,
+        "chunk_chars": CHUNK_CHARS, "answers": Path(args.answers).name if args.answers else None,
+        "made_on": datetime.now(UTC).date().isoformat(),
+        "what": "What the recall block keeps of what recall returned (a model consult's step 0, 2026-12): the "
+                "lines kept, by the ids in the block's text; a chunk holding a gold answer among the chunks "
+                "returned and the lines kept; and each answer whose text recall returned and the block cut, by "
+                "the line its chunk had (strong or weak, cut short or left out). No model call. Ids and counts "
+                "only.",
+        "cut_kinds": list(bench.CUT_KINDS), **summary,
+        "sets": {s: bench.kept_summary([r for r in rows if r["set"] == s], verdict=verdict)["overall"]
+                 for s in sets},
+        "results": rows,
+    }), encoding="utf-8", newline="\n")
+    print(json.dumps(summary, indent=1))
+    return 0
 
 
 def draw_turn_sample(items: list[dict[str, Any]]) -> list[str]:
@@ -557,6 +656,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--data", required=True, type=Path)
     s.add_argument("--label", default="mab-qwen")
     s.add_argument("--out", required=True)
+    s = sub.add_parser("kept", help="what each block keeps of what recall returned, and the line of each answer "
+                                    "it cut (no model call)")
+    s.add_argument("--data", required=True, type=Path)
+    s.add_argument("--label", default="mab-qwen")
+    s.add_argument("--answers", default="", help="a result file: its block verdicts on each row")
+    s.add_argument("--out", default=str(KEPT))
     for name in ("extract", "answer"):
         s = sub.add_parser(name)
         s.add_argument("--data", required=True, type=Path)
@@ -581,7 +686,7 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     if args.cmd == "extract":
         pilot.check_spend_args(p.error, args.prices, args.stop_usd)
-    return {"sample": _cmd_sample, "proxies": _cmd_proxies, "extract": _cmd_extract,
+    return {"sample": _cmd_sample, "proxies": _cmd_proxies, "kept": _cmd_kept, "extract": _cmd_extract,
             "answer": _cmd_answer}[args.cmd](args)
 
 

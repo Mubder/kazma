@@ -178,7 +178,11 @@ class CountingClient:
 
 class MemoryTools:
     """Kazma's memory tools (``register_memory_tools``), offering and running
-    only ``TOOLS``; each call counted by name."""
+    only ``TOOLS``; each call counted by name, and kept with its arguments and
+    the size of its reply (``calls``: in the run's cache, outside the
+    repository, since the arguments are the reader's words; a model consult's
+    step 0, 2026-12: a run that recorded only the names could not say what a
+    turn looked for)."""
 
     def __init__(self) -> None:
         from kazma_core.agent.tool_builtins.memory import register_memory_tools
@@ -187,16 +191,25 @@ class MemoryTools:
         self.registry = LocalToolRegistry(include_builtins=False)
         register_memory_tools(self.registry)
         self.used: Counter[str] = Counter()
+        self.calls: list[dict[str, Any]] = []
 
     def definitions(self) -> list[dict[str, Any]]:
         return [d for d in self.registry.get_tool_definitions() if d["function"]["name"] in TOOLS]
 
     async def execute(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        call: dict[str, Any] = {"tool": tool_name, "arguments": dict(arguments or {})}
+        self.calls.append(call)
         if tool_name not in TOOLS:
+            call["refused"] = True
             return {"content": f"Error: {tool_name} is not offered in this turn.", "is_error": True,
                     "refused": True}
         self.used[tool_name] += 1
-        return await self.registry.execute(tool_name, arguments)
+        reply = await self.registry.execute(tool_name, arguments)
+        content = reply.get("content") if isinstance(reply, dict) else reply
+        call["found"] = len(str(content or ""))
+        if isinstance(reply, dict) and reply.get("is_error"):
+            call["error"] = True
+        return reply
 
 
 def preset_for(base_url: str) -> str:
@@ -382,6 +395,7 @@ async def run_turn(question: str, *, now: float, tenant: str, seed: Callable[[sq
             **{k: int(v) for k, v in client.usage.items()},
             "failed_calls": len(client.errors),
             "tools": dict(sorted(tools.used.items())),
+            "tool_calls": tools.calls,
             "seconds": round(time.perf_counter() - started, 2),
         }
         # A call the supervisor retried and got past is counted, not the
