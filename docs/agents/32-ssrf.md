@@ -60,5 +60,16 @@ never reaches an error. `ssrf._is_blocked_ip` refuses fec0::/10. Gate:
 not fixed in code, and every redirect-following client, is declared with why
 in `UNFIXED_URLS` or `REDIRECTS` (the four old fetches as negative controls).
 
+**Mail hosts are checked and pinned too** (2026-12). That gate scans HTTP
+clients only; a member's mail account opened IMAP, POP and SMTP to any host
+and port. `ssrf.checked_mail_address(host, port)` (and
+`mail_host_refusal` for a save) resolves once and, outside the owner's
+space, allows mail ports only and refuses what `_is_blocked_ip` refuses,
+with one answer for every refusal; `security/ssrf_mail.py` holds the only
+IMAP, POP and SMTP clients, connecting to the checked address with the
+name kept for TLS. Gate: `tests/test_mail_sockets_checked.py` (every mail
+client and `socket.create_connection` in the product is checked or
+declared with why no member chooses its address); section 34 has the rest.
+
 
 

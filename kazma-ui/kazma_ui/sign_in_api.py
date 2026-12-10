@@ -395,7 +395,8 @@ def create_sign_in_router() -> APIRouter:
             return closed
         return JSONResponse({"ok": True, "name": str(found.get("name") or "")})
 
-    @router.post("/api/invitations/lookup", dependencies=[Depends(rate_limit("invitation", 10))])
+    @router.post("/api/invitations/lookup",
+                 dependencies=[Depends(rate_limit("invitation", 10, per_address=True))])
     async def lookup_invitation(request: Request) -> JSONResponse:
         body = await _body(request)
         if body is None:
@@ -425,7 +426,8 @@ def create_sign_in_router() -> APIRouter:
             logger.warning("[invitations] the new account's language was not kept", exc_info=True)
         return JSONResponse({"ok": True, "name": str(made.get("name") or "")})
 
-    @router.post("/api/invitations/accept", dependencies=[Depends(rate_limit("invitation", 10))])
+    @router.post("/api/invitations/accept",
+                 dependencies=[Depends(rate_limit("invitation", 10, per_address=True))])
     async def accept_invitation(request: Request) -> JSONResponse:
         body = await _body(request)
         if body is None:

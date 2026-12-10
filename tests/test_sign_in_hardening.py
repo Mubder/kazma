@@ -63,7 +63,7 @@ def app(monkeypatch):
     # starts with none spent (the owner's secret is one principal for all).
     from kazma_ui import rate_limit
 
-    rate_limit._windows.clear()
+    rate_limit.clear()
     built = secured_app(monkeypatch)
     try:
         yield built

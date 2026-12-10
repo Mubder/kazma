@@ -432,7 +432,7 @@ def test_moving_is_rate_limited(world, monkeypatch) -> None:
     w, i = world, world.ids
     monkeypatch.setattr(rate_limit, "_enabled", lambda: True)
     monkeypatch.setattr(rate_limit, "_per_minute", lambda bucket, default: default)
-    rate_limit._windows.clear()
+    rate_limit.clear()
     session, _thread = w.chat("reem", i["mine"], mark="rate")
     answers, (frm, to) = [], (i["mine"], i["family"])
     for _ in range(7):
@@ -440,7 +440,7 @@ def test_moving_is_rate_limited(world, monkeypatch) -> None:
         answers.append(answer.status_code)
         session = answer.json().get("session_id", "")
         frm, to = to, frm
-    rate_limit._windows.clear()
+    rate_limit.clear()
     assert answers == [200] * 6 + [429]
 
 

@@ -193,7 +193,7 @@ def _start_app(monkeypatch) -> TestClient:
 
     monkeypatch.setattr(rl, "_enabled", lambda: True)
     monkeypatch.setattr(rl, "_per_minute", lambda bucket, default: default)
-    rl._windows.clear()
+    rl.clear()
 
     async def _authorize() -> dict[str, str]:
         return {"url": f"{ISSUER}/auth?x=1", "state": "s" * 32, "binding_cookie": "kazma-oidc-x",
@@ -219,7 +219,7 @@ def test_control_keyed_by_cookie_a_loop_was_never_limited(monkeypatch) -> None:
 
     monkeypatch.setattr(rl, "_enabled", lambda: True)
     monkeypatch.setattr(rl, "_per_minute", lambda bucket, default: default)
-    rl._windows.clear()
+    rl.clear()
     app = FastAPI()
     from fastapi import Depends
 
