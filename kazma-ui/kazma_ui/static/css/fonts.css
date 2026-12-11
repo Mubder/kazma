@@ -28,3 +28,28 @@
   font-display: swap;
   src: url('/static/fonts/IBMPlexSansArabic-Bold.ttf') format('truetype');
 }
+
+/* 'Kazma Arabic': the same vendored face, limited to the Arabic letters
+   (and the joiners that shape them). It leads every code stack
+   (--font-mono, the IDE's --ide-cm-font), so Arabic in code, a tool's
+   output or a log is Kazma's face, while Latin letters and digits fall
+   through to the code font. Before, no code font had Arabic, and the
+   browser drew it in whatever system font did (owner, 11 Dec).
+   Gate: tests/test_ui_font_stacks.py. */
+@font-face {
+  font-family: 'Kazma Arabic';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/static/fonts/IBMPlexSansArabic-Regular.ttf') format('truetype');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-089F, U+08A0-08FF, U+200C-200D, U+FB50-FDFF, U+FE70-FEFF;
+}
+
+@font-face {
+  font-family: 'Kazma Arabic';
+  font-style: normal;
+  font-weight: 600 700;
+  font-display: swap;
+  src: url('/static/fonts/IBMPlexSansArabic-Bold.ttf') format('truetype');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-089F, U+08A0-08FF, U+200C-200D, U+FB50-FDFF, U+FE70-FEFF;
+}

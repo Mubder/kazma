@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Chat page: Kazma's face in the step rows and in code (2026-12-11)
+
+- "Memory used" lines, thoughts, statuses and errors in a turn's steps were drawn in the code font stack, and no font in it ships with Kazma, so they showed in a plain system font (and Arabic in whatever system font had the letters). They are prose and are now in Kazma's face; only a tool's output stays in the code font.
+- Arabic in code, a tool's output, a log or the IDE is now drawn in Kazma's Arabic face (IBM Plex Sans Arabic, limited to the Arabic letters), while Latin letters and digits keep the code font. A gate holds every font stack to Kazma's faces, and no page names a font of its own.
+
 ## Chat page: the owner's UI notes of 9-10 December (2026-12-11)
 
 - "Show more" under "Memory used" did nothing (all six on one live page). One delegated listener on the chat messages now answers every "Show more"; a gate holds that each sits under it.

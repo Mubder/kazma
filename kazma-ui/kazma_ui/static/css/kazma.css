@@ -262,7 +262,9 @@
      same pairing as generated documents and the Docusaurus docs. */
   --font-sans: 'IBM Plex Sans', 'IBM Plex Sans Arabic', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-arabic: 'IBM Plex Sans Arabic', 'IBM Plex Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', monospace;
+  /* Code: 'Kazma Arabic' (fonts.css) covers only the Arabic letters, so
+     Arabic in code is Kazma's face and everything else is the code font. */
+  --font-mono: 'Kazma Arabic', 'JetBrains Mono', 'SF Mono', 'Fira Code', monospace;
   /* Tabular numerals on LTR only — never force Latin OT features on Arabic. */
   --font-features: 'tnum';
 
@@ -3514,7 +3516,7 @@ textarea {
    already emits <p>/<pre>, so keeping it doubles every blank line. */
 .agent-progress-step.step-thought .step-detail.step-detail-md {
   white-space: normal;
-  /* Prose, not a payload. The monospace above is for tool output. */
+  /* Prose, not a payload: only a tool's output is in the code font. */
   font-family: var(--font-sans, inherit);
 }
 /* A row in a collapsed fold, not an article: no outer margins, code
@@ -4140,7 +4142,10 @@ details.kazma-working > summary {
   margin-top: 4px;
   font-size: 0.72rem;
   color: var(--text-muted);
-  font-family: var(--font-mono, ui-monospace, monospace);
+  /* Prose in Kazma's face: what memory was used, a thought, a status, an
+     error. Only a tool's output (below) is code. Before, every row was in
+     the code stack, and no font in it was Kazma's (owner, 11 Dec). */
+  font-family: var(--font-sans, inherit);
   white-space: pre-wrap;
   word-break: break-word;
   max-height: calc(3 * var(--sd-line) + var(--sd-chrome));
@@ -4149,6 +4154,11 @@ details.kazma-working > summary {
   border-radius: 6px;
   background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
   border: 1px solid var(--border-subtle);
+}
+/* A tool's output is a payload: the code font (gate:
+   tests/test_ui_font_stacks.py, the only step rows in it). */
+.agent-progress-step.step-tool .step-detail {
+  font-family: var(--font-mono, ui-monospace, monospace);
 }
 /* Tool results stay fully readable */
 .agent-progress-step .step-detail.is-expanded,
