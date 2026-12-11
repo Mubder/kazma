@@ -17,10 +17,10 @@ kind tag, so the tags line up at the page's start edge; the memory text sits
 in its own ``<bdi>`` with its own direction (an English memory stays
 left-to-right in the Arabic page, an Arabic one right-to-left in the English).
 
-Its face (owner, 11 Dec): the lines are prose, so they are in Kazma's face,
-not the code stack, which had no Kazma font at all; and Arabic in code reaches
-Kazma's Arabic face while Latin stays the code font (gate:
-``tests/test_ui_font_stacks.py``).
+Its face (owner, 11 Dec): the lines are prose, so they are in Kazma's text
+face, not the code stack, which had no Kazma font at all; and code is in
+Kazma's faces too: Latin in IBM Plex Mono, Arabic in Kazma's Arabic face,
+both shipped with every install (gate: ``tests/test_ui_font_stacks.py``).
 """
 
 from __future__ import annotations
@@ -202,7 +202,10 @@ def test_memory_lines_and_arabic_code_are_in_kazmas_face(harness: Harness, lang:
     family = faces["memoryFamily"]
     assert "IBM Plex Sans" in family, family  # Kazma's face, not the code stack
     assert "monospace" not in family and "Mono" not in family, family
-    # Arabic in code loads Kazma's Arabic face; Latin falls through to the code font.
-    assert [f.strip("\"'") for f in faces["arabicInCode"]] == ["Kazma Arabic"], faces
-    assert faces["latinInCode"] == [], faces
+    # Code is in the shipped faces: Arabic in Kazma's Arabic face, Latin in
+    # IBM Plex Mono (load() rejects, failing the test, if a file is missing).
+    arabic = [f.strip("\"'") for f in faces["arabicInCode"]]
+    latin = [f.strip("\"'") for f in faces["latinInCode"]]
+    assert "Kazma Arabic" in arabic, faces
+    assert latin == ["IBM Plex Mono"], faces
 

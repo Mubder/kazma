@@ -38,8 +38,7 @@
        CodeMirror, so swapping between them does not reflow the file.
        `--ide-cm-*` are the only knobs; everything below reads them. */
     .ide-editor-wrap {
-      --ide-cm-font: 'Kazma Arabic', 'JetBrains Mono', 'Cascadia Code', 'Cascadia Mono', 'Fira Code',
-                     'SF Mono', 'Consolas', 'Liberation Mono', monospace;
+      --ide-cm-font: var(--font-mono);  /* Kazma's code face (fonts.css), Arabic included */
       --ide-cm-size: 13.5px;
       --ide-cm-line: 1.6;
       --ide-cm-bg: var(--surface-sunken);

@@ -1,19 +1,24 @@
-"""Text in the web UI is in Kazma's own face, code included (owner, 11 Dec 2026).
+"""Every Kazma draws its text in its own faces, code included (owner, 11 Dec 2026).
 
 The owner saw the "Memory used" lines, and every other row of a turn's steps,
 drawn in a plain system font: the rows were in the code stack
-(``--font-mono``), and no font in it ships with Kazma, so Latin fell to the
-system's monospace and Arabic to whatever system font had the letters. Two
-changes, each held here with a negative control that plants the old shape:
+(``--font-mono``), and no font in it shipped with Kazma, so Latin fell to the
+system's monospace and Arabic to whatever system font had the letters. The
+owner's rule: every kind of text, in every install, is in the house faces.
+Each part is held here with a negative control that plants the old shape:
 
+- the faces ship with Kazma (``static/fonts``, git-listed, so in every
+  install and release): IBM Plex Sans Arabic for text (its Latin too), IBM
+  Plex Mono for code, and ``'Kazma Arabic'``, the same Arabic face limited to
+  the Arabic letters by ``unicode-range``, for Arabic in code;
+- every font stack reaches a shipped face before any font that is not a
+  house face, and every code stack names ``'Kazma Arabic'``;
+- every page that loads the stylesheets loads ``fonts.css``;
+- no stylesheet, template or page script names a font of its own: a family
+  is a ``var(--font-...)`` token (or the IDE's ``--ide-cm-font``), or
+  ``inherit``;
 - a step row is prose (memory used, a thought, a status, an error) and is in
-  Kazma's sans; only a tool's output (``.step-tool``) is in the code font;
-- every code stack starts with ``'Kazma Arabic'``, the vendored IBM Plex Sans
-  Arabic limited to the Arabic letters by ``unicode-range``, so Arabic in
-  code is Kazma's face while Latin and digits fall through to the code font;
-  every sans stack carries IBM Plex Sans Arabic; and no stylesheet, template
-  or page script names a font of its own: a family is a ``var(--font-...)``
-  token (or the IDE's ``--ide-cm-font``), or ``inherit``.
+  the text face; only a tool's output (``.step-tool``) is in the code face.
 
 The behaviour, in the real page, English and Arabic:
 ``tests/e2e/test_memory_row_browser.py::test_memory_lines_and_arabic_code_are_in_kazmas_face``.
@@ -32,7 +37,10 @@ UI = "kazma-ui/kazma_ui"
 FONTS_CSS = f"{UI}/static/css/fonts.css"
 STYLESHEETS = (f"{UI}/static/css/kazma.css", f"{UI}/static/css/kazma.v5.css")
 
-#: The Arabic block every code stack must reach in Kazma's face.
+#: The faces every install ships: family -> the letters it is for.
+HOUSE_FACES = {"IBM Plex Sans Arabic": "all", "IBM Plex Mono": "all", "Kazma Arabic": "arabic"}
+
+#: The Arabic block the Arabic-only face must cover.
 ARABIC_BLOCK = "U+0600-06FF"
 
 #: A font named outside the tokens, with the reason it cannot use them.
@@ -45,21 +53,24 @@ LITERAL_FAMILY_ALLOWED = {
 _GENERIC = ("monospace", "sans-serif", "serif", "system-ui", "ui-monospace")
 
 
+def _git(*patterns: str) -> list[str]:
+    out = subprocess.run(["git", "ls-files", "--", *patterns], cwd=ROOT,
+                         capture_output=True, text=True, check=True).stdout.split()
+    return sorted(set(out))
+
+
 def _listed() -> dict[str, str]:
-    out = subprocess.run(
-        ["git", "ls-files", "--", f"{UI}/static/css/*.css", f"{UI}/templates/*.html",
-         f"{UI}/templates/**/*.html", f"{UI}/static/js/*.js", f"{UI}/static/js/**/*.js"],
-        cwd=ROOT, capture_output=True, text=True, check=True,
-    ).stdout.split()
-    files = sorted({f for f in out if not f.endswith(".min.js")})
-    return {f: (ROOT / f).read_text(encoding="utf-8").replace("\r\n", "\n") for f in files}
+    files = _git(f"{UI}/static/css/*.css", f"{UI}/templates/*.html", f"{UI}/templates/**/*.html",
+                 f"{UI}/static/js/*.js", f"{UI}/static/js/**/*.js")
+    return {f: (ROOT / f).read_text(encoding="utf-8").replace("\r\n", "\n")
+            for f in files if not f.endswith(".min.js")}
 
 
 def _no_comments(text: str) -> str:
     return re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
 
 
-# ── The Arabic face for code ───────────────────────────────────────────────
+# ── The faces ship with Kazma ──────────────────────────────────────────────
 
 
 def _covers_below_arabic(ranges: str) -> bool:
@@ -68,84 +79,143 @@ def _covers_below_arabic(ranges: str) -> bool:
     return any(int(s.replace("?", "0"), 16) < 0x0600 for s in starts)
 
 
-def arabic_face_problems(fonts_css: str, existing: set[str]) -> list[str]:
-    faces = [b for b in re.findall(r"@font-face\s*\{([^}]*)\}", _no_comments(fonts_css))
-             if re.search(r"font-family\s*:\s*['\"]Kazma Arabic['\"]", b)]
-    if not faces:
-        return ["fonts.css declares no 'Kazma Arabic' face"]
+def declared_faces(fonts_css: str) -> dict[str, list[str]]:
+    faces: dict[str, list[str]] = {}
+    for block in re.findall(r"@font-face\s*\{([^}]*)\}", _no_comments(fonts_css)):
+        fam = re.search(r"font-family\s*:\s*['\"]([^'\"]+)['\"]", block)
+        if fam:
+            faces.setdefault(fam.group(1), []).append(block)
+    return faces
+
+
+def face_problems(fonts_css: str, existing: set[str]) -> list[str]:
+    faces = declared_faces(fonts_css)
     problems = []
-    weights = set()
-    for block in faces:
-        rng = re.search(r"unicode-range\s*:\s*([^;]+)", block)
-        if not rng or ARABIC_BLOCK not in rng.group(1).upper():
-            problems.append(f"a 'Kazma Arabic' face has no unicode-range over {ARABIC_BLOCK}")
-        if rng and _covers_below_arabic(rng.group(1)):
-            problems.append(f"a 'Kazma Arabic' face covers Latin: {rng.group(1).strip()}")
-        for url in re.findall(r"url\(['\"]?/static/([^'\")]+)", block):
-            if f"{UI}/static/{url}" not in existing:
-                problems.append(f"'Kazma Arabic' src is not a vendored file: /static/{url}")
-        w = re.search(r"font-weight\s*:\s*([^;]+)", block)
-        weights |= set(re.findall(r"\d{3}", w.group(1))) if w else {"400"}
-    for need in ("400", "700"):
-        if need not in weights:
-            problems.append(f"no 'Kazma Arabic' face at weight {need}")
+    for family, letters in HOUSE_FACES.items():
+        blocks = faces.get(family)
+        if not blocks:
+            problems.append(f"fonts.css declares no {family!r} face")
+            continue
+        weights = set()
+        for block in blocks:
+            rng = re.search(r"unicode-range\s*:\s*([^;]+)", block)
+            if letters == "arabic":
+                if not rng or ARABIC_BLOCK not in rng.group(1).upper():
+                    problems.append(f"a {family!r} face has no unicode-range over {ARABIC_BLOCK}")
+                if rng and _covers_below_arabic(rng.group(1)):
+                    problems.append(f"a {family!r} face covers Latin: {rng.group(1).strip()}")
+            elif rng:
+                problems.append(f"a {family!r} face is limited to {rng.group(1).strip()}")
+            urls = re.findall(r"url\(['\"]?/static/([^'\")]+)", block)
+            if not urls:
+                problems.append(f"a {family!r} face has no /static/ source")
+            for url in urls:
+                if f"{UI}/static/{url}" not in existing:
+                    problems.append(f"{family!r} src is not a shipped file: /static/{url}")
+            w = re.search(r"font-weight\s*:\s*([^;]+)", block)
+            weights |= set(re.findall(r"\d{3}", w.group(1))) if w else {"400"}
+        for need in ("400", "700"):
+            if need not in weights:
+                problems.append(f"no {family!r} face at weight {need}")
     return problems
 
 
-def test_the_arabic_face_for_code_is_vendored_and_arabic_only():
-    fonts = subprocess.run(["git", "ls-files", "--", f"{UI}/static/fonts/"], cwd=ROOT,
-                           capture_output=True, text=True, check=True).stdout.split()
-    assert arabic_face_problems(_listed()[FONTS_CSS], set(fonts)) == []
+def _shipped() -> set[str]:
+    return set(_git(f"{UI}/static/fonts/"))
 
 
-def test_negative_control_a_face_over_latin_or_missing_is_caught():
+def test_the_house_faces_ship_with_every_install():
+    assert face_problems(_listed()[FONTS_CSS], _shipped()) == []
+
+
+def test_negative_control_a_missing_or_latin_face_is_caught():
     existing = {f"{UI}/static/fonts/IBMPlexSansArabic-Regular.ttf"}
     latin = ("@font-face { font-family: 'Kazma Arabic'; font-weight: 400 700;"
              " src: url('/static/fonts/IBMPlexSansArabic-Regular.ttf');"
              " unicode-range: U+0000-00FF, U+0600-06FF; }")
-    assert any("covers Latin" in p for p in arabic_face_problems(latin, existing))
-    assert arabic_face_problems("@font-face { font-family: 'Other'; }", existing)
-    remote = latin.replace("U+0000-00FF, ", "").replace("/static/fonts/IBMPlexSansArabic-Regular.ttf",
-                                                       "/static/fonts/Missing.ttf")
-    assert any("not a vendored file" in p for p in arabic_face_problems(remote, existing))
+    problems = face_problems(latin, existing)
+    assert any("covers Latin" in p for p in problems)
+    assert any("no 'IBM Plex Mono' face" in p for p in problems)  # code had no house face
+    remote = latin.replace("U+0000-00FF, ", "").replace("IBMPlexSansArabic-Regular.ttf", "Missing.ttf")
+    assert any("not a shipped file" in p for p in face_problems(remote, existing))
 
 
-# ── Every stack reaches Kazma's faces ──────────────────────────────────────
+# ── Every stack reaches a house face first ─────────────────────────────────
 
 _STACK = re.compile(r"(--[a-z0-9-]*font[a-z0-9-]*)\s*:\s*([^;{}]+);")
 
 
-def stack_problems(sources: dict[str, str]) -> list[str]:
+def stack_problems(sources: dict[str, str], faces: dict[str, list[str]]) -> list[str]:
+    full = {f for f, letters in HOUSE_FACES.items() if letters == "all" and f in faces}
     problems = []
     for name, text in sources.items():
         if not name.endswith((".css", ".html")):
             continue
         for prop, value in _STACK.findall(_no_comments(text)):
             families = [f.strip().strip("'\"") for f in " ".join(value.split()).split(",")]
-            last = families[-1]
-            if last not in _GENERIC:
+            if families[-1] not in _GENERIC:
                 continue  # not a stack (a size, a weight, a var() alias)
-            if last == "monospace" and families[0] != "Kazma Arabic":
-                problems.append(f"{name}: {prop} is a code stack that does not start with 'Kazma Arabic'")
-            if last in ("sans-serif", "serif") and "IBM Plex Sans Arabic" not in families:
-                problems.append(f"{name}: {prop} has no IBM Plex Sans Arabic")
+            for family in families:
+                if family in full:
+                    break
+                if family in _GENERIC:
+                    problems.append(f"{name}: {prop} reaches {family} before a shipped face")
+                    break
+                if not (family.startswith("IBM Plex") or family in HOUSE_FACES):
+                    problems.append(f"{name}: {prop} names {family!r} before a shipped face")
+                    break
+            if families[-1] == "monospace" and "Kazma Arabic" not in families:
+                problems.append(f"{name}: {prop} is a code stack without 'Kazma Arabic'")
     return problems
 
 
-def test_every_font_stack_reaches_kazmas_faces():
+def test_every_font_stack_reaches_a_house_face():
     sources = _listed()
-    found = [p for f, t in sources.items() for p, _ in _STACK.findall(_no_comments(t))
-             if p in ("--font-mono", "--font-sans", "--ide-cm-font")]
-    assert {"--font-mono", "--font-sans", "--ide-cm-font"} <= set(found)  # the reader sees them
-    assert stack_problems(sources) == []
+    found = {p for t in sources.values() for p, _ in _STACK.findall(_no_comments(t))}
+    assert {"--font-mono", "--font-sans", "--font-arabic", "--ide-cm-font"} <= found  # the reader sees them
+    assert stack_problems(sources, declared_faces(sources[FONTS_CSS])) == []
 
 
 def test_negative_control_the_old_code_stack_is_caught():
+    faces = declared_faces(_listed()[FONTS_CSS])
     old = {"x.css": ":root { --font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', monospace;"
                     " --font-sans: 'Inter', system-ui, sans-serif; }"}
-    problems = stack_problems(old)
-    assert any("--font-mono" in p for p in problems)
-    assert any("--font-sans" in p for p in problems)
+    problems = stack_problems(old, faces)
+    assert any("--font-mono names 'JetBrains Mono'" in p for p in problems), problems
+    assert any("--font-mono is a code stack without 'Kazma Arabic'" in p for p in problems), problems
+    assert any("--font-sans names 'Inter'" in p for p in problems), problems
+    bare = {"y.css": ":root { --font-mono: 'Kazma Arabic', monospace; }"}
+    assert any("reaches monospace" in p for p in stack_problems(bare, faces))
+
+
+# ── Every page loads the faces ─────────────────────────────────────────────
+
+_LINK = re.compile(r"<link[^>]+href=\"/static/css/([a-z0-9.]+\.css)")
+
+
+def page_problems(sources: dict[str, str]) -> list[str]:
+    problems = []
+    for name, text in sources.items():
+        if not name.endswith(".html"):
+            continue
+        sheets = _LINK.findall(text)
+        if "kazma.css" in sheets and ("fonts.css" not in sheets
+                                      or sheets.index("fonts.css") > sheets.index("kazma.css")):
+            problems.append(f"{name}: loads kazma.css without fonts.css before it")
+    return problems
+
+
+def test_every_page_with_the_stylesheets_loads_the_faces():
+    sources = _listed()
+    pages = [n for n, t in sources.items() if n.endswith(".html") and "kazma.css" in _LINK.findall(t)]
+    assert len(pages) >= 3, pages  # base, login, invite: the reader sees them
+    assert page_problems(sources) == []
+
+
+def test_negative_control_a_page_without_the_faces_is_caught():
+    planted = {"p.html": '<link rel="stylesheet" href="/static/css/kazma.css?v=1">'
+                         '<link rel="stylesheet" href="/static/css/fonts.css?v=1">'}
+    assert page_problems(planted) == ["p.html: loads kazma.css without fonts.css before it"]
 
 
 # ── No font named outside the tokens ───────────────────────────────────────

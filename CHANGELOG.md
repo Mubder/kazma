@@ -1,9 +1,9 @@
 # CHANGELOG
 
-## Chat page: Kazma's face in the step rows and in code (2026-12-11)
+## Web UI: Kazma's own faces for every text, code included (2026-12-11)
 
 - "Memory used" lines, thoughts, statuses and errors in a turn's steps were drawn in the code font stack, and no font in it ships with Kazma, so they showed in a plain system font (and Arabic in whatever system font had the letters). They are prose and are now in Kazma's face; only a tool's output stays in the code font.
-- Arabic in code, a tool's output, a log or the IDE is now drawn in Kazma's Arabic face (IBM Plex Sans Arabic, limited to the Arabic letters), while Latin letters and digits keep the code font. A gate holds every font stack to Kazma's faces, and no page names a font of its own.
+- Code, a tool's output, a log and the IDE were in whatever monospace font the computer had. Every Kazma now ships IBM Plex Mono (IBM's release, OFL, about 100 KB) as its code face, and draws Arabic in code in its Arabic face (IBM Plex Sans Arabic, limited to the Arabic letters), so no text in the web UI is in a system font. A gate holds that the faces ship with every install, that every font stack reaches them first, that every page loads them, and that no page names a font of its own.
 
 ## Chat page: the owner's UI notes of 9-10 December (2026-12-11)
 

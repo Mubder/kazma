@@ -262,9 +262,10 @@
      same pairing as generated documents and the Docusaurus docs. */
   --font-sans: 'IBM Plex Sans', 'IBM Plex Sans Arabic', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-arabic: 'IBM Plex Sans Arabic', 'IBM Plex Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  /* Code: 'Kazma Arabic' (fonts.css) covers only the Arabic letters, so
-     Arabic in code is Kazma's face and everything else is the code font. */
-  --font-mono: 'Kazma Arabic', 'JetBrains Mono', 'SF Mono', 'Fira Code', monospace;
+  /* Code: IBM Plex Mono, vendored (fonts.css). 'Kazma Arabic' covers only
+     the Arabic letters, so Arabic in code is Kazma's Arabic face. Before,
+     no font in this stack shipped with Kazma, so code was in a system font. */
+  --font-mono: 'Kazma Arabic', 'IBM Plex Mono', monospace;
   /* Tabular numerals on LTR only — never force Latin OT features on Arabic. */
   --font-features: 'tnum';
 
