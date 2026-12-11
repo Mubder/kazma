@@ -159,6 +159,14 @@ def _extract_pred_from_text(text: str) -> tuple[str, str] | None:
         if not _valid_obj(obj):
             continue  # try the next pattern
         return default_pred, obj
+    # An Arabic memory by the quick pass's Arabic reader, which refuses what
+    # these patterns refuse (a negation, another's statement, a question):
+    # 2026-12, "اسمي عمر" gave nothing where "My name is Omar" gave the name.
+    from kazma_core.memory.arabic_facts import extract_arabic_facts
+
+    for fact in extract_arabic_facts(t):
+        if not fact.get("reading") and _valid_obj(fact["object"]):
+            return fact["predicate"], fact["object"]
     return None
 
 

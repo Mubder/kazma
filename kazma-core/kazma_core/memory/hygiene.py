@@ -101,18 +101,29 @@ def is_blocked_belief_triple(subject: str, predicate: str = "", obj: str = "") -
     if len(pred) > 48 or " " in pred.replace("_", ""):
         return True
     low = blob.lower()
-    if any(
-        marker in low
-        for marker in (
-            "here's the honest",
-            "here is the honest",
-            "as an ai",
-            "i'm kazma",
-            "i am kazma",
-        )
-    ):
+    if any(marker in low for marker in _ASSISTANT_PROSE_EN):
         return True
-    return False
+    from kazma_core.documents.arabic import fold_for_search
+
+    folded = fold_for_search(blob)
+    return any(marker in folded for marker in _assistant_prose_ar())
+
+
+#: The assistant's own narration, English and Arabic: a model's reply read
+#: as a fact ("As an AI ...", "بصفتي ذكاء اصطناعي ..."). 2026-12: the Arabic
+#: forms passed as facts.
+_ASSISTANT_PROSE_EN = ("here's the honest", "here is the honest", "as an ai", "i'm kazma", "i am kazma")
+_ASSISTANT_PROSE_AR_RAW = ("بصفتي ذكاء اصطناعي", "كذكاء اصطناعي", "بصفتي مساعد", "أنا كاظمة", "انا كاظمه",
+                           "أنا كازما", "بكل صراحة، إليك", "إليك الإجابة الصريحة")
+_ASSISTANT_PROSE_AR: list[tuple[str, ...]] = []
+
+
+def _assistant_prose_ar() -> tuple[str, ...]:
+    if not _ASSISTANT_PROSE_AR:
+        from kazma_core.documents.arabic import fold_for_search
+
+        _ASSISTANT_PROSE_AR.append(tuple(dict.fromkeys(fold_for_search(m) for m in _ASSISTANT_PROSE_AR_RAW)))
+    return _ASSISTANT_PROSE_AR[0]
 
 
 def rebuild_beliefs_fts(conn: sqlite3.Connection) -> bool:

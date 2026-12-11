@@ -102,6 +102,8 @@ __all__ = [
     "end_every_chat_run",
     "end_person_runs",
     "end_space_runs",
+    "end_thread_gates",
+    "fate_words",
 ]
 
 logger = logging.getLogger(__name__)
@@ -463,6 +465,21 @@ def _end_gates(thread_id: str, outcome: str, reason: str = "", *,
         if fate:
             fates.append(fate)
     return fates
+
+
+def fate_words() -> dict[str, str]:
+    """Each gate fate in Arabic and English (:func:`_fate_words`): the words
+    a gate ended by another writer keeps as its message."""
+    return _fate_words()
+
+
+def end_thread_gates(thread_id: str, *, reason: str, outcome: str = GATE_OUTCOME) -> list[str]:
+    """End *thread_id*'s chat gates for *reason* (:data:`REASONS`), each from
+    the state it is in (:func:`_end_gates`), and nothing else of the chat:
+    the cards of a person who may no longer act in its space, closed while
+    the chat stays (``kazma_ui.departed_cards``, 2026-12). The fates of the
+    gates this call ended. Blocking (the gate registry)."""
+    return _end_gates(thread_id, outcome, _checked(reason))
 
 
 def _telling(fates: list[str]) -> str:

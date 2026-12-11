@@ -381,7 +381,11 @@ async def x_generate(body: _XGenerateBody) -> JSONResponse:
         result = await draft_posts(body.brief, count=body.count, subject_id=body.subject_id)
         store = await asyncio.to_thread(get_artifact_store)
         reviews = [{**review, "models": list(result.models)} for review in result.reviews]
-        saved = await asyncio.to_thread(store.save_proposal, tenant, "", "x_posts", list(result.drafts), reviews=reviews)
+        # The person's own brief and the operator's policy and reference
+        # documents: no outside text, so the drafts' stamp is empty
+        # (memory.outside_source.note_stamp, 2026-12).
+        saved = await asyncio.to_thread(store.save_proposal, tenant, "", "x_posts", list(result.drafts),
+                                        reviews=reviews, outside=[])
         return JSONResponse({"ok": True, "proposal": saved, "models": list(result.models),
                              "review_required": True, "subject_id": result.subject_id, "usage": result.usage,
                              "references": list(result.references)})

@@ -31,8 +31,9 @@ from types import MappingProxyType
 
 from kazma_core.documents.arabic import fold_for_search
 
-__all__ = ["PREFIX_LEAVES", "asked_forms", "content_terms", "coverage", "mentions", "normalised_once",
-           "normalised_word", "search_terms", "without_prefix", "word_term"]
+__all__ = ["PREFIX_LEAVES", "any_word_match", "asked_forms", "closed_word", "closed_words_apart", "content_terms",
+           "coverage", "mentions", "normalised_once", "normalised_word", "search_terms", "without_prefix",
+           "word_term"]
 
 #: A word: letters and digits, hyphen-joined ("wi-fi", "zx4-91q") -- an
 #: underscore separates, as it does in the full-text index, so a slug like
@@ -47,14 +48,16 @@ _EN_STOPWORDS = frozenset(
     shall may might must not no yes any some all each every just also too very really much many
     more most less least than please tell know say said get got go going gone let now still yet
     ever again one ones thing things something anything nothing way it's i'm i've i'd isn't don't
-    doesn't didn't won't can't what's where's when's who's""".split()
+    doesn't didn't won't can't what's where's when's who's
+    while during because until though although whether upon onto via""".split()
 )
 _AR_STOPWORDS_RAW = """في من على الى إلى عن مع هذا هذه ذلك تلك التي الذي اللي هو هي هم انا أنا انت أنت
 نحن و او أو ثم شنو وش ايش إيش شلون كيف متى وين أين اين ليش لماذا هل ما ماذا كم حق حقي حقك يا لي
 لك له لها عند عندي كان كانت يكون تكون بين قبل بعد كل بس شي شيء فيه فيها منه منها اي أي
 يمكن يمكنني يمكنك يمكنه يمكننا بامكاني بامكانك قمت قام قامت بما عليه عليها عليهم عنه عنها عنهم
 معه معها معهم لدي لديك لديه لديها لدينا كنت كنا كانوا انك انه انها انني انهم ان حيث
-ذو ذات منذ مجرد قد لقد سوف أيضا ايضا تقدر شو"""
+ذو ذات منذ مجرد قد لقد سوف أيضا ايضا تقدر شو
+خلال أثناء عشان علشان لأن لكن ولكن حتى كذا يعني هذي هاذي هذول هذولا ولا لما بينما عندما لدى"""
 #: The last three lines (C3 of the recall fixes plan, 2026-12-02): Modern
 #: Standard Arabic's function words -- "can you", "did" (قمتُ بـ), "with
 #: what", a preposition with its pronoun, "have" (لدي, the twin of عندي),
@@ -66,6 +69,12 @@ _AR_STOPWORDS_RAW = """في من على الى إلى عن مع هذا هذه ذ
 #: "بها" (the memory says them too), and "إذا" (the Knowledge benchmark's
 #: words-only lane showed one more chunk for "متى يذكّر النظام العميل إذا ما
 #: دفع؟"). Written folded where the fold changes a word ("ان" is أن and إن).
+#: The last line of each list (2026-12): conjunctions and the words that
+#: join a clause -- "while", "during", "because", "until"; "خلال", "أثناء",
+#: "عشان", "لأن", "لكن", "حتى", "يعني", "هذي", "ولا", "لما" -- counted as
+#: content words, so a long question's common words held as much of it as
+#: the rare name it asked about, and a memory holding only that name fell
+#: under the half a words-only search needs.
 _AR_STOPWORDS = frozenset(fold_for_search(w) for w in _AR_STOPWORDS_RAW.split())
 #: Arabic writes the article onto the word, and a conjunction (و ف) and a
 #: preposition (ب ك ل) onto that: "وبالقهوة" is "and with the coffee". The
@@ -211,6 +220,30 @@ def search_terms(text: str, *, asked: str = "", names: Collection[str] = ()) -> 
         spelled += (raw.strip("-_"), term)
         then_forms += (variant for form in sorted(forms.get(term, ())) for variant in (_as_written(raw, form), form))
     return [spelling for spelling in dict.fromkeys((*spelled, *then_forms)) if len(spelling) >= 2]
+
+
+def any_word_match(text: str) -> str:
+    """An FTS5 expression for a search box that lists what holds ANY word of
+    *text*: its content words (:func:`search_terms`: the stopwords of both
+    languages dropped), each in its spellings, quoted, OR-joined; "" when it
+    holds none (the caller then reads what was typed as written).
+
+    2026-12 (found on the live install): the Memory page's facts and things
+    ORed every typed word, "by", "the", "في" and "من" too, so a search for
+    "the book by Tolkien" listed every fact that says "the" and the one
+    about Tolkien was lost among them. The words typed as an operator wrote
+    them, no question's forms (``asked=""``). Words typed as one
+    ("user_memory_system", an id) are one thing: a phrase of all of them, as
+    ``word_search.Asked`` reads them, never each word alone ("user" is the
+    subject of every fact)."""
+    words: list[str] = []
+    for piece in (text or "").split():
+        joined = _TOKEN.findall(piece.lower())
+        if "_" in piece and len(joined) > 1:
+            words.append(" ".join(joined))
+        else:
+            words += search_terms(piece, asked="")
+    return " OR ".join(f'"{w}"' for w in dict.fromkeys(w.replace('"', "") for w in words) if w)
 
 
 def _as_written(word: str, form: str) -> str:
@@ -426,6 +459,80 @@ def proclitic(word: str) -> str:
     if without_prefix("ب" + word, "ب"):
         return f"(?:{_AR_ARTICLE}|{_AR_LETTER})?"
     return f"{_AR_ARTICLE}?"
+
+
+#: What a word of a closed list may be written behind, outermost first: "and"
+#: or "so" (و ف), then a preposition (ب ك ل) or the article with one ("بال",
+#: "كال", "لل" -- "to the" -- and "ال" itself).
+_CLOSED_AND = ("و", "ف")
+_CLOSED_ARTICLES = (("بال", "ب"), ("كال", "ك"), ("لل", "ل"), ("ال", ""))
+_CLOSED_PREPOSITIONS = frozenset("بكل")
+#: The fewest letters left after the article: the article makes a noun of a
+#: word of three ("بالأمس" is "أمس"), as :func:`proclitic` reads a memory's.
+_CLOSED_AFTER_ARTICLE = 3
+#: A run of these before digits is written apart from them: "بـ2025",
+#: "و٣" -- no Arabic word holds a digit.
+_BEFORE_DIGITS = frozenset({"و", "ف", "ب", "ل", "وب", "فب", "ول", "فل"})
+_LETTERS_THEN_DIGITS = re.compile(r"([^\W\d_]+)(\d+)")
+_WORD_RUN = re.compile(r"\w+")
+
+
+def closed_word(word: str, words: Collection[str]) -> tuple[str, str]:
+    """*word* (folded) read as a word of the closed list *words* (folded):
+    ``(the letters written before it, the word of the list)``; ``("", word)``
+    when it is one as written, ``("", "")`` when it is none.
+
+    The one reader of a closed list's word behind its prefixes (2026-12):
+    the time, count, follow-up and small-talk words each held their own
+    literals, so "بالأمس", "وفي أكتوبر", "فوين" and "وشكراً" read nothing
+    where "أمس", "في أكتوبر", "ووين" and "شكراً" did. "and"/"so" before
+    any word of the list ("وفي", "فكم"); the article with a preposition
+    before one of three letters or more, the list's word with its article or
+    without ("بالأسبوع" is "الأسبوع", "بالأمس" is "أمس"); a bare preposition
+    by the one rule for an open word (:func:`without_prefix`: "باكتوبر" is
+    "اكتوبر", "لامس" (touched) is no "امس", "باب" no "اب"). A word the list
+    holds as written stays itself ("بكره" is tomorrow, never "كره")."""
+    if not word or word in words:
+        return ("", word) if word else ("", "")
+    for conj in ("", *_CLOSED_AND):
+        if not word.startswith(conj):
+            continue
+        rest = word[len(conj):]
+        if conj and len(rest) >= 2 and rest in words:
+            return conj, rest
+        for article, before in _CLOSED_ARTICLES:
+            stem = rest[len(article):] if rest.startswith(article) else ""
+            if len(stem) >= _CLOSED_AFTER_ARTICLE:
+                if "ال" + stem in words:
+                    return conj + before, "ال" + stem
+                if stem in words:
+                    return conj + before, stem
+        bare = without_prefix(rest, _CLOSED_PREPOSITIONS)
+        if bare and bare in words:
+            return conj + rest[:1], bare
+    return "", ""
+
+
+def closed_words_apart(text: str, words: Collection[str]) -> str:
+    """*text* (folded) with each word that is a word of *words* behind its
+    prefixes (:func:`closed_word`) written as its prefixes, each a word of
+    its own, and the list's word: "بالأسبوع الماضي" is "ب الاسبوع الماضي",
+    "وفي أكتوبر" is "و في اكتوبر", "بـ2025" is "ب 2025". A reader whose
+    patterns look for the list's words (and "ب" as "in") then reads them
+    behind any prefix -- one reader in front of the word tests, no second
+    literal per prefix."""
+    if not text:
+        return text or ""
+
+    def apart(m: re.Match[str]) -> str:
+        token = m.group(0)
+        digits = _LETTERS_THEN_DIGITS.fullmatch(token)
+        if digits and digits.group(1) in _BEFORE_DIGITS:
+            return " ".join((*digits.group(1), digits.group(2)))
+        before, word = closed_word(token, words)
+        return " ".join((*before, word)) if word and word != token else token
+
+    return _WORD_RUN.sub(apart, text)
 
 
 #: The one-letter preposition a question's Arabic word may be written with

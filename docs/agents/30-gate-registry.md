@@ -456,6 +456,12 @@ the origin chat without denying the card. Only after `approval_wait_hours`
 does today's auto-deny expiry run and stop the task (`approval_expired`). With
 `agent.task_runtime.enabled` off, the 30-minute TTL and immediate auto-deny
 behaviour are unchanged. Gate: `tests/test_long_runs_stage3c_approvals_parking.py`.
+A card whose asker may no longer act in its space is never parked (2026-12):
+the watchdog closes it on its first pass as a denial nobody pressed
+(`record_gate_decision(decision="departed")`, actor `kazma:asker_left`, the
+gate ended with `ended_reason` `asker_left`) and stops the task; no person's
+answer is carried out on it (section 70 (6) and (7),
+`tests/test_departed_cards_close.py`).
 The origin chat is written with the task's first save, from the turn that
 made it (`task_ledger._first_origin`, from the platform and chat the tool
 worker binds; a web task's is `{"platform": "web"}` and tells no chat app):

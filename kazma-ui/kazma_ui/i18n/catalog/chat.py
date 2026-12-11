@@ -52,6 +52,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لم تتم الموافقة على شيء: يجب أن تحدد الموافقة البطاقة التي تجيب عنها. وافق من البطاقة نفسها.",
         "en": "Nothing was approved: an approval must name the card it answers. Approve on the card itself.",
     },
+    # An answer to a card whose person can no longer act in its space
+    # (/api/approve's 409 ``asker_left``, 2026-12): it would have resumed their
+    # turn as them. Nobody answers it; Kazma closes it as denied.
+    "chat.approve_asker_left": {
+        "ar": ("لا يمكن الإجابة عن طلب الموافقة هذا: صاحبه ({name}) لم يعد قادرًا على العمل في هذه المساحة. "
+               "أغلقه Kazma مرفوضًا، ولم يُنفَّذ شيء مما طلبه."),
+        "en": ("This approval cannot be answered: the person it is for ({name}) can no longer act in this "
+               "space. Kazma closed it as denied, and nothing it asked for ran."),
+    },
     # Arguments with characters that are not drawn or that change the order
     # text is drawn in (bidi controls): each is shown as a mark on the card.
     "chat.hitl_hidden_marks": {
@@ -208,8 +217,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Don't remember this chat?",
     },
     "chat.memory_off_body": {
-        "ar": "يتوقف Kazma عن تذكر الرسائل الجديدة في هذه المحادثة، وينسى ما يتذكره منها الآن. المحادثة نفسها تبقى كما هي.",
-        "en": "Kazma stops remembering new messages in this chat, and forgets what it already remembers from it. The chat itself stays as it is.",
+        "ar": "يتوقف Kazma عن تذكر الرسائل الجديدة في هذه المحادثة ولا يستعمل ذاكرته فيها، وينسى ما يتذكره منها الآن. المحادثة نفسها تبقى كما هي.",
+        "en": "Kazma stops remembering new messages in this chat and does not use its memory in it, and forgets what it already remembers from it. The chat itself stays as it is.",
     },
     "chat.memory_off_confirm": {
         "ar": "لا تتذكر",

@@ -158,3 +158,20 @@ is the reasoning setting below plus the tool count per turn (open).
   attention" until it is gone. Gate for 11 and 12:
   `tests/test_dependency_notices_reach_the_owner.py`.
 
+- **The paired-languages gate sees inside a module** (2026-12). A module
+  paired once passed with forty English lists and nine pairs, and a memory
+  module with no Arabic at all was invisible. Now
+  `tests/test_paired_languages.py` also fails on an English table (a name
+  with an `EN` part) with no Arabic twin by name (`_AR`, `_AR_RAW`,
+  `_AR_RE`) and no declared place for its Arabic side (`EN_WITHOUT_AR`,
+  with `own_words`' `EN_ONLY`), and on a memory module that reads English
+  words (an alternation of three, or three phrases) with no Arabic and no
+  pair (`ENGLISH_ONLY_MEMORY`). It found three English-only readers, now
+  paired: the quota-reset line (`current_facts`), the V1 migration's fact
+  reader (`backfill_v2`, through the Arabic quick pass) and the
+  assistant-prose filter (`hygiene`). A table of statement shapes (said,
+  denied, past, wished, to come, another's, asked; behind "and", with
+  vowel marks, with Arabic digits) runs through the quick fact pass, the
+  remember and forget requests and the asker reading in both languages,
+  each answer named (`SHAPES`; the quick pass with Arabic tense and
+  negation unread is the control).

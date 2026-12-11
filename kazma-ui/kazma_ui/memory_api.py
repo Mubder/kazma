@@ -10,7 +10,6 @@ import asyncio
 import json
 import logging
 import os
-import re
 import sqlite3
 import time
 import uuid
@@ -166,20 +165,19 @@ def _consume_undo(token: str) -> dict[str, Any] | None:
 
 
 def _fts_match_expr(text: str) -> str:
-    """Build a safe FTS5 MATCH expression (word tokens OR-joined).
+    """Build a safe FTS5 MATCH expression (content words OR-joined).
 
     Words split where the index splits them (``unicode61``: at anything but a
     letter or a digit, the underscore included). Until 2026-10-03 each
     space-separated part had its other characters dropped, so an entity's own
     id, ``kazma_ai_admin``, became the one token ``kazmaaiadmin``, which no
-    row holds. Returns "" when no usable tokens remain (the caller then falls
-    back to LIKE).
+    row holds. A common word ("the", "of", "في") is no word to find a thing
+    by (``query_terms.any_word_match``, 2026-12). Returns "" when no content
+    word remains (the caller then reads the query as written).
     """
-    toks: list[str] = []
-    for tok in re.findall(r"[^\W_]+", (text or "").lower()):
-        if len(tok) >= 2 and tok not in toks:
-            toks.append(tok)
-    return " OR ".join(toks)
+    from kazma_core.memory.query_terms import any_word_match
+
+    return any_word_match(text)
 
 
 #: SQL for the outer ``entities e`` row's merge target ('' when it is none).

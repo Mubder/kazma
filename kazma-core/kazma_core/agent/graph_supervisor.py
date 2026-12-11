@@ -183,6 +183,27 @@ def _last_tool_tests_failed(messages: list[Any]) -> bool:
     return False
 
 
+def _chat_kept_out_of_memory(state: Any) -> bool:
+    """Whether the turn's chat is kept out of memory (the chat's Memory
+    menu, ``/memory off``): such a chat neither remembers nor recalls
+    (2026-12). Blocking (the forget ledger): the caller runs it off the loop.
+    A keep-out that cannot be read is taken as one -- nothing is recalled --
+    and said at WARNING."""
+    import sqlite3
+
+    thread = str(state.get("thread_id") or "")
+    if not thread:
+        return False
+    from kazma_core.memory.forget import chat_remembered
+
+    try:
+        return not chat_remembered(thread, tenant_id=space_of_state(state))
+    except (sqlite3.Error, OSError):
+        logger.warning("[Supervisor] whether this chat is kept out of memory could not be read: nothing is "
+                       "recalled this turn", exc_info=True)
+        return True
+
+
 def _recall_turn_key(state: Any, messages: list[Any]) -> str | None:
     """The turn's recall-record key (``recall_records.turn_key``; pure: no
     I/O); None with no thread."""
@@ -1308,11 +1329,19 @@ async def supervisor_node(
             list(intent_patch.get("hard_constraints") or []),
         )
 
+    # A chat the user keeps out of memory neither remembers nor recalls
+    # (2026-12): no recall note and no past chats' excerpt. Live, such a chat
+    # recalled, and a recalled page made its every action ask.
+    _kept_out = False
+    if _per_turn_on and iteration == 0 and last_user_content and not _suppress_recall:
+        _kept_out = await asyncio.to_thread(_chat_kept_out_of_memory, state)
+
     if (
         _per_turn_on
         and iteration == 0
         and last_user_content
         and not _suppress_recall
+        and not _kept_out
     ):
         # ── V2 cognitive recall (single memory stack) ─────────────────
         # Suppressed on topic-shift / audit_only so prior radiology/ZCode

@@ -52,6 +52,7 @@ __all__ = [
     "close",
     "decide_from_button",
     "decide_from_web",
+    "departed_refusal",
     "describe",
     "get",
     "open_request",
@@ -461,12 +462,35 @@ def decide_from_web(approval_id: str, approved: bool, *, actor: str) -> bool | N
     return _resolve_reported(approval_id, approved, actor=actor, platform="web")
 
 
+def departed_refusal(approval_id: str) -> str | None:
+    """Why no person's answer to this request may be carried out
+    (``spaces.approvals.resume_refusal`` on the request's space and asker,
+    2026-12): ``asker_left`` when the person whose task asked may no longer
+    act in its space -- an answer would let their worker go on as them;
+    ``identity_unavailable`` when that cannot be read. None when it may, and
+    always while Spaces is not enforced (nothing is read then). Kazma decides
+    such a request ``denied`` itself (``kazma_ui.departed_cards``). Blocking."""
+    from kazma_core.spaces.approvals import resume_refusal
+    from kazma_core.spaces.scope import spaces_enforced
+
+    if not spaces_enforced():
+        return None
+    space, asker = whose(approval_id)
+    return resume_refusal(space, asker or None)
+
+
 def _resolve_reported(approval_id: str, approved: bool, *, actor: str, platform: str) -> bool | None:
     """:func:`resolve`, saying when the decision could not be recorded (Swarm
     audit SW-S15: the adapters swallowed it -- the human pressed a button, the
     request stayed pending and timed out, and nothing said why). None when it
-    could not be recorded."""
+    could not be recorded. A request of a person who may no longer act in its
+    space is decided by nobody's press (:func:`departed_refusal`)."""
     try:
+        departed = departed_refusal(approval_id)
+        if departed:
+            logger.warning("[SwarmApproval] %s's %s on request %s (%s) refused: %s", actor or "someone",
+                           "Approve" if approved else "Deny", approval_id, platform or "?", departed)
+            return False
         if platform != "web" and not _a_chat_button_may_decide(approval_id):
             # The chat apps' cards are the owner's (stage 1): a button on
             # one never answers someone else's request (decision N4).

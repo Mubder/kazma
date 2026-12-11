@@ -541,13 +541,12 @@ def register_memory_routes(self: Any) -> None:
         from kazma_core.memory import word_search
 
         def _match_expr(text: str) -> str:
-            """Safe FTS5 MATCH expression (alphanumeric tokens OR-joined)."""
-            toks = []
-            for part in text.lower().replace("-", " ").split():
-                cleaned = "".join(c for c in part if c.isalnum())
-                if len(cleaned) >= 2 and cleaned not in toks:
-                    toks.append(cleaned)
-            return " OR ".join(toks)
+            """Safe FTS5 MATCH expression: the content words OR-joined, a
+            common word ("by", "the", "من") none of them
+            (``query_terms.any_word_match``, 2026-12)."""
+            from kazma_core.memory.query_terms import any_word_match
+
+            return any_word_match(text)
 
         conn = None
         try:

@@ -241,22 +241,27 @@ def _persons_binding(task_type: str, tenant: str, person: str) -> TaskBinding:
     """A turn's task bound to the person it was for (Spaces S2-05/S2-07
     second review): their models and their limit apply to its model calls,
     which wait while they are disabled or past their daily limit. A person
-    who left the space: the model's work is not run for them, the rest is
-    Kazma's own work for the space (their message stays remembered, N36)."""
-    from kazma_core.spaces.identity import AskerLeft, acting_account, disabled_accounts, work_scope
+    who may no longer act in the space (taken out, deleted, the space being
+    erased; ``identity.work_scope``, the one rule): the model's work is not
+    run for them, the rest is Kazma's own work for the space (their message
+    stays remembered, N36). A disabled person's other tasks run as them, as
+    before."""
+    from kazma_core.spaces.identity import AskerDisabled, AskerLeft, acting_account, work_scope
 
     try:
         found = work_scope(tenant, person)
-    except AskerLeft:
+    except AskerDisabled:
         if task_type in _PERSON_MODEL_TASKS:
-            return TaskBinding(dropped="the person this turn was for is no longer in its space")
+            return TaskBinding(wait="the person this turn was for is disabled")
+        return TaskBinding(space=tenant, asker=person)
+    except AskerLeft as left:
+        if task_type in _PERSON_MODEL_TASKS:
+            return TaskBinding(dropped=f"the person this turn was for may no longer act in its space ({left.why})")
         return TaskBinding(space=tenant, asker=acting_account(tenant))
     if found is None:
         return TaskBinding(space=tenant, asker=acting_account(tenant))
     space, asker = found
     if task_type in _PERSON_MODEL_TASKS:
-        if asker in disabled_accounts():
-            return TaskBinding(wait="the person this turn was for is disabled")
         from kazma_core.spaces.daily_limits import verdict
 
         day = verdict(asker)
