@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## Documents: an upload's malware scan takes milliseconds, through ClamAV's daemon (2026-12-12)
+
+- A tiny document upload took about 35 seconds on the live install (6 Dec): every scan ran `clamscan`, which loads ClamAV's whole signature database before it looks at the file, and each upload is scanned twice (at intake and when its job runs). Kazma now sends the file to ClamAV's daemon (`clamd`) when it answers, and a small file's scan takes a few milliseconds (3.7 ms median through the whole upload path on the dev PC, against 7.4-11 s with `clamscan` there).
+- Kazma finds the daemon from its `clamd.conf`: a local socket on Linux and macOS, else a port on this machine's loopback. A daemon configured on another machine's address is never sent a document.
+- When the daemon cannot be reached, or a file is larger than its stream limit, the scan is `clamscan`'s as before. A daemon that was reached and gave no verdict (an error, a timeout, an answer Kazma does not know) is a scanner error, never "clean": a required scan holds the upload, as any scanner error does.
+- `kazma setup system` now sets the daemon up: on Windows its `clamd.conf` from ClamAV's sample (127.0.0.1:3310) and the `clamd` service, started with Windows (from an elevated terminal); on Debian and Ubuntu the `clamav-daemon` service, on Fedora `clamd@scan`; then it waits until the daemon answers. `--check` and `kazma doctor` say whether it answers. macOS is not set up and scans as before.
+- Each scan's verdict, route (daemon or `clamscan`) and time are logged with the job it is for, never the file's text. An upload scanned the slow way is said once, as an alert and an open problem with its fix ("Uploads take the slow malware scan"), and so appears in a problem report; it leaves when a scan goes through the daemon.
+- Every malware scan in Kazma (uploads, the hourly test scan, setup's check) now goes through one function, and a new gate fails when a scan is run anywhere else.
+
 ## Security: a vault pointer names a secret only where Kazma wrote it, beside the settings store too (2026-12-11)
 
 - MCP servers: a server whose key, header or token was typed as a `vault://` pointer to another secret (the install's provider key, a mail sign-in) was given that secret: saving copied it into the server's own key, and starting or testing the server (the Add Server modal's Test too) sent it, as an environment variable or a header to the server's address. The server list is kept as one text, so the settings store's rule never saw a pointer inside it. Now only an MCP server's own secret is copied or read: any other pointer is refused when the server is saved, is dropped (with a warning) from a list kept before, and stops the server at start, saying which field, in the reader's language. Copying another MCP server's key still works.

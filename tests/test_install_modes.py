@@ -397,13 +397,29 @@ class Box:
         (self.clamav_home / "conf_examples").mkdir(parents=True)
         (self.clamav_home / "conf_examples" / "freshclam.conf.sample").write_text(
             "# Comment or remove the line below.\nExample\nDatabaseMirror database.clamav.net\n", encoding="utf-8")
+        # Its daemon as winget leaves it: a sample, no service (setup makes the
+        # configuration, registers the service and starts it).
+        (self.clamav_home / "conf_examples" / "clamd.conf.sample").write_text(
+            "# Comment or remove the line below.\nExample\nTCPSocket 3310\nTCPAddr localhost\n", encoding="utf-8")
+        self.clamd_service = self.clamd_running = False
 
     def clamav_layout(self):
         from kazma_core.host_programs import ClamavLayout
 
         home = self.clamav_home
         return ClamavLayout(home / "freshclam.conf", home / "conf_examples" / "freshclam.conf.sample",
-                            home / "database", True, self.which("clamscan"), self.which("freshclam"))
+                            home / "database", True, self.which("clamscan"), self.which("freshclam"),
+                            home / "clamd.conf", home / "conf_examples" / "clamd.conf.sample",
+                            self.which("clamd"))
+
+    def clamd_state(self, layout):
+        """The daemon as ``sd.clamd_state`` would find it (no socket opened)."""
+        from kazma_core.host_programs import clamd_address
+
+        address, why = clamd_address(layout, os_name="windows")
+        answers = address is not None and self.clamd_running
+        return sd.ClamdState(address, answers, self.clamd_service, why if address is None else
+                             ("" if answers else "no clamd answers"))
 
     def engine_check(self):
         from kazma_core.container_engine_setup import EngineCheck
@@ -445,6 +461,7 @@ class Box:
 
     def which(self, name):
         found = {"tesseract": self.langs is not None, "clamscan": self.clam, "freshclam": self.clam,
+                 "clamd": self.clam,
                  "node": self.node, "npx": self.node, "uv": True}.get(name)
         return f"C:/bin/{name}.exe" if found else None
 
@@ -454,6 +471,7 @@ class Box:
                 "vcruntime": lambda: self.vcruntime,
                 "house_font": self.house_font,
                 "clamav": self.clamav_layout,
+                "clamd": self.clamd_state,
                 "engine": self.engine_check,
                 "engine_action": self.engine_action,
                 "shutdown_service": lambda: self.shutdown_service,
@@ -490,6 +508,14 @@ class Box:
             fresh = self.clamav_layout().signature_files()
             return done(0, "ClamAV 1.5.5/27840/" + time.ctime(time.time() - 3600) + "\n" if fresh
                         else "ClamAV 1.5.5\n")
+        if name == "clamd" and "--install-service" in argv:
+            self.clamd_service = True
+            return done()
+        if argv[:2] == ["sc", "query"]:
+            return done(0 if self.clamd_service else 1060)
+        if argv[:2] == ["sc", "start"]:
+            self.clamd_running = self.clamd_service
+            return done(0 if self.clamd_service else 1060)
         if name == "freshclam":
             (self.clamav_home / "database").mkdir(exist_ok=True)
             (self.clamav_home / "database" / "daily.cvd").write_bytes(b"x")

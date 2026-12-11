@@ -764,13 +764,47 @@ changes without a restart.
 ### What each scan costs
 
 Without a `clamd`, every scan runs `clamscan`, which loads the whole
-signature database first: 6.5-7 s for any upload on the live install
-(readiness: `malware.per_scan_load: true`). Kazma uses `clamdscan` only when a
-`clamd` answers its ping (`malware.daemon: true`); the daemon keeps the
-signatures loaded (about 1 GB of memory) and a scan takes well under a
-second. Run `clamd` as a service of the machine to trade that memory for the
-wait; `clamdscan` on the PATH with no daemon answering is never used (it
-cannot scan).
+signature database first: 7-35 s for any upload (7.4 s warm on a desktop,
+about 35 s on the live install on 6 Dec 2026), and each upload is scanned
+twice, at intake and again when its job runs (readiness:
+`malware.per_scan_load: true`). With ClamAV's daemon answering
+(`malware.daemon: true`, `scanner: clamd`), Kazma sends the file's bytes to
+it over its INSTREAM command and a small file's scan takes a few
+milliseconds (3.7 ms median through the whole upload path, measured on the
+dev PC); the daemon keeps the signatures loaded (about 1 GB of memory) and
+reloads them after freshclam updates them (`SelfCheck`, every 10 minutes).
+
+Kazma finds the daemon from its `clamd.conf` (Windows: in ClamAV's install
+folder; Debian `/etc/clamav/clamd.conf`; Fedora `/etc/clamd.d/scan.conf`;
+Homebrew `<prefix>/etc/clamav/clamd.conf`): a `LocalSocket` on Linux and
+macOS, else a `TCPSocket` on the loopback. A `TCPAddr` that is not this
+machine's loopback is never used: document bytes stay on this machine.
+
+`kazma setup system` sets the daemon up, on Windows and Linux:
+
+- Windows (elevated terminal): `clamd.conf` from the sample (no `Example`
+  line, `TCPSocket 3310`, `TCPAddr 127.0.0.1`, the signature folder freshclam
+  fills, `StreamMaxLength 400M`, a log beside it), then
+  `clamd.exe --install-service`, `sc config clamd start= auto`,
+  `sc start clamd`, and a wait until it answers.
+- Debian/Ubuntu: the `clamav-daemon` package and
+  `systemctl enable --now clamav-daemon`. Fedora: the `clamd` package, its
+  `scan.conf` set to listen on 127.0.0.1:3310, and
+  `systemctl enable --now clamd@scan`.
+- macOS: not set up; each scan loads the signatures, as before.
+
+`kazma setup system --check` and `kazma doctor` say whether the daemon
+answers ("clamd answers at 127.0.0.1:3310", or "no clamd scans uploads" with
+why and the fix). When the daemon cannot be reached at scan time, or a file
+is larger than its `StreamMaxLength`, the scan is `clamscan`'s, as before.
+A daemon that was reached and gave no verdict (an `ERROR` answer, a
+timeout, an answer Kazma does not know) is a scanner error, never "clean":
+a required scan holds the upload as any scanner error does. Each scan logs
+its verdict, route (`clamd` or `clamscan`) and time with the job it is for
+(`[documents.malware] job <id>: clean via clamd in 4 ms`), never the file's
+text. An upload scanned the slow way raises `documents.malware_scan_slow`
+once (an alert and an open problem on the Dashboard, and so in a problem
+report), with the fix; it leaves when a scan goes through the daemon.
 
 ---
 
@@ -981,7 +1015,8 @@ Always read `GET /api/documents/ops/readiness`:
   "multi_replica": true,
   "degraded_reasons": [],
   "policy": { "mode": "live", "restart_required": false, "pending_restart": {} },
-  "malware": { "available": true, "scanner": "clamscan", "daemon": false, "per_scan_load": true,
+  "malware": { "available": true, "scanner": "clamd", "daemon": true, "clamd": "127.0.0.1:3310",
+               "per_scan_load": false,
                "signatures": { "built": "2026-11-02T03:27:06", "age_days": 0.4, "stale": false },
                "mode": "auto", "fail_closed": false },
   "worker_isolation": { "mode": "process", "ready": true, "hostile_document_profile": "unqualified" },

@@ -945,7 +945,8 @@ def _run_planned(item: PlannedStep, machine: Machine, env_path: Path, log) -> tu
         step = type(step)(step.title, tuple(argv), admin=step.admin)
     if step.action or step.dep:
         return run_system_step(step, which=machine.which, run=machine.run, log=log,
-                               house_font=machine.finders.get("house_font"), clamav=machine.finders.get("clamav"))
+                               house_font=machine.finders.get("house_font"), clamav=machine.finders.get("clamav"),
+                               clamd=machine.finders.get("clamd"))
     return _run_step(step, [], run=machine.run, cwd=item.cwd, log=log)
 
 

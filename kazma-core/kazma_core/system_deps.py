@@ -12,7 +12,11 @@ One table per package manager (:data:`PACKAGES`); Postgres is
 the Arabic and English models are downloaded from a pinned release and
 checked against their SHA-256 (:data:`TESSDATA`). The malware signatures get
 a daily refresh of their own: a scheduled task (Windows), a launchd job
-(macOS), the distribution's freshclam service (Linux). Nothing is installed
+(macOS), the distribution's freshclam service (Linux). ClamAV's daemon
+(clamd) keeps the signatures loaded, so an upload's scan takes milliseconds
+instead of loading the whole database each time (7-35 s, the live install,
+6 Dec 2026): setup configures it and runs it as a service on Windows and
+Linux (:data:`CLAMD_SERVICE`, :func:`write_clamd_conf`). Nothing is installed
 without the owner's yes (``-y`` for a scripted install), and a second run
 changes nothing.
 """
@@ -32,10 +36,11 @@ from typing import Any
 from kazma_core import host_programs
 from kazma_core.postgres_service import Platform, Step
 
-__all__ = ["DEPENDENCIES", "PACKAGES", "TESSDATA", "DepState", "DockerReadiness", "RefreshState", "check_all",
-           "docker_readiness", "fetch_tessdata", "freshclam_agent_plist", "freshclam_refresh_state",
-           "install_plan", "installs_package", "needed_here", "package_is_in", "record_system",
-           "refresh_signatures_now", "tessdata_folder", "write_freshclam_conf"]
+__all__ = ["CLAMD_SERVICE", "DEPENDENCIES", "PACKAGES", "TESSDATA", "ClamdState", "DepState", "DockerReadiness",
+           "RefreshState", "check_all", "clamd_state", "docker_readiness", "fetch_tessdata", "freshclam_agent_plist",
+           "freshclam_refresh_state", "install_plan", "installs_package", "needed_here", "package_is_in",
+           "record_system", "refresh_signatures_now", "tessdata_folder", "wait_for_clamd", "write_clamd_conf",
+           "write_freshclam_conf"]
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -80,7 +85,7 @@ PACKAGES: dict[str, dict[str, tuple[str, ...] | None]] = {
         "vcruntime": None,
         "ocr": ("tesseract-ocr", "tesseract-ocr-ara", "tesseract-ocr-eng"),
         "office": ("libreoffice-writer",),
-        "malware": ("clamav", "clamav-freshclam"),
+        "malware": ("clamav", "clamav-freshclam", "clamav-daemon"),
         "fonts": ("fonts-noto-core",),
         "node": ("nodejs", "npm"),
         "docker": ("docker.io",),
@@ -89,7 +94,7 @@ PACKAGES: dict[str, dict[str, tuple[str, ...] | None]] = {
         "vcruntime": None,
         "ocr": ("tesseract", "tesseract-langpack-ara"),
         "office": ("libreoffice-writer",),
-        "malware": ("clamav", "clamav-update"),
+        "malware": ("clamav", "clamav-update", "clamd"),
         "fonts": ("google-noto-sans-arabic-fonts",),
         "node": ("nodejs", "npm"),
         "docker": ("moby-engine",),
@@ -110,6 +115,19 @@ TESSDATA: dict[str, tuple[str, int, str]] = {
 FRESHCLAM_TASK = "KazmaFreshclam"
 #: The macOS launchd job that does the same.
 FRESHCLAM_AGENT = "ai.kazma.freshclam"
+#: ClamAV's daemon as a service: the Windows service ``clamd --install-service``
+#: registers; Debian's package's; Fedora's (its ``scan`` instance).
+CLAMD_SERVICE = {"windows": "clamd", "debian": "clamav-daemon", "linux": "clamav-daemon", "fedora": "clamd@scan"}
+#: The package that brings the daemon, where it is a package of its own.
+CLAMD_PACKAGE = {"apt": ("clamav-daemon",), "dnf": ("clamd",)}
+#: Fedora's daemon configuration (Debian's package writes its own, ready).
+FEDORA_CLAMD_CONF = "/etc/clamd.d/scan.conf"
+#: ``sc``'s exit codes: no such service; the service is already running.
+_SC_NO_SERVICE = 1060
+_SC_ALREADY_RUNNING = 1056
+#: How long a starting clamd may take to load the signatures and answer
+#: (7.7 s on the dev PC; a cold disk, a slow VM take longer).
+CLAMD_START_WAIT_S = 300.0
 
 
 @dataclass
@@ -326,14 +344,77 @@ def _elevated(os_name: str) -> str:
     return " from an elevated terminal (Run as administrator)" if os_name == "windows" else ""
 
 
+@dataclass
+class ClamdState:
+    """ClamAV's daemon as found: where its configuration says it listens
+    (``address``; None: ``why``), whether it ``answers`` a ping there, and
+    whether its service is registered to run (``service``: True, False, None
+    = cannot tell or not managed here)."""
+
+    address: host_programs.ClamdAddress | None
+    answers: bool
+    service: bool | None
+    why: str = ""
+
+
+def _clamd_service(os_name: str, run: Runner) -> bool | None:
+    """Whether the daemon's service is registered (Windows) or enabled
+    (systemd). None: not known here (macOS, no systemd)."""
+    name = CLAMD_SERVICE.get(os_name)
+    if name is None:
+        return None
+    if os_name == "windows":
+        code, _ = _out(run, ["sc", "query", name])
+        return False if code == _SC_NO_SERVICE else (True if code == 0 else None)
+    code, text = _out(run, ["systemctl", "is-enabled", name])
+    if code == 127:
+        return None
+    return code == 0 or text.strip().startswith("enabled")
+
+
+def clamd_state(os_name: str, layout: host_programs.ClamavLayout, run: Runner = subprocess.run) -> ClamdState:
+    """The daemon on this machine: its address by the one finder
+    (``host_programs.clamd_address``), a ping (``clamd_client.ping``), its
+    service. Blocking: reads files, opens a socket, runs a program."""
+    from kazma_core import clamd_client
+
+    host = _host_os(os_name)
+    address, why = host_programs.clamd_address(layout, os_name=host)
+    answers = address is not None and clamd_client.ping(address)
+    if address is not None and not answers:
+        why = f"no clamd answers at {address.describe()}"
+    return ClamdState(address, answers, _clamd_service(os_name, run), why)
+
+
+def _clamd_missing(os_name: str, state: ClamdState) -> list[str]:
+    """What the daemon lacks, by the names the plan reads. macOS: nothing
+    (setup does not run clamd there; the detail says each scan loads the
+    signatures)."""
+    if _host_os(os_name) == "macos" or state.answers:
+        return []
+    missing: list[str] = []
+    if state.address is None:
+        missing.append("clamd config")
+    if state.service is False:
+        missing.append("clamd service")
+    if not missing:
+        missing.append("clamd stopped")
+    return missing
+
+
 def _check_malware(os_name: str, run: Runner, which: Callable[[str], str | None],
-                   layout: Callable[[], host_programs.ClamavLayout] | None = None) -> DepState:
+                   layout: Callable[[], host_programs.ClamavLayout] | None = None,
+                   clamd: Callable[[host_programs.ClamavLayout], ClamdState] | None = None) -> DepState:
     """ClamAV, judged by what a scan needs: a scanner, a configuration
     freshclam can run with, signatures younger than
     ``host_programs.SIGNATURE_MAX_AGE_DAYS`` (what ``clamscan --version``
     names), and a daily refresh whose last run did not fail. The old check
     found the scanner and the task and said "ok" while the database did not
-    exist and the task failed every day (the live install, 5 Dec 2026)."""
+    exist and the task failed every day (the live install, 5 Dec 2026).
+    On Windows and Linux also the daemon (*clamd*: :func:`clamd_state` by
+    default): configured, its service registered, answering -- without it
+    every upload's scan loads the whole signature database (7-35 s, the live
+    install, 6 Dec 2026)."""
     host = _host_os(os_name)
     # The programs setup runs, as an administrator on Windows: the Program
     # Files install only (host_programs.find_clamav, elevated).
@@ -362,11 +443,13 @@ def _check_malware(os_name: str, run: Runner, which: Callable[[str], str | None]
         missing.append("signatures")
         wrong.append(f"its signatures are {sig['age_days']} days old (out of date past "
                      f"{host_programs.SIGNATURE_MAX_AGE_DAYS:.0f})")
+    daemon = clamd(where) if clamd is not None else clamd_state(os_name, where, run)
     if sig["database"] is True:
         # A scan, not its version line, proves the scanner scans (the review
         # of 5ed20a3bc: a scanner Windows will not start, a database it
-        # cannot load).
-        scanned, said = host_programs.clean_scan(scanner, run)
+        # cannot load) -- the way an upload is scanned: by the daemon when it
+        # answers.
+        scanned, said = host_programs.clean_scan(scanner, run, clamd=daemon.address if daemon.answers else None)
         if not scanned:
             missing.append("scan fails")
             wrong.append(said)
@@ -376,7 +459,17 @@ def _check_malware(os_name: str, run: Runner, which: Callable[[str], str | None]
     elif refresh.failed:
         missing.append("refresh failing")
         wrong.append(f"the daily signature refresh fails ({refresh.said})")
+    no_daemon = _clamd_missing(os_name, daemon)
+    if no_daemon:
+        missing.extend(no_daemon)
+        wrong.append(f"no clamd scans uploads ({daemon.why or 'its service is not registered'}): each upload's "
+                     "scan loads the whole signature database first (7-35 s)")
     engine = f"ClamAV {sig['engine']}" if sig["engine"] else "ClamAV"
+    if daemon.answers:
+        at = f" at {daemon.address.describe()}" if daemon.address is not None else ""
+        speed = f"; clamd answers{at} (an upload's scan takes milliseconds)"
+    else:
+        speed = "; no clamd: each upload's scan loads the whole signature database first"
     if missing:
         return DepState("malware", False, f"{engine} is installed, but " + "; ".join(wrong)
                         + f". Fix: kazma setup system{_elevated(host)}", missing)
@@ -385,9 +478,9 @@ def _check_malware(os_name: str, run: Runner, which: Callable[[str], str | None]
                                          "so the signatures' age is not known")
     if refresh.scheduled is None or (refresh.failed is None and refresh.ran is not False):
         return DepState("malware", None, f"{engine}, signatures {sig['age_days']} days old; the daily refresh: "
-                                         f"cannot tell here ({refresh.said})")
+                                         f"cannot tell here ({refresh.said}){speed}")
     return DepState("malware", True, f"{engine}, signatures {sig['age_days']} days old, refreshed daily "
-                                     f"({refresh.said})")
+                                     f"({refresh.said}){speed}")
 
 
 def _check_fonts(os_name: str, run: Runner, which: Callable[[str], str | None], house: Any) -> DepState:
@@ -464,12 +557,14 @@ def check_all(platform: Platform, *, run: Runner = subprocess.run,
               docker: Callable[[], str | None] | None = None,
               vcruntime: Callable[[], tuple[int, int] | None] | None = None,
               house_font: Any = None,
-              clamav: Callable[[], host_programs.ClamavLayout] | None = None) -> list[DepState]:
+              clamav: Callable[[], host_programs.ClamavLayout] | None = None,
+              clamd: Callable[[host_programs.ClamavLayout], ClamdState] | None = None) -> list[DepState]:
     """Every dependency as found on this machine. *soffice*, *docker* and
     *vcruntime* find those (Kazma's own finders by default); *house_font*
     checks and installs Kazma's document font (``house_font_install.HouseFont``);
     *clamav* says where ClamAV keeps its configuration and signatures
-    (``host_programs.clamav_layout`` by default).
+    (``host_programs.clamav_layout`` by default); *clamd* finds its daemon
+    (:func:`clamd_state` by default).
     The Visual C++ runtime is listed on Windows only, first: what loads it
     comes after."""
     if soffice is None:
@@ -483,7 +578,7 @@ def check_all(platform: Platform, *, run: Runner = subprocess.run,
         *first,
         _check_ocr(run, which),
         _check_office(soffice),
-        _check_malware(platform.os, run, which, clamav),
+        _check_malware(platform.os, run, which, clamav, clamd),
         _check_fonts(platform.os, run, which, house_font),
         _check_node(run, which),
         _check_docker(run, docker, platform.os),
@@ -562,6 +657,60 @@ def _clamav_repair_steps(platform: Platform, missing: list[str], *, fresh_instal
         argv = (("schtasks", "/Run", "/TN", FRESHCLAM_TASK) if windows
                 else ("launchctl", "start", FRESHCLAM_AGENT))
         steps.append(Step("run the daily signature refresh once now", argv, admin=windows, dep="malware"))
+    # The daemon comes last: it loads the signatures the steps above put in.
+    steps.extend(_clamd_steps(platform, missing, fresh_install=fresh_install))
+    return steps
+
+
+def _clamd_steps(platform: Platform, missing: list[str], *, fresh_install: bool = False) -> list[Step]:
+    """ClamAV's daemon, set up to run as a service: Windows -- clamd.conf
+    from its sample (a loopback TCP port, the signature folder), the service
+    ``clamd --install-service`` registers, started with Windows and now;
+    Linux -- the distribution's daemon package and its service (Fedora's
+    configuration made to listen on the loopback first). Then a wait until
+    it has loaded the signatures and answers. macOS: none (each scan loads
+    the signatures, as before)."""
+    host = _host_os(platform.os)
+    wanted = {"clamd config", "clamd service", "clamd stopped"} & set(missing)
+    if not wanted or host == "macos":
+        return []
+    service = CLAMD_SERVICE.get(platform.os, CLAMD_SERVICE["linux"])
+    steps: list[Step] = []
+    if host == "windows":
+        if "clamd config" in wanted:
+            steps.append(Step("make ClamAV's clamd.conf (the scanning daemon) from its sample",
+                              action="clamav:clamd-config", admin=True, dep="malware",
+                              shown="copy clamd.conf.sample to clamd.conf without its Example line; clamd listens "
+                                    f"on 127.0.0.1:{host_programs.CLAMD_PORT} and reads the signatures freshclam "
+                                    "fills"))
+        if "clamd service" in wanted:
+            # Run as an administrator: the Program Files install only.
+            exe = host_programs.find_clamav("clamd", os_name="windows", elevated=True) or \
+                host_programs.expected_path("clamd", "windows")
+            steps.append(Step("install clamd as a Windows service", (exe, "--install-service"), admin=True,
+                              dep="malware"))
+            steps.append(Step("start clamd with Windows", ("sc", "config", service, "start=", "auto"), admin=True,
+                              dep="malware"))
+        steps.append(Step("start clamd now", ("sc", "start", service), admin=True, dep="malware",
+                          ok_codes=(0, _SC_ALREADY_RUNNING)))
+    else:
+        manager = platform.manager or ""
+        if {"clamd config", "clamd service"} & wanted:
+            if not fresh_install and manager in CLAMD_PACKAGE:
+                steps.append(Step("install ClamAV's scanning daemon", _install(platform, CLAMD_PACKAGE[manager]),
+                                  dep="malware"))
+            if platform.os == "fedora":
+                steps.append(Step(f"let clamd listen on 127.0.0.1:{host_programs.CLAMD_PORT} ({FEDORA_CLAMD_CONF})",
+                                  ("sudo", "sed", "-i", "-e", "s/^Example/#Example/",
+                                   "-e", f"s/^#\\?TCPSocket .*/TCPSocket {host_programs.CLAMD_PORT}/",
+                                   "-e", "s/^#\\?TCPAddr .*/TCPAddr 127.0.0.1/", FEDORA_CLAMD_CONF),
+                                  dep="malware"))
+            steps.append(Step("start clamd now and at every boot", ("sudo", "systemctl", "enable", "--now", service),
+                              dep="malware"))
+        else:
+            steps.append(Step("restart clamd", ("sudo", "systemctl", "restart", service), dep="malware"))
+    steps.append(Step("wait for clamd to load the signatures and answer", action="clamav:clamd-wait",
+                      dep="malware", shown=f"ping clamd until it answers (at most {CLAMD_START_WAIT_S:.0f} s)"))
     return steps
 
 
@@ -590,6 +739,63 @@ def write_freshclam_conf(layout: host_programs.ClamavLayout) -> tuple[bool, str]
     except OSError as exc:
         return False, f"{layout.config} could not be written ({type(exc).__name__}: {exc})"
     return True, f"{layout.config} is ready; signatures go to {layout.database}"
+
+
+def write_clamd_conf(layout: host_programs.ClamavLayout) -> tuple[bool, str]:
+    """Make the daemon's ``clamd.conf`` (setup's ``clamav:clamd-config``):
+    from ClamAV's sample, or the configuration there when it names no
+    address Kazma can use, without the ``Example`` line, listening on the
+    loopback port and reading the signature folder freshclam fills
+    (``host_programs.clamd_config_text``). One that names a usable address
+    is kept as it is."""
+    path = layout.clamd_config
+    if path is None:
+        return False, "ClamAV was not found after its install"
+    address, _ = host_programs.clamd_address(layout)
+    if address is not None:
+        return True, f"{path} is kept: clamd listens at {address.describe()}"
+    try:
+        if path.is_file():
+            text = path.read_text(encoding="utf-8", errors="replace")
+        elif layout.clamd_sample is not None and layout.clamd_sample.is_file():
+            text = layout.clamd_sample.read_text(encoding="utf-8", errors="replace")
+        else:
+            return False, f"ClamAV's sample {layout.clamd_sample} is not there: reinstall ClamAV (kazma setup system)"
+        from kazma_core.atomic_files import atomic_write_text
+
+        atomic_write_text(path, host_programs.clamd_config_text(text, layout.database, path.parent))
+    except PermissionError:
+        return False, f"{path.parent} may not be written by this account: run it from an elevated terminal"
+    except OSError as exc:
+        return False, f"{path} could not be written ({type(exc).__name__}: {exc})"
+    return True, f"{path} is ready: clamd listens on 127.0.0.1:{host_programs.CLAMD_PORT}"
+
+
+def wait_for_clamd(layout: host_programs.ClamavLayout, *, os_name: str | None = None,
+                   ping: Callable[[host_programs.ClamdAddress], bool] | None = None,
+                   sleep: Callable[[float], None] | None = None, timeout: float = CLAMD_START_WAIT_S,
+                   clock: Callable[[], float] | None = None) -> tuple[bool, str]:
+    """Wait until the daemon answers at the address its configuration names
+    (setup's ``clamav:clamd-wait``): a started service is not a running
+    scanner until it has loaded the signatures."""
+    import time
+
+    from kazma_core import clamd_client
+
+    ping = ping or clamd_client.ping
+    sleep = sleep or time.sleep
+    clock = clock or time.monotonic
+    address, why = host_programs.clamd_address(layout, os_name=os_name)
+    if address is None:
+        return False, why
+    deadline = clock() + timeout
+    while True:
+        if ping(address):
+            return True, f"clamd answers at {address.describe()}"
+        if clock() >= deadline:
+            return False, (f"clamd did not answer at {address.describe()} within {timeout:.0f} s: its log "
+                           "says why; run kazma setup system again once the signatures are in")
+        sleep(2.0)
 
 
 #: How long one freshclam download may take (about 110 MB of signatures).
@@ -693,8 +899,8 @@ def install_plan(platform: Platform, states: list[DepState]) -> list[Step]:
             steps.extend(Step(f"download Tesseract's {lang} model", action=f"tessdata:{lang}", dep="ocr")
                          for lang in TESSDATA)
         if state.name == "malware":
-            steps.extend(_clamav_repair_steps(platform, ["freshclam config", "signatures", "freshclam schedule"],
-                                              fresh_install=True))
+            steps.extend(_clamav_repair_steps(platform, ["freshclam config", "signatures", "freshclam schedule",
+                                                         "clamd config", "clamd service"], fresh_install=True))
     return steps
 
 

@@ -426,19 +426,23 @@ def _ask(ask, question: str) -> str:
 
 
 def run_system_step(step, *, which, run=subprocess.run, log=None, house_font=None,
-                    clamav=None) -> tuple[bool, str]:
+                    clamav=None, clamd=None) -> tuple[bool, str]:
     """One step of a system install: a program, or the ones this module
     carries out itself (Tesseract's model download, ClamAV's configuration
     and first signature download, the macOS signature job, Kazma's document
     font). *house_font* installs the font (``house_font_install.HouseFont``;
     tests pass a fake); *clamav* says where ClamAV keeps its configuration
-    (``host_programs.clamav_layout`` by default; tests pass a folder)."""
+    (``host_programs.clamav_layout`` by default; tests pass a folder);
+    *clamd* finds the daemon (``system_deps.clamd_state``'s shape: the wait
+    asks it whether the daemon answers; by default a ping)."""
     from kazma_core import host_programs
     from kazma_core.system_deps import (
         fetch_tessdata,
         freshclam_agent_plist,
         refresh_signatures_now,
         tessdata_folder,
+        wait_for_clamd,
+        write_clamd_conf,
         write_freshclam_conf,
     )
 
@@ -457,11 +461,15 @@ def run_system_step(step, *, which, run=subprocess.run, log=None, house_font=Non
             return True, ""
         except (OSError, ValueError) as exc:
             return False, str(exc)
-    if step.action in ("clamav:config", "clamav:refresh"):
+    if step.action in ("clamav:config", "clamav:refresh", "clamav:clamd-config", "clamav:clamd-wait"):
         # Written and run as an administrator: the Program Files install only.
         layout = clamav() if clamav is not None else host_programs.clamav_layout(which=which, elevated=True)
         if step.action == "clamav:config":
             return write_freshclam_conf(layout)
+        if step.action == "clamav:clamd-config":
+            return write_clamd_conf(layout)
+        if step.action == "clamav:clamd-wait":
+            return wait_for_clamd(layout, ping=(lambda address: clamd(layout).answers) if clamd else None)
         return refresh_signatures_now(layout, run=run, which=which)
     if step.action == "freshclam_agent":
         freshclam = (host_programs.find_clamav("freshclam", which=which, os_name="macos")
@@ -549,7 +557,7 @@ def _setup_system(options, *, run=subprocess.run, which=None, ask=input, platfor
 
     def do(step) -> tuple[bool, str]:
         return run_system_step(step, which=which, run=run, house_font=(finders or {}).get("house_font"),
-                               clamav=(finders or {}).get("clamav"))
+                               clamav=(finders or {}).get("clamav"), clamd=(finders or {}).get("clamd"))
 
     def installed_anyway(step) -> bool:
         if not installs_package(step):
