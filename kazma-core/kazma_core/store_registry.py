@@ -63,6 +63,8 @@ __all__ = [
     "DATA_DIR_ENTRIES",
     "DYNAMIC_NAME_SITES",
     "INSTALL_CODE_ENTRIES",
+    "INSTALL_DEPLOY_RECORD",
+    "IMPORTABLE_SUFFIXES",
     "KAZMA_PACKAGES",
     "MIGRATION_DISPOSITIONS",
     "NOT_BACKED_UP",
@@ -2156,6 +2158,9 @@ INSTALL_CODE_ENTRIES: frozenset[str] = frozenset({
     # Git, the environment, and what a test or lint run leaves behind.
     ".git", ".venv", ".pytest_cache", ".pytest_tmp_run_skills_tests", ".ruff_cache",
     ".mypy_cache",
+    # What npm makes in the folder it starts in when it finds no package
+    # above it (a workspace that is the install's folder, live's).
+    "node_modules", "package.json", "package-lock.json",
 })
 
 
@@ -2177,12 +2182,38 @@ def _package_roots() -> list[Path]:
                 found.append(Path(location).resolve())
             except (OSError, RuntimeError, ValueError):
                 continue
-    if sys.prefix != getattr(sys, "base_prefix", sys.prefix):
+    # The environment and the interpreter under it: its standard library
+    # (site.py, every module the server and the guard's boot load) is code
+    # the server runs as much as the venv's packages are.
+    for prefix in (sys.prefix, getattr(sys, "base_prefix", sys.prefix), sys.exec_prefix,
+                   getattr(sys, "base_exec_prefix", sys.exec_prefix)):
         try:
-            found.append(Path(sys.prefix).resolve())
+            resolved = Path(prefix).resolve()
         except (OSError, RuntimeError, ValueError):
-            pass  # an unresolvable environment adds nothing
+            continue  # an unresolvable environment adds nothing
+        if resolved not in found:
+            found.append(resolved)
     return found
+
+
+#: Endings that make a file at the checkout's top importable by an
+#: interpreter that starts there (its folder first on ``sys.path``).
+IMPORTABLE_SUFFIXES: tuple[str, ...] = (".py", ".pyc", ".pyd", ".pyw", ".so", ".pth")
+
+#: The deploy's record of the commit and environment it deployed
+#: (``safety/install_drift``), relative to the checkout: the drift check
+#: trusts it over HEAD, so it is as much the install's as its code.
+INSTALL_DEPLOY_RECORD = ".kazma/install_deploy.json"
+
+
+def _importable_at_top(checkout: Path, parts: tuple[str, ...]) -> bool:
+    """Whether the checkout entry *parts* lead into is a module or package an
+    interpreter started in the checkout would import (``uvicorn.py``,
+    ``kazma_core/__init__.py`` and what such a package holds)."""
+    first = parts[0]
+    if len(parts) == 1:
+        return first.lower().endswith(IMPORTABLE_SUFFIXES)
+    return parts[1].lower() == "__init__.py" or (checkout / first / "__init__.py").is_file()
 
 
 def install_checkout_root() -> Path | None:
@@ -2213,6 +2244,7 @@ def _install_code_roots() -> list[Path]:
     checkout = install_checkout_root()
     if checkout is not None:
         roots.extend(checkout / name for name in sorted(INSTALL_CODE_ENTRIES))
+        roots.append(checkout.joinpath(*INSTALL_DEPLOY_RECORD.split("/")))
     for found in _package_roots():
         if not any(found == root or _under(found, root) for root in roots):
             roots.append(found)
@@ -2236,9 +2268,14 @@ def is_kazma_install_path(path: str | Path) -> bool:
     link to the install's code changes that code.
     """
     try:
-        resolved = Path(path).expanduser().resolve()
+        # Folded as the system folds a name first (abspath: GetFullPathNameW
+        # drops a trailing dot or space, so "package.json." is package.json).
+        resolved = Path(os.path.abspath(Path(path).expanduser())).resolve()
     except (OSError, RuntimeError, ValueError):
         return False
+    if os.name == "nt" and ":" in str(resolved)[2:]:
+        # A stream of a name (``uvicorn.py::$DATA``) is written as the name is.
+        resolved = Path(resolved.anchor, *(part.split(":")[0] for part in resolved.parts[1:]))
     if _is_install_code_here(resolved):
         return True
     return _by_another_name(
@@ -2250,8 +2287,13 @@ def _is_install_code_here(resolved: Path) -> bool:
     """:func:`is_kazma_install_path` for this one name of the file."""
     checkout = install_checkout_root()
     if checkout is not None and _under(resolved, checkout) and resolved != checkout:
-        first = resolved.relative_to(checkout).parts[0]
-        if os.path.normcase(first) in {os.path.normcase(n) for n in INSTALL_CODE_ENTRIES}:
+        parts = resolved.relative_to(checkout).parts
+        if os.path.normcase(parts[0]) in {os.path.normcase(n) for n in INSTALL_CODE_ENTRIES}:
+            return True
+        if [os.path.normcase(p) for p in parts] == [
+                os.path.normcase(p) for p in INSTALL_DEPLOY_RECORD.split("/")]:
+            return True
+        if _importable_at_top(checkout, parts):
             return True
     return any(resolved == root or _under(resolved, root) for root in _package_roots())
 
@@ -2289,21 +2331,89 @@ def is_in_install_tree(path: str | Path) -> bool:
 #: default workspace (``kazma-data/workspace``, inside the checkout) git finds
 #: the install's repository, uv its project and environment, pytest its root
 #: and configuration, ruff its configuration (and writes its cache beside
-#: it), npm its package. One group per thing found; the nearest hit of a
-#: group is what the program uses.
+#: it), mypy its configuration (whose plugins it imports), npm its package.
+#: One group per thing found; the nearest hit of a group is what the program
+#: uses. Each program that ``shell_exec`` may run and that writes is here or in
+#: ``safety/shell_paths.REACHES_NOTHING_ABOVE`` (the gate in
+#: ``tests/test_install_edits_refused.py``).
 REACHED_BY_WALKING_UP: dict[str, tuple[tuple[str, ...], ...]] = {
     "git": ((".git",),),
     "uv": (("pyproject.toml",), (".venv",)),
-    "pytest": (("pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg"),),
-    "ruff": (("pyproject.toml", "ruff.toml", ".ruff.toml"),),
+    "pytest": (("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml",
+                "tox.ini", "setup.cfg"),),
+    "ruff": ((".ruff.toml", "ruff.toml", "pyproject.toml"),),
+    "mypy": (("mypy.ini", ".mypy.ini", "pyproject.toml", "setup.cfg"),),
     "npm": (("package.json", "node_modules"),),
 }
+
+#: A marker a program takes only when the file holds the program's own
+#: section (the openings a line of it starts with): pytest, ruff and mypy
+#: pass a ``pyproject.toml`` without their table and walk on, so a project of
+#: the owner's with a plain one does not stop them reaching the install's.
+_SECTION_NEEDED: dict[str, dict[str, tuple[str, ...]]] = {
+    "pytest": {"pyproject.toml": ("[tool.pytest]", "[tool.pytest."),
+               "tox.ini": ("[pytest]",), "setup.cfg": ("[tool:pytest]",)},
+    "ruff": {"pyproject.toml": ("[tool.ruff]", "[tool.ruff.")},
+    "mypy": {"pyproject.toml": ("[tool.mypy]",), "setup.cfg": ("[mypy]",)},
+}
+
+#: When no marker of its group holds the program's section, the nearest file
+#: of this name still counts (pytest then takes the nearest ``pyproject.toml``
+#: as its root and writes its cache beside it).
+_TAKEN_WHEN_NONE_FITS: dict[str, str] = {"pytest": "pyproject.toml"}
+
+#: Where a program's walk stops, after looking in that folder: mypy looks no
+#: higher than a repository's root.
+_WALK_STOPS_AT: dict[str, tuple[str, ...]] = {"mypy": (".git", ".hg")}
+
+#: What a program makes in the folder it starts in when its walk finds
+#: nothing: npm its package (``node_modules``, ``package.json``).
+_MADE_WHERE_IT_STARTS: dict[str, tuple[str, ...]] = {
+    "npm": ("node_modules", "package.json", "package-lock.json"),
+}
+
+
+def _holds_section(path: Path, openings: tuple[str, ...]) -> bool:
+    """Whether a line of the file at *path* opens one of *openings* (a
+    section name, or a prefix ending in ``.`` for its sub-tables). A file
+    that cannot be read is taken as holding it: the program may."""
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as handle:
+            text = handle.read(1_000_000)
+    except OSError:
+        return True
+    for line in text.splitlines():
+        line = line.strip()
+        for opening in openings:
+            if line == opening or (opening.endswith(".") and line.startswith(opening)):
+                return True
+    return False
+
+
+def _nearest_marker(program: str, group: tuple[str, ...], folders: list[Path]) -> Path | None:
+    """The marker of *group* the program takes, nearest first
+    (:data:`_SECTION_NEEDED`, :data:`_TAKEN_WHEN_NONE_FITS`), or None."""
+    needed = _SECTION_NEEDED.get(program, {})
+    fallback_name = _TAKEN_WHEN_NONE_FITS.get(program)
+    fallback: Path | None = None
+    for folder in folders:
+        for name in group:
+            marker = folder / name
+            if not marker.is_file() and not marker.is_dir():
+                continue
+            if name not in needed or _holds_section(marker, needed[name]):
+                return marker
+            if fallback is None and name == fallback_name:
+                fallback = marker
+    return fallback
 
 
 def install_reached_from(program: str, start: str | Path) -> Path | None:
     """The part of Kazma's install *program* reaches by walking up from
-    *start* (:data:`REACHED_BY_WALKING_UP`): the nearest marker of a group
-    when it is install code, else None. Blocking: it looks at the folders."""
+    *start* (:data:`REACHED_BY_WALKING_UP`): the marker of a group it takes,
+    when that is install code, or what it makes in *start* when it finds
+    none (:data:`_MADE_WHERE_IT_STARTS`), when that is; else None. Blocking:
+    it looks at the folders and reads a configuration file's sections."""
     groups = REACHED_BY_WALKING_UP.get(program, ())
     if not groups:
         return None
@@ -2311,14 +2421,23 @@ def install_reached_from(program: str, start: str | Path) -> Path | None:
         here = Path(start).expanduser().resolve()
     except (OSError, RuntimeError, ValueError):
         return None
-    folders = [here, *here.parents]
+    folders: list[Path] = []
+    for folder in (here, *here.parents):
+        folders.append(folder)
+        if any((folder / stop).exists() for stop in _WALK_STOPS_AT.get(program, ())):
+            break
+    found_any = False
     for group in groups:
-        for folder in folders:
-            hit = next((folder / name for name in group if (folder / name).exists()), None)
-            if hit is not None:
-                if is_kazma_install_path(hit):
-                    return hit
-                break  # the nearest one is the program's own
+        hit = _nearest_marker(program, group, folders)
+        if hit is None:
+            continue
+        found_any = True
+        if is_kazma_install_path(hit):
+            return hit
+    if not found_any:
+        for name in _MADE_WHERE_IT_STARTS.get(program, ()):
+            if is_kazma_install_path(here / name):
+                return here / name
     return None
 
 

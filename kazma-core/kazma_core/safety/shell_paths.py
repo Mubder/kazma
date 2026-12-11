@@ -222,6 +222,22 @@ NO_WALK: dict[str, str] = {
     "mypy": "reads Python files only",
 }
 
+#: Allowlisted programs that write but look for nothing above the folder they
+#: start in, with why: what they change is only what they are named (each
+#: value is checked) or the folder they run in. Every allowlisted program that
+#: is not a plain reader (:data:`READ_ONLY_PROGRAMS`) is here or in
+#: ``store_registry.REACHED_BY_WALKING_UP`` (how it is judged by what it
+#: reaches): the gate in ``tests/test_install_edits_refused.py`` fails on one
+#: in neither.
+REACHES_NOTHING_ABOVE: dict[str, str] = {
+    "cp": "copies to the target it is named", "mv": "moves what it is named",
+    "mkdir": "creates the folders named", "touch": "creates the files named",
+    "uniq": "writes the output file it is named", "gzip": "rewrites the files named",
+    "gunzip": "rewrites the files named", "zip": "writes the archive it is named",
+    "unzip": "writes the archive's members where it runs (checked by name)",
+    "tar": "writes the archive or members it is named (checked by name)",
+}
+
 #: Programs shell_exec's allowlist may never hold, in any mode, with why.
 #: ``tests/test_shell_exec_kazma_files.py`` reads the allowlist from its source
 #: and fails on any of these.
@@ -956,7 +972,7 @@ def _install_refusal(
     other is refused when it runs in the install's code (its working folder,
     git's ``-C`` folder or work tree), reaches it by walking up from there
     (git its repository, uv its project or environment, pytest its root,
-    ruff its configuration, npm its package:
+    ruff its configuration, mypy its configuration, npm its package:
     ``store_registry.REACHED_BY_WALKING_UP``; ``git init`` makes its own),
     names a value there, would create a file there (``cp``, ``mv``,
     ``unzip``), or moves or rewrites a folder that holds it. Blocking."""

@@ -75,7 +75,7 @@ async def install_python_packages(packages: list[str]) -> str:
     if uv_path:
         cmd = [uv_path, "pip", "install", "--python", interpreter] + packages
     else:
-        cmd = [interpreter, "-m", "pip", "install"] + packages
+        cmd = [interpreter, "-P", "-m", "pip", "install"] + packages
 
     try:
         logger.info("Executing Python package install: %s", " ".join(cmd))
@@ -117,7 +117,13 @@ async def install_npm_packages(packages: list[str]) -> str:
     if not npm_path:
         raise RefusedBeforeEffect("Error: npm command not found on PATH.")
 
-    cmd = [npm_path, "install"] + packages
+    # Never a package's own scripts: ``npm install`` ran each package's
+    # install scripts (a ``file:./x`` package's postinstall is node running
+    # code the model wrote, which no check reads; review of the install
+    # block's follow-ups, H4). The flag outranks an .npmrc's or the
+    # environment's setting, and _refuse_bad_package_args refuses any option
+    # a call names.
+    cmd = [npm_path, "install", "--ignore-scripts", *packages]
     try:
         logger.info("Executing npm install: %s", " ".join(cmd))
         res = await run_off_loop(cmd, cwd=cwd, capture_output=True, text=True, timeout=90)

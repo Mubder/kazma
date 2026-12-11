@@ -208,7 +208,7 @@ def run(options: argparse.Namespace, *, root: Path | None = None, say: Callable[
         say("Kazma's tools follow at once; its MCP servers follow at its next start.")
         return 0
     say("Reloading Kazma once no chat is running (its MCP servers follow the new workspace) ...")
-    command = [sys.executable, str(guard), "--reload", "--when-idle"]
+    command = [sys.executable, "-P", str(guard), "--reload", "--when-idle"]
     code_ = reload(command) if reload is not None else subprocess.call(command, stdin=subprocess.DEVNULL)
     if code_ != 0:
         say(f"The reload did not finish (exit {code_}); the MCP servers follow at Kazma's next start.")

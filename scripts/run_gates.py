@@ -70,7 +70,7 @@ def main(argv: list[str]) -> int:
         return 2
 
     python = _find_interpreter()
-    cmd = [python, "-m", "pytest", *argv, "-q", "--no-header", "-p", "no:cacheprovider"]
+    cmd = [python, "-P", "-m", "pytest", *argv, "-q", "--no-header", "-p", "no:cacheprovider"]
     # Windows: pytest numbered-dir cleanup hits WinError 5 on the
     # %TEMP%\pytest-current junction, so a green gate still exits 1.
     # Keep basetemp in-repo (.gitignore already has .pytest-tmp*).

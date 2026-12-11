@@ -201,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     with tempfile.TemporaryDirectory(prefix="kazma-pg-suite-") as tmp:
         report = Path(tmp) / "junit.xml"
-        cmd = [sys.executable, "-m", "pytest", "-q", "--timeout=300", "-m", args.marker, "-rs",
+        cmd = [sys.executable, "-P", "-m", "pytest", "-q", "--timeout=300", "-m", args.marker, "-rs",
                f"--junitxml={report}", *passthrough, *(str(f.relative_to(ROOT)) for f in files)]
         print(f"[postgres-suite] {len(files)} files carry the {args.marker} marker", flush=True)
         # pytest exits 5 when the marker selects nothing: that fails the job too.
@@ -218,7 +218,7 @@ def _run_set(name: str, passthrough: list[str]) -> int:
     :data:`SET_MUST_RUN` that skips, fails or does not run fails the job."""
     with tempfile.TemporaryDirectory(prefix="kazma-pg-set-") as tmp:
         report = Path(tmp) / "junit.xml"
-        cmd = [sys.executable, "-m", "pytest", "-q", "--timeout=900", "-rs", f"--junitxml={report}", *passthrough,
+        cmd = [sys.executable, "-P", "-m", "pytest", "-q", "--timeout=900", "-rs", f"--junitxml={report}", *passthrough,
                *SETS[name]]
         print(f"[postgres-suite] the set {name}: {', '.join(SETS[name])}", flush=True)
         code = subprocess.call(cmd, cwd=str(ROOT))

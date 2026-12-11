@@ -200,6 +200,11 @@ CATALOG: tuple[_Entry, ...] = (
          page=_SYSTEM, closed_by="database.back", condition="database_away"),
     _ops("database.back", "success", "Kazma's database answers again", "عادت قاعدة بيانات كاظمه تستجيب",
          page=_SYSTEM),
+    # -- the install (safety/install_drift) ---------------------------------------------
+    _ops("install.changed", "error", "Kazma's install was changed outside a deploy",
+         "تغيّر تثبيت Kazma خارج النشر", page=_SYSTEM, closed_by="install.restored"),
+    _ops("install.restored", "success", "Kazma's install matches its deploy again",
+         "عاد تثبيت Kazma مطابقًا لنشره", page=_SYSTEM),
     _ops("config_store.volatile", "critical", "Settings saves are not persisting",
          "حفظ الإعدادات لا يدوم", page=_SYSTEM),
     # Spaces' second lock (S4-01 step 6, db/second_lock.py): wanted and not

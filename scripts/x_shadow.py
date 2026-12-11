@@ -138,7 +138,7 @@ def _collect(*, tenant: str, limit: int) -> list[dict[str, Any]]:
     with tempfile.TemporaryDirectory(prefix="kazma-x-collect-") as temporary:
         directory = Path(temporary).resolve()
         _copy_database(source, directory / "x_replies.db")
-        process = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--collect-worker"],
+        process = subprocess.run([sys.executable, "-P", str(Path(__file__).resolve()), "--collect-worker"],
                                  input=json.dumps({"tenant": tenant, "limit": limit, "source_root": str(source.parent)}),
                                  text=True, encoding="utf-8", capture_output=True, cwd=directory,
                                  env=_environment(directory), timeout=60)
@@ -177,7 +177,7 @@ def _evaluate(cases: list[dict[str, Any]], *, tenant: str, output: Path) -> None
                 directory = Path(child)
                 shutil.copytree(baseline, directory, dirs_exist_ok=True)
                 request = {"snapshot": snapshot, "case": case, "tenant": tenant}
-                process = subprocess.run([sys.executable, str(script), "--worker"],
+                process = subprocess.run([sys.executable, "-P", str(script), "--worker"],
                                          input=json.dumps(request, ensure_ascii=False), text=True, encoding="utf-8",
                                          capture_output=True, cwd=directory, env=_environment(directory), timeout=240)
             lines = process.stdout.strip().splitlines()

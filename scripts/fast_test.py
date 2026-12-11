@@ -378,8 +378,8 @@ def pytest_command(args: list[str], *, background: bool | None = None) -> list[s
     """The command line of one serial pytest process."""
     tail = [*args, "-q", "-p", "no:cacheprovider"]
     if BACKGROUND if background is None else background:
-        return [sys.executable, "-c", _BACKGROUND_BOOTSTRAP, *tail]
-    return [sys.executable, "-m", "pytest", *tail]
+        return [sys.executable, "-P", "-c", _BACKGROUND_BOOTSTRAP, *tail]
+    return [sys.executable, "-P", "-m", "pytest", *tail]
 
 
 def pytest_env() -> dict[str, str]:

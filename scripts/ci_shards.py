@@ -145,7 +145,7 @@ def run_e2e(shard: tuple[int, int], files: list[str], durations: Path | None) ->
         return 2
     with tempfile.TemporaryDirectory(prefix="kazma-e2e-shard-") as folder:
         report = Path(folder) / "junit.xml"
-        code = subprocess.call([sys.executable, "-m", "pytest", *mine, "-q", f"--timeout={E2E_TEST_TIMEOUT}",
+        code = subprocess.call([sys.executable, "-P", "-m", "pytest", *mine, "-q", f"--timeout={E2E_TEST_TIMEOUT}",
                                 f"--junitxml={report}", *JUNIT_OPTIONS], cwd=str(REPO))
         if durations is not None and report.is_file():
             write_durations(durations, "e2e", durations_of(report))

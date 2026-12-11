@@ -193,7 +193,7 @@ def main():
     server_process = None
     if args.start_server:
         print("\n[START] Starting Kazma server...")
-        server_cmd = [sys.executable, "-m", "uvicorn", "kazma_ui.app:create_app", 
+        server_cmd = [sys.executable, "-P", "-m", "uvicorn", "kazma_ui.app:create_app", 
                       "--factory", "--host", "0.0.0.0", "--port", "9090"]
         server_process = subprocess.Popen(server_cmd)
         print(f"[START] Server started (PID: {server_process.pid})")

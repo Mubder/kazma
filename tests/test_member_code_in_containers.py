@@ -582,7 +582,7 @@ def test_a_real_container_reaches_neither_the_network_nor_the_host(tmp_path, mon
     monkeypatch.setattr(code_exec._fw, "_get_workspace", lambda: work)
     script = work.parent / "snippet.py"
     script.write_text(code_exec._SANDBOX_RUNNER.format(
-        blocked=sorted(code_exec._BLOCKED_IMPORT_ROOTS - {"socket", "select", "selectors"}),
+        guard="", blocked=sorted(code_exec._BLOCKED_IMPORT_ROOTS - {"socket", "select", "selectors"}),
         blocked_calls=code_exec._BLOCKED_BUILTINS, source=_SNIPPET.format(path=str(secret))), encoding="utf-8")
     out = asyncio.run(code_exec._run_docker_jail(script, str(work.parent), 60))
     assert "network=none" in out and "net 0" in out and "host 0" in out, out

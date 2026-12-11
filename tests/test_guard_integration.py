@@ -595,7 +595,9 @@ def test_a_reload_whose_new_code_cannot_start_keeps_the_server_running(tmp_path)
     (pkg / "__init__.py").write_text(
         "raise ImportError('DLL load failed while importing pq: An Application Control "
         "policy has blocked this file.')\n", encoding="utf-8")
-    with GuardRun(tmp_path, port) as g:
+    # On the import path the preflight's interpreter reads (it starts with -P,
+    # so the install's folder itself is not on it), as a refused library is.
+    with GuardRun(tmp_path, port, PYTHONPATH=str(tmp_path)) as g:
         g.wait_for("child.ready", timeout=60)
         done = _reload_cli(g)
         assert done.returncode == 4, done.stdout + done.stderr
