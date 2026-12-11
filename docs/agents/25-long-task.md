@@ -62,3 +62,23 @@ not lift a turn's wall clock or token budget (§31).
   reads a task record as live, found from the source, asks or is declared
   with why; every caller of the steer decision tried on a dead task; the old
   rule as control.
+- **A steer reaches a turn, or is said not read** (2026-12). Only the store
+  changes a task's `steer_inbox`, each change one transaction with the check
+  of the task's state (`TaskLedgerStore.append_steer`, `take_steers`,
+  `take_unread_at_end`): a steer is written only while its task runs; a
+  whole-row `save` keeps the inbox it finds, and a stale copy never brings
+  an ended task back (`_moved_since_read`). Every whole-row write erased a
+  steer that came between its read and its save, a steer that came as the
+  task finished stayed in an inbox nothing reads, and a steer written after
+  the turn marked the task done set it running again with no turn behind
+  it. The step check hands what came to the turn before a task may finish as
+  done; what is left when a task ends is taken once and said, by this turn's
+  answer or by the chat's next turn when no turn ended it (the person's Stop,
+  a stop at a start), catalog `task.unread_steers.*`, EN and AR. The driver adds
+  its run's time only to a task still running or waiting
+  (`record_active_seconds`): an ended task's record was rewritten by every
+  later turn, and a chat app sent its card again. Gate:
+  `tests/test_steer_reaches_a_turn.py` -- every change of an inbox in the
+  product source, allowed only in the store's own methods, and every take of
+  what an ended task never read declared with how it is said; the shipped
+  writes and planted ones as controls.

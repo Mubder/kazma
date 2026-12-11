@@ -27,6 +27,12 @@ Each kind is judged by its progress, not only by whether its process is alive:
 | **Failed** | The kind's own store says it ended in failure |
 | **Slow** | Still progressing, past its expected duration (shown, never paged) |
 
+A chat's long task has no other owner than the turn that runs it. When that
+turn is gone (Kazma restarted and did not continue it, or the turn was cut
+off), the task is shown as **Left over: no turn is running it; the chat's
+next message ends it**, at once and without a message to you: the chat's next
+message ends the task and says so in that chat.
+
 The budgets: a chat turn 10 minutes without a step, a swarm task or a
 document job 10 minutes, research sessions and crawls 3 minutes (the research
 monitor's). Work that waits for you, such as an approval card or a post held

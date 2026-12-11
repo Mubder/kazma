@@ -1837,17 +1837,22 @@ async def supervisor_node(
 
                     if _apply_effect_uncertain_answer(led, last_user_content) is not None:
                         _get_ledger_store().save(led)
+                not_an_answer = ""
                 if led.waiting_on and led.waiting_on.get("kind") == "answer" and led.waiting_on.get("ref") == "read_only":
                     from kazma_core.agent.task_check import apply_read_only_answer
 
                     outcome = apply_read_only_answer(led, last_user_content)
                     if outcome == "clear_read_only":
                         led.constraints["read_only"] = False
+                    elif outcome == "steer":
+                        not_an_answer = str(last_user_content or "").strip()[:2000]
                     _get_ledger_store().save(led)
-                if led.steer_inbox:
-                    drained = list(led.steer_inbox)
-                    led.steer_inbox = []
-                    _get_ledger_store().save(led)
+                # Taken in one transaction with the emptying: a steer that
+                # came between a read and a whole-row write was erased by
+                # the write (2026-12; task_ledger.TaskLedgerStore.take_steers).
+                drained = _get_ledger_store().take_steers(_steer_tid, led.task_id)
+                if not_an_answer:
+                    drained.append(not_an_answer)
                 return led, drained
 
             _active_task_ledger, _durable_steers = await asyncio.to_thread(_load_and_drain_task)
