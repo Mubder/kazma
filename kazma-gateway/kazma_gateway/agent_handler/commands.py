@@ -1747,7 +1747,7 @@ async def _try_model_command(
 
     failing = {ref_key(ref): failing_mark(why, "en") for g in groups for ref, why in (g.get("failing") or {}).items()}
 
-    def marked(ref: str) -> str:
+    def _model_marks(ref: str) -> str:
         """The marks a listed reference carries, English as this reply."""
         key = ref_key(ref)
         return (not_served if key in unserved else "") + (f" ({failing[key]})" if key in failing else "")
@@ -1799,7 +1799,7 @@ async def _try_model_command(
 
                 keyboard = TelegramAdapter.build_model_keyboard(
                     provider_name, group["models"],
-                    marked={m: marked(r).strip() for r, m in zip(group["refs"], group["models"]) if marked(r)})
+                    marked={m: _model_marks(r).strip() for r, m in zip(group["refs"], group["models"]) if _model_marks(r)})
                 reply_ctx = dict(ctx)
                 reply_ctx["reply_markup"] = keyboard
                 await manager.send(OutboundMessage(
@@ -1811,7 +1811,7 @@ async def _try_model_command(
             except Exception as exc:
                 logger.debug("Interactive model selection failed: %s", exc)
         await reply("\n".join([f"Models for {group['display_name']}:",
-                                *[f"  {r}{marked(r)}" for r in group["refs"]]]))
+                                *[f"  {r}{_model_marks(r)}" for r in group["refs"]]]))
         return True
 
     # ── /model ... ────────────────────────────────────────────────
