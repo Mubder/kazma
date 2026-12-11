@@ -141,21 +141,20 @@ async def _auto_deny(graph: Any, thread_id: str, timeout_s: float) -> None:
         thread_id,
         timeout_s,
     )
-    try:
-        # Don't auto-deny if a manual resume (SSE/WS approve) is already in
-        # flight for this thread — the watchdog's ainvoke(deny) would race
-        # the just-clicked approve and could clobber it. The SSE/WS paths
-        # register their resume via register_turn/is_turn_running (audit).
-        from kazma_ui.hitl_status import is_resume_claimed
+    # Don't auto-deny if a manual resume (SSE/WS approve) is already in
+    # flight for this thread — the watchdog's ainvoke(deny) would race
+    # the just-clicked approve and could clobber it. The SSE/WS paths
+    # register their resume via register_turn/is_turn_running (audit).
+    # ``is_resume_claimed`` never raises (each of its reads is guarded), so
+    # the silent catch-all that was wrapped round it is gone (2026-12).
+    from kazma_ui.hitl_status import is_resume_claimed
 
-        if is_resume_claimed(thread_id):
-            logger.info(
-                "[HITL-WD] thread=%s has a turn in flight — skipping auto-deny "
-                "(manual resume racing)", thread_id,
-            )
-            return
-    except Exception:
-        pass
+    if is_resume_claimed(thread_id):
+        logger.info(
+            "[HITL-WD] thread=%s has a turn in flight — skipping auto-deny "
+            "(manual resume racing)", thread_id,
+        )
+        return
     _iid = str((_intr_payload or {}).get("interrupt_id") or "")
     from kazma_core.spaces.scope import spaces_enforced
 
@@ -446,27 +445,26 @@ async def _close_turn_of_departed(graph: Any, config: dict[str, Any], thread_id:
 
 
 async def close_departed_card_now(graph: Any, thread_id: str, whose: Any, payload: dict[str, Any] | None,
-                                  interrupt_id: str) -> None:
+                                  interrupt_id: str, *, mechanism: str = "graph") -> None:
     """:func:`_close_turn_of_departed` for a decision route that found the
-    card's asker may no longer act (``routes_direct.misc``): closed at once,
-    in the background, never as whoever pressed. Never raises: a failure is
-    said, and the watchdog's next pass closes it."""
+    card's asker may no longer act (``routes_direct.misc``, a chat app's
+    button; *mechanism* for a card that is no chat's, such as a bridge
+    question): closed at once, in the background, never as whoever pressed.
+    Never raises: the background task's failure is said under its name
+    (``background._on_done``), and the watchdog's next pass closes it."""
     from kazma_core.background import spawn_background
+    from kazma_ui.chat_runs_end import CHAT_MECHANISMS
 
     config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
 
     async def _close() -> None:
-        try:
-            card, card_id = payload, interrupt_id
-            if card is None:
-                from kazma_core.safety.commitment.resume import pending_interrupt
+        card, card_id = payload, interrupt_id
+        if card is None and mechanism in CHAT_MECHANISMS:
+            from kazma_core.safety.commitment.resume import pending_interrupt
 
-                card, live_id = await pending_interrupt(graph, config)
-                card_id = card_id or live_id
-            await _close_turn_of_departed(graph, config, thread_id, whose, card, card_id)
-        except Exception:  # noqa: BLE001 -- said; the watchdog closes it on its next pass
-            logger.warning("[HITL-WD] the card of a person who left on thread=%s could not be closed now; "
-                           "the next pass closes it", str(thread_id)[:12], exc_info=True)
+            card, live_id = await pending_interrupt(graph, config)
+            card_id = card_id or live_id
+        await _close_turn_of_departed(graph, config, thread_id, whose, card, card_id, mechanism=mechanism)
 
     spawn_background(_close(), name=f"hitl:departed:{str(thread_id)[:12]}")
 

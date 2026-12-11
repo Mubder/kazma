@@ -65,7 +65,7 @@ def make_whatsapp_send_handler(
             return f"Error: WhatsApp is not connected, so nothing was sent to {target}"
         number = wa_digits(target.split(":", 1)[1] if ":" in target else target)
         if not number:
-            return f"Error: {target} names no WhatsApp number, so nothing was sent"
+            return f"Error: no WhatsApp number could be read from {target}, so nothing was sent"
         window = adapter.window(number)
         if window == "closed":
             why = adapter.closed_reason(number) or WINDOW_CLOSED

@@ -1377,6 +1377,40 @@ async def _asker_left_words(whose: Any, refusal: str, lang: str = BOTH) -> str:
     return say_key("gateway.hitl.asker_left", lang, name=name)
 
 
+async def _press_refused_on_card(manager: Any, msg: Any, ctx: dict[str, Any], graph: Any,
+                                 target_thread: str, pending: Any, platform: str) -> tuple[bool, Any, str]:
+    """Whose card a chat app's press is on, asked on the LIVE interrupt
+    before anything is recorded or resumed (S3-04), with Spaces enforced:
+    ``(refused, whose, lang)``. Another person's press -- a member of a
+    group's space who is not the asker -- changes nothing and is told so;
+    nobody's press resumes the turn of an asker who may no longer act in its
+    space (2026-12): it is refused in the presser's words, and Kazma closes
+    the card as denied now. *lang* is the presser's language."""
+    from kazma_ui.hitl_answerers import refusal_for_card
+
+    live = pending if isinstance(pending, dict) else {}
+    card_id = str(live.get("interrupt_id") or "")
+    refused_by_rule, whose = await asyncio.to_thread(refusal_for_card, target_thread, card_id, live)
+    lang = await _presser_language(live, whose)
+    if refused_by_rule:
+        logger.warning("[HITL] %s's press on thread=%s refused: %s", platform,
+                       target_thread[:12], refused_by_rule)
+        text = _not_yours_text(live, refused_by_rule, lang)
+    else:
+        departed = await _departed_refusal(whose)
+        if not departed:
+            return False, whose, lang
+        logger.warning("[HITL] %s's press on thread=%s refused: %s", platform, target_thread[:12], departed)
+        if departed == "asker_left":
+            from kazma_ui.hitl_timeout import close_departed_card_now
+
+            await close_departed_card_now(graph, target_thread, whose, live, card_id)
+        text = await _asker_left_words(whose, departed, lang)
+    await manager.send(OutboundMessage(
+        target_id=_build_target_id(msg.platform, ctx), text=text, context_metadata=ctx))
+    return True, whose, lang
+
+
 def _not_yours_text(card: dict[str, Any], refusal: str, lang: str = BOTH) -> str:
     """What another person's press is told, in *lang* (theirs,
     :func:`_presser_language`): whose answer the card waits for (the names
@@ -1803,38 +1837,9 @@ async def _handle_hitl_resume_here(
             # nothing and is told so.
             whose = None
             if enforced:
-                from kazma_ui.hitl_answerers import refusal_for_card
-
-                _live = pending if isinstance(pending, dict) else {}
-                refused_by_rule, whose = await asyncio.to_thread(
-                    refusal_for_card, target_thread, str(_live.get("interrupt_id") or ""), _live)
-                lang = await _presser_language(_live, whose)
-                if refused_by_rule:
-                    logger.warning("[HITL] %s's press on thread=%s refused: %s", platform,
-                                   target_thread[:12], refused_by_rule)
-                    await manager.send(OutboundMessage(
-                        target_id=_build_target_id(msg.platform, ctx),
-                        text=_not_yours_text(_live, refused_by_rule, lang),
-                        context_metadata=ctx,
-                    ))
-                    return True
-                # Nobody's press resumes the turn of an asker who may no
-                # longer act in its space (2026-12): refused, and Kazma closes
-                # the card as denied now.
-                departed = await _departed_refusal(whose)
-                if departed:
-                    logger.warning("[HITL] %s's press on thread=%s refused: %s", platform,
-                                   target_thread[:12], departed)
-                    if departed == "asker_left":
-                        from kazma_ui.hitl_timeout import close_departed_card_now
-
-                        await close_departed_card_now(graph, target_thread, whose, _live,
-                                                      str(_live.get("interrupt_id") or ""))
-                    await manager.send(OutboundMessage(
-                        target_id=_build_target_id(msg.platform, ctx),
-                        text=await _asker_left_words(whose, departed, lang),
-                        context_metadata=ctx,
-                    ))
+                refused, whose, lang = await _press_refused_on_card(
+                    manager, msg, ctx, graph, target_thread, pending, platform)
+                if refused:
                     return True
 
             if await _chat_approval_stopped(

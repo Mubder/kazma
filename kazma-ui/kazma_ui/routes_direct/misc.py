@@ -313,13 +313,9 @@ async def _decide_bridge_gate(
     if departed == "asker_left":
         # The machine's question of a person who may no longer act here:
         # nobody answers it; Kazma closes it as denied (2026-12).
-        from kazma_ui.departed_cards import close_other_card
+        from kazma_ui.hitl_timeout import close_departed_card_now
 
-        try:
-            await close_other_card("bus_bridge", match.gate_id)
-        except Exception:  # noqa: BLE001 -- said; the watchdog closes it on its next pass
-            logger.warning("[HITL] the bridge question %s of a person who left could not be closed now",
-                           match.gate_id, exc_info=True)
+        await close_departed_card_now(None, thread_id, _whose, None, match.gate_id, mechanism="bus_bridge")
         return await _asker_left_response(thread_id, _whose, match.gate_id)
     if departed:
         return _not_yours_response(thread_id, departed, match.payload())

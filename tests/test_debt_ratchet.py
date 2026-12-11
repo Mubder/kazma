@@ -94,7 +94,7 @@ BASELINE = {
     # ...whose body is only `pass` (or a docstring): the error vanishes.
     # 364 since 2026-12-09: the progress sender and the YOLO slide are gone.
     # 363 since 2026-12-10: the swarm bus's silent YOLO check is gone.
-    "silent_except": 363,
+    "silent_except": 362,
 }
 
 #: Structural debt, 2026-09-25 (see the module docstring). Same rules.

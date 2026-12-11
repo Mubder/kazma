@@ -155,6 +155,9 @@ ASKER_LEFT_CALLERS = {
         "and ::test_a_running_task_of_one_who_may_no_longer_act_is_stopped_at_start",
     "kazma-ui/kazma_ui/hitl_timeout.py::_whose_and_departed":
         "test_departed_work_does_not_resume.py::test_the_approval_watchdog_does_not_go_on_as_a_disabled_person",
+    "kazma-core/kazma_core/spaces/approvals.py::resume_refusal":
+        "test_departed_cards_close.py::test_the_admins_answer_is_refused_and_the_card_closed "
+        "and ::test_the_one_decision_writer_refuses_every_surface",
 }
 #: Modules that resume, stop or tell of a person's task: none asks
 #: membership alone (``is_member``, ``work_scope``) whether it goes on.
