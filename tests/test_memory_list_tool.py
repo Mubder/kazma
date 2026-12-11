@@ -218,6 +218,20 @@ def test_the_tool_says_nothing_matched(tool_memory):
     assert _memory_list(about="sourdough").startswith("No memory holds every word of that")
 
 
+@pytest.mark.parametrize("about,words", [
+    ("sourdough starter", ("try one word of it", "memory_search")),
+    ("خبز العجين المخمر", ("جرّب كلمة واحدة منها", "memory_search")),
+], ids=["en", "ar"])
+def test_nothing_matched_names_the_next_move(tool_memory, about, words):
+    """An empty list names what to do next, in the asked words' language
+    (2026-12, a model consult's step 1): a turn that got "No memory holds
+    every word of that." answered a count as none where the block held the
+    memories under other words. Fails on the old reply, which named no move."""
+    out = _memory_list(about=about)
+    assert all(w in out for w in words), out
+    assert "<kazma:data" not in out  # Kazma's own line, never fenced
+
+
 def test_a_database_it_cannot_read_is_not_an_empty_memory(tool_memory, monkeypatch):
     def boom(**_kw):
         raise sqlite3.OperationalError("database is locked")

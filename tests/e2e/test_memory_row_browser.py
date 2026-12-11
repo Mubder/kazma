@@ -16,6 +16,11 @@ Its lines (owner, 9 Dec): each keeps the PAGE's direction and starts with a
 kind tag, so the tags line up at the page's start edge; the memory text sits
 in its own ``<bdi>`` with its own direction (an English memory stays
 left-to-right in the Arabic page, an Arabic one right-to-left in the English).
+
+Its face (owner, 11 Dec): the lines are prose, so they are in Kazma's text
+face, not the code stack, which had no Kazma font at all; and code is in
+Kazma's faces too: Latin in IBM Plex Mono, Arabic in Kazma's Arabic face,
+both shipped with every install (gate: ``tests/test_ui_font_stacks.py``).
 """
 
 from __future__ import annotations
@@ -161,3 +166,46 @@ def test_memory_lines_keep_the_page_direction(harness: Harness, lang: str) -> No
     # Every kind tag starts at the same (the page's start) edge.
     edge = "tagRight" if lang == "ar" else "tagLeft"
     assert len({line[edge] for line in lines}) == 1, lines
+
+
+_FACES = """async () => {
+  const text = document.querySelector('.turn-memory .memory-text');
+  const code = document.createElement('code');
+  code.textContent = 'x';
+  document.getElementById('chat-messages').appendChild(code);
+  // Not the `font` shorthand: it reads '' when a longhand (the English
+  // page's tabular numerals) has no shorthand form.
+  const cs = getComputedStyle(code);
+  const codeFont = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const arabic = (await document.fonts.load(codeFont, '\u0628\u064a\u062a')).map((f) => f.family);
+  const latin = (await document.fonts.load(codeFont, 'abc 123')).map((f) => f.family);
+  code.remove();
+  return {memoryFamily: getComputedStyle(text).fontFamily, arabicInCode: arabic, latinInCode: latin};
+}"""
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_memory_lines_and_arabic_code_are_in_kazmas_face(harness: Harness, lang: str) -> None:
+    from playwright.sync_api import sync_playwright
+
+    sid = _plant()
+    with sync_playwright() as p:
+        browser, page, errors = _open_by_sidebar(p, harness, lang, sid)
+        try:
+            page.locator(".turn-memory .step-show-more").first.click()
+            faces = page.evaluate(_FACES)
+            _SHOTS.mkdir(parents=True, exist_ok=True)
+            page.locator(".turn-memory").first.screenshot(path=str(_SHOTS / f"memory-face-{lang}.png"))
+        finally:
+            browser.close()
+    assert errors == []
+    family = faces["memoryFamily"]
+    assert "IBM Plex Sans" in family, family  # Kazma's face, not the code stack
+    assert "monospace" not in family and "Mono" not in family, family
+    # Code is in the shipped faces: Arabic in Kazma's Arabic face, Latin in
+    # IBM Plex Mono (load() rejects, failing the test, if a file is missing).
+    arabic = [f.strip("\"'") for f in faces["arabicInCode"]]
+    latin = [f.strip("\"'") for f in faces["latinInCode"]]
+    assert "Kazma Arabic" in arabic, faces
+    assert latin == ["IBM Plex Mono"], faces
+

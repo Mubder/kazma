@@ -151,6 +151,14 @@ def refused_by_cap(exc: BaseException | None) -> bool:
     return False
 
 
+#: Models priced for a capped run only with their thinking turned off
+#: (``enable_thinking: false``, Model Studio's switch): their output limit is
+#: not known to hold their thinking, so a request that leaves it on is
+#: refused before it is sent (2026-12-11, the Qwen reader of the recall
+#: steps).
+THINKING_OFF_ONLY = frozenset({"qwen3.7-plus"})
+
+
 def _count(value: Any) -> int | None:
     """*value* as a positive count, or None."""
     return int(value) if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
@@ -300,6 +308,9 @@ def _reserve(cap: Any, request: httpx.Request) -> _Held:
     why = unbounded(body)
     if why:
         raise _refuse(cap, f"{why}: a capped run sends nothing it cannot bound", request)
+    if price_name(model) in THINKING_OFF_ONLY and not (isinstance(body, dict) and body.get("enable_thinking") is False):
+        raise _refuse(cap, f"{price_name(model)} is priced with its thinking off only: a request that does not "
+                           "send enable_thinking=false is never sent", request)
     worst = cap.request_worst(model, len(text), limit)
     if worst is None:
         raise _refuse(cap, f"no price for the model this request names ({price_name(model) or 'none'}): "

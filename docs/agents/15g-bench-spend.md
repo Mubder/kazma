@@ -143,3 +143,18 @@
   is the request sent (under the reservation, a request grew past it).
   `memory_poisoning_bench answer` opens its cap right after its endpoint,
   before a case is read. Gate: `tests/test_bench_spend_vertex_key.py`.
+- **A model priced with its thinking off only** (2026-12-11, the second
+  reader of the recall steps). qwen3.7-plus thinks by default and Model
+  Studio's `max_tokens` is not known to hold that thinking, so a request's
+  worst case would not bound it. It is priced (`PRICES`: the highest
+  third-party list price, $0.40 in and $1.60 out, cached input as uncached;
+  Alibaba's own page could not be read) and listed in
+  `bench_spend.THINKING_OFF_ONLY`: a request for it that does not send
+  `enable_thinking: false` is refused before it is sent. gemini-3.8-flash's
+  price is Google's own page's, read the same day (introductory through
+  2026-12-31, cached input as uncached); its thinking is held by its output
+  limit (measured 2 Dec). Agent Platform's 3.x models answer at the
+  `global` location only. Each answer run records what its reader was sent
+  (`reader_config`: model, output limit, thinking switch or effort). Gate:
+  `tests/test_bench_spend_thinking_off_only.py` (a request that thinks never
+  sent; thinking off reserved and sent as the control).

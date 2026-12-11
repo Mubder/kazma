@@ -729,6 +729,22 @@ framework audit's section 6.2, decisions 3 to 6).
   does not count a row refuses the page. The page also prints the edge
   list's hit (q601, step 4). Not done here: the spread beside a recorded
   score, which needs several askings a turn (step 3).
+- **Recall display, 2026-12 (a model consult's build order, tuned on dev
+  only; the reader gemini-2.5-flash-lite, judges gemini-2.5-flash-lite and
+  gemini-3.1-flash-lite, the `w9-dev-qwen` stores).**
+  - Step 1, kept in part. The rules only when needed and the empty
+    `memory_list` reply: product measures every block the same or smaller
+    (no cut line -35/-36 tokens, facts alone -77/-80; Kazma's benchmark
+    unchanged); dev block 135 -> 135 (`s1b`, no question changed, no block
+    larger than today's base). The reworded list rule, reverted alone: dev
+    block 137, Kazma's turn 128 with 27 lost against the block (the noise
+    runs: 21 and 26), list blocks up to 32 tokens wider.
+  - Step 2, reverted. A weak line cut around the question's words:
+    MemoryAgentBench answers in the block 323 -> 429 of 1,400 (23.1 % ->
+    30.6 %); dev answers in the block 57 -> 58; dev block 135 -> 135 (+2
+    temporal, -1 preference, -1 temporal): a loss with no two gains beside
+    it.
+  - Spent: $1.82 of the $15 cap for all recall work (step 0 $1.11).
 
 ---
 

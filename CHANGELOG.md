@@ -9,9 +9,27 @@
 - Run end to end, closed by the store's rule since 9 December: a mail account's server name, a member's X key (an install secret reads as nothing; the owner's X key stays the owner's space's), the papers research found, each space's lessons, swarm approval rows, and the side menu's one copy for every account, which a request in the owner's space refreshes: no member is served a value read in the owner's space.
 - A new gate lists every place in the product that reads a secret out of the vault, in every form (a call, a reference handed to a thread, an import under another name), and holds each to its declared rule: a pointer resolver asks its guard before it reads, the agent's vault tool refuses Kazma's own names first, and every other reads only names its own code builds. A planted reader that takes its name from a request body is caught, and so are the two resolvers as they were.
 
+## Memory: forgetting an old turn with a file takes both of its copies (2026-12-11)
+
+- A turn with a file, said before chat turns had ids (a web text file, a web upload, a chat app's file with a caption), was written to memory twice: the live copy with the file's text and the graph's turn number, and turn reconcile's copy with the message as the chat stores it, the stored chat's number and no outside stamp. Neither had an id, so forgetting one copy took its own number alone and left the other; a turn forgotten before the one turn key left the other copy under another question hash too, recallable.
+- A one-time maintenance sweep, "memory old file copies", ties each such copy to its message in the stored chat by its text alone. The copies of a turn not forgotten get one key of that turn (`copy_of_turn`), and forgetting either copy now forgets every copy holding it, each journaled, so a restored older memory loses them too; the forget convergence pass finishes a forget that stopped after one copy. A copy whose turn the forget ledger or journal shows forgotten is forgotten now, everywhere forget reaches (the row, its vector and the remote index, the full-text index, its facts, the Postgres mirror).
+- Nothing else is changed: a copy it cannot tie with certainty (the chat deleted or edited, the same message and file sent twice, or the other copy forgotten under the file's text, which no stored message holds) is left as it is, marked with its reason, and the sweep's log counts what it re-keyed, forgot and left. Each copy is decided once, so a second run changes nothing.
+- A gate holds that every writer of a turn's memory hands it the turn's id, and that any other statement inserting an episode is declared.
+
+## Web UI: Kazma's own faces for every text, code included (2026-12-11)
+
+- "Memory used" lines, thoughts, statuses and errors in a turn's steps were drawn in the code font stack, and no font in it ships with Kazma, so they showed in a plain system font (and Arabic in whatever system font had the letters). They are prose and are now in Kazma's face; only a tool's output stays in the code font.
+- Code, a tool's output, a log and the IDE were in whatever monospace font the computer had. Every Kazma now ships IBM Plex Mono (IBM's release, OFL, about 100 KB) as its code face, and draws Arabic in code in its Arabic face (IBM Plex Sans Arabic, limited to the Arabic letters), so no text in the web UI is in a system font. A gate holds that the faces ship with every install, that every font stack reaches them first, that every page loads them, and that no page names a font of its own.
+
 ## Docs site: css-what 8.1.0 (2026-12-11)
 
 - Three moderate Dependabot alerts on `css-what` (the selector parser the docs site's build uses, never shipped with Kazma): a deeply nested selector overflowed the stack when parsed or written back, and raw delimiters were re-emitted. Every parent (`css-select` 4 and 5, `cheerio-select`, `svgo` 3) still asks for 6.x, so `docs/package.json` holds it on 8.1.0 through `overrides`. 8 is ESM-only, which their `require()` reads on Node 20.19 or newer, so `engines` says so. The site builds, with the same pages in the search index; `tests/test_docs_site_packages.py` holds the floor.
+
+## Memory recall: the block says only the rules it needs (2026-12-11)
+
+- The recall block's rules about a cut line ("not shown: memory_read(...)") and about a conversation's id are printed only when a kept line carries that note or a conversation is shown: an ordinary block with no cut line is 35-36 tokens smaller, one of facts alone 77-80. The lines are still chosen against every rule, so no block grows.
+- `memory_list` with nothing holding every asked word names the next move, in the asked words' language: try one word, or `memory_search`, which finds related words too.
+- Measured on the dev set: the block 135 of 200 before and after, the same answers. Rewording the list rule to name both tools was tried and reverted: Kazma's own turn lost 27 answers against the block (21 and 26 in two runs of the old rule). Cutting a "possibly related" line around the question's words raised MemoryAgentBench's answers in the block from 323 to 429 of 1,400, but on dev it gained 2 answers and lost 2, and was reverted.
 
 ## Chat page: the owner's UI notes of 9-10 December (2026-12-11)
 

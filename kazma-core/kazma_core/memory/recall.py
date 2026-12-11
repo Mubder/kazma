@@ -5151,6 +5151,9 @@ def format_recall_block(
 
     # Each roomy conversation's line at its room by rank (W1a), set below.
     room: dict[str, tuple[str, int]] = {}
+    # The lines that end with the "not shown" note: the rule that explains it
+    # is printed only when a kept line carries it.
+    cut_lines: set[str] = set()
 
     def _line(h: RecallHit) -> str:
         if h.id in room:
@@ -5159,10 +5162,11 @@ def format_recall_block(
         else:
             shown = _one_line(shown_text(h))
             more = int((h.metadata or {}).get("more") or 0)
-        if more:
+        note = more_note(more, h.id, shown) if more else ""
+        if note:
             # A memory is kept whole and shown bounded: how much is left out,
             # and the tool that reads it (memory/limits.py).
-            shown = f"{shown} {more_note(more, h.id, shown)}"
+            shown = f"{shown} {note}"
         elif h.kind == "episode" and h.id:
             # Its id, for memory_read (part F, framework audit F9); and the
             # ids of the turns joined to it.
@@ -5175,8 +5179,11 @@ def format_recall_block(
         if (h.metadata or {}).get("strength") == "weak":
             # Found on thin evidence (memory/recall.py _EVIDENCE_STRONG): the
             # model should weigh it as possibly related, not as the answer.
-            return f"- (possibly related) {shown}"
-        return f"- {shown}"
+            shown = f"(possibly related) {shown}"
+        line = f"- {shown}"
+        if note:
+            cut_lines.add(line)
+        return line
 
     from kazma_core.summarizer import estimate_text_tokens
 
@@ -5191,9 +5198,11 @@ def format_recall_block(
                 result.summaries[:max_summaries]))
     wanted = sum(len(hits) for _kind, _header, hits in sources)
 
-    def _assemble(sections: list[tuple[str, str, list[str]]]) -> str:
+    def _assemble(sections: list[tuple[str, str, list[str]]], *, measure: bool = True) -> str:
         """The whole block for *sections* (kind, header, lines), as the
-        supervisor adds it."""
+        supervisor adds it. *measure*: with every rule the lines could need
+        (what the lines are chosen against, so a rule left out never makes
+        room for more); the block given prints only the rules its lines need."""
         parts = [header + "\n".join(lines) for _kind, header, lines in sections if lines]
         if not parts:
             return ""
@@ -5201,8 +5210,9 @@ def format_recall_block(
         footer = _source_footer(counts)
         if footer:
             parts.append(footer)
-        return _rules(result, counts) + (result.speakers_note or "") + format_untrusted_block(
-            "\n\n".join(parts), source=fence_source)
+        cut = measure or any(line in cut_lines for _kind, _header, lines in sections for line in lines)
+        return _rules(result, counts, cut=cut, ids=measure or counts.get("episodes", 0) > 0) + (
+            result.speakers_note or "") + format_untrusted_block("\n\n".join(parts), source=fence_source)
 
     # The frame (rules, speakers note, fence, headers, footer) at its largest,
     # counted once; then each line's own tokens as it is taken.
@@ -5256,7 +5266,7 @@ def format_recall_block(
     # counted against the block itself.
     shown, exact = _room_by_rank(result, _kept)
     room.update(shown)
-    return _assemble(_select(exact))
+    return _assemble(_select(exact), measure=False)
 
 
 def _summaries_header(summaries: list[RecallHit]) -> str:
@@ -5283,8 +5293,14 @@ def _source_footer(counts: dict[str, int]) -> str:
                 f"{n_episodes} episodes (memory stack — untrusted observation).")
 
 
-def _rules(result: RecallResult, counts: dict[str, int]) -> str:
-    """The recall rules before the fence: Kazma's guidance, not recalled data."""
+def _rules(result: RecallResult, counts: dict[str, int], *, cut: bool = True, ids: bool = True) -> str:
+    """The recall rules before the fence: Kazma's guidance, not recalled data.
+
+    A rule about a part of the block is printed only when that part is there
+    (2026-12, a model consult's step 1): *cut*, a kept line ends with the
+    "not shown" note; *ids*, a conversation line (with its id) is shown. A
+    block with no cut line was 35 tokens of rules larger for nothing, one of
+    facts alone 77."""
     n_beliefs, n_episodes = counts.get("beliefs", 0), counts.get("episodes", 0)
     rules = (
         "## Memory recall rules\n"
@@ -5297,13 +5313,19 @@ def _rules(result: RecallResult, counts: dict[str, int]) -> str:
         "actionable, verify with live tools first (scheduled jobs, the live "
         "thread); when recall is the only source, ask the user instead of "
         "acting.\n"
-        "- A memory that ends with \"not shown: memory_read(...)\" is shown "
-        "in part; read it whole with memory_read before relying on what it "
-        "leaves out.\n"
-        "- A recalled conversation ends with its id: memory_read(id) reads it "
-        "whole. memory_list lists every memory about a subject or a name, or "
-        "from a time, a page at a time.\n"
     )
+    if cut:
+        rules += (
+            "- A memory that ends with \"not shown: memory_read(...)\" is shown "
+            "in part; read it whole with memory_read before relying on what it "
+            "leaves out.\n"
+        )
+    if ids:
+        rules += (
+            "- A recalled conversation ends with its id: memory_read(id) reads it "
+            "whole. memory_list lists every memory about a subject or a name, or "
+            "from a time, a page at a time.\n"
+        )
     if any((h.metadata or {}).get("waiting") is not None for h in result.beliefs):
         # Finding 17: a change the user stated, put to them as a question.
         rules += (

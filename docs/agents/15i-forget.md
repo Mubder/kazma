@@ -528,6 +528,57 @@ has decided otherwise, and every path that rebuilds memory must respect it.
     `tests/test_fact_keepouts_by_turn_id.py` (EN/AR: the kept turn under
     another number, another turn of the same number and words, the replay,
     a fork, the rebuild, the scan; the number rule for rows from before).
+- **The two copies of an old turn with a file are one turn to forget**
+  (2026-12; `memory/file_turn_copies.py`, the maintenance entry "memory old
+  file copies", after the text fill). A web text file, a web upload or a
+  chat app's file, said before ids, was written twice: the live copy (the
+  file's text in a fence, the graph's number, the session key) and turn
+  reconcile's (`source: turn_reconcile`, the stored message -- `[Attached
+  file: name]`, an upload's bare words, a chat app's row unfenced -- the
+  stored chat's number, the thread id, no stamp). Neither, nor the stored
+  row, has an id, and before the one key their hashes differed too: a
+  forget of one copy left the other, recallable. The pass, once per copy:
+  - **ties** a copy to its stored turn by its text alone (exactly the stored
+    message; with its fences taken out, the message; or the message then
+    only what the model's message adds -- never the web's own stub), the
+    closest form first; a copy two stored turns hold is tied by a reconcile
+    copy's own number or not at all;
+  - **forgets every copy of a turn the ledger or the journal shows
+    forgotten** (`forget_episode`, journaled): a forget after the turn was
+    said that names a copy, the exact text of its file copy, the stored turn
+    by its number (a turn said while kept out), its reconcile copy's
+    tombstone (number, time, question), or a live tombstone written inside
+    the turn with its words (no other stored turn has them, the one live
+    memory of that window). A rewind, a retired duplicate, or a forget
+    before the turn was said is never its forget;
+  - **keys the copies of a turn not forgotten** with one key of the stored
+    turn and the chat's ids (`forget.TURN_COPY`, `copy_of_turn: {turn,
+    chat}`, the same whenever made; the ids because a chat deleted with its
+    memory kept no longer names its thread id): `forget_episode` forgets
+    every copy of the chat holding it, each by its own number and question
+    and journaled (a restored copy from before the key still loses both),
+    `_replay_turn` follows it, `enforce_ledger` finishes a turn one copy of
+    which is forgotten, never outside the chat's ids, and a tombstone keeps
+    it. Not `turn_uid`: a forget by id takes only rows carrying it, and an
+    old turn's facts, notes and changes carry none;
+  - **leaves, marked and counted, what it cannot tie** (`file_copy` in the
+    copy's metadata: `chat_not_stored`, `no_stored_turn`,
+    `asked_more_than_once`, `forget_unverified` -- the turn's live copy
+    forgotten under its fenced text's hash, which no stored message names).
+    Nothing else changes; a marked copy is never read again, and a restored
+    older memory, holding no marks, is swept again.
+  No embedding (no text changes); the chat store and the journal are read
+  before the write, the mirror told after it (§15 D2). Gates:
+  `tests/test_old_file_turn_copies.py` (EN/AR names and contents: keyed
+  and a later forget of either takes both, facts and vectors; the pass
+  over each forgotten shape, everywhere, reconcile writes nothing back;
+  each unmatched case left, nothing deleted; a second run changes nothing;
+  the restore; a chat deleted after the pass; the key kept to its chat;
+  no write lock across the mirror call, with the probe's
+  control), `tests/test_file_turn_copy_writers.py` (every writer of a
+  turn's memory hands it the turn's id, every other episode insert is
+  declared; the writers as they were before ids, and a planted insert, as
+  the negative controls).
 - **A forget touches what is kept by chat only for its own space's chats**
   (2026-12). The Time Travel steps, the task record and the memory queue
   keep a chat by its id, and they acted on any id a caller handed them: a
