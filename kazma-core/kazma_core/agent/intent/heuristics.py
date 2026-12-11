@@ -358,7 +358,11 @@ def detect_acts(
         acts.append(IntentAct(kind=ActKind.ANALYSIS, confidence=0.70))
 
     # ── document_intel ───────────────────────────────────────────────
-    if _DOC_INTEL_RE.search(t) and not (has_gen_verb and fmt):
+    # "My uploaded document", "الملف اللي رفعته": the one copy of that
+    # decision (documents.chat_reach), so the plan note names document_read.
+    from kazma_core.documents.chat_reach import names_my_documents
+
+    if (_DOC_INTEL_RE.search(t) or names_my_documents(t)) and not (has_gen_verb and fmt):
         acts.append(IntentAct(kind=ActKind.DOCUMENT_INTEL, confidence=0.70))
 
     # ── remind ───────────────────────────────────────────────────────

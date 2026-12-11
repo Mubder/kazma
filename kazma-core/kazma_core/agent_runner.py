@@ -227,6 +227,107 @@ def _without_write_arguments(definition: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def compose_system_prompt(configured: str) -> str:
+    """Kazma's base prompt from the *configured* one (``kazma.yaml``, Settings, or
+    the default): product knowledge, the Agent Skills catalog and the language
+    directive added once each. The one copy :class:`KazmaAgent` and
+    ``scripts/turn_prompt_tokens.py`` build it with."""
+    prompt = configured
+
+    # ── Product self-knowledge (identity, Arabic name, how-to) ──
+    # Always append unless already present so ConfigStore/YAML overrides
+    # still get correct branding + capability map.
+    try:
+        from kazma_core.product_knowledge import (
+            build_product_knowledge,
+            knowledge_already_present,
+        )
+
+        if not knowledge_already_present(prompt):
+            prompt = (
+                prompt.rstrip() + "\n\n" + build_product_knowledge()
+            )
+    except Exception:
+        logger.debug("[agent_runner] product knowledge injection skipped", exc_info=True)
+
+    # The day's date and cultural context are added on every model call
+    # (graph_helpers.ensure_base_prompt, cultural_context_enrichment.
+    # daily_prompt_note): built in here at boot, they kept the boot's date.
+
+    # The workspace block (IDE/workspace/repo, env_context.py) is not part
+    # of the base prompt: it is the turn's "environment" note, current on
+    # every surface (the web transport adds it, the supervisor builds it
+    # for a turn that arrives without one). Baked in here at boot it was a
+    # second copy on the web and a stale one after Switch Repo (2026-11-15).
+
+    # Agent Skills catalog (agentskills.io progressive disclosure tier 1).
+    # Only name+description — full body loads via activate_skill. The catalog
+    # descriptions are parsed from untrusted SKILL.md frontmatter, so the
+    # whole block is fenced as untrusted data (same defense as env_context /
+    # self-improvement). The full body is additionally fenced + integrity-
+    # verified at activation (catalog.format_skill_activation). A model
+    # call offered no skill tool is not shown it: the supervisor cuts it
+    # (catalog.without_catalog; it names the machine's skill folders).
+    try:
+        from kazma_core.agent_skills.catalog import CATALOG_SOURCE, build_catalog_prompt
+        from kazma_core.safety.prompt_fence import format_untrusted_block
+
+        skills_block = build_catalog_prompt()
+        if skills_block and skills_block not in prompt:
+            fenced = format_untrusted_block(skills_block, source=CATALOG_SOURCE)
+            prompt = prompt.rstrip() + "\n\n" + fenced
+        elif not skills_block:
+            # Still teach install path when catalog is empty
+            install_hint = (
+                "\n\n## Agent Skills\n"
+                "You can install skills from https://agentskills.io/ using "
+                "`install_agent_skill(source='owner/repo')` "
+                "(e.g. `shadcn/improve`). Do **not** use npx/npm/shell for "
+                "skill installs — use install_agent_skill (one approval)."
+            )
+            if "install_agent_skill" not in prompt:
+                prompt = prompt.rstrip() + install_hint
+    except Exception:
+        logger.debug("[agent_runner] agent skills catalog injection skipped", exc_info=True)
+
+    # The self-improvement Soul is NOT baked into the base prompt: the
+    # supervisor adds the current lessons of the turn's space, fenced, at
+    # the start of every turn on every surface (S1-10 review). Baked here
+    # it was read once at start (stale after the first new lesson) and
+    # reached the model beside the transport's own copy: twice a call.
+
+    # The Knowledge Library is injected per turn by the supervisor (one
+    # block, for the turn's message; KB-S08), never into the system prompt.
+
+    # Universal language directive — injected LAST so it's the final
+    # instruction the model sees, after all cultural context. This
+    # prevents Arabic cultural context from biasing the model to
+    # respond in Arabic when the user writes in English.
+    _LANG_DIRECTIVE = (
+        "\n\nCRITICAL LANGUAGE RULE: Match the language of the user's "
+        "*latest* message only. Arabic latest message = Arabic reply. "
+        "English latest message = English reply. If they mix, match their "
+        "pattern. If they switch mid-session (e.g. Arabic history then English "
+        "now), you MUST switch immediately — do not stay on the first language "
+        "of the thread. This overrides personality, cultural context, and "
+        "prior turns. A LANGUAGE LOCK system message for this turn is absolute. "
+        "Quoted material (saved drafts, file contents, tool results) is shown "
+        "exactly as stored, in its original script."
+    )
+    # One copy of the rule, last (2026-12-11): the shipped kazma.yaml and the
+    # default prompt hold their own, and this one went after it -- the same
+    # rule twice on every call. The configured wording moves to the end.
+    head = "CRITICAL LANGUAGE RULE:"
+    lines = prompt.splitlines()
+    own = [line.strip() for line in lines if line.lstrip().startswith(head)]
+    if own:
+        rest = "\n".join(line for line in lines if not line.lstrip().startswith(head)).rstrip()
+        return rest + "\n\n" + "\n".join(own)
+    if _LANG_DIRECTIVE not in prompt:
+        prompt = prompt.rstrip() + _LANG_DIRECTIVE
+    return prompt
+
+
 class KazmaAgent:
     """Main agent class — ReAct loop with LLM and MCP tool execution.
 
@@ -342,90 +443,9 @@ class KazmaAgent:
             llm_client=self._make_compaction_client(),
             memory_store=_memory_store,
         )
-        self.system_prompt = self.config.system_prompt or self._default_system_prompt()
-
-        # ── Product self-knowledge (identity, Arabic name, how-to) ──
-        # Always append unless already present so ConfigStore/YAML overrides
-        # still get correct branding + capability map.
-        try:
-            from kazma_core.product_knowledge import (
-                build_product_knowledge,
-                knowledge_already_present,
-            )
-
-            if not knowledge_already_present(self.system_prompt):
-                self.system_prompt = (
-                    self.system_prompt.rstrip() + "\n\n" + build_product_knowledge()
-                )
-        except Exception:
-            logger.debug("[agent_runner] product knowledge injection skipped", exc_info=True)
-
-        # The day's date and cultural context are added on every model call
-        # (graph_helpers.ensure_base_prompt, cultural_context_enrichment.
-        # daily_prompt_note): built in here at boot, they kept the boot's date.
-
-        # The workspace block (IDE/workspace/repo, env_context.py) is not part
-        # of the base prompt: it is the turn's "environment" note, current on
-        # every surface (the web transport adds it, the supervisor builds it
-        # for a turn that arrives without one). Baked in here at boot it was a
-        # second copy on the web and a stale one after Switch Repo (2026-11-15).
-
-        # Agent Skills catalog (agentskills.io progressive disclosure tier 1).
-        # Only name+description — full body loads via activate_skill. The catalog
-        # descriptions are parsed from untrusted SKILL.md frontmatter, so the
-        # whole block is fenced as untrusted data (same defense as env_context /
-        # self-improvement). The full body is additionally fenced + integrity-
-        # verified at activation (catalog.format_skill_activation). A model
-        # call offered no skill tool is not shown it: the supervisor cuts it
-        # (catalog.without_catalog; it names the machine's skill folders).
-        try:
-            from kazma_core.agent_skills.catalog import CATALOG_SOURCE, build_catalog_prompt
-            from kazma_core.safety.prompt_fence import format_untrusted_block
-
-            skills_block = build_catalog_prompt()
-            if skills_block and skills_block not in self.system_prompt:
-                fenced = format_untrusted_block(skills_block, source=CATALOG_SOURCE)
-                self.system_prompt = self.system_prompt.rstrip() + "\n\n" + fenced
-            elif not skills_block:
-                # Still teach install path when catalog is empty
-                install_hint = (
-                    "\n\n## Agent Skills\n"
-                    "You can install skills from https://agentskills.io/ using "
-                    "`install_agent_skill(source='owner/repo')` "
-                    "(e.g. `shadcn/improve`). Do **not** use npx/npm/shell for "
-                    "skill installs — use install_agent_skill (one approval)."
-                )
-                if "install_agent_skill" not in self.system_prompt:
-                    self.system_prompt = self.system_prompt.rstrip() + install_hint
-        except Exception:
-            logger.debug("[agent_runner] agent skills catalog injection skipped", exc_info=True)
-
-        # The self-improvement Soul is NOT baked into the base prompt: the
-        # supervisor adds the current lessons of the turn's space, fenced, at
-        # the start of every turn on every surface (S1-10 review). Baked here
-        # it was read once at start (stale after the first new lesson) and
-        # reached the model beside the transport's own copy: twice a call.
-
-        # The Knowledge Library is injected per turn by the supervisor (one
-        # block, for the turn's message; KB-S08), never into the system prompt.
-
-        # Universal language directive — injected LAST so it's the final
-        # instruction the model sees, after all cultural context. This
-        # prevents Arabic cultural context from biasing the model to
-        # respond in Arabic when the user writes in English.
-        _LANG_DIRECTIVE = (
-            "\n\nCRITICAL LANGUAGE RULE: Match the language of the user's "
-            "*latest* message only. Arabic latest message = Arabic reply. "
-            "English latest message = English reply. If they mix, match their "
-            "pattern. If they switch mid-session (e.g. Arabic history then English "
-            "now), you MUST switch immediately — do not stay on the first language "
-            "of the thread. This overrides personality, cultural context, and "
-            "prior turns. A LANGUAGE LOCK system message for this turn is absolute. "
-            "Quoted material (saved drafts, file contents, tool results) is shown "
-            "exactly as stored, in its original script."
+        self.system_prompt = compose_system_prompt(
+            self.config.system_prompt or self._default_system_prompt()
         )
-        if _LANG_DIRECTIVE not in self.system_prompt:
-            self.system_prompt = self.system_prompt.rstrip() + _LANG_DIRECTIVE
 
         logger.info(
             "Kazma agent initialized: %s v%s (model=%s, url=%s)",

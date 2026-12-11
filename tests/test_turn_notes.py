@@ -44,6 +44,7 @@ def _built_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
         latest_turn_priority_note,
         proposal_nudge,
     )
+    from kazma_core.documents.chat_reach import _format as _documents_format
     from kazma_core.ide.env_context import _build_env_context_sync
     from kazma_core.language_lock import language_lock_message
     from kazma_core.memory.changes import format_changes_note
@@ -76,6 +77,8 @@ def _built_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
             "old_value": "Paris", "new_value": "Rotterdam",
         }]),
         "knowledge": format_untrusted_block("chunk", source="knowledge"),
+        "documents": _documents_format([{"title": "plan.md", "document_id": "doc-1", "state": "ready",
+                                         "created_at": "2026-12-06T10:00:00"}], 1),
         "self_improvement": format_untrusted_block("delta", source="self_improvement"),
         "ide_context": format_untrusted_block("File: api.py", source="ide_context"),
         "environment": _build_env_context_sync(),

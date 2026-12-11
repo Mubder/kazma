@@ -19,19 +19,20 @@ ru = importlib.import_module("kazma_core.tools.read_url")
 
 
 def test_research_tools_get_higher_truncate_cap() -> None:
-    # Caps were raised: default tools 100k, research/file/read tools 200k.
-    # A 150k input sits BETWEEN them — it truncates for a default tool but
+    # Default tools 32k, research/exec tools 64k (100k and 200k until
+    # 2026-12-11: a result that size was re-sent with every later call).
+    # A 50k input sits BETWEEN them — it truncates for a default tool but
     # passes through unchanged for a research tool, proving the differential.
-    big = "Z" * 150_000
+    big = "Z" * 50_000
     cut = truncate_tool_result(big, tool_name="read_url")
-    assert len(cut) == 150_000  # under the 200k research cap — unchanged
+    assert len(cut) == 50_000  # under the 64k research cap — unchanged
     assert "[truncated" not in cut
 
     # NOTE: shell_exec IS in _RESEARCH_TOOL_NAMES (execution output gets the
     # higher cap too) — use a non-research tool to see the default cap.
     short_tool = truncate_tool_result(big, tool_name="schedule_task")
-    assert len(short_tool) <= TOOL_RESULT_MAX_CHARS + 80  # marker overhead
-    assert len(short_tool) > 4000  # the default cap is 100k, not the old 4k
+    assert len(short_tool) <= TOOL_RESULT_MAX_CHARS + 300  # the mark and its note
+    assert len(short_tool) > 4000  # the default cap is 32k, not the old 4k
     assert "[truncated" in short_tool
 
 
@@ -47,9 +48,9 @@ def test_file_search_does_not_inherit_research_cap() -> None:
     big = "Z" * 80_000
     cut = truncate_tool_result(big, tool_name="file_search")
     assert "[truncated" in cut
-    assert len(cut) <= TOOL_RESULT_FILE_MAX_CHARS + 80
-    # Negative control: research tools still pass 150k unchanged.
-    research = truncate_tool_result("Z" * 150_000, tool_name="read_url")
+    assert len(cut) <= TOOL_RESULT_FILE_MAX_CHARS + 300
+    # Negative control: research tools still pass 50k unchanged.
+    research = truncate_tool_result("Z" * 50_000, tool_name="read_url")
     assert "[truncated" not in research
 
 
@@ -59,7 +60,7 @@ def test_file_read_uses_file_cap_not_research() -> None:
     big = "Y" * 80_000
     cut = truncate_tool_result(big, tool_name="file_read")
     assert "[truncated" in cut
-    assert len(cut) <= TOOL_RESULT_FILE_MAX_CHARS + 80
+    assert len(cut) <= TOOL_RESULT_FILE_MAX_CHARS + 300  # the mark and its note
 
 
 @pytest.mark.asyncio

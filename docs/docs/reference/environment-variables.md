@@ -296,8 +296,8 @@ See [Web research](../guide/web-research) for playbooks. Tools are used from **c
 |----------|---------|---------|
 | `KAZMA_SEARXNG_URL` | multi-base auto-discovery | Preferred search backend for `web_search` (also ConfigStore `search.searxng_url`). |
 | `KAZMA_READ_URL_MAX_CHARS` | `16000` | Default window size for one `read_url` / `crawl_page` response. |
-| `KAZMA_TOOL_RESULT_MAX_CHARS` | `100000` | Characters of one ordinary tool result the model sees; the rest is truncated. `0` or less = no limit. |
-| `KAZMA_TOOL_RESULT_RESEARCH_MAX_CHARS` | `200000` | Higher cap for research and exec tools (`read_url`, `crawl_site`, digests, `web_search`, `shell_exec`, `python_exec`, …). |
+| `KAZMA_TOOL_RESULT_MAX_CHARS` | `32000` | Characters of one ordinary tool result the model sees; the rest is cut, and the result says how much was shown and how to read the rest. `0` or less = no limit. |
+| `KAZMA_TOOL_RESULT_RESEARCH_MAX_CHARS` | `64000` | Higher cap for research and exec tools (`read_url`, `crawl_site`, digests, `web_search`, `shell_exec`, `python_exec`, …). |
 | `KAZMA_RESEARCH_DIR` | `research` | Default workspace subfolder for auto-named `read_url_to_file` / crawl saves. |
 | `KAZMA_RESEARCH_DIGEST_MAX` | `12000` | Max output size of `digest_research_file`. |
 | `KAZMA_CRAWL_MAX_PAGES` | `50` | Hard ceiling for `crawl_site` `max_pages`. |

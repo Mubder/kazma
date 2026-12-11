@@ -561,7 +561,7 @@ Save is disabled for any provider/connector until **Test Connection** succeeds (
 
 ### 12.1 Long page only shows the beginning
 
-**Cause:** `read_url` returns a **window** (default 16k). The graph used to also hard-cap research tools at 4k; research tools now use `KAZMA_TOOL_RESULT_RESEARCH_MAX_CHARS` (default 16k).
+**Cause:** `read_url` returns a **window** (default 16k). The graph used to also hard-cap research tools at 4k; research tools now use `KAZMA_TOOL_RESULT_RESEARCH_MAX_CHARS` (default 64k). A cut result says how much was shown and how to get the rest.
 
 **Fix:** Page with `offset` / `max_chars`, or `read_url_to_file` then `digest_research_file` / `read_research_chunk`. See [Web research](web-research).
 

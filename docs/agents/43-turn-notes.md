@@ -89,6 +89,29 @@ clarify-only lock, a notice to repeat verbatim).
   every note opening and cache marker, through the real graph in English
   and Arabic with a tool round; no `<phrase> in <message>.get("content")`
   in product code outside `DECLARED`; the old rule as the control).
+- **The documents note** (`documents.chat_reach.documents_note`, kind
+  `documents`, 2026-12-11): when a message speaks of the person's uploaded
+  documents (`names_my_documents`, English and Arabic, the one copy the tool
+  families and the intent engine ask) or names a file in their library, the
+  turn lists their documents by name and id, newest first (12, plus up to 5
+  older ones the message names), from the scope the document tools use
+  (`principal.surface_scope`). Titles are fenced; the instruction to read
+  with `document_read` is after the fence. Live (6 Dec) the agent searched
+  the computer for an uploaded document. Gate:
+  `tests/test_document_reach_from_chat.py` (a real turn in EN and AR; the
+  turn without the note as the control).
+- **A call is offered the core tools and the families its turn needs**
+  (`agent.tool_offer`, 2026-12-11): the families the person's last three
+  messages name (EN and AR), the intent engine's acts, the families the
+  chat already used, those an activated skill names, and any the model
+  loads with `use_tools` (offered while a family is held back; its
+  description lists every family). All 183 schemas were ~30,500 of a plain
+  turn's ~42,000 tokens. A new tool is core unless put in a family. The
+  fixed prompt is measured by `scripts/turn_prompt_tokens.py`. Gates:
+  `tests/test_tool_offer.py` (every tool core or in one family, every family
+  asked in EN and AR, `use_tools` through the real graph),
+  `tests/test_turn_prompt_budget.py` (a plain turn under its budget; every
+  tool offered as the control).
 - Gates: `tests/test_turn_notes.py`; `tests/e2e/test_turn_notes_route.py`
   (four turns through the real route, a workspace switch, IDE context; CI
   lifecycle job).

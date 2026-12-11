@@ -1276,6 +1276,34 @@ async def supervisor_node(
     from kazma_core.skills.switches import offered
 
     effective_tool_definitions = await asyncio.to_thread(offered, effective_tool_definitions)
+    # The person's documents library (live test 2026-12-06: asked about an
+    # uploaded document, the agent searched the computer for it). When the
+    # message speaks of their documents, the turn says which they have, by
+    # name and id, inside their space (documents.chat_reach; a turn note).
+    if iteration == 0 and last_user_content:
+        from kazma_core.documents.chat_reach import DOCUMENTS_NOTE_SOURCE, documents_note
+
+        _docs_opening = f'<kazma:data source="{DOCUMENTS_NOTE_SOURCE}"'
+        messages = [m for m in messages if not opens_with(m, _docs_opening)]
+        _docs_note = await asyncio.to_thread(documents_note, last_user_content)
+        if _docs_note:
+            messages.insert(1 if messages and messages[0].get("role") == "system" else 0,
+                            {"role": "system", "content": _docs_note})
+    # The core tools and the families this turn needs; the rest is one
+    # use_tools call away (agent.tool_offer: every tool's schema on every
+    # call was ~30,000 of a plain turn's ~42,000 tokens, 2026-12-11).
+    from kazma_core.agent.tool_offer import narrow_for_turn
+
+    _turn_acts = [str(a.kind) for a in _decision.acts] if _decision is not None else [
+        str((a or {}).get("kind") or "") for a in (state.get("intent_acts") or []) if isinstance(a, dict)
+    ]
+    effective_tool_definitions = narrow_for_turn(
+        effective_tool_definitions,
+        user_text=last_user_content or "",
+        messages=messages,
+        acts=_turn_acts,
+        attachments=list(intent_patch.get("active_attachments") or []),
+    )
     # The skill catalog in the base prompt names the machine's skill folders.
     # A call offered no skill tool (a sandboxed space has none) is not shown
     # it: every call carried the owner's skill paths (2026-12).

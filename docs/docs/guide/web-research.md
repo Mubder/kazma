@@ -230,8 +230,8 @@ See [Tools catalog](../reference/tools-catalog).
 | `read_url` window | 16 000 chars | `KAZMA_READ_URL_MAX_CHARS` |
 | HTTP/hosted response body | 5 000 000 bytes; hard ceiling 20 000 000 | `KAZMA_FETCH_MAX_BYTES` |
 | PDF response body | 20 000 000 bytes (read whole or not at all) | — |
-| Graph truncate (normal tools) | 4 000 | `KAZMA_TOOL_RESULT_MAX_CHARS` |
-| Graph truncate (research tools) | 16 000 | `KAZMA_TOOL_RESULT_RESEARCH_MAX_CHARS` |
+| Graph truncate (normal tools) | 32 000 | `KAZMA_TOOL_RESULT_MAX_CHARS` |
+| Graph truncate (research and exec tools) | 64 000 | `KAZMA_TOOL_RESULT_RESEARCH_MAX_CHARS` |
 | Digest output | 12 000 | `KAZMA_RESEARCH_DIGEST_MAX` |
 
 **Double-cap history:** older builds used hard 8k scrape + 4k graph truncate. Research tools now use the higher research graph cap so paging is useful.

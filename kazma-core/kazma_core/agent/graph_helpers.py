@@ -22,14 +22,19 @@ _memory_explain_cv: ContextVar[dict[str, Any] | None] = ContextVar(
 
 _PERSONALITY_MARKER = "[KAZMA_PERSONALITY]"
 
-# Default cap for ordinary tools (env-overridable).
+# Default cap for ordinary tools (env-overridable). 100,000 characters until
+# 2026-12-11: a result that size is ~25,000-40,000 tokens, re-sent with every
+# later call of the turn (the owner's live weather question: 140,416 tokens).
+# What is cut is said in the result (truncate_tool_result), never silently.
 TOOL_RESULT_MAX_CHARS = int(
-    os.environ.get("KAZMA_TOOL_RESULT_MAX_CHARS", "100000") or "100000"
+    os.environ.get("KAZMA_TOOL_RESULT_MAX_CHARS", "32000") or "32000"
 )
 
-# Higher cap for research / crawl tools so long pages reach the model.
+# Higher cap for research / crawl / exec tools so long pages reach the model
+# (200,000 until 2026-12-11). read_url pages its window (16,000 by default),
+# and read_url_to_file + the digest tools read a whole page a part at a time.
 TOOL_RESULT_RESEARCH_MAX_CHARS = int(
-    os.environ.get("KAZMA_TOOL_RESULT_RESEARCH_MAX_CHARS", "200000") or "200000"
+    os.environ.get("KAZMA_TOOL_RESULT_RESEARCH_MAX_CHARS", "64000") or "64000"
 )
 
 # Workspace file tools used to inherit the research 200k cap via a
@@ -131,12 +136,14 @@ def truncate_tool_result(
     *,
     tool_name: str | None = None,
 ) -> str:
-    """Truncate tool result content with a truncation marker.
+    """Keep the head of a long tool result and say what was cut.
 
-    Research/crawl tools use a higher default cap (200,000 chars) so long
-    pages reach the model. Workspace file tools use a tighter cap (32,000)
-    so a just-trimmed prompt cannot be re-inflated by file_read/file_search.
-    Set env variable KAZMA_TOOL_RESULT_MAX_CHARS=0 or <= 0 for unlimited.
+    Ordinary tools keep 32,000 characters, research/crawl/exec tools 64,000,
+    workspace file tools 32,000 (so a just-trimmed prompt cannot be
+    re-inflated by file_read/file_search). The cut is said in the result --
+    how much was shown and how much was not, and how to get the rest -- so
+    the model never takes a head for the whole (§29). Set
+    KAZMA_TOOL_RESULT_MAX_CHARS=0 or less for unlimited.
     """
     if TOOL_RESULT_MAX_CHARS <= 0 or os.environ.get("KAZMA_NO_TRUNCATE") == "1":
         return content
@@ -151,7 +158,13 @@ def truncate_tool_result(
             max_chars = max(500, TOOL_RESULT_MAX_CHARS)
     if max_chars > 0 and len(content) > max_chars:
         original_len = len(content)
-        return content[:max_chars] + f"\n[truncated {original_len - max_chars} chars]"
+        return content[:max_chars] + (
+            # The mark on its own line (a cut fence ends with the mark's
+            # line, prompt_fence._CUT_MARK_RE); Kazma's words after it.
+            f"\n[truncated {original_len - max_chars} chars]\nKazma showed the first {max_chars:,} "
+            f"of {original_len:,} characters of this result. Ask the tool for the rest "
+            "(its offset or page) or for a narrower read; do not treat this part as the whole."
+        )
     return content
 
 
