@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Alerts ride out a short network drop, and a lost one is said (2026-12-12)
+
+- Three drops of a few seconds on 11 Dec lost an ops alert and a start card ("Telegram did not take the alert: URLError"). Every send that carries an alert or a start or stop card (the alerts bot, Kazma's chat bot, the alerts group, and the Telegram, Discord and Slack senders) now tries again when the message certainly never reached the chat app: at most three tries, a few seconds apart. A message that may have arrived (a timeout after it left) is never sent twice.
+- A failed send is logged by its kind ("name lookup", "timeout", "HTTP 403"), never with the error's own text, which can carry the bot's address.
+- An alert whose only route was the alerts group, and that the group did not take, counted as delivered ("routed nowhere"). It now counts as not delivered, and every alert no route took shows in the bell and the Dashboard's open problems until the same alert gets through.
+
 ## Security: a vault pointer names a secret only where Kazma wrote it, beside the settings store too (2026-12-11)
 
 - MCP servers: a server whose key, header or token was typed as a `vault://` pointer to another secret (the install's provider key, a mail sign-in) was given that secret: saving copied it into the server's own key, and starting or testing the server (the Add Server modal's Test too) sent it, as an environment variable or a header to the server's address. The server list is kept as one text, so the settings store's rule never saw a pointer inside it. Now only an MCP server's own secret is copied or read: any other pointer is refused when the server is saved, is dropped (with a warning) from a list kept before, and stops the server at start, saying which field, in the reader's language. Copying another MCP server's key still works.
