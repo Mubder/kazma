@@ -7739,7 +7739,7 @@
       var remembered = !(state && state.remembered === false);
       var ok = await window.kazmaConfirm(remembered ? {
         title: ti('memory_off_title', "Don't remember this chat?"),
-        message: ti('memory_off_body', 'Kazma stops remembering new messages in this chat, and forgets what it already remembers from it. The chat itself stays as it is.'),
+        message: ti('memory_off_body', 'Kazma stops remembering new messages in this chat and does not use its memory in it, and forgets what it already remembers from it. The chat itself stays as it is.'),
         confirmText: ti('memory_off_confirm', "Don't remember"),
         danger: true,
       } : {

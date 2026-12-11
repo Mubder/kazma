@@ -455,11 +455,12 @@ def _cmd_memory(text: str, ctx: dict[str, Any]) -> str:
                 # Forgetting cannot be undone: asked first (Memory audit M36 --
                 # one "/memory off" from any member forgot the whole chat).
                 return ("🔕 This forgets what Kazma remembers from this chat, for good, and stops "
-                        "remembering it. Send `/memory off confirm` to do it.")
+                        "remembering it or using its memory in it. Send `/memory off confirm` to do it.")
             set_chat_remembered(thread, False, tenant_id=tenant)
             n = int(forget_chat(thread, tenant_id=tenant).get("forgotten") or 0)
             forgot = f" Forgot {n} memor{'y' if n == 1 else 'ies'} from it." if n else ""
-            return f"🔕 Kazma won't remember this chat.{forgot} `/memory on` lets new messages back in."
+            return (f"🔕 Kazma won't remember this chat or use its memory in it.{forgot} "
+                    "`/memory on` lets new messages back in.")
         set_chat_remembered(thread, True, tenant_id=tenant)
         return "💾 Kazma remembers this chat again. What it forgot stays forgotten."
     count = ctx.get("memory_count", "?")

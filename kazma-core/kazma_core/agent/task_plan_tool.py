@@ -52,7 +52,15 @@ def _persist(store: Any, led: TaskLedger) -> None:
     after this copy was read (``TaskLedgerStore.save`` is False) -- wrote
     nothing, and the call says so (:class:`RefusedBeforeEffect`). The model
     was told ``ok: true`` and went on planning a task that no longer
-    existed (2026-12)."""
+    existed (2026-12).
+
+    The plan is the model's words, written unasked even after recalled
+    outside memory (``outside_text_fetch.TASK_BOOKKEEPING``): the record
+    keeps what this turn had read from outside, and shows it every turn the
+    plan is shown (``memory.outside_source.note_stamp``, 2026-12)."""
+    from kazma_core.memory.outside_source import note_stamp
+
+    led.stamp(note_stamp("task_plan"))
     if not store.save(led):
         raise RefusedBeforeEffect(
             "Error: this task was stopped or forgotten while the plan was being changed; nothing was "
