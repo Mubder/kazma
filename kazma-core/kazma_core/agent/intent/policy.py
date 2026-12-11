@@ -112,7 +112,10 @@ def _plan_note_for(kind: str, slots: dict, entities: EntitySet) -> str:
     if kind == ActKind.DOCUMENT_INTEL:
         return (
             "INTENT ENGINE: Use document_* tools (import, read, index, search) "
-            "for ingestion and redaction. Do not send the user to a page."
+            "for ingestion and redaction. A document the person uploaded is read "
+            "with document_read by its document_id (the turn's documents note, or "
+            "document_status with no ids, lists them): never search folders for it. "
+            "Do not send the user to a page."
         )
     return f"INTENT ENGINE: {kind} act detected."
 

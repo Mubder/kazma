@@ -2744,6 +2744,8 @@ FENCED_TOOL_FUNCTIONS: dict[str, dict[str, bool]] = {
         # The server's own tool names.
         "mcp_test_server": True,
         "current_datetime": False,
+        # Kazma's own list of a tool family's names (agent.tool_offer).
+        "use_tools": False,
         # Kazma's own message: the task id and where to look.
         "dispatch_swarm": False,
         # Output of a command or snippet run on this machine, not remote text.

@@ -180,3 +180,12 @@ plan's stamp (`TaskLedger.outside`, written by `task_plan`'s `_persist`) and
 `format_ledger_block` shows it (§7). X Studio's Generate saves with an empty
 stamp: the person's brief and the operator's own documents. Gate:
 `tests/test_outside_notes.py`.
+
+**K. A long tool result keeps its head and says what was cut** (2026-12-11,
+`graph_helpers.truncate_tool_result`): 32,000 characters for an ordinary
+tool (100,000 before), 64,000 for research, crawl and exec tools (200,000),
+32,000 for file tools. The mark `[truncated N chars]` stands on its own line
+(a cut fence ends at the mark's line), and Kazma's line after it says how
+much was shown of how much and to ask the tool for the rest (offset, page,
+a narrower read). A result that size was re-sent with every later call of
+the turn. Gates: `tests/test_research_read_url.py`, `tests/test_tools_quickwins.py`.

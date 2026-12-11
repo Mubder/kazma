@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Chat: uploaded documents reachable, and a plain turn costs less than half (2026-12-11)
+
+- Asked about a document uploaded on the Documents page ("In my uploaded document kazma-live-test-2026-12-06.md, ..."), chat searched the projects folder and the computer's folders, asked to open Kazma's own data folder and finally said to re-upload it (293,843 tokens, 66 s, the owner's live test of 6 Dec). The tool that reads a document needs its id, and nothing in the turn said which documents the person has. Now, when a message speaks of the person's documents in English or Arabic ("my document", "the file I uploaded", "مستندي", "الملف اللي رفعته") or names a file in their library, the turn carries a short note listing their documents by name and id, newest first, inside their own space, and the document tools come with it. A real turn in both languages reads the right document in one call.
+- Every model call carried the descriptions of all 183 built-in tools, about 30,500 of a plain turn's 42,000 tokens (measured with the new `scripts/turn_prompt_tokens.py`, which matched the live bill within 1%). Each call now gets the everyday tools and only the families the turn needs: the ones the person names (X, mail, the calendar, GitHub, documents, office files, research, reminders...), the ones the chat already used, and any the model asks for with the new `use_tools` step, which lists every family. A plain English or Arabic turn's fixed prompt goes from about 42,000 to about 17,500 tokens; the document question's first call from 42,000 to 19,700. A gate keeps a plain turn under its budget.
+- The language rule was in the base prompt twice (the configured prompt's and a second copy after it); it is there once, last.
+- A tool result is cut at 32,000 characters (64,000 for web, research and code runs; it was 100,000 and 200,000), and the cut says how much was shown and how to read the rest.
+
 ## Docs site: css-what 8.1.0 (2026-12-11)
 
 - Three moderate Dependabot alerts on `css-what` (the selector parser the docs site's build uses, never shipped with Kazma): a deeply nested selector overflowed the stack when parsed or written back, and raw delimiters were re-emitted. Every parent (`css-select` 4 and 5, `cheerio-select`, `svgo` 3) still asks for 6.x, so `docs/package.json` holds it on 8.1.0 through `overrides`. 8 is ESM-only, which their `require()` reads on Node 20.19 or newer, so `engines` says so. The site builds, with the same pages in the search index; `tests/test_docs_site_packages.py` holds the floor.
