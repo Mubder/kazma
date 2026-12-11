@@ -181,8 +181,20 @@ async def drive_turn(
 
     This is the ONLY function in product code that invokes ``graph.ainvoke`` or
     ``graph.astream_events``.
+
+    The thread is held as driven for the whole run (``task_liveness.driving``):
+    a message that comes meanwhile steers its task. A new turn that opens on
+    a task whose record says ``running`` while nothing drives it ends that
+    task first, and the turn's answer says so (``_end_task_left_running``).
     """
     runtime_on = await asyncio.to_thread(task_runtime_config.task_runtime_enabled)
+    # A new turn is named here, whatever mouth it came through: its user
+    # message keeps the id its surface gave it, or gets one.
+    from kazma_core.agent.turn_identity import open_turn
+
+    opened = open_turn(graph_input)
+    if runtime_on and thread_id and opened:
+        await _end_task_left_running(thread_id, opened, graph_input)
     cfg = await asyncio.to_thread(
         _apply_runtime_config,
         config,
@@ -192,80 +204,95 @@ async def drive_turn(
     )
     if thread_id:
         record_heartbeat(thread_id, phase="driver")
-    # A new turn is named here, whatever mouth it came through: its user
-    # message keeps the id its surface gave it, or gets one.
-    from kazma_core.agent.turn_identity import open_turn
+    from kazma_core.agent.task_liveness import driving
 
-    open_turn(graph_input)
-    if runtime_on and thread_id:
-        from langgraph.types import Command as _LGCommand
-
-        if isinstance(graph_input, _LGCommand):
-            from kazma_core.agent.task_parking import resume_parked_task
-
-            await asyncio.to_thread(resume_parked_task, thread_id)
-
-    events_seen = 0
-    raw: Any = {}
-    skw = dict(stream_kwargs or {})
-    skw.setdefault("version", "v2")
-
-    import time as _time
-
-    _t_start = _time.monotonic()
-    try:
-        async with turn_segment_budget(
-            graph, cfg, thread_id=thread_id, input_state=graph_input, enforce=enforce_budget,
-        ) as segment:
-            if segment.refused:
-                return TurnOutcome(state=dict(segment.state or {}), parked=False, events_seen=0, raw=segment.state)
-            from contextlib import nullcontext
-
-            ws_ctx = turn_workspace(graph, graph_input, cfg) if wrap_workspace else nullcontext(graph_input)
-            async with ws_ctx as prepared:
-                if surface.streams and sink is not None and hasattr(graph, "astream_events"):
-                    async for ev in graph.astream_events(prepared, config=cfg, **skw):
-                        events_seen += 1
-                        await sink.on_event(ev)
-                        if isinstance(ev, dict) and ev.get("event") == "on_chain_end":
-                            out = (ev.get("data") or {}).get("output")
-                            if isinstance(out, dict):
-                                raw = out
-                else:
-                    raw = await graph.ainvoke(prepared, cfg)
-    finally:
+    # Held for the whole run, the approval park included: a message that
+    # comes meanwhile steers the task (task_liveness).
+    with driving(thread_id):
         if runtime_on and thread_id:
-            _elapsed_s = max(0.0, _time.monotonic() - _t_start)
-            if _elapsed_s > 0:
-                try:
-                    from kazma_core.agent.task_parking import record_active_seconds
+            from langgraph.types import Command as _LGCommand
 
-                    await asyncio.to_thread(record_active_seconds, thread_id, _elapsed_s)
-                except (RuntimeError, ValueError, OSError, LookupError):
-                    logger.debug("[task_driver] active_s update skipped", exc_info=True)
+            if isinstance(graph_input, _LGCommand):
+                from kazma_core.agent.task_parking import resume_parked_task
 
-    intr = _extract_interrupt_from_result(raw)
-    if intr is None and hasattr(graph, "aget_state"):
-        from kazma_core.agent.turn import peek_interrupt
+                await asyncio.to_thread(resume_parked_task, thread_id)
 
-        intr = await peek_interrupt(graph, cfg)
+        events_seen = 0
+        raw: Any = {}
+        skw = dict(stream_kwargs or {})
+        skw.setdefault("version", "v2")
 
-    if runtime_on and thread_id and intr is not None:
+        import time as _time
+
+        _t_start = _time.monotonic()
         try:
-            from kazma_core.agent.task_parking import park_task_for_approval
+            async with turn_segment_budget(
+                graph, cfg, thread_id=thread_id, input_state=graph_input, enforce=enforce_budget,
+            ) as segment:
+                if segment.refused:
+                    return TurnOutcome(state=dict(segment.state or {}), parked=False, events_seen=0, raw=segment.state)
+                from contextlib import nullcontext
 
-            _gate_ref = str(intr.get("interrupt_id") or intr.get("gate_id") or "")
-            await asyncio.to_thread(park_task_for_approval, thread_id, _gate_ref)
-        except (RuntimeError, ValueError, OSError, LookupError):
-            logger.debug("[task_driver] task parking skipped", exc_info=True)
+                ws_ctx = turn_workspace(graph, graph_input, cfg) if wrap_workspace else nullcontext(graph_input)
+                async with ws_ctx as prepared:
+                    if surface.streams and sink is not None and hasattr(graph, "astream_events"):
+                        async for ev in graph.astream_events(prepared, config=cfg, **skw):
+                            events_seen += 1
+                            await sink.on_event(ev)
+                            if isinstance(ev, dict) and ev.get("event") == "on_chain_end":
+                                out = (ev.get("data") or {}).get("output")
+                                if isinstance(out, dict):
+                                    raw = out
+                    else:
+                        raw = await graph.ainvoke(prepared, cfg)
+        finally:
+            if runtime_on and thread_id:
+                _elapsed_s = max(0.0, _time.monotonic() - _t_start)
+                if _elapsed_s > 0:
+                    try:
+                        from kazma_core.agent.task_parking import record_active_seconds
 
-    state = dict(raw) if isinstance(raw, dict) else {}
-    if origin and "_origin" not in state:
-        state["_origin"] = dict(origin)
-    return TurnOutcome(
-        state=state,
-        parked=intr is not None,
-        interrupt=intr,
-        events_seen=events_seen,
-        raw=raw,
-    )
+                        await asyncio.to_thread(record_active_seconds, thread_id, _elapsed_s)
+                    except (RuntimeError, ValueError, OSError, LookupError):
+                        logger.debug("[task_driver] active_s update skipped", exc_info=True)
+
+        intr = _extract_interrupt_from_result(raw)
+        if intr is None and hasattr(graph, "aget_state"):
+            from kazma_core.agent.turn import peek_interrupt
+
+            intr = await peek_interrupt(graph, cfg)
+
+        if runtime_on and thread_id and intr is not None:
+            try:
+                from kazma_core.agent.task_parking import park_task_for_approval
+
+                _gate_ref = str(intr.get("interrupt_id") or intr.get("gate_id") or "")
+                await asyncio.to_thread(park_task_for_approval, thread_id, _gate_ref)
+            except (RuntimeError, ValueError, OSError, LookupError):
+                logger.debug("[task_driver] task parking skipped", exc_info=True)
+
+        state = dict(raw) if isinstance(raw, dict) else {}
+        if origin and "_origin" not in state:
+            state["_origin"] = dict(origin)
+        return TurnOutcome(
+            state=state,
+            parked=intr is not None,
+            interrupt=intr,
+            events_seen=events_seen,
+            raw=raw,
+        )
+
+
+async def _end_task_left_running(thread_id: str, turn_uid: str, graph_input: Any) -> None:
+    """A new turn opening on a task its record says is running while nothing
+    drives it -- its turn died: a restart the start pass did not continue, a
+    crash, a cut-off turn -- ends that task (``task_liveness``) before the
+    turn reads the record for its limits or its task note, and keeps what it
+    ended in the turn's state, for the answer to say (``turn_tasks``). It
+    took every message of the chat as a steer nothing read (2026-12)."""
+    from kazma_core.agent.task_liveness import end_task_without_a_turn
+    from kazma_core.agent.turn_tasks import KEY, with_ended
+
+    ended = await asyncio.to_thread(end_task_without_a_turn, thread_id)
+    if ended is not None and isinstance(graph_input, dict):
+        graph_input[KEY] = with_ended(turn_uid, ended)

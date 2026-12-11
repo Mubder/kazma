@@ -25,4 +25,28 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Background {kind} job ({child_id}) finished ({state}).",
         "ar": "انتهت المهمة الخلفية ({kind}، {child_id}) بالحالة ({state}).",
     },
+    # A task whose turn was gone (a restart, a cut-off turn), ended as the
+    # next message's turn opens (agent/task_liveness.py, agent/turn_tasks.py).
+    "task.ended_no_turn": {
+        "en": (
+            "The earlier task in this chat was ended: the turn that was running it had stopped "
+            "(a restart or a cut-off turn) before it finished."
+        ),
+        "ar": (
+            "انتهت المهمة السابقة في هذه المحادثة: توقّف الدور الذي كان ينفّذها "
+            "(إعادة تشغيل أو دور انقطع) قبل أن تكتمل."
+        ),
+    },
+    "task.ended_steps": {
+        "en": "{done} of {total} steps were done.",
+        "ar": "أُنجزت {done} من {total} خطوات.",
+    },
+    "task.ended_unread": {
+        "en": "{unread} message(s) you sent to it were never read; send them again if they still matter.",
+        "ar": "لم تُقرأ {unread} من الرسائل التي أرسلتها إليها؛ أعد إرسالها إن كانت ما زالت تهمّك.",
+    },
+    "task.ended_answer_below": {
+        "en": "Your new message is answered below.",
+        "ar": "رسالتك الجديدة مُجاب عنها أدناه.",
+    },
 }

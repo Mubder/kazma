@@ -35,6 +35,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from kazma_core.agent.task_liveness import driving
 from kazma_core.spaces import identity, scope
 from kazma_core.spaces.scope import bind_scope
 
@@ -644,7 +645,8 @@ def test_with_spaces_off_anyone_steers_a_task_as_before(team, tasks_on, monkeypa
 
 async def _gateway_task(w: Any, platform: str, *, waiting: dict[str, Any] | None = None) -> str:
     """Rami's message opens the group's chat in Garden; Dana's task runs
-    (or waits) on it, with no turn of hers running. Returns the thread."""
+    (or waits) on it, with no turn of hers running: a test that has it
+    running holds her turn (``task_liveness.driving``). Returns the thread."""
     await _said(w, platform, "dana", "/space Garden")
     await _said(w, platform, "rami", "hello, which beds need water?")
     thread = w.graph.runs[-1][1]
@@ -661,12 +663,14 @@ def test_another_members_plain_message_never_steers_her_task(world, tasks_on, pl
     async def run() -> None:
         thread = await _gateway_task(world, platform)
         runs = len(world.graph.runs)
-        said = await _said(world, platform, "rami", "use roses in the east beds")
-        assert "is answering dana-" in said and "your message was not sent" in said, said
-        assert _inbox(world, thread) == [] and len(world.graph.runs) == runs, "Rami's message reached her task"
-        said = await _said(world, platform, "dana", "use roses in the east beds")
-        assert "Added to the running task" in said, said
-        assert _inbox(world, thread) == ["use roses in the east beds"]
+        # Her task runs: a turn of hers drives it (task_liveness).
+        with driving(thread):
+            said = await _said(world, platform, "rami", "use roses in the east beds")
+            assert "is answering dana-" in said and "your message was not sent" in said, said
+            assert _inbox(world, thread) == [] and len(world.graph.runs) == runs, "Rami's message reached her task"
+            said = await _said(world, platform, "dana", "use roses in the east beds")
+            assert "Added to the running task" in said, said
+            assert _inbox(world, thread) == ["use roses in the east beds"]
 
     asyncio.run(run())
 
@@ -699,7 +703,8 @@ def test_control_today_another_members_plain_message_steers_her_task(world, task
 
     async def run() -> None:
         thread = await _gateway_task(world, "telegram")
-        said = await _said(world, "telegram", "rami", "use roses in the east beds")
+        with driving(thread):
+            said = await _said(world, "telegram", "rami", "use roses in the east beds")
         assert "Added to the running task" in said and _inbox(world, thread) == ["use roses in the east beds"]
 
     asyncio.run(run())

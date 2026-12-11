@@ -815,21 +815,32 @@ class TaskLedgerStore:
             finally:
                 conn.close()
 
-    def set_stopped(self, thread_id: str, reason: str, *, stop_gen: int) -> bool:
+    def set_stopped(self, thread_id: str, reason: str, *, stop_gen: int, task_id: str | None = None,
+                    from_state: str | None = None) -> bool:
         """Mark the active row stopped with *reason*, writing only the stop
         fields, and nothing when ``stop_gen`` moved since *stop_gen* (a stale
-        whole-row save brought forgotten text back: the 3a-3f review)."""
+        whole-row save brought forgotten text back: the 3a-3f review). With
+        *task_id* / *from_state*, only while the row still holds that task in
+        that state (a task ended for having no turn: ``task_liveness``)."""
         tid = str(thread_id or "").strip()
         if not tid or thread_refusal(tid):
             return False
+        where = "WHERE thread_id = ? AND status = 'active' AND stop_gen = ?"
+        params: list[Any] = [str(reason or "stopped"), time.time(), tid, int(stop_gen)]
+        if task_id is not None:
+            where += " AND task_id = ?"
+            params.append(str(task_id))
+        if from_state is not None:
+            where += " AND task_state = ?"
+            params.append(str(from_state))
         with self._lock:
             conn = self._connect()
             try:
                 with conn:
                     cur = conn.execute(
                         "UPDATE task_ledgers SET task_state = 'stopped', stop_reason = ?, waiting_on = '{}', "
-                        "updated_at = ? WHERE thread_id = ? AND status = 'active' AND stop_gen = ?",
-                        (str(reason or "stopped"), time.time(), tid, int(stop_gen)),
+                        "updated_at = ? " + where,
+                        params,
                     )
                 return cur.rowcount == 1
             finally:
@@ -1175,7 +1186,14 @@ def steer_running_task(thread_id: str, text: str, *, caller: str | None = None) 
     web message while no turn ran in this process, went into another
     member's task). *caller* is the sender, the account bound now when None.
     Raises :class:`TaskOfAnotherPerson` when the chat's task, running or
-    waiting on its person, is someone else's."""
+    waiting on its person, is someone else's.
+
+    Only a task something drives takes the text (``task_liveness``: a turn
+    in this process, or an approval its turn waits on). A record left
+    ``running`` by a turn that is gone took every later message into an
+    inbox only a running turn reads (2026-12): False, and the message gets a
+    turn of its own, which ends the task as it opens."""
+    from kazma_core.agent.task_liveness import task_is_driven
     from kazma_core.agent.task_runtime_config import task_runtime_enabled
 
     if not task_runtime_enabled():
@@ -1191,7 +1209,7 @@ def steer_running_task(thread_id: str, text: str, *, caller: str | None = None) 
     other = another_persons_task(led, caller)
     if other:
         raise TaskOfAnotherPerson(other)
-    if led.task_state != "running":
+    if led.task_state != "running" or not task_is_driven(tid):
         return False
     led.steer_inbox.append(msg[:2000])
     led.touch()

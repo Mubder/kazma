@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Long tasks: a stopped task's summary no longer replaces later answers, and a message never goes to a task nothing runs (2026-12-11)
+
+- After a long task stopped (its checks gave up, a Stop, a lost approval), every later answer in the same chat was replaced by that task's "Task stopped before completion" summary, whatever was asked ("what is 2 + 2" included), until a new task replaced it; its plan card came back at the end of every turn too. The summary and the unpriced-calls note now belong to the turn the task ran in, and the card shows a finished or stopped task only in the turn it changed in. A later turn keeps its own answer, in English and Arabic.
+- When the turn running a long task died (a restart that did not continue it, a crash, a cut-off turn), the task still said "running", and every later message in that chat, on the web, by voice and in the chat apps, was answered "Added to the running task" and put in an inbox nothing read: nothing ran. A message is now added to a task only while a turn is really working on it (or an approval it asked for is waiting). Otherwise the message gets its own answer; the earlier task is ended, its background jobs are asked to stop, and the answer starts with one plain line saying so, how many of its steps were done and how many messages it never read, in the person's language. Steering a task that is really running works as before, and a task the start pass is about to continue after a restart still takes messages.
+
 ## Docs site: css-what 8.1.0 (2026-12-11)
 
 - Three moderate Dependabot alerts on `css-what` (the selector parser the docs site's build uses, never shipped with Kazma): a deeply nested selector overflowed the stack when parsed or written back, and raw delimiters were re-emitted. Every parent (`css-select` 4 and 5, `cheerio-select`, `svgo` 3) still asks for 6.x, so `docs/package.json` holds it on 8.1.0 through `overrides`. 8 is ESM-only, which their `require()` reads on Node 20.19 or newer, so `engines` says so. The site builds, with the same pages in the search index; `tests/test_docs_site_packages.py` holds the floor.

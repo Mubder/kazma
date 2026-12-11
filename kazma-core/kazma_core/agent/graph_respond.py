@@ -148,7 +148,15 @@ def _partial_notice(
 
 
 async def _apply_task_runtime_reply(state: SupervisorState, messages: list[dict[str, Any]]) -> None:
-    """Apply Spec 4.2/5 terminal reply rules (stopped summary / unpriced note) in place."""
+    """Apply Spec 4.2/5 terminal reply rules (stopped summary / unpriced note) in place.
+
+    Only for a task that is this turn's (``turn_tasks``): one it saw running
+    or waiting. The chat's latest record was read at the end of every turn,
+    and a task stopped in an earlier turn put its summary in place of the
+    answer of every later, unrelated one (2026-12). A task this turn's
+    opening ended because no turn drove it any more is said in one plain
+    line before the answer, which stays the turn's own.
+    """
     from kazma_core.agent.task_runtime_config import task_runtime_enabled as _rt_on
 
     if not (await asyncio.to_thread(_rt_on)):
@@ -156,6 +164,25 @@ async def _apply_task_runtime_reply(state: SupervisorState, messages: list[dict[
     tid = str(state.get("thread_id") or "").strip()
     if not tid:
         return
+    from kazma_core.agent.plan_fence import latest_person_text
+    from kazma_core.agent.turn_tasks import ended_notice, ended_this_turn, live_this_turn
+
+    live, ended = live_this_turn(state), ended_this_turn(state)
+    user_txt = latest_person_text(messages)
+    if live:
+        await _say_this_turns_task(tid, live, messages, user_txt)
+    for gone in ended:
+        notice = ended_notice(gone, user_txt)
+        if messages and messages[-1].get("role") == "assistant":
+            prev = str(messages[-1].get("content") or "").strip()
+            messages[-1] = {**messages[-1], "content": f"{notice}\n\n{prev}" if prev else notice}
+        else:
+            messages.append({"role": "assistant", "content": notice})
+
+
+async def _say_this_turns_task(tid: str, live: set[str], messages: list[dict[str, Any]], user_txt: str) -> None:
+    """The stopped summary (in place of the model's claim) or the unpriced
+    note, for the chat's latest task when it is one this turn saw live."""
     from kazma_core.agent.task_check import (
         format_stopped_task_summary,
         format_unpriced_calls_note,
@@ -171,11 +198,8 @@ async def _apply_task_runtime_reply(state: SupervisorState, messages: list[dict[
         return hist[0] if hist else None
 
     led = await asyncio.to_thread(_load_latest_task_ledger)
-    if led is None or not led.task_id:
+    if led is None or not led.task_id or led.task_id not in live:
         return
-    from kazma_core.agent.plan_fence import latest_person_text
-
-    user_txt = latest_person_text(messages)
     if led.task_state == "stopped":
         summary = format_stopped_task_summary(led, user_text=user_txt)
         if messages and messages[-1].get("role") == "assistant":
