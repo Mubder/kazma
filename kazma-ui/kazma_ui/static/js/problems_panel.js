@@ -52,6 +52,7 @@
     requirements: ['problems.source.requirements', 'Install requirements not met'],
     advisory: ['problems.source.advisory', 'Security advisory'],
     observer: ['problems.source.observer', 'Outside watch'],
+    documents: ['problems.source.documents', 'Documents'],
     integrity: ['problems.source.integrity', 'Tools at Low integrity'],
   };
 
@@ -111,6 +112,14 @@
     if (problem.since) head.appendChild(el('span', 'problems-since', when(problem.since)));
     main.appendChild(head);
     if (problem.detail) main.appendChild(content('p', 'problems-detail', problem.detail));
+    if (Array.isArray(problem.names) && problem.names.length) {
+      // What the problem names (a view, a table, a role): data, beside the sentence.
+      var named = el('p', 'problems-fix problems-names', tr('problems.names', 'It concerns:') + ' ');
+      var names = content('code', '', problem.names.join(', '));
+      names.setAttribute('dir', 'ltr');
+      named.appendChild(names);
+      main.appendChild(named);
+    }
     if (problem.fix) {
       var fix = el('p', 'problems-fix', tr('problems.fix', 'What fixes it:') + ' ');
       var code = content('code', '', problem.fix);

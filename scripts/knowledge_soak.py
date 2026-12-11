@@ -1609,8 +1609,9 @@ def _child(plan_path: Path) -> int:
     import logging
 
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    logging.basicConfig(level=str(plan.get("log_level") or "WARNING").upper(), stream=sys.stderr,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(level=str(plan.get("log_level") or "WARNING").upper(),
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+                        handlers=[logging.StreamHandler(sys.__stderr__)])
     refused: list[str] = []
     _guard_network(refused)
 
@@ -1653,7 +1654,7 @@ def _run_child(plan: dict[str, Any], env: dict[str, str], work: Path, timeout: f
     tag = f"{plan['mode']}-{plan.get('cycle', plan.get('library'))}"
     plan_file = work / f"plan-{tag}.json"
     plan_file.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
-    proc = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--child", str(plan_file)],
+    proc = subprocess.run([sys.executable, "-P", str(Path(__file__).resolve()), "--child", str(plan_file)],
                           env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=timeout, check=False)
     if proc.returncode in (0, _KILLED):

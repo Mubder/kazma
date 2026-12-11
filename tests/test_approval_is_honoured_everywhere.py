@@ -57,8 +57,11 @@ class TestBothGatesHonourTheSameGrants:
 
         # The agent path's standing approvals are read in one place since
         # 2026-11-01 (``requires_approval`` -> ``approval_need`` ->
-        # ``standing_approval``, which names what let a call run unasked).
-        agent_path = called_names(inspect.getsource(hitl.standing_approval))
+        # ``standing_approval``, which names what let a call run unasked;
+        # its YOLO window through ``yolo_holds`` since 2026-12, which reads
+        # the person's approvers).
+        agent_path = (called_names(inspect.getsource(hitl.standing_approval))
+                      | called_names(inspect.getsource(hitl.yolo_holds)))
         # `check` and every SafetyMiddleware method it reaches: the standing
         # grants are read in `_allowed_without_asking`, run in a thread by
         # `_precheck` (Swarm audit SW-S12 moved the settings reads off the
@@ -82,11 +85,11 @@ class TestBothGatesHonourTheSameGrants:
             swarm_path |= calls
             todo.extend(calls | handed)
         assert "_allowed_without_asking" in seen, "the walk reaches the grant reader"
-        # The swarm module wraps them so the hot path avoids a re-import.
-        swarm_path |= {
-            "has_tool_grant" if "_grant_tool" in swarm_path else "",
-            "has_task_grant" if "_grant_task" in swarm_path else "",
-        }
+        # Since 2026-12 the swarm gate asks the agent path's own answer
+        # (it read the window and the grants itself, without the approvers):
+        # it then consults every grant that answer does.
+        if "standing_approval" in swarm_path:
+            swarm_path |= agent_path
 
         standing = {"is_yolo_active", "has_task_grant", "has_tool_grant"}
         assert standing <= agent_path, "the agent path's reader moved: re-point this test"
@@ -126,29 +129,31 @@ class TestAToolGrantSuppressesTheSecondAsk:
         assert has_tool_grant(thread, tool) is True
 
     def test_the_swarm_gate_reads_that_grant(self, thread):
-        """The wrapper the gate actually calls — so the grant and the check
-        cannot drift apart through a rename."""
+        """The answer the gate actually calls (``standing_approval``, since
+        2026-12) -- so the grant and the check cannot drift apart through a
+        rename."""
+        from kazma_core.safety.hitl import standing_approval
         from kazma_core.safety.hitl_grants import grant_tool
-        from kazma_core.swarm.safety import _grant_tool
+        from kazma_core.safety.unasked import BY_TOOL_GRANT
 
         tool = "mcp__filesystem__get_file_info"
-        assert _grant_tool(thread, tool) is False
+        assert standing_approval(thread, tool) is None
         grant_tool(thread, tool, actor="web:admin")
-        assert _grant_tool(thread, tool) is True
+        assert standing_approval(thread, tool) == BY_TOOL_GRANT
 
     def test_a_grant_is_scoped_to_its_thread(self, thread):
         """It must not leak: approving a tool in one conversation cannot
         pre-approve it in another."""
+        from kazma_core.safety.hitl import standing_approval
         from kazma_core.safety.hitl_grants import grant_tool
-        from kazma_core.swarm.safety import _grant_tool
 
         tool = "mcp__filesystem__get_file_info"
         grant_tool(thread, tool, actor="web:admin")
-        assert _grant_tool("a-different-thread", tool) is False
+        assert standing_approval("a-different-thread", tool) is None
 
     def test_a_grant_is_scoped_to_its_tool(self, thread):
+        from kazma_core.safety.hitl import standing_approval
         from kazma_core.safety.hitl_grants import grant_tool
-        from kazma_core.swarm.safety import _grant_tool
 
         grant_tool(thread, "mcp__filesystem__get_file_info", actor="web:admin")
-        assert _grant_tool(thread, "mcp__filesystem__write_file") is False
+        assert standing_approval(thread, "mcp__filesystem__write_file") is None

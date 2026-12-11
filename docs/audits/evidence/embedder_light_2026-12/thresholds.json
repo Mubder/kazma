@@ -2,28 +2,39 @@
  "ibm-granite__granite-embedding-97m-multilingual-r2-thresholds": {
   "BAAI/bge-m3": {
    "drift": {
+    "all": {
+     "drift_scale": null,
+     "fitted": null,
+     "median_distance": 0.6429,
+     "pairs": 450,
+     "shift_at_bge": 0.8978
+    },
     "other_session/ar": {
      "median_distance": 0.6423,
      "pairs": 79,
      "shift_at_bge": 0.9114,
+     "shift_at_fitted": null,
      "shift_on_scale": 0.9114
     },
     "other_session/en": {
      "median_distance": 0.6554,
      "pairs": 125,
      "shift_at_bge": 0.944,
+     "shift_at_fitted": null,
      "shift_on_scale": 0.944
     },
     "same_session/ar": {
      "median_distance": 0.6502,
      "pairs": 69,
      "shift_at_bge": 0.8986,
+     "shift_at_fitted": null,
      "shift_on_scale": 0.8986
     },
     "same_session/en": {
      "median_distance": 0.6342,
      "pairs": 177,
      "shift_at_bge": 0.8588,
+     "shift_at_fitted": null,
      "shift_on_scale": 0.8588
     }
    },
@@ -68,6 +79,8 @@
      "largest_project": 11,
      "p90": 0.5792,
      "projects": 15,
+     "training_group_other": 0,
+     "training_group_size": 11,
      "training_in_one_group": true,
      "training_largest_share": 1.0
     },
@@ -77,6 +90,8 @@
      "largest_project": 11,
      "p90": 0.5792,
      "projects": 15,
+     "training_group_other": 0,
+     "training_group_size": 11,
      "training_in_one_group": true,
      "training_largest_share": 1.0
     },
@@ -86,6 +101,8 @@
      "largest_project": 0,
      "p90": 0.576,
      "projects": 0,
+     "training_group_other": null,
+     "training_group_size": null,
      "training_in_one_group": false,
      "training_largest_share": null
     },
@@ -95,6 +112,8 @@
      "largest_project": 0,
      "p90": 0.576,
      "projects": 0,
+     "training_group_other": null,
+     "training_group_size": null,
      "training_in_one_group": false,
      "training_largest_share": null
     },
@@ -104,28 +123,39 @@
   },
   "ibm-granite/granite-embedding-97m-multilingual-r2": {
    "drift": {
+    "all": {
+     "drift_scale": 2.2033,
+     "fitted": 0.2496,
+     "median_distance": 0.2903,
+     "pairs": 450,
+     "shift_at_bge": 0.0
+    },
     "other_session/ar": {
      "median_distance": 0.2847,
      "pairs": 79,
      "shift_at_bge": 0.0,
+     "shift_at_fitted": 0.8861,
      "shift_on_scale": 0.9747
     },
     "other_session/en": {
      "median_distance": 0.2929,
      "pairs": 125,
      "shift_at_bge": 0.0,
+     "shift_at_fitted": 0.912,
      "shift_on_scale": 0.992
     },
     "same_session/ar": {
      "median_distance": 0.2934,
      "pairs": 69,
      "shift_at_bge": 0.0,
+     "shift_at_fitted": 0.8841,
      "shift_on_scale": 1.0
     },
     "same_session/en": {
      "median_distance": 0.2904,
      "pairs": 177,
      "shift_at_bge": 0.0,
+     "shift_at_fitted": 0.8983,
      "shift_on_scale": 0.9774
     }
    },
@@ -170,6 +200,8 @@
      "largest_project": 15,
      "p90": 0.8093,
      "projects": 15,
+     "training_group_other": 3,
+     "training_group_size": 14,
      "training_in_one_group": true,
      "training_largest_share": 1.0
     },
@@ -179,6 +211,8 @@
      "largest_project": 11,
      "p90": 0.8093,
      "projects": 11,
+     "training_group_other": 0,
+     "training_group_size": 11,
      "training_in_one_group": true,
      "training_largest_share": 1.0
     },
@@ -188,6 +222,8 @@
      "largest_project": 0,
      "p90": 0.8089,
      "projects": 0,
+     "training_group_other": null,
+     "training_group_size": null,
      "training_in_one_group": false,
      "training_largest_share": null
     },
@@ -197,6 +233,8 @@
      "largest_project": 0,
      "p90": 0.8089,
      "projects": 0,
+     "training_group_other": null,
+     "training_group_size": null,
      "training_in_one_group": false,
      "training_largest_share": null
     },

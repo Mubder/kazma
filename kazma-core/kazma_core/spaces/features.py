@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -71,6 +72,7 @@ __all__ = [
     "ALWAYS_ON",
     "FEATURES",
     "INSTALL",
+    "INTENT_ACTS",
     "INTENT_HANDLERS",
     "NAMES",
     "NO_ADMISSION",
@@ -90,6 +92,7 @@ __all__ = [
     "forget_page_grants",
     "grants_here",
     "grants_of",
+    "intent_feature_plan",
     "intent_refusal",
     "precondition",
     "remember_page_grants",
@@ -144,7 +147,7 @@ FEATURES: dict[str, Feature] = {f.id: f for f in (
         tools=frozenset({
             "x_account", "x_api_act", "x_api_operations", "x_api_read", "x_cancel_scheduled_post",
             "x_delete_post", "x_download_media", "x_draft_posts", "x_list_scheduled", "x_post",
-            "x_schedule_post", "x_status", "x_upload_media",
+            "x_schedule_post", "x_schedule_repost", "x_status", "x_upload_media",
             # Drafts to publish (save, list, put aside): X posts.
             "save_proposal", "list_proposals", "discard_proposal",
         }),
@@ -312,7 +315,19 @@ ALSO_NEEDS: dict[str, tuple[str, ...]] = {
 INTENT_HANDLERS: dict[str, tuple[str, ...]] = {
     "research_deep": ("research",),
     "document_generate": ("documents",),
-    "research_then_document": ("research", "documents"),
+}
+
+#: The intent engine's acts (``agent.intent.types.ActKind``) -> the feature
+#: whose work each asks for. Research covers research of any depth: a plain
+#: "research X" turn told the model to search and read page after page, and a
+#: person whose Research was off watched Kazma research for ~800k tokens
+#: (live, 2026-12-05). A person who lacks the feature is told so in that turn
+#: (:func:`intent_feature_plan`), never given a manual stand-in.
+INTENT_ACTS: dict[str, str] = {
+    "research": "research",
+    "research_deep": "research",
+    "document_generate": "documents",
+    "swarm": "swarm",
 }
 
 #: Where each feature's work is admitted (``path::qualified.name``): every
@@ -414,6 +429,9 @@ TOOL_WORK_DOORS: dict[str, tuple[str, ...]] = {
         "kazma-core/kazma_core/x_api/scheduled_fire.py::_fire_post",
         "kazma-ui/kazma_ui/x_api.py::x_queue_action",
     ),
+    "x_schedule_repost": (
+        "kazma-core/kazma_core/x_api/booking.py::book_x_repost",
+    ),
     "x_cancel_scheduled_post": ("kazma-ui/kazma_ui/x_api.py::x_queue_action",),
     "start_deep_research": ("kazma-core/kazma_core/agent/intent/handlers/research.py::run_research_deep",),
     "knowledge_ingest_url": ("kazma-ui/kazma_ui/kb_api.py::create_kb_router.ingest",),
@@ -497,6 +515,7 @@ NOT_A_TOOL_DOOR: dict[tuple[str | None, str], str] = {
     ("POST", "/api/x/reply/model-test$"): "testing the reply model",
     ("POST", "/api/x/reply/policy/validate$"): "checking a reply policy",
     ("PUT", "/api/x/reply$"): "the reply bot's settings",
+    ("PUT", "/api/x/reply/subjects$"): "the reply bot's settings",
     ("PUT", "/api/x/reply/qualification$"): "the reply bot's settings",
     ("PUT", "/api/x/composer$"): "the composer's settings",
     ("POST", "/api/x/operations/{operation_id}/check$"): "checking a post's receipt: a read",
@@ -510,6 +529,7 @@ NOT_A_TOOL_DOOR: dict[tuple[str | None, str], str] = {
     ("POST", "/api/x/oauth2/sign-out$"): "disconnecting the X account",
     ("POST", "/api/x/resume$"): "the admin's resume of X after a stop",
     ("POST", "/api/x/test$"): "testing the X connection",
+    ("POST", "/api/x/entitlements$"): "probing what this X account may call",
 }
 
 
@@ -547,8 +567,8 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
                 "/api/replay", "/api/sessions", "/api/commitment", "/api/runs", "/api/a2a$",
                 "/dashboard$", "/ws/dashboard$", "/agents$", "/api/agents"),
         tools=frozenset({
-            "current_datetime", "context_info", "export_session", "hijri_convert", "insert_diacritics",
-            "arabic_translate", "task_ledger_update", "update_scratchpad", "list_runs", "run_status",
+            "current_datetime", "use_tools", "context_info", "read_my_chats", "export_session", "hijri_convert", "insert_diacritics",
+            "arabic_translate", "task_plan", "wait_for_child_run", "update_scratchpad", "list_runs", "run_status",
             "send_file",
             "file_append", "file_apply_patch", "file_apply_patch_set", "file_delete", "file_list",
             "file_read", "file_search", "file_write", "execute_db_query", "inspect_db_schema",
@@ -562,6 +582,8 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
             "hitl",
         }),
         background=_loops(
+            "kazma-core/kazma_core/agent/child_run_tool.py::wait_for_child_run_impl",
+            "kazma-core/kazma_core/agent/supervisor_watchdog.py::heartbeat_ticker._tick",
             "kazma-core/kazma_core/llm_provider.py::LLMProvider._chat_stream_once",
             "kazma-core/kazma_core/safety/bus_bridge.py::request_approval_via_registry",
             "kazma-gateway/kazma_gateway/agent_handler/graph.py::create_graph_handler._handler_body",
@@ -599,10 +621,13 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
         routes=("/activity$", "/api/activity$"),
     ),
     "account": AlwaysOn(
-        "My account: a person's own sign-in, sessions, appearance, notifications and alerts.",
+        "My account: a person's own sign-in, sessions, appearance, side menu, notifications "
+        "and alerts.",
         routes=("/api/auth/me$", "/api/account", "/api/settings/account", "/api/settings/appearance$",
-                "/api/settings/shortcuts", "/api/push", "/api/notifications/turn-complete$",
-                "/api/alerts", "/api/problems"),
+                "/api/settings/shortcuts", "/api/nav-menu$", "/api/push",
+                "/api/notifications/turn-complete$", "/api/alerts", "/api/problems",
+                # The build the install runs, for the page's update notice.
+                "/api/build$"),
     ),
 }
 
@@ -738,20 +763,34 @@ class Grants:
     #: The identity store could not be read: nothing is known about them, so
     #: nothing is theirs to use now (fail closed, the S2-01 second review).
     unreadable: bool = False
+    #: The person may no longer act in the space the work is bound to
+    #: (``identity.left_here``, 2026-12): no tool of theirs runs there.
+    left: bool = False
 
     def has(self, feature: str) -> bool:
         return not self.disabled and not self.unreadable and feature in self.on
 
 
+def _former_person(registry: dict[str, Any], account_id: str) -> bool:
+    """Whether *account_id* is no account now but was a person of this
+    install (a deleted account, named by the record of account changes):
+    nothing is theirs to use, anywhere (2026-12: a deleted person's grants
+    were empty, not refused, and a tool of no feature ran for them). Pure."""
+    from kazma_core.spaces import identity
+
+    return account_id not in (registry.get("accounts") or {}) and identity.left_here(registry, "", account_id)
+
+
 def grants_of(registry: dict[str, Any], account_id: str) -> Grants:
-    """What *account_id* has, read from *registry* (no I/O)."""
+    """What *account_id* has, read from *registry* (no I/O). A deleted
+    person has nothing, and may act nowhere (``left``)."""
     account_id = str(account_id or "")
     accounts = registry.get("accounts") or {}
     policy = (registry.get("policies") or {}).get(account_id) or {}
     policy = policy if isinstance(policy, dict) else {}
     held_development = policy.get("development")
     if account_id not in accounts:
-        return Grants(account_id, frozenset())
+        return Grants(account_id, frozenset(), left=_former_person(registry, account_id))
     admin = account_id == OWNER_ACCOUNT_ID or str((accounts.get(account_id) or {}).get("role")) == "admin"
     if admin:
         on = set(FEATURES)
@@ -776,15 +815,22 @@ def grants_of(registry: dict[str, Any], account_id: str) -> Grants:
 
 def grants_here() -> Grants | None:
     """What the person of the work bound now has, or None when no rule
-    applies (Spaces not enforced, or no person bound). Blocking."""
+    applies (Spaces not enforced, or no person bound). Marked ``left`` when
+    they may no longer act in the bound space: a turn that was running when
+    they were taken out or disabled asks this at each tool call (2026-12).
+    Blocking."""
     if not spaces_enforced():
         return None
     bound = current_scope()
     if bound is None or not bound.asker:
         return None
+    from dataclasses import replace
+
     from kazma_core.spaces import identity
 
-    return grants_of(identity.read_registry(), bound.asker)
+    registry = identity.read_registry()
+    grants = grants_of(registry, bound.asker)
+    return replace(grants, left=True) if identity.left_here(registry, bound.space_id, bound.asker) else grants
 
 
 def _english(feature: str) -> str:
@@ -816,6 +862,16 @@ def _disabled_refusal(lang: str = "both") -> str:
     return ar if lang == "ar" else en if lang == "en" else f"{ar}\n{en}"
 
 
+def _left_refusal(lang: str = "both") -> str:
+    """Why work of a person who may no longer act in its space does not go on
+    (2026-12), in *lang* ("en", "ar", or "both": Arabic first)."""
+    ar = ("غير متاح: لم يعد هذا الشخص قادرًا على العمل في هذه المساحة (غادرها أو أُخرج منها أو عُطّل حسابه "
+          "أو تُمحى المساحة)، فانتهى عمله هنا.")
+    en = ("Not available: this person can no longer work in this space (they left it, were taken out of it, "
+          "their account was disabled, or the space is being erased), so their work here has ended.")
+    return ar if lang == "ar" else en if lang == "en" else f"{ar}\n{en}"
+
+
 def tool_refusal(name: str, grants: Grants | None = None) -> str | None:
     """Why the tool *name* is not for the person of the work bound now, or
     None. With *grants* none (no rule), never refused here. Said to the
@@ -830,6 +886,8 @@ def tool_refusal(name: str, grants: Grants | None = None) -> str | None:
                 "away). Tell the user to try again in a moment.")
     if grants.disabled:
         return f"Tool '{name}' is not run. " + _disabled_refusal("en")
+    if grants.left:
+        return f"Tool '{name}' is not run. " + _left_refusal("en")
     for feature in _features_of_tool(name):
         if not grants.has(feature):
             return (f"Tool '{name}' is not available to this person: {_english(feature)} is off for "
@@ -865,6 +923,90 @@ def feature_refusal(feature: str, user_text: str | None = None) -> str | None:
     return _refusal(feature, _lang_of(user_text))
 
 
+def _off_words(feature: str, *, web: bool, lang: str) -> str:
+    """What the person is told when they ask for work of *feature*, which is
+    off for them, in *lang* ("en", "ar", or "both": Arabic first)."""
+    english, arabic = NAMES.get(feature, (feature, feature))
+    if feature == "research" and web:
+        en = ("Deep research is off for you on this Kazma. I can do a quick web search instead, "
+              "or you can ask the admin to turn Research on.")
+        ar = ("البحث المعمّق غير مفعّل لك على Kazma هذا. يمكنني إجراء بحث سريع في الويب بدلًا منه، "
+              "أو يمكنك أن تطلب من المسؤول تفعيل «البحث».")
+    elif feature == "research":
+        en = "Deep research is off for you on this Kazma, and so is the web. You can ask the admin to turn Research on."
+        ar = "البحث المعمّق غير مفعّل لك على Kazma هذا، ولا الويب كذلك. يمكنك أن تطلب من المسؤول تفعيل «البحث»."
+    else:
+        en = f"{english} is off for you on this Kazma. You can ask the admin to turn it on."
+        ar = f"ميزة «{arabic}» غير مفعّلة لك على Kazma هذا. يمكنك أن تطلب من المسؤول تفعيلها."
+    return ar if lang == "ar" else en if lang == "en" else f"{ar}\n{en}"
+
+
+#: What the turn does when the person asked for work of a feature that is off
+#: for them (:func:`intent_feature_plan`): say it is off and start nothing;
+#: allow one quick web search in place of research; or drop the plan.
+SAY_OFF, QUICK_SEARCH, DROP_PLAN = "say_off", "quick_search", "drop_plan"
+
+_COMMAND_RE = re.compile(r"\s*/([a-z_]+)", re.IGNORECASE)
+
+
+def _would_start(kind: str, confidence: float, source: str, feature: str, user_text: str | None) -> bool:
+    """Whether the work of *kind* would really start for this request: deep
+    research, an act the intent engine is sure of (at or above its execute
+    threshold, ``agent.intent.types.EXECUTE_MIN``), or the feature's own
+    command. A loose word ("multi-agent", "look up", "survey") is not a
+    request for the feature's work (review of b8814f3ce, H1)."""
+    from kazma_core.agent.intent.types import EXECUTE_MIN
+
+    if kind == "research_deep" or source == "command" or confidence >= EXECUTE_MIN:
+        return True
+    command = _COMMAND_RE.match(user_text or "")
+    return bool(command) and command.group(1).lower() in FEATURES[feature].commands
+
+
+def intent_feature_plan(acts: list[tuple[str, float, str]] | tuple[tuple[str, float, str], ...],
+                        user_text: str | None) -> tuple[str, str] | None:
+    """What the turn does when its primary act (``(kind, confidence,
+    source)``, the most confident one) asks for work of a feature that is off
+    for the person (:data:`INTENT_ACTS`); None when no rule applies.
+
+    * The work would really start (:func:`_would_start`): ``(SAY_OFF,
+      note)`` -- the model says so first, in the person's language, and does
+      not stand in for it.
+    * Plain research with Web on: ``(QUICK_SEARCH, note)`` -- one quick web
+      search is fine, no multi-source research. The person asked a question;
+      they are not told Research is off (People: Research off leaves web
+      lookups on).
+    * Anything else (swarm, documents, research with no web): ``(DROP_PLAN,
+      "")`` -- the plan for the work goes, nothing is refused.
+
+    Blocking (one identity read); raises ``identity.IdentityUnavailable``
+    when the grants cannot be read."""
+    known = [(str(kind), float(conf), str(source)) for kind, conf, source in acts if str(kind) in INTENT_ACTS]
+    if not known:
+        return None
+    kind, confidence, source = max(known, key=lambda act: act[1])
+    feature = INTENT_ACTS[kind]
+    grants = grants_here()
+    if grants is None or grants.has(feature):
+        return None
+    web = grants.has("web")
+    if _would_start(kind, confidence, source, feature, user_text):
+        words = _off_words(feature, web=web, lang=_lang_of(user_text))
+        then = ("Then stop. Run one quick web search only if they ask for it."
+                if feature == "research" and web else "Then stop.")
+        return SAY_OFF, (
+            f"INTENT ENGINE: The person asked for work of {_english(feature)}, which is off for them on this "
+            "Kazma (the admin's Settings → People). Do not do that work, and do not stand in for it with a "
+            "search of your own: no run of web searches and page reads. Begin your answer by telling them, in "
+            f"their language, this: {words} {then}")
+    if feature == "research" and web:
+        return QUICK_SEARCH, (
+            "INTENT ENGINE: Research (multi-source research reports) is off for this person. Answer the "
+            "question; one quick web search is fine if it needs one. No multi-source research: no run of "
+            "searches and page reads.")
+    return DROP_PLAN, ""
+
+
 def intent_refusal(handler: str) -> str | None:
     """Whether the intent engine may start *handler*'s work for the person
     of the turn: None, or the feature it needs that they lack. Blocking."""
@@ -888,9 +1030,10 @@ def work_refusal(feature: str, account: str | None) -> str | None:
 
     registry = identity.read_registry()
     if str(account) not in (registry.get("accounts") or {}):
-        # Not a person: Kazma's own work, or a record made before Spaces
-        # (a document's "operator"); the space's own rules decide it.
-        return None
+        # A deleted person's work runs no more; anything else is no person:
+        # Kazma's own work, or a record made before Spaces (a document's
+        # "operator"), which the space's own rules decide.
+        return _left_refusal() if _former_person(registry, str(account)) else None
     grants = grants_of(registry, account)
     if grants.has(feature):
         return None
@@ -921,7 +1064,7 @@ def tool_work_refusal(tool: str, account: str | None, lang: str = "both") -> str
 
     registry = identity.read_registry()
     if str(account) not in (registry.get("accounts") or {}):
-        return None
+        return _left_refusal(lang) if _former_person(registry, str(account)) else None
     grants = grants_of(registry, account)
     if grants.disabled:
         return _disabled_refusal(lang)

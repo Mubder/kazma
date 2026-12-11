@@ -270,18 +270,22 @@
 })();
 
 /**
- * Whether this page may read the install's settings routes -- the
- * appearance, the active model, the providers, the voice settings: the
- * server says so in <meta name="kazma-install-settings"> (the admin, or no
- * sign-in asked for). A member's page never asks them: the server refuses
- * each, and the shell asked four on every page (Spaces, 2026-11-23). A page
- * drawn without the meta: yes, as before.
+ * Whether this page may use the admin's routes -- the install's settings
+ * (the appearance, the active model, the providers, the voice settings) and
+ * every other admin-only route a page calls: the server says so in
+ * <meta name="kazma-install-settings"> (the admin, or no sign-in asked
+ * for). A member's page never asks them: the server refuses each, and the
+ * shell asked four on every page (Spaces, 2026-11-23); Memory, Documents,
+ * Agents and Dashboard asked more (2026-12-05,
+ * tests/test_member_pages_ask_only_what_they_may.py). A page drawn without
+ * the meta: yes, as before.
  */
 (function () {
     "use strict";
     if (typeof window.kazmaInstallSettings === "function") return;
     window.kazmaInstallSettings = function () {
-        var meta = document.querySelector('meta[name="kazma-install-settings"]');
+        var meta = typeof document !== "undefined" && document.querySelector
+            ? document.querySelector('meta[name="kazma-install-settings"]') : null;
         return !meta || meta.getAttribute("content") === "1";
     };
 })();

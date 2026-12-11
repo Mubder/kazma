@@ -44,6 +44,7 @@ class NodeName(StrEnum):
 
     SUPERVISOR = "supervisor"
     TOOL_WORKER = "tool_worker"
+    TASK_CHECK = "task_check"
     RESPOND = "respond"
 
 
@@ -86,6 +87,9 @@ class ToolResult(TypedDict, total=False):
     content: str
     is_error: bool
     duration_ms: float
+    # Stamped by tool_worker_node so TASK_CHECK can enforce the evidence rule.
+    iteration: int
+    completed_at: float
     # Optional structured outcome honored by tool_loop_breaker.classify_tool_result
     # (ok | empty | policy | user_deny | transient | hard | terminal | refused).
     # "terminal" marks a control-plane turn-ender (e.g. unresolved commitment
@@ -198,15 +202,30 @@ class SupervisorState(TypedDict, total=False):
 
     turn_tokens: int
     """Tokens every model call of this turn spent so far (prompt + completion),
-    against ``agent.turn_token_budget`` (``agent/turn_token_budget.py``). A
-    continuation of a turn the budget stopped keeps counting."""
+    against ``agent.turn_token_budget`` (``agent/turn_token_budget.py``).
+    A new message starts them at zero."""
 
     turn_budget_stopped: bool
-    """The turn ended because it reached its token budget; a reply that
-    continues it grants ``CONTINUE_FACTOR`` times the limit."""
+    """The turn ended because it reached its token budget. The next message
+    is a new turn."""
 
     turn_token_budget_granted: int
-    """The limit a continued turn runs under (0: the configured budget)."""
+    """A limit an older checkpoint stored for a continued turn (0: the
+    configured budget). A new message clears it."""
+
+    exit_cause: str
+    ledger_stop_gen: int
+    """Why the graph is heading to TASK_CHECK / RESPOND (Spec section 4.1)."""
+
+    no_plan_bounce: int
+    """Count of no-plan bounces issued by TASK_CHECK in this turn."""
+
+    task_check_nudge: bool
+    """True when TASK_CHECK routed back to SUPERVISOR for a nudge hop."""
+
+    task_under_step_budget: bool
+    """A running task still has step budget. Settings ``max_iterations``
+    does not end that turn; the task's own ``max_steps`` does."""
 
     own_keys_only: bool
     """The turn started past its person's daily limit on a model they hold a
@@ -336,13 +355,7 @@ class SupervisorState(TypedDict, total=False):
     """
 
     plan_only_continues: int
-    """How many times this turn already auto-continued a plan-only hop.
-
-    The model sometimes emits a `````plan`` fence and stops with no
-    ``tool_calls`` (workbench drawn, no reply). The supervisor injects
-    ``PLAN_EXECUTE_CONTINUE`` once; this counter is the LangGraph-declared
-    guard so a second plan-only hop falls through to respond/synthesis
-    instead of looping.
+    """Kept for old checkpoints. Nothing increments it.
     """
 
     tool_argument_rechecks: int
@@ -373,6 +386,21 @@ class SupervisorState(TypedDict, total=False):
     _research_pipeline_nudged: bool
     """One-shot guard for the R4 deep-research pipeline nudge (see above)."""
 
+    turn_uid: str
+    """The id of the turn this run belongs to (``agent/turn_identity.py``):
+    set when its user message is accepted (``drive_turn``), kept across an
+    approval's resume, and carried on every memory row the turn produces.
+    ``""`` in a checkpoint from before 2026-12."""
+
+    turn_tasks: dict[str, Any]
+    """The long tasks that are this turn's (``agent/turn_tasks.py``):
+    ``{"turn": <turn_uid>, "live": [task ids seen running or waiting],
+    "ended": [{"id", "done", "total", "unread"}]}`` -- the ended ones by its
+    opening, because no turn drove them. Read only under this turn's id, so
+    an earlier turn's value is never this one's: a stopped task's summary
+    replaced the answer of every later turn (2026-12). Codes and counts
+    only. Must be declared: LangGraph drops undeclared keys."""
+
     _post_turn_memory: dict[str, Any]
     """Signal that post-turn memory work is pending for this thread.
 
@@ -385,7 +413,7 @@ class SupervisorState(TypedDict, total=False):
     """
 
     intent_route: str
-    """Intent engine route for this turn: execute | constrain | loop | ""."""
+    """Intent engine route for this turn: constrain | loop | ""."""
 
     intent_acts: list[dict]
     """Serialized IntentAct dicts from the intent engine."""
@@ -434,21 +462,15 @@ def initial_supervisor_state(
         thread_id: Stable conversation thread ID.  Auto-generated if omitted.
         max_iterations: ReAct loop ceiling. If None, reads from ConfigStore
             key ``agent.max_iterations`` (default 15). Settable via the
-            Web UI Settings page. Mission mode may go well above 100.
+            Web UI Settings page. Clamped to 5-100.
     """
-    # Budgets: long-task mode (thread) or Settings max_iterations, with
-    # recursion aligned via long_task.derive_recursion_limit (callers also
-    # use resolve_turn_budgets for LangGraph config).
-    _mission_hard = 0
-    _mode = "budget"
+    # Settings baseline. A preset does not raise it. Callers also use
+    # resolve_turn_budgets for the LangGraph hop count.
     if max_iterations is None:
         try:
             from kazma_core.agent.long_task import resolve_turn_budgets
 
-            _budgets = resolve_turn_budgets(thread_id)
-            max_iterations = _budgets["max_iterations"]
-            _mode = str(_budgets.get("mode") or "budget")
-            _mission_hard = int(_budgets.get("mission_hard_rounds") or 0)
+            max_iterations = resolve_turn_budgets(thread_id)["max_iterations"]
         except Exception:
             try:
                 from kazma_core.config_store import get_config_store
@@ -457,13 +479,20 @@ def initial_supervisor_state(
             except Exception:
                 max_iterations = 15
     try:
-        _cap = 2000 if _mode == "mission" else 100
-        max_iterations = max(5, min(_cap, int(max_iterations)))
+        max_iterations = max(5, min(100, int(max_iterations)))
     except (TypeError, ValueError):
         max_iterations = 15
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled
     from kazma_core.spaces.scope import require_space_id
 
     now = datetime.now(UTC).isoformat()
+    _runtime_fields: dict[str, Any] = {}
+    if task_runtime_enabled():
+        _runtime_fields = {
+            "exit_cause": "",
+            "no_plan_bounce": 0,
+            "task_check_nudge": False,
+        }
     return SupervisorState(
         messages=[],
         next_node=NodeName.SUPERVISOR,
@@ -479,6 +508,7 @@ def initial_supervisor_state(
         turn_tokens=0,
         turn_budget_stopped=False,
         turn_token_budget_granted=0,
+        **_runtime_fields,
         own_keys_only=False,
         thread_id=thread_id or str(uuid.uuid4()),
         # A state made with no tenant is in the space of the work bound now
@@ -511,8 +541,9 @@ def initial_supervisor_state(
         turn_failed=False,
         error_message="",
         mission_rounds_used=0,
-        mission_hard_rounds=_mission_hard if _mode == "mission" else 0,
+        mission_hard_rounds=0,
         recovery_probes=0,
         context_compacted={},
+        turn_tasks={},
         _gateway={},
     )

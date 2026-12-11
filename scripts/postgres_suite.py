@@ -76,7 +76,24 @@ MUST_RUN: dict[str, tuple[str, ...]] = {
         # pgvector here: a vector round-trips; a table of another size is refused.
         "tests/test_vector_store_probe.py::test_a_real_postgres_is_used_only_if_it_can_hold_vectors",
         "tests/test_vector_store_probe.py::test_a_real_table_of_another_size_is_refused_before_writing",
+        # The second lock holds pgvector's table to Kazma's own shape (S4-01
+        # step 6, the sixth review: never exercised before this job ran it).
+        "tests/test_pg_second_lock_arming.py::test_pgvectors_table_holds_the_object_list",
+        "tests/test_pg_second_lock_arming.py::test_a_vector_template_holding_more_than_pgvector_is_refused",
     ),
+}
+
+#: Whole files a job runs on a server of its kind, every test in them, and
+#: the tests among them that may not skip (``--set``). ``second_lock``: the
+#: second lock's arming and rules on a Postgres that has pgvector, so its
+#: check reads an install with the extension and pgvector's table (the
+#: plain job's server has neither).
+SETS: dict[str, tuple[str, ...]] = {
+    "second_lock": ("tests/test_pg_second_lock_arming.py", "tests/test_pg_row_security.py"),
+}
+SET_MUST_RUN: dict[str, tuple[str, ...]] = {
+    "second_lock": ("tests/test_pg_second_lock_arming.py::test_pgvectors_table_holds_the_object_list",
+                    "tests/test_pg_second_lock_arming.py::test_a_vector_template_holding_more_than_pgvector_is_refused"),
 }
 
 
@@ -169,7 +186,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list", action="store_true", help="print the marked files and exit")
     parser.add_argument("--marker", choices=MARKERS, default=MARKER,
                         help="which job: postgres (a plain Postgres) or pgvector")
+    parser.add_argument("--set", choices=sorted(SETS), default="",
+                        help="run these whole files instead of a marker's (SETS)")
     args, passthrough = parser.parse_known_args(argv)
+    if args.set:
+        return _run_set(args.set, passthrough)
     files = marked_files(marker=args.marker)
     if args.list:
         for f in files:
@@ -180,12 +201,28 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     with tempfile.TemporaryDirectory(prefix="kazma-pg-suite-") as tmp:
         report = Path(tmp) / "junit.xml"
-        cmd = [sys.executable, "-m", "pytest", "-q", "--timeout=300", "-m", args.marker, "-rs",
+        cmd = [sys.executable, "-P", "-m", "pytest", "-q", "--timeout=300", "-m", args.marker, "-rs",
                f"--junitxml={report}", *passthrough, *(str(f.relative_to(ROOT)) for f in files)]
         print(f"[postgres-suite] {len(files)} files carry the {args.marker} marker", flush=True)
         # pytest exits 5 when the marker selects nothing: that fails the job too.
         code = subprocess.call(cmd, cwd=str(ROOT))
         problems = (named_problems(report.read_text(encoding="utf-8"), MUST_RUN[args.marker])
+                    if report.is_file() else ["pytest wrote no report: the named tests cannot be checked"])
+    for line in problems:
+        print(f"[postgres-suite] {line}", flush=True)
+    return (code or 1) if problems else code
+
+
+def _run_set(name: str, passthrough: list[str]) -> int:
+    """Every test of the files of :data:`SETS` *name*; one of
+    :data:`SET_MUST_RUN` that skips, fails or does not run fails the job."""
+    with tempfile.TemporaryDirectory(prefix="kazma-pg-set-") as tmp:
+        report = Path(tmp) / "junit.xml"
+        cmd = [sys.executable, "-P", "-m", "pytest", "-q", "--timeout=900", "-rs", f"--junitxml={report}", *passthrough,
+               *SETS[name]]
+        print(f"[postgres-suite] the set {name}: {', '.join(SETS[name])}", flush=True)
+        code = subprocess.call(cmd, cwd=str(ROOT))
+        problems = (named_problems(report.read_text(encoding="utf-8"), SET_MUST_RUN[name])
                     if report.is_file() else ["pytest wrote no report: the named tests cannot be checked"])
     for line in problems:
         print(f"[postgres-suite] {line}", flush=True)

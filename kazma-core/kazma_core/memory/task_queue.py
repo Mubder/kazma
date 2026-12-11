@@ -26,8 +26,10 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Iterator
-from typing import Any, Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from typing import Any
+
+from kazma_core.background import spawn_background
 
 logger = logging.getLogger(__name__)
 
@@ -239,22 +241,27 @@ def _persons_binding(task_type: str, tenant: str, person: str) -> TaskBinding:
     """A turn's task bound to the person it was for (Spaces S2-05/S2-07
     second review): their models and their limit apply to its model calls,
     which wait while they are disabled or past their daily limit. A person
-    who left the space: the model's work is not run for them, the rest is
-    Kazma's own work for the space (their message stays remembered, N36)."""
-    from kazma_core.spaces.identity import AskerLeft, acting_account, disabled_accounts, work_scope
+    who may no longer act in the space (taken out, deleted, the space being
+    erased; ``identity.work_scope``, the one rule): the model's work is not
+    run for them, the rest is Kazma's own work for the space (their message
+    stays remembered, N36). A disabled person's other tasks run as them, as
+    before."""
+    from kazma_core.spaces.identity import AskerDisabled, AskerLeft, acting_account, work_scope
 
     try:
         found = work_scope(tenant, person)
-    except AskerLeft:
+    except AskerDisabled:
         if task_type in _PERSON_MODEL_TASKS:
-            return TaskBinding(dropped="the person this turn was for is no longer in its space")
+            return TaskBinding(wait="the person this turn was for is disabled")
+        return TaskBinding(space=tenant, asker=person)
+    except AskerLeft as left:
+        if task_type in _PERSON_MODEL_TASKS:
+            return TaskBinding(dropped=f"the person this turn was for may no longer act in its space ({left.why})")
         return TaskBinding(space=tenant, asker=acting_account(tenant))
     if found is None:
         return TaskBinding(space=tenant, asker=acting_account(tenant))
     space, asker = found
     if task_type in _PERSON_MODEL_TASKS:
-        if asker in disabled_accounts():
-            return TaskBinding(wait="the person this turn was for is disabled")
         from kazma_core.spaces.daily_limits import verdict
 
         day = verdict(asker)
@@ -469,14 +476,18 @@ class _MemoryWorker:
             if self._running:
                 return
             try:
-                loop = asyncio.get_running_loop()
+                asyncio.get_running_loop()
             except RuntimeError:
                 logger.debug("[task_queue] no running loop — worker start deferred")
                 return
             self._running = True
             self._wake = asyncio.Event()
-            self._task = loop.create_task(self._run())
-            self._renewal_task = loop.create_task(self._run_lease_renewal())
+            # Retained and named background tasks (2026-12): the server's
+            # stop (``background.drain_background``) cancels both loops, so
+            # no new row is claimed while the rest of the stop runs.
+            self._task = spawn_background(self._run(), name="memory-queue-worker", never_completes=True)
+            self._renewal_task = spawn_background(self._run_lease_renewal(), name="memory-queue-lease-renewal",
+                                                  never_completes=True)
             logger.info("[task_queue] worker started (concurrency=%d)", self.max_concurrency)
 
     async def stop(self) -> None:
@@ -537,7 +548,11 @@ class _MemoryWorker:
                         self._busy[lane] += 1
                         if task.get("lease_token"):
                             self._leases[task["id"]] = task["lease_token"]
-                        t = asyncio.create_task(self._process(lane, task))
+                        # Named and retained (2026-12): the stop's drain waits
+                        # its bound for a handler that is running, and
+                        # :meth:`stop` gathers what is left.
+                        t = spawn_background(self._process(lane, task),
+                                             name=f"memory-task:{task.get('task_type')}:{task.get('id')}")
                         self._inflight.add(t)
                         t.add_done_callback(self._inflight.discard)
             except Exception:
@@ -546,7 +561,7 @@ class _MemoryWorker:
             try:
                 self._wake.clear()
                 await asyncio.wait_for(self._wake.wait(), timeout=self.poll_interval)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
 
     def _claim_batch(self, batch_size: int = 8, lane: str | None = None) -> list[dict[str, Any]]:

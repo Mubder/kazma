@@ -397,6 +397,8 @@ class TestSidebarAgentsLink:
     """The sidebar must include a link to the Agents page."""
 
     def test_sidebar_has_agents_link(self):
-        sidebar = (_TEMPLATES_DIR / "components" / "sidebar.html").read_text(encoding="utf-8")
-        assert 'href="/agents"' in sidebar
-        assert "active_page == 'agents'" in sidebar
+        from tests._sidebar_markup import rendered_sidebar
+
+        # Drawn from the menu's catalog (kazma_ui/nav_menu.py).
+        sidebar = rendered_sidebar(active_page="agents")
+        assert 'href="/agents" class="nav-link active"' in sidebar

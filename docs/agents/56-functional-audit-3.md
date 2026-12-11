@@ -96,8 +96,8 @@ has a gate that fails on the old code.
   that is not `never_completes` never sleeps with `asyncio.sleep` (the crawl
   auto-resume's 20 s wait held a reload for the drain's 10 s, 2026-11-13;
   `tests/test_background_tasks_end_at_a_stop.py`).
-  `/abort` pauses an active `/long` task (`pause_long_task_for_abort`,
-  FA-148). Gates: `tests/test_rate_limits_follow_settings.py`,
+  `/abort` stops a running runtime task and does not pause the chat's preset
+  (`stop_task_and_children`, FA-148). Gates: `tests/test_rate_limits_follow_settings.py`,
   `tests/test_scheduler_cadence.py`, `tests/test_abort_pauses_the_long_task.py`.
 - **Smaller truths.** The CLI prints UTF-8 and answers `--version` (FA-225);
   a malware name with no dot is read (`malware._signature_from`, FA-231); an

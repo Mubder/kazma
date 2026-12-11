@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import importlib.metadata
 import importlib.util
-import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
+
+from kazma_core.host_programs import locate
 
 from kazma_core.documents.binaries import find_soffice
 
@@ -117,7 +118,7 @@ def _probe_binary_version(
 def _binary_versions(names: tuple[str, ...]) -> tuple[dict[str, str | None], str | None]:
     versions: dict[str, str | None] = {}
     for name in names:
-        executable = shutil.which(name)
+        executable = locate(name)  # the program's one finder (host_programs)
         if not executable and name in {
             "soffice",
             "soffice.exe",

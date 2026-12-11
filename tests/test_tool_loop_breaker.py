@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 
-from kazma_core.agent.long_task import detect_tool_loop, normalized_tool_signature
+from kazma_core.agent.tool_loop_breaker import detect_tool_loop, normalized_tool_signature
 
 
 def _exact_signature(name: str, arguments: object) -> str:

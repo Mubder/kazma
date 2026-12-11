@@ -60,6 +60,11 @@ NOT_CALLED_BY_A_PAGE: dict[str, str] = {
         "signed with the Meta app's secret"
     ),
     "/api/webhooks/whatsapp/health": "a check for the operator's webhook setup and its proxy",
+    "/api/swarm/models": (
+        "the swarm's models, providers and saved profiles for API clients (the provider-key gate reads "
+        "it); the Swarm page read it for a role and profile form that no page has had since the panel "
+        "moved to swarm.html -- its worker selects read /api/models/options (2026-12-02)"
+    ),
     "/api/research/ready": (
         "the research stack's readiness (search, acquisition, model) for an operator or a "
         "monitor; its one caller was an August smoke script, removed 2026-11-15"
@@ -90,10 +95,6 @@ NOT_CALLED_BY_A_PAGE: dict[str, str] = {
     # The page archives with POST .../delete; the REST spelling of the same
     # call (one implementation) is part of the documented API.
     "DELETE /api/documents/{document_id}": _DOCS_API,
-    "/api/documents/jobs/{job_id}": (
-        "job status for a client that polls; the page streams "
-        "/jobs/{job_id}/events"
-    ),
     # ── mail and calendar ────────────────────────────────────────────────
     "/api/email/presets": (
         "provider server presets for API clients (guide/email-integration.md)"

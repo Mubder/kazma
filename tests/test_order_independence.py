@@ -23,6 +23,9 @@ test to the next; each is now closed for every test at once:
 * the document coordinator: the one ``get_ingestion_service()`` builds on
   first use outlived its test, and a later migration export read its store
   (2026-11-23). The root conftest puts the one the test found back.
+* the project root: ``paths.get_project_root()`` caches its first answer, and
+  a test in a folder with no pyproject.toml cached that folder for every
+  later test (2026-12-04). The root conftest puts the cached root back.
 
 The environment, import timing, the workspace binding and the active
 workspace are shown working here, and shown to be what makes it work: each
@@ -347,6 +350,45 @@ def test_without_the_guard_the_coordinator_reaches_the_next_test():
     assert "1 failed, 1 passed" in proc.stdout, proc.stdout[-2000:]
     # The build worked; it is the next test that met it.
     assert "FAILED tests/test_order_independence.py::test_and_the_coordinator_does_not_reach" \
+        in proc.stdout.replace("\\", "/"), proc.stdout[-2000:]
+
+
+# ── the project root ───────────────────────────────────────────────────────
+# paths.get_project_root() caches its first answer for the process.
+# test_git_tree_writes's fixture moves into a temporary repository with no
+# pyproject.toml; a path resolved there cached that folder, and two later
+# tests in the same batch read pyproject.toml from it (pre-push, 2026-12-04:
+# test_portability and test_setup_postgres; each passed alone).
+
+
+def test_a_bare_folder_is_made_the_project_root_here(tmp_path, monkeypatch):
+    """First of a pair: the cache a test in a folder with no pyproject.toml
+    leaves behind."""
+    from kazma_core import paths
+
+    bare = tmp_path / "kazma"
+    bare.mkdir()
+    monkeypatch.chdir(bare)
+    paths.pin_project_root(bare)
+    assert paths.get_project_root() == bare.resolve()
+
+
+def test_and_the_project_root_does_not_reach_the_next_test():
+    from kazma_core import paths
+
+    assert (paths.get_project_root() / "pyproject.toml").is_file()
+
+
+def test_without_the_guard_the_project_root_reaches_the_next_test():
+    """Negative control: the same pair with test isolation off."""
+    proc = _child_pytest(
+        f"{HERE}::test_a_bare_folder_is_made_the_project_root_here",
+        f"{HERE}::test_and_the_project_root_does_not_reach_the_next_test",
+        KAZMA_TEST_ISOLATION="0",
+    )
+    assert proc.returncode == 1, proc.stdout[-2000:]
+    assert "1 failed, 1 passed" in proc.stdout, proc.stdout[-2000:]
+    assert "FAILED tests/test_order_independence.py::test_and_the_project_root_does_not_reach" \
         in proc.stdout.replace("\\", "/"), proc.stdout[-2000:]
 
 

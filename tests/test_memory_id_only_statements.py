@@ -93,7 +93,7 @@ DECLARED: dict[tuple[str, str], tuple[int, str]] = {
     (f"{_MEMORY}forget.py", "_memory_texts"): (1, _FORGET_OWN),
     (f"{_MEMORY}forget.py", "_tombstone"): (2, _FORGET_OWN),
     (f"{_MEMORY}forget.py", "forget_chat"): (1, _FORGET_OWN),
-    (f"{_MEMORY}forget.py", "replay_turn"):
+    (f"{_MEMORY}forget.py", "_replay_turn"):
         (1, "the forget journal's replay: the entry names the memory it forgot, under that memory's tenant"),
     (f"{_MEMORY}forget.py", "retire_copy"):
         (2, "Kazma's own cleanup of a legacy copy and its original, both chosen by legacy_copies"),
@@ -108,7 +108,8 @@ DECLARED: dict[tuple[str, str], tuple[int, str]] = {
     (f"{_MEMORY}procedural.py", "record_procedural_outcome"): (1, _CHOSEN_BY_TENANT),
     (f"{_MEMORY}procedural.py", "strip_argument_values"): (1, _KAZMA_SWEEP),
     (f"{_MEMORY}recall.py", "_apply_session_bias"): (1, _RECALL_OWN),
-    (f"{_MEMORY}recall.py", "_episode_texts"): (1, _RECALL_OWN),
+    # The display's read (C4: one statement for every hit, never one each).
+    (f"{_MEMORY}recall.py", "_display_rows"): (1, _RECALL_OWN),
     (f"{_MEMORY}recall.py", "_locally_forgotten"):
         (1, "whether a mirror row's id is a local tombstone, whichever tenant holds it: a forgotten row "
             "is dropped from recall"),

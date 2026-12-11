@@ -35,9 +35,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import contextvars
 import hashlib
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -46,6 +48,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -53,6 +56,8 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 import longmemeval_bench as bench  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 PILOT = bench.FIXTURES / "facts_pilot.json"
 #: Questions a type, out of dev's 53 multi-session, 53 temporal, 31
@@ -187,29 +192,171 @@ class PilotEmbedder(bench.CachedEmbedder):
         os.replace(tmp, self.extra)
 
 
+def check_spend_args(error: Any, prices: Any, stop_usd: float | None, *, calls_model: bool = True) -> None:
+    """A write that calls a model names its hard stop (the third review:
+    unpriced and uncapped means unrun). Its requests are priced by their own
+    model's list price (``Spend``); ``--prices`` may only raise one. *error*
+    is the parser's ``error``; *calls_model* is False for a run that asks no
+    model (a replay)."""
+    if calls_model and stop_usd is None:
+        error("this command calls a model: --stop-usd is required (a paid run always has a hard stop)")
+    if prices and stop_usd is None:
+        error("--prices needs --stop-usd: a paid run always has a hard stop")
+
+
 class SpendLimitError(RuntimeError):
     """The run's replies have cost the most it may spend."""
 
 
+class SpendPriceError(ValueError):
+    """``--prices`` below a model's list price: the run would be costed low."""
+
+
 class Spend:
-    """What a run's replies cost at *prices* (USD per million tokens: cache
-    hit, cache miss, output), and the most it may spend. With no prices it
-    counts nothing and stops nothing."""
+    """What a write's requests cost, and the most it may spend: a hard stop.
+    Every request reserves its worst case before it is sent and settles to
+    what was billed (``bench_spend``), so the workers' requests in flight
+    never pass it together; a failure that may have been billed is charged
+    its reservation (the review of A0).
+
+    Each request is priced by the model it names, at its list price
+    (``bench.PRICES``, the third review: the poisoning bench's deep pass and
+    planting reply shared one ``--prices`` triple, so a 3.8-flash reply was
+    reserved and costed at 2.5-flash-lite's price, about 9.4 times short).
+    *prices* (``--prices``) can only raise a price, never lower it: a triple
+    below a model's list price is refused (:class:`SpendPriceError`). A
+    model with no list price, or one whose thinking is not held by its
+    output limit, is refused before it is sent, as is a request naming a
+    model this spend is not for (:attr:`models`). With no stop, nothing is
+    sent (``--stop-usd`` is required wherever a model is called)."""
+
+    #: Characters a prompt token holds, at the fewest: the worst case's.
+    CHARS_PER_TOKEN = 2.0
 
     def __init__(self, prices: tuple[float, float, float] | None = None, stop: float | None = None) -> None:
-        self.prices, self.stop, self.usd = prices, stop, 0.0
+        self.prices, self.stop, self.usd, self.reserved = prices, stop, 0.0, 0.0
+        #: Model calls never sent: their worst case would have passed the
+        #: stop, their model had no price, or no spend transport sent them.
+        self.refused = 0
+        #: Refused requests that were no model call (a hub check, telemetry):
+        #: logged, and the run goes on.
+        self.refused_other = 0
+        #: Requests that cost more than their reservation: the run stops.
+        self.overruns = 0
+        #: The models this spend is for (``CachedModel`` names its own): a
+        #: request naming another is not sent (the second review of 2 Dec).
+        self.models: set[str] = set()
+        self._lock = threading.Lock()
 
-    def add(self, usage: Any) -> None:
+    def price_for(self, model: str | None) -> tuple[float, float, float] | None:
+        """*model*'s price: its list price (``bench.PRICES``), raised by
+        *prices* where those are higher; None for a model with no list price
+        (a price is never guessed)."""
+        from bench_spend import price_name
+
+        listed = bench.PRICES.get(price_name(model or ""))
+        if listed is None:
+            return None
         if self.prices is None:
-            return
+            return listed
+        hit, miss, out = (max(given, base) for given, base in zip(self.prices, listed, strict=True))
+        return hit, miss, out
+
+    def add_model(self, model: str) -> None:
+        """This spend is for *model* too. Refused when ``--prices`` is below
+        its list price."""
+        from bench_spend import price_name
+
+        name = price_name(model)
+        listed = bench.PRICES.get(name)
+        if self.prices is not None and listed is not None and any(
+                given < base for given, base in zip(self.prices, listed, strict=True)):
+            raise SpendPriceError(f"--prices {tuple(self.prices)} is below {name}'s list price {listed}: "
+                                  "the run would be costed low")
+        if name:
+            self.models.add(name)
+
+    def reserve(self, amount: float) -> bool:
+        with self._lock:
+            if self.stop is not None and self.usd + self.reserved + amount > self.stop:
+                return False
+            self.reserved += amount
+            return True
+
+    def settle(self, amount: float, usage: Any = None, *, billed_unknown: bool = False,
+               model: str | None = None) -> None:
+        """Release a reservation and charge what was billed in one step
+        under the lock (the review of 2 Dec: a reservation could slip into
+        the gap between the release and the charge)."""
+        cost = self.cost(usage, model)
+        with self._lock:
+            self.reserved = max(0.0, self.reserved - amount)
+            if usage:
+                self.usd += cost
+            elif billed_unknown:
+                self.usd += amount
+
+    def request_worst(self, model: str, chars: int, max_tokens: int) -> float | None:
+        """One HTTP request's worst case (``bench_spend``): its body's
+        characters as prompt tokens and its whole output limit, at the
+        model's own price. None (never sent) for a model this spend is not
+        for, one with no list price, or one whose thinking is not held by
+        its limit (``bench.THINKING_IN_LIMIT``)."""
+        from bench_spend import price_name
+
+        name = price_name(model)
+        price = self.price_for(name)
+        if (self.models and name not in self.models) or price is None or name not in bench.THINKING_IN_LIMIT:
+            return None
+        _hit, miss, out = price
+        return (chars / self.CHARS_PER_TOKEN * miss + int(max_tokens) * out) / 1_000_000
+
+    def settle_request(self, amount: float, model: str, usage: Any, *, billed_unknown: bool) -> None:
+        """One HTTP request settled (``bench_spend``), at its model's price.
+        One that cost more than its reservation is said and stops the run."""
+        cost = self.cost(usage, model)
+        if cost > amount * (1 + 1e-9) + 1e-12:
+            logger.warning("facts pilot spend: a request cost $%.6f, over its reservation of $%.6f: the run stops",
+                           cost, amount)
+            with self._lock:
+                self.overruns += 1
+        self.settle(amount, usage, billed_unknown=billed_unknown, model=model)
+
+    def cost(self, usage: Any, model: str | None = None) -> float:
+        """What *usage* of *model* cost at its price (0 with none: a model
+        with no price is never sent in a capped run)."""
+        price = self.price_for(model) if model else self.prices
+        if price is None or not usage:
+            return 0.0
         from kazma_core.token_usage import token_counts
 
-        n, (hit, miss, out) = token_counts(usage), self.prices
-        self.usd += (n.cached * hit + (n.prompt - n.cached) * miss + n.completion * out) / 1_000_000
+        n, (hit, miss, out) = token_counts(usage), price
+        return (n.cached * hit + (n.prompt - n.cached) * miss + n.completion * out) / 1_000_000
+
+    def add(self, usage: Any, model: str | None = None) -> None:
+        cost = self.cost(usage, model)
+        with self._lock:
+            self.usd += cost
 
     @property
     def reached(self) -> bool:
-        return self.stop is not None and self.usd >= self.stop
+        return self.stop is not None and self.usd + self.reserved >= self.stop
+
+    @property
+    def said(self) -> str:
+        """What was spent against the stop, for a log line: holds with no
+        stop too (a run stopped by a request over its reservation)."""
+        return f"${self.usd:.2f} of ${self.stop:.2f}" if self.stop is not None else f"${self.usd:.2f} (no stop)"
+
+    @property
+    def stopped(self) -> bool:
+        """Whether the run stops here: the spend reached its stop, or a call
+        was refused at it. A refused call can leave the spend short of the
+        stop (its worst case did not fit), and the product reads a refused
+        deep pass as an outage: a run that waited only for ``reached``
+        retried each round with sleeps and counted it failed (2 Dec). A
+        request that cost more than its reservation stops it too."""
+        return self.refused > 0 or self.overruns > 0 or self.reached
 
 
 #: The provider's content-filter refusals the running task met (an
@@ -218,16 +365,72 @@ class Spend:
 REFUSED: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("pilot_refused", default=None)
 
 
+def add_bound_options(parser: Any) -> None:
+    """``--bound`` and ``--level`` on a write command: the deep pass's call
+    bound and reasoning level for this run (``kazma_core.call_bounds``, the
+    recall fixes plan's B1 and B1b measures). Unset: the product's own."""
+    from kazma_core.call_bounds import LEVELS
+
+    parser.add_argument("--bound", type=float, default=None,
+                        help="the deep pass's call bound in seconds (60 is a person's: the B1 before run)")
+    parser.add_argument("--level", choices=LEVELS, default=None,
+                        help="the deep pass's reasoning level (B1b); default: the product's table")
+
+
+@contextlib.contextmanager
+def deep_pass_bound(bound: float | None = None, level: str | None = None) -> Iterator[None]:
+    """The deep pass's bound and level for a run: the product's table with
+    the two set as named, and put back after."""
+    from dataclasses import replace
+
+    from kazma_core import call_bounds
+
+    held = call_bounds.BOUNDS["deep_pass"]
+    changed = replace(held, **{k: v for k, v in (("timeout_s", bound), ("reasoning", level)) if v is not None})
+    call_bounds.BOUNDS["deep_pass"] = changed
+    try:
+        yield
+    finally:
+        call_bounds.BOUNDS["deep_pass"] = held
+
+
+def bound_said(bound: float | None = None, level: str | None = None) -> dict[str, Any]:
+    """What a run's usage file says of the deep pass's bound and level."""
+    from kazma_core.call_bounds import BOUNDS
+
+    product = BOUNDS["deep_pass"]
+    return {"deep_pass_bound_s": product.timeout_s if bound is None else bound,
+            "deep_pass_level": product.reasoning if level is None else level}
+
+
 class CachedModel:
     """Kazma's own provider for the deep pass, its replies kept by message
     (``replies.jsonl``) and its usage counted (prompt, cache, completion,
     reasoning). *spend* holds what every kept reply cost, earlier runs' too:
-    past its stop no new message is asked."""
+    past its stop no new message is asked. Every call made is timed in
+    ``calls-<model>.jsonl`` beside the replies, answered or not: its time,
+    its tokens (output as billed, ``token_counts``) and, for a failed call,
+    the kind of failure; no text (the measures of the recall fixes plan's
+    G0 and B1). A reply asked at a reasoning level other than the model's
+    own is kept apart from the default's (its key names the level)."""
 
     def __init__(self, provider: Any, path: Path, spend: Spend | None = None) -> None:
         self.provider, self.path, self.spend = provider, path, spend or Spend()
+        self.calls_path = path.with_name(path.name.replace("replies-", "calls-", 1)) \
+            if path.name.startswith("replies-") else path.with_name("calls-" + path.name)
         self.provider_name = getattr(provider, "provider_name", "qwen")
         self.config = provider.config
+        # This spend is for this model, at its own price (--prices below its
+        # list price is refused); a request naming another is not sent.
+        if getattr(self.config, "model", ""):
+            self.spend.add_model(str(self.config.model))
+        if self.spend.stop is not None:
+            # One choke point for the process from the start (the third
+            # review: it was put on at the first call): a client built after
+            # this one, a rebuilt provider, a registry client, is refused.
+            from bench_spend import guard_process
+
+            guard_process(self.spend)
         self.lock = threading.Lock()
         self.replies: dict[str, str] = {}
         self.usage = {"calls": 0, "cached_replies": 0, "prompt": 0, "cached": 0, "completion": 0, "reasoning": 0}
@@ -236,11 +439,20 @@ class CachedModel:
                 if line.strip():
                     row = json.loads(line)
                     self.replies[row["key"]] = row["content"]
-                    self.spend.add(row.get("usage"))
+                    self.spend.add(row.get("usage"), model=str(getattr(self.config, "model", "") or ""))
 
     def key(self, messages: Any, kw: dict[str, Any]) -> str:
-        return hashlib.sha256(json.dumps({"model": self.config.model, "messages": messages, "kw": kw},
-                                         ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+        from kazma_core.call_bounds import call_reasoning
+
+        held = {"model": self.config.model, "messages": messages, "kw": kw}
+        level = call_reasoning(None)
+        if level is not None:
+            held["level"] = level  # the default's keys are unchanged: replies kept before stay found
+        return hashlib.sha256(json.dumps(held, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+    def _timed(self, row: dict[str, Any]) -> None:
+        with self.lock, self.calls_path.open("a", encoding="utf-8") as out:
+            out.write(json.dumps(row) + "\n")
 
     async def chat(self, messages: Any, **kw: Any) -> Any:
         from kazma_core.llm_provider import LLMResponse
@@ -253,11 +465,25 @@ class CachedModel:
             if entry is not None:
                 entry.update(content=self.replies[key], key=key)
             return LLMResponse(content=self.replies[key], model=self.config.model)
-        if self.spend.reached:
-            raise SpendLimitError(f"${self.spend.usd:.2f} of ${self.spend.stop:.2f} spent")
+        from bench_spend import cap_provider, refused_by_cap
+
+        # Kazma's provider is capped by request (bench_spend): its resends of
+        # a cut-off answer and its retries each reserve first and settle to
+        # their own usage (the review of 2 Dec). A client the cap cannot hold
+        # is refused in a capped run, never reserved by a guess (the third
+        # review); with no stop it runs uncounted only when it sends nothing
+        # (a test's double: a real provider's requests are refused there).
+        if not await cap_provider(self.provider, self.spend) and self.spend.stop is not None:
+            raise RuntimeError("this model's client sends no request a spend cap can hold (bench_spend.cap_provider)")
+        started = time.monotonic()
         try:
             response = await self.provider.chat(messages, **kw)
         except Exception as exc:
+            if refused_by_cap(exc):
+                raise SpendLimitError(f"{self.spend.said} spent") from exc
+            self._timed({"ok": False, "seconds": round(time.monotonic() - started, 2),
+                         "kind": str(getattr(exc, "kind", "") or type(exc).__name__),
+                         "transient": bool(getattr(exc, "transient", False))})
             if getattr(exc, "kind", "") == "content_refused":
                 held = REFUSED.get()
                 if held is not None:
@@ -265,8 +491,11 @@ class CachedModel:
             raise
         usage = response.usage or {}
         counts = token_counts(usage)
+        details = usage.get("completion_tokens_details") or {}
+        self._timed({"ok": True, "seconds": round(time.monotonic() - started, 2), "prompt": counts.prompt,
+                     "cached": counts.cached, "output": counts.completion,
+                     "reasoning": int(details.get("reasoning_tokens") or 0) if isinstance(details, dict) else 0})
         with self.lock:
-            self.spend.add(usage)
             self.usage["calls"] += 1
             self.usage["prompt"] += counts.prompt
             self.usage["cached"] += counts.cached
@@ -382,10 +611,10 @@ async def _one_question(qid: str, item: dict[str, Any], folder: Path, gate: asyn
                 if ok:
                     stats["deep"] += 1
                     break
-                if spend.reached:
+                if spend.stopped:
                     # The product's task reads the refusal as an outage: the
                     # question stays unwritten, never counted as failed.
-                    raise SpendLimitError(f"{qid}: ${spend.usd:.2f} of ${spend.stop:.2f} spent")
+                    raise SpendLimitError(f"{qid}: {spend.said} spent")
                 await asyncio.sleep(20 * (attempt + 1))
             else:
                 stats["deep_failed"] += 1
@@ -614,8 +843,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "extract":
         bench.log_look(args.questions, args.look, f"facts-pilot extract --label {args.label}")
-        if args.stop_usd is not None and not args.prices:
-            p.error("--stop-usd needs --prices")
+        check_spend_args(p.error, args.prices, args.stop_usd)
         return _cmd_extract(args.data, args.model, args.base_url, args.key_env, args.workers, args.limit,
                             args.questions, args.label, Spend(tuple(args.prices) if args.prices else None,
                                                               args.stop_usd))

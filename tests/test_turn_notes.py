@@ -36,7 +36,6 @@ def _built_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
     from kazma_core.agent.intent.policy import _plan_note_for
     from kazma_core.agent.approval_facts import approval_scope_note
     from kazma_core.agent.intent.types import ActKind, EntitySet
-    from kazma_core.agent.long_task import consume_continue_context, store_continue_context
     from kazma_core.agent.research_policy import deep_research_route_hint
     from kazma_core.agent.supervisor_watchdog import IncidentClass, _reflection_text
     from kazma_core.agent.task_ledger import TaskLedger, format_ledger_block
@@ -45,6 +44,7 @@ def _built_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
         latest_turn_priority_note,
         proposal_nudge,
     )
+    from kazma_core.documents.chat_reach import _format as _documents_format
     from kazma_core.ide.env_context import _build_env_context_sync
     from kazma_core.language_lock import language_lock_message
     from kazma_core.memory.changes import format_changes_note
@@ -52,7 +52,6 @@ def _built_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
     from kazma_core.memory.transcript_recall import format_transcript_block
     from kazma_core.safety.prompt_fence import format_untrusted_block
 
-    store_continue_context("turn-notes-t1", summary="Verified 6 of 8 domains.")
     notes = {
         "approval_scope": approval_scope_note(
             [{"id": "call_previous", "name": "file_write"}], [],
@@ -78,15 +77,16 @@ def _built_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
             "old_value": "Paris", "new_value": "Rotterdam",
         }]),
         "knowledge": format_untrusted_block("chunk", source="knowledge"),
+        "documents": _documents_format([{"title": "plan.md", "document_id": "doc-1", "state": "ready",
+                                         "created_at": "2026-12-06T10:00:00"}], 1),
         "self_improvement": format_untrusted_block("delta", source="self_improvement"),
         "ide_context": format_untrusted_block("File: api.py", source="ide_context"),
         "environment": _build_env_context_sync(),
         "language_lock": language_lock_message("هل يمكنك مراجعة ملاحظات الإصدار من فضلك؟"),
-        "continue_context": consume_continue_context("turn-notes-t1", user_text="Proceed") or "",
         "intent_plan": _plan_note_for(ActKind.RESEARCH_DEEP, {}, EntitySet()),
         "outbound_drafts": proposal_nudge("Draft five tweets about the release and post them") or "",
         "deep_research_route": deep_research_route_hint(
-            "Do deep research on vector databases and write a comprehensive report"
+            "Do deep research on vector databases and write a comprehensive report", research_on=True
         ) or "",
         # Registered by audit 2026-10-26 AUD-122.
         "recovery": _reflection_text(IncidentClass.TRANSIENT_LLM, 1, 2),
@@ -96,11 +96,9 @@ def _built_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
 
 #: Notes written inline, where they are used: the module that writes each.
 _INLINE = {
-    "ui_workbench": CORE / "agent" / "graph_supervisor.py",
     "continuity": CORE / "agent" / "graph_supervisor.py",
     "budget_check": CORE / "agent" / "graph_supervisor.py",
     "active_skill": REPO / "kazma-gateway" / "kazma_gateway" / "agent_handler" / "graph.py",
-    "unrestricted_notice": CORE / "agent" / "long_task.py",
 }
 
 
@@ -178,6 +176,27 @@ def _retired_writers(paths: list[Path]) -> list[str]:
 def _product_paths() -> list[Path]:
     return [path for pkg in ("kazma-core/kazma_core", "kazma-gateway/kazma_gateway", "kazma-ui/kazma_ui")
             for path in (REPO / pkg).rglob("*.py") if "tests" not in path.parts]
+
+
+def test_the_plan_fence_note_is_retired() -> None:
+    """The iteration-0 note told the model to open a plan fence and then stop.
+    The hop that would run that fence is gone, so the note is gone too.
+    An older copy is still stripped. The IDE block does not ask for the fence.
+    """
+    from kazma_core.ide.env_context import _visible_work_lines
+    from kazma_core.turn_notes import note_kind, strip_turn_notes
+
+    supervisor = (CORE / "agent" / "graph_supervisor.py").read_text(encoding="utf-8")
+    assert "UI WORKBENCH:" not in supervisor
+    assert "A plan with no tool_calls is not a finished turn." not in supervisor
+    visible = "\n".join(_visible_work_lines())
+    assert "```plan" not in visible
+    assert "plan fence" not in visible.lower()
+    old = {"role": "system", "content": "UI WORKBENCH: open a ```plan fence"}
+    assert note_kind(old) == "ui_workbench"
+    assert strip_turn_notes([old, {"role": "user", "content": "go"}]) == [
+        {"role": "user", "content": "go"}
+    ]
 
 
 def test_nothing_writes_a_retired_kind() -> None:
@@ -265,6 +284,7 @@ def _history() -> list[dict[str, Any]]:
         _sys(format_untrusted_block("old chunk", source="knowledge")),
         _sys("LANGUAGE LOCK (this turn ONLY): ENGLISH"),
         _sys("⚠️ **Unrestricted expired** (idle timeout). Begin your reply with this notice verbatim."),
+        _sys("[LONG-TASK CONTINUE CONTEXT — prior turn hit a budget limit]\nVerified 6 of 8."),
         _sys(SUMMARY),
         {"role": "user", "content": "first question"},
         {"role": "assistant", "content": "first answer"},
@@ -302,6 +322,7 @@ def test_a_new_turn_starts_without_the_last_turns_notes() -> None:
     assert any("beta.py" in s for s in system) and not any("alpha.py" in s for s in system)
     assert not any("ENGLISH" in s for s in system)
     assert not any("Unrestricted expired" in s for s in system)
+    assert not any("LONG-TASK CONTINUE CONTEXT" in s for s in system)
     # What is not a turn note stays: the base prompt (once) and the summary.
     assert system.count(BASE) == 1 and SUMMARY in system
     assert out[0]["content"] == BASE
@@ -422,12 +443,14 @@ def _gateway_rebuild(turn: list[dict[str, Any]]) -> list[dict[str, Any]]:
         _Graph(_history()), {"configurable": {"thread_id": "t"}}, turn, "fallback"))
 
 
-def test_the_continue_context_reaches_the_model_on_the_gateway() -> None:
-    cont = "[LONG-TASK CONTINUE CONTEXT — prior turn hit a budget limit]\nVerified 6 of 8.\n[/LONG-TASK CONTINUE CONTEXT]"
-    out = _gateway_rebuild([_sys(cont), {"role": "user", "content": "Proceed"}])
-    assert [m["content"] for m in out if note_kind(m) == "continue_context"] == [cont]
+def test_a_note_the_turn_holds_reaches_the_model_on_the_gateway() -> None:
+    """Until 2026-09-29 the history rebuild dropped a note the turn already
+    held whenever the chat had history. The turn's own note is kept; the
+    earlier turns' copies are not."""
+    note = "[KAZMA:TASK-LEDGER]\nTask: Ship v0.4"
+    out = _gateway_rebuild([_sys(note), {"role": "user", "content": "Proceed"}])
+    assert [m["content"] for m in out if note_kind(m) == "task_ledger"] == [note]
     assert out[-1] == {"role": "user", "content": "Proceed"}
-    assert not any(note_kind(m) == "task_ledger" for m in out)
 
 
 def test_a_photo_reaches_the_model_as_parts_on_the_gateway() -> None:

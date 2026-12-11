@@ -11,7 +11,10 @@ limit (:func:`body_limit`):
 
 - a route declared in :func:`_route_body_limits` gets its own (an upload, a
   document, a history export, a settings backup, a file the IDE writes, a
-  webhook) -- each larger limit is there because a feature needs it;
+  webhook) -- each larger limit is there because a feature needs it; a
+  smaller one (never below :data:`OPEN_BODY_LIMIT`, which the middleware
+  passes without a lookup) where the route's body is small by nature (a side
+  menu's layout, which its route holds to 4 KiB itself);
 - a route open before sign-in (``auth.is_always_open``, or a path the sign-in
   gate does not cover) gets :data:`OPEN_BODY_LIMIT`;
 - every other route :data:`DEFAULT_BODY_LIMIT`.
@@ -72,6 +75,8 @@ def _route_body_limits() -> dict[tuple[str, str], int]:
     from kazma_ui import upload_limits
     from kazma_ui.a2a_api import MAX_BODY_BYTES as A2A_BODY_BYTES
     from kazma_ui.history_import_api import MAX_UPLOAD_BYTES as HISTORY_EXPORT_BYTES
+    from kazma_ui.nav_menu import MAX_BODY_BYTES as NAV_MENU_BYTES
+    from kazma_core.spaces.photos import MAX_BYTES as PHOTO_BYTES
 
     ide_file = _IDE_FILE_BODY * MAX_EDITOR_FILE_BYTES
     limits: dict[tuple[str, str], int] = {
@@ -95,6 +100,11 @@ def _route_body_limits() -> dict[tuple[str, str], int]:
         ("POST", "/api/a2a"): A2A_BODY_BYTES,
         # A moved space's sealed bundle (Spaces S4-06).
         ("POST", "/api/spaces/import"): MOVED_SPACE_BYTES,
+        # A side menu's layout (kazma_ui.nav_menu): the smallest limit a route
+        # may declare; the route holds the body to 4 KiB itself.
+        ("PUT", "/api/nav-menu"): NAV_MENU_BYTES,
+        # A profile photo (spaces.photos, UI note 7): 5 MB and its form.
+        ("POST", "/api/account/photo"): PHOTO_BYTES + upload_limits.MULTIPART_ALLOWANCE,
     })
     return limits
 

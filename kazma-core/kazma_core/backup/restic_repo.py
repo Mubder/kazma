@@ -114,6 +114,9 @@ class ResticResult:
     #: Kazma's own stop ended the run (not a fault of the repository): said,
     #: never alerted; the next pass runs it again.
     interrupted: bool = False
+    #: restic's exit code (None when it did not run): 10 is "no repository
+    #: there", 12 "wrong passphrase" (restic 0.17 and later).
+    returncode: int | None = None
     detail: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
@@ -208,13 +211,23 @@ def repo_paths() -> dict[str, str]:
     folder = repo_for_backup()
     if folder:
         out["folder"] = folder
+    # The encrypted cloud copy in the S3 card's bucket (Settings → Backup:
+    # Encrypted cloud copy), while it is switched on and has a bucket
+    # (backup.encrypted_cloud; a switch with nowhere to go is said by the
+    # universal backup).
+    from kazma_core.backup import encrypted_cloud
+
+    cloud = encrypted_cloud.repo_for_backup()
+    if cloud:
+        out["cloud"] = cloud
     return out
 
 
 def configured_repos() -> dict[str, str]:
     """The repositories a backup is copied into: the offsite one when it is
-    set, and the local one once restic is set up here (its repository
-    exists, or a passphrase does).
+    set, the backup folder and the encrypted cloud copy while they are on,
+    and the local one once restic is set up here (its repository exists, or
+    a passphrase does).
 
     The local path alone is a default, not a choice. On a fresh install
     nobody has set restic up, and a copy that cannot be made there is no
@@ -228,10 +241,9 @@ def configured_repos() -> dict[str, str]:
     local = paths.get("local") or ""
     if local and ((Path(local) / "config").is_file() or ensure_password()[0]):
         out["local"] = local
-    if paths.get("remote"):
-        out["remote"] = paths["remote"]
-    if paths.get("folder"):
-        out["folder"] = paths["folder"]
+    for name in ("remote", "folder", "cloud"):
+        if paths.get(name):
+            out[name] = paths[name]
     return out
 
 
@@ -278,12 +290,18 @@ def ensure_password(*, create: bool = False) -> tuple[str, bool]:
     return secret, True
 
 
+#: The owner's answer that a copy of the passphrase is kept off this machine
+#: (Settings -> Backup -> Encrypted cloud copy): the encrypted cloud copy is
+#: switched on only with it (``encrypted_cloud.switch_on_problem``).
+PASSWORD_OFFSITE_ACK_KEY = "backups.restic.password_offsite_ack"
+
+
 def password_is_offsite_ack() -> bool:
     """Has the operator confirmed the passphrase is stored off this machine?"""
     try:
         from kazma_core.config_store import get_config_store
 
-        return bool(get_config_store().get("backups.restic.password_offsite_ack"))
+        return bool(get_config_store().get(PASSWORD_OFFSITE_ACK_KEY))
     except Exception:  # noqa: BLE001
         return False
 
@@ -326,7 +344,8 @@ def _parse_s3_repo(repo: str) -> tuple[str, str, str] | None:
 
 
 def _sigv4_request(
-    method: str, endpoint: str, bucket: str, key: str, payload: bytes, timeout: float
+    method: str, endpoint: str, bucket: str, key: str, payload: bytes, timeout: float,
+    creds: dict[str, str] | None = None,
 ) -> tuple[int, str]:
     """One path-style S3 call signed with SigV4. Returns (status, detail).
 
@@ -334,6 +353,11 @@ def _sigv4_request(
     in boto3: the point of this function is to run when the backup path is
     already suspect, so it should not depend on anything that path does not
     already need.
+
+    *creds* (``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY``,
+    ``AWS_DEFAULT_REGION``) are the encrypted cloud copy's, from the vault
+    (``encrypted_cloud.restic_env``); without them, the server's environment
+    (a ``backups.restic.remote`` of ``s3:``).
     """
     import datetime
     import hashlib
@@ -342,13 +366,14 @@ def _sigv4_request(
     import urllib.parse
     import urllib.request
 
-    access = os.environ.get("AWS_ACCESS_KEY_ID", "")
-    secret = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
-    token = os.environ.get("AWS_SESSION_TOKEN", "")
+    source = creds if creds is not None else os.environ
+    access = source.get("AWS_ACCESS_KEY_ID", "")
+    secret = source.get("AWS_SECRET_ACCESS_KEY", "")
+    token = source.get("AWS_SESSION_TOKEN", "")
     if not access or not secret:
         return 0, "no AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY in the environment"
     # R2 wants "auto"; B2 and AWS supply a real region. Either signs fine.
-    region = os.environ.get("AWS_DEFAULT_REGION") or os.environ.get("AWS_REGION") or "auto"
+    region = source.get("AWS_DEFAULT_REGION") or source.get("AWS_REGION") or "auto"
 
     host = urllib.parse.urlsplit(endpoint).netloc
     now = datetime.datetime.now(datetime.UTC)
@@ -415,10 +440,15 @@ def _sigv4_request(
             pass
         return exc.code, f"HTTP {exc.code}: {body or exc.reason}"
     except Exception as exc:  # noqa: BLE001
-        return 0, f"{type(exc).__name__}: {str(exc)[:200]}"
+        # Shown on the Backup page's Test and in the alert: a sentence, its
+        # code and a reference, never the exception's own text (a host, a
+        # path); the exception is logged under that reference (section 26 F).
+        from kazma_core.errors import described_error
+
+        return 0, str(described_error("The bucket did not answer", exc, level=logging.WARNING))
 
 
-def _s3_writable(repo: str) -> tuple[bool, str]:
+def _s3_writable(repo: str, creds: dict[str, str] | None = None) -> tuple[bool, str]:
     """PUT then DELETE one object under ``locks/``. Never raises."""
     parsed = _parse_s3_repo(repo)
     if parsed is None:
@@ -430,7 +460,7 @@ def _s3_writable(repo: str) -> tuple[bool, str]:
         if seg
     )
 
-    status, detail = _sigv4_request("PUT", endpoint, bucket, key, b"probe", 30.0)
+    status, detail = _sigv4_request("PUT", endpoint, bucket, key, b"probe", 30.0, creds)
     if status not in (200, 201):
         if status in (401, 403):
             detail = (
@@ -443,7 +473,7 @@ def _s3_writable(repo: str) -> tuple[bool, str]:
     # Cleaning up is part of the test, not politeness. An append-only key that
     # cannot delete its own locks wedges restic a few runs later, and that
     # should surface here rather than at 3am.
-    status, detail = _sigv4_request("DELETE", endpoint, bucket, key, b"", 30.0)
+    status, detail = _sigv4_request("DELETE", endpoint, bucket, key, b"", 30.0, creds)
     if status not in (200, 204):
         return False, (
             "writes succeed but this key cannot delete under locks/ "
@@ -454,6 +484,30 @@ def _s3_writable(repo: str) -> tuple[bool, str]:
     return True, ""
 
 
+def _not_run(what: str, program: str | None, exc: BaseException) -> str:
+    """Why *what* (the write probe, a restic run's action) did not run, as a
+    page may show it -- the Backup page's Tests and the backup's alert show
+    it -- never the exception's own text (a path, a host, an argv; AGENTS.md
+    section 26 F). Kazma's own sentence when *program* timed out, is not
+    installed, or Windows refused to start it (``windows_policy.REFUSAL_CODES``);
+    otherwise Kazma's sentence with the failure's code and a reference
+    (``errors.described_error``), the exception logged under it."""
+    if program and isinstance(exc, subprocess.TimeoutExpired):
+        return f"{what} did not finish: {program} did not answer within {int(exc.timeout)} s"
+    # A program that did not start names no file (Windows) or itself (POSIX);
+    # an output file that would not open names that file.
+    started_it = getattr(exc, "filename", None) in (None, program)
+    if program and started_it and isinstance(exc, FileNotFoundError):
+        return f"{what} would not run: {program} is not installed"
+    from kazma_core.windows_policy import REFUSAL_CODES
+
+    if program and started_it and isinstance(exc, OSError) and getattr(exc, "winerror", None) in REFUSAL_CODES:
+        return f"{what} would not run: Windows refused to start {program} (its file check or a policy)"
+    from kazma_core.errors import described_error
+
+    return str(described_error(f"{what} would not run", exc, level=logging.WARNING))
+
+
 def remote_writable(repo: str, *, force: bool = False) -> tuple[bool, str]:
     """Can we actually PUT to this remote? Cached; never raises.
 
@@ -461,16 +515,33 @@ def remote_writable(repo: str, *, force: bool = False) -> tuple[bool, str]:
     remote gets proved rather than assumed, because a destination that reads
     fine and refuses every write is the one shape where all the cheap checks
     lie -- which is exactly how this went unnoticed the first time.
+
+    The reason it gives is one a page may show: Kazma's sentence, a remote's
+    own answer (S3's status, rclone's error), or a failure's code and
+    reference -- never an exception's own text.
     """
+    from kazma_core.errors import refusal_message
+
     if repo.startswith("s3:"):
         now = time.time()
         hit = _write_probe_cache.get(repo)
         if hit and not force and now - hit[0] < _WRITE_PROBE_TTL_S:
             return hit[1], hit[2]
+        from kazma_core.backup.encrypted_cloud import CloudCredentialsMissing, restic_env
+
         try:
-            ok, detail = _s3_writable(repo)
+            # The encrypted cloud copy's bucket is probed with its own key
+            # from the vault; any other s3: remote with the environment's.
+            creds = restic_env(repo)
+            ok, detail = _s3_writable(repo) if creds is None else _s3_writable(repo, creds)
+        except CloudCredentialsMissing as exc:
+            ok, detail = False, refusal_message(exc)
         except Exception as exc:  # noqa: BLE001
-            ok, detail = False, f"write probe would not run: {str(exc)[:200]}"
+            # The Backup page's Test and the backup's alert show this: a
+            # sentence, its code and a reference, never the exception's own
+            # text (a host, a path); the exception is logged under the
+            # reference (section 26 F, the CodeQL triage of 2026-12-06).
+            ok, detail = False, _not_run("The write probe", None, exc)
         _write_probe_cache[repo] = (now, ok, detail)
         return ok, detail
     if not repo.startswith("rclone:"):
@@ -480,8 +551,8 @@ def remote_writable(repo: str, *, force: bool = False) -> tuple[bool, str]:
 
     try:
         remote = rclone_policy.validate_remote(remote)
-    except ValueError as exc:
-        return False, str(exc)
+    except rclone_policy.RemoteRefused as exc:
+        return False, refusal_message(exc)
     now = time.time()
     hit = _write_probe_cache.get(remote)
     if hit and not force and now - hit[0] < _WRITE_PROBE_TTL_S:
@@ -508,7 +579,7 @@ def remote_writable(repo: str, *, force: bool = False) -> tuple[bool, str]:
                 errors="replace", timeout=90, check=False,
             )
     except Exception as exc:  # noqa: BLE001
-        detail = f"write probe would not run: {str(exc)[:200]}"
+        detail = _not_run("The write probe", "rclone", exc)
 
     if not ok and "storageQuotaExceeded" in detail:
         detail = (
@@ -568,6 +639,17 @@ def alert_missing_password(source: str) -> bool:
         return False
 
 
+#: What the write probe says when the remote refused a write or a lock's
+#: delete (``_s3_writable``; rclone's quota refusal): a read-only remote.
+_READ_ONLY_WORDS = ("READ-ONLY", "cannot delete under locks/")
+
+
+def _refused_as_read_only(why: str) -> bool:
+    """Did the write probe find a read-only remote (not a missing credential
+    or a remote that did not answer)?"""
+    return any(words in why for words in _READ_ONLY_WORDS)
+
+
 def alert_read_only_remote(repo: str, why: str) -> bool:
     """Shout when the offsite repository accepts reads but refuses writes."""
     try:
@@ -587,10 +669,56 @@ def alert_read_only_remote(repo: str, why: str) -> bool:
         return False
 
 
+def child_env(repo: str, password: str) -> dict[str, str]:
+    """The environment restic runs with for *repo* (every restic Kazma starts
+    gets it here: ``_run`` and ``restore``'s listing).
+
+    The encrypted cloud copy's repository (``encrypted_cloud.restic_env``):
+    ``tool_child_env()`` -- the server's environment without its secrets --
+    plus the repository, the passphrase and the bucket's key and secret, read
+    from the vault for this run. Never on a command line, never the server's
+    whole environment (AGENTS.md section 26 I). Raises
+    ``CloudCredentialsMissing`` when that key or secret is not there.
+
+    Any other repository as before: the server's environment, which may
+    carry an ``s3:`` remote's ``AWS_*`` keys or an rclone remote's settings.
+    """
+    from kazma_core.backup.encrypted_cloud import restic_env
+
+    cloud = restic_env(repo)
+    if cloud is not None:
+        from kazma_core.security.child_env import tool_child_env
+
+        return tool_child_env({**cloud, "RESTIC_REPOSITORY": repo, "RESTIC_PASSWORD": password})
+    env = dict(os.environ)
+    env["RESTIC_REPOSITORY"] = repo
+    env["RESTIC_PASSWORD"] = password
+    # Bound the rclone child restic spawns. Without this a permanently
+    # failing PUT is retried until the whole operation looks hung.
+    env.setdefault("RCLONE_RETRIES", "2")
+    env.setdefault("RCLONE_LOW_LEVEL_RETRIES", "3")
+    return env
+
+
+#: ``ResticResult.skipped`` for a run that did not wait for Kazma's own run
+#: on the same repository (``_run(wait=False)``): not a failure, the next
+#: pass tries again.
+BUSY = "another copy into this repository is running"
+
+
 def _run(args: list[str], repo: str, password: str, *,
          action: str, timeout: int = _TIMEOUT_S,
-         stdin: str | None = None) -> ResticResult:
-    """Invoke restic. Never raises; the caller is usually a backup path."""
+         stdin: str | None = None, wait: bool = True,
+         stdout_to: Path | None = None) -> ResticResult:
+    """Invoke restic. Never raises; the caller is usually a backup path.
+
+    ``wait=False``: when Kazma's own run on *repo* holds it, return at once
+    with ``skipped`` = :data:`BUSY` instead of waiting (the WAL archive's
+    copy, in the maintenance sweeps, must not hold them for a backup's
+    upload). *stdout_to*: restic's output goes to that file as bytes (a file
+    ``dump`` streams), not into the result."""
+    from kazma_core.backup.encrypted_cloud import CloudCredentialsMissing
+
     res = ResticResult(action=action, repo=repo)
     if not restic_available():
         res.skipped = "restic is not installed"
@@ -606,28 +734,49 @@ def _run(args: list[str], repo: str, password: str, *,
     writable, why = remote_writable(repo)
     if not writable:
         res.error = f"{action} skipped -- {why}"
-        alert_read_only_remote(repo, why)
+        # Alerted by its cause, once: "read-only" only when the remote refused
+        # the probe's write or its lock delete. A missing secret or a bucket
+        # that does not answer is the caller's failed copy, said by the caller
+        # (it was paged as a read-only remote too, two alerts for one cause).
+        if _refused_as_read_only(why):
+            alert_read_only_remote(repo, why)
         return res
 
-    env = dict(os.environ)
-    env["RESTIC_REPOSITORY"] = repo
-    env["RESTIC_PASSWORD"] = password
-    # Bound the rclone child restic spawns. Without this a permanently
-    # failing PUT is retried until the whole operation looks hung.
-    env.setdefault("RCLONE_RETRIES", "2")
-    env.setdefault("RCLONE_LOW_LEVEL_RETRIES", "3")
     try:
-        with _repo_lock(repo):
+        env = child_env(repo, password)
+    except CloudCredentialsMissing as exc:
+        from kazma_core.errors import refusal_message
+
+        res.error = f"{action} skipped -- {refusal_message(exc)}"
+        return res
+    lock = _repo_lock(repo)
+    if not lock.acquire(blocking=wait):
+        res.skipped = BUSY
+        return res
+    try:
+        if stdout_to is None:
             proc = subprocess.run(
                 ["restic", "--retry-lock", _RETRY_LOCK, *args], env=env, capture_output=True,
                 text=True, encoding="utf-8", errors="replace",
                 timeout=timeout, check=False, input=stdin, **_own_process_group(),
             )
+        else:
+            with open(stdout_to, "wb") as sink:
+                proc = subprocess.run(
+                    ["restic", "--retry-lock", _RETRY_LOCK, *args], env=env, stdout=sink,
+                    stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=timeout, check=False,
+                    **_own_process_group(),
+                )
+            proc.stdout = ""
+            proc.stderr = (proc.stderr or b"").decode("utf-8", "replace")
     except Exception as exc:  # noqa: BLE001
-        res.error = f"{action} would not run: {exc}"
+        res.error = _not_run(action, "restic", exc)
         return res
+    finally:
+        lock.release()
 
     res.stdout = proc.stdout or ""
+    res.returncode = proc.returncode
     if proc.returncode != 0:
         res.error = _meaningful_error(proc.stderr, proc.stdout)
         if _kazma_is_stopping():
@@ -818,8 +967,59 @@ def _folder_repo_made(repo: str, password: str) -> ResticResult | None:
     return made
 
 
+#: restic's exit codes (0.17 and later): no repository at the address, and a
+#: passphrase that opens none of its keys.
+_NO_REPOSITORY = 10
+_WRONG_PASSWORD = 12
+
+
+def _no_repository(res: ResticResult) -> bool:
+    """restic answered that there is no repository at its address (its exit
+    code, or an older restic's words)."""
+    if res.returncode == _NO_REPOSITORY:
+        return True
+    text = (res.error or "").lower()
+    return res.returncode not in (None, 0) and (
+        "repository does not exist" in text or "unable to open config file" in text
+        or "is there a repository at the following location" in text)
+
+
+def _wrong_password(res: ResticResult) -> bool:
+    text = (res.error or "").lower()
+    return res.returncode == _WRONG_PASSWORD or "wrong password" in text
+
+
+def _is_cloud_repo(repo: str) -> bool:
+    """True when *repo* is the encrypted cloud copy's repository (its address
+    from the S3 card's settings)."""
+    from kazma_core.backup.encrypted_cloud import destination
+
+    dest, _problem = destination()
+    return dest is not None and repo == dest.repo
+
+
+def _cloud_repo_made(repo: str, password: str) -> ResticResult:
+    """Make the encrypted cloud copy's repository in the owner's bucket
+    (``<bucket>/kazma-restic``): its first copy found none there. Made by
+    design -- the owner switched the copy on for that bucket, and the switch
+    is refused without one -- unlike a ``backups.restic.remote``, which may
+    be a wrong address and is never made. Said at INFO."""
+    with _MAKING_LOCK:
+        made = init_repo(repo, password)
+    if made.ok and not made.detail.get("already"):
+        logger.info("[restic] made the encrypted cloud copy's repository %s", repo)
+    return made
+
+
 def backup(repo: str, password: str, paths: list[str], *,
-           tags: list[str] | None = None) -> ResticResult:
+           tags: list[str] | None = None, excludes: list[str] | None = None,
+           wait: bool = True) -> ResticResult:
+    """Copy *paths* into *repo*: the one function every restic backup goes
+    through (AGENTS.md section 27 D2c). The install's local repository and
+    the backup folder's are made first when missing; the encrypted cloud
+    copy's when restic finds none there. *excludes* are restic patterns
+    (``--exclude``); ``wait=False`` returns ``skipped`` = :data:`BUSY` when
+    Kazma's own run holds the repository."""
     made, which = None, "local"
     if password and restic_available():
         made = _local_repo_made(repo, password)
@@ -832,8 +1032,17 @@ def backup(repo: str, password: str, paths: list[str], *,
     args = ["backup", "--json"]
     for t in (tags or ["kazma"]):
         args += ["--tag", t]
+    for pattern in (excludes or []):
+        args += ["--exclude", pattern]
     args += paths
-    res = _run(args, repo, password, action="backup")
+    res = _run(args, repo, password, action="backup", wait=wait)
+    if not res.ok and _no_repository(res) and _is_cloud_repo(repo):
+        made = _cloud_repo_made(repo, password)
+        if not made.ok:
+            made.action = "backup"
+            made.error = f"the encrypted cloud copy's repository could not be made: {made.error}"
+            return made
+        res = _run(args, repo, password, action="backup", wait=wait)
     if res.ok:
         import json as _json
 
@@ -869,6 +1078,15 @@ def forget_prune(repo: str, password: str,
                 repo, password, action="forget")
 
 
+def forget_ids(repo: str, password: str, ids: list[str]) -> ResticResult:
+    """Forget the snapshots named by *ids* and prune what only they held: a
+    retention Kazma decided itself (``encrypted_cloud.snapshots_to_forget``,
+    which a restic policy cannot say). An empty list does nothing."""
+    if not ids:
+        return ResticResult(ok=True, action="forget", repo=repo, skipped="nothing to forget")
+    return _run(["forget", "--prune", *ids], repo, password, action="forget")
+
+
 def check(
     repo: str,
     password: str,
@@ -891,6 +1109,97 @@ def check(
     elif read_data_subset:
         args.append(f"--read-data-subset={read_data_subset}")
     return _run(args, repo, password, action="check", timeout=3600)
+
+
+def repo_state(repo: str, password: str) -> tuple[str, str]:
+    """``("ready", "")`` when *repo* opens with *password*, ``("missing", "")``
+    when there is no repository there yet, ``("wrong_passphrase", "")`` when
+    one is there and the passphrase opens none of its keys, else
+    ``("error", restic's answer)``. One ``restic cat config``."""
+    res = _run(["cat", "config"], repo, password, action="probe", timeout=120)
+    if res.ok and not res.skipped:
+        return "ready", ""
+    if _no_repository(res):
+        return "missing", ""
+    if _wrong_password(res):
+        return "wrong_passphrase", ""
+    return "error", res.error or res.skipped or "restic did not answer"
+
+
+def _snapshot_when(snap: dict[str, Any]) -> Any:
+    """A snapshot's time as a moment (restic writes nanoseconds and an
+    offset), or None when it cannot be read."""
+    import datetime
+
+    try:
+        return datetime.datetime.fromisoformat(str(snap.get("time") or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def snapshots_listed(repo: str, password: str, *, tag: str = "") -> list[dict[str, Any]] | None:
+    """The snapshots in *repo* (with *tag*, when given), restic's own fields,
+    or None when the listing failed: an empty list is a repository that
+    answered and holds none, never a listing that did not work (the restore
+    drill tells "not there yet" from "could not be read" by it)."""
+    import json as _json
+
+    args = ["snapshots", "--json"] + (["--tag", tag] if tag else [])
+    res = _run(args, repo, password, action="snapshots", timeout=300)
+    if not res.ok or res.skipped:
+        return None
+    try:
+        snaps = _json.loads(res.stdout or "[]")
+    except ValueError:
+        return None
+    return [s for s in snaps if isinstance(s, dict)] if isinstance(snaps, list) else None
+
+
+def newest_of(snapshots: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The newest of *snapshots* by restic's time (the later listed on a
+    tie), or None when none has a time that can be read."""
+    dated = [(when, i, s) for i, s in enumerate(snapshots)
+             if isinstance(s, dict) and (when := _snapshot_when(s)) is not None]
+    return max(dated, key=lambda item: (item[0], item[1]))[2] if dated else None
+
+
+def newest_snapshot_time(repo: str, password: str, *, tag: str = "") -> str:
+    """The newest snapshot's time in *repo* (with *tag*, when given), as
+    restic writes it (RFC 3339), or "" when there is none or the listing
+    failed."""
+    newest = newest_of(snapshots_listed(repo, password, tag=tag) or [])
+    return str(newest.get("time") or "") if newest else ""
+
+
+def list_files(repo: str, password: str, snapshot: str) -> list[dict[str, Any]] | None:
+    """Every file of *snapshot* (``restic ls --json``: ``name``, ``path`` as
+    restic writes it, ``size``), or None when it could not be listed. Reads
+    the snapshot's tree only, never its data."""
+    import json as _json
+
+    res = _run(["ls", "--json", snapshot], repo, password, action="ls", timeout=900)
+    if not res.ok or res.skipped:
+        return None
+    files: list[dict[str, Any]] = []
+    for line in res.stdout.splitlines():
+        try:
+            node = _json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(node, dict) and node.get("type") == "file" and node.get("path"):
+            files.append(node)
+    return files
+
+
+def dump_file(repo: str, password: str, snapshot: str, path: str, target: Path) -> ResticResult:
+    """Write one file of *snapshot* (*path* as :func:`list_files` names it)
+    to *target* (``restic dump``): a file read back alone, with none of the
+    folders a ``restore`` rebuilds around it. *target* is removed when the
+    dump fails."""
+    res = _run(["dump", snapshot, path], repo, password, action="dump", stdout_to=target)
+    if not res.ok:
+        target.unlink(missing_ok=True)
+    return res
 
 
 def snapshots(repo: str, password: str) -> ResticResult:

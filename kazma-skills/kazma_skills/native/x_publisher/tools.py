@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+import sqlite3
 
 from kazma_core.x_api.booking import delete_x_post, publish_x_post
 from kazma_core.x_api.config import get_x_config
@@ -151,7 +152,10 @@ async def x_status(recent: int = 5, offset: int = 0, metrics: bool = False) -> s
 
 
 #: The account's last counts and followers seen, for "since the last check".
-#: Kazma's own state (``system.``): never in a settings backup.
+#: Kazma's own state (``system.``): never in a settings backup. Each space's
+#: X account keeps its own (``x_api.ownership.x_config_key``, as every X key):
+#: one install key let a member's account be compared with the owner's
+#: reading, and named the followers another space's account had (2026-12).
 _ACCOUNT_KEY = "system.x.account_counts"
 _COUNTS = ("followers_count", "following_count", "tweet_count", "listed_count")
 _KEEP_FOLLOWER_IDS = 1000
@@ -159,15 +163,17 @@ _KEEP_FOLLOWER_IDS = 1000
 
 def _account_snapshot() -> dict:
     from kazma_core.config_store import get_config_store
+    from kazma_core.x_api.ownership import x_config_key
 
-    found = get_config_store().get(_ACCOUNT_KEY, None)
+    found = get_config_store().get(x_config_key(_ACCOUNT_KEY), None)
     return found if isinstance(found, dict) else {}
 
 
 def _save_account_snapshot(snapshot: dict) -> None:
     from kazma_core.config_store import get_config_store
+    from kazma_core.x_api.ownership import x_config_key
 
-    get_config_store().set(_ACCOUNT_KEY, snapshot)
+    get_config_store().set(x_config_key(_ACCOUNT_KEY), snapshot)
 
 
 async def x_account(followers: bool = False) -> str:
@@ -282,6 +288,18 @@ def _checked_media_ids(media_ids: object) -> list[str]:
     return clean
 
 
+def _checked_quote_id(quote_tweet_id: object) -> str:
+    """One numeric post id to quote, or empty. A reply id is not a quote."""
+    quote = str(quote_tweet_id or "").strip()
+    if not quote:
+        return ""
+    if not (quote.isascii() and quote.isdigit()):
+        raise RefusedBeforeEffect(_json({
+            "ok": False, "error": "quote_tweet_id is the digits of one post.",
+        }))
+    return quote
+
+
 #: What X's side certainly did not do: Kazma never asked (``not_sent``), X
 #: answered no (``rejected``), or the post was looked for and is not there.
 _NOTHING_HAPPENED = frozenset({"not_sent", "rejected", "not_on_x"})
@@ -299,7 +317,7 @@ def _published_answer(ok: bool, payload: dict, proposal_id: str = "") -> str:
 
 
 async def x_post(text: str, reply_to_id: str = "", proposal_id: str = "",
-                 media_ids: list[str] | None = None) -> str:
+                 media_ids: list[str] | None = None, quote_tweet_id: str = "") -> str:
     """Post one tweet via official X API v2. HITL is mandatory outside this function.
 
     ``proposal_id`` is REQUIRED by the commitment gate (S1-3): the text
@@ -314,16 +332,26 @@ async def x_post(text: str, reply_to_id: str = "", proposal_id: str = "",
         proposal_id: The saved draft's item id (from save_proposal).
         media_ids: Up to four media ids from x_upload_media: the photos,
             a GIF or a video the post carries.
+        quote_tweet_id: A post id to quote. Leave it empty for a reply or a
+            standalone post. Do not pass the same id as reply_to_id.
     """
     media = _checked_media_ids(media_ids)
+    quote = _checked_quote_id(quote_tweet_id)
     ok, payload = await publish_x_post(text=text, reply_to_id=reply_to_id or "",
                                      idempotency_key="proposal:" + proposal_id if proposal_id else "",
+                                     quote_tweet_id=quote,
                                      metadata={"proposal_id": proposal_id, **({"media_ids": media} if media else {})})
     return _published_answer(ok, payload, proposal_id)
 
 
 async def x_delete_post(tweet_id: str) -> str:
-    """Delete a tweet by id via official X API v2."""
+    """Delete one published post. Deleting it cannot be undone.
+
+    Before this call, the reply must name the post (a short excerpt and the
+    date) and ask a plain yes or no. "Remove everything" is not that yes.
+    When the person says "them", "these" or "it", name which posts that
+    means before acting.
+    """
     ok, payload = await delete_x_post(tweet_id=tweet_id)
     return _published_answer(ok, payload)
 
@@ -363,6 +391,9 @@ async def x_schedule_post(
     reply_to_id: str = "",
     proposal_id: str = "",
     media_ids: list[str] | None = None,
+    quote_tweet_id: str = "",
+    file_path: str = "",
+    alt_text: str = "",
 ) -> str:
     """Schedule a tweet to be posted automatically at a future time.
 
@@ -382,14 +413,37 @@ async def x_schedule_post(
             refused (book a recurring task instead).
         reply_to_id: Optional tweet id to reply to (thread).
         proposal_id: The saved proposal item id (from save_proposal).
-        media_ids: Up to four media ids from x_upload_media, posted with it.
+        media_ids: Up to four media ids already uploaded. A photo for a
+            scheduled post is uploaded now, at booking, not when it fires.
+        quote_tweet_id: A post id to quote. Leave it empty for a reply.
+        file_path: A workspace photo, GIF or video to upload now and attach.
+            Requires alt_text. The upload happens in this call, after the
+            booking is approved, and the fire sends the stored media id.
+        alt_text: Required when file_path is set. Empty is refused before
+            any upload.
 
     Returns:
         JSON with the scheduled post id, text and the STORED fire time and
         state. ``ok`` is false unless the booking is scheduled; rebooking a
         draft already booked at another time is a conflict.
     """
-    media = _checked_media_ids(media_ids)
+    media = list(_checked_media_ids(media_ids) or [])
+    if str(file_path or "").strip():
+        if not str(alt_text or "").strip():
+            raise RefusedBeforeEffect(
+                "Alt text is required before an upload. The photo is uploaded "
+                "at booking, not when the post fires.")
+        import json as _json_mod
+
+        uploaded = _json_mod.loads(await x_upload_media(str(file_path), str(alt_text)))
+        media_id = str(uploaded.get("media_id") or "")
+        if not uploaded.get("ok") or not media_id.isdigit():
+            raise RefusedBeforeEffect(_json({
+                "ok": False, "scheduled": False,
+                "error": uploaded.get("error") or "The photo was not uploaded, so nothing was booked.",
+            }))
+        media.append(media_id)
+    quote = _checked_quote_id(quote_tweet_id)
     try:
         from kazma_core.x_api.booking import book_x_post
 
@@ -398,7 +452,7 @@ async def x_schedule_post(
         ok, payload = await asyncio.to_thread(book_x_post, text=text, when=when,
             reply_to_id=reply_to_id or "", tenant_id=tenant_id, thread_id=thread_id,
             delivery_target=delivery_target, idempotency_key="proposal:" + proposal_id if proposal_id else "",
-            proposal_id=proposal_id, media_ids=media)
+            proposal_id=proposal_id, media_ids=media, quote_tweet_id=quote)
         if ok:
             payload = dict(payload)
             payload["ok"] = True
@@ -418,6 +472,42 @@ async def x_schedule_post(
         raise
     except Exception as exc:
         logger.exception("x_schedule_post failed")
+        return _json({"ok": False, "scheduled": False, "error": str(exc)})
+
+
+async def x_schedule_repost(tweet_id: str, when: str) -> str:
+    """Book a repost for a future time. Approved once, on this call's card.
+
+    It then fires unattended, like a scheduled post: the same daily and
+    monthly caps, one durable row, and an unknown outcome is never retried.
+    A repost asked at run time (``x_api_act``) asks again every time. Use
+    this instead when the repost should go out with nobody watching.
+
+    Args:
+        tweet_id: The post to repost.
+        when: When to repost, once: '30m', '2h', or a date and time.
+    """
+    try:
+        from kazma_core.x_api.booking import book_x_repost
+
+        tenant_id, thread_id, delivery_target = await asyncio.to_thread(_booking_identity)
+        ok, payload = await asyncio.to_thread(
+            book_x_repost, tweet_id=tweet_id, when=when, tenant_id=tenant_id,
+            thread_id=thread_id, delivery_target=delivery_target)
+        payload = dict(payload)
+        payload["ok"] = bool(ok)
+        if ok:
+            payload["note"] = (
+                "Approved at booking. Kazma reposts it at the scheduled time "
+                "while the server runs. It is not asked again."
+            )
+        elif payload.get("code") != "booking_held":
+            raise RefusedBeforeEffect(_json(payload))
+        return _json(payload)
+    except RefusedBeforeEffect:
+        raise
+    except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
+        logger.exception("x_schedule_repost failed")
         return _json({"ok": False, "scheduled": False, "error": str(exc)})
 
 
@@ -695,8 +785,13 @@ async def x_draft_posts(brief: str, count: int = 1) -> str:
     thread, turn = get_current_thread_id() or "", current_turn()
     reviews = [{**review, "models": list(result.models)} for review in result.reviews]
     store = await asyncio.to_thread(get_artifact_store)
+    from kazma_core.memory.outside_source import note_stamp
+
+    # The brief is the chat model's words: the drafts are stamped with what
+    # its turn had read from outside (memory.outside_source, 2026-12).
+    stamp = await asyncio.to_thread(note_stamp, "x_draft_posts")
     payload = await asyncio.to_thread(store.save_proposal, tenant, thread, "x_posts", list(result.drafts),
-                                      reviews=reviews, saved_turn=turn)
+                                      reviews=reviews, saved_turn=turn, outside=stamp)
     limit = int((await asyncio.to_thread(get_x_config)).max_chars or 280)
     sources = ", ".join(ref["name"] for ref in result.references)
     lines = [f"Saved to X Studio's drafts as {payload['proposal_id']}: {len(payload['items'])} written by the X "
@@ -738,9 +833,12 @@ async def x_upload_media(file_path: str, alt_text: str = "", for_dm: bool = Fals
         file_path: The file in the workspace (jpg, png, webp, gif, mp4, mov,
             webm; srt or vtt subtitles).
         alt_text: The description people with screen readers hear (up to
-            1,000 characters); set it for every photo.
+            1,000 characters). Required. An empty description is refused
+            before the file is read and before any request to X.
         for_dm: Upload it for a direct message instead of a post.
     """
+    if not str(alt_text or "").strip():
+        raise RefusedBeforeEffect("Alt text is required before an upload.")
     from pathlib import Path as _Path
 
     from kazma_core.agent.tool_refusal import KnownEffectError

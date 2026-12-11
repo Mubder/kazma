@@ -33,6 +33,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.xt.hold.evaluation_missing": {"en": "Unattended posting needs a current human-reviewed bilingual evaluation. Draft held for approval.", "ar": "النشر دون إشراف يحتاج تقييمًا حديثًا ثنائي اللغة راجعه إنسان. حُجزت المسودة للموافقة."},
     "settings.xt.hold.evaluation_stale": {"en": "The X release evaluation is invalid or stale. Draft held for revalidation and approval.", "ar": "تقييم إصدار X غير صالح أو قديم. حُجزت المسودة لإعادة التحقق والموافقة."},
     "settings.xt.hold.evaluation_unverifiable": {"en": "Release qualification could not be verified. Draft held for approval.", "ar": "تعذّر التحقق من تأهيل الإصدار. حُجزت المسودة للموافقة."},
+    "settings.xt.hold.informative_miss_unproven": {"en": "Informative auto needs a shadow case whose reply is the fixed miss line. Draft held for approval.", "ar": "النشر التلقائي للمعلومات يحتاج حالة تقييم ردها السطر الثابت. حُجزت المسودة للموافقة."},
     "settings.xt.mode_name.draft": {"en": "draft", "ar": "المسودة"},
     "settings.xt.mode_name.auto": {"en": "auto", "ar": "النشر التلقائي"},
     "settings.xt.reason.connector_not_ready": {"en": "The X connector is not posting-ready — save and test the credentials above.", "ar": "موصل X غير جاهز للنشر — احفظ بيانات الاعتماد أعلاه واختبرها."},
@@ -615,6 +616,366 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.bkf.problem_other": {
         "ar": "تعذر استخدام المجلد ({code}).",
         "en": "The folder cannot be used ({code}).",
+    },
+    # The encrypted cloud copy in the S3 card's bucket (backup.encrypted_cloud).
+    "settings.bkc.heading": {
+        "ar": "نسخة سحابية مشفرة",
+        "en": "Encrypted cloud copy",
+    },
+    "settings.bkc.desc": {
+        "ar": "تُنسخ كل نسخة احتياطية أيضاً إلى حاوية بطاقة S3 / Backblaze B2 أدناه (وCloudflare R2 كذلك)، مشفرةً بكلمة مرور النسخ الاحتياطي في Kazma قبل أن تغادر هذا الجهاز: من يستطيع قراءة الحاوية لا يرى إلا بيانات مشفرة. وعند تشغيلها يذهب أرشيف WAL لقاعدة البيانات إليها مشفراً أيضاً بدلاً من إرساله غير مشفر. النسخة التي لا تكتمل لا تُحسب، والنسخ القديمة لا تُحذف إلا بعد نسخة سليمة.",
+        "en": "Every backup is also copied to the bucket of the S3 / Backblaze B2 card below (Cloudflare R2 too), encrypted with Kazma's backup passphrase before it leaves this machine: whoever can read the bucket sees only encrypted data. Switched on, the database's WAL archive goes there encrypted too, instead of unencrypted. A copy that does not finish is never counted, and old copies go only after a good one.",
+    },
+    "settings.bkc.enabled": {
+        "ar": "انسخ كل نسخة احتياطية إلى السحابة مشفرة",
+        "en": "Copy every backup to the cloud, encrypted",
+    },
+    "settings.bkc.hint": {
+        "ar": "تستخدم مفتاح بطاقة S3 / Backblaze B2 وسرّها وحاويتها: لا شيء جديد تكتبه. يحفظ Kazma هذه النسخ في مجلد kazma-restic داخل تلك الحاوية، بجانب مجلد kazma-backups للملفات المضغوطة غير المشفرة، ويحتفظ بالعدد الذي يحدده «الاحتفاظ بالنسخ السحابية».",
+        "en": "It uses the S3 / Backblaze B2 card's key, secret and bucket: nothing new to type. Kazma keeps these copies in a kazma-restic folder in that bucket, beside the kazma-backups folder of the unencrypted zips, and keeps as many as Keep cloud copies says.",
+    },
+    "settings.bkc.load_failed": {
+        "ar": "تعذرت قراءة إعداد النسخة السحابية المشفرة.",
+        "en": "The encrypted cloud copy's setting could not be read.",
+    },
+    "settings.bkc.state_off": {
+        "ar": "متوقفة: لا تغادر هذا الجهاز أي نسخة مشفرة.",
+        "en": "Off: no encrypted copy leaves this machine.",
+    },
+    "settings.bkc.state_no_destination": {
+        "ar": "مشغّلة، لكن بطاقة S3 / Backblaze B2 ليس لها حاوية صالحة ({problem}): لا يُنسخ شيء.",
+        "en": "On, but the S3 / Backblaze B2 card has no usable bucket ({problem}): nothing is copied.",
+    },
+    "settings.bkc.state_new": {
+        "ar": "مشغّلة: تنشئ النسخة الاحتياطية التالية نسخة Kazma المشفرة في {where}. «نسخ احتياطي الآن» ينشئها الآن.",
+        "en": "On: the next backup makes Kazma's encrypted copy in {where}. Back Up Now makes it now.",
+    },
+    "settings.bkc.state_ready": {
+        "ar": "مشغّلة: تُنسخ كل نسخة احتياطية مشفرةً إلى {where}.",
+        "en": "On: every backup is copied, encrypted, to {where}.",
+    },
+    "settings.bkc.state_failing": {
+        "ar": "مشغّلة، لكن أحدث نسخة لم تكتمل: {error}. «اختبر النسخة السحابية» يبيّن السبب.",
+        "en": "On, but the newest copy did not finish: {error}. Test the cloud copy shows what is wrong.",
+    },
+    "settings.bkc.state_unreadable": {
+        "ar": "تعذرت قراءة إعدادات النسخ الاحتياطي.",
+        "en": "The backup settings could not be read.",
+    },
+    "settings.bkc.problem_no_key": {
+        "ar": "مفتاح الوصول غير محفوظ",
+        "en": "the access key is not saved",
+    },
+    "settings.bkc.problem_no_bucket": {
+        "ar": "لا توجد حاوية محفوظة",
+        "en": "no bucket is saved",
+    },
+    "settings.bkc.problem_bad_bucket": {
+        "ar": "اسم الحاوية ليس اسم حاوية واحدة",
+        "en": "the bucket's name is not the name of one bucket",
+    },
+    "settings.bkc.problem_bad_endpoint": {
+        "ar": "نقطة النهاية ليست عنواناً",
+        "en": "the endpoint is not an address",
+    },
+    "settings.bkc.problem_no_secret": {
+        "ar": "المفتاح السري غير محفوظ",
+        "en": "the secret key is not saved",
+    },
+    "settings.bkc.problem_no_passphrase_offsite": {
+        "ar": "لم تؤكد أن نسخة من كلمة مرور النسخ الاحتياطي محفوظة خارج هذا الجهاز",
+        "en": "you have not confirmed a copy of the backup passphrase is kept off this machine",
+    },
+    "settings.bkc.problem_not_writable": {
+        "ar": "لا يستطيع Kazma الكتابة في الحاوية («اختبر النسخة السحابية» يبيّن السبب)",
+        "en": "Kazma cannot write to the bucket (Test the cloud copy shows why)",
+    },
+    "settings.bkc.problem_wrong_passphrase": {
+        "ar": "في الحاوية مجلد kazma-restic لا تفتحه كلمة مرور النسخ الاحتياطي",
+        "en": "the bucket holds a kazma-restic folder the backup passphrase does not open",
+    },
+    "settings.bkc.problem_repo_unreadable": {
+        "ar": "تعذرت قراءة ما في مجلد kazma-restic في الحاوية («اختبر النسخة السحابية» يبيّن السبب)",
+        "en": "what is in the bucket's kazma-restic folder could not be read (Test the cloud copy shows why)",
+    },
+    "settings.bkc.passphrase_offsite": {
+        "ar": "نسخة من كلمة مرور النسخ الاحتياطي محفوظة خارج هذا الجهاز",
+        "en": "A copy of the backup passphrase is kept off this machine",
+    },
+    "settings.bkc.passphrase_where": {
+        "ar": "كلمة المرور في {path}. انسخها إلى مكان خارج هذا الجهاز (مدير كلمات مرور أو ورقة) قبل أن تعلّم هذا: بدونها لا يمكن قراءة أي نسخة مشفرة.",
+        "en": "The passphrase is in {path}. Copy it somewhere off this machine (a password manager, paper) before you tick this: without it no encrypted copy can be read.",
+    },
+    "settings.bkc.passphrase_from_env": {
+        "ar": "كلمة المرور تأتي من KAZMA_RESTIC_PASSWORD. احفظ نسخة منها خارج هذا الجهاز قبل أن تعلّم هذا: بدونها لا يمكن قراءة أي نسخة مشفرة.",
+        "en": "The passphrase comes from KAZMA_RESTIC_PASSWORD. Keep a copy of it off this machine before you tick this: without it no encrypted copy can be read.",
+    },
+    "settings.bkc.plain_provider": {
+        "ar": "ما زال مزوّد سحابي محدداً، ويعدّه فحص تشغيل المساحات نسخة غير مشفرة (أرشيف WAL قد يذهب إليه): تشغيل هذه النسخة يحسم ذلك.",
+        "en": "A cloud provider is still set, and the Spaces switch-on check counts it as an unencrypted copy (a WAL archive could go there): switching this copy on settles it.",
+    },
+    "settings.bkc.problem_no_restic": {
+        "ar": "برنامج restic غير مثبت",
+        "en": "restic is not installed",
+    },
+    "settings.bkc.problem_no_passphrase": {
+        "ar": "لا توجد كلمة مرور للنسخ الاحتياطي",
+        "en": "Kazma has no backup passphrase",
+    },
+    "settings.bkc.problem_nothing": {
+        "ar": "لم يُحفظ شيء",
+        "en": "nothing was saved",
+    },
+    "settings.bkc.problem_other": {
+        "ar": "لا يمكن استخدامها ({code})",
+        "en": "it cannot be used ({code})",
+    },
+    "settings.bkc.switch_refused": {
+        "ar": "لا يمكن تشغيل النسخة السحابية المشفرة بعد: {problem}.",
+        "en": "The encrypted cloud copy cannot be switched on yet: {problem}.",
+    },
+    "settings.bkc.fact_bucket": {
+        "ar": "الحاوية: {where} على {host}",
+        "en": "Bucket: {where} at {host}",
+    },
+    "settings.bkc.fact_no_bucket": {
+        "ar": "لا توجد حاوية بعد: املأ بطاقة S3 / Backblaze B2 أدناه واحفظها.",
+        "en": "No bucket yet: fill in the S3 / Backblaze B2 card below and save it.",
+    },
+    "settings.bkc.fact_keep_all": {
+        "ar": "النسخ المحفوظة: كل النسخ («الاحتفاظ بالنسخ السحابية» = 0).",
+        "en": "Copies kept: every copy (Keep cloud copies is 0).",
+    },
+    "settings.bkc.fact_keep.zero": {
+        "ar": "النسخ المحفوظة: كل النسخ («الاحتفاظ بالنسخ السحابية» = 0).",
+        "en": "Copies kept: every copy (Keep cloud copies is 0).",
+    },
+    "settings.bkc.fact_keep.one": {
+        "ar": "النسخ المحفوظة: أحدث نسخة من كل نوع («الاحتفاظ بالنسخ السحابية»).",
+        "en": "Copies kept: the newest one of each kind (Keep cloud copies).",
+    },
+    "settings.bkc.fact_keep.two": {
+        "ar": "النسخ المحفوظة: أحدث نسختين من كل نوع («الاحتفاظ بالنسخ السحابية»).",
+        "en": "Copies kept: the newest {n} of each kind (Keep cloud copies).",
+    },
+    "settings.bkc.fact_keep.few": {
+        "ar": "النسخ المحفوظة: أحدث {n} نسخ من كل نوع («الاحتفاظ بالنسخ السحابية»).",
+        "en": "Copies kept: the newest {n} of each kind (Keep cloud copies).",
+    },
+    "settings.bkc.fact_keep.many": {
+        "ar": "النسخ المحفوظة: أحدث {n} نسخة من كل نوع («الاحتفاظ بالنسخ السحابية»).",
+        "en": "Copies kept: the newest {n} of each kind (Keep cloud copies).",
+    },
+    "settings.bkc.fact_keep.other": {
+        "ar": "النسخ المحفوظة: أحدث {n} نسخة من كل نوع («الاحتفاظ بالنسخ السحابية»).",
+        "en": "Copies kept: the newest {n} of each kind (Keep cloud copies).",
+    },
+    "settings.bkc.last_none": {
+        "ar": "لا توجد نسخة بعد.",
+        "en": "No copy yet.",
+    },
+    "settings.bkc.last_ok": {
+        "ar": "آخر نسخة: {time}.",
+        "en": "Last copy: {time}.",
+    },
+    "settings.bkc.last_failed": {
+        "ar": "لم تكتمل أحدث نسخة ({time}): {error}",
+        "en": "The newest copy did not finish ({time}): {error}",
+    },
+    "settings.bkc.last_good": {
+        "ar": "آخر نسخة سليمة: {time}.",
+        "en": "Last good copy: {time}.",
+    },
+    "settings.bkc.wal_encrypted": {
+        "ar": "يذهب أرشيف WAL لقاعدة البيانات (الاستعادة إلى لحظة محددة) ونسخه الأساسية الأسبوعية إلى هنا مشفرةً، كل 15 دقيقة ما دام شيء يتغير، ولا تذهب أبداً غير مشفرة.",
+        "en": "The database's WAL archive (point-in-time restore) and its weekly base backups go here encrypted, every 15 minutes while anything changes, never unencrypted.",
+    },
+    "settings.bkc.wal_last": {
+        "ar": "آخر نسخة منه: {time}.",
+        "en": "Its last copy: {time}.",
+    },
+    "settings.bkc.wal_failed": {
+        "ar": "لم تكتمل أحدث نسخة منه ({time}): {error}",
+        "en": "Its newest copy did not finish ({time}): {error}",
+    },
+    "settings.bkc.wal_plain": {
+        "ar": "يرسل أرشيف WAL لقاعدة البيانات مقاطعه ونسخه الأساسية الأسبوعية إلى مزود السحابة غير مشفرة. شغّل هذه النسخة لترسلها مشفرة بدلاً من ذلك.",
+        "en": "The database's WAL archive sends its segments and weekly base backups to the cloud provider unencrypted. Switch this copy on to send them encrypted instead.",
+    },
+    "settings.bkc.wal_local": {
+        "ar": "يبقى أرشيف WAL لقاعدة البيانات على هذا الجهاز: لا تغادره أي نسخة منه.",
+        "en": "The database's WAL archive stays on this machine: no copy of it leaves.",
+    },
+    "settings.bkc.wal_none": {
+        "ar": "لا يوجد في هذا التثبيت أرشيف WAL (الاستعادة إلى لحظة محددة غير مُعدّة).",
+        "en": "This install has no WAL archive (point-in-time restore is not set up).",
+    },
+    "settings.bkc.plain_none": {
+        "ar": "لا يغادر هذا الجهاز أي شيء غير مشفر.",
+        "en": "Nothing leaves this machine unencrypted.",
+    },
+    "settings.bkc.plain_zip": {
+        "ar": "ما زال غير مشفر: ملف النسخة الاحتياطية المضغوط. أطفئ «أرسل نسخة غير مشفرة (ملفاً مضغوطاً) بعد كل نسخة احتياطية» في «نسخ احتياطي خارجي» أدناه بعد أن تنجح هذه النسخة وإثبات استعادتها.",
+        "en": "Still unencrypted: the backup's zip. Turn off \"Send an unencrypted copy (a zip) after each backup\" under Offsite Backup below once this copy and its restore proof pass.",
+    },
+    "settings.bkc.plain_wal": {
+        "ar": "ما زال غير مشفر: أرشيف WAL لقاعدة البيانات المرسل إلى مزود السحابة. تشغيل هذه النسخة يرسله مشفراً بدلاً من ذلك.",
+        "en": "Still unencrypted: the database's WAL archive, sent to the cloud provider. Switching this copy on sends it encrypted instead.",
+    },
+    "settings.bkc.drill_none": {
+        "ar": "لم تُثبت بعد: «أثبت الاستعادة» يستعيد أحدث نسخة من الحاوية إلى مجلد مؤقت ويفحصها.",
+        "en": "Not proven yet: Prove a restore restores the newest copy from the bucket into a scratch folder and checks it.",
+    },
+    "settings.bkc.drill_running": {
+        "ar": "جارٍ إثبات الاستعادة… يُنزّل نسخة احتياطية كاملة، وقد يستغرق ذلك دقائق.",
+        "en": "Proving a restore… It downloads a whole backup, which can take minutes.",
+    },
+    "settings.bkc.drill_pass": {
+        "ar": "ثبتت الاستعادة في {time}: نجحت كل الفحوص.",
+        "en": "Restore proven at {time}: every check passed.",
+    },
+    "settings.bkc.drill_fail": {
+        "ar": "فشل إثبات الاستعادة في {time}: {summary}",
+        "en": "The restore proof failed at {time}: {summary}",
+    },
+    "settings.bkc.drill_unverified": {
+        "ar": "تعذر إكمال إثبات الاستعادة في {time}: {summary}",
+        "en": "The restore proof at {time} could not be completed: {summary}",
+    },
+    # The proof found a copy still on its way to the bucket (a dump queued
+    # by Back Up Now, the WAL archive's first copy after the switch-on):
+    # not a failure, and said as such (restore_drill._missing_copy).
+    "settings.bkc.drill_copying": {
+        "ar": "إثبات الاستعادة في {time}: ما وصل إلى الحاوية استُعيد ونجح في كل الفحوص، لكن وصول {what} إليها لم يكتمل بعد. أعد «أثبت الاستعادة» بعد بضع دقائق.",
+        "en": "Restore proof at {time}: what has reached the bucket restored and passed every check; still being copied there: {what}. Prove a restore again in a few minutes.",
+    },
+    "settings.bkc.copying_backup": {
+        "ar": "أحدث نسخة احتياطية",
+        "en": "the newest backup",
+    },
+    "settings.bkc.copying_postgres": {
+        "ar": "نسخة قاعدة بيانات Postgres",
+        "en": "the Postgres dump",
+    },
+    "settings.bkc.copying_wal": {
+        "ar": "أرشيف WAL لقاعدة البيانات",
+        "en": "the database's WAL archive",
+    },
+    "settings.bkc.drill_stopped": {
+        "ar": "لم يكتمل آخر إثبات للاستعادة (توقف Kazma أثناءه). أعد «أثبت الاستعادة».",
+        "en": "The last restore proof did not finish (Kazma stopped during it). Prove a restore again.",
+    },
+    "settings.bkc.drill_started": {
+        "ar": "بدأ إثبات الاستعادة: تظهر النتيجة هنا.",
+        "en": "Proving a restore: the result appears here.",
+    },
+    "settings.bkc.drill_busy": {
+        "ar": "إثبات الاستعادة قيد التشغيل بالفعل.",
+        "en": "A restore proof is already running.",
+    },
+    "settings.bkc.test": {
+        "ar": "اختبر النسخة السحابية",
+        "en": "Test the cloud copy",
+    },
+    "settings.bkc.testing": {
+        "ar": "جارٍ الاختبار…",
+        "en": "Testing…",
+    },
+    "settings.bkc.drill": {
+        "ar": "أثبت الاستعادة",
+        "en": "Prove a restore",
+    },
+    "settings.bkc.drilling": {
+        "ar": "جارٍ الإثبات…",
+        "en": "Proving…",
+    },
+    "settings.bkc.saved_on": {
+        "ar": "شُغّلت النسخة السحابية المشفرة",
+        "en": "Encrypted cloud copy switched on",
+    },
+    "settings.bkc.saved_off": {
+        "ar": "أُطفئت النسخة السحابية المشفرة",
+        "en": "Encrypted cloud copy switched off",
+    },
+    "settings.bkc.test_ok": {
+        "ar": "النسخة السحابية المشفرة جاهزة.",
+        "en": "The encrypted cloud copy is ready.",
+    },
+    "settings.bkc.test_failed": {
+        "ar": "لا يمكن للنسخة السحابية المشفرة أن تعمل بعد.",
+        "en": "The encrypted cloud copy cannot work yet.",
+    },
+    "settings.bkc.check_passphrase_offsite": {
+        "ar": "أكدتَ أن نسخة من كلمة مرور النسخ الاحتياطي محفوظة خارج هذا الجهاز",
+        "en": "You confirmed a copy of the backup passphrase is kept off this machine",
+    },
+    "settings.bkc.check_no_passphrase_offsite": {
+        "ar": "احفظ نسخة من كلمة مرور النسخ الاحتياطي خارج هذا الجهاز: بدونها لا يمكن قراءة أي نسخة مشفرة",
+        "en": "Keep a copy of the backup passphrase off this machine: without it no encrypted copy can be read",
+    },
+    "settings.bkc.check_bucket": {
+        "ar": "الحاوية: {where}",
+        "en": "Bucket: {where}",
+    },
+    "settings.bkc.check_no_bucket": {
+        "ar": "لا توجد حاوية صالحة: {problem}",
+        "en": "No usable bucket: {problem}",
+    },
+    "settings.bkc.check_secret": {
+        "ar": "المفتاح السري محفوظ",
+        "en": "The secret key is saved",
+    },
+    "settings.bkc.check_no_secret": {
+        "ar": "المفتاح السري غير محفوظ (أو تعذرت قراءة الخزنة)",
+        "en": "The secret key is not saved (or the vault could not be read)",
+    },
+    "settings.bkc.check_writable": {
+        "ar": "يستطيع Kazma الكتابة في الحاوية",
+        "en": "Kazma can write to the bucket",
+    },
+    "settings.bkc.check_not_writable": {
+        "ar": "لا يستطيع Kazma الكتابة في الحاوية: {detail}",
+        "en": "Kazma cannot write to the bucket: {detail}",
+    },
+    "settings.bkc.check_repo_ready": {
+        "ar": "نسخة Kazma المشفرة موجودة وتُفتح بكلمة مرور النسخ الاحتياطي",
+        "en": "Kazma's encrypted copy is there and opens with the backup passphrase",
+    },
+    "settings.bkc.check_repo_missing": {
+        "ar": "لا توجد نسخة هناك بعد: تنشئها النسخة الاحتياطية التالية",
+        "en": "No copy there yet: the next backup makes it",
+    },
+    "settings.bkc.check_repo_wrong_passphrase": {
+        "ar": "توجد نسخة هناك لا تفتحها كلمة مرور النسخ الاحتياطي",
+        "en": "A copy is there that the backup passphrase does not open",
+    },
+    "settings.bkc.check_repo_error": {
+        "ar": "تعذرت قراءة النسخة: {detail}",
+        "en": "The copy could not be read: {detail}",
+    },
+    "settings.bkc.check_last_copy": {
+        "ar": "أحدث نسخة في الحاوية: {time}",
+        "en": "Newest copy in the bucket: {time}",
+    },
+    "settings.bkc.check_no_last_copy": {
+        "ar": "لا توجد نسخة احتياطية في الحاوية بعد",
+        "en": "No backup is in the bucket's copy yet",
+    },
+    "settings.bkc.restore_hint": {
+        "ar": "احفظ مفتاح الحاوية وسرّها وكلمة مرور النسخ الاحتياطي في مكان خارج هذا الجهاز (مدير كلمات مرور): تحتاج الثلاثة للاستعادة على جهاز جديد. النسخ التي أُرسلت غير مشفرة تبقى في مجلد kazma-backups في الحاوية حتى تحذفها هناك.",
+        "en": "Keep the bucket's key and secret and the backup passphrase somewhere off this machine (a password manager): to restore on a new machine you need all three. Copies already sent unencrypted stay in the bucket's kazma-backups folder until you delete them there.",
+    },
+    "settings.bkc.offsite_wal_plain": {
+        "ar": "أياً كانت حالة هذا المفتاح، يرسل أرشيف WAL لقاعدة البيانات مقاطعه ونسخه الأساسية الأسبوعية إلى هذا المزود غير مشفرة. شغّل «نسخة سحابية مشفرة» أعلاه لترسلها مشفرة بدلاً من ذلك.",
+        "en": "Whatever this switch says, the database's WAL archive sends its segments and weekly base backups to this provider unencrypted. Switch on Encrypted cloud copy above to send them encrypted instead.",
+    },
+    "settings.bkc.badge": {
+        "ar": "مشفرة",
+        "en": "encrypted",
+    },
+    "settings.bkc.badge_title": {
+        "ar": "توجد نسخة مشفرة من هذه النسخة الاحتياطية في السحابة",
+        "en": "An encrypted copy of this backup is in the cloud",
     },
     "settings.offsite_keep_invalid": {
         "ar": "يجب أن يكون عدد النسخ السحابية 0 (الاحتفاظ بكل النسخ) أو أكثر",
@@ -1842,17 +2203,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تسجيل الدخول",
         "en": "Logging",
     },
-    "settings.long_task_default_on": {
-        "ar": "استخدم ميزانيات المهام الطويلة لكل المحادثات (وليس فقط بعد /long on)",
-        "en": "Use long-task budgets for all chats (not just after /long on)",
+    "settings.task_runtime_on": {
+        "ar": "وقت تشغيل المهام (مفعّل افتراضيًا)",
+        "en": "Task runtime (on by default)",
     },
-    "settings.long_task_help": {
-        "ar": "وضع الميزانية /long يرفع سقف الجولات الناعم (قد يتوقف جزئيًا). للتشغيل حتى الانتهاء: /long mission (جدار أمان ~500 جولة). لا يتجاوز HITL — استخدم /yolo. لكل محادثة: /long on · /long mission · /long off.",
-        "en": "Budget /long raises soft tool-round ceilings (may still PARTIAL). For real run-until-done use /long mission (hard wall ~500 rounds, env-tunable). Does not skip HITL — use /yolo. Per-chat: /long on · /long mission · /long off.",
-    },
-    "settings.long_task_mode": {
-        "ar": "وضع المهام الطويلة (افتراضي)",
-        "en": "Long-task mode (default)",
+    "settings.task_runtime_help": {
+        "ar": "مفعّل افتراضيًا. المحادثة تشغّل مهمة بخطة وميزانيات خطوات وبطاقة خطة. عند الإيقاف، كل دورة عادية بلا وقت تشغيل للمهام.",
+        "en": "On by default. A chat runs a task with a plan, step budgets and a plan card. Off, every turn is a plain turn, with no task runtime.",
     },
     "settings.masked_placeholder_hint": {
         "ar": "اترك الحقل فارغًا للإبقاء على المفتاح الحالي. الصق المفتاح كاملًا فقط عند استبداله.",
@@ -2187,16 +2544,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Per-Tool Timeout (seconds, 0 = disabled)",
     },
     "settings.offsite_desc": {
-        "ar": "مزامنة كل نسخة احتياطية مع التخزين السحابي — Google Drive أو OneDrive أو WD MyCloud/NAS أو S3/B2. يحمي من فشل القرص: بدون هذا، البيانات والنسخ على قرص واحد.",
-        "en": "Sync every backup to your cloud storage — Google Drive, OneDrive, WD MyCloud/NAS, or S3/B2. Protects against disk failure: without this, data and backups share one drive.",
+        "ar": "إرسال كل نسخة احتياطية مضغوطة وغير مشفرة إلى تخزينك السحابي — Google Drive أو OneDrive أو WD MyCloud/NAS أو S3/B2. من يستطيع قراءة ذلك التخزين يستطيع قراءة محادثاتك وذاكرتك وإعداداتك (ملف ‎.env لا يُرسل). لنسخة لا تفتحها إلا كلمة مرور النسخ الاحتياطي في Kazma، استخدم «نسخة سحابية مشفرة» أعلاه.",
+        "en": "Send every backup, zipped and not encrypted, to your cloud storage — Google Drive, OneDrive, WD MyCloud/NAS, or S3/B2. Anyone who can read that storage can read your chats, memory and settings (the .env file is left out). For a copy only Kazma's backup passphrase opens, use Encrypted cloud copy above.",
     },
     "settings.offsite_enabled": {
-        "ar": "تفعيل المزامنة الخارجية بعد كل نسخة احتياطية",
-        "en": "Enable offsite sync after each backup",
+        "ar": "أرسل نسخة غير مشفرة (ملفاً مضغوطاً) بعد كل نسخة احتياطية",
+        "en": "Send an unencrypted copy (a zip) after each backup",
     },
     "settings.offsite_heading": {
-        "ar": "نسخ احتياطي خارجي (مزامنة سحابية)",
-        "en": "Offsite Backup (Cloud Sync)",
+        "ar": "نسخ احتياطي خارجي (مزامنة سحابية) — غير مشفر",
+        "en": "Offsite Backup (Cloud Sync) — not encrypted",
     },
     "settings.offsite_provider": {
         "ar": "مزود الخدمة السحابية",
@@ -2466,106 +2823,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تم الحفظ",
         "en": "Saved",
     },
-    "settings.model_prices_title": {
-        "ar": "أسعار النماذج",
-        "en": "Model prices",
-    },
-    "settings.model_prices_lede": {
-        "ar": "سعر النموذج لكل مليون رمز، للنماذج التي لا يذكر مزوّدها تكلفة الطلب. بلا سعر تُعرض تكلفة الطلب على أنها غير معروفة، لا صفرًا ولا سعر نموذج آخر.",
-        "en": "What a model costs per million tokens, for the models whose provider does not report a call's cost. Without a price, a call's cost is shown as unknown: never zero, never another model's price.",
-    },
-    "settings.model_prices_model": {
-        "ar": "النموذج",
-        "en": "Model",
-    },
-    "settings.model_prices_input": {
-        "ar": "الإدخال: دولار لكل مليون رمز",
-        "en": "Input: US$ per million tokens",
-    },
-    "settings.model_prices_cached": {
-        "ar": "الإدخال المخزَّن مؤقتًا: دولار لكل مليون رمز",
-        "en": "Cached input: US$ per million tokens",
-    },
-    "settings.model_prices_cached_ph": {
-        "ar": "اختياري",
-        "en": "Optional",
-    },
-    "settings.model_prices_output": {
-        "ar": "الإخراج: دولار لكل مليون رمز",
-        "en": "Output: US$ per million tokens",
-    },
-    "settings.model_prices_add": {
-        "ar": "أضف نموذجًا",
-        "en": "Add a model",
-    },
-    "settings.model_prices_save": {
-        "ar": "احفظ الأسعار",
-        "en": "Save prices",
-    },
-    "settings.model_prices_saved": {
-        "ar": "حُفظت الأسعار",
-        "en": "Prices saved",
-    },
-    "settings.model_prices_failed": {
-        "ar": "لم تُحفظ الأسعار: ",
-        "en": "Prices not saved: ",
-    },
-    "settings.model_prices_incomplete": {
-        "ar": "لكل نموذج اسم وسعر إدخال وسعر إخراج.",
-        "en": "Each model needs a name, an input price and an output price.",
-    },
-    "settings.model_prices_empty": {
-        "ar": "لم تُحدَّد أسعار.",
-        "en": "No prices set.",
-    },
-    "settings.model_prices_unpriced_title": {
-        "ar": "نماذج استُخدمت في آخر 30 يومًا بلا سعر معروف",
-        "en": "Used in the last 30 days with no known price",
-    },
-    "settings.model_prices_set": {
-        "ar": "حدّد سعره",
-        "en": "Set its price",
-    },
-    "settings.model_prices_none": {
-        "ar": "كل نموذج استُخدم في آخر 30 يومًا له سعر معروف.",
-        "en": "Every model used in the last 30 days has a known price.",
-    },
-    "settings.model_prices_unreadable": {
-        "ar": "تعذّرت قراءة سجل الطلبات.",
-        "en": "The call ledger could not be read.",
-    },
-    "settings.model_prices_load_failed": {
-        "ar": "تعذّر تحميل أسعار النماذج.",
-        "en": "Model prices could not be loaded.",
-    },
-    "settings.model_prices_where": {
-        "ar": "الأسعار في صفحة المزوّد. تسري على الطلبات القادمة، لا على ما سُجّل من قبل.",
-        "en": "Prices are on the provider's own pricing page. They apply to calls from now on, not to calls already recorded.",
-    },
-    "settings.model_prices_calls.zero": {
-        "ar": "لا طلبات",
-        "en": "no calls",
-    },
-    "settings.model_prices_calls.one": {
-        "ar": "طلب واحد",
-        "en": "1 call",
-    },
-    "settings.model_prices_calls.two": {
-        "ar": "طلبان",
-        "en": "{n} calls",
-    },
-    "settings.model_prices_calls.few": {
-        "ar": "{n} طلبات",
-        "en": "{n} calls",
-    },
-    "settings.model_prices_calls.many": {
-        "ar": "{n} طلبًا",
-        "en": "{n} calls",
-    },
-    "settings.model_prices_calls.other": {
-        "ar": "{n} طلب",
-        "en": "{n} calls",
-    },
     "settings.provider_check.api_key_required": {
         "ar": "هذا المزوّد يحتاج إلى مفتاح API.",
         "en": "This provider needs an API key.",
@@ -2611,8 +2868,20 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Turn on Agent Platform API for this project ({project}).",
     },
     "settings.provider_check.agent_model_location": {
-        "ar": "هذا النموذج غير متاح في هذه المنطقة؛ جرّب المنطقة global.",
-        "en": "This model is not available in this location; try location global.",
+        "ar": "النموذج {model} غير متاح في {location}، لكنه أجاب في global. اجعل المنطقة global، أو اختر نموذجًا آخر.",
+        "en": "{model} is not served at {location}, but it answered at global. Set the location to global, or choose another model.",
+    },
+    "settings.provider_check.agent_model_unknown": {
+        "ar": "لا يقدّم Google النموذج {model} في global (HTTP 404). ربما أُوقف أو كُتب اسمه خطأً: اختر نموذجًا آخر.",
+        "en": "Google does not serve {model} at global (HTTP 404). It may be retired or misspelled: choose another model.",
+    },
+    "settings.provider_check.agent_model_nowhere": {
+        "ar": "لا يقدّم Google النموذج {model} في {location} ولا في global (HTTP 404). ربما أُوقف أو كُتب اسمه خطأً: اختر نموذجًا آخر.",
+        "en": "Google does not serve {model} at {location} or at global (HTTP 404). It may be retired or misspelled: choose another model.",
+    },
+    "settings.provider_check.agent_model_unchecked": {
+        "ar": "النموذج {model} غير متاح في {location} (HTTP 404). وتعذّر فحص النموذج نفسه في global.",
+        "en": "{model} is not served at {location} (HTTP 404). The same model could not be checked at global.",
     },
     "settings.provider_check.agent_prepaid": {
         "ar": "يُحتسب هذا كمفتاح AI Studio بلا رصيد مدفوع مسبقًا؛ استخدم هنا مفتاحًا من Cloud Console.",
@@ -2850,6 +3119,28 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تم حفظ مستوى التفكير",
         "en": "Reasoning level saved",
     },
+    # Whether the web chat shows the model's thinking text
+    # (agent.show_thinking, kazma_core/agent/show_thinking.py).
+    "settings.show_thinking_label": {
+        "ar": "اعرض تفكير النموذج في المحادثة",
+        "en": "Show the model's thinking in the chat",
+    },
+    "settings.show_thinking_hint": {
+        "ar": "يظهر ما يفكّر به النموذج في كتلة «التفكير» فوق الرد، منفصلًا عنه، "
+              "لكل نموذج يرسل تفكيره. لا يدخل في الرد ولا في الذاكرة ولا في تطبيقات المحادثة، "
+              "ويبقى مع المحادثة فيُحذف بحذفها.",
+        "en": "Shows what the model thinks in a \"Thinking\" block above the answer, apart from it, "
+              "for every model that sends its thinking. It is never part of the answer, memory or "
+              "the chat apps, and it stays with the chat, so deleting the chat deletes it.",
+    },
+    "settings.show_thinking_saved": {
+        "ar": "حُفظ إعداد عرض التفكير",
+        "en": "Thinking display saved",
+    },
+    "settings.save_show_thinking": {
+        "ar": "حفظ عرض التفكير",
+        "en": "Save thinking display",
+    },
     "settings.chat_reasoning_title": {
         "ar": "التفكير قبل إجابة المحادثة",
         "en": "Reasoning before a chat answer",
@@ -3063,6 +3354,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.space_limit.disk_bytes": {"en": "Files (MiB)", "ar": "الملفات (ميبيبايت)"},
     "settings.space_limit.documents_bytes": {"en": "Documents (MiB)", "ar": "المستندات (ميبيبايت)"},
     "settings.space_limit.knowledge_bytes": {"en": "Knowledge (MiB)", "ar": "المعرفة (ميبيبايت)"},
+    "settings.space_limit.libraries": {"en": "Knowledge libraries", "ar": "مكتبات المعرفة"},
     "settings.space_limit.crawls": {"en": "Crawls at once", "ar": "عمليات الزحف في آن واحد"},
     "settings.space_limit.research": {"en": "Research at once", "ar": "الأبحاث في آن واحد"},
     "settings.space_limit.swarm": {"en": "Swarm tasks at once", "ar": "مهام السرب في آن واحد"},
@@ -3142,6 +3434,67 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.feature.images_voice": {"en": "Images and voice", "ar": "الصور والصوت"},
     "settings.feature.chat_apps": {"en": "Chat apps", "ar": "تطبيقات المحادثة"},
     "settings.feature.development": {"en": "Development", "ar": "التطوير"},
+    # What each feature switch covers (People, 2026-12-05): Research off with
+    # Web on left Kazma searching and reading by hand, which the owner read
+    # as Research still on. Held to features.FEATURES by
+    # tests/test_feature_off_says_so.py.
+    "settings.people_feature_means_title": {"en": "What each feature covers", "ar": "ما تشمله كل ميزة"},
+    "settings.feature_means.x_studio": {
+        "en": "Drafting, scheduling and posting on X.",
+        "ar": "صياغة المنشورات على X وجدولتها ونشرها.",
+    },
+    "settings.feature_means.email_calendar": {
+        "en": "Reading and sending mail and changing calendar events, with the accounts they connect.",
+        "ar": "قراءة البريد وإرساله وتعديل مواعيد التقويم، بالحسابات التي يربطها.",
+    },
+    "settings.feature_means.documents": {
+        "en": "The Documents page: reading, converting and making documents (PDF, Word, slides, sheets).",
+        "ar": "صفحة المستندات: قراءة المستندات وتحويلها وإنشاؤها (PDF وWord والعروض والجداول).",
+    },
+    "settings.feature_means.knowledge": {
+        "en": "Knowledge libraries: saving pages and sites to search later.",
+        "ar": "مكتبات المعرفة: حفظ الصفحات والمواقع للبحث فيها لاحقًا.",
+    },
+    "settings.feature_means.research": {
+        "en": "Deep research: research reports from many sources (the Research page and its tools). Off, Kazma "
+              "does no research for them; with Web on it can still look a thing up quickly.",
+        "ar": "البحث المعمّق: تقارير بحثية من مصادر عديدة (صفحة البحث وأدواتها). عند تعطيله لا يجري Kazma بحثًا "
+              "له؛ ومع تفعيل الويب يظل بإمكانه البحث السريع عن معلومة.",
+    },
+    "settings.feature_means.swarm": {
+        "en": "The swarm: sending work to several worker agents at once.",
+        "ar": "السرب: توزيع العمل على عدة وكلاء في وقت واحد.",
+    },
+    "settings.feature_means.scheduled": {
+        "en": "Reminders and scheduled tasks.",
+        "ar": "التذكيرات والمهام المجدولة.",
+    },
+    "settings.feature_means.code": {
+        "en": "Running Python code in a sandbox.",
+        "ar": "تشغيل كود بايثون في بيئة معزولة.",
+    },
+    "settings.feature_means.web": {
+        "en": "Searching the web and reading pages. It is also how Kazma looks a thing up by hand: turning "
+              "Research off alone does not stop web lookups.",
+        "ar": "البحث في الويب وقراءة الصفحات. وبه أيضًا يبحث Kazma عن المعلومات بنفسه: تعطيل البحث وحده لا "
+              "يوقف البحث في الويب.",
+    },
+    "settings.feature_means.browser": {
+        "en": "Driving a real browser: opening pages, clicking and filling in forms.",
+        "ar": "تشغيل متصفح فعلي: فتح الصفحات والنقر وملء النماذج.",
+    },
+    "settings.feature_means.images_voice": {
+        "en": "Making and reading images, and talking by voice.",
+        "ar": "إنشاء الصور وقراءتها، والتحدث بالصوت.",
+    },
+    "settings.feature_means.chat_apps": {
+        "en": "Talking to Kazma from chat apps (Telegram, WhatsApp, Slack, Discord).",
+        "ar": "التحدث مع Kazma من تطبيقات المحادثة (تيليجرام وواتساب وسلاك وديسكورد).",
+    },
+    "settings.feature_means.development": {
+        "en": "The Workspace and the IDE, and the host's tools: files, git, running programs.",
+        "ar": "مساحة العمل وبيئة التطوير، وأدوات الجهاز: الملفات وgit وتشغيل البرامج.",
+    },
     "settings.people_feature_of": {"en": "{feature} for {name}", "ar": "{feature} لـ {name}"},
     "settings.feature_off_title": {"en": "Not available to you", "ar": "غير متاح لك"},
     "settings.feature_off_body": {
@@ -3201,6 +3554,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_models_default": {"en": "Their default model", "ar": "نموذجه الافتراضي"},
     "settings.people_models_default_install": {"en": "This install's default, when they may use it",
                                                "ar": "النموذج الافتراضي لهذا التثبيت، إن كان متاحًا له"},
+    "settings.people_models_default_not_served": {
+        "en": "Their default in use, {model}, is not served at its provider's location: calls on it fail. "
+              "Choose another model for them.",
+        "ar": "نموذجه الافتراضي المستخدم، {model}، لا يُقدَّم في موقع مزوّده: تفشل الطلبات عليه. "
+              "اختر له نموذجًا آخر.",
+    },
+    "settings.people_models_default_not_offered": {
+        "en": "Their default in use, {model}, is offered by no working provider (removed, switched off or "
+              "without a key): calls on it fail. Choose another model for them.",
+        "ar": "نموذجه الافتراضي المستخدم، {model}، لا يقدّمه أي مزوّد عامل (محذوف أو متوقف أو بلا مفتاح): "
+              "تفشل الطلبات عليه. اختر له نموذجًا آخر.",
+    },
     "settings.people_models_saved": {"en": "Models saved.", "ar": "حُفظت النماذج."},
     "settings.people_err.bad_models": {"en": "Name the models as provider:model references.",
                                        "ar": "حدّد النماذج بصيغة المزوّد:النموذج."},
@@ -3368,8 +3733,24 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "مساحة المسؤول الخاصة تحوي بيانات التثبيت: تُنسخ احتياطيًا معه، ولا تُصدَّر ولا تُحذف وحدها.",
     },
     "settings.space_data_err.postgres_not_yet": {
-        "en": "Exporting and deleting a space is not done on a Postgres install yet.",
-        "ar": "لا يتم تصدير المساحة أو حذفها بعد في تثبيت يعمل على Postgres.",
+        "en": "Moving a space to or from another install is not done on a Postgres install yet. Exporting and deleting it are.",
+        "ar": "لا يتم بعد نقل مساحة إلى تثبيت آخر أو منه في تثبيت يعمل على Postgres. أما تصديرها وحذفها فممكنان.",
+    },
+    "settings.space_data_err.database_unavailable": {
+        "en": "Kazma's database cannot be reached right now. Try again in a few minutes.",
+        "ar": "يتعذّر الوصول إلى قاعدة بيانات Kazma الآن. حاول مجددًا بعد دقائق.",
+    },
+    "settings.space_data_err.graph_unavailable": {
+        "en": "Memory's graph (Neo4j) cannot be reached, so this space's facts there are not deleted yet. Try again later.",
+        "ar": "يتعذّر الوصول إلى رسم الذاكرة (Neo4j)، فلم تُحذف حقائق هذه المساحة فيه بعد. حاول لاحقًا.",
+    },
+    "settings.space_data_err.vectors_unavailable": {
+        "en": "Memory's vector index cannot be reached, so this space's vectors there are not deleted yet. Try again later.",
+        "ar": "يتعذّر الوصول إلى فهرس متجهات الذاكرة، فلم تُحذف متجهات هذه المساحة فيه بعد. حاول لاحقًا.",
+    },
+    "settings.space_data_err.vectors_unknown": {
+        "en": "Kazma cannot find this space's vectors in memory's vector index, so nothing was deleted.",
+        "ar": "لا يستطيع Kazma إيجاد متجهات هذه المساحة في فهرس متجهات الذاكرة، فلم يُحذف شيء.",
     },
     "settings.space_data_err.no_such_space": {"en": "There is no such space.", "ar": "لا توجد مساحة كهذه."},
     "settings.space_data_err.personal_space_lives": {
@@ -3400,7 +3781,59 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.space_data_err.identity_unavailable": {"en": "Accounts cannot be read right now. Try again.", "ar": "تتعذّر قراءة الحسابات الآن. حاول مجددًا."},
     "settings.people_err.failed": {"en": "That did not work. Try again.", "ar": "لم ينجح ذلك. حاول مجددًا."},
     "settings.people_err.spaces_off": {"en": "People are added once Spaces is on for this install.", "ar": "يُضاف الأشخاص بعد تشغيل المساحات في هذا التثبيت."},
-    "settings.people_err.preconditions_missing": {"en": "Not yet: some things must be in place before another person is added. On this computer, run \"kazma spaces migrate --check\" to see them.", "ar": "ليس بعد: يجب استيفاء بعض الأمور قبل إضافة شخص آخر. على هذا الحاسوب، شغّل «kazma spaces migrate --check» لعرضها."},
+    "settings.people_err.preconditions_missing": {"en": "Not yet: what must be in place before another person is added is listed under the form.", "ar": "ليس بعد: ما يجب استيفاؤه قبل إضافة شخص آخر مذكور تحت النموذج."},
+    "settings.people_missing_head": {"en": "Before another person is added:", "ar": "قبل إضافة شخص آخر:"},
+    "settings.people_missing_more": {"en": "More on this computer: kazma spaces migrate --check", "ar": "المزيد على هذا الحاسوب: «kazma spaces migrate --check»"},
+    "settings.people_pre.unbound_work": {"en": "Work with no space is refused", "ar": "رفض أي عمل بلا مساحة"},
+    "settings.people_pre.vault_copies": {"en": "One value per secret", "ar": "قيمة واحدة لكل سر"},
+    "settings.people_pre.daily_limits": {"en": "A daily limit per person", "ar": "حد يومي لكل شخص"},
+    "settings.people_pre.feature_grants": {"en": "Features per person", "ar": "ميزات لكل شخص"},
+    "settings.people_pre.encrypted_copy": {"en": "Copies that leave the machine are encrypted", "ar": "النسخ التي تغادر الجهاز مشفّرة"},
+    "settings.people_pre.owner_token": {"en": "The deploy check signs in with an owner API token", "ar": "فحص النشر يسجّل الدخول برمز API خاص بالمالك"},
+    "settings.people_pre.space_keys": {"en": "A key per space", "ar": "مفتاح لكل مساحة"},
+    "settings.people_pre.earlier_mode": {"en": "Nothing left of the older multi-user mode", "ar": "لم يبقَ شيء من وضع تعدّد المستخدمين القديم"},
+    "settings.people_pre.second_lock": {"en": "Spaces' second lock on Postgres is armed", "ar": "القفل الثاني للمساحات على Postgres مُفعَّل"},
+    "settings.people_pre_why.off": {"en": "The switch is off: KAZMA_PG_ROW_SECURITY was not set when Kazma started. Make the role kazma_space (kazma setup postgres), add KAZMA_PG_ROW_SECURITY=1 to the install's .env, then reload Kazma when it is idle.", "ar": "المفتاح مطفأ: لم يكن «KAZMA_PG_ROW_SECURITY» مضبوطًا عند بدء Kazma. أنشئ الدور «kazma_space» («kazma setup postgres»)، وأضف «KAZMA_PG_ROW_SECURITY=1» إلى ملف «.env» الخاص بالتثبيت، ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.switch_gone": {"en": "KAZMA_PG_ROW_SECURITY is not set, but the lock was armed before or people are in Spaces. Put KAZMA_PG_ROW_SECURITY=1 back in the install's .env, then reload Kazma when it is idle.", "ar": "«KAZMA_PG_ROW_SECURITY» غير مضبوط، مع أن القفل كان مُفعَّلًا من قبل أو أن في المساحات أشخاصًا. أعد «KAZMA_PG_ROW_SECURITY=1» إلى ملف «.env» الخاص بالتثبيت، ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.spaces_off": {"en": "Spaces was off when Kazma started: the lock arms only at a start with Spaces on. Reload Kazma when it is idle.", "ar": "كانت المساحات مطفأة عند بدء Kazma، والقفل لا يُفعَّل إلا عند بدءٍ والمساحات مشغّلة. أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.no_driver": {"en": "The Postgres driver (psycopg) is not installed. Run kazma update --reinstall -y, then reload Kazma when it is idle.", "ar": "مشغّل Postgres («psycopg») غير مثبّت. شغّل «kazma update --reinstall -y»، ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.failed": {"en": "Its rules could not be put in place when Kazma started. python scripts/row_security.py apply, then prove, says what stops it; then reload Kazma when it is idle.", "ar": "تعذّر وضع قواعده في مكانها عند بدء Kazma. يبيّن «python scripts/row_security.py apply» ثم «prove» ما يمنع ذلك؛ ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.rules": {"en": "Not all of its rules were in place when Kazma started. python scripts/row_security.py apply, then prove, says what stops it; then reload Kazma when it is idle.", "ar": "لم تكن كل قواعده في مكانها عند بدء Kazma. يبيّن «python scripts/row_security.py apply» ثم «prove» ما يمنع ذلك؛ ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.backfill": {"en": "The saved chat states were not given their spaces when Kazma started. python scripts/row_security.py apply, then prove, says what stops it; then reload Kazma when it is idle.", "ar": "لم تُنسب حالات المحادثات المحفوظة إلى مساحاتها عند بدء Kazma. يبيّن «python scripts/row_security.py apply» ثم «prove» ما يمنع ذلك؛ ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.proof": {"en": "Its proof did not hold when Kazma started. python scripts/row_security.py prove lists each row or table to fix first; then reload Kazma when it is idle.", "ar": "لم يثبت برهانه عند بدء Kazma. يسرد «python scripts/row_security.py prove» كل صف أو جدول يجب إصلاحه أولًا؛ ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.budget": {"en": "Its connections would not fit the database server's limit. Lower KAZMA_PG_POOL_MAX or raise the server's max_connections, then reload Kazma when it is idle.", "ar": "لن تتسع اتصالاته لحدّ خادم قاعدة البيانات. اخفض «KAZMA_PG_POOL_MAX» أو ارفع «max_connections» في الخادم، ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.refused": {"en": "Spaces was switched off while the lock was arming. Switch Spaces on, then reload Kazma when it is idle.", "ar": "أُطفئت المساحات أثناء تفعيل القفل. شغّل المساحات، ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.not_here": {"en": "It was armed when Kazma started and is no longer armed in this Kazma. Reload Kazma when it is idle; its log says why if it does not arm.", "ar": "كان مُفعَّلًا عند بدء Kazma ولم يعد مُفعَّلًا فيه. أعد تحميل Kazma حين يكون خاملًا؛ وسجلّه يبيّن السبب إن لم يُفعَّل."},
+    "settings.people_pre_why.disarmed": {"en": "Spaces was switched off while Kazma ran, and the lock with it. Switch Spaces on, then reload Kazma when it is idle.", "ar": "أُطفئت المساحات أثناء عمل Kazma، وأُلغي القفل معها. شغّل المساحات، ثم أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.rules_missing": {"en": "It is armed, but some of its rules are not in place and Kazma could not put them back. Its check every 15 minutes tries again, but it only puts its own pieces back and takes away what opens a space's rows; anything else stays until it is fixed by hand. python scripts/row_security.py check lists them.", "ar": "هو مُفعَّل، لكن بعض قواعده ليست في مكانها ولم يستطع Kazma إعادتها. يحاول فحصه مجددًا كل 15 دقيقة، لكنه لا يعيد إلا أجزاءه الخاصة ولا يزيل إلا ما يفتح صفوف مساحةٍ لغيرها؛ وما سوى ذلك يبقى حتى يُصلَح يدويًا. يسردها «python scripts/row_security.py check»."},
+    "settings.people_pre_why.differ_now": {"en": "It is armed, but its rules in the database differ now. Kazma's next check (within 15 minutes) puts its own pieces back and takes away what opens a space's rows; anything else stays until it is fixed by hand. python scripts/row_security.py check lists them.", "ar": "هو مُفعَّل، لكن قواعده في قاعدة البيانات تختلف الآن. يعيد فحص Kazma التالي (خلال 15 دقيقة) أجزاءه الخاصة ويزيل ما يفتح صفوف مساحةٍ لغيرها؛ وما سوى ذلك يبقى حتى يُصلَح يدويًا. يسردها «python scripts/row_security.py check»."},
+    "settings.people_pre_why.reference_no_createdb": {"en": "Kazma could not make its own copy of the rules to compare its tables with: its database login may not create a database (CREATEDB). Run kazma setup postgres, which gives it. Then an armed Kazma tries again at its next check (within 15 minutes); one that is not armed, at its next start: reload it when it is idle.", "ar": "تعذّر على Kazma إنشاء نسخته الخاصة من القواعد ليقارن بها جداوله: لا يحق لحساب دخوله إلى قاعدة البيانات إنشاء قاعدة بيانات («CREATEDB»). شغّل «kazma setup postgres» الذي يمنحه ذلك. بعدها يحاول Kazma المُفعَّل مجددًا في فحصه التالي (خلال 15 دقيقة)، وغير المُفعَّل عند بدئه التالي: أعد تحميله حين يكون خاملًا."},
+    "settings.people_pre_why.reference_no_template": {"en": "Kazma could not make its own copy of the rules to compare its tables with: pgvector's table is compared, only the database superuser may make pgvector, and the server has no kazma_vector_template. As the superuser, run deploy/postgres/kazma_vector_template.sql once. Then an armed Kazma tries again at its next check (within 15 minutes); one that is not armed, at its next start: reload it when it is idle.", "ar": "تعذّر على Kazma إنشاء نسخته الخاصة من القواعد ليقارن بها جداوله: جدول pgvector مما يُقارن، ولا يُنشئ pgvector إلا المستخدم الأعلى صلاحية في قاعدة البيانات («superuser»)، وليس في الخادم «kazma_vector_template». شغّل «deploy/postgres/kazma_vector_template.sql» مرة واحدة بصفة المستخدم الأعلى صلاحية. بعدها يحاول Kazma المُفعَّل مجددًا في فحصه التالي (خلال 15 دقيقة)، وغير المُفعَّل عند بدئه التالي: أعد تحميله حين يكون خاملًا."},
+    "settings.people_pre_why.reference_template": {"en": "Kazma could not make its own copy of the rules to compare its tables with: the server's kazma_vector_template is not a template the database superuser owns and no one may connect to, or it holds more than pgvector. As the superuser, drop it and run deploy/postgres/kazma_vector_template.sql again. Then an armed Kazma tries again at its next check (within 15 minutes); one that is not armed, at its next start: reload it when it is idle.", "ar": "تعذّر على Kazma إنشاء نسخته الخاصة من القواعد ليقارن بها جداوله: «kazma_vector_template» في الخادم ليس قالبًا يملكه المستخدم الأعلى صلاحية في قاعدة البيانات («superuser») ولا يتصل به أحد، أو أنه يحوي أكثر من pgvector. احذفه بصفة المستخدم الأعلى صلاحية وشغّل «deploy/postgres/kazma_vector_template.sql» من جديد. بعدها يحاول Kazma المُفعَّل مجددًا في فحصه التالي (خلال 15 دقيقة)، وغير المُفعَّل عند بدئه التالي: أعد تحميله حين يكون خاملًا."},
+    "settings.people_pre_why.reference_no_role": {"en": "Kazma could not compare its tables with its own copy of the rules: the role kazma_space does not exist on the database server. As the database superuser, run deploy/postgres/kazma_app_role.sql (kazma setup postgres does). Then an armed Kazma tries again at its next check (within 15 minutes); one that is not armed, at its next start: reload it when it is idle.", "ar": "تعذّر على Kazma مقارنة جداوله بنسخته الخاصة من القواعد: الدور «kazma_space» غير موجود في خادم قاعدة البيانات. شغّل «deploy/postgres/kazma_app_role.sql» بصفة المستخدم الأعلى صلاحية في قاعدة البيانات («superuser»)، أو شغّل «kazma setup postgres» الذي يشغّله. بعدها يحاول Kazma المُفعَّل مجددًا في فحصه التالي (خلال 15 دقيقة)، وغير المُفعَّل عند بدئه التالي: أعد تحميله حين يكون خاملًا."},
+    "settings.people_pre_why.reference_failed": {"en": "Kazma could not make its own copy of the rules to compare its tables with. python scripts/row_security.py check says why (kazma.log too); fix that. Then an armed Kazma tries again at its next check (within 15 minutes); one that is not armed, at its next start: reload it when it is idle.", "ar": "تعذّر على Kazma إنشاء نسخته الخاصة من القواعد ليقارن بها جداوله. يبيّن «python scripts/row_security.py check» السبب (و«kazma.log» أيضًا)؛ أصلحه. بعدها يحاول Kazma المُفعَّل مجددًا في فحصه التالي (خلال 15 دقيقة)، وغير المُفعَّل عند بدئه التالي: أعد تحميله حين يكون خاملًا."},
+    "settings.second_lock_now.armed": {"en": "The running Kazma armed the second lock at its start ({when}).", "ar": "فعّل Kazma العامل القفل الثاني عند بدئه ({when})."},
+    "settings.second_lock_now.armed_missing": {"en": "The running Kazma armed the second lock at its start ({when}), but some of its rules are not in place now.", "ar": "فعّل Kazma العامل القفل الثاني عند بدئه ({when})، لكن بعض قواعده ليست في مكانها الآن."},
+    "settings.second_lock_now.not_armed": {"en": "The running Kazma has not armed the second lock.", "ar": "لم يفعّل Kazma العامل القفل الثاني."},
+    "settings.second_lock_now.unknown": {"en": "Whether a running Kazma armed the second lock is not known.", "ar": "لا يُعرف هل فعّل Kazma عاملٌ القفل الثاني."},
+    "settings.second_lock_now.unreadable": {"en": "Its record, second_lock.json in the data folder, could not be read. Kazma writes it again at its next start.", "ar": "تعذّرت قراءة سجلّه، «second_lock.json» في مجلد البيانات. يكتبه Kazma من جديد عند بدئه التالي."},
+    "settings.people_pre_why.nothing_kept": {"en": "No start of Kazma has said yet whether it is armed. Reload Kazma when it is idle.", "ar": "لم يُبيّن أي بدء لـ Kazma بعدُ هل هو مُفعَّل. أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.stale": {"en": "What was kept about it comes from a Kazma that is no longer running. Reload Kazma when it is idle.", "ar": "ما حُفظ عنه صادر عن Kazma لم يعد يعمل. أعد تحميل Kazma حين يكون خاملًا."},
+    "settings.people_pre_why.not_postgres": {"en": "Does not apply: Kazma's database is not Postgres.", "ar": "لا ينطبق: قاعدة بيانات Kazma ليست Postgres."},
+    "settings.people_pre_why.unbound_answers": {"en": "Some of Kazma's own code still answers when no space is bound. It closes with a Kazma update, not a setting.", "ar": "ما زال بعض شيفرة Kazma نفسها يجيب حين لا تكون أي مساحة مربوطة. يُغلق هذا بتحديث لـ Kazma، لا بإعداد."},
+    "settings.people_pre_why.unbound_fallbacks": {"en": "Places in Kazma's own code still fall back to the owner's space when no space is named. It closes with a Kazma update, not a setting.", "ar": "ما زالت مواضع في شيفرة Kazma نفسها ترجع إلى مساحة المالك حين لا تُسمّى أي مساحة. يُغلق هذا بتحديث لـ Kazma، لا بإعداد."},
+    "settings.people_pre_why.vault_disagree": {"en": "Some secrets are held in copies that disagree. kazma spaces migrate gives each one value.", "ar": "بعض الأسرار محفوظة في نسخ لا تتطابق. يعطي «kazma spaces migrate» كلًّا منها قيمة واحدة."},
+    "settings.people_pre_why.not_built": {"en": "It is not built in this version of Kazma: it comes with a Kazma update.", "ar": "ليس مبنيًّا في هذا الإصدار من Kazma: يأتي مع تحديث لـ Kazma."},
+    "settings.people_pre_why.not_held": {"en": "It is built but does not hold yet: see its own setting.", "ar": "هو مبنيّ لكنه لا يتحقق بعد: راجع إعداده الخاص."},
+    "settings.people_pre_why.plain_copy": {"en": "An unencrypted copy of the backup is set to leave the machine. In Settings, Backup, Encrypted cloud copy: keep a copy of the backup passphrase off this machine and tick \"A copy of the backup passphrase is kept off this machine\", switch on \"Copy every backup to the cloud, encrypted\", Save, then Back Up Now and Prove a restore. When both pass, under Offsite Backup (Cloud Sync) turn off \"Send an unencrypted copy (a zip) after each backup\".", "ar": "نسخة غير مشفّرة من النسخة الاحتياطية مضبوطة لتغادر الجهاز. في الإعدادات، النسخ الاحتياطي، «نسخة سحابية مشفرة»: احفظ نسخة من كلمة مرور النسخ الاحتياطي خارج هذا الجهاز وعلّم «نسخة من كلمة مرور النسخ الاحتياطي محفوظة خارج هذا الجهاز»، وشغّل «انسخ كل نسخة احتياطية إلى السحابة مشفرة» واحفظ، ثم «نسخ احتياطي الآن» و«أثبت الاستعادة». حين ينجح الاثنان، في «نسخ احتياطي خارجي (مزامنة سحابية)» أطفئ «أرسل نسخة غير مشفرة (ملفاً مضغوطاً) بعد كل نسخة احتياطية»."},
+    "settings.people_pre_why.no_owner_token": {"en": "The deploy check has no owner API token: it signs in with the shared secret. kazma spaces migrate makes the token.", "ar": "ليس لفحص النشر رمز API خاص بالمالك: يسجّل الدخول بالسر المشترك. يُنشئ «kazma spaces migrate» الرمز."},
+    "settings.people_pre_why.owner_token_unknown": {"en": "The deploy check's token is not one of this install's admin API tokens. kazma spaces migrate makes a new one.", "ar": "رمز فحص النشر ليس من رموز API الإدارية لهذا التثبيت. يُنشئ «kazma spaces migrate» رمزًا جديدًا."},
+    "settings.people_pre_why.owner_token_expired": {"en": "The deploy check's owner API token has expired. kazma spaces migrate makes a new one.", "ar": "انتهت صلاحية رمز API الخاص بالمالك لفحص النشر. يُنشئ «kazma spaces migrate» رمزًا جديدًا."},
+    "settings.people_pre_why.space_keys_missing": {"en": "Some spaces have no key, or their secrets are still under the install's key. kazma spaces migrate makes the keys and seals those secrets.", "ar": "بعض المساحات بلا مفتاح، أو أن أسرارها ما زالت تحت مفتاح التثبيت. يُنشئ «kazma spaces migrate» المفاتيح ويختم تلك الأسرار."},
+    "settings.people_pre_why.space_key_lost": {"en": "Some secrets name a key that is lost, and cannot be recovered here. Restore the vault from a backup that holds the key.", "ar": "بعض الأسرار تشير إلى مفتاح مفقود ولا يمكن استعادتها هنا. استعد الخزنة من نسخة احتياطية تحوي المفتاح."},
+    "settings.people_pre_why.earlier_accounts": {"en": "Accounts from the older multi-user mode are still here. Remove those users in Settings, or wait for the Kazma update that moves them.", "ar": "ما زالت هنا حسابات من وضع تعدّد المستخدمين القديم. احذف أولئك المستخدمين من الإعدادات، أو انتظر تحديث Kazma الذي ينقلها."},
+    "settings.people_pre_why.unchecked": {"en": "It could not be checked: kazma.log says why. Check again once that is fixed.", "ar": "تعذّر فحصه: يبيّن «kazma.log» السبب. افحصه مجددًا بعد إصلاح ذلك."},
+    "settings.people_pre_why.switch_unread": {"en": "KAZMA_PG_ROW_SECURITY is not set, and whether Spaces is on with people in it could not be read when Kazma started. Kazma reads it again within 15 minutes once its settings database answers; if people are in Spaces, put KAZMA_PG_ROW_SECURITY=1 back in the install's .env, then reload Kazma when it is idle.", "ar": "«KAZMA_PG_ROW_SECURITY» غير مضبوط، وتعذّرت عند بدء Kazma قراءة هل المساحات مشغّلة وفيها أشخاص. يعيد Kazma قراءته خلال 15 دقيقة حين تجيب قاعدة بيانات إعداداته؛ وإن كان في المساحات أشخاص فأعد «KAZMA_PG_ROW_SECURITY=1» إلى ملف «.env» الخاص بالتثبيت، ثم أعد تحميل Kazma حين يكون خاملًا."},
     "settings.people_err.bad_name": {"en": "A name is 1 to 64 characters.", "ar": "الاسم من حرف واحد إلى 64 حرفًا."},
     "settings.people_err.weak_password": {"en": "A password is at least 8 characters.", "ar": "كلمة المرور 8 أحرف على الأقل."},
     "settings.people_err.name_taken": {"en": "Someone already has that name.", "ar": "هذا الاسم مستخدم لشخص آخر."},
@@ -3517,6 +3950,17 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.space_add_person": {"en": "Add a person", "ar": "إضافة شخص"},
     "settings.space_choose_person": {"en": "Choose a person", "ar": "اختر شخصًا"},
     "settings.space_add": {"en": "Add", "ar": "إضافة"},
+    "settings.space_add_gender": {"en": "Gender", "ar": "الجنس"},
+    "settings.space_gender_hint": {
+        "en": "Arabic writes \"she says\" and \"you say\" alike. Kazma reads such a word after this person's name by this.",
+        "ar": "العربية تكتب «هي تقول» و«أنت تقول» بنفس الكلمة. يقرأ Kazma هذه الكلمة بعد اسم هذا الشخص بحسب هذا الاختيار.",
+    },
+    "settings.space_gender_unsaid": {"en": "Not said", "ar": "غير محدد"},
+    "settings.people_gender_title": {"en": "Gender", "ar": "الجنس"},
+    "settings.people_gender_of": {"en": "Gender of {name}", "ar": "جنس {name}"},
+    "settings.people_gender_saved": {"en": "Gender saved.", "ar": "حُفظ الجنس."},
+    "settings.space_gender_f": {"en": "Woman", "ar": "امرأة"},
+    "settings.space_gender_m": {"en": "Man", "ar": "رجل"},
     "settings.space_added": {
         "en": "{name} was added. They are told at their next page load.",
         "ar": "أُضيف {name}. سيُبلَّغ عند تحميل صفحته التالية.",
@@ -3829,6 +4273,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.turn_notify_title": {
         "ar": "إشعارات المهام",
         "en": "Task notifications",
+    },
+    "settings.push_state_on": {
+        "ar": "الإشعارات المدفوعة (Web Push) تعمل: كل متصفح سمح بالإشعارات يُبلَّغ عند انتهاء مهمة، حتى إذا أُغلق تبويب كازما أو كان على الهاتف.",
+        "en": "Web Push is on: each browser that allows notifications is told when a task finishes, even with Kazma's tab closed or on a phone.",
+    },
+    "settings.push_state_not_installed": {
+        "ar": "الإشعارات المدفوعة (Web Push) متوقفة: هذا التثبيت ليس فيه جزء الإشعارات المدفوعة. لتشغيلها أضف «الإشعارات المدفوعة» من الإعدادات ← الحزم، ثم أعد تحميل الخادم. حتى ذلك الحين يُقال انتهاء المهمة في تبويب كازما المفتوح فقط.",
+        "en": "Web Push is off: this install does not have the push notifications part. To turn it on, add “Push notifications” in Settings → Packages, then reload the server. Until then a finished task is said only in an open Kazma tab.",
+    },
+    "settings.push_state_no_key": {
+        "ar": "الإشعارات المدفوعة (Web Push) متوقفة: تعذّر على كازما إنشاء مفتاح الإشعارات. السبب في السجل (الإعدادات ← النظام)؛ افتح هذه الصفحة مرة أخرى بعد إصلاحه. حتى ذلك الحين يُقال انتهاء المهمة في تبويب كازما المفتوح فقط.",
+        "en": "Web Push is off: Kazma could not make its push key. The reason is in the log (Settings → System); open this page again once it is fixed. Until then a finished task is said only in an open Kazma tab.",
     },
     "settings.turn_spending_saved": {
         "ar": "تم حفظ حدود الإنفاق",
@@ -4821,12 +5277,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Archive",
     },
     "settings.bk.sync_active": {
-        "ar": "النسخ الخارجي مفعّل",
-        "en": "Offsite sync active",
+        "ar": "النسخة غير المشفرة مشغّلة",
+        "en": "Unencrypted copy on",
     },
     "settings.bk.sync_disabled": {
-        "ar": "النسخ الخارجي معطّل",
-        "en": "Offsite sync disabled",
+        "ar": "النسخة غير المشفرة متوقفة",
+        "en": "Unencrypted copy off",
     },
     "settings.bk.pick_card": {
         "ar": "اضغط بطاقة مزوّد لتختاره وجهةً للنسخ الاحتياطي، ثم اختبر واحفظ.",
@@ -4905,8 +5361,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Amazon S3 or any S3-compatible storage. Cheapest for backups.",
     },
     "settings.bk.pick_provider_first": {
-        "ar": "اختر مزوّدًا أولًا لتفعيل النسخ الخارجي أو تعطيله",
-        "en": "Select a provider first to enable/disable offsite sync",
+        "ar": "اختر مزوّدًا أولًا لتشغيل النسخة غير المشفرة أو إطفائها",
+        "en": "Select a provider first to switch the unencrypted copy on or off",
     },
     "settings.bk.test_ok": {
         "ar": "متصل",
@@ -5541,8 +5997,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Open APIs & Services, then Credentials. Choose Create credentials, then API key. Under API restrictions, choose Agent Platform API.",
     },
     "settings.hub.vertex_guide_4": {
-        "ar": "الصق المفتاح ومعرّف المشروع من منتقي المشاريع والمنطقة. المنطقة الافتراضية هي global.",
-        "en": "Paste the key, the project ID from the project picker, and the location. The location defaults to global.",
+        "ar": "الصق المفتاح ومعرّف المشروع من منتقي المشاريع والمنطقة. المنطقة الافتراضية هي global. نماذج 3.x لا تجيب إلا في global: وفي منطقة واحدة مثل us-central1 يعرض كاظمه نماذج 2.5 وحدها.",
+        "en": "Paste the key, the project ID from the project picker, and the location. The location defaults to global. The 3.x models answer only at global: in one region, such as us-central1, Kazma lists only the 2.5 models.",
     },
     "settings.hub.vertex_guide_header": {
         "ar": "يرسل كاظمه المفتاح في ترويسة Google الخاصة به نيابةً عنك.",
@@ -5774,16 +6230,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "reply anyway, emoji sets the tone",
     },
     "settings.xt.unmatched_hint": {
-        "ar": "الوضع الصارم هو الافتراضي حين تكون لديك مواضيع. ومع ذلك تستطيع الإشارة تحديد الجانب دون بطاقة: 😂/🤬/🙄/👎 = انتقد هذا المنشور، ❤️/👍 = دافع عنه (أو الكلمتان against / support). والكلمة المفتاحية <code>*</code> تجيب على كل شيء.",
-        "en": "Strict is the default once you have subjects. A mention can still set the side without a card: 😂/🤬/🙄/👎 = criticise this post, ❤️/👍 = defend it (or the words against / support). A <code>*</code> keyword still answers everything.",
+        "ar": "الإشارة التي لا تطابق موضوعًا تُكتب كموقف موضوعي. الرمز التعبيري يحدد النبرة فقط ولا يختار جانبًا. تحرير المواضيع في <a href=\"/x?tab=conversations\">استوديو إكس</a>.",
+        "en": "A mention that matches no subject is drafted as Objective. Emoji sets the tone only and does not choose a side. Edit subjects in <a href=\"/x?tab=conversations\">X Studio</a>.",
     },
     "settings.xt.use_kb": {
-        "ar": "استند في المسودات إلى المكتبة المعرفية",
-        "en": "Ground drafts in the Knowledge Base",
+        "ar": "الملاحظات تُختار على بطاقة المعلومات",
+        "en": "Notes are chosen on the Informative card",
     },
     "settings.xt.use_kb_hint": {
-        "ar": "يسحب حتى ثلاثة مقتطفات محاطة إلى المسودة كحقائق. لا تتجاوز أبدًا جانب البطاقة (مع/ضد). معطّل افتراضيًا. أدخل مكتبة في <a href=\"/knowledge\">المكتبة المعرفية</a> أولًا، ثم <strong>جرّبه</strong> — تخبرك المعاينة بعدد المقتطفات المستخدمة.",
-        "en": "Pulls up to three fenced snippets into the draft as facts. They never override the card’s against/support side. Off by default. Ingest a library on <a href=\"/knowledge\">Knowledge</a> first, then <strong>Try it</strong> — the preview says how many snippets landed.",
+        "ar": "مع وضد والموضوعي لا يبحثون في الملاحظات. موضوع المعلومات يستخدم مكتبات تلك البطاقة فقط، حتى ثمانية مقتطفات. أدخل مكتبة في <a href=\"/knowledge\">المكتبة المعرفية</a> أولًا.",
+        "en": "Support, Against, and Objective do not search notes. An Informative subject uses only the libraries chosen on that card, up to eight snippets. Ingest a library on <a href=\"/knowledge\">Knowledge</a> first.",
     },
     "settings.xt.library": {
         "ar": "المكتبة",
@@ -7292,18 +7748,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "يُحفظ كلاهما مشفّرًا في الخزنة ويظهران هكذا <code>********</code> بعد التعيين.",
         "en": "Both are stored encrypted in the vault and shown as <code>********</code> once set.",
     },
-    "settings.preset_deep": {
-        "ar": "معمّق",
-        "en": "Deep",
-    },
-    "settings.preset_research": {
-        "ar": "بحث",
-        "en": "Research",
-    },
-    "settings.preset_chat": {
-        "ar": "محادثة",
-        "en": "Chat",
-    },
     "settings.role_viewer": {
         "ar": "مشاهد",
         "en": "viewer",
@@ -8072,6 +8516,54 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لم تُحفظ تفاصيل النماذج: ",
         "en": "Model details not saved: ",
     },
+    "settings.model_details_price_head": {
+        "ar": "السعر بالدولار الأمريكي لكل مليون رمز",
+        "en": "Price in US dollars per million tokens",
+    },
+    "settings.model_details_price_input": {
+        "ar": "الإدخال: دولار لكل مليون رمز",
+        "en": "Input: US$ per million tokens",
+    },
+    "settings.model_details_price_cached": {
+        "ar": "الإدخال المخزَّن مؤقتًا: دولار لكل مليون رمز",
+        "en": "Cached input: US$ per million tokens",
+    },
+    "settings.model_details_price_cached_ph": {
+        "ar": "اختياري",
+        "en": "Optional",
+    },
+    "settings.model_details_price_output": {
+        "ar": "الإخراج: دولار لكل مليون رمز",
+        "en": "Output: US$ per million tokens",
+    },
+    "settings.model_details_price_where": {
+        "ar": "الأسعار في صفحة المزوّد. تسري على الطلبات القادمة، لا على ما سُجّل من قبل.",
+        "en": "Prices are on the provider's own pricing page. They apply to calls from now on, not to calls already recorded.",
+    },
+    "settings.model_details_price_source_owner": {
+        "ar": "سعرك",
+        "en": "your price",
+    },
+    "settings.model_details_price_source_provider": {
+        "ar": "قائمة المزوّد",
+        "en": "the provider's list",
+    },
+    "settings.model_details_price_source_catalog": {
+        "ar": "كتالوج كاظمه، بتاريخ {date}",
+        "en": "Kazma's catalog, as of {date}",
+    },
+    "settings.model_details_price_unknown_note": {
+        "ar": "لا تستطيع حدود الإنفاق اليومية بالدولار حساب تكلفة هذا النموذج، فلا تسري عليه إلا حدود الرموز.",
+        "en": "Daily dollar limits can't count this model's cost, so only token limits apply to it.",
+    },
+    "settings.model_details_price_incomplete": {
+        "ar": "السعر يحتاج إلى سعر إدخال وسعر إخراج معًا، كلٌّ منهما بالدولار الأمريكي لكل مليون رمز، من 0 حتى {max}.",
+        "en": "A price needs an input and an output price, each in US dollars per million tokens, from 0 up to {max}.",
+    },
+    "settings.model_details_every_provider": {
+        "ar": "بعض قيمك لهذا النموذج محفوظة باسمه وحده، فتسري عند كل مزوّد يقدّمه. حفظ هذا الصف يجعلها لهذا المزوّد وحده، ويُبقي لكل مزوّد آخر ما كان له.",
+        "en": "Some of your values for this model are kept under its name alone, so they apply at every provider that serves it. Saving this row makes them this provider's own; every other provider keeps what it had.",
+    },
     "settings.speech_services": {
         "ar": "خدمات الكلام",
         "en": "Speech services",
@@ -8176,10 +8668,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "ابحث في النماذج",
         "en": "Search models",
     },
-    "settings.long_task_preset": {
-        "ar": "الإعداد المسبق الافتراضي للمهام الطويلة",
-        "en": "Default long-task preset",
-    },
     "settings.accent_hex": {
         "ar": "رمز لون التمييز",
         "en": "Accent color code",
@@ -8207,5 +8695,40 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.bk.ftp_host": {
         "ar": "خادم FTP",
         "en": "FTP server",
+    },
+    # Settings' section list in groups (2026-12-04, components/settings_nav.html).
+    "settings.group_ai": {"en": "AI & models", "ar": "الذكاء الاصطناعي والنماذج"},
+    "settings.group_tools": {"en": "Tools & connections", "ar": "الأدوات والاتصالات"},
+    "settings.group_interface": {"en": "Interface", "ar": "الواجهة"},
+    "settings.group_operations": {"en": "Operations", "ar": "التشغيل"},
+    "settings.nav_picker": {"en": "Settings section", "ar": "قسم الإعدادات"},
+    # My account's session list (2026-12-04).
+    "settings.sessions_help": {
+        "en": "Where you are signed in: this device first, then the most recently used.",
+        "ar": "الأجهزة التي سجّلت الدخول منها: هذا الجهاز أولاً، ثم الأحدث استخداماً.",
+    },
+    "settings.session_this_device": {"en": "This device", "ar": "هذا الجهاز"},
+    "settings.session_device": {"en": "{browser} on {os}", "ar": "{browser} على {os}"},
+    "settings.session_unknown_device": {"en": "Unknown device", "ar": "جهاز غير معروف"},
+    "settings.session_last_active": {"en": "Active {when}", "ar": "آخر نشاط {when}"},
+    "settings.session_started": {"en": "Signed in {when}", "ar": "تسجيل الدخول {when}"},
+    "settings.session_end_label": {"en": "End the session on {device}", "ar": "إنهاء الجلسة على {device}"},
+    "settings.sessions_show_less": {"en": "Show fewer", "ar": "عرض أقل"},
+    "settings.sessions_show_more.zero": {"en": "Show {n} more sessions", "ar": "لا جلسات أخرى"},
+    "settings.sessions_show_more.one": {"en": "Show {n} more session", "ar": "عرض جلسة أخرى"},
+    "settings.sessions_show_more.two": {"en": "Show {n} more sessions", "ar": "عرض جلستين أخريين"},
+    "settings.sessions_show_more.few": {"en": "Show {n} more sessions", "ar": "عرض {n} جلسات أخرى"},
+    "settings.sessions_show_more.many": {"en": "Show {n} more sessions", "ar": "عرض {n} جلسةً أخرى"},
+    "settings.sessions_show_more.other": {"en": "Show {n} more sessions", "ar": "عرض {n} جلسة أخرى"},
+    # A vault pointer written where the settings store did not put it
+    # (config_store.ForeignVaultPointer), and one in an MCP server's
+    # configuration that is not an MCP server's own (mcp.secrets.resolve).
+    "settings.vault_pointer_refused": {
+        "ar": "لا يمكن أن تبدأ قيمة هنا بـ vault://.",
+        "en": "A value here cannot start with vault://.",
+    },
+    "settings.mcp_foreign_pointer": {
+        "ar": "خادم MCP «{server}»: الحقل «{field}» يشير إلى سرّ في خزنة Kazma ليس من أسرار خوادم MCP نفسها، فلا يُرسَل. أدخل المفتاح نفسه.",
+        "en": "MCP server '{server}': its field '{field}' names a secret in Kazma's vault that is not one of the MCP servers' own, so it is not sent. Enter the key itself.",
     },
 }

@@ -84,7 +84,7 @@ Legacy deep-links: `?tab=embedder` → Memory (scroll to embedder); `?tab=connec
 > below is pinned the same way (`835ad14087e140460703cf0fae09f97d469d65c2`).
 
 > **Standard or Light (2026-12):** two local models are offered by name in
-> **Settings → Memory → Model size** (setup will offer them too). **Standard** is
+> **Settings → Memory → Model size**, and setup asks on a new install. **Standard** is
 > `BAAI/bge-m3`, the model every install has used, and the better one.
 > **Light** is `ibm-granite/granite-embedding-97m-multilingual-r2` (97M
 > parameters, 384 dimensions, Apache-2.0), for a PC with little memory: it
@@ -94,7 +94,11 @@ Legacy deep-links: `?tab=embedder` → Memory (scroll to embedder); `?tab=connec
 > and Arabic, are in `docs/plans/EMBEDDER_LIGHT_2026-12.md`. The page suggests
 > a size from the machine (Light below 8 GB of memory, or with no graphics card
 > the model can use and fewer than four cores) and says why; it never switches
-> by itself. A switch is the ordinary `embedding.*` setting and applies after a
+> by itself. Setup (`kazma setup install --memory-model standard|light`,
+> `setup.cmd -MemoryModel`, `setup.sh --memory-model`, the Windows installer's
+> page, the /setup guide) says the same in English and Arabic and asks once;
+> Enter takes the suggestion, an install that asks nothing keeps Standard, and
+> a model chosen before is kept. A switch is the ordinary `embedding.*` setting and applies after a
 > restart; a rebuild pressed before the restart is refused (it would re-embed
 > with the old model). Then every stored memory is re-embedded (press
 > **Rebuild embeddings**, or the maintenance pass moves them over a few at a
@@ -102,7 +106,9 @@ Legacy deep-links: `?tab=embedder` → Memory (scroll to embedder); `?tab=connec
 > Library's meaning search is off until it has re-embedded its documents, and
 > a pgvector table keeps the old size until Settings names a new one. Topic
 > drift, the entity merge and the roll-ups' bar floor read their values on the
-> running model's similarity scale (`embedder._SIMILARITY_SCALES`).
+> running model's scale: the entity merge and the roll-ups on its similarity
+> scale (`embedder._SIMILARITY_SCALES`), topic drift on its own measured one
+> (`embedder._DISTANCE_SCALES`).
 
 ---
 
@@ -589,6 +595,40 @@ You decide what Kazma keeps:
   value, their vector and their edit history, wherever a copy was kept: the
   fact archive, the record of changes to facts, a turn still waiting to be
   processed, the search index. The chat itself stays as it is.
+- **A turn with a file, from before December 2026.** Such a turn was
+  remembered twice: once with the file's text, once as the chat shows it
+  ("[Attached file: cv.txt]"), and forgetting one left the other. A
+  one-time maintenance sweep ("memory old file copies") ties each copy to
+  its message in the chat: **Forget** on either now removes both, and a copy
+  of a turn you had already forgotten is forgotten now. A copy it cannot tie
+  to one message for certain (the chat was deleted or edited, the same
+  message and file were sent twice) is left as it is, and the sweep's log
+  counts it with the reason; forget it from the Memory page like any other.
+  A turn you steered while it ran (`/steer`) was remembered the same way --
+  the question with your steer, the question alone, and in a chat app the
+  steer on its own -- and the same sweep ties those copies together.
+- **What older forgets missed, before December 2026.** Until every turn had
+  its own id, a turn was named by its place in the chat, and the chat could
+  count one turn two ways (after a long chat was trimmed, a "continue", or a
+  message that was only a file). Three things followed, and a one-time
+  maintenance sweep ("memory old turn damage") goes through each:
+  - a turn you forgot could come back from the chat's history: it is
+    forgotten again wherever the records show you forgot it after you said
+    it -- a question you asked twice and forgot once keeps the other ask;
+  - what a chat said while "Don't remember this chat" was on came back when
+    you let the chat back in: it is forgotten again where the records show
+    the chat was kept out when it was said;
+  - forgetting one turn could empty the facts of another turn of the chat.
+    What they said is gone and is not made up; the sweep counts them and
+    lists them in its log. One setting lets Kazma read those turns again to
+    learn their facts anew: `relearn_emptied_facts: true` under `memory:` /
+    `v2:` in `kazma.yaml` (the stored setting
+    `memory.v2.relearn_emptied_facts`). It is off by default, and each turn
+    read again is one model call.
+  Whatever it cannot prove -- a keep-out from before Kazma kept records of
+  them, a forget that could have been either of two turns, or a turn whose
+  forget would also reach another turn's facts -- it leaves as it is and lists
+  in its log; forget it from the Memory page like any other.
 - **Ask in chat.** "Forget my codeword" ends the fact and forgets the part of
   the conversation it came from, as **Forget** on the Memory page does --
   otherwise recall would find that turn and the next turn would learn the
@@ -597,17 +637,19 @@ You decide what Kazma keeps:
   number), every memory that repeats it is forgotten too, Kazma's own earlier
   answers quoting it included; a plain word such as a city is not swept.
   "Forget everything that mentions BLUE-HERON-42" forgets every memory of a
-  conversation and every current fact that holds that text (four characters
-  at least; Latin letters in any case), not only the few a memory search
+  conversation and every current fact that holds that text as whole words
+  (three letters at least; Latin letters in any case), not only the few a memory search
   shows, and removes every lesson Kazma wrote for itself that holds it. Each
   of these asks for your approval first, and the message in which you ask to
   forget is not remembered either. A fact that had already ended keeps its
   value in the fact history.
 - **Don't remember a chat.** In the chat list, a chat's menu has
   **Memory...**: turn it off and Kazma remembers nothing new from that chat
-  and forgets what it already remembered from it. In Telegram, Discord or
-  Slack, send `/memory off` (and `/memory on` to start again). `/memory`
-  says whether the chat is remembered.
+  and forgets what it already remembered from it. It does not use its
+  memory there either: no memories or past chats are recalled into that
+  chat. In Telegram, Discord or Slack, send `/memory off` (and
+  `/memory on` to start again). `/memory` says whether the chat is
+  remembered.
 - **Deleting a chat keeps what Kazma learned from it**, unless you tick
   **Also forget what Kazma learned from this chat** in the delete dialog:
   then the chat's memories and facts are forgotten before it is deleted.
@@ -660,10 +702,28 @@ came from.
 **"Forget everything that mentions ..."** reads every place memory keeps
 text: conversations, facts (current, ended or archived), weekly summaries,
 entities and their groupings, changes waiting for you, work still queued and
-Kazma's lessons for itself. It matches in any case and folds Arabic spelling
-the way search does (ة and ه, أ and ا, with or without vowel marks). "About
-me" is your own text: Kazma tells you when it holds the words and never
-edits it. Forgetting a turn or a chat also takes back the lessons it taught.
+Kazma's lessons for itself. By default it forgets the words exactly as you
+wrote them -- with or without vowel marks, أ as ا -- and nothing else. Before
+you approve, the card lists every other form your memory holds, each with how
+much it would forget and what kind of form it is: for "سام", "بسام" and "وسام"
+(a prefix, or another name); for "عمر", "بعمر" and "العمر" ("at the age of",
+"the age"); for "Will", "will" and a "Will" that starts a sentence; "علی"
+with the Persian ya, "عبدالله" written joined, "@omar_99", and the name in
+the other alphabet. The web card shows up to three examples of each form,
+the words you typed included, read from your memory when you open it, so you
+see where a form is another word; a chat app's card lists the forms and counts, and the examples
+are on the web card. When a chat app's card cannot list every form you would
+forget, it says so and asks you to narrow the request or answer on the web.
+Each memory forgotten takes with it the facts Kazma learned from that message.
+To forget other forms, deny and tell Kazma which ones:
+it asks again with them. If your memory changes before you approve, Kazma
+shows the card again instead of forgetting something you did not see. A
+fact it forgets is not learned again from the message that taught it. In a
+shared space you forget your own messages and the facts about you; the
+space's owner can forget the rest. A text needs three letters (or digits)
+in either language. "About me" is your own text: Kazma tells you when it
+holds the words and never edits it. Forgetting a turn or a chat also takes
+back the lessons it taught.
 
 ## Bring your history {#bring-your-history}
 
@@ -759,7 +819,8 @@ change itself; you do, by saying it in your own words or with the buttons.
 In Telegram, Discord, Slack and WhatsApp, `/memory changes` lists them with
 a short id, and `/memory undo`, `/memory confirm` or `/memory dismiss` with
 that id decides one. Through the API, an operator's API token may confirm
-one too: it can already edit your facts directly. If a reply fails, the note
+one too while Spaces is off: it can already edit your facts directly (with
+Spaces on, only your own sign-in or an admin token). If a reply fails, the note
 is not used up; the next reply tells it.
 
 A question you leave unanswered is let go after 30 days. Forgetting the

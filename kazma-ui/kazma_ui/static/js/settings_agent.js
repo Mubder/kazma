@@ -605,6 +605,27 @@
             this.chatReasoningSaving = false;
         },
 
+        async saveShowThinking() {
+            this.showThinkingSaving = true;
+            try {
+                await window.kazmaSave('/api/settings/single', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        key: 'agent.show_thinking',
+                        value: !!this.showThinking,
+                        category: 'agent',
+                    }),
+                });
+                showToast(_k('settings.show_thinking_saved', 'Thinking display saved'), 'success');
+            } catch (e) {
+                // Not saved: the switch shows what is stored.
+                this.showThinking = !this.showThinking;
+                showToast(e.message || _k('settings.agentjs.save_failed_2', 'Save failed'), 'error');
+            }
+            this.showThinkingSaving = false;
+        },
+
         async loadProxy() {
             try {
                 const data = await this._fetch('/api/settings/proxy');
@@ -769,13 +790,7 @@
                 }
                 if (data.rebuild) this.embedderRebuildStatus = { state: 'idle', model: '', total: 0, done: 0, error: null, ...data.rebuild };
                 if (this.embedderRebuildStatus.state === 'running') this.startEmbedderRebuildPoll();
-                this.embedderProfiles = Array.isArray(data.profiles) ? data.profiles : [];
-                this.embedderSuggestion = data.suggestion || null;
-                this.embedderPgvectorTable = data.pgvector_table || '';
-                // The size saved (waiting for a restart) or in use stays
-                // picked; a model of the operator's own picks neither
-                // (nothing switches until they choose).
-                this.embedderProfileChoice = this.embedderSavedProfile() || this.embedderCurrentProfile();
+                // Standard or Light is the shared picker's (memory_model.js).
             } catch (e) {
                 console.error('[Settings] Failed to load embedder status:', e);
             }
@@ -786,144 +801,6 @@
             return _k('settings.embedder_rebuild_restart_first',
                 '{saved} is saved, but {running} is still running. Restart the server first, then rebuild: a rebuild now would re-embed with the old model.',
                 { saved: (data && data.saved) || '', running: (data && data.running) || '' });
-        },
-
-        /** The profile this server runs ('standard' / 'light'), '' for a model of the operator's own. */
-        embedderCurrentProfile() {
-            const cur = (this.embedderProfiles || []).find(p => p.current);
-            return cur ? cur.name : '';
-        },
-
-        /** The profile saved and waiting for the restart, '' when none waits. */
-        embedderSavedProfile() {
-            const saved = (this.embedderProfiles || []).find(p => p.saved);
-            return saved ? saved.name : '';
-        },
-
-        /** The size the next start runs: the one saved, else the one running. */
-        embedderNextProfile() {
-            return this.embedderSavedProfile() || this.embedderCurrentProfile();
-        },
-
-        embedderProfileName(name) {
-            return name === 'light'
-                ? _k('settings.embedder_profile_light', 'Light (for smaller PCs)')
-                : _k('settings.embedder_profile_standard', 'Standard (best quality)');
-        },
-
-        /** Gigabytes as the report prints them: one decimal from 1 GB, two below (0.22). */
-        _embedderGb(n) {
-            const value = Number(n) || 0;
-            const fmt = window.KazmaFormat;
-            const size = fmt ? fmt.number(value, { maximumFractionDigits: value >= 1 ? 1 : 2 }) : String(n);
-            return _k('settings.embedder_gb', '{size} GB', { size: size });
-        },
-
-        /** "About 2.5 GB of memory, 2.3 GB to download": measured, not a card's figure. */
-        embedderProfileCost(p) {
-            return _k('settings.embedder_profile_cost', 'About {ram} of memory, {disk} to download.',
-                { ram: this._embedderGb(p.ram_gb), disk: this._embedderGb(p.disk_gb) });
-        },
-
-        embedderProfileWhat(p) {
-            return p.name === 'light'
-                ? _k('settings.embedder_profile_light_what', 'For a PC with little memory. It finds somewhat fewer memories than Standard, most of all in Arabic, and shows more unrelated ones beside them.')
-                : _k('settings.embedder_profile_standard_what', 'The model Kazma has used so far: the best at finding memories, in English and in Arabic.');
-        },
-
-        /** The machine's suggestion, and why, in the page's language. */
-        embedderSuggestionText() {
-            const s = this.embedderSuggestion;
-            if (!s) return '';
-            const name = this.embedderProfileName(s.profile);
-            const vars = { name: name, ram: this._embedderGb(s.ram_gb), need: this._embedderGb(s.standard_ram_gb),
-                           cores: window.KazmaFormat ? window.KazmaFormat.number(s.cpu_count || 0) : String(s.cpu_count || 0) };
-            if (s.reason === 'low_ram') {
-                return _k('settings.embedder_suggest_low_ram', 'Suggested for this PC: {name}. It has {ram} of memory, and the standard model needs about {need} of it.', vars);
-            }
-            if (s.reason === 'no_gpu_few_cores') {
-                return _k('settings.embedder_suggest_no_gpu_few_cores', 'Suggested for this PC: {name}. It has no graphics card the model can use, and its processor core count is {cores}, so the standard model would be slow here.', vars);
-            }
-            if (s.reason === 'enough') {
-                return _k('settings.embedder_suggest_enough', 'Suggested for this PC: {name}. It has {ram} of memory, enough for the standard model.', vars);
-            }
-            return _k('settings.embedder_suggest_unknown', "This PC's memory could not be read, so nothing is suggested: Standard is the default.", vars);
-        },
-
-        /** A duration in the page's language: Intl's own unit words, never an English one glued on. */
-        _embedderDuration(seconds) {
-            const s = Math.max(1, Math.round(Number(seconds) || 0));
-            const minutes = Math.round(s / 60);
-            const value = minutes >= 1 ? minutes : s;
-            const opts = { style: 'unit', unit: minutes >= 1 ? 'minute' : 'second', unitDisplay: 'long' };
-            const fmt = window.KazmaFormat;
-            if (fmt) return fmt.number(value, opts);
-            return new Intl.NumberFormat(window.KAZMA_LANG || 'en', opts).format(value);
-        },
-
-        /** What switching to the picked size does, said before the switch: one line a consequence. */
-        embedderSwitchWarning() {
-            const p = (this.embedderProfiles || []).find(x => x.name === this.embedderProfileChoice);
-            if (!p) return [];
-            const fmt = window.KazmaFormat;
-            const lines = [];
-            if (p.rebuild_rows === 0) {
-                lines.push(_k('settings.embedder_switch_nothing_stored', 'No memory is stored with another model, so nothing needs re-embedding. The new model is used after a restart.'));
-            } else if (p.rebuild_rows == null) {
-                lines.push(_k('settings.embedder_switch_rows_unknown', 'Switching re-embeds every stored memory with the new model; how many could not be counted. Until a memory is re-embedded, Kazma finds it by its words only.'));
-            } else {
-                lines.push(_k('settings.embedder_switch_warning',
-                    'Switching re-embeds every stored memory with the new model ({rows}): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only.',
-                    { rows: window.kazmaCount('settings.embedder_rows_here', p.rebuild_rows,
-                                             { n: fmt ? fmt.number(p.rebuild_rows) : String(p.rebuild_rows) }),
-                      time: this._embedderDuration(p.rebuild_s) }));
-            }
-            lines.push(_k('settings.embedder_switch_restart',
-                'The switch applies after a restart; then press Rebuild embeddings, or maintenance moves the memories over a few at a time. A rebuild before the restart is refused: it would re-embed with the old model.'));
-            if (p.downloaded === false) {
-                lines.push(_k('settings.embedder_switch_download',
-                    'The new model is not on this PC yet: the first start after the switch downloads it ({disk}), and meaning search waits until it has.',
-                    { disk: this._embedderGb(p.disk_gb) }));
-            }
-            lines.push(_k('settings.embedder_switch_knowledge',
-                "The Knowledge Library starts its documents over in the new model's space: its meaning search is off until it has re-embedded them, which it does on its own."));
-            if (this.embedderPgvectorTable) {
-                lines.push(_k('settings.embedder_switch_pgvector',
-                    "Memory's vectors in Postgres (the pgvector table {table}) keep the old size, so remote vector search stops (dimension mismatch) until Settings → Memory names a new table and the memories are rebuilt.",
-                    { table: this.embedderPgvectorTable }));
-            }
-            return lines;
-        },
-
-        /** Save the picked size: its model and dimension, the same embedding.* keys. Never silent. */
-        async switchEmbedderProfile() {
-            const name = this.embedderProfileChoice;
-            if (!name || name === this.embedderNextProfile()) return;
-            const ok = await window.kazmaConfirm({
-                title: _k('settings.embedder_switch_title', 'Switch to {name}?', { name: this.embedderProfileName(name) }),
-                message: this.embedderSwitchWarning().join(' '),
-                confirmText: _k('settings.embedder_switch_confirm', 'Switch'),
-                danger: true,
-            });
-            if (!ok) return;
-            this.embedderProfileSaving = true;
-            try {
-                const resp = await fetch('/api/settings/embedder', {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-                    body: JSON.stringify({ profile: name }),
-                });
-                const data = await resp.json();
-                if (!resp.ok || data.status === 'error' || data.ok === false) {
-                    showToast(data.error || _k('settings.agentjs.save_failed_2', 'Save failed'), 'error');
-                } else {
-                    showToast(_k('settings.embedder_switch_saved', 'Saved. Restart the server to use the new model, then press Rebuild embeddings to re-embed the memories.'), 'success');
-                    this.loadEmbedder();
-                }
-            } catch (e) {
-                showToast(_k('settings.agentjs.save_failed', 'Save failed: ') + e.message, 'error');
-            }
-            this.embedderProfileSaving = false;
         },
 
         applyEmbedderPreset() {
@@ -952,6 +829,8 @@
                 } else {
                     showToast(_k('settings.agentjs.embedder_settings_saved_restart_the', 'Embedder settings saved. Restart the server to apply.'), 'success');
                     this.loadEmbedder();
+                    // The size picker above reads the saved model again.
+                    if (typeof window.CustomEvent === 'function') window.dispatchEvent(new window.CustomEvent('kazma-embedder-saved'));
                 }
             } catch (e) {
                 showToast(_k('settings.agentjs.save_failed', 'Save failed: ') + e.message, 'error');
@@ -1057,6 +936,10 @@
             } catch (e) {
                 console.error('[Settings] Failed to load turn notification setting:', e);
             }
+            // Push to closed tabs and phones: said as it is, with how to turn
+            // it on (2026-12). Unread, nothing is said.
+            const push = await this._fetch('/api/push/vapid-public-key');
+            this.pushState = push && typeof push.state === 'string' ? push.state : '';
         },
 
         async saveTurnNotify() {

@@ -189,21 +189,21 @@ Feed it to whatever your organisation already uses. For a quick look:
 # Component count and licences
 python - <<'PY'
 import json
-d = json.load(open("kazma-0.21.2.cdx.json", encoding="utf-8"))
+d = json.load(open("kazma-0.22.0.cdx.json", encoding="utf-8"))
 comps = d.get("components") or []
 print(f"{len(comps)} components, CycloneDX {d['specVersion']}")
 PY
 
 # Known vulnerabilities, via any CycloneDX-aware scanner
-grype sbom:kazma-0.21.2.cdx.json
-trivy sbom kazma-0.21.2.cdx.json
+grype sbom:kazma-0.22.0.cdx.json
+trivy sbom kazma-0.22.0.cdx.json
 ```
 
 ---
 
 ## Rebuilding what is vendored
 
-Three third-party assets are committed rather than fetched, because the UI must
+Four third-party assets are committed rather than fetched, because the UI must
 render on a box with no route to the internet:
 
 - **CodeMirror 5** (MIT) — `kazma-ui/kazma_ui/static/vendor/codemirror/`.
@@ -216,6 +216,12 @@ render on a box with no route to the internet:
   each file are in `vendored.json` beside it. It was loaded from a CDN,
   unpinned, until 2026-11-11.
 - **IBM Plex Sans Arabic** (OFL) — `kazma-ui/kazma_ui/static/fonts/`.
+- **IBM Plex Mono** (OFL, the same licence text as `OFL-IBM-Plex.txt`) —
+  `kazma-ui/kazma_ui/static/fonts/IBMPlexMono-{Regular,Bold}.woff2`, the web UI's
+  code face, unchanged from IBM's repository (`github.com/IBM/plex`,
+  `packages/plex-mono/fonts/complete/woff2`, taken 2026-12-11; git blob
+  `8bdb4c4b3f8f` Regular, `6200c4928ec2` Bold). `tests/test_ui_font_stacks.py`
+  fails the build if a face the stylesheets name is not shipped.
 
 `tests/test_editor_assets_offline.py` fails the build if any template starts
 loading remote script or stylesheets again, `tests/test_vendor_livekit.py` if

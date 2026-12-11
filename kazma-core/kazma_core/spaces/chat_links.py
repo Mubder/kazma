@@ -84,6 +84,7 @@ __all__ = [
     "address_of",
     "address_revoked",
     "adopt_owner_ids",
+    "chats_of_link",
     "is_their_address",
     "known_owner_ids",
     "link_refusal",
@@ -816,6 +817,13 @@ def _chats_of(link: dict[str, Any]) -> set[str]:
     if uid and plat in ("telegram", "whatsapp"):
         out.add(f"{plat}:{uid}")
     return out
+
+
+def chats_of_link(link: dict[str, Any]) -> set[str]:
+    """Every chat (``<platform>:<chat>``) a link's replies go to, linked now
+    or unlinked (an ``unlinked`` entry has the same fields): what waits for
+    that chat-app account is found by them. Pure."""
+    return _chats_of(link)
 
 
 def _revoked_chats(reg: dict[str, Any], enabled: frozenset[str]) -> frozenset[str]:

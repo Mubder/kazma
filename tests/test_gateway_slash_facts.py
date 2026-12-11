@@ -112,7 +112,7 @@ async def test_cost_says_when_no_price_is_known(ledger):
                            cost_usd=0.0, priced=False)
     reply = await _answer("/cost")
     assert "Session cost: unknown (1,000 tokens, 1 model call)" in reply
-    assert "had no known price" in reply and "Model prices" in reply
+    assert "had no known price" in reply and "Model details" in reply
     assert "$0.0000" not in reply
 
 

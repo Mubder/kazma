@@ -8,7 +8,11 @@
     owner's for a thread from before Spaces (N19); `thread_refusal` and
     `require_thread` refuse work bound to another space. Work that bound
     nothing (a sweep, the start pass) acts for the thread and is not
-    refused. A new store or reader keyed by thread asks them.
+    refused. A new store or reader keyed by thread asks them. A store that
+    takes a chat's keys from its caller (the steps, the task record; a
+    forget, a delete, a clear) holds them itself through
+    `threads.keys_of_space`, and the memory queue keeps to its payload's
+    tenant (2026-12, section 15 I; `tests/test_forget_store_space_gates.py`).
   - **Checkpoints** (`kazma_gateway/stores/checkpoint.py`, `_open`): once
     enforced the saver is the THREAD's, whoever asks: a read of another
     space's thread is "no checkpoints", a write raises
@@ -16,10 +20,28 @@
     table, and a listing or a clear goes thread by thread
     (`_filters_by_thread`). Not enforced: the bound tenant's saver, as
     before.
+    **A refused read warns only for a real crossing** (`_read_crosses`; the
+    many-spaces soak S4-09, 2026-12-04: a member's new chat has no record
+    until its first turn, so the reads its request makes before that turn
+    were refused as the owner's thread, N19, and logged "a read of thread
+    ... was refused: it is another space's" 556 times in 28 minutes): a
+    thread recorded in another space, or one with no record whose home holds
+    state (the owner's chat from before Spaces), warns; one with neither is a
+    new chat and is said at DEBUG; a home that cannot be read warns. The read
+    is refused either way. Gate: `tests/test_checkpoint_refusal_warns_only_across.py`
+    (the old rule, every refusal warns, as the control).
     On one shared table a listing is held to the space's threads by its own
     statement, before its limit, and a listing or a clear asks the record
     store once (`threads.space_threads`: the owner's space is every thread
     no other space recorded, N19).
+    A listing or a clear that names no thread is for the space
+    `row_work.listing_space` answers (the door said: a declared space, the
+    bound scope, or the install's; else the bound tenant): nothing said
+    raises `NoSpaceBound`, never the owner's (S1-02, a `PROBES` entry). The
+    install's door lists every space's file on SQLite (a start's scan of cut
+    turns, `turn_resume`), every row on Postgres; the Dashboard's list and
+    its clear of every chat are a space's act and refuse the install's door
+    (`tests/test_checkpoint_listing_names_a_space.py`).
   - **Time Travel** steps are kept by id alone. Restore and fork ask
     `thread_rewind._in_this_space`, and a fork's thread is recorded
     (`threads.record_new_thread`) before anything is written under it. A
@@ -43,8 +65,12 @@
     `space_binding.space_for_socket` checks membership at the handshake of
     `/ws/chat/{session_id}` and `/ws/voice` (close 4003 with the refusal's
     code) and `space_binding.bound_to` binds it. A live-voice room is its
-    space's (`routes_voice._livekit_room`: the owner's keeps its name), and
-    so is an A2A task or conversation (`a2a_api.py`).
+    person's, in one space, for one chat (`routes_voice._livekit_room`: a
+    digest of the space, the asker and the chat, the owner's space too, since
+    2026-12; the participant is the asker, the token joins for five minutes
+    and `mint_livekit_token` refuses a name it would change; gate
+    `tests/test_livekit_rooms.py`); an A2A task or conversation is its
+    space's (`a2a_api.py`).
   - **Messages name their author.** `reply_sink.authored` stamps `author`
     (the bound account) on a user's row; history and the `user_message`
     frame add `author_name` for another member only where Spaces is
@@ -167,7 +193,7 @@
   - **Reading**: on every install the supervisor adds a turn's lessons at
     its first step, one current fenced copy (§11): the one Soul, or once
     enforced the lessons of `space_of_state(state)`.
-  - **Forgetting**: `forget_text` and `forget_lessons_from` take the
+  - **Forgetting**: `lesson_items`, `forget_lessons` and `forget_lessons_from` take the
     tenant; with none (Kazma's own replay) they read every Soul.
   - **A held lesson** (`mint_soul_commitment(space=)`) is a commitment of
     its space; the confirm queue's routes act only on a `soul_delta`

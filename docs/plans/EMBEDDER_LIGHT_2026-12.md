@@ -13,8 +13,10 @@ PC can't handle this one". Kazma now names two local models:
 
 Nothing changed for an existing install: the default stays bge-m3, and a
 model changes only when its operator picks the other size (Settings ->
-Memory -> Model size; setup will ask on a new install, once the setup paths
-are built). This report is the
+Memory -> Model size, and setup asks on a new install: `kazma setup
+install`, setup.cmd and setup.sh, the Windows installer's page and the /setup
+guide each say what each size costs and loses and which suits the PC, and an
+install that asks nothing keeps Standard). This report is the
 measurement behind the pick: five small candidates on Kazma's own memory
 benchmarks and on LongMemEval's dev and English/Arabic parallel sets, every
 number next to bge-m3's, with what Light loses.
@@ -387,6 +389,19 @@ cache.
   why, in English and Arabic. On Windows, Kazma's PyTorch is the CPU build,
   so a graphics card there does not count. Nothing switches until the
   operator confirms.
+- **Setup asks once, with one paragraph** (2026-12-02). `kazma setup
+  install` (`--memory-model standard|light`), setup.cmd (`-MemoryModel`),
+  setup.sh (`--memory-model`), the Windows installer's page and the /setup
+  guide's step each say the same paragraph in English and Arabic
+  (`embedding_profiles.EXPLANATION`): each model's RAM and download, that
+  Light finds somewhat fewer memories, most of all in Arabic, and shows more
+  unrelated ones, this PC's suggestion and why, and where to change it later.
+  Enter takes the suggestion; an install that asks nothing (`-y`, a silent
+  installer) keeps Standard unless the flag says Light; a model chosen before
+  (a saved setting, `KAZMA_EMBED_MODEL`, or memories already embedded) is
+  kept and never replaced by setup. The meaning-search part downloads the
+  model chosen. The installer suggests by the same rule, from Windows' own
+  count of the RAM and the cores.
 - **A switch says what it costs first.** Settings -> Memory -> Model size
   shows each size's measured RAM and download, the one running, a size saved
   and waiting for the restart, and before a switch: how many memories it
@@ -428,22 +443,31 @@ at 0.52: its scale is narrower by a = 2.60 (the calibration of section 2,
 from its own vectors). Values set on bge-m3's scale mean something else on
 it. Three outside recall were measured both ways
 (`scripts/embedder_compare.py thresholds`) and now read on the running
-model's scale through that one number (`embedder._SIMILARITY_SCALES`; 1 for
-bge-m3, so nothing changes for Standard):
+model's scale (1 for bge-m3, so nothing changes for Standard). The entity
+merge and the roll-ups' floor read the similarity scale
+(`embedder._SIMILARITY_SCALES`, 2.60). Topic drift reads its own,
+measured where it acts (`embedder._DISTANCE_SCALES`, 2.20): two messages
+of a conversation sit elsewhere on Light's scale than unrelated memories
+do (median distance 0.29 against bge-m3's 0.64), and the one similarity
+number over-corrected it, to 98-100 % of pairs flagged against bge-m3's
+86-94 % (the 7c0449138 review). 0.2496 is the distance at which Light
+flags as many of the 450 pairs below as bge-m3 does at 0.55 (89.8 %),
+fitted on these same pairs, so the "all pairs" share matches by
+construction and each set shows how close it comes:
 
 | Value (bge-m3's) | bge-m3 | Light at bge-m3's value | Light on its scale |
 |---|---|---|---|
-| Topic shift at cosine distance 0.55 (`agent/topic_drift.py`), the benchmark's user messages through the product's gates: a shift flagged, same session EN / AR (177 / 69 pairs) | 86 / 90 % | 0 / 0 % | 98 / 100 % (at 0.21) |
-| ... another session's message EN / AR (125 / 79 pairs) | 94 / 91 % | 0 / 0 % | 99 / 97 % |
+| Topic shift at cosine distance 0.55 (`agent/topic_drift.py`), the benchmark's user messages through the product's gates: a shift flagged, same session EN / AR (177 / 69 pairs) | 86 / 90 % | 0 / 0 % | 90 / 88 % at 0.25 (98 / 100 % at the similarity scale's 0.21) |
+| ... another session's message EN / AR (125 / 79 pairs) | 94 / 91 % | 0 / 0 % | 91 / 89 % (99 / 97 %) |
 | Entity merged below L2 0.12 (`entity_resolution.py`): false merges among 945 pairs of the benchmark's 44 different names | 0 | 0 (nearest 0.27) | 0 (at 0.075) |
-| Roll-up project bar floor 0.65 (`topic_rollups.py`), 144 weekly summaries (bar = the 90th percentile of pairs, at least the floor): groups / projects of 3 weeks / the 11 half-marathon weeks | 73 / 15 / one project of 11 | 23 / 15 / one project of 14 (3 other weeks in it: Sami's introduction, the Lisbon trip, the passport renewal) | 84 / 11 / one project of 11 (at 0.865) |
+| Roll-up project bar floor 0.65 (`topic_rollups.py`), 144 weekly summaries (bar = the 90th percentile of pairs, at least the floor): groups / projects of 3 weeks / the group holding the 11 half-marathon weeks | 73 / 15 / 11 weeks, all of them training | 23 / 15 / 14 weeks, 3 of them about something else | 84 / 11 / 11 weeks, all of them training (at 0.865) |
 | ... the first 19 summaries (fewer than 20: the bar is the floor) | 17 groups | 1 group (all 19) | 15 groups |
 
 What it changes: at bge-m3's values the Light model never finds a topic
 shift (the soft reset never fires), and its roll-ups lump weeks together
 (in a small store, every week in one group). On its own scale it behaves as
-bge-m3 does: topic shifts flagged about as often (a little more), the
-half-marathon weeks one project of exactly 11, no false entity merge (its
+bge-m3 does: topic shifts flagged about as often (88-91 % against 86-94 %),
+the half-marathon weeks one project of exactly 11, no false entity merge (its
 merge bar is stricter: 0.075). Neither model separates a topic change from
 none well on these messages (bge-m3 86-94 %, either way): the drift check
 is broad with both, and its gates (length, check-ins, content words) do most

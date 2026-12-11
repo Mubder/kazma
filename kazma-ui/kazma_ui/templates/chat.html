@@ -12,12 +12,14 @@
 {% endblock %}
 
 {% block content %}
+{% from "components/col_resizer.html" import col_resizer with context %}
 <script id="kazma-command-catalog" type="application/json">{{ command_catalog|tojson }}</script>
 {# data-s / data-new: what this page was asked for. A soft navigation runs the
    page script before it pushes the new address (chat.js). #}
 <div class="chat-container" id="chat-root" data-s="{{ request.query_params.get('s', '') | e }}"
      data-new="{{ '1' if request.query_params.get('new') == '1' else '' }}"
-     data-development="{{ '1' if development_here is defined and development_here() else '' }}">
+     data-development="{{ '1' if development_here is defined and development_here() else '' }}"
+     data-show-thinking="{{ '1' if show_thinking else '' }}">
 <div class="setup-wall" id="setup-wall"
      x-data="setupWall()"
      x-cloak
@@ -33,16 +35,21 @@
        @click="closeMobileChatSidebar()" x-cloak></div>
 
   <!-- ── Session Sidebar (slide-in drawer on mobile) ── -->
-  <aside class="chat-sidebar" :class="{ 'mobile-open': mobileChatSidebarOpen }">
+  <aside class="chat-sidebar" data-col-panel="chat-sessions" :class="{ 'mobile-open': mobileChatSidebarOpen }">
     <div class="chat-sidebar-header">
       <h3 class="sessions-heading"><span id="sessions-title">{{ t('chat.sessions') }}</span>
         <span id="session-count" class="session-count"></span>
       </h3>
-      <button id="new-session-btn" class="btn btn-sm sessions-new-btn" title="{{ t('chat.new_session') }} (Ctrl+N)">{{ t('chat.new_session') }}</button>
     </div>
-    <div class="session-search-wrapper">
-      <input type="text" id="session-search" class="form-input session-search-input" aria-label="{{ t('chat.search_sessions') }}" placeholder="{{ t('chat.search_sessions') }}">
-    </div>
+    {# One search and one New Chat (owner, 10 Dec): both live in the header.
+       What the header search (Ctrl K) is asked also narrows this list; the
+       chip says so and its "x" clears it. chat.js fills and shows it. #}
+    <button type="button" id="session-filter" class="session-filter" hidden
+            title="{{ t('chat.session_filter_clear') }}" aria-label="{{ t('chat.session_filter_clear') }}">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <bdi class="session-filter-text" dir="auto"></bdi>
+      <span class="session-filter-x" aria-hidden="true">&times;</span>
+    </button>
     <div id="session-list" class="session-list">
       <div class="session-empty">{{ t('chat.loading_sessions') }}</div>
     </div>
@@ -54,6 +61,7 @@
       </span>
     </div>
   </aside>
+  {{ col_resizer('chat-sessions', 'col-resizer-edge') }}
 
   <!-- ── Chat Main ── -->
   <main class="chat-main">
@@ -103,10 +111,31 @@
                   <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
               </svg>
           </button>
-          <label for="model-selector" class="composer-model-label">{{ t('chat.model') }}</label>
-          <select id="model-selector" class="form-select composer-model-select">
+          {# The model picker (owner's UI note 3, 10 Dec): a button naming the
+             provider and the model, with a menu grouped by provider. The
+             select stays as the one place the choice is kept (chat.js reads
+             and writes it); it is out of sight and out of the tab order. #}
+          <span class="composer-model-label" aria-hidden="true">{{ t('chat.model') }}</span>
+          <select id="model-selector" class="form-select composer-model-select is-backing" aria-hidden="true" tabindex="-1"
+                  aria-label="{{ t('chat.model') }}">
             <option value="">{{ t('chat.loading_models') }}</option>
           </select>
+          <div class="model-picker">
+            <button type="button" id="model-picker-btn" class="model-picker-btn" aria-haspopup="listbox"
+                    aria-expanded="false" aria-controls="model-picker-menu" title="{{ t('chat.model_picker') }}">
+              <span class="model-picker-provider" translate="no"></span>
+              <bdi class="model-picker-model" translate="no">{{ t('chat.loading_models') }}</bdi>
+              <span class="model-picker-chev" aria-hidden="true">&#9662;</span>
+            </button>
+            <div id="model-picker-menu" class="model-picker-menu" role="listbox" aria-label="{{ t('chat.model_picker') }}" hidden></div>
+          </div>
+          {# How much the model thinks in this chat (this chat only), shown only
+             for the models whose levels Kazma knows: DeepSeek and Qwen. #}
+          <select id="chat-effort" class="form-select chat-effort-select" hidden
+                  aria-label="{{ t('chat.effort_label') }}" title="{{ t('chat.effort_label') }}"
+                  data-word-default="{{ t('chat.effort_default') }}" data-word-off="{{ t('chat.effort_off') }}"
+                  data-word-low="{{ t('chat.effort_low') }}" data-word-high="{{ t('chat.effort_high') }}"
+                  data-word-max="{{ t('chat.effort_max') }}"></select>
           <div class="composer-ws-status" x-cloak>
             <template x-if="$store.agent && $store.agent.activeNode">
               <span class="badge badge-subtle composer-node-badge"
@@ -171,6 +200,9 @@
           <div class="capacity-group" role="group" aria-label="{{ t('chat.plan') }}">
             <button type="button" class="capacity-pill" data-cap="/plan on" aria-pressed="false" title="{{ t('chat.cap_plan_hint') }}">{{ t('chat.plan') }}</button>
           </div>
+          <div class="capacity-group" role="group" aria-label="{{ t('chat.read_only_switch') }}">
+            <button type="button" id="read-only-switch" class="capacity-pill" aria-pressed="false" title="{{ t('chat.read_only_hint') }}">{{ t('chat.read_only_switch') }}</button>
+          </div>
           <div class="capacity-group" role="group" aria-label="{{ t('chat.cap_approvals') }}">
             <button type="button" class="capacity-pill" data-cap="/yolo" aria-pressed="false" title="{{ t('chat.cap_yolo_hint') }}">YOLO</button>
             <button type="button" class="capacity-pill" data-cap="/unrestricted" aria-pressed="false" title="{{ t('chat.cap_unrestricted_short_hint') }}">{{ t('chat.cap_unrestricted') }}</button>
@@ -203,6 +235,8 @@ function setupWall() {
   return {
     show: false,
     async init() {
+      // Setting a model up is the admin's (/setup): a member is never sent there.
+      if (typeof kazmaInstallSettings === "function" && !kazmaInstallSettings()) { this.show = false; return; }
       try {
         const r = await fetch("/api/setup/status");
         if (!r.ok) { this.show = false; return; }
@@ -219,6 +253,8 @@ function setupWall() {
   /* Localized CoT / Activity strings for chat.js + agentStore.js */
   window.CHAT_I18N = {
     thinking: {{ t('chat.thinking') | tojson }},
+    thinking_now: {{ t('chat.thinking_now') | tojson }},
+    thought_for: {{ t('chat.thought_for') | tojson }},
     ws_login_expired: {{ t('chat.ws_login_expired') | tojson }},
     writing_reply: {{ t('chat.writing_reply') | tojson }},
     activity: {{ t('chat.activity') | tojson }},
@@ -229,6 +265,13 @@ function setupWall() {
     phase_write: {{ t('chat.phase_write') | tojson }},
     working: {{ t('chat.working') | tojson }},
     plan: {{ t('chat.plan') | tojson }},
+    plan_card: {{ t('chat.plan_card') | tojson }},
+    plan_pending: {{ t('chat.plan_pending') | tojson }},
+    plan_running: {{ t('chat.plan_running') | tojson }},
+    plan_done: {{ t('chat.plan_done') | tojson }},
+    plan_blocked: {{ t('chat.plan_blocked') | tojson }},
+    plan_failed: {{ t('chat.plan_failed') | tojson }},
+    plan_waiting: {{ t('chat.plan_waiting') | tojson }},
     step: {{ t('chat.step') | tojson }},
     steps: {{ t('chat.steps') | tojson }},
     // Every form of each count label in this page's language; chat.js
@@ -255,6 +298,8 @@ function setupWall() {
     // The turn's memory row, and keys chat.js used with no entry here (they
     // showed in English in every language; tests/test_chat_i18n_bridge.py).
     memory_used: {{ t('chat.memory_used') | tojson }},
+    thinking_block: {{ t('chat.thinking_block') | tojson }},
+    thinking_block_hint: {{ t('chat.thinking_block_hint') | tojson }},
     memory_nothing: {{ t('chat.memory_nothing') | tojson }},
     memory_kind_fact: {{ t('chat.memory_kind_fact') | tojson }},
     memory_kind_turn: {{ t('chat.memory_kind_turn') | tojson }},
@@ -288,6 +333,7 @@ function setupWall() {
     tool_shell: {{ t('chat.tool_shell') | tojson }},
     tool_code: {{ t('chat.tool_code') | tojson }},
     tool_python: {{ t('chat.tool_python') | tojson }},
+    tool_clock: {{ t('chat.tool_clock') | tojson }},
     tool_digest: {{ t('chat.tool_digest') | tojson }},
     tool_chunks: {{ t('chat.tool_chunks') | tojson }},
     tool_chunk: {{ t('chat.tool_chunk') | tojson }},
@@ -300,6 +346,7 @@ function setupWall() {
     running: {{ t('chat.running') | tojson }},
     error: {{ t('chat.error') | tojson }},
     waiting_approval: {{ t('chat.waiting_approval') | tojson }},
+    chat_not_found: {{ t('chat.chat_not_found') | tojson }},
     routing: {{ t('chat.routing') | tojson }},
     routing_arrow: {{ t('chat.routing_arrow') | tojson }},
     plan_progress: {{ t('chat.plan_progress') | tojson }},
@@ -425,6 +472,7 @@ function setupWall() {
     task_retry: {{ t('chat.task_retry') | tojson }},
     report_this: {{ t('support.report_this') | tojson }},
     report_failed_turn: {{ t('support.failed_turn') | tojson }},
+    report_admin_only: {{ t('support.report_admin_only') | tojson }},
     task_auto_deny_in: {{ t('chat.task_auto_deny_in') | tojson }},
     auto_deny_in: {{ t('chat.auto_deny_in') | tojson }},
     approval_expired: {{ t('chat.approval_expired') | tojson }},
@@ -439,10 +487,13 @@ function setupWall() {
     mode_chat: {{ t('chat.mode_chat') | tojson }},
     mode_long: {{ t('chat.mode_long') | tojson }},
     mode_mission: {{ t('chat.mode_mission') | tojson }},
+    cap_unrestricted: {{ t('chat.cap_unrestricted') | tojson }},
     yolo_active: {{ t('chat.yolo_active') | tojson }},
     hitl_on: {{ t('chat.hitl_on') | tojson }},
     tok_unit: {{ t('chat.tok_unit') | tojson }},
     cost_unknown: {{ t('chat.cost_unknown') | tojson }},
+    tokens_per_second: {{ t('chat.tokens_per_second') | tojson }},
+    tokens_per_second_title: {{ t('chat.tokens_per_second_title') | tojson }},
     cost_badge_unknown: {{ t('chat.cost_badge_unknown') | tojson }},
     cost_unknown_title: {{ t('chat.cost_unknown_title') | tojson }},
     ctx_unit: {{ t('chat.ctx_unit') | tojson }},
@@ -482,6 +533,9 @@ function setupWall() {
     model_default_option: {{ t('chat.model_default_option') | tojson }},
     model_saved_profiles: {{ t('chat.model_saved_profiles') | tojson }},
     model_default_mark: {{ t('chat.model_default_mark') | tojson }},
+    model_not_served_mark: {{ t('common.ui.model_not_served_here') | tojson }},
+    model_provider_chat_failing: {{ t('common.ui.model_provider_chat_failing') | tojson }},
+    model_provider_down: {{ t('common.ui.model_provider_down') | tojson }},
     model_this_chat: {{ t('chat.model_this_chat') | tojson }},
     clarification_needed: {{ t('chat.clarification_needed') | tojson }},
     /* A scheduling clarify card, worded here (Scheduled audit SCH-S08). */
@@ -536,7 +590,31 @@ function setupWall() {
     hitl_waiting_for: {{ t('chat.hitl_waiting_for') | tojson }},
     hitl_note_outside_fetch: {{ t('chat.hitl_note_outside_fetch') | tojson }},
     hitl_note_outside_memory: {{ t('chat.hitl_note_outside_memory') | tojson }},
+    hitl_note_readd_deletes: {{ t('chat.hitl_note_readd_deletes') | tojson }},
     hitl_note_git_programs: {{ t('chat.hitl_note_git_programs') | tojson }},
+    hitl_note_forget_mentions_forms: {{ t('chat.hitl_note_forget_mentions_forms') | tojson }},
+    hitl_note_forget_mentions_none: {{ t('chat.hitl_note_forget_mentions_none') | tojson }},
+    hitl_note_forget_form_chosen: {{ t('chat.hitl_note_forget_form_chosen') | tojson }},
+    hitl_note_forget_form_kept: {{ t('chat.hitl_note_forget_form_kept') | tojson }},
+    hitl_note_forget_form_none_now: {{ t('chat.hitl_note_forget_form_none_now') | tojson }},
+    hitl_note_forget_unread: {{ t('chat.hitl_note_forget_unread') | tojson }},
+    hitl_note_refs_settled: {{ t('chat.hitl_note_refs_settled') | tojson }},
+    hitl_note_refs_unread: {{ t('chat.hitl_note_refs_unread') | tojson }},
+    hitl_note_forget_kind_exact: {{ t('chat.hitl_note_forget_kind_exact') | tojson }},
+    hitl_note_forget_kind_chosen: {{ t('chat.hitl_note_forget_kind_chosen') | tojson }},
+    hitl_note_forget_kind_start: {{ t('chat.hitl_note_forget_kind_start') | tojson }},
+    hitl_note_forget_kind_case: {{ t('chat.hitl_note_forget_kind_case') | tojson }},
+    hitl_note_forget_kind_spelling: {{ t('chat.hitl_note_forget_kind_spelling') | tojson }},
+    hitl_note_forget_kind_joined: {{ t('chat.hitl_note_forget_kind_joined') | tojson }},
+    hitl_note_forget_kind_prefixed: {{ t('chat.hitl_note_forget_kind_prefixed') | tojson }},
+    hitl_note_forget_kind_article: {{ t('chat.hitl_note_forget_kind_article') | tojson }},
+    hitl_note_forget_kind_attached: {{ t('chat.hitl_note_forget_kind_attached') | tojson }},
+    hitl_note_forget_kind_id: {{ t('chat.hitl_note_forget_kind_id') | tojson }},
+    hitl_note_forget_kind_other_alphabet: {{ t('chat.hitl_note_forget_kind_other_alphabet') | tojson }},
+    hitl_note_forget_forms_more: {{ t('chat.hitl_note_forget_forms_more') | tojson }},
+    hitl_note_forget_own_only: {{ t('chat.hitl_note_forget_own_only') | tojson }},
+    hitl_note_forget_turn_facts: {{ t('chat.hitl_note_forget_turn_facts') | tojson }},
+    hitl_note_forget_forms_choose: {{ t('chat.hitl_note_forget_forms_choose') | tojson }},
     hitl_approve_once: {{ t('chat.hitl_approve_once') | tojson }},
     hitl_approve_once_title: {{ t('chat.hitl_approve_once_title') | tojson }},
     hitl_allow_tool: {{ t('chat.hitl_allow_tool') | tojson }},
@@ -549,6 +627,8 @@ function setupWall() {
     hitl_public_x_post_btn: {{ t('chat.hitl_public_x_post_btn') | tojson }},
     hitl_public_x_schedule_post: {{ t('chat.hitl_public_x_schedule_post') | tojson }},
     hitl_public_x_schedule_post_btn: {{ t('chat.hitl_public_x_schedule_post_btn') | tojson }},
+    hitl_public_x_schedule_repost: {{ t('chat.hitl_public_x_schedule_repost') | tojson }},
+    hitl_public_x_schedule_repost_btn: {{ t('chat.hitl_public_x_schedule_repost_btn') | tojson }},
     hitl_public_x_delete_post: {{ t('chat.hitl_public_x_delete_post') | tojson }},
     hitl_public_x_delete_post_btn: {{ t('chat.hitl_public_x_delete_post_btn') | tojson }},
     hitl_public_x_cancel_scheduled_post: {{ t('chat.hitl_public_x_cancel_scheduled_post') | tojson }},
@@ -575,6 +655,7 @@ function setupWall() {
     slash_allow_tool_tip: {{ t('chat.slash_allow_tool_tip') | tojson }},
     msg_edit: {{ t('chat.msg_edit') | tojson }},
     msg_copy: {{ t('chat.msg_copy') | tojson }},
+    msg_copied: {{ t('chat.msg_copied') | tojson }},
     msg_regenerate: {{ t('chat.msg_regenerate') | tojson }},
     msg_read_aloud: {{ t('chat.msg_read_aloud') | tojson }},
     msg_read_aloud_aria: {{ t('chat.msg_read_aloud_aria') | tojson }},

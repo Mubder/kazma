@@ -128,6 +128,7 @@ UNFIXED_URLS: dict[str, str] = {
     "kazma-core/kazma_core/backup/restic_repo.py::_sigv4_request": _OWNER_SETTING + ": the S3 endpoint of the owner's restic repository",
     "kazma-core/kazma_core/hub/cli.py::_http_request": _OWNER_SETTING + ": the skills hub address (`kazma hub`)",
     "kazma-core/kazma_core/memory/backends.py::QdrantVectorBackend.delete": _OWNER_SETTING + ": the Qdrant server of the memory vector backend",
+    "kazma-core/kazma_core/memory/backends.py::QdrantVectorBackend._tenant_call": _OWNER_SETTING + ": the Qdrant server of the memory vector backend",
     "kazma-core/kazma_core/memory/backends.py::QdrantVectorBackend.probe": _OWNER_SETTING + ": the Qdrant server of the memory vector backend",
     "kazma-core/kazma_core/memory/backends.py::QdrantVectorBackend.search": _OWNER_SETTING + ": the Qdrant server of the memory vector backend",
     "kazma-core/kazma_core/memory/backends.py::QdrantVectorBackend.similarities": _OWNER_SETTING + ": the Qdrant server of the memory vector backend",

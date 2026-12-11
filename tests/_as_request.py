@@ -69,14 +69,30 @@ def own(target: Any) -> Any:
 
 
 def not_armed(monkeypatch: Any) -> None:
-    """The second lock not armed for this test: a test of how an install that
-    does not enforce Spaces reads today ("Spaces off, as before") -- such an
-    install is never armed: arming requires Spaces enforced, and switching
-    Spaces off disarms or is refused (S4-01 step 6, a requirement there) --
-    or a test of the lock itself that starts from the unarmed state. Every
-    disarm in the tests is this call, so one search finds them all (step 5
-    review L3; ``tests/test_armed_state_declared.py``)."""
+    """The second lock not armed for this test: a test of the lock itself
+    that starts from the unarmed state, or of a store or path the lock does
+    not reach. A test of "Spaces off, as before" says :func:`spaces_off`.
+    Every disarm in the tests is this call, so one search finds them all
+    (step 5 review L3; ``tests/test_armed_state_declared.py``)."""
     lock_armed(monkeypatch, False)
+
+
+def spaces_off(monkeypatch: Any) -> None:
+    """Spaces off, as an install reads that never switched it on or switched
+    it off: the stored switch off in this process and the second lock not
+    armed. That is the only state an install with Spaces off can be in
+    (S4-01 step 6): arming needs Spaces enforced
+    (test_arming_with_spaces_off_is_refused,
+    test_the_lock_arms_at_start_only_with_its_switch_and_spaces_on), and
+    switching Spaces off at run time disarms the lock with it
+    (test_switching_spaces_off_disarms_the_lock,
+    test_switching_spaces_off_disarms_and_unbound_work_runs_as_before). So a
+    test that pins how Spaces off reads "as before" proves what an armed
+    install does too, whose lock is off with its Spaces."""
+    from kazma_core.spaces import scope
+
+    monkeypatch.setattr(scope, "_enforced", False)
+    not_armed(monkeypatch)
 
 
 def lock_armed(monkeypatch: Any, value: bool) -> None:

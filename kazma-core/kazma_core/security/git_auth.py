@@ -57,12 +57,9 @@ def machine_credentials_kept() -> bool:
     """Whether the work bound may use the machine's own ways to sign in to
     a git host: on an install that does not enforce Spaces, and in the
     owner's space. Anywhere else they are the owner's, never the space's."""
-    from kazma_core.spaces.scope import OWNER_SPACE_ID, current_scope, spaces_enforced
+    from kazma_core.spaces.scope import in_owners_space
 
-    if not spaces_enforced():
-        return True
-    bound = current_scope()
-    return bound is not None and bound.space_id == OWNER_SPACE_ID
+    return in_owners_space()
 
 
 def _add_config(env: dict[str, str], key: str, value: str) -> None:

@@ -37,8 +37,9 @@ from kazma_core.llm_provider import (
     refused_by_finish,
     own_key_delta,
 )
-from kazma_core.llm_stream import StreamDelta
-from kazma_core.reasoning_text import ThinkFilter, split_reasoning
+from kazma_core.llm_stream import GenerationClock, StreamDelta, answer_deltas
+from kazma_core.model_prices import VENDOR_TABLES
+from kazma_core.reasoning_text import ThinkFilter, split_reasoning, thinking_text
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,6 @@ logger = logging.getLogger(__name__)
 # AttributeError (audit finding H-1).
 _SERVICE = "bedrock-runtime"
 
-# Approx cost per 1M tokens (USD) for common Bedrock models. Input/Output.
 #: Converse's cache counts, by the Anthropic-shaped name Kazma's usage holds.
 #: Beside ``inputTokens``, never inside it.
 _CACHE_COUNTS = (
@@ -56,18 +56,17 @@ _CACHE_COUNTS = (
     ("cache_creation_input_tokens", "cacheWriteInputTokens"),
 )
 
-_MODEL_COSTS: dict[str, tuple[float, float]] = {
-    "claude-3-5-sonnet": (3.0, 15.0),
-    "claude-3-7-sonnet": (3.0, 15.0),
-    "claude-3-haiku": (0.25, 1.25),
-    "claude-3-opus": (15.0, 75.0),
-    "llama3-1-70b": (0.99, 0.99),
-    "llama3-1-8b": (0.22, 0.22),
-}
+#: The price this client charges a model at when none is configured: the
+#: one table Model details reads too (kazma_core.model_prices.VENDOR_TABLES).
+_MODEL_COSTS: dict[str, tuple[float, float]] = VENDOR_TABLES["bedrock"]
 
 
 class BedrockProvider(LLMProvider):
     """AWS Bedrock client via the Converse API (SigV4-signed via boto3)."""
+
+    #: No reasoning switch: the Converse request carries none, so a call's
+    #: level (``call_bounds``) leaves the model's own default.
+    reasoning_switch = False
 
     def __init__(
         self,
@@ -97,24 +96,52 @@ class BedrockProvider(LLMProvider):
         if len(self._credentials) == 1 and "aws_session_token" in self._credentials:
             self._credentials = {}  # a token alone is no credential
         self._client = None
+        # A call made in a background bound's own clients, by its read bound.
+        self._bounded: dict[float, Any] = {}
         logger.info("BedrockProvider initialized: model=%s region=%s",
                     self.config.model, self._region)
 
     def _get_client(self):
-        """Lazily build a boto3 bedrock-runtime client. Returns None on error."""
-        if self._client is not None:
+        """Lazily build a boto3 bedrock-runtime client. Returns None on error.
+
+        boto3 sets its read timeout per client, not per request: a call made
+        in a background bound (``call_bounds``, the recall fixes plan's B1)
+        gets a client of its own whose read timeout is that bound, kept per
+        bound. A person's call keeps the client it always had."""
+        from kazma_core.call_bounds import CONNECT_S, current_bound
+
+        bound = current_bound()
+        if bound is not None and bound.timeout_s is None:
+            bound = None  # a caller waits: the client it always had
+        if bound is None and self._client is not None:
             return self._client
+        if bound is not None and bound.timeout_s in self._bounded:
+            return self._bounded[bound.timeout_s]
         try:
             import boto3  # type: ignore
         except ImportError:
             logger.error("[Bedrock] boto3 not installed. Run: pip install boto3")
             return None
         try:
-            self._client = boto3.client(_SERVICE, region_name=self._region, **self._credentials)
+            if bound is None:
+                self._client = boto3.client(_SERVICE, region_name=self._region, **self._credentials)
+                return self._client
+            from botocore.config import Config  # type: ignore
+
+            # The bound only lengthens a wait (a configured timeout longer than
+            # it is kept), and one attempt: botocore retries a read timeout
+            # by default, which would multiply the bound (the review of B1).
+            client = boto3.client(
+                _SERVICE, region_name=self._region,
+                config=Config(read_timeout=max(float(bound.timeout_s), float(self.config.timeout)),
+                              connect_timeout=CONNECT_S, retries={"total_max_attempts": 1, "mode": "standard"}),
+                **self._credentials,
+            )
         except Exception as exc:  # noqa: BLE001
             logger.error("[Bedrock] could not create boto3 client: %s", exc)
             return None
-        return self._client
+        self._bounded[bound.timeout_s] = client
+        return client
 
     # ── Format translation (OpenAI → Bedrock Converse) ───────────────
 
@@ -300,10 +327,17 @@ class BedrockProvider(LLMProvider):
         """Map a Converse response onto :class:`LLMResponse`."""
         text_parts: list[str] = []
         tool_calls: list[ToolCall] = []
+        thought_parts: list[str] = []
         output = (resp.get("output") or {}).get("message") or {}
         for block in output.get("content", []):
             if "text" in block:
                 text_parts.append(block["text"])
+            elif "reasoningContent" in block:
+                # A reasoning model's thinking: shown apart when asked, never
+                # the answer (a redacted one carries no text).
+                said = ((block.get("reasoningContent") or {}).get("reasoningText") or {}).get("text")
+                if said:
+                    thought_parts.append(str(said).strip())
             elif "toolUse" in block:
                 tu = block["toolUse"]
                 tool_calls.append(ToolCall(
@@ -345,6 +379,7 @@ class BedrockProvider(LLMProvider):
         return LLMResponse(
             content=content,
             reasoning_chars=len(hidden),
+            thinking=thinking_text(thought_parts, hidden, content),
             tool_calls=tool_calls,
             finish_reason=finish,
             model=model_id,
@@ -409,6 +444,7 @@ class BedrockProvider(LLMProvider):
                 return
             text_parts: list[str] = []
             thinking = ThinkFilter()
+            generation = GenerationClock()  # first to last output chunk
             tool_calls: list[ToolCall] = []
             usage_in = 0
             usage_out = 0
@@ -428,15 +464,19 @@ class BedrockProvider(LLMProvider):
                             "input": "",
                         }
                     delta = (event.get("contentBlockDelta") or {}).get("delta") or {}
+                    if delta:  # output of any kind: timed for tokens per second
+                        _tick_output(generation, delta)
+                    # Reasoning content and a think block in the text are the
+                    # thinking text, apart from the answer.
+                    thought, shown = _reasoning_of(delta), ""
                     if "text" in delta:
                         chunk = str(delta.get("text") or "")
                         if chunk:
                             text_parts.append(chunk)
                             shown = thinking.feed(chunk)
-                            if shown:
-                                loop.call_soon_threadsafe(
-                                    queue.put_nowait, StreamDelta(content=shown)
-                                )
+                            thought += thinking.take_thinking()
+                    for out in answer_deltas(shown, thought):
+                        loop.call_soon_threadsafe(queue.put_nowait, out)
                     if "toolUse" in delta and current_tool is not None:
                         current_tool["input"] += str(
                             (delta.get("toolUse") or {}).get("input") or ""
@@ -465,8 +505,8 @@ class BedrockProvider(LLMProvider):
                 loop.call_soon_threadsafe(queue.put_nowait, None)
                 return
             shown = thinking.finish(cut=stop_reason == "max_tokens")
-            if shown:
-                loop.call_soon_threadsafe(queue.put_nowait, StreamDelta(content=shown))
+            for out in answer_deltas(shown, thinking.take_thinking()):
+                loop.call_soon_threadsafe(queue.put_nowait, out)
             if thinking.retracted:
                 loop.call_soon_threadsafe(queue.put_nowait, StreamDelta(retract=thinking.retracted))
             fake = {
@@ -491,6 +531,7 @@ class BedrockProvider(LLMProvider):
                 "usage": {"inputTokens": usage_in, "outputTokens": usage_out, **usage_cache},
             }
             parsed_resp = self._parse(fake, model_id, start)
+            parsed_resp.generation_ms, parsed_resp.generation_tokens = generation.timing(parsed_resp.usage)
             loop.call_soon_threadsafe(
                 queue.put_nowait, StreamDelta(response=parsed_resp)
             )
@@ -526,6 +567,24 @@ class BedrockProvider(LLMProvider):
     async def close(self) -> None:
         # boto3 clients hold no asyncio resources.
         self._client = None
+        self._bounded = {}
+
+
+def _reasoning_of(delta: dict[str, Any]) -> str:
+    """The reasoning text a Converse stream delta carries ("" for none, and
+    for a signature or redacted reasoning)."""
+    return str((delta.get("reasoningContent") or {}).get("text") or "")
+
+
+def _tick_output(clock: GenerationClock, delta: dict[str, Any]) -> None:
+    """Tick *clock* with the output a Converse stream delta carries (text,
+    a tool call's input, reasoning); a delta carrying none (a signature) is
+    not output."""
+    tool_input = (delta.get("toolUse") or {}).get("input")
+    reasoned = str((delta.get("reasoningContent") or {}).get("text") or "")
+    carried = len(str(delta.get("text") or "")) + len(str(tool_input or "")) + len(reasoned)
+    if carried:
+        clock.tick(carried, reasoning=bool(reasoned))
 
 
 def _safe_json(s: str) -> dict[str, Any]:

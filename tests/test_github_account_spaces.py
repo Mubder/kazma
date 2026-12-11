@@ -495,6 +495,16 @@ def test_control_as_before_no_member_reaches_their_own_accounts(target, matrix, 
 # ── Disconnect deletes, as it says ───────────────────────────────────────
 
 
+def _written_as_before() -> Any:
+    """The vault's rule of before: a row of the owner's written or deleted
+    alone, its other copy left as it was."""
+    from unittest import mock
+
+    from kazma_core.security import vault as vault_mod
+
+    return mock.patch.object(vault_mod, "_owners_twin", lambda name, tenant: vault_mod._NO_TWIN)
+
+
 def _one_account_disconnects(tmp_path, monkeypatch, *, before_revoke: Any = None) -> dict[str, Any]:
     """An install with one account saves a token and an App, with the shape
     live keeps -- two copies of its OAuth token, a global row and an older
@@ -519,8 +529,11 @@ def _one_account_disconnects(tmp_path, monkeypatch, *, before_revoke: Any = None
         with TestClient(app) as client:
             assert client.post("/api/github/token", json={"token": "ghp_one_account"}).status_code == 200
             github_client.store_oauth_token({"access_token": "gho_one_account", "scope": "repo"})
-            v.store("cfg:connectors.github.oauth_token", "gho_older_default_copy", category="config",
-                    tenant_id="default")
+            # The older copy as the vault of before wrote it (a write now
+            # gives the owner's other copy its value, S1-33).
+            with _written_as_before():
+                v.store("cfg:connectors.github.oauth_token", "gho_older_default_copy", category="config",
+                        tenant_id="default")
             store.set("connectors.github.app_private_key", "-----BEGIN KEY-----", category="connectors")
             dups = v.find_divergent_duplicates()  # the shape live keeps
             assert [d["name"] for d in dups] == ["cfg:connectors.github.oauth_token"], dups
@@ -552,7 +565,9 @@ def test_disconnect_clears_the_sign_in_every_copy(tmp_path, monkeypatch) -> None
 def test_control_a_delete_in_the_requests_scope_leaves_the_other_copy(tmp_path, monkeypatch) -> None:
     """Disconnect as before the review: the settings store's delete removed
     the vault copy of the request's scope only, and the ``default`` copy --
-    the one a web request read on live -- stayed, encrypted."""
+    the one a web request read on live -- stayed, encrypted. (Since S1-33
+    the vault's own delete takes the owner's other copy too: run as before
+    on both counts.)"""
     from kazma_core.config_store import get_config_store
     from kazma_gateway.routers import github_client
 
@@ -561,7 +576,8 @@ def test_control_a_delete_in_the_requests_scope_leaves_the_other_copy(tmp_path, 
             get_config_store().delete(key)
 
     monkeypatch.setattr(github_client, "forget_github_keys", as_before)
-    held = _one_account_disconnects(tmp_path, monkeypatch)
+    with _written_as_before():
+        held = _one_account_disconnects(tmp_path, monkeypatch)
     assert held["vault"] == [("cfg:connectors.github.oauth_token", "default")], held
 
 

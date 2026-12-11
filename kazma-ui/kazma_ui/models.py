@@ -83,6 +83,21 @@ class SettingsUpdate(BaseModel):
     category: str = "general"
 
 
+class _ModelDetailsChange(BaseModel):
+    """One Model details row's changed fields: each a value, or None to
+    clear it (kazma_core.model_details.apply_row_changes)."""
+
+    provider: str = Field(min_length=1, max_length=200)
+    model: str = Field(min_length=1, max_length=400)
+    values: dict[str, Any]
+
+
+class ModelDetailsChanges(BaseModel):
+    """The rows a Model details save changed (PUT /api/settings/model-details)."""
+
+    changes: list[_ModelDetailsChange] = Field(min_length=1, max_length=500)
+
+
 class ModelTestRequest(BaseModel):
     """Request to test a model connection."""
 
@@ -244,14 +259,21 @@ class ProviderTestResponse(BaseModel):
     #: (kazma_core.provider_check): api_key_required, key_refused, not_found,
     #: rate_limited, unreachable, empty, timeout, no_model, ...
     #: Agent Platform adds its own next steps (agent_key_refused, agent_api_off,
-    #: agent_model_location, agent_prepaid, agent_quota, agent_unreachable) and
-    #: AI Studio's empty prepaid balance is studio_use_agent.
+    #: agent_prepaid, agent_quota, agent_unreachable; a model's 404:
+    #: agent_model_location, agent_model_unknown, agent_model_nowhere,
+    #: agent_model_unchecked) and AI Studio's empty prepaid balance is
+    #: studio_use_agent.
     error_code: str | None = None
     #: A success's code (agent_connected) and the English sentence, for the
-    #: page to say in its language. ``project`` fills ``{project}``.
+    #: page to say in its language. ``project`` fills ``{project}``,
+    #: ``location`` ``{location}`` (``chat_model`` is ``{model}``).
     message_code: str | None = None
     message: str | None = None
     project: str | None = None
+    location: str | None = None
+    #: An Agent Platform model's 404, checked once more at global: answered,
+    #: not_found or failed. Nothing is switched by it.
+    global_check: str | None = None
     #: The models the check listed when none was given to try.
     models: list[str] | None = None
     #: What the model said (a success only), and what it costs: the price per

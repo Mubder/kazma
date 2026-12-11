@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from typing import Any
 
 from fastapi import Depends, Request, WebSocket
@@ -16,7 +17,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.responses import JSONResponse as _JSONResponse
 
 from kazma_ui.rate_limit import rate_limit
-from kazma_ui.hitl_decision import GateDecisionUnavailable, GateNotYours
+from kazma_ui.hitl_decision import GateAskerLeft, GateDecisionUnavailable, GateNotYours
 from kazma_core.safety.hitl_gates import TransitionConflict
 from kazma_ui.json_body import InvalidJsonBody, invalid_json_response, read_json
 
@@ -94,6 +95,36 @@ def _not_yours_response(thread_id: str, code: str, card: dict[str, Any] | None) 
                          headers={"Retry-After": "5"} if unavailable else None)
 
 
+async def _departed_card(whose: Any) -> str | None:
+    """Why no answer to this card may be carried out (2026-12,
+    ``spaces.approvals.resume_refusal``): ``asker_left`` when its asker may no
+    longer act in its space -- an answer would resume their turn as them --
+    or ``identity_unavailable``; None when it may, and always while Spaces is
+    not enforced (*whose* is None then)."""
+    if whose is None:
+        return None
+    from kazma_core.spaces.approvals import resume_refusal
+
+    return await asyncio.to_thread(resume_refusal, whose.space_id, whose.asker)
+
+
+async def _asker_left_response(thread_id: str, whose: Any, interrupt_id: str = "") -> _JSONResponse:
+    """The answer to someone who answered a card whose asker may no longer
+    act in its space: 409 ``asker_left``, nothing recorded or resumed, in the
+    reader's language (``chat.approve_asker_left``, EN/AR); the card is closed
+    as denied by Kazma (``hitl_timeout.close_departed_card_now``)."""
+    from kazma_ui.departed_cards import asker_name
+    from kazma_ui.i18n import current_language
+    from kazma_ui.i18n import t as _t
+
+    name = await asyncio.to_thread(asker_name, str(getattr(whose, "asker", "") or ""))
+    return _JSONResponse({
+        "ok": False, "status": "refused", "code": "asker_left", "reason": "asker_left",
+        "thread_id": thread_id, "interrupt_id": interrupt_id, "hitl_state": "settled", "running": False,
+        "error": _t("chat.approve_asker_left", current_language(), name=name),
+    }, status_code=409)
+
+
 def _current_tenant() -> str:
     """The space this request acts in (Spaces S1-02): ``""`` -- which no row
     holds -- when none is bound once Spaces is enforced, never the owner's."""
@@ -116,6 +147,61 @@ def _sampling_shown_here() -> bool:
     from kazma_core.spaces.tools import host_allowance
 
     return host_allowance().development
+
+
+def _forget_examples_shown_to(item: dict[str, Any]) -> str | None:
+    """The space whose memory a forget card's examples are read from -- the
+    card's own (its gate row's), never the viewer's -- or None when this
+    viewer may not see them: once Spaces is enforced, the card's asker
+    alone (a forget card is answered by its asker,
+    ``spaces.approvals._own_memory``)."""
+    from kazma_core.safety.hitl import get_current_tenant_id
+    from kazma_core.spaces.scope import bound_asker, spaces_enforced
+
+    if spaces_enforced() and (not item.get("asker") or str(item.get("asker")) != str(bound_asker() or "")):
+        return None
+    return str(item.get("tenant_id") or "") or get_current_tenant_id()
+
+
+def _with_forget_examples(items: list[Any], session: str = "") -> list[Any]:
+    """*items* with each forget-by-text note's examples read now
+    (``forget_by_text.render_examples``), in the card's own space and for
+    its asker alone: the card holds references only, so the approval record
+    and the checkpoint keep no memory's words. A note that cannot be read
+    keeps its forms and counts. Where every forget note's forms and examples
+    are delivered, the card carries a receipt for *session*
+    (``kazma_ui.forget_receipt``): the approve route takes a forget's
+    fingerprints from it alone, and no item carries them. A note whose
+    examples could not be read gets none: its card was not delivered whole
+    (the recheck's Low). Blocking (the memory database)."""
+    from kazma_core.memory.forget_by_text import render_examples
+    from kazma_core.safety.card_notes import is_forget_note
+
+    from kazma_ui.forget_receipt import issue_receipt
+
+    out: list[Any] = []
+    for item in items:
+        notes = item.get("card_notes") if isinstance(item, dict) else None
+        if isinstance(item, dict):
+            item = {k: v for k, v in item.items() if k not in ("forget_fp", "forget_receipt")}
+        if not isinstance(notes, list) or not any(is_forget_note(n) for n in notes):
+            out.append(item)
+            continue
+        space = _forget_examples_shown_to(item)
+        shown = []
+        unread = space is None
+        for note in notes:
+            if space is not None and is_forget_note(note):
+                try:
+                    note = {**note, "examples": render_examples(note, tenant_id=space)}
+                except (OSError, RuntimeError, ValueError, sqlite3.Error):
+                    unread = True
+                    logger.warning("[HITL] a forget by text's examples could not be read: no receipt",
+                                   exc_info=True)
+            shown.append(note)
+        receipt = "" if unread else issue_receipt(str(item.get("thread_id") or ""), shown, session)
+        out.append({**item, "card_notes": shown, **({"forget_receipt": receipt} if receipt else {})})
+    return out
 
 
 def _is_own_bridge_gate(item: dict) -> bool:
@@ -198,6 +284,10 @@ async def _decide_bridge_gate(
     from kazma_core.spaces.scope import space_of_record
 
     tenant = _current_tenant()
+    # The gate the answer names, and no other: the first pending bridge gate
+    # of the thread was decided whatever the body named, so a retried
+    # Approve decided the client's next call (2026-12).
+    named = _body_interrupt_id(body)
     match = next(
         (
             r
@@ -205,6 +295,7 @@ async def _decide_bridge_gate(
             if str(getattr(r, "mechanism", "")) == "bus_bridge"
             and str(getattr(r, "thread_id", "")) == thread_id
             and space_of_record(getattr(r, "tenant_id", "")) == tenant
+            and (not named or named in (str(r.gate_id or ""), str(getattr(r, "alias_id", "") or "")))
         ),
         None,
     )
@@ -218,6 +309,26 @@ async def _decide_bridge_gate(
         refusal_for_card, thread_id, match.gate_id, match.payload(), row=match)
     if refusal:
         return _not_yours_response(thread_id, refusal, match.payload())
+    departed = await _departed_card(_whose)
+    if departed == "asker_left":
+        # The machine's question of a person who may no longer act here:
+        # nobody answers it; Kazma closes it as denied (2026-12).
+        from kazma_ui.hitl_timeout import close_departed_card_now
+
+        await close_departed_card_now(None, thread_id, _whose, None, match.gate_id, mechanism="bus_bridge")
+        return await _asker_left_response(thread_id, _whose, match.gate_id)
+    if departed:
+        return _not_yours_response(thread_id, departed, match.payload())
+    if approved and not named:
+        # No id, no approve (2026-12), as on the graph path below.
+        from kazma_ui.i18n import current_language
+        from kazma_ui.i18n import t as _t
+
+        logger.warning("[HITL] an approve naming no bridge gate on thread=%s refused", thread_id[:12])
+        return _JSONResponse({"ok": False, "status": "refused", "thread_id": thread_id,
+                              "reason": "names_no_card", "bridge": True,
+                              "error": _t("chat.approve_names_no_card", current_language())},
+                             status_code=409)
 
     decision = "approve" if approved else "deny"
     # AUD-100: the actor is the caller's server-side session (``actor``,
@@ -320,7 +431,7 @@ def _live_hitl_interrupt(snapshot: Any) -> tuple[str, dict[str, Any] | None, int
 def _apply_scope_grants(
     thread_id: str, approved: bool, scope: str, actor: str,
     pending_tools: list[Any], pending_tool_name: str, requested_tool: str,
-    person: str | None = None,
+    person: str | None = None, approved_ids: Any = None,
 ) -> str:
     """Apply longer-lived grants only after a durable claim; run off the loop.
 
@@ -328,6 +439,11 @@ def _apply_scope_grants(
     asked, and are not "ran without asking" (``safety.unasked``). Once Spaces
     is enforced the grant is *person*'s -- the card's asker, whose cards it
     skips, whoever answered (S2-06) -- and nobody else's in the chat.
+
+    "Allow this tool" grants the tools of the calls the answer approved
+    (*approved_ids*, all of the card's when it names none) and nothing when
+    the card asked about no tool; the scope answered is then "once"
+    (``hitl_grants.tools_to_grant``, 2026-12).
     """
     from kazma_core.safety.unasked import card_answered
 
@@ -346,7 +462,12 @@ def _apply_scope_grants(
         try:
             from kazma_core.safety.hitl_grants import grant_tool, tools_to_grant
 
-            for name in tools_to_grant(pending_tools, pending_tool_name, requested_tool):
+            granted = tools_to_grant(pending_tools, pending_tool_name, requested_tool, approved_ids)
+            if not granted:
+                logger.warning("[HITL] an 'allow this tool' answer on thread=%s named no tool its card "
+                               "asked about; approved once, nothing granted", thread_id)
+                return "once"
+            for name in granted:
                 grant_tool(thread_id, name, actor=actor, person=person)
         except Exception:
             logger.exception("[HITL] failed to apply tool grant")
@@ -390,10 +511,13 @@ def register_misc_routes(self: Any) -> None:
             incidents = []
         from kazma_core.observability.alerts import FALLBACK_PAGE, alert_link
         from kazma_core.db.pg_helpers import store_errors
-        from kazma_core.observability.notification_reads import read_ids
+        from kazma_core.observability.notification_reads import NoReaderError, read_ids
 
         try:
+            # The reader's own marks once Spaces is enforced (2026-12).
             read = read_ids()
+        except NoReaderError:  # no account bound: no one's marks, never the owner's
+            read = set()
         except store_errors() as exc:  # a store that cannot answer: everything counts as unread
             logger.warning("[alerts] the read notifications could not be read: %s", type(exc).__name__)
             read = set()
@@ -434,8 +558,9 @@ def register_misc_routes(self: Any) -> None:
     async def _mark_alerts_read(request: Request):
         """Record notifications as read: ``{"ids": [...]}``, at most 200
         (kazma_core.observability.notification_reads). The bell sends it when
-        one is opened and for "Mark all as read"."""
-        from kazma_core.observability.notification_reads import clean_ids, mark_read
+        one is opened and for "Mark all as read". Once Spaces is enforced the
+        marks are the signed-in person's own (2026-12)."""
+        from kazma_core.observability.notification_reads import NoReaderError, bell_reader, clean_ids, mark_read
 
         try:
             body = await read_json(request)
@@ -448,7 +573,12 @@ def register_misc_routes(self: Any) -> None:
 
             return _JSONResponse({"ok": False, "error": validation_error(exc), "code": "invalid_ids"},
                                  status_code=400)
-        marked = await asyncio.to_thread(mark_read, ids)
+        try:
+            reader = bell_reader()
+        except NoReaderError:
+            return _JSONResponse({"ok": False, "error": "This sign-in is no account: it has no bell.",
+                                  "code": "no_account"}, status_code=403)
+        marked = await asyncio.to_thread(mark_read, ids, account=reader)
         return {"ok": True, "read": marked}
     @self.app.get("/packages")
     def _packages_redirect() -> RedirectResponse:
@@ -806,11 +936,31 @@ def register_misc_routes(self: Any) -> None:
                 if _sampling_card is not None:
                     from kazma_ui.hitl_answerers import refusal_for_card
 
-                    _not_theirs, _ = await asyncio.to_thread(
+                    _not_theirs, _sampling_whose = await asyncio.to_thread(
                         refusal_for_card, thread_id, "", _sampling_card)
                     if _not_theirs:
                         return _not_yours_response(thread_id, _not_theirs, _sampling_card)
-                if _sampling_card is not None and resolve_sampling_hitl(thread_id, approved):
+                    _departed_sampling = await _departed_card(_sampling_whose)
+                    if _departed_sampling == "asker_left":
+                        # An MCP server's request made in the turn of a person
+                        # who may no longer act here: refused, never approved
+                        # (2026-12).
+                        resolve_sampling_hitl(thread_id, False, _body_interrupt_id(body))
+                        return await _asker_left_response(thread_id, _sampling_whose)
+                    if _departed_sampling:
+                        return _not_yours_response(thread_id, _departed_sampling, _sampling_card)
+                # The request the answer names, and no other (2026-12): no
+                # id, no approve -- a retry approved the thread's next request.
+                _named_request = _body_interrupt_id(body)
+                if _sampling_card is not None and approved and not _named_request:
+                    from kazma_ui.i18n import current_language
+                    from kazma_ui.i18n import t as _t
+
+                    return _JSONResponse(
+                        {"ok": False, "status": "refused", "thread_id": thread_id, "sampling": True,
+                         "reason": "names_no_card", "error": _t("chat.approve_names_no_card", current_language())},
+                        status_code=409)
+                if _sampling_card is not None and resolve_sampling_hitl(thread_id, approved, _named_request):
                     return _JSONResponse(
                         {
                             "status": "ok",
@@ -920,6 +1070,12 @@ def register_misc_routes(self: Any) -> None:
                 )
             pending_tool_name = str(_live_payload.get("tool") or "")
             pending_tools = list(_live_payload.get("tools") or [])
+            from kazma_core.safety.commitment.resume import is_semantic_kind
+
+            if is_semantic_kind(_live_payload):
+                # A scheduling question asks about no tool: its answer is for
+                # this question only, never a standing approval (2026-12).
+                scope = "once"
 
             # The card goes to its asker and nobody else answers it (Spaces
             # S2-05, decisions N4 and N21): another member of the same space
@@ -935,6 +1091,55 @@ def register_misc_routes(self: Any) -> None:
                 refusal_for_card, thread_id, _live_iid, _live_payload)
             if _not_yours:
                 return _not_yours_response(thread_id, _not_yours, _live_payload)
+            # Nobody's answer resumes the turn of an asker who may no longer
+            # act in its space (2026-12: the admin's Approve ran it as them).
+            # Refused before anything is claimed; Kazma closes the card as
+            # denied, now.
+            _departed = await _departed_card(_whose)
+            if _departed == "asker_left":
+                from kazma_ui.hitl_timeout import close_departed_card_now
+
+                await close_departed_card_now(graph_ref, thread_id, _whose, _live_payload, _live_iid)
+                return await _asker_left_response(thread_id, _whose, _live_iid)
+            if _departed:
+                return _not_yours_response(thread_id, _departed, _live_payload)
+
+            # A forget by text runs only from a surface that showed every form
+            # it forgets: the receipt the pending list issued where it delivered
+            # them, for this chat, these calls and this session
+            # (kazma_ui.forget_receipt) -- never fingerprints a client names.
+            # The approvals panel draws no forms; anything else is refused
+            # here, before anything is claimed (the recall fixes' xhigh
+            # recheck; the high review's M1).
+            from kazma_core.safety.card_notes import forget_not_shown
+
+            from kazma_ui.forget_receipt import session_of, shown_by_receipt
+
+            # Off the loop: reading the credential may read settings (auth).
+            _asking = await asyncio.to_thread(session_of, request) if approved else ""
+            _shown_forget = (shown_by_receipt(body.get("forget_receipt"), thread_id, _live_payload, _asking)
+                             if approved else {})
+            _forget_refused = forget_not_shown(_live_payload, _shown_forget) if approved else ""
+            if _forget_refused:
+                # A receipt that came and is no longer this card's (refreshed,
+                # or the server restarted) is said apart: check the forms and
+                # approve again here, not "go elsewhere" (section 59).
+                _sent = body.get("forget_receipt")
+                _stale = isinstance(_sent, str) and bool(_sent)
+                if _stale:
+                    from kazma_core.safety.card_notes import forget_receipt_stale
+
+                    _forget_refused = forget_receipt_stale(_live_payload)
+                logger.warning("[HITL] a forget by text approved where its forms were not shown (thread=%s, "
+                               "stale receipt=%s); nothing approved", thread_id, _stale)
+                return _JSONResponse(
+                    await asyncio.to_thread(_attach_hitl_view,
+                        {"ok": False, "status": "refused", "thread_id": thread_id, "error": _forget_refused,
+                         "reason": "forget_receipt_stale" if _stale else "forget_not_shown", "running": False,
+                         "hitl_state": "pending"},
+                        thread_id, _body_interrupt_id(body), state_hint="pending"),
+                    status_code=409,
+                )
 
             # An always-ask tool (X writes) takes a one-time approval only. A
             # "allow for this chat" (or YOLO) answer approved THIS call and
@@ -997,6 +1202,24 @@ def register_misc_routes(self: Any) -> None:
             # to reconcile, which is what plan S7 asks for in those
             # words -- not handed a fresh resume.
             _req_gate = _body_interrupt_id(body)
+            if approved and not _req_gate:
+                # No id, no approve (2026-12): an Approve that names no card
+                # answered whatever card was live, so a retry -- a TUI, a
+                # script, a lost 200 -- approved the next card, one nobody
+                # had read. A Deny may still name none: it runs nothing.
+                from kazma_ui.i18n import current_language
+                from kazma_ui.i18n import t as _t
+
+                logger.warning("[HITL] an approve naming no card on thread=%s refused; nothing approved",
+                               thread_id[:12])
+                return _JSONResponse(
+                    await asyncio.to_thread(_attach_hitl_view,
+                        {"ok": False, "status": "refused", "thread_id": thread_id, "running": False,
+                         "reason": "names_no_card", "hitl_state": "pending",
+                         "error": _t("chat.approve_names_no_card", current_language())},
+                        thread_id, "", state_hint="pending"),
+                    status_code=409,
+                )
             _already = await _gate_not_pending(thread_id, _req_gate)
             if _already:
                 logger.info(
@@ -1085,6 +1308,7 @@ def register_misc_routes(self: Any) -> None:
                 reason=body.get("reason", ""),
                 approved_ids=body.get("approved_ids") if isinstance(body.get("approved_ids"), list) else None,
                 interrupt_id=_live_iid,
+                shown_forget=_shown_forget,
             )
             if resume_cmd is None:
                 # No gate-less fallback: a resume that names no interrupt is
@@ -1264,6 +1488,7 @@ def register_misc_routes(self: Any) -> None:
                     _apply_scope_grants, thread_id, approved, scope, actor,
                     pending_tools, pending_tool_name, body.get("tool") or body.get("grant_tool") or "",
                     _whose.asker if _whose is not None and _whose.asker else None,
+                    body.get("approved_ids") if isinstance(body.get("approved_ids"), list) else None,
                 )
                 if isinstance(resume_cmd.resume, dict) and "scope" in resume_cmd.resume:
                     resume_cmd.resume["scope"] = scope
@@ -1345,6 +1570,15 @@ def register_misc_routes(self: Any) -> None:
                 {"error": "Approval remains paused: decision storage unavailable", "code": "gate_decision_unavailable"},
                 status_code=503, headers={"Retry-After": "5"},
             )
+        except GateAskerLeft as departed:
+            # The asker left between the route's own check and the record:
+            # nothing recorded; Kazma closes the card as denied (2026-12).
+            from kazma_ui.hitl_timeout import close_departed_card_now
+
+            graph_now = _resolve_hitl_graph() or self._graph_holder.get("graph")
+            if graph_now is not None:
+                await close_departed_card_now(graph_now, thread_id, departed.whose, None, "")
+            return await _asker_left_response(thread_id, departed.whose)
         except GateNotYours as not_yours:
             return _not_yours_response(thread_id, not_yours.code, None)
         except TransitionConflict as conflict:
@@ -1359,7 +1593,7 @@ def register_misc_routes(self: Any) -> None:
             logger.exception("[HITL] Failed to resume graph for thread=%s", thread_id)
             return _JSONResponse({"error": "Internal error"}, status_code=500)
     @self.app.get("/api/pending-approvals")
-    async def list_pending_approvals() -> _JSONResponse:
+    async def list_pending_approvals(request: Request) -> _JSONResponse:
         graph = _resolve_hitl_graph()
         checkpointer = _resolve_hitl_checkpointer()
         sampling: list[Any] = []
@@ -1424,6 +1658,12 @@ def register_misc_routes(self: Any) -> None:
             from kazma_ui.hitl_answerers import answerable
 
             pending = await asyncio.to_thread(answerable, pending)
+            # A forget by text's examples, read now (its card holds
+            # references only: forget_by_text.render_examples).
+            from kazma_ui.forget_receipt import session_of
+
+            _asking = await asyncio.to_thread(session_of, request)
+            pending = await asyncio.to_thread(_with_forget_examples, pending, _asking)
             pending = list(pending) + list(sampling)
             return _JSONResponse({"pending": pending, "count": len(pending)})
         except Exception:

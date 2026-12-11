@@ -24,12 +24,7 @@ import uuid
 from typing import Any
 
 from kazma_core.safety.hitl import CANONICAL_DANGER_TOOLS
-from kazma_core.safety.unasked import (
-    BY_TASK_GRANT,
-    BY_TOOL_GRANT,
-    BY_YOLO,
-    note_ran_without_asking,
-)
+from kazma_core.safety.unasked import note_ran_without_asking
 
 __all__ =["SafetyMiddleware", "SafetyViolationError", "get_safety", "set_safety"]
 
@@ -73,20 +68,6 @@ _EXTENDED_DANGER: list[str] = list(CANONICAL_DANGER_TOOLS)
 
 
 
-def _grant_tool(thread_id: str, tool: str) -> bool:
-    """Did the operator already allow this tool on this thread?"""
-    from kazma_core.safety.hitl_grants import has_tool_grant
-
-    return bool(has_tool_grant(thread_id, tool))
-
-
-def _grant_task(thread_id: str) -> bool:
-    """Did the operator already allow this whole task?"""
-    from kazma_core.safety.task_grants import has_task_grant
-
-    return bool(has_task_grant(thread_id))
-
-
 # Tools classified as "sensitive reads" — allowed but logged.
 _SENSITIVE_READS = [
     "sqlite_query",
@@ -102,6 +83,7 @@ _ALWAYS_HITL_FALLBACK: frozenset[str] = frozenset({
     "x_post",
     "x_delete_post",
     "x_schedule_post",
+    "x_schedule_repost",
     "x_cancel_scheduled_post",
     "x_api_act",
     "github_follow",
@@ -110,6 +92,7 @@ _ALWAYS_HITL_FALLBACK: frozenset[str] = frozenset({
     "vault_retrieve",
     "vault_store",
     "vault_delete",
+    "memory_forget_mentions",
 })
 
 
@@ -463,38 +446,29 @@ class SafetyMiddleware:
             return True  # safe tool
 
         if tid and tool_name not in _always_set and not _git_write:
+            # The SAME standing approvals the chat graph honours, through the
+            # one answer (`hitl.standing_approval`): YOLO, a task grant, a
+            # tool grant -- each, for a person whose cards go to approvers,
+            # only when an approver made it (N4, read now).
+            #
+            # Two paths gate tools: the graph for the agent's own tools, this
+            # one for MCP and swarm workers. This one consulted YOLO alone, so
+            # an "allow this tool" given in the Web UI was re-asked on
+            # Telegram/Discord and auto-rejected at the 300s timeout; then it
+            # read the grants itself, without the approvers, so a window or a
+            # grant a person made before the admin gave them approvers kept
+            # skipping their cards here (2026-12).
             try:
-                from kazma_core.safety.yolo import is_yolo_active
-                if is_yolo_active(tid):
-                    note_ran_without_asking(tool_name, tid, BY_YOLO)
-                    return True
-            except Exception:
-                pass
+                from kazma_core.safety.hitl import standing_approval
 
-            # The SAME standing approvals `hitl.requires_approval()` honours.
-            #
-            # Two paths gate tools: that one for the agent's own tools, this
-            # one for MCP and swarm workers. Only the first consulted the
-            # grants an operator creates by choosing "allow this tool" or
-            # "allow this task" in the approval card — so an approval given in
-            # the Web UI was invisible here, and the same tool was re-asked on
-            # Telegram/Discord and auto-rejected at the 300s timeout. The
-            # operator had approved it; this path never looked.
-            #
-            # This grants nothing new: every check below is one the other path
-            # already trusts. It stops the two from disagreeing about an answer
-            # the operator already gave.
-            for _check, _label, _by in (
-                (lambda: _grant_task(tid), "task grant", BY_TASK_GRANT),
-                (lambda: _grant_tool(tid, tool_name), "tool grant", BY_TOOL_GRANT),
-            ):
-                try:
-                    if _check():
-                        note_ran_without_asking(tool_name, tid, _by)
-                        return True
-                except Exception:
-                    # Falls through to asking: the operator is asked again.
-                    logger.warning("[Safety] %s check failed", _label, exc_info=True)
+                _by = standing_approval(tid, tool_name)
+            except Exception:
+                # Falls through to asking: the operator is asked again.
+                logger.warning("[Safety] standing approval check failed", exc_info=True)
+                _by = None
+            if _by:
+                note_ran_without_asking(tool_name, tid, _by)
+                return True
 
         if tool_name in _always_set:
             logger.warning(
@@ -544,7 +518,8 @@ class SafetyMiddleware:
         from kazma_core.swarm import shared_approvals
         from kazma_core.swarm.approval_card import render_arguments, web_link
 
-        card = render_arguments(tool_args, tool=tool_name)
+        # The card may read Kazma's X records (and, once, X) to name a post.
+        card = await _aio.to_thread(render_arguments, tool_args, tool=tool_name)
         if not card.complete:
             logger.warning(
                 "[Safety] %s refused: its arguments cannot be shown on a chat card (%s)",

@@ -23,12 +23,21 @@ The approval record keeps the same view (2026-11-11): the gate registry
 payload with every call's arguments masked (:func:`redacted_gate_payload`),
 its free text through :func:`redact_text`, and :func:`arguments_digest` of
 the REAL arguments. It stored them raw, credentials included.
+
+What a card's text cannot show is shown as a mark (2026-12,
+:func:`visible_marks`): a character that is not drawn (a zero-width space)
+or that changes the order text is drawn in (a right-to-left override) made
+``rm -rf ~/<RLO>txt.sh`` read ``rm -rf ~/hs.txt`` on the web card, and a
+chat app draws it the same way. A tool that runs a command or code is
+approved only where its arguments are read whole (:func:`deny_only_when_cut`):
+a card cut at its budget offers Deny alone.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import unicodedata
 from typing import Any
 
 __all__ = [
@@ -36,11 +45,50 @@ __all__ = [
     "SECRET_ARGUMENTS",
     "SECRET_WHEN_NAMED",
     "arguments_digest",
+    "deny_only_when_cut",
     "redact_arguments",
     "redact_text",
     "redacted_arguments_json",
     "redacted_gate_payload",
+    "visible_marks",
 ]
+
+#: Letters that are drawn as nothing (Hangul fillers); every format
+#: character (Unicode category Cf: zero-width, bidi controls, soft hyphen,
+#: tags) is marked too.
+_BLANK_LETTERS = frozenset({0x115F, 0x1160, 0x3164, 0xFFA0})
+
+
+def _hidden_char(ch: str) -> bool:
+    return unicodedata.category(ch) == "Cf" or ord(ch) in _BLANK_LETTERS
+
+
+def visible_marks(text: str) -> tuple[str, int]:
+    """*text* with every character a card would not show -- or would show
+    in another order -- written as ``⟨U+XXXX⟩``, and how many there were.
+    The card shows it; what runs is the call's own text."""
+    if not any(_hidden_char(ch) for ch in text):
+        return text, 0
+    out: list[str] = []
+    marked = 0
+    for ch in text:
+        if _hidden_char(ch):
+            out.append(f"⟨U+{ord(ch):04X}⟩")  # ⟨U+XXXX⟩
+            marked += 1
+        else:
+            out.append(ch)
+    return "".join(out), marked
+
+
+def deny_only_when_cut(tool: str) -> bool:
+    """Whether a card for *tool* cut at its budget may only be denied: a
+    tool that runs a command or code (effect EXEC, ``safety.side_effects``),
+    where the hidden tail of a chained command is the difference between a
+    copy and a wipe. The text said "Do NOT approve this from chat" and the
+    button approved (2026-12)."""
+    from kazma_core.safety.side_effects import EffectKind, get_effect_profile
+
+    return get_effect_profile(str(tool or "")).effect is EffectKind.EXEC
 
 #: What a hidden value reads as.
 HIDDEN = "[hidden]"

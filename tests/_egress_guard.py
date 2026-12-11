@@ -26,7 +26,11 @@ Three closed doors, for every test:
   ``sys.modules`` is refused -- it answers as an unavailable embedder does
   (no vector) -- and so is any import of the real ``sentence_transformers``,
   which the product does only to load a model (an ``ImportError``, which the
-  embedder already degrades on). The first door is checked on every call,
+  embedder already degrades on). A test that leaves the real one in the
+  process-wide holder (``memory.embedder._embedder``) fails at its own
+  teardown, and the holder is emptied (:func:`held_real_embedder`): the
+  next reader of the holder failed in its place. The first door is checked
+  on every call,
   so the embedder's breaker, open after an earlier test's refusal, cannot
   hide a later test that reaches for the model; and it is the same here,
   where the model is cached, and on CI, where the package is not installed.
@@ -372,6 +376,29 @@ def _reaches_the_real_model(embedder: Any) -> bool:
     return True
 
 
+def held_real_embedder() -> str:
+    """Empty the process-wide embedder (``memory.embedder._embedder``) when
+    a test left the real local one there -- no model of its own and no
+    stand-in package -- and say which; "" when it held none.
+
+    Building one is allowed (only its model is refused), so a test that
+    built it through ``get_embedder`` and never encoded passed; the next
+    reader of the holder -- memory health's ``held_embedder`` -- encoded it
+    and failed instead, a test that depended on the order it ran in
+    (2026-12-02: ``test_problems_say_how_to_fix``). Checked after every
+    test: the test that leaves it fails, by name."""
+    module = sys.modules.get("kazma_core.memory.embedder")
+    held = getattr(module, "_embedder", None) if module is not None else None
+    local = getattr(module, "LocalSentenceTransformerEmbedder", None)
+    if held is None or local is None or not isinstance(held, local):
+        return ""
+    module._embedder = None
+    if getattr(held, "_model", None) is not None or _stand_in_model_package():
+        return ""
+    return (f"the real embedder ({getattr(held, '_model_name', '?')}) left held in "
+            "memory.embedder._embedder: stub get_embedder (tests/_no_models.keep_models_out)")
+
+
 def _guard_local_embedder() -> None:
     """Wrap the product's local embedder: refuse its model, every call."""
     try:
@@ -479,6 +506,9 @@ def pytest_runtest_call(item):
 def pytest_runtest_teardown(item, nextitem):
     global _allowed
     outcome = yield
+    held = held_real_embedder()
+    if held and guard_on():  # the guard's off switch and a real_model test's allowance
+        note(held)
     hits = _take()
     _allowed = False
     if hits and outcome.excinfo is None:

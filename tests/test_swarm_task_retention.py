@@ -153,9 +153,10 @@ def test_the_maintenance_cadence_carries_the_retention_sweep():
         "model failover drill",
         "provider health",
         "settings snapshot", "erased space keys", "chat moves", "file moves", "space door report",
+        "second lock rules",
         "forget convergence", "memory vector repair", "memory vector codes", "memory recovery",
         "retired knowledge promotions",
-        "memory turn reconcile", "memory text fill",
+        "memory turn reconcile", "memory text fill", "memory old file copies", "memory old turn damage",
         "memory mirror sync", "memory graph sync", "memory topic summaries", "entity count repair",
         "knowledge vector repair",
     ], "a sweep left this list stops running; one added must be added here too"

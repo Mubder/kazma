@@ -61,7 +61,8 @@ def test_the_bridge_records_the_session_not_the_body(monkeypatch, gate_db):
     )
     r = _approve(
         monkeypatch,
-        {"action": "approve", "actor": "the-owner-said-so"},
+        # Names its gate: an approve naming none is refused (2026-12).
+        {"action": "approve", "actor": "the-owner-said-so", "gate_id": gate.gate_id},
         thread_id,
     )
     assert r.status_code == 200, r.text

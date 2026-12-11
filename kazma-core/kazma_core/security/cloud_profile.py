@@ -213,7 +213,7 @@ def _backups() -> tuple[bool, str]:
     from kazma_core.backup.universal import plain_copy_configured
 
     paths = repo_paths()
-    where = [name for name in ("remote", "folder") if paths.get(name)]
+    where = [name for name in ("remote", "folder", "cloud") if paths.get(name)]
     if plain_copy_configured():
         where.append("offsite")
     if where:
@@ -239,7 +239,8 @@ CHECKS: tuple[_Check, ...] = (
     _Check("container_engine", "A container engine is installed", WARN, True, _container_engine,
            "Install one: kazma setup engine (Kazma's own) or Docker."),
     _Check("backups", "A backup copy leaves this machine", WARN, True, _backups,
-           "Settings -> Backup: an offsite copy (restic or a provider) or a copy on another drive."),
+           "Settings -> Backup: the Encrypted cloud copy, an offsite copy (a provider) or a copy on "
+           "another drive."),
 )
 
 

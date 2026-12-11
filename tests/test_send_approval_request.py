@@ -28,10 +28,9 @@ async def _sent(**kw: Any) -> tuple[str, dict[str, Any]]:
     with (
         patch("kazma_skills.native.chat_platform_dispatcher.tools._core_send_message", mock),
         patch("kazma_core.safety.hitl.get_current_thread_id", return_value="gw-telegram-1"),
+        patch("kazma_core.tools.send_message.get_current_delivery_target", return_value="telegram:123"),
     ):
         res = await send_approval_request(
-            kw.get("channel", "telegram"),
-            kw.get("recipient", "telegram:123"),
             kw.get("title", "Approve reading the weather?"),
             kw.get("actions", ["Approve", "Deny"]),
         )
@@ -65,10 +64,11 @@ async def test_the_offered_answers_are_listed_as_words() -> None:
 
 
 @pytest.mark.asyncio
-async def test_send_approval_request_uses_delivery_target_when_recipient_empty():
+async def test_send_approval_request_goes_to_this_conversation_on_its_platform():
+    """It names no recipient (2026-12): this conversation, on its own app."""
     from kazma_skills.native.chat_platform_dispatcher.tools import send_approval_request
 
-    mock = AsyncMock(return_value="sent:telegram:99")
+    mock = AsyncMock(return_value="sent:discord:99")
     with (
         patch(
             "kazma_skills.native.chat_platform_dispatcher.tools._core_send_message",
@@ -76,13 +76,14 @@ async def test_send_approval_request_uses_delivery_target_when_recipient_empty()
         ),
         patch(
             "kazma_core.tools.send_message.get_current_delivery_target",
-            return_value="telegram:99",
+            return_value="discord:99",
         ),
     ):
-        res = await send_approval_request("telegram", "", "Need approval", [])
+        res = await send_approval_request("Need approval", [])
 
     assert "Error" not in res
-    assert mock.await_args.kwargs["target_id"] == "telegram:99"
+    assert mock.await_args.kwargs["target_id"] == "discord:99"
+    assert mock.await_args.kwargs["backend"] == "discord"
 
 
 class _Manager:

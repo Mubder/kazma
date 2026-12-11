@@ -15,10 +15,15 @@ When auto-deny is disabled the watchdog only logs, preserving the manual
 "wait forever" behaviour for operators who want it.
 
 Design notes:
-  * Age is tracked in-memory (first-seen monotonic). On process restart the
-    timer restarts for still-pending approvals — a pending approval never
-    survives *two* watchdog windows unnoticed, which is acceptable and keeps
-    the implementation free of checkpoint-schema coupling.
+  * The short approval timeout (``approval_timeout_seconds``) is tracked
+    in-memory (first-seen monotonic). On process restart that short timer
+    starts again.
+  * A runtime task's ``approval_wait_hours`` is not that timer. It is the
+    wall time stored on the ledger when the task was parked
+    (``waiting_on['parked_at']``), or, for a row parked before that stamp,
+    the gate's ``created_at``. A restart does not start those hours again.
+    With neither time, the task stays parked: the in-memory clock is not
+    used.
   * Config is re-read live via ``get_hitl_config()`` so Settings changes take
     effect without a restart (mirrors get_proxy_provider).
   * The watchdog never raises; a scan failure is logged and retried next tick.
@@ -28,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import time
 from typing import Any, Callable
 
@@ -87,6 +93,20 @@ async def _chat_app_route(graph: Any, config: dict[str, Any]) -> tuple[str, str]
     return platform, target
 
 
+async def _time_out(graph: Any, thread_id: str, timeout_s: float, task_action: str | None) -> None:
+    """End an approval that waited too long. A runtime task whose wait expired
+    stops (``approval_expired``: ``stop_gen`` bumped, child runs cancelled,
+    gates settled) and gets NO deny resume: the deny resume gave the model one
+    more turn, with tools, after the task was marked stopped (3a-3f review).
+    Anything else is denied as before."""
+    if task_action == "expired":
+        from kazma_core.agent.task_stop import stop_task_and_children
+
+        await stop_task_and_children(thread_id, reason="approval_expired")
+        return
+    await _auto_deny(graph, thread_id, timeout_s)
+
+
 async def _auto_deny(graph: Any, thread_id: str, timeout_s: float) -> None:
     """Resume an expired interrupt with a deny decision."""
 
@@ -121,21 +141,20 @@ async def _auto_deny(graph: Any, thread_id: str, timeout_s: float) -> None:
         thread_id,
         timeout_s,
     )
-    try:
-        # Don't auto-deny if a manual resume (SSE/WS approve) is already in
-        # flight for this thread — the watchdog's ainvoke(deny) would race
-        # the just-clicked approve and could clobber it. The SSE/WS paths
-        # register their resume via register_turn/is_turn_running (audit).
-        from kazma_ui.hitl_status import is_resume_claimed
+    # Don't auto-deny if a manual resume (SSE/WS approve) is already in
+    # flight for this thread — the watchdog's ainvoke(deny) would race
+    # the just-clicked approve and could clobber it. The SSE/WS paths
+    # register their resume via register_turn/is_turn_running (audit).
+    # ``is_resume_claimed`` never raises (each of its reads is guarded), so
+    # the silent catch-all that was wrapped round it is gone (2026-12).
+    from kazma_ui.hitl_status import is_resume_claimed
 
-        if is_resume_claimed(thread_id):
-            logger.info(
-                "[HITL-WD] thread=%s has a turn in flight — skipping auto-deny "
-                "(manual resume racing)", thread_id,
-            )
-            return
-    except Exception:
-        pass
+    if is_resume_claimed(thread_id):
+        logger.info(
+            "[HITL-WD] thread=%s has a turn in flight — skipping auto-deny "
+            "(manual resume racing)", thread_id,
+        )
+        return
     _iid = str((_intr_payload or {}).get("interrupt_id") or "")
     from kazma_core.spaces.scope import spaces_enforced
 
@@ -261,6 +280,8 @@ async def _auto_deny(graph: Any, thread_id: str, timeout_s: float) -> None:
                         target_id=route[1],
                         tool=str((_intr_payload or {}).get("tool") or ""),
                         timeout_s=timeout_s,
+                        # The expiry is said in the card's language.
+                        lang=str((_intr_payload or {}).get("card_lang") or ""),
                     )
                 )
         else:
@@ -321,10 +342,12 @@ async def _whose_and_departed(thread_id: str, interrupt_id: str,
 
 
 #: The line a turn ends with when the card it waited on belongs to someone
-#: no longer in its space (Spaces S2-05): it is not resumed as anyone.
-_DEPARTED_EN = ("⚠️ This turn was stopped: {name} is no longer a member of this space, "
-                "so the turn they started does not go on.")
-_DEPARTED_AR = "⚠️ توقف هذا الدور: {name} لم يعد عضواً في هذه المساحة، فلا يستمر الدور الذي بدأه."
+#: who may no longer act in its space (Spaces S2-05; 2026-12: disabled, or
+#: the space being erased, too): it is not resumed as anyone.
+_DEPARTED_EN = ("⚠️ This turn was stopped: {name} can no longer act in this space, so the approval "
+                "was closed as denied and the turn they started does not go on.")
+_DEPARTED_AR = ("⚠️ توقف هذا الدور: لم يعد {name} قادرًا على العمل في هذه المساحة، فأُغلق طلب الموافقة "
+                "مرفوضًا ولا يستمر الدور الذي بدأه.")
 
 
 def _asked(values: dict[str, Any]) -> str:
@@ -390,21 +413,108 @@ async def _close_turn_unread(graph: Any, config: dict[str, Any], thread_id: str,
 
 
 async def _close_turn_of_departed(graph: Any, config: dict[str, Any], thread_id: str, whose: Any,
-                                  payload: dict[str, Any] | None, interrupt_id: str) -> None:
-    """End a turn whose card expired after its asker left the card's space:
-    the card is recorded as timed out and settled, the turn ends with a line
-    saying why (``turn_budget.write_turn_end``), and nothing is resumed --
-    not as the asker, who is gone, and not as anyone else. A step that fails
-    raises to the watchdog's handler, which logs it; the next pass sees what
-    is left. Kazma's own work for the card's space: it runs bound to that
-    space and the account its own work acts for (the chat store is each
-    space's; the person who left is not bound)."""
+                                  payload: dict[str, Any] | None, interrupt_id: str, *,
+                                  mechanism: str = "graph") -> None:
+    """End a turn whose card belongs to someone who may no longer act in the
+    card's space -- at once, whatever its age (2026-12: it waited for the
+    timeout, and a long task's card was parked for up to a day): the card is
+    closed as denied by nobody (``departed_cards``: the registry, the
+    transcript and the journal say ``denied``, the gate ends with
+    ``asker_left``), the turn ends with a line saying why
+    (``turn_budget.write_turn_end``), its long task is stopped
+    ``asker_left`` with its children, and nothing is resumed -- not as the
+    asker, who is gone, and not as anyone else. A step that fails raises to
+    the watchdog's handler, which logs it; the next pass sees what is left.
+    Kazma's own work for the card's space: it runs bound to that space and
+    the account its own work acts for (the chat store is each space's; the
+    person who left is not bound). A card that is no chat's (a bridge
+    question, a swarm request: *mechanism*) is closed as denied by
+    ``departed_cards.close_other_card``."""
     from kazma_core.spaces.identity import acting_account
     from kazma_core.spaces.scope import bind_scope
+    from kazma_ui.chat_runs_end import CHAT_MECHANISMS
 
     space = str(getattr(whose, "space_id", "") or "")
     with bind_scope(space, await asyncio.to_thread(acting_account, space)):
-        await _close_the_turn(graph, config, thread_id, whose, payload, interrupt_id)
+        if mechanism not in CHAT_MECHANISMS:
+            from kazma_ui.departed_cards import close_other_card
+
+            await close_other_card(mechanism, interrupt_id)
+            return
+        await _close_departed_card(graph, config, thread_id, whose, payload, interrupt_id)
+
+
+async def close_departed_card_now(graph: Any, thread_id: str, whose: Any, payload: dict[str, Any] | None,
+                                  interrupt_id: str, *, mechanism: str = "graph") -> None:
+    """:func:`_close_turn_of_departed` for a decision route that found the
+    card's asker may no longer act (``routes_direct.misc``, a chat app's
+    button; *mechanism* for a card that is no chat's, such as a bridge
+    question): closed at once, in the background, never as whoever pressed.
+    Never raises: the background task's failure is said under its name
+    (``background._on_done``), and the watchdog's next pass closes it."""
+    from kazma_core.background import spawn_background
+    from kazma_ui.chat_runs_end import CHAT_MECHANISMS
+
+    config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
+
+    async def _close() -> None:
+        card, card_id = payload, interrupt_id
+        if card is None and mechanism in CHAT_MECHANISMS:
+            from kazma_core.safety.commitment.resume import pending_interrupt
+
+            card, live_id = await pending_interrupt(graph, config)
+            card_id = card_id or live_id
+        await _close_turn_of_departed(graph, config, thread_id, whose, card, card_id, mechanism=mechanism)
+
+    spawn_background(_close(), name=f"hitl:departed:{str(thread_id)[:12]}")
+
+
+async def _close_departed_card(graph: Any, config: dict[str, Any], thread_id: str, whose: Any,
+                               payload: dict[str, Any] | None, interrupt_id: str) -> None:
+    """:func:`_close_turn_of_departed`'s steps, in the space's scope."""
+    from kazma_core.agent.task_stop import stop_task_and_children
+    from kazma_core.agent.turn_budget import write_turn_end
+    from kazma_ui.delivery import get_turn_broker
+    from kazma_ui.departed_cards import REASON, close_chat_card
+    from kazma_ui.reply_sink import resolve_reply_turn
+    from kazma_ui.sse_chat._streaming import mark_thread_unpaused
+    from kazma_ui.turn_runtime import close_turn, ensure_session_for_thread, resolve_session_id
+
+    if payload is None:
+        # A card on record with no turn paused on it (a ghost): closed as
+        # denied all the same; there is no turn to end.
+        await close_chat_card(thread_id, gate_id=interrupt_id, payload={})
+        await stop_task_and_children(thread_id, reason=REASON, settle_gates=False)
+        mark_thread_unpaused(thread_id)
+        logger.info("[HITL-WD] thread=%s: the card of a person who may no longer act here was closed as denied",
+                    str(thread_id)[:12])
+        return
+    session_id = await asyncio.to_thread(resolve_session_id, thread_id)
+    if not session_id:
+        session_id = await asyncio.to_thread(ensure_session_for_thread, thread_id)
+    turn_id = await asyncio.to_thread(resolve_reply_turn, thread_id, session_id)
+    snapshot = await graph.aget_state(config)
+    values = dict(getattr(snapshot, "values", None) or {})
+    text = await asyncio.to_thread(_departed_text, str(getattr(whose, "asker", "") or ""), values)
+    await close_chat_card(thread_id, gate_id=interrupt_id, payload=dict(payload or {}),
+                          session_id=session_id, turn_id=turn_id)
+    await write_turn_end(graph, config, thread_id, text)
+    await stop_task_and_children(thread_id, reason=REASON, settle_gates=False)
+    mark_thread_unpaused(thread_id)
+    await close_turn(graph, config, session_id=session_id, thread_id=thread_id, turn_id=turn_id)
+    logger.info("[HITL-WD] thread=%s: the card's asker may no longer act in its space; the card was closed "
+                "as denied and the turn ended, not resumed", str(thread_id)[:12])
+    # The page's frame last: the turn is closed whether or not it is heard.
+    await get_turn_broker().emit(thread_id, {
+        "type": "approval_timeout",
+        "data": {
+            "thread_id": thread_id,
+            "interrupt_id": interrupt_id,
+            "tool": str((payload or {}).get("tool") or ""),
+            "turn_id": turn_id,
+            "message": text,
+        },
+    })
 
 
 async def _close_the_turn(graph: Any, config: dict[str, Any], thread_id: str, whose: Any,
@@ -449,6 +559,158 @@ async def _close_the_turn(graph: Any, config: dict[str, Any], thread_id: str, wh
             "message": text,
         },
     })
+
+
+def _finite_stamp(value: object) -> float | None:
+    """A positive wall-clock time, or None when *value* is not one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        stamp = float(value)
+    except (TypeError, ValueError):
+        return None
+    if stamp != stamp or stamp <= 0:
+        return None
+    return stamp
+
+
+async def _gate_created_at(gate_id: str) -> float | None:
+    """The gate row's ``created_at``, off the loop. None when it cannot be read."""
+
+    def _read() -> float | None:
+        from kazma_core.safety.hitl_gates import gate_for
+
+        row = gate_for(gate_id)
+        return None if row is None else _finite_stamp(getattr(row, "created_at", None))
+
+    try:
+        return await asyncio.to_thread(_read)
+    except (OSError, sqlite3.Error, RuntimeError, LookupError):
+        logger.warning("[HITL-WD] could not read the gate clock for %s", gate_id, exc_info=True)
+        return None
+
+
+async def _approval_age_s(ledger: Any, item: dict[str, Any]) -> float | None:
+    """Seconds since the task was parked, from a stored wall time.
+
+    The ledger's ``parked_at`` wins. A row parked before that stamp uses the
+    item's ``created_at`` or the gate row's own. None when no wall time exists:
+    the watchdog's in-memory age is not a substitute.
+    """
+    from kazma_core.agent.task_parking import remember_parked_at
+
+    waiting = ledger.waiting_on if isinstance(getattr(ledger, "waiting_on", None), dict) else {}
+    stamp = _finite_stamp(waiting.get("parked_at"))
+    if stamp is None:
+        stamp = _finite_stamp(item.get("created_at"))
+    if stamp is None:
+        gate_id = str(item.get("gate_id") or item.get("interrupt_id") or "").strip()
+        if gate_id:
+            stamp = await _gate_created_at(gate_id)
+    if stamp is None:
+        return None
+    if _finite_stamp(waiting.get("parked_at")) is None:
+        await asyncio.to_thread(remember_parked_at, str(getattr(ledger, "thread_id", "") or ""), stamp)
+    return max(0.0, time.time() - stamp)
+
+
+async def _handle_task_approval_window(
+    thread_id: str,
+    item: dict[str, Any],
+    *,
+    age_s: float,
+) -> str:
+    """Decide whether *thread_id*'s approval timeout should park, expire, or fall through.
+
+    Returns:
+    - ``"legacy"``: runtime off or not an active runtime task (use today's auto-deny).
+    - ``"parked"``: active runtime task still inside ``approval_wait_hours`` (do NOT deny).
+    - ``"expired"``: active runtime task exceeded ``approval_wait_hours`` (auto-deny + stop).
+
+    *age_s* is the watchdog's in-memory age since this process first saw the
+    card. A restart clears it, so it does not decide ``approval_wait_hours``.
+    """
+    from kazma_core.agent.task_runtime_config import approval_wait_hours, task_runtime_enabled
+
+    if not await asyncio.to_thread(task_runtime_enabled):
+        return "legacy"
+    wait_hours = await asyncio.to_thread(approval_wait_hours)
+    task_ttl_s = float(wait_hours) * 3600.0
+    gate_id = str(item.get("gate_id") or item.get("interrupt_id") or "")
+
+    from kazma_core.agent.task_parking import notify_approval_parked, park_task_for_approval
+
+    is_task, ledger, newly_parked = await asyncio.to_thread(
+        park_task_for_approval, thread_id, gate_id
+    )
+    if not is_task or ledger is None:
+        return "legacy"
+    age = await _approval_age_s(ledger, item)
+    if age is None or age < task_ttl_s:
+        if newly_parked:
+            await notify_approval_parked(ledger)
+        return "parked"
+    return "expired"
+
+
+async def _close_departed_cards(graph: Any, pending: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Close at once, whatever its age, each waiting card whose asker may no
+    longer act in its space (``departed_cards.departed_cards``: taken out,
+    left, disabled, deleted, the space being erased) -- before any timeout,
+    and before a long task's card is parked (2026-12: such a card waited for
+    the timeout, and a long task's for up to ``approval_wait_hours``). Each is
+    closed as denied by nobody and its turn ended with a line saying why
+    (:func:`_close_turn_of_departed`). Returns the cards left for the
+    timeout. Nothing is read while Spaces is not enforced; when whose cards
+    they are cannot be read, nothing is closed this pass (the timeout still
+    asks, as before)."""
+    from kazma_core.spaces.scope import spaces_enforced
+
+    if not spaces_enforced() or not pending:
+        return pending
+    from kazma_core.spaces.identity import IdentityUnavailable
+    from kazma_ui.departed_cards import departed_cards
+
+    try:
+        found = await asyncio.to_thread(departed_cards, pending)
+    except (IdentityUnavailable, sqlite3.Error, OSError):
+        logger.warning("[HITL-WD] whose waiting cards these are cannot be read; looked at again next pass",
+                       exc_info=True)
+        return pending
+    if not found:
+        return pending
+    from kazma_core.safety.commitment.resume import pending_interrupt
+    from kazma_ui.chat_runs_end import CHAT_MECHANISMS
+
+    taken: set[int] = set()
+    for item, whose in found:
+        taken.add(id(item))
+        tid = str(item.get("thread_id") or "")
+        _first_seen.pop(tid, None)
+        mechanism = str(item.get("mechanism") or "graph")
+        config = {"configurable": {"thread_id": tid, "checkpoint_ns": ""}}
+        card = str(item.get("gate_id") or item.get("interrupt_id") or tid)
+        try:
+            payload, live_id = (await pending_interrupt(graph, config)
+                                if mechanism in CHAT_MECHANISMS and tid else (None, ""))
+            await _close_turn_of_departed(
+                graph, config, tid, whose, payload,
+                live_id or str(item.get("gate_id") or item.get("interrupt_id") or ""), mechanism=mechanism)
+            _close_failed.discard(card)
+        except Exception:  # noqa: BLE001 -- said once a card; the next pass closes what is left
+            first = card not in _close_failed
+            if first:
+                if len(_close_failed) >= _READ_FAILURES_KEPT:
+                    _close_failed.clear()
+                _close_failed.add(card)
+            logger.log(logging.WARNING if first else logging.DEBUG,
+                       "[HITL-WD] the card of a person who may no longer act on thread=%s could not be closed; "
+                       "the next pass tries again", tid[:12], exc_info=True)
+    return [item for item in pending if id(item) not in taken]
+
+
+#: The departed people's cards that could not be closed: said once each.
+_close_failed: set[str] = set()
 
 
 async def _watchdog_loop(
@@ -496,8 +758,10 @@ async def _watchdog_loop(
                 logger.debug("[HITL-WD] watcher heartbeat skipped", exc_info=True)
             timeout_s = float(cfg.get("approval_timeout_seconds", 300) or 0)
             auto_deny = bool(cfg.get("auto_deny_on_timeout", True))
-            if timeout_s <= 0:
-                continue  # timeout disabled
+            from kazma_core.spaces.scope import spaces_enforced
+
+            if timeout_s <= 0 and not spaces_enforced():
+                continue  # timeout disabled, and no departed person's card to close
 
             graph = graph_getter()
             checkpointer = checkpointer_getter()
@@ -522,6 +786,13 @@ async def _watchdog_loop(
                 if tid not in current_ids:
                     _first_seen.pop(tid, None)
 
+            # A card of someone who may no longer act in its space is closed
+            # now, before any timeout or parking (2026-12) -- also with the
+            # timeout off: it is no timeout.
+            pending = await _close_departed_cards(graph, pending)
+            if timeout_s <= 0:
+                continue  # timeout disabled
+
             for item in pending:
                 tid = str(item.get("thread_id") or "")
                 if not tid:
@@ -529,6 +800,12 @@ async def _watchdog_loop(
                 first = _first_seen.setdefault(tid, now)
                 age = now - first
                 if age < timeout_s:
+                    continue
+                # Spec §6: for an active runtime task, passing approval_timeout_seconds
+                # parks the task (gate stays pending, one notice to origin chat) rather
+                # than auto-denying, until agent.task_runtime.approval_wait_hours elapses.
+                _task_action = await _handle_task_approval_window(tid, item, age_s=age)
+                if _task_action == "parked":
                     continue
                 # Expired
                 _first_seen.pop(tid, None)
@@ -591,7 +868,7 @@ async def _watchdog_loop(
                                 "[HITL-WD] orphan sweep skipped", exc_info=True
                             )
                         continue
-                    await _auto_deny(graph, tid, timeout_s)
+                    await _time_out(graph, tid, timeout_s, _task_action)
                 else:
                     logger.warning(
                         "[HITL-WD] Approval for thread=%s is %.0fs past the %.0fs "

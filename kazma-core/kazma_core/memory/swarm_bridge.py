@@ -125,12 +125,24 @@ def _insert_episode(
         session_id=session_id,
         turn_number=turn_number,
         user_text=user_text,
-    ) or (chat and refuses_write(conn, tenant_id=tenant_id, session_id=chat, turn_number=0, user_text=None)):
+        turn_uid="",  # a swarm task's result is no chat turn: it has no turn id
+    ) or (chat and refuses_write(conn, tenant_id=tenant_id, session_id=chat, turn_number=0, user_text=None,
+                                 turn_uid="")):
         return ""  # not written: callers treat a falsy id as nothing stored
     # The `source` param is the authoritative V2 categorization — it must
     # win over any caller-supplied metadata["source"] (e.g. the legacy
     # "swarm_worker" source) so V2 read filters by source stay reliable.
     meta = {**metadata, "source": source}
+    # A worker's result or lesson is the model's words: stamped with what the
+    # work that wrote it had read from outside, ``other`` when no work is
+    # bound to read it by (memory.outside_source.note_stamp, 2026-12).
+    # Recalled, a stamped row is tagged as every stamped turn is.
+    from kazma_core.memory.outside_source import STAMP_KEY, note_stamp
+
+    if STAMP_KEY not in meta:
+        kinds = note_stamp(None)
+        if kinds:
+            meta[STAMP_KEY] = kinds
     try:
         from kazma_core.memory.embedder import get_embedding_model_name
 

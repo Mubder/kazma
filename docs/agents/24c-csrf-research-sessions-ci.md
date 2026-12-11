@@ -17,6 +17,17 @@
   system flush route it also covered was removed 2026-09-30, AUD-015).
   Active ONLY when auth is enabled (never demo mode); live ConfigStore
   `api.rate_limit.<bucket>_per_minute`; env `KAZMA_RATE_LIMIT_ENABLED=0`.
+- **Before sign-in, by address** (2026-12): a route `auth.is_always_open`
+  lets through keys by the client address alone (`per_address=True`):
+  before sign-in a cookie is whatever the caller sends, and the invitation
+  routes were limited per made-up cookie, so never. An address is grouped
+  by `rate_limit.address_key` (IPv6 by its /64), the one copy, which the
+  login throttle uses too. People's and spaces' windows live in their own
+  map (`_people_windows`): 10,000 anonymous keys used to evict every
+  person's window, a member's own fairness limit included; a live one is
+  never dropped there. Tests reset both with `rate_limit.clear()`. Gates:
+  `tests/test_open_routes_rate_limit_per_address.py` (the built app's open
+  routes; one /64 rule), `tests/test_rate_limit_before_sign_in.py`.
 
 **D. Research sessions.**
 - Cancellation is a request, not cleanup proof (2026-10-11). Active sessions enter

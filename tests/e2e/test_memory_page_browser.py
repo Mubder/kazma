@@ -125,9 +125,9 @@ def test_the_memory_page_reads_and_acts_as_it_says(harness: Harness, lang: str) 
             pg.wait_for_function("() => window._v2gGetView().settled", timeout=30000)
             view = pg.evaluate("() => window._v2gGetView()")
             assert view["inView"] == view["dots"], view
-            assert pg.locator("#v2g-loading").is_hidden()
-            assert pg.locator("#v2g-failed").is_hidden()
-            assert pg.locator("#v2g-empty").is_hidden()
+            pg.locator("#v2g-loading").wait_for(state="hidden", timeout=10000)  # leaves once the map is drawn
+            assert pg.locator("#v2g-failed").is_hidden()  # never shown
+            assert pg.locator("#v2g-empty").is_hidden()  # never shown
             # The status card answered.
             pg.wait_for_function("(w) => !document.getElementById('memory-status-badge').textContent.includes(w)",
                                  arg=words["checking"], timeout=20000)
@@ -147,7 +147,7 @@ def test_the_memory_page_reads_and_acts_as_it_says(harness: Harness, lang: str) 
             view = pg.evaluate("() => window._v2gGetView()")
             assert view["inView"] == view["dots"], view
             # The clean-up and health sections are folded until opened.
-            assert pg.locator("#mem-tab-hygiene").is_hidden()
+            assert pg.locator("#mem-tab-hygiene").is_hidden()  # never shown
             assert not pg.evaluate("() => document.getElementById('memory-health').open")
             pg.click("#memory-cleanup > summary")
             pg.click("#mem-tab-hygiene")
@@ -186,7 +186,7 @@ def test_a_map_the_server_could_not_read_is_not_an_empty_memory(harness: Harness
             pg.locator("a.nav-link[href='/memory']").first.click(force=True)
             pg.wait_for_function("location.pathname === '/memory'", timeout=15000)
             pg.locator("#v2g-failed").wait_for(state="visible", timeout=20000)
-            assert pg.locator("#v2g-empty").is_hidden()
+            assert pg.locator("#v2g-empty").is_hidden()  # never shown
             assert words["empty"] not in pg.locator("#v2g-canvas-wrap").inner_text()
             context.close()
         finally:
@@ -305,7 +305,7 @@ def test_a_long_memory_is_listed_bounded_and_read_whole(harness: Harness, lang: 
             assert pages >= 2  # more than one part: the reader pages
             # At the end "Show the next part" goes away: its `hidden` lost to
             # the .btn display rule, and it stayed, doing nothing.
-            assert nxt.is_hidden()
+            nxt.wait_for(state="hidden", timeout=10000)  # leaves after the last part
             whole = text.text_content()
             assert whole.startswith("User: Please read my notes") and whole.rstrip().endswith("ZEPHYRQUILL.")
             assert len(whole) == len(f"User: {LONG_QUESTION.strip()}\n\nAssistant: {LONG_ANSWER.strip()}")

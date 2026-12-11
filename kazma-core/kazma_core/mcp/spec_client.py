@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -152,11 +153,17 @@ def pending_sampling_card(thread_id: str) -> dict[str, Any] | None:
     return None
 
 
-def resolve_sampling_hitl(thread_id: str, approved: bool) -> bool:
-    """Resolve an in-flight sampling wait. True if a waiter was waiting."""
+def resolve_sampling_hitl(thread_id: str, approved: bool, request_id: str = "") -> bool:
+    """Resolve an in-flight sampling wait. True if a waiter was waiting.
+
+    *request_id*, when given, must be the waiting card's id
+    (``interrupt_id``): an answer to another request resolves nothing.
+    The approve route passes it for every Approve (no id, no approve)."""
     key = (thread_id or "").strip()
     item = _sampling_pending.get(key)
     if item is None:
+        return False
+    if request_id and str((item.get("payload") or {}).get("interrupt_id") or "") != request_id:
         return False
     fut = item.get("future")
     if isinstance(fut, asyncio.Future) and not fut.done():
@@ -237,6 +244,10 @@ async def request_sampling_hitl(
             f"MCP server '{server_name or '?'}' wants Kazma to sample "
             "(call our LLM, no tools). Approve once. Not auto-run."
         ),
+        # The card's own id: an Approve names it, and answers this request
+        # and no later one on the thread (2026-12: an approve naming no card
+        # answered whatever request was waiting).
+        "interrupt_id": f"sampling-{secrets.token_hex(8)}",
     }
     # Whose card it is (Spaces S2-05): the person whose turn called the MCP
     # server, so only they -- or whoever answers for them -- decide it.

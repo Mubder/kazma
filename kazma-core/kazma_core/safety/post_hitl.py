@@ -30,7 +30,6 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-
 def host_shell_allowed() -> bool:
     """Host shell requires an explicit grant in production or multi-user mode.
 
@@ -256,13 +255,23 @@ def restricted_child_env(*, cwd: str) -> dict[str, str]:
 
     env = with_git_ceiling(env)
     # Nothing a repository or a package brings runs unasked (review of the
-    # install block, M-3): git finds no hook (core.hooksPath is the null
-    # device, which holds none and into which nothing can be written), and uv
-    # builds no source distribution (a local project's or an sdist's build
-    # backend runs its own code, outside every check and the install guard).
+    # install block): git finds no hook file (core.hooksPath is the null
+    # device, which holds none and into which nothing can be written) and
+    # fires no hook its configuration names (hook.<name>.command, git 2.54+:
+    # every event switched off), and uv builds no source distribution (a
+    # local project's or an sdist's build backend runs its own code, outside
+    # every check and the install guard): UV_NO_BUILD for its project
+    # commands; its pip commands read only --no-build, put in their words
+    # (shell_arguments.shell_uv_argv), and `uv build` is refused by its words.
+    # The events are git_read's one list (HOOK_EVENTS, held to git's own
+    # githooks(5)); the hooks path stays the null device here, where a shell
+    # child can see it: an empty folder of Kazma's it could write into.
+    from kazma_core.safety.git_read import hook_events_off
     from kazma_core.security.git_auth import _add_config
 
     _add_config(env, "core.hooksPath", os.devnull)
+    for key, value in hook_events_off():
+        _add_config(env, key, value)
     env["UV_NO_BUILD"] = "1"
     # Outside the owner's space a shell's git signs in with none of the
     # machine's credentials (S2-12 review, finding 2): ssh reads its keys

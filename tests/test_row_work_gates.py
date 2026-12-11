@@ -39,6 +39,9 @@ INSTALL: dict[str, str] = {
         "lists every space's waiting cards, with nothing bound; each is then timed out as its own",
     "kazma-ui/kazma_ui/turn_resume.py::_find_cut_turns":
         "lists every space's newest checkpoints at a start; each turn goes on as its own",
+    "kazma-ui/kazma_ui/turn_resume.py::_resume_runtime_tasks":
+        "lists every space's open long tasks at a start; each task is stopped, waits or resumes as its asker "
+        "in its own space",
     "kazma-core/kazma_core/checkpoints_pg.py::open_postgres_checkpointer":
         "the checkpoint tables are made once, for every space",
     "kazma-core/kazma_core/config_store.py::ConfigStore._pg_access":
@@ -46,6 +49,8 @@ INSTALL: dict[str, str] = {
         "(S4-01 decision 4)",
     "kazma-core/kazma_core/db/postgres_pool.py::_ensure_core_schema":
         "the shared tables are made once, for every space",
+    "kazma-core/kazma_core/db/reference_schema.py::make":
+        "Kazma's own schema in a scratch database of its own: no space's rows, no space's database",
     "kazma-core/kazma_core/db/pg_backup.py::verify_required_pg_tables":
         "which tables the database has, no row of any space",
     "kazma-core/kazma_core/documents/audit.py::DocumentAuditStore._ensure_pg_guard":
@@ -62,6 +67,8 @@ INSTALL: dict[str, str] = {
         "the job tables are made once, for every space",
     "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.claim_next":
         "the fair claim reads every space's queue; the job's stages then run in its own",
+    "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.dead_letter_jobs":
+        "with no space named, every space's dead letters: the install's own health; a page names its space",
     "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.interrupted_intake_jobs":
         "lists every space's jobs; each is then recovered in its own",
     "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.queue_stats":
@@ -101,6 +108,11 @@ INSTALL: dict[str, str] = {
     "kazma-ui/kazma_ui/session_manager.py::SessionManager._load_all_from_primary":
         "every space's chats into the one process-wide cache, keyed by space; each is then served to its own "
         "space (design section 5)",
+    "kazma-ui/kazma_ui/session_manager.py::_PgChats.batch":
+        "the one-time rewrite of every space's stored chats' card notes to references, a batch by key: the "
+        "install's maintenance, run at the start, no request's (section 15 I)",
+    "kazma-ui/kazma_ui/session_manager.py::_PgChats.write":
+        "that rewrite's write of each chat it read, only if it still holds what was read: every space's",
     "kazma-core/kazma_core/memory/forget.py::converge":
         "every space's pending forgets; each row it removes in its own space",
     "kazma-core/kazma_core/memory/rehydrate.py::run_rehydrate_pass":
@@ -110,6 +122,12 @@ INSTALL: dict[str, str] = {
         "each turn is written as its own",
     "kazma-core/kazma_core/memory/text_fill.py::run_text_fill_pass":
         "reads every space's chats that still hold a cut turn whole; each row is its own",
+    "kazma-core/kazma_core/memory/old_turn_damage.py::run_old_damage_pass":
+        "reads every space's memories, chats and forget records for what the old forget bugs left; each "
+        "memory is decided and forgotten in its own space",
+    "kazma-core/kazma_core/memory/file_turn_copies.py::run_file_copy_pass":
+        "reads every space's chats and memories for the copies of an old turn with a file; each copy is "
+        "decided in its own space",
     "kazma-core/kazma_core/runs/adapters/documents.py::_DocumentAdapter._read":
         "the supervisor's list of every space's jobs, with nothing bound only",
     "kazma-core/kazma_core/security/service_exposure.py::_role_answer":
@@ -128,6 +146,9 @@ INSTALL: dict[str, str] = {
         "the supervisor's list of every space's tasks, with nothing bound only",
     "kazma-ui/kazma_ui/health.py::check_database":
         "a ping: whether the database answers, no row of any space",
+    "kazma-core/kazma_core/spaces/space_data.py::_pg_run":
+        "one space's count, export or erase, by the space's own WHERE, as the tables' owner: the space role "
+        "may not delete an append-only table's rows, and a space being erased binds nothing",
 }
 
 #: A form that names a space: ``file::function`` -> where the space comes from.
@@ -751,6 +772,7 @@ BINDERS: dict[str, str] = {
     "kazma-core/kazma_core/runs/runbooks.py": "the owner's: runbooks act for the owner",
     "kazma-core/kazma_core/skills/self_improvement.py": "the finished turn's own space",
     "kazma-core/kazma_core/spaces/machine.py": "a space of the owner's, after its own membership check",
+    "kazma-core/kazma_core/spaces/departure_ends.py": "the pair the identity store said departed (departures.note)",
     "kazma-core/kazma_core/spaces/people.py": "the shared space just made",
     "kazma-core/kazma_core/spaces/threads.py": "the thread's record",
     "kazma-core/kazma_core/swarm/patterns.py": "the task's own space and person (work_scope)",

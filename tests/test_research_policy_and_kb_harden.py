@@ -57,15 +57,15 @@ def test_deep_intent_and_nudge():
     assert ActKind.RESEARCH not in kinds
 
     msgs = [{"role": "user", "content": "Deep research on solid state batteries"}]
-    nudge = should_nudge_more_sources(msgs, ["web_search"], already_nudged=False)
+    nudge = should_nudge_more_sources(msgs, ["web_search"], research_on=True, already_nudged=False)
     assert nudge and "sources" in nudge.lower()
 
     no = should_nudge_more_sources(
-        msgs, ["web_search", "read_url_to_file", "read_url"], already_nudged=False
+        msgs, ["web_search", "read_url_to_file", "read_url"], research_on=True, already_nudged=False
     )
     assert no is None
 
-    again = should_nudge_more_sources(msgs, ["web_search"], already_nudged=True)
+    again = should_nudge_more_sources(msgs, ["web_search"], research_on=True, already_nudged=True)
     assert again is None
 
 
@@ -77,18 +77,18 @@ def test_r4_route_hint_and_pipeline_prefer():
         should_nudge_more_sources,
     )
 
-    assert deep_research_route_hint("what is 2+2") is None
-    hint = deep_research_route_hint("Deep research on the Python GIL")
+    assert deep_research_route_hint("what is 2+2", research_on=True) is None
+    hint = deep_research_route_hint("Deep research on the Python GIL", research_on=True)
     assert hint and "run_research_pipeline" in hint
     assert "Python GIL" in extract_topic_hint("Deep research on the Python GIL")
 
     msgs = [{"role": "user", "content": "Write a comprehensive report on OAuth PKCE"}]
-    pref = should_prefer_pipeline(msgs, ["web_search"], already_nudged=False)
+    pref = should_prefer_pipeline(msgs, ["web_search"], research_on=True, already_nudged=False)
     assert pref and "run_research_pipeline" in pref
-    assert should_prefer_pipeline(msgs, ["web_search"], already_nudged=True) is None
+    assert should_prefer_pipeline(msgs, ["web_search"], research_on=True, already_nudged=True) is None
     # Pipeline call: no source nudge
     assert (
-        should_nudge_more_sources(msgs, ["run_research_pipeline"], already_nudged=False)
+        should_nudge_more_sources(msgs, ["run_research_pipeline"], research_on=True, already_nudged=False)
         is None
     )
 

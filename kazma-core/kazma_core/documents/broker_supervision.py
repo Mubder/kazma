@@ -31,6 +31,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from kazma_core.atomic_files import read_shared_text
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -68,7 +70,7 @@ def _guard_state() -> dict[str, Any] | None:
     if not path:
         return None
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8") or "{}")
+        data = json.loads(read_shared_text(path) or "{}")
     except (OSError, ValueError):
         data = {}
     return data if isinstance(data, dict) else {}
@@ -143,16 +145,13 @@ def _write_atomic(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data), encoding="utf-8")
-    for attempt in range(20):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            # A reader (the guard) has it open this instant on Windows.
-            if attempt == 19:
-                tmp.unlink(missing_ok=True)
-                raise
-            time.sleep(0.05)
+    from kazma_core.atomic_files import replace_shared
+
+    try:
+        replace_shared(tmp, path)  # waits out the guard reading it (§39)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _publish_broker_request() -> bool:
@@ -182,7 +181,7 @@ def _publish_broker_request() -> bool:
     path = Path(path_text)
     with _publish_lock:
         try:
-            current = json.loads(path.read_text(encoding="utf-8") or "{}")
+            current = json.loads(read_shared_text(path) or "{}")
         except (OSError, ValueError):
             current = {}
         if isinstance(current, dict) and all(current.get(k) == v for k, v in request.items()):

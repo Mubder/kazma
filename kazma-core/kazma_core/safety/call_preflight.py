@@ -17,10 +17,12 @@ graph's (``graph_tool_worker._refuse_unrunnable_calls``) and the swarm bus's
 and raise ``RefusedBeforeEffect``, so a direct call is refused the same way.
 
 An always-ask action or a folder grant (:data:`ALWAYS_ASK_TOOLS`) is not
-refused here: its card is made, and the one rule of who answers it decides
-(``spaces.approvals``; for a person other than the admin who holds
+refused here for who asks: its card is made, and the one rule of who answers
+it decides (``spaces.approvals``; for a person other than the admin who holds
 Development in a shared space with a project folder, the admin answers it,
-decision N21). Until S2-05 such a call was refused here.
+decision N21). Until S2-05 such a call was refused here. A folder grant
+inside Kazma's own folders is refused here, for everyone: it would open
+nothing (``workspace.path_grants.grant_refusal``, live 2026-12-06).
 """
 
 from __future__ import annotations
@@ -40,10 +42,13 @@ BROWSER_TOOLS = frozenset({
     "computer_use",
 })
 
-#: The tools that publish to X or delete from it, and the booking of a post.
-X_PUBLISH_TOOLS = frozenset({"x_post", "x_delete_post", "x_schedule_post"})
+#: The tools that publish to X or delete from it, and the booking of a post
+#: or a repost.
+X_PUBLISH_TOOLS = frozenset({
+    "x_post", "x_delete_post", "x_schedule_post", "x_schedule_repost",
+})
 
-__all__ = ["ALWAYS_ASK_TOOLS", "BROWSER_TOOLS", "INSTALL_PREFLIGHT_TOOLS", "PREFLIGHT_TOOLS",
+__all__ = ["ALWAYS_ASK_TOOLS", "BROWSER_TOOLS", "INSTALL_PREFLIGHT_TOOLS", "OWN_MEMORY_ASKS", "PREFLIGHT_TOOLS",
            "X_PUBLISH_TOOLS", "call_refusal", "browser_refusal"]
 
 #: The doors that would change Kazma's own install, asked before their card
@@ -107,6 +112,13 @@ async def call_refusal(name: str, arguments: Any, *, user_text: Any = _ASKED_BY_
         from kazma_core.safety.github_follow import preflight_refusal
 
         return await preflight_refusal(name, args)
+    if name == "request_path_access":
+        # A grant inside Kazma's own folders opens nothing: no card offers
+        # one (live 2026-12-06, a card for kazma-data).
+        from kazma_core.workspace.path_grants import grant_refusal
+
+        return await asyncio.to_thread(
+            grant_refusal, str(args.get("path") or ""), str(args.get("mode") or "read"))
     return None
 
 
@@ -117,6 +129,7 @@ OUTBOUND_NOT_CHECKED = {
     "email_send": "the space's own connected mailbox sends it (S1-17a), not Kazma's bot: "
                   "whom a person mails is their mailbox's",
     "send_file": "names no recipient: it goes to this conversation",
+    "send_approval_request": "names no recipient: it asks in this conversation (2026-12)",
 }
 
 
@@ -176,13 +189,18 @@ def _outbound_refusal(name: str, args: dict[str, Any]) -> str | None:
     return None
 
 
+#: Always-ask tools about the asker's own memory. Their card shows what the
+#: asker's memories say, so it stays the asker's: N21 never sends it to the
+#: admin (memory_forget_mentions, 2026-12-02).
+OWN_MEMORY_ASKS = frozenset({"memory_forget_mentions"})
+
 #: The always-ask actions and folder grants: the cards the admin answers for
 #: a person other than the admin who holds Development, in a shared space
 #: with a project folder (N21, ``spaces.approvals``).
-ALWAYS_ASK_TOOLS = frozenset({*ALWAYS_HITL_TOOLS, "request_path_access"})
+ALWAYS_ASK_TOOLS = frozenset({*ALWAYS_HITL_TOOLS, "request_path_access"}) - OWN_MEMORY_ASKS
 
 #: Every tool ``call_refusal`` answers for.
 PREFLIGHT_TOOLS = frozenset({
     "shell_exec", *BROWSER_TOOLS, *INSTALL_PAID_TOOLS, *OUTBOUND_CHECKED, *X_PUBLISH_TOOLS,
-    "github_follow", "github_unfollow", *INSTALL_PREFLIGHT_TOOLS,
+    "github_follow", "github_unfollow", *INSTALL_PREFLIGHT_TOOLS, "request_path_access",
 })

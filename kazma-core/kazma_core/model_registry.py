@@ -229,16 +229,18 @@ class ModelRegistry:
         # the generation it was built at (FA-106: resilient_chat kept a
         # provider's old key and base URL until a restart).
         self._generation = 0
-        # The owner's model prices are in every client built (model_prices):
-        # a write to them, by any path (Settings, a restore), rebuilds them.
+        # The owner's model details -- the price, the output limit -- are in
+        # every client built (model_prices, model_details): a write to them,
+        # by any path (Settings, a restore, boot's fold of the old prices),
+        # rebuilds them.
         listen = getattr(self._config_store, "add_change_listener", None)
         if callable(listen):
             listen(self._on_settings_written)
 
     def _on_settings_written(self, keys: Any) -> None:
-        from kazma_core.model_prices import OWNER_PRICES_KEY
+        from kazma_core.model_details import OVERRIDES_KEY
 
-        if keys is None or OWNER_PRICES_KEY in keys:
+        if keys is None or OVERRIDES_KEY in keys:
             self.prices_changed()
 
     @property
@@ -309,8 +311,9 @@ class ModelRegistry:
             self._config_changed()
 
     def prices_changed(self) -> None:
-        """The owner's model prices changed: every client is built again with
-        them (a cached client keeps the price it was built with)."""
+        """The owner's model details (a price among them) changed: every
+        client is built again with them (a cached client keeps the price and
+        output limit it was built with)."""
         with self._lock:
             self._clients.clear()
             self._config_changed()
@@ -483,15 +486,21 @@ class ModelRegistry:
         chosen = scored[0][2]
         name = str(chosen.get("name") or "")
         _, base_url, api_key, _ = self._resolve_provider_config(name, "")
+        from kazma_core.providers import row_serves
+
         vis = self.get_visible_models(name)
-        models = vis or list(chosen.get("models") or [])
+        # The row's own list only where its location serves the model: a
+        # Google Agent Platform row at one region with only a 3.x model
+        # listed was handed that model (review of 4aaef44d1).
+        models = vis or [m for m in (chosen.get("models") or []) if row_serves(chosen, str(m))]
         model = str(models[0]) if models else ""
         if not model:
             # One map, in providers.py. This copy had drifted: it was missing
             # xai, openrouter and mistral, which model_switch's copy had.
-            from kazma_core.providers import default_model_for
+            # The row's default: an Agent Platform row's location's.
+            from kazma_core.providers import default_model_for_row
 
-            model = default_model_for(name)
+            model = default_model_for_row(chosen, name)
         return name, base_url, api_key, model
 
     def get_active_profile(self) -> dict[str, str]:
@@ -806,12 +815,13 @@ class ModelRegistry:
             # (providers stage 1).
             if not effective_model and provider_name == "custom":
                 effective_model = str(self._config_store.get("llm.model", "") or "")
-            if not effective_model:
-                from kazma_core.providers import default_model_for
-
-                effective_model = default_model_for(provider_name)
-
             entry = self.get_provider(provider_name)
+            if not effective_model:
+                # The row's default: an Agent Platform row's location's.
+                from kazma_core.providers import default_model_for_row
+
+                effective_model = default_model_for_row(entry, provider_name)
+
             config = self._client_config(provider_name, base_url, api_key, effective_model, entry)
 
             # The client class comes from the provider's declared `api_style`
@@ -1063,75 +1073,20 @@ class ModelRegistry:
 
         # Agent Platform has no /models endpoint. The built-in list, prefixed
         # once, is the answer — even when the row already has an address.
-        # Never GET generativelanguage for this preset.
+        # Never GET generativelanguage for this preset. A row in one region
+        # lists only what that region serves (the 3.x models are global's).
         discover_preset = str(provider_entry.get("preset") or "").strip().lower() or clean_name.lower()
         from kazma_core.providers import is_vertex_key
 
         if is_vertex_key(discover_preset):
             from kazma_core.providers import vertex_key_models
 
-            ids = vertex_key_models()
+            ids = vertex_key_models(str(provider_entry.get("location") or ""))
             keep(ids)
             return DiscoveryResult(True, list(ids), source="built_in")
 
         if not base_url:
-            # Google Vertex AI has no static /models endpoint — models are
-            # hardcoded because the base URL is computed per project/location.
-            preset_name = str(provider_entry.get("preset") or "").strip().lower() or clean_name.lower()
-            own_preset = PROVIDER_PRESETS.get(preset_name) or {}
-            if preset_name == "google":
-                if api_key:
-                    try:
-                        async with httpx.AsyncClient(timeout=10.0, verify=shared_ssl_context()) as client:
-                            # Pass the key via header, not the URL query string —
-                            # ?key= leaks the API key into proxy/access logs and
-                            # httpx error tracebacks (audit finding).
-                            from kazma_core.providers import GOOGLE_API_KEY_HEADER
-
-                            resp = await client.get(
-                                "https://generativelanguage.googleapis.com/v1beta/models",
-                                headers={GOOGLE_API_KEY_HEADER: api_key},
-                            )
-                            if resp.status_code == 200:
-                                data = resp.json()
-                                model_ids = []
-                                google_details: dict[str, dict[str, Any]] = {}
-                                for m_entry in data.get("models", []):
-                                    full_name = m_entry.get("name", "")
-                                    short = full_name[7:] if full_name.startswith("models/") else full_name
-                                    if short:
-                                        model_ids.append(short)
-                                        listed = from_listing(m_entry)
-                                        if listed:
-                                            google_details[short] = listed
-                                if model_ids:
-                                    found = sorted(set(model_ids))
-                                    keep(found, google_details)
-                                    await self._save_reported_details(clean_name)
-                                    if candidate is None:
-                                        await asyncio.to_thread(
-                                            self._prune_stale_selected_models, clean_name, found
-                                        )
-                                    return DiscoveryResult(True, list(found), details=google_details)
-                            problem = f"Google answered HTTP {resp.status_code}."
-                    except Exception as exc:
-                        logger.warning("discover_models: Google AI Studio dynamic discovery failed: %s", exc)
-                        problem = f"Google could not be reached ({type(exc).__name__})."
-                    # A key that was refused, or no answer: never the built-in
-                    # list in its place, named as found (FA-107).
-                    from kazma_core.providers import GEMINI_MODELS
-
-                    return DiscoveryResult.failed(
-                        "unreachable", problem, cached=cached or list(GEMINI_MODELS))
-
-                # Vertex AI has no /models endpoint: the built-in list is the answer.
-                from kazma_core.providers import GEMINI_MODELS
-                keep(list(GEMINI_MODELS))
-                return DiscoveryResult(True, list(GEMINI_MODELS), source="built_in")
-            if own_preset and not own_preset.get("models_endpoint"):
-                return self._typed_models(provider_entry)  # Bedrock: no address, no list
-            logger.warning("discover_models: no base_url for %r", clean_name)
-            return failed("no_base_url", "The provider has no base URL.")
+            return await self._discover_without_address(clean_name, provider_entry, candidate, cached, keep)
 
         # Resolve the models endpoint: the row's preset when it was made
         # from one under another name (providers stage 2).
@@ -1234,6 +1189,77 @@ class ModelRegistry:
         except Exception as exc:  # no answer: network, TLS, a client that failed
             logger.error("discover_models failed for %r: %s", clean_name, exc)
             return failed("unreachable", f"The provider could not be reached ({type(exc).__name__}).")
+
+    async def _discover_without_address(
+        self, clean_name: str, provider_entry: dict[str, Any], candidate: dict[str, Any] | None,
+        cached: list[str], keep: Any,
+    ) -> DiscoveryResult:
+        """:meth:`discover` for a row with no address: Google AI Studio asked
+        with its key, Vertex AI's built-in list, a provider whose models are
+        the owner's own (Bedrock), else no address to ask. Split from
+        :meth:`discover` (the debt ratchet's complexity count)."""
+        api_key = str(provider_entry.get("api_key", ""))
+
+        def failed(code: str, detail: str) -> DiscoveryResult:
+            return DiscoveryResult.failed(code, detail, cached=cached)
+
+        # Google Vertex AI has no static /models endpoint — models are
+        # hardcoded because the base URL is computed per project/location.
+        preset_name = str(provider_entry.get("preset") or "").strip().lower() or clean_name.lower()
+        own_preset = PROVIDER_PRESETS.get(preset_name) or {}
+        if preset_name == "google":
+            if api_key:
+                try:
+                    async with httpx.AsyncClient(timeout=10.0, verify=shared_ssl_context()) as client:
+                        # Pass the key via header, not the URL query string —
+                        # ?key= leaks the API key into proxy/access logs and
+                        # httpx error tracebacks (audit finding).
+                        from kazma_core.providers import GOOGLE_API_KEY_HEADER
+
+                        resp = await client.get(
+                            "https://generativelanguage.googleapis.com/v1beta/models",
+                            headers={GOOGLE_API_KEY_HEADER: api_key},
+                        )
+                        if resp.status_code == 200:
+                            data = resp.json()
+                            model_ids = []
+                            google_details: dict[str, dict[str, Any]] = {}
+                            for m_entry in data.get("models", []):
+                                full_name = m_entry.get("name", "")
+                                short = full_name[7:] if full_name.startswith("models/") else full_name
+                                if short:
+                                    model_ids.append(short)
+                                    listed = from_listing(m_entry)
+                                    if listed:
+                                        google_details[short] = listed
+                            if model_ids:
+                                found = sorted(set(model_ids))
+                                keep(found, google_details)
+                                await self._save_reported_details(clean_name)
+                                if candidate is None:
+                                    await asyncio.to_thread(
+                                        self._prune_stale_selected_models, clean_name, found
+                                    )
+                                return DiscoveryResult(True, list(found), details=google_details)
+                        problem = f"Google answered HTTP {resp.status_code}."
+                except Exception as exc:
+                    logger.warning("discover_models: Google AI Studio dynamic discovery failed: %s", exc)
+                    problem = f"Google could not be reached ({type(exc).__name__})."
+                # A key that was refused, or no answer: never the built-in
+                # list in its place, named as found (FA-107).
+                from kazma_core.providers import GEMINI_MODELS
+
+                return DiscoveryResult.failed(
+                    "unreachable", problem, cached=cached or list(GEMINI_MODELS))
+
+            # Vertex AI has no /models endpoint: the built-in list is the answer.
+            from kazma_core.providers import GEMINI_MODELS
+            keep(list(GEMINI_MODELS))
+            return DiscoveryResult(True, list(GEMINI_MODELS), source="built_in")
+        if own_preset and not own_preset.get("models_endpoint"):
+            return self._typed_models(provider_entry)  # Bedrock: no address, no list
+        logger.warning("discover_models: no base_url for %r", clean_name)
+        return failed("no_base_url", "The provider has no base URL.")
 
     def _typed_models(self, entry: dict[str, Any]) -> DiscoveryResult:
         """The models typed for a provider that lists none (Azure's
@@ -1531,16 +1557,38 @@ class ModelRegistry:
         no model at all and then report the provider as "chat failing" -- a
         verdict about the provider, caused entirely by the check.
 
-        Order: the row's pinned model, then what the operator ticked, then
+        Order: the row's pinned model, then the active model when it is this
+        provider's (what chat sends it), then what the operator ticked, then
         what is visible in the dropdowns, then anything discovered or listed
-        manually.
+        manually. The same answer builds this provider's client
+        (:meth:`get_client_by_provider`), so the check tries the model the
+        row is called with.
+
+        A Google Agent Platform row skips a chosen model its location does
+        not serve (a retired one, a 3.x model in one region) and, when
+        nothing chosen is served, answers its location's default: on
+        2026-12-01 a row's first ticked model, ``gemini-2.0-flash``
+        (retired), was the one checked, and the row was reported broken
+        while the models it would use answered.
+
+        The pinned and the active model are never skipped: chat sends them
+        whatever the location serves (:meth:`get_client_by_provider`), so
+        the check sends them too, and a 404 names the model chat would
+        fail with. Skipping the active one made the check answer
+        "Connected" on ``gemini-2.5-pro`` while chat sent
+        ``gemini-3.8-flash`` to ``us-central1`` and got a 404 (review of
+        4aaef44d1).
         """
         entry = self.get_provider(name) or {}
         from kazma_core.models.modality import is_speech_model
+        from kazma_core.providers import is_vertex_key, row_serves, vertex_key_default_model
 
         pinned = str(entry.get("model") or "").strip()
         if pinned and not is_speech_model(pinned):
             return pinned
+        active = self._active_model_if_owned_by(name).strip()
+        if active and not is_speech_model(active):
+            return active
         for candidates in (
             self.get_selected_models(name),
             self.get_visible_models(name),
@@ -1548,9 +1596,11 @@ class ModelRegistry:
             entry.get("models") or [],
         ):
             for candidate in candidates or []:
-                text = str(candidate).strip()
-                if text and not is_speech_model(text):
+                text = str(candidate or "").strip()
+                if text and not is_speech_model(text) and row_serves(entry, text):
                     return text
+        if is_vertex_key(entry):
+            return vertex_key_default_model(str(entry.get("location") or ""))
         return ""
 
     def stored_key_is_undecryptable(self, name: str) -> bool:
@@ -1819,9 +1869,18 @@ class ModelRegistry:
         If the user has explicitly selected models, returns only those
         (chat models only). Speech/STT/TTS ids never appear as chat models.
         Otherwise returns discovered + manual chat models.
+
+        A model the row is known not to be served with is left out
+        (``providers.row_serves``: a retired Google Agent Platform model, a
+        ``global``-only one on a row in one region). It stays chosen: the
+        selection is not changed, it is only not offered, so no reader of
+        this list -- a dropdown, the first-model picks, the backup -- sends
+        a call Google answers 404.
         """
         from kazma_core.models.modality import chat_models
+        from kazma_core.providers import row_serves
 
+        provider = self.get_provider(provider_name)
         clean = (provider_name or "").strip()
         if clean:
             raw = self._config_store.get(f"providers.{clean}.selected_models", None)
@@ -1834,12 +1893,11 @@ class ModelRegistry:
                 if isinstance(raw, list):
                     selected = chat_models(str(m) for m in raw)
                     if selected:
-                        return selected
+                        return [m for m in selected if row_serves(provider, m)]
 
         discovered = self.get_discovered_models(provider_name)
-        provider = self.get_provider(provider_name)
         manual = self._normalize_models(provider.get("models", [])) if provider else []
-        return chat_models(sorted(set(discovered) | set(manual)))
+        return [m for m in chat_models(sorted(set(discovered) | set(manual))) if row_serves(provider, m)]
 
     # ── Saved model profiles ───────────────────────────────────────
 
@@ -1918,7 +1976,7 @@ class ModelRegistry:
             if not key.startswith("models.saved.") or not isinstance(value, dict):
                 continue
             # The category is read raw: a password in the profile's URL is a
-            # vault pointer there (config_store._secret_vault_name). Read the
+            # vault pointer there (config_store._vault_entry_for). Read the
             # profile as get() resolves it, so the mask below sees the URL.
             resolved = self._config_store.get(key, value)
             profile = dict(resolved if isinstance(resolved, dict) else value)

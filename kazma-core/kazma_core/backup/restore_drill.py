@@ -36,7 +36,10 @@ import shutil
 import os
 import sqlite3
 import subprocess
+import sys
+import tarfile
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,7 +49,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["DrillResult", "verify_backup", "run_drill", "drill_scheduler",
            "DRILL_INTERVAL_HOURS", "run_deep_drill", "deep_drill_is_due",
-           "DEEP_DRILL_INTERVAL_HOURS"]
+           "DEEP_DRILL_INTERVAL_HOURS", "run_cloud_drill", "sweep_drill_leftovers"]
 
 # pg_restore --list on a multi-GB archive reads only the TOC, but a busy or
 # containerised host can still be slow. Generous on purpose: a false failure
@@ -62,15 +65,21 @@ class DrillResult:
     ok: bool = True
     checks: list[dict[str, Any]] = field(default_factory=list)
 
-    def add(self, name: str, ok: bool | None, detail: str = "") -> None:
+    def add(self, name: str, ok: bool | None, detail: str = "", *, copying: bool = False) -> None:
         """Record evidence: True verified, False failed, None unverified.
 
         The legacy boolean remains fail-closed for callers checking ``ok``.
         ``status`` preserves the distinction between corruption and an absent
         verifier, so neither CLI nor alerting needs to infer it from prose.
+        *copying* marks an unverified check whose copy is still on its way
+        (:func:`_missing_copy`, ``copy_window``): no alert, and the drill is
+        run again once the window has passed.
         """
         status = "passed" if ok is True else "failed" if ok is False else "unverified"
-        self.checks.append({"check": name, "ok": ok is True, "status": status, "detail": detail})
+        row: dict[str, Any] = {"check": name, "ok": ok is True, "status": status, "detail": detail}
+        if copying and ok is None:
+            row["copying"] = True
+        self.checks.append(row)
         if ok is not True:
             self.ok = False
 
@@ -81,6 +90,17 @@ class DrillResult:
     @property
     def unverified(self) -> list[dict[str, Any]]:
         return [c for c in self.checks if c["status"] == "unverified"]
+
+    @property
+    def copying(self) -> list[dict[str, Any]]:
+        """The unverified checks whose copy is still on its way."""
+        return [c for c in self.checks if c.get("copying")]
+
+    @property
+    def only_copying(self) -> bool:
+        """Nothing failed, and everything not verified is a copy still on
+        its way: not a failure, and nobody is alerted."""
+        return not self.failures and bool(self.unverified) and all(c.get("copying") for c in self.unverified)
 
     @property
     def verdict(self) -> str:
@@ -161,7 +181,8 @@ def _check_sqlite(
         res.add(f"sqlite:{name}", False, f"could not copy out: {exc}")
         return
     try:
-        conn = sqlite3.connect(f"file:{target}?mode=ro", uri=True)
+        from kazma_core.db.sqlite_session import connect_read_only
+        conn = connect_read_only(target, snapshot=True)
         try:
             row = conn.execute("PRAGMA integrity_check").fetchone()
             verdict = (row[0] if row else "") or ""
@@ -219,7 +240,8 @@ def _check_forget_journal(scratch: Path, res: DrillResult) -> None:
         from kazma_core.memory.forget_journal import journaled_seqs
 
         seqs = journaled_seqs()
-        conn = sqlite3.connect(f"file:{state}?mode=ro", uri=True)
+        from kazma_core.db.sqlite_session import connect_read_only
+        conn = connect_read_only(state, snapshot=True)
         try:
             try:
                 applied = {int(r[0]) for r in conn.execute("SELECT seq FROM memory_forget_applied")}
@@ -308,6 +330,7 @@ def _check_vault_opens(backup: Path, res: DrillResult) -> None:
         for suffix, data in side_bytes.items():
             copy.with_name(copy.name + suffix).write_bytes(data)
         os.environ["KAZMA_VAULT_KEY"] = key
+        from kazma_core.db.sqlite_session import connect_read_only
         from kazma_core.security.vault import SecretVault
 
         # How many secret ROWS exist, read straight from SQL. This is the
@@ -315,7 +338,7 @@ def _check_vault_opens(backup: Path, res: DrillResult) -> None:
         # back empty, which is indistinguishable from a vault that holds
         # nothing — so a stale key read as "no secrets stored" and PASSED.
         # Caught by the test for exactly that case.
-        con = sqlite3.connect(f"file:{copy}?mode=ro", uri=True)
+        con = connect_read_only(copy, snapshot=True)
         try:
             rows = con.execute("SELECT count(*) FROM secrets").fetchone()[0]
         finally:
@@ -726,6 +749,15 @@ def _check_offsite_object(backup: Path, res: DrillResult) -> None:
         return
     if off.get("skipped"):
         return  # deliberately disabled -- not a failure
+    if off.get("status") == "pending":
+        # The manifest is written with the zip's upload "in flight" and
+        # rewritten with its outcome when the upload ends: still pending is
+        # an upload under way, or one a stop cut short.
+        from kazma_core.backup import copy_window
+
+        _missing_copy(res, "offsite:object", "the zip's upload never finished: the manifest still says it is "
+                      "in flight", copy_window.universal_copying(int(backup.name) if backup.name.isdigit() else 0))
+        return
     if not off.get("ok"):
         res.add("offsite:object", False, f"upload failed: {str(off.get('error'))[:160]}")
         return
@@ -748,15 +780,13 @@ def _check_offsite_object(backup: Path, res: DrillResult) -> None:
         )
         return
 
-    import asyncio
+    from kazma_core.eventloop import run_coroutine_sync
 
+    # On a loop of its own wherever the drill runs (its scheduler's thread, a
+    # command): called where a loop ran, asyncio.run raised and the object
+    # was said "not verifiable" (2026-12-05).
     try:
-        stat = asyncio.run(provider.stat_file(remote_name))
-    except RuntimeError:
-        # Already inside a loop (the scheduler runs this in a thread, so this
-        # is the unusual path). Nothing to verify from here.
-        res.add("offsite:object", None, "not verifiable from a running loop; run the drill in a worker thread")
-        return
+        stat = run_coroutine_sync(provider.stat_file(remote_name), name="kazma-drill-offsite-stat")
     except Exception as exc:  # noqa: BLE001
         res.add("offsite:object", False, f"could not read it back: {exc}")
         return
@@ -781,6 +811,312 @@ def _check_offsite_object(backup: Path, res: DrillResult) -> None:
         f"{got // 1024 // 1024} MB present offsite"
         + ("" if expected else " (size not recorded at upload time)"),
     )
+
+
+def _merge(res: DrillResult, inner: DrillResult, prefix: str) -> None:
+    """Add *inner*'s checks to *res*, each named ``<prefix><check>``, with its
+    status kept (passed, failed, unverified)."""
+    for c in inner.checks:
+        ok = True if c["status"] == "passed" else False if c["status"] == "failed" else None
+        res.add(f"{prefix}{c['check']}", ok, c["detail"], copying=bool(c.get("copying")))
+
+
+def _missing_copy(res: DrillResult, name: str, detail: str, copying: str) -> None:
+    """A copy the drill looked for is not there. *copying* is the window's
+    answer (``copy_window``): while the copy is still on its way the check
+    is unverified and says so, never a failure; once the window has passed
+    (or nothing was writing it) it is a failure, as it always was. Every
+    check of ``copy_window.CHECKS`` fails only through here (the gate)."""
+    if copying:
+        res.add(name, None, f"still being copied: {copying}", copying=True)
+    else:
+        res.add(name, False, detail)
+
+
+def _newest_local_generation() -> int:
+    """The newest complete universal backup made here (its epoch), or 0."""
+    from kazma_core.backup.universal import _newest_complete, _universal_dir
+
+    base = _universal_dir()
+    folders = sorted((p for p in base.iterdir() if p.is_dir() and p.name.isdigit()),
+                     key=lambda p: int(p.name), reverse=True) if base.is_dir() else []
+    newest = _newest_complete(folders)
+    return int(newest.name) if newest is not None else 0
+
+
+def _cloud_drill(res: DrillResult, scratch: Path) -> None:
+    """The body of :func:`run_cloud_drill` (its checks into *res*)."""
+    from kazma_core.backup import copy_window, encrypted_cloud, restic_repo
+    from kazma_core.backup import restore as restore_mod
+
+    repo = encrypted_cloud.repo_for_backup()
+    if not repo:
+        res.add("cloud:configured", None, "the encrypted cloud copy is off or has no bucket; nothing to prove")
+        return
+    if not restic_repo.restic_available():
+        res.add("cloud:restic", None, "restic is not installed; the encrypted cloud copy is unverified")
+        return
+    password, _ = restic_repo.ensure_password()
+    if not password:
+        res.add("cloud:passphrase", False, "no restic passphrase: the encrypted cloud copy cannot be read")
+        return
+    try:
+        points = restore_mod.list_restore_points(repo, password)
+    except restore_mod._SnapshotListError as exc:
+        res.add("cloud:list", False, str(exc)[:200])
+        return
+    if not points:
+        _missing_copy(res, "cloud:generation", "no backup has been copied to the encrypted cloud copy yet",
+                      copy_window.universal_copying(_newest_local_generation()))
+        return
+    point = restore_mod.select_point(points)
+    if point is None:  # never: points is not empty
+        return
+    res.backup_dir = f"cloud {point.generation}"
+    local = _newest_local_generation()
+    if point.generation >= local:
+        res.add("cloud:current", True, f"generation {point.generation}")
+    else:
+        _missing_copy(res, "cloud:current",
+                      f"the newest backup here ({local}) is not in the cloud copy; its newest is {point.generation}",
+                      copy_window.universal_copying(local))
+
+    restored = scratch / "universal"
+    got = restic_repo.restore(repo, password, str(restored), snapshot=point.snapshot_id)
+    res.add("cloud:restore", got.ok, (got.error or "")[:200] or f"snapshot {point.snapshot_id} restored")
+    if not got.ok:
+        return
+    root = restore_mod._find_backup_root(restored)
+    if root is None:
+        res.add("cloud:locate", False, "the restored snapshot holds no manifest.json with a dbs/ folder")
+        return
+    # The daily drill's own checks on what came back from the cloud: the
+    # manifest, .env, every database's integrity and tables, the vault opens
+    # with the backup's own key, completeness against the manifest.
+    _merge(res, verify_backup(root, scratch_dir=scratch / "verify"), "cloud:")
+
+    if point.pg_snapshot_id:
+        pg_dir = scratch / "pg"
+        pg_got = restic_repo.restore(repo, password, str(pg_dir), snapshot=point.pg_snapshot_id)
+        dumps = sorted(pg_dir.rglob("pg_shared_*.dump")) if pg_got.ok else []
+        if dumps:
+            inner = DrillResult(backup_dir=str(dumps[-1]))
+            _check_pg_dump(dumps[-1], inner)
+            _merge(res, inner, "cloud:")
+        else:
+            res.add("cloud:postgres", False, (pg_got.error or "")[:200] or "the dump's snapshot held no dump")
+    elif restore_mod._postgres_not_used(root):
+        res.add("cloud:postgres", True, "not used by this install")
+    else:
+        # No dump in the copy at all (every point is paired with one when
+        # any is there): Back Up Now queues the dump beside the backup.
+        _missing_copy(res, "cloud:postgres", "no Postgres dump in the encrypted cloud copy",
+                      copy_window.pg_dump_copying(0))
+
+    from kazma_core.backup.wal_archive import archive_set_up
+
+    if archive_set_up():
+        _check_cloud_wal(repo, password, scratch, res)
+
+
+def _wal_gaps(names: set[str], start: str, newest: str) -> int | None:
+    """How many segments are missing between *start* and *newest* on
+    *start*'s timeline (``TTTTTTTT`` + log + segment, eight hex digits each),
+    or None when it cannot be told. The segments per log are read from the
+    names (a log that ended shows its last one: 256 at Postgres's default
+    16 MB), so another segment size is no false alarm; with a single log in
+    view the numbers must simply run on."""
+    timeline = start[:8]
+    on_line = sorted(n for n in names if n[:8] == timeline and start <= n <= newest)
+    if not on_line or on_line[0] != start:
+        return None
+    pairs = [(int(n[8:16], 16), int(n[16:24], 16)) for n in on_line]
+    last_log = pairs[-1][0]
+    ended = [seg for log, seg in pairs if log < last_log]
+    per_log = max(ended) + 1 if ended else None
+    if per_log is None:
+        if len({log for log, _ in pairs}) > 1:
+            return None
+        return (pairs[-1][1] - pairs[0][1] + 1) - len(pairs)
+    first, last = pairs[0][0] * per_log + pairs[0][1], last_log * per_log + pairs[-1][1]
+    return (last - first + 1) - len(pairs)
+
+
+def _check_cloud_wal(repo: str, password: str, scratch: Path, res: DrillResult) -> None:
+    """Read the WAL archive's copy back from the bucket.
+
+    The newest ``pgwal`` snapshot is listed (its tree, not its data): it must
+    hold a finished base backup and every segment from that base backup's
+    start to the newest segment Kazma copied, with none missing. The base
+    backup itself is then read back alone (``restic dump``) and laid out by
+    ``wal_archive.restore_to`` in a scratch data folder, as a point-in-time
+    restore begins: its ``backup_label`` and the recovery settings must be
+    there. Starting Postgres on it to replay is a step done by hand
+    (disaster recovery); a snapshot that cannot be listed or read fails the
+    drill, which alerts."""
+    import re as _re
+
+    from kazma_core.backup import copy_window, encrypted_cloud, restic_repo, wal_archive
+
+    listed = restic_repo.snapshots_listed(repo, password, tag="pgwal")
+    if listed is None:
+        # Not read is not "on its way": a failure inside the window too.
+        res.add("cloud:wal_archive", False, "the WAL archive's copy could not be listed")
+        return
+    snap = restic_repo.newest_of(listed)
+    if snap is None:
+        _missing_copy(res, "cloud:wal_archive", "the WAL archive's copy is not there",
+                      copy_window.wal_copying())
+        return
+    files = restic_repo.list_files(repo, password, str(snap.get("id") or ""))
+    if files is None:
+        res.add("cloud:wal_archive", False, "the WAL archive's copy could not be listed")
+        return
+    segments = {str(f.get("name") or "") for f in files if _re.fullmatch(r"[0-9A-F]{24}", str(f.get("name") or ""))}
+    bases = {Path(str(f["path"])).parent.name: str(f["path"]) for f in files
+             if f.get("name") == "base.tar.gz" and Path(str(f["path"])).parent.name.isdigit()}
+    if not bases:
+        res.add("cloud:wal_archive", False, "no base backup in the WAL archive's copy")
+        return
+    copied = encrypted_cloud.last_record(encrypted_cloud.WAL_COPY_KEY) or {}
+    newest_copied = str(copied.get("segment") or "") if copied.get("ok") else ""
+    if newest_copied and newest_copied not in segments:
+        res.add("cloud:wal_archive", False, f"the newest segment Kazma copied ({newest_copied}) is not in it")
+        return
+    res.add("cloud:wal_archive", True, f"{len(segments)} segment(s), {len(bases)} base backup(s)")
+
+    newest_base = max(bases, key=int)
+    base_dir = scratch / "wal-base" / newest_base
+    base_dir.mkdir(parents=True)
+    got = restic_repo.dump_file(repo, password, str(snap["id"]), bases[newest_base], base_dir / "base.tar.gz")
+    if not got.ok:
+        res.add("cloud:wal_base", False, (got.error or "the base backup could not be read back")[:200])
+        return
+    start = wal_archive._start_segment(base_dir)
+    if start is None:
+        res.add("cloud:wal_base", False, f"base backup {newest_base} has no readable backup_label")
+        return
+    missing = _wal_gaps(segments, start, max(segments) if segments else start)
+    if start not in segments or missing:
+        res.add("cloud:wal_base", False, f"base backup {newest_base} needs the segments from {start}: "
+                + (f"{missing} missing" if missing else f"{start} is not in the copy"))
+        return
+    res.add("cloud:wal_base", True, f"base backup {newest_base} starts at {start}; "
+            + ("no segment missing" if missing == 0 else "the segments' numbering could not be followed"))
+    restored_pg = scratch / "wal-restore"
+    try:
+        wal_archive.restore_to(time.strftime("%Y-%m-%d %H:%M:%S"), restored_pg, scratch / "wal-archive", base=base_dir,
+                               os_name="windows" if os.name == "nt" else "posix")
+    except (OSError, ValueError, tarfile.TarError) as exc:
+        res.add("cloud:wal_restore", False, f"the base backup could not be laid out: {type(exc).__name__}")
+        return
+    laid = (restored_pg / "backup_label").is_file() and (restored_pg / "recovery.signal").is_file()
+    res.add("cloud:wal_restore", laid, "laid out as a point-in-time restore begins (Postgres is started by hand)"
+            if laid else "the restore's layout is missing backup_label or recovery.signal")
+
+
+#: One drill of the encrypted cloud copy at a time, in this process.
+_CLOUD_DRILL_LOCK = threading.Lock()
+#: The drill's scratch folders, in the system's temp folder.
+_DRILL_PREFIX = "kazma-cloud-drill-"
+#: A scratch folder older than this is a drill a stop cut short: removed.
+_DRILL_LEFTOVER_S = 12 * 3600
+
+
+def sweep_drill_leftovers(now: float | None = None) -> int:
+    """Remove the scratch folders of drills that never finished (a reload
+    during one leaves a whole restored backup, its vault and ``.env``
+    included, in the temp folder). Run at every drill's start and by the
+    nightly restic maintenance. Returns how many went."""
+    from kazma_core.backup.restore import _force_rmtree
+
+    now = time.time() if now is None else now
+    gone = 0
+    for folder in Path(tempfile.gettempdir()).glob(f"{_DRILL_PREFIX}*"):
+        try:
+            old = folder.is_dir() and now - folder.stat().st_mtime > _DRILL_LEFTOVER_S
+        except OSError:
+            continue
+        if old:
+            _force_rmtree(folder)
+            gone += not folder.exists()
+    if gone:
+        logger.info("[restore-drill] removed %d scratch folder(s) of drills that did not finish", gone)
+    return gone
+
+
+def cloud_drill_running() -> bool:
+    """Is a drill of the encrypted cloud copy running in this server now?
+    (The kept record's ``running`` can outlive a stop; this cannot.)"""
+    return _CLOUD_DRILL_LOCK.locked()
+
+
+def run_cloud_drill(*, record: bool = True) -> DrillResult:
+    """Prove the encrypted cloud copy restores: its newest backup restored
+    from the bucket into a scratch folder and checked as the daily drill
+    checks a backup here (``cloud:`` checks), its Postgres dump read
+    (``pg_restore --list``), the WAL archive's copy there when this install
+    has one, and the copy current (the newest complete backup here is in it).
+
+    Never touches the live data. The scratch folder holds a whole backup
+    (vault and ``.env`` included, restricted to this account) and is removed
+    at the end. Weekly in the deep drill, and on Settings -> Backup ->
+    Encrypted cloud copy -> Prove a restore. *record* keeps the verdict for
+    the page (``encrypted_cloud.DRILL_KEY``)."""
+    from kazma_core.backup.restore import _force_rmtree
+
+    res = DrillResult(backup_dir="(encrypted cloud copy)")
+    if not _CLOUD_DRILL_LOCK.acquire(blocking=False):
+        # One at a time (a page's second click, the weekly drill at the same
+        # moment): the running one keeps the verdict.
+        res.add("cloud:drill", None, "a drill of the encrypted cloud copy is already running")
+        return res
+    started = time.time()
+    if record:
+        _keep_cloud_drill({"at": started, "running": True})
+    sweep_drill_leftovers(started)
+    scratch = Path(tempfile.mkdtemp(prefix=_DRILL_PREFIX))
+    try:
+        from kazma_core.security.file_access import restrict_to_owner
+
+        # Restricted before anything is in it: what is restored there (the
+        # vault, the .env) inherits this account alone (AGENTS.md section 67).
+        if restrict_to_owner(scratch):
+            _cloud_drill(res, scratch)
+        else:
+            res.add("cloud:scratch", False, "the scratch folder could not be made readable by this account "
+                                            "only; nothing was restored into it")
+    except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        # The verdict is kept and said whatever stopped it: a file, a
+        # database copy or a process that failed (restic's own runs answer).
+        logger.warning("[restore-drill] the encrypted cloud copy's drill raised", exc_info=True)
+        res.add("cloud:drill", False, f"the drill raised {type(exc).__name__}")
+    finally:
+        _force_rmtree(scratch)
+        _CLOUD_DRILL_LOCK.release()
+        if record:
+            _keep_cloud_drill({
+                "at": started, "finished_at": time.time(), "running": False,
+                "verdict": res.verdict, "summary": res.summary()[:600],
+                "failed": [c["check"] for c in res.failures][:12],
+                # The page says "still being copied" for these, not a failure.
+                "copying": [c["check"] for c in res.copying][:12],
+                "only_copying": res.only_copying,
+            })
+    logger.info("[restore-drill] encrypted cloud copy: %s", res.summary())
+    return res
+
+
+def _keep_cloud_drill(value: dict[str, Any]) -> None:
+    from kazma_core.backup.encrypted_cloud import DRILL_KEY
+    from kazma_core.db.pg_helpers import store_errors
+
+    try:
+        from kazma_core.config_store import get_config_store
+
+        get_config_store().set(DRILL_KEY, value, category="backup")
+    except store_errors():
+        logger.warning("[restore-drill] the encrypted cloud copy's drill result could not be kept", exc_info=True)
 
 
 #: Weekly. The cheap checks run daily; these read gigabytes.
@@ -855,6 +1191,13 @@ def run_deep_drill(pg_dump: str | Path | None = None) -> DrillResult:
             if dsn:
                 rehearse_pg_restore(dump, dsn, res)
     _check_restic_data(res)
+    # The encrypted cloud copy, restored from the bucket and checked: the
+    # copy that leaves the machine is proven by reading it back whole
+    # (Settings -> Backup -> Prove a restore runs the same).
+    from kazma_core.backup.encrypted_cloud import repo_for_backup
+
+    if repo_for_backup():
+        _merge(res, run_cloud_drill(), "")
 
     try:
         from kazma_core.backup.universal import _universal_dir, latest_universal_backup
@@ -902,6 +1245,7 @@ def _latest_pg_dump() -> Path | None:
 
 def run_drill(backup_dir: str | Path | None = None) -> DrillResult:
     """Verify the newest universal backup, or the one given."""
+    in_flight, copying = "", ""
     if backup_dir is None:
         from kazma_core.backup.universal import latest_universal_backup
 
@@ -910,6 +1254,23 @@ def run_drill(backup_dir: str | Path | None = None) -> DrillResult:
             res = DrillResult(backup_dir="")
             res.add("backup:exists", False, "no universal backups found")
             return res
+        if latest.get("incomplete"):
+            # No manifest yet: the backup may still be writing it (the
+            # manifest is its last file). While it is, the newest finished
+            # backup is the one to prove; once it is not, a backup with no
+            # manifest is the failure it always was.
+            from kazma_core.backup import copy_window
+            from kazma_core.backup.universal import list_universal_backups
+
+            name = str(latest.get("dir") or "")
+            copying = copy_window.universal_copying(int(name) if name.isdigit() else 0)
+            if copying:
+                in_flight = name
+                latest = next((b for b in list_universal_backups() if not b.get("incomplete")), None)
+                if latest is None:
+                    res = DrillResult(backup_dir=name)
+                    _missing_copy(res, "backup:newest", f"backup {name} has no manifest", copying)
+                    return res
         backup_dir = latest.get("path") or latest.get("dir") or ""
         # list_universal_backups() reports "dir" as the directory NAME, not a
         # path, so this resolved to a bare timestamp and every drill failed at
@@ -925,6 +1286,8 @@ def run_drill(backup_dir: str | Path | None = None) -> DrillResult:
 
     pg_dump = _latest_pg_dump()
     res = verify_backup(backup_dir, pg_dump=pg_dump)
+    if in_flight:
+        _missing_copy(res, "backup:newest", f"backup {in_flight} has no manifest", copying)
 
     # A missing dump is only "nothing to check" on a SQLite install. Where
     # Postgres IS the backend, no dump means the main database is in no
@@ -1052,24 +1415,15 @@ async def drill_scheduler() -> None:
             # The drill stamps are settings reads and writes (audit 2026-10-26 AUD-111).
             if await asyncio.to_thread(deep_drill_is_due):
                 deep = await asyncio.to_thread(run_deep_drill)
-                await asyncio.to_thread(_record_deep_run, time.time())
-                if deep.ok:
-                    logger.info("[restore-drill] deep: %s", deep.summary())
-                else:
-                    logger.error("[restore-drill] deep: %s", deep.summary())
-                    _alert_failure(deep)
+                await asyncio.to_thread(_record_deep_run, _stamp_after(deep, time.time(), DEEP_DRILL_INTERVAL_HOURS))
+                # The alert sends a message: off the loop too.
+                await asyncio.to_thread(_report, deep, "deep: ")
 
             if not await asyncio.to_thread(drill_is_due):
                 continue
             res = await asyncio.to_thread(run_drill)
-            await asyncio.to_thread(_record_drill_run, time.time())
-            if res.ok:
-                # Logged on success on purpose: a mechanism that speaks only
-                # when it breaks cannot be told from one that never runs.
-                logger.info("[restore-drill] %s", res.summary())
-            else:
-                logger.error("[restore-drill] %s", res.summary())
-                _alert_failure(res)
+            await asyncio.to_thread(_record_drill_run, _stamp_after(res, time.time(), DRILL_INTERVAL_HOURS))
+            await asyncio.to_thread(_report, res, "")
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 -- a failed drill must not
@@ -1079,14 +1433,44 @@ async def drill_scheduler() -> None:
                 return
 
 
+def _stamp_after(res: DrillResult, now: float, interval_hours: float) -> float:
+    """The run time a drill keeps for its cadence. A drill that found only
+    copies still on their way (:attr:`DrillResult.only_copying`) proved
+    nothing about them: it is kept as run early enough to fall due again
+    once their window has passed (``copy_window.COPY_GRACE_S``), when a
+    copy that never arrived is a failure and alerts."""
+    if not res.only_copying:
+        return now
+    from kazma_core.backup.copy_window import COPY_GRACE_S
+
+    return now - interval_hours * 3600 + COPY_GRACE_S
+
+
+def _report(res: DrillResult, label: str) -> None:
+    """Say a scheduled drill's verdict: INFO when it passed, and when all it
+    could not verify is still being copied (nobody is alerted for a copy on
+    its way); ERROR and an alert otherwise."""
+    if res.ok:
+        # Logged on success on purpose: a mechanism that speaks only
+        # when it breaks cannot be told from one that never runs.
+        logger.info("[restore-drill] %s%s", label, res.summary())
+    elif res.only_copying:
+        logger.info("[restore-drill] %s%s; still being copied, so the drill runs again once the copy "
+                    "has had time to arrive", label, res.summary())
+    else:
+        logger.error("[restore-drill] %s%s", label, res.summary())
+        _alert_failure(res)
+
+
 def _alert_failure(res: DrillResult) -> None:
-    """Report failed evidence separately from incomplete verification."""
+    """Report failed evidence separately from incomplete verification. A
+    copy still on its way is neither, and is not listed."""
     try:
         from kazma_core.observability.ops_alerts import alert
 
         failed = ", ".join(
             f"{c['check']}" + (f" ({c['detail']})" if c["detail"] else "")
-            for c in (res.failures + res.unverified)[:4]
+            for c in (res.failures + [u for u in res.unverified if not u.get("copying")])[:4]
         )
         incomplete = res.verdict == "UNVERIFIED"
         alert(
@@ -1111,12 +1495,16 @@ def main(argv: list[str] | None = None) -> int:
                          "backups.pg.restore_rehearsal / KAZMA_PG_RESTORE_REHEARSAL=1 "
                          "is on -- restore it into a scratch database, check it, "
                          "drop it")
+    ap.add_argument("--cloud", action="store_true",
+                    help="prove the encrypted cloud copy instead: restore its newest backup "
+                         "from the bucket into a scratch folder and check it (Settings -> "
+                         "Backup -> Encrypted cloud copy -> Prove a restore)")
     args = ap.parse_args(argv)
 
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(message)s", handlers=[logging.StreamHandler(sys.__stderr__)])
     # The deep drill otherwise only runs on its weekly cadence, so switching
     # the restore rehearsal on had no way to be seen working until then.
-    res = run_deep_drill() if args.deep else run_drill(args.backup)
+    res = run_cloud_drill() if args.cloud else run_deep_drill() if args.deep else run_drill(args.backup)
     for c in res.checks:
         mark = c["status"].upper()
         detail = f" -- {c['detail']}" if c["detail"] else ""

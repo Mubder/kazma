@@ -42,7 +42,9 @@ async def context_cmd(messages: list[dict[str, Any]], detailed: bool = False) ->
     """Report context window usage (the ``context_info`` tool).
 
     Off the event loop: the model, its window and the trim budget are
-    settings reads, a round trip each on Postgres.
+    settings reads, a round trip each on Postgres. The ContextVars the tool
+    worker bound (the model that answered, the turn's pin) go with it
+    (``asyncio.to_thread`` copies the context).
 
     Args:
         messages: Current session messages.
@@ -54,23 +56,31 @@ async def context_cmd(messages: list[dict[str, Any]], detailed: bool = False) ->
     return await asyncio.to_thread(context_report, messages, detailed)
 
 
-def context_report(messages: list[dict[str, Any]], detailed: bool = False) -> str:
+def context_report(
+    messages: list[dict[str, Any]], detailed: bool = False, *, chat_ref: str | None = None,
+) -> str:
     """The context report, built where blocking reads are allowed: a thread,
-    or a chat app's ``/context`` (the gateway runs its resolver in one)."""
+    or a chat app's ``/context`` (the gateway runs its resolver in one).
+
+    The model is the one the turn runs on (``runtime.running_model``), with
+    the install's default when it is another; *chat_ref* is the chat's own
+    model for ``/context``, which runs outside a turn. It read the active
+    profile: a chat on a local model was told it ran on the install's
+    deepseek-flash (live 2026-12-02), and its window was that model's."""
     from kazma_core.summarizer import estimate_tokens
 
     total_tokens = estimate_tokens(messages)
 
     model = "unknown"
-    provider = "unknown"
+    model_lines = ["Model: unknown  Provider: unknown"]
     try:
-        from kazma_core.model_registry import get_model_registry
+        from kazma_core.runtime.running_model import running_model, running_model_lines
 
-        prof = get_model_registry().get_active_profile() or {}
-        model = str(prof.get("model") or "unknown")
-        provider = str(prof.get("provider") or "unknown")
-    except Exception:
-        logger.debug("[context_cmd] active model unavailable", exc_info=True)
+        running = running_model(chat_ref=chat_ref)
+        model = running.model or "unknown"
+        model_lines = running_model_lines(running, "en")
+    except Exception:  # noqa: BLE001 -- the report says the model is unknown
+        logger.debug("[context_cmd] running model unavailable", exc_info=True)
 
     # Same window and trim budget the supervisor uses. The old meter
     # reported summarizer.TOKEN_THRESHOLD (a hardcoded 4,000) against a
@@ -111,6 +121,32 @@ def context_report(messages: list[dict[str, Any]], detailed: bool = False) -> st
     except Exception:
         logger.debug("[context_cmd] workspace root unavailable", exc_info=True)
     lines.append(f"Workspace: {workspace}")
-    lines.append(f"Model: {model}  Provider: {provider}")
+    lines.extend(model_lines)
+    # The same two values the web sidebar shows (version, commit). Read
+    # this before saying a restart is needed: the process may already be
+    # running the code on disk (2026-12-07).
+    import subprocess
+
+    version, commit = "unknown", "unknown"
+    try:
+        from kazma_core.version import get_git_short_sha, get_public_version
+
+        version = get_public_version() or "unknown"
+        commit = get_git_short_sha() or "unknown"
+    except (ImportError, OSError, subprocess.SubprocessError, RuntimeError, ValueError):
+        logger.debug("[context_cmd] version unavailable", exc_info=True)
+    try:
+        from kazma_ui.health import get_build_info
+
+        shown = str(get_build_info().get("commit") or "")
+        if shown and shown != "unknown":
+            commit = shown
+    except (ImportError, OSError, RuntimeError, ValueError, AttributeError):
+        logger.debug("[context_cmd] footer commit unavailable", exc_info=True)
+    lines.append(f"Running build: {version} · commit {commit}")
+    lines.append(
+        "This is the build this process is running, the same commit the "
+        "web sidebar shows. Read it before saying a restart is needed."
+    )
 
     return "\n".join(lines)

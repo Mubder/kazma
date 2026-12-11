@@ -16,6 +16,10 @@ code to one another).
   resumed            from, to, count, gap, running, session_id, thread_id
                      (first frame of a turn's stream; not journaled)
   token              content (a piece of the answer, appended)
+  thinking           content, segment (a piece of the model's thinking text,
+                     appended; only with agent.show_thinking on)
+  task_plan          steps, waiting (the runtime task's plan; only while
+                     agent.task_runtime.enabled is on)
   tool_call          tool_name, tool_call_id, inputs
   tool_result        tool_name, tool_call_id, result, state
   memory_explain     query, empty, detail, beliefs, episodes,
@@ -35,8 +39,10 @@ code to one another).
                      (/long, /plan, /yolo)
   error              content (the request or the turn failed), code
                      ("chat_deleted": the chat was deleted or moved)
-  done               content, tokens, cost, cost_known, duration_ms, interrupted, empty,
-                     model, turn_id, session_tokens, session_cost, gate_views;
+  done               content, tokens, cost, cost_known, duration_ms, tokens_per_second,
+                     interrupted, empty, model, turn_id, session_tokens, session_cost,
+                     gate_views (tokens_per_second: null when no call reported
+                     output tokens);
                      stopped_for_shutdown, notice (Kazma is restarting: the
                      turn did not end, content is empty)
   turn_complete      the same data, right after done
@@ -66,7 +72,7 @@ from kazma_core.exceptions import sanitize_error
 from kazma_ui import reply_sink as _reply_sink
 from kazma_ui.rate_limit import rate_limit
 from kazma_ui.session_manager import ChatDeleted
-from kazma_ui.thread_ownership import resolve_caller_thread
+from kazma_ui.thread_ownership import refused_chat, resolve_caller_thread
 from kazma_ui.json_body import InvalidJsonBody, invalid_json_response, read_json
 
 logger = logging.getLogger(__name__)
@@ -84,6 +90,17 @@ def _not_this_spaces_chat(session_id: str) -> bool:
     if (get_current_tenant_id() or OWNER_SPACE_ID) != OWNER_SPACE_ID:
         return True
     return thread_refusal(session_id) is not None
+
+
+def _no_chat_yet(session: Any) -> bool:
+    """Whether *session* is an empty web shell the page bound for an id it
+    opened (no message, no title, not pinned), on an install that enforces
+    Spaces: no chat yet. Before Spaces the read answers an empty list, as it
+    always has."""
+    from kazma_core.spaces.scope import spaces_enforced
+    from kazma_ui.session_manager import SessionManager
+
+    return spaces_enforced() and SessionManager._is_empty_web_shell(session)
 
 
 def chat_gone_text() -> str:
@@ -252,6 +269,24 @@ def _whole_chat_refusal_sync(session_id: str) -> JSONResponse | None:
     code, name = refusal
     logger.info("[chat] a change to chat %s was refused: %s", thread_id[:12], code)
     return _whole_chat_answer({"reason": code, "message": _turn_line("", "reset", code, name)})
+
+
+async def _steer_chat_task(thread_id: str, text: str, action: str) -> bool | dict[str, Any]:
+    """``task_ledger.steer_running_task`` for the person sending now: True
+    when the chat's running task took *text*, False when there is none to
+    take it, or the refusal (``{"ok": False, "reason", "message"}``) when
+    the chat's task, running or waiting, is another person's -- whether or
+    not a turn runs in this process (2026-12). *action* (``message`` or
+    ``steer``) chooses the line."""
+    from kazma_core.agent.task_ledger import TaskOfAnotherPerson, steer_running_task
+    from kazma_ui.hitl_answerers import task_refusal
+
+    try:
+        return await asyncio.to_thread(steer_running_task, thread_id, text)
+    except TaskOfAnotherPerson as other:
+        code, name = await asyncio.to_thread(task_refusal, other.asker, action)
+        logger.info("[SSE] %s on thread=%s refused: the task is another person's", action, thread_id[:12])
+        return {"ok": False, "reason": code, "message": _turn_line(text, action, code, name)}
 
 
 async def _hard_steer_whose(thread_id: str, text: str = "") -> Any:
@@ -665,6 +700,11 @@ def create_sse_chat_router(
         workspace_id = str(body.get("workspace_id") or "").strip()
         _ws_token = None
         _model_token = None
+        # This chat's thinking level for this turn (the effort menu, UI note
+        # 3): wins over the install's ``agent.chat_reasoning`` for the turn.
+        from kazma_core.agent.chat_reasoning import pin_chat_reasoning
+
+        _reasoning_token = pin_chat_reasoning(body.get("reasoning"))
         if workspace_id:
             try:
                 from kazma_core.ide.workspace_scope import pin_workspace
@@ -1175,6 +1215,32 @@ def create_sse_chat_router(
                 from kazma_core.bounded_cancel import cancel_and_wait
 
                 await cancel_and_wait(_stale, what=f"stale turn of {thread_id[:12]}")
+        from kazma_core.agent.task_ledger import steered_ack_text
+
+        # Only the task's own person steers it, with or without a turn in
+        # this process (2026-12): another member is told whose task it is,
+        # nothing saved, and starts no turn that would answer or continue it.
+        _steered = await _steer_chat_task(thread_id, user_message, "message")
+        if isinstance(_steered, dict):
+            return StreamingResponse(
+                iter([_sse_frame("error", {"content": _steered["message"]})]),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+        if _steered:
+            logger.info(
+                "[SSE] Steered running task for thread=%s (mid-task user message)",
+                thread_id[:12],
+            )
+            _steered_msg = steered_ack_text(user_message)
+
+            import json as _json
+
+            async def _steered_stream():
+                yield f"data: {_json.dumps({'type': 'steered', 'message': _steered_msg}, ensure_ascii=False)}\n\n"
+                yield f"data: {_json.dumps({'type': 'done', 'steered': True}, ensure_ascii=False)}\n\n"
+
+            return StreamingResponse(_steered_stream(), media_type="text/event-stream")
         if is_turn_running(thread_id):
             logger.info(
                 "[SSE] Superseding in-flight turn for thread=%s (new user message)",
@@ -1188,10 +1254,15 @@ def create_sse_chat_router(
 
         # ── Persist UI projection (display only) ───────────────────
         _ts = datetime.now(UTC).isoformat()
-        _user_row = _reply_sink.authored({
+        # The turn's id: its stored row, its message in the graph and
+        # its reply row all carry it, and so does every memory it leaves.
+        from kazma_core.agent.turn_identity import new_turn_uid, stamp as _stamp_turn
+
+        _turn_uid = new_turn_uid()
+        _user_row = _reply_sink.authored(_stamp_turn({
             "role": "user", "content": display_text(user_message, _text_att) if _text_att else user_message,
             "ts": _ts,
-        })
+        }, _turn_uid))
         # CRITICAL: persist immediately so restarts keep the sidebar transcript.
         # AUD-052: appended under the session's transaction, so a reply the
         # previous turn persisted meanwhile is not overwritten by this
@@ -1269,25 +1340,7 @@ def create_sse_chat_router(
             logger.debug("[sse_chat] language lock skipped", exc_info=True)
 
         from kazma_core.agent.hitl_supersede import cancel_pending_hitl
-        from kazma_core.agent.long_task import consume_long_task_turn
         from kazma_core.agent.turn_input import build_turn_messages
-
-        # Consume a long_task turn-budget at the START of each new user
-        # message. A unified /unrestricted record that JUST expired (idle
-        # TTL) returns a loud-once notice — inject it as a system note so
-        # the reply tells the user instead of silently degrading. (This
-        # function is NOT a generator here — it returns StreamingResponse —
-        # so the notice rides the model's reply, not an SSE frame.)
-        # A settings read-modify-write of the chat's long-task record (audit 2026-10-26 AUD-111).
-        _unrestricted_notice = await asyncio.to_thread(consume_long_task_turn, thread_id)
-        if _unrestricted_notice:
-            system_msgs.append({
-                "role": "system",
-                "content": (
-                    _unrestricted_notice
-                    + " Begin your reply with this notice verbatim."
-                ),
-            })
 
         current_graph = _get_graph()
         # If user sent a new message while HITL is waiting, auto-deny so
@@ -1333,6 +1386,7 @@ def create_sse_chat_router(
             user_text=_model_user,
             system_messages=system_msgs,
             fallback_history=session.messages[:-1],  # exclude the user line we just added
+            turn_uid=_turn_uid,
         )
 
         # If attachments were uploaded, replace the last user message's text
@@ -1424,6 +1478,11 @@ def create_sse_chat_router(
                 )
         except Exception:
             logger.debug("[SSE] working-memory pin skipped", exc_info=True)
+        # The Read-only switch sets the lock with no question.
+        if body.get("read_only") is True:
+            from kazma_core.agent.turn_input import pin_read_only
+
+            pin_read_only(input_state)
 
         # ── Trace the request ──────────────────────────────────────
         if tracer:
@@ -1447,7 +1506,7 @@ def create_sse_chat_router(
         from kazma_ui.reply_sink import open_reply_turn as _open_reply_turn
         from kazma_ui.turn_runtime import persist_reply as _persist_reply
 
-        _reply_turn = _open_reply_turn(thread_id)
+        _reply_turn = _open_reply_turn(thread_id, _turn_uid)
 
         # ── Stream the response ────────────────────────────────────
         async def _event_generator() -> AsyncGenerator[str, None]:
@@ -1652,6 +1711,8 @@ def create_sse_chat_router(
                             turn_usage["cost"] = data.get("cost")
                         if isinstance(data.get("cost_known"), bool):
                             turn_usage["cost_known"] = data["cost_known"]
+                        if data.get("tokens_per_second") is not None:
+                            turn_usage["tokens_per_second"] = data["tokens_per_second"]
                         # The model that answered (FA-210). This save comes
                         # after the pump's and replaced its model with the one
                         # requested: live said "harness", reload "harness-model".
@@ -1715,6 +1776,7 @@ def create_sse_chat_router(
                         tokens=turn_usage.get("tokens"),
                         cost=turn_usage.get("cost"),
                         cost_known=turn_usage.get("cost_known"),
+                        tokens_per_second=turn_usage.get("tokens_per_second"),
                         thread_id=thread_id,
                     )
 
@@ -1766,6 +1828,10 @@ def create_sse_chat_router(
                         reset_turn_model(_model_token)
                     except Exception:
                         pass
+                if _reasoning_token is not None:
+                    from kazma_core.agent.chat_reasoning import reset_chat_reasoning
+
+                    reset_chat_reasoning(_reasoning_token)
 
         return StreamingResponse(
             _guarded_events(),
@@ -1788,12 +1854,17 @@ def create_sse_chat_router(
             return [s.to_summary() for s in _get_store().list_all()]
 
     @r.get("/api/chat/sessions/{session_id}/status")
-    async def get_session_status(session_id: str) -> dict[str, Any]:
+    async def get_session_status(session_id: str) -> Any:
         """Return whether a background turn is running for this session.
 
         Used by the frontend on page load / tab focus to detect that the
         agent is still generating a response after a refresh or tab switch.
+        Once Spaces is enforced, a chat that is not the caller's is answered
+        as one that does not exist: 404 in the page's language
+        (``thread_ownership.refused_chat``, 2026-12).
         """
+        if (refused := await asyncio.to_thread(refused_chat, session_id)) is not None:
+            return refused
         session = await asyncio.to_thread(_get_store().get, session_id)
         thread_id = ""
         if session:
@@ -1886,6 +1957,11 @@ def create_sse_chat_router(
         """Delete a chat session and its associated checkpoint data."""
         try:
             store = _get_store()
+            # Once Spaces is enforced a chat that is not the caller's is
+            # answered as one that does not exist, as rename, pin and archive
+            # answer it (2026-12): it answered "ok" and touched nothing.
+            if (refused := await asyncio.to_thread(refused_chat, session_id)) is not None:
+                return refused
             # Store reads and writes: off the event loop.
             session = await asyncio.to_thread(store.get, session_id)
             thread_id = session.thread_id if session else ""
@@ -1915,6 +1991,10 @@ def create_sse_chat_router(
     def rename_session(session_id: str, body: dict[str, Any]) -> Any:
         """Rename a chat session (set a custom title)."""
         try:
+            # The caller's own chat, asked first (2026-12-10): another
+            # space's id is answered as one that does not exist.
+            if (refused := refused_chat(session_id)) is not None:
+                return refused
             title = str(body.get("title") or "").strip()
             if not title:
                 return {"status": "error", "error": "Title cannot be empty"}
@@ -1940,6 +2020,8 @@ def create_sse_chat_router(
         in the archived chat, as before. A thread another chat shows goes on
         there."""
         try:
+            if (refused := await asyncio.to_thread(refused_chat, session_id)) is not None:
+                return refused
             if (refused := await asyncio.to_thread(_whole_chat_refusal_sync, session_id)) is not None:
                 return refused
             session = await asyncio.to_thread(_get_store().set_archived, session_id, True)
@@ -1962,6 +2044,8 @@ def create_sse_chat_router(
     def unarchive_session(session_id: str) -> Any:
         """Restore an archived chat session back to the sidebar."""
         try:
+            if (refused := refused_chat(session_id)) is not None:
+                return refused
             if (refused := _whole_chat_refusal_sync(session_id)) is not None:
                 return refused
             session = _get_store().set_archived(session_id, False)
@@ -1978,6 +2062,8 @@ def create_sse_chat_router(
     def pin_session(session_id: str) -> Any:
         """Pin a chat session (stays at the top of the sidebar)."""
         try:
+            if (refused := refused_chat(session_id)) is not None:
+                return refused
             if (refused := _whole_chat_refusal_sync(session_id)) is not None:
                 return refused
             session = _get_store().set_pinned(session_id, True)
@@ -1994,6 +2080,8 @@ def create_sse_chat_router(
     def unpin_session(session_id: str) -> Any:
         """Unpin a chat session (back to normal updated_at ordering)."""
         try:
+            if (refused := refused_chat(session_id)) is not None:
+                return refused
             if (refused := _whole_chat_refusal_sync(session_id)) is not None:
                 return refused
             session = _get_store().set_pinned(session_id, False)
@@ -2039,6 +2127,12 @@ def create_sse_chat_router(
         """
         from kazma_ui import reply_sink as _reply_sink
 
+        # Once Spaces is enforced, a chat that is not the caller's is
+        # answered as one that does not exist: 404 in the page's language,
+        # never 200 with an empty list (2026-12: a member who opened the
+        # owner's chat by its id was shown an empty chat).
+        if (refused := await asyncio.to_thread(refused_chat, session_id)) is not None:
+            return refused
         # Store reads and writes in this route go through to_thread: on
         # Postgres each is a round trip, and this is the chat page's load.
         store = _get_store()
@@ -2123,14 +2217,17 @@ def create_sse_chat_router(
                             }
                             if key and extra:
                                 _extras[key] = extra
+                        from kazma_core.agent.turn_identity import carry as _carry_turn
+
                         ui = []
                         for m in prior:
                             if not _ui_ok(m):
                                 continue
-                            item: dict[str, Any] = {
+                            # A question keeps its turn's id.
+                            item: dict[str, Any] = _carry_turn(m, {
                                 "role": m.get("role"),
                                 "content": str(m.get("content") or "").strip(),
-                            }
+                            })
                             extra = _extras.get(item["content"])
                             if extra:
                                 item.update(extra)
@@ -2349,6 +2446,14 @@ def create_sse_chat_router(
                     logger.debug("[SSE] hitl view stamp skipped", exc_info=True)
             payload.append(item)
         payload = _coalesce_assistant_runs(payload)
+        if not payload and _no_chat_yet(session):
+            # The page binds an empty shell for whatever id it opens, at the
+            # same time as it reads it: another space's chat id then read as
+            # an empty chat of the caller's. A chat with nothing in it is no
+            # chat yet, and answers as one that does not exist.
+            from kazma_ui.thread_ownership import not_callers_chat
+
+            return not_callers_chat()
         if stats:
             return {
                 "session_id": session.session_id or session_id,
@@ -2511,6 +2616,10 @@ def create_sse_chat_router(
         if _stop_refused is not None:
             return {"cancelled": False, "refused": True, **_stop_refused}
         task = cancel_turn(thread_id) if thread_id else None
+        if thread_id:
+            from kazma_core.agent.task_stop import stop_task_and_children
+
+            await stop_task_and_children(thread_id, reason="cancelled")
         logger.info(
             "[SSE] Stop requested for thread=%s -> %s",
             thread_id[:12] if thread_id else "?", "cancelled" if task else "no active turn",
@@ -2625,7 +2734,11 @@ def create_sse_chat_router(
             logger.debug("[SSE] persist steer transcript failed", exc_info=True)
 
         if mode == "soft" or (_paused and not is_turn_running(thread_id)):
-            push_soft_steer(thread_id, text)
+            _taken = await _steer_chat_task(thread_id, text, "steer")
+            if isinstance(_taken, dict):
+                return _taken
+            if not _taken:
+                push_soft_steer(thread_id, text)
             logger.info(
                 "[SSE] soft steer queued thread=%s paused=%s demoted=%s",
                 thread_id[:12], _paused, mode == "hard",

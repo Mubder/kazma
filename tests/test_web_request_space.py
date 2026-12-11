@@ -30,6 +30,8 @@ from kazma_core.spaces import identity, scope
 from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, OWNER_SPACE_ID
 from kazma_ui import auth, route_scopes, space_binding
 
+from tests._refusal import refused_code
+
 HEADER = space_binding.SPACE_HEADER
 
 
@@ -235,7 +237,7 @@ def test_control_on_the_real_app_the_reloaded_page_was_refused(monkeypatch) -> N
                         lambda method, path, route_scope: route_scope == "space")
     client = _owner_in_two_spaces_on_the_real_app(monkeypatch)
     page = client.get("/chat", headers={"x-kazma-secret": SECRET})
-    assert page.status_code == 400 and page.json()["code"] == "space_required"
+    assert page.status_code == 400 and refused_code(page) == "space_required"
 
 
 def test_control_a_page_that_names_no_space_was_refused(monkeypatch, people) -> None:
@@ -246,7 +248,7 @@ def test_control_a_page_that_names_no_space_was_refused(monkeypatch, people) -> 
     monkeypatch.setattr(scope, "_enforced", True)
     with _app(monkeypatch, lambda request: people["layla"]) as client:
         page = client.get("/chat")
-    assert page.status_code == 400 and page.json()["code"] == "space_required"
+    assert page.status_code == 400 and refused_code(page) == "space_required"
 
 
 def test_control_a_request_with_no_sign_in_was_answered_from_the_owners_space(
@@ -254,10 +256,11 @@ def test_control_a_request_with_no_sign_in_was_answered_from_the_owners_space(
 ) -> None:
     """Negative control: the rule before this one bound a request with no
     sign-in to the space it would run in, whatever space it named."""
-    def as_before(principal, named, *, legacy_tenant, needs_space):
+    def as_before(principal, named, *, legacy_tenant, needs_space, open_route=False):
         if space_binding.account_of(principal) is None:
             return space_binding.Binding(space_id=legacy_tenant or OWNER_SPACE_ID, asker=None)
-        return real(principal, named, legacy_tenant=legacy_tenant, needs_space=needs_space)
+        return real(principal, named, legacy_tenant=legacy_tenant, needs_space=needs_space,
+                    open_route=open_route)
 
     real = space_binding.space_for_request
     monkeypatch.setattr(space_binding, "space_for_request", as_before)
@@ -413,10 +416,11 @@ def test_the_rendered_space_runs_while_accounts_cannot_be_read(monkeypatch, olde
 
 
 def _space_for_request_as_first_written(
-    principal, named, *, legacy_tenant: str, needs_space: bool
+    principal, named, *, legacy_tenant: str, needs_space: bool, open_route: bool = False
 ) -> space_binding.Binding:
     """The foundation's first rule (commit 79629e7ad): any named space needs
-    membership, the one the page was rendered for included."""
+    membership, the one the page was rendered for included. *open_route*
+    (2026-12-05) is taken and not read: the first rule had no such case."""
     account = space_binding.account_of(principal)
     if account is None:
         if named is not None and principal is not None:
@@ -467,7 +471,7 @@ def test_every_space_route_refuses_a_member_of_another_space(monkeypatch, people
             if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
                 continue
             answer = client.request(method, path, headers={HEADER: "family"})
-            if answer.status_code == 403 and answer.json().get("code") == "not_a_member":
+            if answer.status_code == 403 and refused_code(answer) == "not_a_member":
                 refused.append(path)
             else:
                 wrongly_reached.append(f"{method} {path} -> {answer.status_code}")

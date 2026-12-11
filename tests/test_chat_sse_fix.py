@@ -28,6 +28,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from kazma_ui.sse_chat import _stream_langgraph_events, create_sse_chat_router
+from tests._ledger_here import ledger_store_in
 
 
 @pytest.fixture(autouse=True)
@@ -42,6 +43,7 @@ def _reset_shared_session_store(tmp_path, monkeypatch):
     from kazma_ui.session_manager import reset_session_manager
 
     monkeypatch.setattr("kazma_core.paths.data_dir", lambda **_: tmp_path)
+    ledger_store_in(tmp_path, monkeypatch)
     reset_session_manager()
 
 

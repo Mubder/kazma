@@ -132,7 +132,7 @@ KEY_RULES: tuple[KeyRule, ...] = (
             "the last restore's undo record"),
     KeyRule("active_thread.", RUNTIME, "the chat each chat-app sender is on"),
     KeyRule("session.", RUNTIME, "who owns each chat, and where it was last used"),
-    KeyRule("long_task.", RUNTIME, "a chat's long-task budget and continue context"),
+    KeyRule("long_task.", RUNTIME, "a chat's next-task preset"),
     KeyRule("yolo.", RUNTIME, "a chat's YOLO window"),
     KeyRule("plan_mode.", RUNTIME, "a chat's plan mode"),
     KeyRule("hitl_grant.", RUNTIME, "approvals given for a chat's tools"),
@@ -188,6 +188,8 @@ KEY_RULES: tuple[KeyRule, ...] = (
     KeyRule("observability.daily_digest.last_sent", RUNTIME, "when the daily digest was last sent"),
     KeyRule("observability.firing_ledger.last_run", RUNTIME, "when the weekly report last ran"),
     KeyRule("backup.restore_drill.", RUNTIME, "when the restore drill last ran"),
+    KeyRule("web_session_seen", RUNTIME, "when each signed-in browser was last used: about "
+            "sessions a restore never brings back"),
     KeyRule("auth.oidc.", RUNTIME, "single sign-ons in progress (auth.oidc.pending), and the "
             "one-at-a-time keys an older build kept (state, state_exp, pkce_verifier)"),
     KeyRule("auth.oauth.", RUNTIME, "GitHub, Google and Microsoft sign-ins in progress "
@@ -227,6 +229,10 @@ KEY_RULES: tuple[KeyRule, ...] = (
     KeyRule("connectors.x.oauth2.refresh_token", CREDENTIAL, "what renews the Sign in with X token"),
     KeyRule("connectors.x.oauth2.expires_at", CREDENTIAL, "when the Sign in with X token runs out"),
     KeyRule("connectors.x.oauth2.account", CREDENTIAL, "who signed in with X and what they granted"),
+    KeyRule("connectors.x.entitlements", RUNTIME, "the last X entitlement probe: allowed, 403 or 429 "
+            "for mentions, recent search and stream rules; a restore must not overwrite a newer probe"),
+    KeyRule("connectors.x.capabilities", RUNTIME, "the last media and note-write check; a restore "
+            "must not replay allowed without a new probe"),
     # ── Learned: restored only where the install has none ────────────────
     KeyRule("self_improvement.agent_evolution", LEARNED, "the Soul Kazma learned"),
     KeyRule("self_improvement.space_evolution", LEARNED, "the Soul of each space but the owner's"),
@@ -243,6 +249,10 @@ KEY_RULES: tuple[KeyRule, ...] = (
     KeyRule("agent.turn_token_budget", SETTING, "how many tokens one chat turn may spend (0: no limit)"),
     KeyRule("agent.daily_cost_limit_usd", SETTING, "the most the model calls of one day may cost "
             "(0: no limit)"),
+    KeyRule("agent.show_thinking", SETTING, "whether the web chat shows the model's thinking text"),
+    KeyRule("agent.task_runtime.enabled", SETTING, "whether the long-task runtime (TASK_CHECK, task_plan, budgets) is on"),
+    KeyRule("agent.task_runtime.approval_wait_hours", SETTING, "hours a parked long task waits for approval before expiring"),
+    KeyRule("agent.task_budget.", SETTING, "per-preset step, active-time, token, and USD budgets for long tasks"),
     KeyRule("agent_skills.enabled.", SETTING, "Agent Skills switched on or off"),
     KeyRule("appearance.", SETTING, "the interface's look"),
     KeyRule("backups.", SETTING, "where and how often backups go"),
@@ -277,6 +287,8 @@ KEY_RULES: tuple[KeyRule, ...] = (
             "lists (the running server never writes kazma.yaml)"),
     KeyRule("memory.", SETTING, "memory settings"),
     KeyRule("models.", SETTING, "model profiles and per-task defaults"),
+    KeyRule("models.prices", SETTING, "the owner's model prices before 2026-12-05: a restore moves them "
+            "into models.details (kazma_core.model_details.fold_retired_prices), never back here"),
     KeyRule("notifications.", SETTING, "which messages go where"),
     KeyRule("providers.", SETTING, "LLM providers (merged by name; their keys follow the key rule)"),
     KeyRule("proxy.", SETTING, "the scraping proxy (its password follows the key rule)"),
@@ -289,6 +301,7 @@ KEY_RULES: tuple[KeyRule, ...] = (
     KeyRule("swarm.task_retention_days", SETTING, "how long finished swarm tasks are kept"),
     KeyRule("time_travel.", SETTING, "snapshot retention"),
     KeyRule("tools.", SETTING, "tools switched on or off, and their settings"),
+    KeyRule("ui.nav_menu", SETTING, "each person's side menu: groups, order, names, hidden items"),
     KeyRule("voice.", SETTING, "voice input and output"),
     KeyRule("workspace.extra_roots", SETTING, "folders granted outside the workspace"),
     KeyRule("workspace.home", SETTING, "the projects folder: where Kazma creates and clones projects"),
@@ -408,20 +421,29 @@ def _current(store: Any) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]
 # ── the backup ──────────────────────────────────────────────────────────────
 
 
-def _mask_backup_secrets(path: str, value: Any) -> Any:
+def _arabic_credential_member(path: str) -> bool:
+    """True when *path*'s last part is an Arabic credential name: a member of
+    a setting kept as JSON text (``{"كلمة المرور": ...}``), which
+    ``is_sensitive_config_key`` reads as English only (2026-12-06)."""
+    from kazma_core.errors import is_arabic_credential_label
+
+    return is_arabic_credential_label(path.rsplit(".", 1)[-1])
+
+
+def _redact_backup_secrets(path: str, value: Any) -> Any:
     """*value* (stored under *path*) as a backup holds it: a key as its vault
     reference; a key kept in plain text, and a password inside a URL, as
     ``****``. Containers stored as JSON text are walked too (``mcp.servers``)."""
     if isinstance(value, dict):
-        return {k: _mask_backup_secrets(f"{path}.{k}", v) for k, v in value.items()}
+        return {k: _redact_backup_secrets(f"{path}.{k}", v) for k, v in value.items()}
     if isinstance(value, list):
-        return [_mask_backup_secrets(path, item) for item in value]
+        return [_redact_backup_secrets(path, item) for item in value]
     if not isinstance(value, str) or not value or is_vault_ref(value):
         return value
     inner, as_text = _decode(value)
     if as_text:
-        return json.dumps(_mask_backup_secrets(path, inner), ensure_ascii=False)
-    if is_sensitive_config_key(path):
+        return json.dumps(_redact_backup_secrets(path, inner), ensure_ascii=False)
+    if is_sensitive_config_key(path) or _arabic_credential_member(path):
         return _MASK
     # The whole value a URL (its password masked), then a URL password inside
     # text and every token-shaped value (security.token_shapes): the file
@@ -470,7 +492,7 @@ def _backup_document(store: Any) -> dict[str, Any]:
     for key in sorted(rows):
         if classify(key) in (RUNTIME, CREDENTIAL) or _held_by_another_space(key):
             continue
-        settings[key] = _mask_backup_secrets(base_key(key), rows[key])
+        settings[key] = _redact_backup_secrets(base_key(key), rows[key])
     return {
         BACKUP_MARKER: _BACKUP_FORMAT,
         "created_at": _now(),
@@ -790,7 +812,7 @@ class _Planner:
             plan.kept_retired.append(key)
             return
         kept_before = len(plan.kept_keys)
-        merged = self._merge(key, value, current)
+        merged = self._merge(key, value, _price_whole(base, value, current))
         if merged is _MISSING:
             return
         try:
@@ -840,11 +862,58 @@ def _plan_restore(
     planner = _Planner(effective, categories, vault_has or _vault_has, wanted)
     planner.plan.meta = dict(doc.meta)
     source = doc.rows.items() if doc.rows is not None else _flatten(doc.nested or {}, set(rows))
-    for key, value in source:
+    for key, value in _fold_retired_prices(dict(source), planner.plan):
         if isinstance(value, dict) and not value:
             continue
         planner.decide(key, value)
     return planner.plan
+
+
+def _price_whole(base: str, backup: Any, current: Any) -> Any:
+    """*current* (``models.details`` held now) without the price of each
+    model whose entry in *backup* has one: a price is one fact (input,
+    output, cached input), and the field-by-field merge of mappings put a
+    backup's input and output beside the install's cached price (2026-12-05
+    review). Any other setting: *current* as it is."""
+    from kazma_core.model_details import OVERRIDES_KEY, PRICE_FIELDS
+
+    if base != OVERRIDES_KEY or current is _MISSING:
+        return current
+    inner, _ = _decode(backup)
+    now, as_text = _decode(current)
+    if not isinstance(inner, dict) or not isinstance(now, dict):
+        return current
+    out = dict(now)
+    for name, entry in inner.items():
+        held = out.get(name)
+        if isinstance(entry, dict) and isinstance(held, dict) and any(
+                entry.get(f) not in (None, "") for f in PRICE_FIELDS):
+            out[name] = {f: v for f, v in held.items() if f not in PRICE_FIELDS}
+    return json.dumps(out, ensure_ascii=False) if as_text else out
+
+
+def _fold_retired_prices(source: dict[str, Any], plan: RestorePlan) -> Iterator[tuple[str, Any]]:
+    """The backup's settings, with the owner's prices of a backup made
+    before 2026-12-05 (their own setting, ``models.prices``) moved into the
+    models' details (``models.details``), where a price is read since: the
+    restore brings them back where Model details shows them and a call is
+    priced by them, and never writes the retired key. A price the backup's
+    details hold another price for keeps that one; an entry that is not a
+    price is listed as refused."""
+    from kazma_core.model_details import OVERRIDES_KEY, RETIRED_PRICES_KEY, fold_retired_prices
+
+    if RETIRED_PRICES_KEY not in source:
+        return iter(source.items())
+    prices = _decode(source.pop(RETIRED_PRICES_KEY))[0]
+    details, as_text = _decode(source.get(OVERRIDES_KEY))
+    merged, _moved, unmoved = fold_retired_prices(details, prices)
+    if unmoved:
+        plan.refused[RETIRED_PRICES_KEY] = (
+            "these old prices were not moved into Model details (not a price, or the backup's Model "
+            "details hold another price for the model): " + ", ".join(unmoved[:20]))
+    if merged:
+        source[OVERRIDES_KEY] = json.dumps(merged, ensure_ascii=False) if as_text else merged
+    return iter(source.items())
 
 
 class PlanChanged(RuntimeError):
@@ -909,8 +978,11 @@ def _apply_restore(plan: RestorePlan, store: Any) -> int:
     :func:`_plan_undo`. Returns how many settings were written."""
     if not plan.writes:
         return 0
+    from kazma_core.config_store import carrying_stored_pointers
+
     before, _ = _stored_rows(store)
-    written = store.batch_set(plan.writes)
+    with carrying_stored_pointers():  # the backup's own pointers, as stored
+        written = store.batch_set(plan.writes)
     after, _ = _stored_rows(store)
     record = {
         "at": _now(),
@@ -1021,7 +1093,10 @@ def _plan_undo(store: Any) -> UndoPlan | None:
 
 def _apply_undo(plan: UndoPlan, store: Any) -> int:
     """Put back what the last restore changed; the record is then spent."""
-    done = store.batch_set(plan.reverts) if plan.reverts else 0
+    from kazma_core.config_store import carrying_stored_pointers
+
+    with carrying_stored_pointers():  # what the keys held, as stored
+        done = store.batch_set(plan.reverts) if plan.reverts else 0
     for key in plan.deletes:
         if store.delete(key):
             done += 1

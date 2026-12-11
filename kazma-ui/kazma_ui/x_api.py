@@ -14,6 +14,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from kazma_core.errors import described_error, validation_error
+from kazma_core.settings_validation import SettingRejected
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,8 @@ class XPostBody(BaseModel):
     reply_to_id: str = Field(default="")
     proposal_id: str = Field(default="")
     idempotency_key: str = Field(default="", max_length=200)
+    quote_tweet_id: str = Field(default="", max_length=40)
+    media_ids: list[str] = Field(default_factory=list, max_length=4)
 
 
 class XDeleteBody(BaseModel):
@@ -85,6 +88,9 @@ class _XComposerBody(BaseModel):
     proposal_id: str = Field(default="", max_length=200)
     draft_text: str = Field(default="", max_length=32000)
     thread_segments: list[Annotated[str, Field(max_length=32000)]] = Field(default_factory=lambda: ["", ""], min_length=2, max_length=25)
+    compose_mode: str = Field(default="reply", max_length=16)
+    quote_of: str = Field(default="", max_length=200)
+    media_ids: list[str] = Field(default_factory=list, max_length=4)
 
 
 def _safe_error(exc: Exception, status: int = 500) -> JSONResponse:
@@ -376,7 +382,11 @@ async def x_generate(body: _XGenerateBody) -> JSONResponse:
         result = await draft_posts(body.brief, count=body.count, subject_id=body.subject_id)
         store = await asyncio.to_thread(get_artifact_store)
         reviews = [{**review, "models": list(result.models)} for review in result.reviews]
-        saved = await asyncio.to_thread(store.save_proposal, tenant, "", "x_posts", list(result.drafts), reviews=reviews)
+        # The person's own brief and the operator's policy and reference
+        # documents: no outside text, so the drafts' stamp is empty
+        # (memory.outside_source.note_stamp, 2026-12).
+        saved = await asyncio.to_thread(store.save_proposal, tenant, "", "x_posts", list(result.drafts),
+                                        reviews=reviews, outside=[])
         return JSONResponse({"ok": True, "proposal": saved, "models": list(result.models),
                              "review_required": True, "subject_id": result.subject_id, "usage": result.usage,
                              "references": list(result.references)})
@@ -490,10 +500,26 @@ async def x_post_now(body: XPostBody) -> JSONResponse:
                 {"ok": False, "posted": False, "error": validation_error(exc)},
                 status_code=400,
             )
+        quote = (body.quote_tweet_id or "").strip()
+        media = [str(item).strip() for item in body.media_ids if str(item).strip()]
+        if quote and not (quote.isascii() and quote.isdigit()):
+            return JSONResponse(
+                {"ok": False, "posted": False, "error": "quote_tweet_id must be a numeric X identifier."},
+                status_code=400,
+            )
+        if len(media) > 4 or any(not (item.isascii() and item.isdigit()) for item in media):
+            return JSONResponse(
+                {"ok": False, "posted": False, "error": "media_ids takes up to four numeric ids."},
+                status_code=400,
+            )
+        meta: dict[str, Any] = {"proposal_id": proposal_ref}
+        if media:
+            meta["media_ids"] = media
         ok, payload = await publish_x_post(
             text=text, reply_to_id=body.reply_to_id or "",
             idempotency_key="proposal:" + proposal_ref if proposal_ref else body.idempotency_key,
-            metadata={"proposal_id": proposal_ref},
+            metadata=meta,
+            quote_tweet_id=quote,
         )
         payload["ok"] = ok
         if ok:
@@ -569,6 +595,12 @@ def x_save_credentials(body: XCredentialsBody) -> JSONResponse:
         payload = _status_payload()
         payload["saved"] = True
         return JSONResponse(payload)
+    except SettingRejected as exc:
+        # A value the settings store refuses (a ``vault://`` pointer it did
+        # not write there): a refusal, said in the reader's language, never
+        # "something went wrong". Nothing was saved (one batch).
+        return JSONResponse({"ok": False, "error": "refused", "detail": validation_error(exc)},
+                            status_code=400)
     except Exception as exc:
         return _safe_error(exc)
 
@@ -883,6 +915,25 @@ async def _x_health() -> JSONResponse:
 
     with read_only_diagnostic("/api/x/health"):
         return JSONResponse({"ok": True, **await asyncio.to_thread(health_snapshot)})
+
+
+@protected_router.post("/entitlements", dependencies=[Depends(_verify_same_origin)])
+async def x_entitlements() -> JSONResponse:
+    """Probe mentions, recent search and stream rules. The result is
+    allowed, 403 or 429. It does not name a plan."""
+    from kazma_core.x_api.capabilities import probe_media
+    from kazma_core.x_api.client import XApiError
+    from kazma_core.x_api.entitlement import run_probe
+
+    try:
+        result = await run_probe()
+        await asyncio.to_thread(probe_media, None)
+    except XApiError as exc:
+        return JSONResponse(
+            {"ok": False, "error": "x_api", "detail": validation_error(exc)},
+            status_code=400,
+        )
+    return JSONResponse({"ok": True, "entitlements": result})
 
 
 @protected_router.post("/threads", dependencies=[Depends(_verify_same_origin)])

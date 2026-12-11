@@ -129,6 +129,7 @@ def list_memories(
     """
     from kazma_core.memory import speakers
     from kazma_core.memory.episode_text import display_parts
+    from kazma_core.memory.episode_text import speakers as sides_of
     from kazma_core.memory.tenant_view import narrowed_to
     from kazma_core.memory.vector_engine import RECALLABLE_TIERS
 
@@ -175,6 +176,10 @@ def list_memories(
     from kazma_core.memory.outside_source import episode_sources, tagged
     from kazma_core.memory.recall import _event_label
 
+    from kazma_core.memory.query_terms import content_terms
+
+    # Each turn's line cut around the asked words (step 5), not its start.
+    asked_words = frozenset(content_terms(about)) if about else frozenset()
     today = day_now(now, zone).isoformat()
     lines: list[dict[str, Any]] = []
     for f in facts:
@@ -187,12 +192,13 @@ def list_memories(
         text = tagged(" ".join(text.split()), kind="belief", method=f["extraction_method"])
         lines.append({"kind": "fact", "id": str(f["id"]), "date": held, "text": text})
     for r in turns:
+        # Each turn under who said it (finding 23): another member's under
+        # their name, a chat turn with one side labelled too.
+        name = people.line_author(r["said_by"], asker, r["user_text"] or r["assistant_text"] or "")
         shown, _more = display_parts(r["user_text"], r["assistant_text"], r["summary_text"],
                                      question_max=LIST_SHOW_QUESTION, answer_max=LIST_SHOW_ANSWER,
-                                     one_max=LIST_SHOW_ONE)
-        name = people.shown_author(r["said_by"], asker) if people.shared else None
-        if name and shown.startswith("User: "):
-            shown = f"{name}: {shown[len('User: '):]}"
+                                     one_max=LIST_SHOW_ONE, who=sides_of(r["metadata_json"], name),
+                                     terms=asked_words)
         shown = tagged(shown, kind="episode", outside=bool(episode_sources(r["metadata_json"], r["user_text"])))
         lines.append({"kind": "conversation", "id": str(r["id"]), "date": _day(r["created_at"], zone),
                       "text": shown})

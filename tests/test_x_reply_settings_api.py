@@ -136,16 +136,12 @@ def test_a_good_subject_passes():
 def test_settings_kb_grounding_is_a_library_picker():
     from pathlib import Path
 
-    html = (
-        Path(__file__).resolve().parent.parent
-        / "kazma-ui"
-        / "kazma_ui"
-        / "templates"
-        / "settings.html"
-    ).read_text(encoding="utf-8")
-    assert '<select id="xr-kblib"' in html
-    assert "xReplyLibraries" in html
-    assert 'placeholder="leave blank to search all libraries"' not in html
+    root = Path(__file__).resolve().parent.parent
+    settings = (root / "kazma-ui" / "kazma_ui" / "templates" / "settings.html").read_text(encoding="utf-8")
+    studio = (root / "kazma-ui" / "kazma_ui" / "templates" / "x_studio.html").read_text(encoding="utf-8")
+    assert '<select id="xr-kblib"' not in settings
+    assert "xs-subjects" in studio
+    assert 'placeholder="leave blank to search all libraries"' not in settings
 
 
 # ── The body shape the panel posts ────────────────────────────────────────
@@ -185,20 +181,22 @@ async def test_preview_reports_knowledge_hits(monkeypatch, _no_llm):
         assert "untrusted" in knowledge_notes
         return "a draft"
 
-    async def _notes(query, *, library=""):
+    async def _notes(query, *, library="", libraries=None):
+        assert libraries == ("notes",)
         return KnowledgeGrounding(
             notes='<kazma:data source="knowledge" untrusted="true">\n- f\n',
             hit_count=1,
-            library_ids=("kw",),
+            library_ids=("notes",),
         )
 
     monkeypatch.setattr(reply_mod, "draft_reply", _draft)
     monkeypatch.setattr(reply_mod, "_knowledge_notes", _notes)
+    info = Subject(id="harbor", match=("harbor",), side="informative", libraries=("notes",))
     res = await preview_reply(
-        parent_text="VAR ruined that match", cfg=_cfg(use_knowledge=True)
+        parent_text="Harbor timetable", cfg=_cfg(subjects=(info,), use_knowledge=True)
     )
     assert res.action == "preview"
-    assert res.knowledge["used"] and res.knowledge["hits"] == 1 and res.knowledge["libraries"] == ["kw"]
+    assert res.knowledge["used"] and res.knowledge["hits"] == 1 and res.knowledge["libraries"] == ["notes"]
 
 
 @pytest.mark.asyncio
@@ -216,7 +214,7 @@ async def test_preview_records_nothing(monkeypatch, _no_llm):
 
 @pytest.mark.asyncio
 async def test_preview_unmatched_uses_voice(monkeypatch):
-    """Unmatched posts still draft — voice-only, so the dry run can tune tone."""
+    """Unmatched posts draft as Objective."""
     async def _none(*a, **k):
         return None
 
@@ -226,7 +224,7 @@ async def test_preview_unmatched_uses_voice(monkeypatch):
     monkeypatch.setattr(stance_mod, "_llm_pick", _none)
     monkeypatch.setattr(reply_mod, "draft_reply", _draft)
     res = await preview_reply(parent_text="best shawarma in Kuwait", cfg=_cfg())
-    assert res.action == "skipped" and "no declared subject" in res.reason
+    assert res.action == "preview" and res.subject_id == ""
 
 
 @pytest.mark.asyncio
@@ -298,7 +296,7 @@ async def test_preview_with_no_subjects_uses_voice(monkeypatch, _no_llm):
 
     monkeypatch.setattr(reply_mod, "draft_reply", _draft)
     res = await preview_reply(parent_text="VAR", cfg=_cfg(subjects=()))
-    assert res.action == "preview" and res.subject_id == "voice"
+    assert res.action == "preview" and res.subject_id == ""
 
 
 # ── Tuning an UNSAVED subject ─────────────────────────────────────────────
@@ -333,13 +331,13 @@ async def test_preview_uses_an_unsaved_subject(monkeypatch, _no_llm):
 
 @pytest.mark.asyncio
 async def test_preview_without_an_override_still_drafts_in_voice(monkeypatch, _no_llm):
-    """Zero saved subjects is voice-only, not a dead panel."""
+    """Zero saved subjects still drafts an Objective preview."""
     async def _draft(*, subject, parent_text, parent_handle="", mood="", **_k):
         return "voice draft"
 
     monkeypatch.setattr(reply_mod, "draft_reply", _draft)
     res = await preview_reply(parent_text="anything", cfg=_cfg(subjects=()))
-    assert res.action == "preview" and res.subject_id == "voice"
+    assert res.action == "preview" and res.subject_id == ""
 
 
 @pytest.mark.asyncio

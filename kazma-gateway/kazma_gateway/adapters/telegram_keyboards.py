@@ -15,8 +15,7 @@ __all__ = [
 
 
 def build_approval_keyboard(
-    request_id: str, *, approve_label: str = "", task: bool = True,
-    approve: bool = True,
+    request_id: str, *, task: bool = True, approve: bool = True, **labels: Any,
 ) -> dict[str, Any]:
     """Build an inline keyboard for HITL approval prompts.
 
@@ -31,9 +30,16 @@ def build_approval_keyboard(
     A public action (X writes) names itself on the approving button
     (*approve_label*, "Post now") and has no task approval (``task=False``):
     it takes a one-time approval only (2026-10-16).
+
+    *labels* are the buttons' words in the card's language
+    (``approval_words.button_labels``); one not given is the install's
+    (``approval_words.button_words``).
     """
+    from kazma_gateway.approval_words import button_words
+
+    words = button_words(labels)
     deny = {
-        "text": "❌ Deny",
+        "text": f"❌ {words['deny_label']}",
         "callback_data": encode_callback_data(f"hitl:deny:{request_id}"),
     }
     if not approve:
@@ -41,7 +47,7 @@ def build_approval_keyboard(
     rows: list[list[dict[str, Any]]] = [
         [
             {
-                "text": f"✅ {approve_label}" if approve_label else "✅ Approve",
+                "text": f"✅ {words['approve_label']}",
                 "callback_data": encode_callback_data(f"hitl:approve:{request_id}"),
             },
             deny,
@@ -50,17 +56,18 @@ def build_approval_keyboard(
     if task:
         rows.append([
             {
-                "text": "🔓 Approve for task",
+                "text": f"🔓 {words['task_label']}",
                 "callback_data": encode_callback_data(f"hitl:approve_task:{request_id}"),
             },
         ])
     return {"inline_keyboard": rows}
 
 
-def build_semantic_keyboard(request_id: str, options: list[dict]) -> dict[str, Any]:
+def build_semantic_keyboard(request_id: str, options: list[dict], **labels: Any) -> dict[str, Any]:
     """Build an inline keyboard for a semantic clarify/confirm card.
 
-    One button per option (callback: ``hitl:opt:{option_id}:{request_id}``).
+    One button per option (callback: ``hitl:opt:{option_id}:{request_id}``);
+    with none, the approval buttons, in *labels*' words.
     """
     rows = []
     for opt in (options or []):
@@ -70,7 +77,7 @@ def build_semantic_keyboard(request_id: str, options: list[dict]) -> dict[str, A
             "text": label,
             "callback_data": encode_callback_data(f"hitl:opt:{oid}:{request_id}"),
         }])
-    return {"inline_keyboard": rows} if rows else build_approval_keyboard(request_id)
+    return {"inline_keyboard": rows} if rows else build_approval_keyboard(request_id, **labels)
 
 
 def build_personality_keyboard(personalities: list[str]) -> dict[str, Any]:
@@ -99,8 +106,13 @@ def build_provider_keyboard(providers: list[dict[str, Any]]) -> dict[str, Any]:
     return {"inline_keyboard": buttons}
 
 
-def build_model_keyboard(provider_name: str, models: list[str]) -> dict[str, Any]:
+def build_model_keyboard(provider_name: str, models: list[str],
+                         marked: dict[str, str] | None = None) -> dict[str, Any]:
     """Build inline keyboard for model selection within a provider.
+
+    *marked* maps a model to words its button adds after the name (the
+    active model its provider's location does not serve); the button still
+    picks the model alone.
 
     Each button names ``provider:model`` (providers stage 3): one model name
     under two providers is two buttons that pick two things. A long one is
@@ -111,6 +123,8 @@ def build_model_keyboard(provider_name: str, models: list[str]) -> dict[str, Any
         display = model_id
         if "/" in display:
             display = display.split("/")[-1]
+        if (marked or {}).get(model_id):
+            display = f"{display} {marked[model_id]}"
         ref = f"{provider_name}:{model_id}" if provider_name else model_id
         buttons.append(
             [{"text": display, "callback_data": encode_callback_data(f"model_select:{ref}")}]

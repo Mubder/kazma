@@ -83,6 +83,33 @@ function documentsPage() {
       await this.loadFiles();
       await this.loadHealth();
       await this.loadOps();
+      await this.openJobFromAddress();
+    },
+
+    /** `/documents?job=<id>` opens that job's document, its Jobs list
+     *  showing the job (and its Retry, when it was dead-lettered): the
+     *  Dashboard's open problem and a run incident link here. */
+    async openJobFromAddress() {
+      // From the page (data-job, from the request): a soft navigation runs
+      // this before it pushes the new address.
+      const root = document.getElementById("documents-root");
+      let jobId = root ? root.getAttribute("data-job") || "" : "";
+      if (!jobId) {
+        try {
+          jobId = new URLSearchParams(window.location.search).get("job") || "";
+        } catch (e) {
+          jobId = "";
+        }
+      }
+      if (!/^[0-9a-f-]{8,64}$/i.test(jobId)) return false;
+      const j = await window.kazmaGetJson(`/api/documents/jobs/${encodeURIComponent(jobId)}`);
+      const documentId = j && j.ok && j.job ? String(j.job.document_id || "") : "";
+      if (!documentId) {
+        this.toast(kazmaT("documents.js.job_not_found", "That document job was not found."), "warning");
+        return false;
+      }
+      await this.openDocument(documentId);
+      return true;
     },
 
     /** A page of this space's own files (Spaces S2-12). */
@@ -232,12 +259,16 @@ function documentsPage() {
 
     async loadOps() {
       // Capacity/queue snapshot, storage metrics, readiness, and audit page.
+      // The audit trail names every document and actor of the space: the
+      // admin's (its handler asks). A member's page has no audit section and
+      // asks nothing of it (2026-12-05).
+      const adminHere = typeof kazmaInstallSettings !== "function" || kazmaInstallSettings();
       try {
         const [cap, met, rdy, aud] = await Promise.all([
           window.kazmaGetJson("/api/documents/ops/capacity"),
           window.kazmaGetJson("/api/documents/ops/metrics"),
           window.kazmaGetJson("/api/documents/ops/readiness"),
-          window.kazmaGetJson("/api/documents/ops/audit?limit=25"),
+          adminHere ? window.kazmaGetJson("/api/documents/ops/audit?limit=25") : Promise.resolve(null),
         ]);
         this.capacity = cap?.ok && cap.capacity ? cap.capacity : {
           status: "unavailable", degraded_reasons: [cap?.code || "capacity_unavailable"],
@@ -247,7 +278,10 @@ function documentsPage() {
           status: "unavailable", accepting_durable_writes: false,
           degraded_reasons: [rdy?.code || "readiness_unavailable"],
         };
-        if (aud?.ok) {
+        if (!adminHere) {
+          this.auditLoaded = false;
+          this.auditFailed = false;
+        } else if (aud?.ok) {
           this.auditEvents = aud.events || [];
           this.auditLoaded = true;
           this.auditFailed = false;
@@ -286,6 +320,7 @@ function documentsPage() {
       if (this.maintenanceRunning) return;
       this.maintenanceRunning = true;
       try {
+        if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
         const dr = await fetch("/api/documents/ops/maintenance/dry-run", {
           method: "POST",
         });
@@ -318,6 +353,7 @@ function documentsPage() {
           danger: true,
         });
         if (!proceed) return;
+        if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
         const rr = await fetch("/api/documents/ops/maintenance/run", { method: "POST" });
         const rj = await rr.json();
         if (rj.ok) {
@@ -823,6 +859,15 @@ function documentsPage() {
       return kazmaT("documents.files.lost_unknown", "The answer did not arrive, and it is not known whether the file moved. Look in both spaces.");
     },
 
+    /** What a space is called to this person: their own space is "My
+     * Space", whatever name it was made with (space_scope.js `label`). */
+    _spaceLabel(space) {
+      if (window.kazmaSpace && typeof window.kazmaSpace.label === "function") {
+        return String(window.kazmaSpace.label(space));
+      }
+      return String((space && space.personal ? kazmaT("spaces.personal", "My Space") : (space && (space.name || space.id))) || "");
+    },
+
     /**
      * Move the person's own file to another of their spaces (Spaces S2-12):
      * into a plain shared space, or a file they shared back out. What it
@@ -834,7 +879,7 @@ function documentsPage() {
       if (!target) return;
       const here = this._spaceHere();
       const takingOut = !!(here && !here.personal);
-      const name = (target.name || kazmaT("spaces.personal", "My space")).toString();
+      const name = this._spaceLabel(target);
       const proceed = await window.kazmaConfirm({
         title: takingOut
           ? kazmaT("documents.files.take_out_title", "Take this file out of {space}?", { space: (here && here.name) || "" })
@@ -894,7 +939,7 @@ function documentsPage() {
       if (!target) return;
       const here = this._spaceHere();
       const takingOut = !!(here && !here.personal);
-      const name = (target.name || kazmaT("spaces.personal", "My space")).toString();
+      const name = this._spaceLabel(target);
       const proceed = await window.kazmaConfirm({
         title: takingOut
           ? kazmaT("documents.take_out_title", "Take this document out of {space}?", { space: (here && here.name) || "" })

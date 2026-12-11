@@ -149,7 +149,7 @@ curl -s https://your.domain/api/auth/status
 
 | Variable | Default | Prod required? | Purpose |
 |----------|---------|----------------|---------|
-| `KAZMA_VAULT_KEY` | unset | **Yes** if production | AES vault master material. |
+| `KAZMA_VAULT_KEY` | unset | **Yes** if production | AES vault master material. `kazma vault check-key` says whether it is this vault's key. |
 | `KAZMA_JWT_SECRET` | unset | If JWT paths used | JWT signing for tenant/API tokens. |
 | `KAZMA_DISCLOSURE_KEY` | unset | Optional | Vulnerability disclosure crypto helper. |
 
@@ -173,6 +173,7 @@ curl -s https://your.domain/api/auth/status
 | `KAZMA_PG_POOL_MAX` | `10` | Optional | Maximum connections in the psycopg pool. |
 | `KAZMA_PG_POOL_TIMEOUT` | `5` | Optional | Seconds a caller waits for a free pool connection. A hang here used to freeze `/health/ready` on the event loop. |
 | `KAZMA_SPACE_DOOR_REPORT` | `1` | Optional | Spaces S4-01 report mode: every checkout of Kazma's own Postgres is counted by whose statements they are (a space's, the install's with its reason, or nobody's) and by the function that asked, in `space_doors.json` in the data folder (`python scripts/space_doors_report.py` prints it). Nothing is refused and nothing else changes; about 5 microseconds a checkout, about 20 in LangGraph's checkpoint calls (measured). `0` turns the counting off. |
+| `KAZMA_PG_ROW_SECURITY` | unset (not armed) | Before a second person joins | Spaces' second lock (S4-01): `1` arms it at the server's start, and only then, when Spaces is enforced: Kazma puts the rules in place (`row_security.apply`, the checkpoints' backfill included), proves them (memory's copies too) and checks that the armed pools fit the server's `max_connections`; then each space's rows are held apart by Postgres as well as by Kazma's own code. Anything missing: not armed, said in the log, as the alert `spaces.second_lock_not_armed` and as an open problem on the Dashboard. On Postgres a second person waits for it (`kazma spaces migrate --check` names it). Switching Spaces off disarms it at once, said as `spaces.second_lock_disarmed`. Unset or `0`: not armed, as before. How to arm and disarm: [Spaces](../guide/spaces#the-second-lock-on-postgres). |
 | `KAZMA_PG_UPGRADING` | `0` | Never set it by hand | Compose deployments only (`docker-compose.postgres.yml`, `docker-compose.ha.yml`): `1` lets the Postgres 18 container start empty while a Postgres 16 database is still in the old volume. `scripts/pg_compose_upgrade.py` sets it for its own start, then restores the 16 data into it; set by hand, Kazma could start on an empty database. |
 | `KAZMA_REPLICA_AFFINITY` | on | Multi-replica | `0` stops setting the `kazma-replica` cookie (HttpOnly). Chat SSE and some swarm state live in one process, so behind a load balancer keep it on and make the balancer sticky on that cookie (or on a source-IP hash). |
 | `KAZMA_REPLICA_ID` | hostname | Multi-replica | The value this node writes into the `kazma-replica` cookie. |
@@ -295,8 +296,8 @@ See [Web research](../guide/web-research) for playbooks. Tools are used from **c
 |----------|---------|---------|
 | `KAZMA_SEARXNG_URL` | multi-base auto-discovery | Preferred search backend for `web_search` (also ConfigStore `search.searxng_url`). |
 | `KAZMA_READ_URL_MAX_CHARS` | `16000` | Default window size for one `read_url` / `crawl_page` response. |
-| `KAZMA_TOOL_RESULT_MAX_CHARS` | `100000` | Characters of one ordinary tool result the model sees; the rest is truncated. `0` or less = no limit. |
-| `KAZMA_TOOL_RESULT_RESEARCH_MAX_CHARS` | `200000` | Higher cap for research and exec tools (`read_url`, `crawl_site`, digests, `web_search`, `shell_exec`, `python_exec`, …). |
+| `KAZMA_TOOL_RESULT_MAX_CHARS` | `32000` | Characters of one ordinary tool result the model sees; the rest is cut, and the result says how much was shown and how to read the rest. `0` or less = no limit. |
+| `KAZMA_TOOL_RESULT_RESEARCH_MAX_CHARS` | `64000` | Higher cap for research and exec tools (`read_url`, `crawl_site`, digests, `web_search`, `shell_exec`, `python_exec`, …). |
 | `KAZMA_RESEARCH_DIR` | `research` | Default workspace subfolder for auto-named `read_url_to_file` / crawl saves. |
 | `KAZMA_RESEARCH_DIGEST_MAX` | `12000` | Max output size of `digest_research_file`. |
 | `KAZMA_CRAWL_MAX_PAGES` | `50` | Hard ceiling for `crawl_site` `max_pages`. |
@@ -491,7 +492,6 @@ build if the code reads one of these and it is missing from **both**
 | `KAZMA_CLONE_HOSTS` | unset (github.com only) | The github.com-only rule for clones from the UI. A listed host is accepted over any scheme, plain `http://` included. | GitHub Enterprise or your own git server, reached over https. |
 | `KAZMA_UPDATE_REMOTE_ALLOWLIST` | `github.com/mubder/kazma` | Which `origin` remotes `kazma update` trusts, as comma-separated substrings. The updater hard-resets the install to that remote and runs its installer, so this list decides whose code runs. | A fork you control; make each entry specific enough that it cannot match someone else's repository. |
 | `KAZMA_HITL_GRANT_TTL_SECONDS` | `1800` | How long a "for this tool" approval lasts on a thread; until then that tool runs without asking. `off` / `none` / `infinite` keep it until it is cleared; numbers are seconds, at least 60 (`0` means 60). | Short values. Like `KAZMA_YOLO_TTL_SECONDS`, a blast-radius dial. |
-| `KAZMA_UNRESTRICTED_TTL_SECONDS` | `3600` | How long `/unrestricted` (mission mode, and every danger tool without approval) stays on after the last user message. `0` / `off` keep it on until `/unrestricted off`; other numbers are at least 60. | Short values; never `0` on an install other people can message. |
 | `KAZMA_SHELL_STRICT` | on in production | `0` in production lets an approved `shell_exec` look up its (allowlisted) program on the whole process PATH instead of the system directories, so a same-named executable planted earlier in any PATH directory runs instead. `1` turns strict lookup on outside production. | Never `0` in production. |
 | `KAZMA_SHELL_ALLOW_ARCHIVE` | unset | Puts `tar`, `gzip`, `gunzip`, `zip` and `unzip` back on the `shell_exec` allowlist in production strict mode. An archive can write outside the working directory through absolute or `../` member paths. | You need archives in production and accept extraction anywhere the process can write. |
 | `KAZMA_GATE_REGISTRY` | on | `0` turns off approval lifecycle projections. Web, platform and timeout execution decisions then stay paused because durable decision recording is required. | Diagnosis only; restoring the registry is necessary before resuming tools. |
@@ -523,11 +523,6 @@ build if the code reads one of these and it is missing from **both**
 | `KAZMA_INTENT_EXECUTE` | on | `0` keeps the classification and plan notes but never runs a handler directly (`agent.intent.execute_enabled`). |
 | `KAZMA_INTENT_TIER2` | on | `0` skips the LLM refinement of borderline classifications, leaving heuristics only (`agent.intent.tier2_enabled`). |
 | `KAZMA_PERSONALITY` | `default` | Personality when neither a runtime switch nor `agent.personality` names one: `default`, `friendly_expert`, `concise`, `gulf_engineer`, `creative_partner`, `sysadmin`, `teacher` or `code_reviewer`. An unknown name falls back to `default` with a warning. |
-| `KAZMA_LONG_TASK_TTL_SECONDS` | `1800` | How long a `/long` budget stays on a thread. `off` / `none` / `infinite` keep it until turned off; numbers are seconds, at least 60 (`0` means 60). |
-| `KAZMA_LONG_TASK_MAX_ITER` | `100` | Most iterations a `/long` budget may ask for (5–100). |
-| `KAZMA_LONG_TASK_MAX_RECURSION` | `500` | Most graph steps a `/long` turn may take (50–500). |
-| `KAZMA_MISSION_MAX_ROUNDS` | `500` | Tool rounds one mission-mode turn may run before it must stop (40–2000). |
-| `KAZMA_MISSION_RECURSION` | 5 × rounds | Graph steps for a mission turn (500–5000); follows `KAZMA_MISSION_MAX_ROUNDS` unless set. |
 
 ---
 
@@ -676,13 +671,13 @@ Which remotes `kazma update` trusts at all is `KAZMA_UPDATE_REMOTE_ALLOWLIST`, i
 
 ## Google Agent Platform
 
-The owner's space reads these through `owners_environment` (the same reader as `GITHUB_TOKEN`), at the moment of a call, to fill what a Google Agent Platform provider row leaves blank. They are never written into the row: Settings shows and saves only what was typed. Another space, and work bound to no space, read nothing from them, and a client built with them refuses a call from any other space. The key is sent only as the `x-goog-api-key` header. Kazma does not send this key to Google AI Studio.
+The owner's space reads these through `owners_environment` (the same reader as `GITHUB_TOKEN`), at the moment of a call, to fill a key or project a Google Agent Platform provider row leaves blank. A row is always called at its own location (`global` unless a region was chosen), so `VERTEX_LOCATION` is read only by the benchmark scripts' `--provider vertex-key`, which have no row. They are never written into the row: Settings shows and saves only what was typed. Another space, and work bound to no space, read nothing from them, and a client built with them refuses a call from any other space. The key is sent only as the `x-goog-api-key` header. Kazma does not send this key to Google AI Studio.
 
 | Variable | Purpose |
 |----------|---------|
 | `VERTEX_API_KEY` | API key for Google Agent Platform (Vertex AI), billed to the owner's Google Cloud credits. |
 | `VERTEX_PROJECT_ID` | Google Cloud project the key is billed to. The address is built from this and the location. |
-| `VERTEX_LOCATION` | Location in that address. Unset means `global`. A region such as `europe-west1` uses the regional host. A multi-region (`us`, `eu`) is refused. |
+| `VERTEX_LOCATION` | Location in the benchmark scripts' address (`--provider vertex-key`); a provider row uses its own. Unset means `global`. A region such as `europe-west1` uses the regional host. A multi-region (`us`, `eu`) is refused. |
 
 ---
 

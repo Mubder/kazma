@@ -110,11 +110,49 @@ def get_cron_scheduler() -> CronScheduler | None:
 
 
 class CronLimitError(ValueError):
-    """A booking refused by a bound (prompt size, the job caps). ``code`` names it."""
+    """A booking refused by a bound (prompt size, the job caps), always
+    before anything is written. ``code`` names it; ``limit`` is the cap a job
+    cap refusal reached (None for the others)."""
 
-    def __init__(self, message: str, *, code: str) -> None:
+    def __init__(self, message: str, *, code: str, limit: int | None = None) -> None:
         super().__init__(message)
         self.code = code
+        self.limit = limit
+
+
+#: A booking refused at a job cap, ``(English, Arabic)`` by the cap and whose
+#: it is, each naming the limit (the many-spaces soak S4-09: a refusal at the
+#: per-space cap read "effects unknown, must not be repeated").
+_JOB_LIMIT_WORDS: dict[tuple[str, str], tuple[str, str]] = {
+    ("tenant_job_limit", "install"): (
+        "Not booked: this install holds as many scheduled jobs as its limit allows ({n}). Cancel "
+        "some first, or raise the limit (cron.max_jobs_per_tenant) in Settings.",
+        "لم تُحجز المهمة: بلغت المهام المجدولة في هذا التثبيت حدّها ({n}). ألغِ بعضها أولًا، أو "
+        "ارفع الحد (cron.max_jobs_per_tenant) من الإعدادات.",
+    ),
+    ("tenant_job_limit", "space"): (
+        "Not booked: this space holds as many scheduled jobs as its limit allows ({n}). Cancel "
+        "some first, or ask the admin to raise it.",
+        "لم تُحجز المهمة: بلغت المهام المجدولة في هذه المساحة حدّها ({n}). ألغِ بعضها أولًا، أو "
+        "اطلب من المسؤول رفعه.",
+    ),
+    ("thread_job_limit", ""): (
+        "Not booked: this conversation holds as many scheduled jobs as its limit allows ({n}). "
+        "Cancel some of them first.",
+        "لم تُحجز المهمة: بلغت المهام المجدولة في هذه المحادثة حدّها ({n}). ألغِ بعضها أولًا.",
+    ),
+}
+
+
+def _job_limit_refusal(code: str, whose: str, limit: int, prompt: str) -> CronLimitError:
+    """The refusal of a booking at the job cap *code* (*whose*: ``install``
+    or ``space`` for the jobs a tenant holds), in the language the job is
+    written in."""
+    from kazma_core.language_lock import in_their_language
+
+    english, arabic = _JOB_LIMIT_WORDS[(code, whose)]
+    text = in_their_language(prompt, english.format(n=limit), arabic.format(n=limit))
+    return CronLimitError(text, code=code, limit=limit)
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -344,6 +382,37 @@ _STORED_INSTRUCTION_NOTE = (
     "dispatch_notification: the scheduler delivers your final answer to the "
     "operator's chat. Write that answer as plain text. Do not emit a ```plan fence."
 )
+
+
+def _fire_turn_state(
+    job_id: str,
+    *,
+    system: str,
+    prompt: str,
+    outside: dict[str, Any] | None = None,
+    created_at: str,
+) -> dict[str, Any]:
+    """The graph state of one fire.
+
+    ``created_at`` is this fire, not the job's birth and not empty. A draft
+    saved in an earlier chat turn carries that turn's stamp. With no stamp
+    here, every stamped draft was refused as "written in this turn" — the
+    daily job listed saved drafts and could not post them (2026-12-07).
+    """
+    # The engine's own clock gives it (tests/test_cron_clock.py: the engine
+    # reads no clock but its own, so a fake clock drives a fire).
+    stamp = created_at
+    state: dict[str, Any] = {
+        "thread_id": f"cron-{job_id}",
+        "created_at": stamp,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": prompt},
+        ],
+    }
+    if outside is not None:
+        state["outside_text"] = outside
+    return state
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -634,13 +703,11 @@ class CronScheduler:
                 raise CronLimitError(NO_OWN_ADDRESS, code="no_own_address")
         settings = await asyncio.to_thread(cron_settings)
         if await self._store.count_jobs(tenant_id=tenant_id) >= settings.max_jobs_per_tenant:
-            raise CronLimitError(
-                f"This install already holds {settings.max_jobs_per_tenant} scheduled jobs; cancel some "
-                "first, or raise cron.max_jobs_per_tenant in Settings.", code="tenant_job_limit")
+            # Once Spaces is enforced the cap is each space's (its tenant).
+            raise _job_limit_refusal("tenant_job_limit", "space" if spaces_enforced() else "install",
+                                     settings.max_jobs_per_tenant, text)
         if thread_id and await self._store.count_jobs(thread_id=thread_id) >= settings.max_jobs_per_thread:
-            raise CronLimitError(
-                f"This conversation already holds {settings.max_jobs_per_thread} scheduled jobs.",
-                code="thread_job_limit")
+            raise _job_limit_refusal("thread_job_limit", "", settings.max_jobs_per_thread, text)
         catchup = 0
         if catchup_minutes:
             catchup = max(1, min(7 * 24 * 60, int(catchup_minutes))) * 60
@@ -1252,21 +1319,15 @@ class CronScheduler:
             from kazma_core.cron.capabilities import describe_capabilities
 
             config = {"configurable": {"thread_id": f"cron-{job.job_id}"}}
-            state: dict[str, Any] = {
-                "messages": [
-                    {"role": "system", "content": _STORED_INSTRUCTION_NOTE.format(
-                        job_id=job.job_id, created=job.created_at,
-                        capabilities=describe_capabilities(job.kind, job.capabilities))},
-                    {"role": "user", "content": job.prompt},
-                ],
-            }
-            # Booked by a turn that had read outside text: the stored prompt
-            # is that model's words, so the fired turn starts having read
-            # outside text, with the hosts the real user named
-            # (safety.outside_text_fetch.delegation_state).
-            carried = _outside_text_state(job.outside_text)
-            if carried is not None:
-                state["outside_text"] = carried
+            state = _fire_turn_state(
+                job.job_id,
+                system=_STORED_INSTRUCTION_NOTE.format(
+                    job_id=job.job_id, created=job.created_at,
+                    capabilities=describe_capabilities(job.kind, job.capabilities)),
+                prompt=job.prompt,
+                outside=_outside_text_state(job.outside_text),
+                created_at=self._clock.now().isoformat(),
+            )
             from kazma_core.agent.turn import run_agent_turn
 
             # The turn runs in this fire's own task: on Python 3.11
@@ -1556,8 +1617,8 @@ _FIRE_REFUSALS = {
                              "acts for is unknown and it does not fire."),
     "feature_off": ("Error: Scheduled is off for the person this job acts for (Settings → "
                     "People), so it does not fire."),
-    "asker_left": ("Error: the person who booked this job is no longer in its space, so it "
-                   "does not fire."),
+    "asker_left": ("Error: the person who booked this job can no longer act in its space (taken out, "
+                   "deleted, or the space is being erased), so it does not fire."),
     "creator_disabled": ("Paused: the person who booked this job is disabled, so it does not run "
                          "until the admin enables them (Settings → People)."),
 }
@@ -1571,7 +1632,8 @@ _PAUSES = frozenset({"creator_disabled"})
 _FIRE_REFUSALS_AR = {
     "feature_off": ("خطأ: ميزة المجدولة غير مفعّلة للشخص الذي تعمل له هذه المهمة (الإعدادات ← "
                     "الأشخاص)، فلا تعمل."),
-    "asker_left": "خطأ: الشخص الذي حجز هذه المهمة لم يعد في مساحتها، فلا تعمل.",
+    "asker_left": ("خطأ: لم يعد الشخص الذي حجز هذه المهمة قادرًا على العمل في مساحتها (أُخرج منها أو حُذف "
+                   "حسابه أو تُمحى المساحة)، فلا تعمل."),
     "creator_disabled": ("متوقفة مؤقتًا: حساب الشخص الذي حجز هذه المهمة معطّل، فلا تعمل حتى يفعّله "
                          "المسؤول (الإعدادات ← الأشخاص)."),
 }
@@ -1651,8 +1713,13 @@ def _fire_binding(job: ScheduledJob) -> _FireBinding | None:
         return None
     try:
         found = identity.work_scope(str(job.tenant_id or ""), job.creator)
+    except identity.AskerDisabled:
+        # Their job waits until they are enabled (S2-07): a pause.
+        return _FireBinding(space=str(job.tenant_id or ""), asker=str(job.creator or ""),
+                            refusal="creator_disabled")
     except identity.AskerLeft:
-        # Never fired as someone else (the S2-12 review, finding 6).
+        # Never fired, as them or as someone else (the S2-12 review, finding
+        # 6; 2026-12: a space being erased too).
         return _FireBinding(space=str(job.tenant_id or ""), asker="", refusal="asker_left")
     if found is None:
         return _FireBinding(space="", asker="", refusal="no_space")

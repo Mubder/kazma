@@ -86,15 +86,22 @@ def create_support_router() -> APIRouter:
         if report is None:
             return JSONResponse({"error": "report_expired", "code": "report_expired"}, status_code=409)
         result = problem_report.send(report)
-        return {"sent": result.sent, "id": result.report_id, "saved": result.saved, "why": result.why}
+        # Where it went: the dialog says it (support.sent / support.sent_to).
+        return {"sent": result.sent, "id": result.report_id, "saved": result.saved, "why": result.why,
+                "to": result.host, "developers": result.developers}
 
     @router.get("/settings")
     def report_settings() -> dict[str, Any]:
-        """Where reports go now, and Kazma's own inbox (Settings -> System)."""
+        """Where reports go now, and Kazma's own inbox (Settings -> System):
+        ``goes`` is ``developers``, ``elsewhere``, ``none`` or ``not_https``,
+        ``host`` the inbox's host name (problem_report.destination)."""
         from kazma_core.config_store import get_config_store
         from kazma_core.support import problem_report
 
         value = get_config_store().get(problem_report.REPORT_URL_KEY, problem_report.DEFAULT_REPORT_URL)
-        return {"report_url": "" if value is None else str(value), "default": problem_report.DEFAULT_REPORT_URL}
+        url = "" if value is None else str(value)
+        where = problem_report.destination(url)
+        return {"report_url": url, "default": problem_report.DEFAULT_REPORT_URL,
+                "goes": where.kind, "host": where.host}
 
     return router

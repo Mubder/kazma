@@ -25,6 +25,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 from kazma_core.errors import described_error, refusal_message, safe_error, validation_error
 from kazma_core.http_tls import shared_ssl_context
+from kazma_core.security.url_credentials import mask_url_userinfo
 
 logger = logging.getLogger(__name__)
 
@@ -360,10 +361,14 @@ async def github_status() -> JSONResponse:
 
     slug_info = parse_github_slug(remote_url)
     if not slug_info:
+        # A remote the repository wrote may carry a password or a token in
+        # its address; it is shown without either (2026-12: a remote that
+        # failed the GitHub pattern was echoed whole).
+        shown = mask_url_userinfo(remote_url)
         return JSONResponse({
             "is_github": False,
-            "remote_url": remote_url,
-            "error": f"Failed to parse GitHub owner/repo from remote URL: {remote_url}"
+            "remote_url": shown,
+            "error": f"Failed to parse GitHub owner/repo from remote URL: {shown}"
         })
 
     owner, repo = slug_info
@@ -1349,8 +1354,12 @@ async def clone_repo(body: CloneRepoRequest) -> JSONResponse:
     except projects_folder.ProjectsFolderRefused as exc:
         return JSONResponse({"error": refusal_message(exc), "code": "projects_folder_refused",
                              "problem": exc.code}, status_code=409)
-    except ValueError as exc:
-        return JSONResponse({"error": validation_error(exc)}, status_code=422)
+    except ValueError:
+        # Neither the repository's name nor "<owner>-<repo>" can be a folder
+        # name: the sentence the workspace create route answers, not the
+        # exception's text; the page words its code in the reader's language.
+        return JSONResponse({"error": "That name cannot be a folder name.", "code": "bad_folder_name"},
+                            status_code=422)
     except OSError as exc:
         return JSONResponse({"error": described_error("The projects folder could not be made", exc)},
                             status_code=500)

@@ -38,6 +38,7 @@ from typing import Any
 import httpx
 
 from kazma_core.llm_provider import LLMConfig, LLMProvider
+from kazma_core.call_bounds import bound_request
 from kazma_core.http_tls import shared_ssl_context
 
 __all__ = ["GeminiAPIError", "GeminiProvider", "GoogleGeminiClient"]
@@ -331,6 +332,8 @@ class GeminiProvider(LLMProvider):
                 },
                 timeout=httpx.Timeout(self.config.timeout, connect=10.0),
                 verify=shared_ssl_context(),
+                # A background call's own bound (call_bounds, B1).
+                event_hooks={"request": [bound_request]},
             )
         else:
             # Update the token on the existing client.

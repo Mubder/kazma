@@ -88,7 +88,8 @@ problem was its database. Each layer now holds on its own:
   A4, `kazma_core/settings_snapshot.py`, `kazma_ui/read_only_mode.py`). The
   maintenance sweep "settings snapshot" writes the settings' local copy every
   15 minutes (`<data dir>/settings_snapshot.yaml`, secrets as `vault://`
-  pointers). A minute into a boot with the database away and a copy present
+  pointers; read back, a pointer is resolved only by the store's own rule,
+  `is_own_vault_pointer`, any other is nothing, section 8). A minute into a boot with the database away and a copy present
   (`wait_for_settings_store(on_wait=read_only_after)`), `create_app` serves
   the read-only server: the chat apps, built from the copy, tell each chat
   once that the database is away and keep every message (`chat_inbox.db`);

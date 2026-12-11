@@ -44,6 +44,7 @@ it):
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import subprocess
 import sys
@@ -57,6 +58,21 @@ from pathlib import Path
 
 LIVE_PORT = 9090
 MARKER = Path(".kazma") / "chaos-ok"
+
+
+def _read_shared_text(path: Path) -> str:
+    """``kazma_core.atomic_files.read_shared_text``: a guard file read through
+    its rename (section 39). Loaded by its file path, a module of the standard
+    library only: this script imports nothing of Kazma's package, whose
+    ``__init__`` sets git and libpq variables a later ``git push`` would inherit."""
+    source = Path(__file__).resolve().parents[1] / "kazma-core" / "kazma_core" / "atomic_files.py"
+    spec = importlib.util.spec_from_file_location("_kazma_atomic_files", source)
+    if spec is None or spec.loader is None:
+        raise OSError(f"cannot load {source}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # a module run from a path is registered first
+    spec.loader.exec_module(module)
+    return module.read_shared_text(path)
 #: Steps that stop a service, kill an elevated process or add a firewall rule.
 ADMIN_STEPS = ("postgres", "kill", "network")
 #: Guard log events: a restart the guard counted as a crash.
@@ -142,7 +158,7 @@ class Drill:
 
     def guard_state(self) -> dict:
         try:
-            return json.loads((self.install / ".kazma" / "guard.state.json").read_text(encoding="utf-8"))
+            return json.loads(_read_shared_text(self.install / ".kazma" / "guard.state.json"))
         except (OSError, ValueError):
             return {}
 
@@ -357,7 +373,7 @@ def step_reload(drill: Drill) -> StepResult:
     expected = "an operator reload, not a crash restart: ready again within 3 min"
     since = drill.wall()
     guard = drill.install / "scripts" / "service" / "kazma_guard.py"
-    asked = drill.act([sys.executable, str(guard), "--reload"], 600)
+    asked = drill.act([sys.executable, "-P", str(guard), "--reload"], 600)
     if not asked.ok:
         return StepResult("reload", False, expected, f"the reload was not taken: {asked.detail}")
     back = drill.wait_for(lambda: _ready(drill), 180)

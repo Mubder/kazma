@@ -54,6 +54,28 @@ class TestResearchDeepExecute:
         assert result.artifacts.get("session_id") == "rs_test_123"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("asked, words, not_words", [
+        ("Do deep research on AI impact on Kuwait", "Research page", "صفحة الأبحاث"),
+        ("ابحث بعمق عن أثر الذكاء الاصطناعي على الكويت", "صفحة الأبحاث", "Research page"),
+    ], ids=["en", "ar"])
+    async def test_the_reply_is_plain_words_in_the_askers_language(self, asked, words, not_words):
+        """2026-12-06: the reply was "GET /api/research/sessions/..." in English
+        for everyone; it now links the session's own Research page, in the
+        language the person asked in."""
+        mock_sess = MagicMock(id="rs_test_123", status="running", stage="start")
+        with patch(
+            "kazma_core.tools.research_session.start_deep_research",
+            new_callable=AsyncMock,
+            return_value=mock_sess,
+        ):
+            result = await run_research_deep(_decision(), {"messages": [{"role": "user", "content": asked}]})
+
+        assert result.ok
+        assert "/research?session=rs_test_123" in result.message
+        assert words in result.message and not_words not in result.message
+        assert "/api/" not in result.message and "GET " not in result.message
+
+    @pytest.mark.asyncio
     async def test_no_topic_escalates(self):
         """No topic in slots or messages → escalate."""
         decision = _decision(topic="")

@@ -80,7 +80,9 @@ def _sampling_card(team: Any, thread: str, who: str = "reem") -> dict[str, Any]:
 
     card = {"type": "hitl_approval", "kind": "mcp_sampling", "tool": "mcp_sampling",
             "tool_name": "mcp_sampling", "thread_id": thread,
-            "args": {"server": "notes", "preview": "hello"}, "message": "sample?"}
+            "args": {"server": "notes", "preview": "hello"}, "message": "sample?",
+            # The card's own id, as spec_client gives every request (2026-12).
+            "interrupt_id": f"sampling-{thread}"}
     with bind_scope(team.space, team.accounts[who]):
         card.update(spec_client._sampling_card_who())
     return card
@@ -113,12 +115,15 @@ def test_a_sampling_card_names_its_asker(team) -> None:
 
 
 def _sampling_answered_by_omar(team: Any) -> tuple[Any, bool]:
-    with chat_paused(team) as world, _Sampling(_sampling_card(team, world.thread)) as waiting:
-        got = world.client.post(f"/api/approve/{world.thread}", json={"action": "approve"},
+    card = None
+    with chat_paused(team) as world, _Sampling(card := _sampling_card(team, world.thread)) as waiting:
+        # Each answer names its card (2026-12: no id, no approve).
+        named = {"action": "approve", "interrupt_id": str(card.get("interrupt_id") or "")}
+        got = world.client.post(f"/api/approve/{world.thread}", json=named,
                                 headers=_as(team, "omar"))
         decided = waiting.future.done()
         if not decided:
-            mine = world.client.post(f"/api/approve/{world.thread}", json={"action": "approve"},
+            mine = world.client.post(f"/api/approve/{world.thread}", json=named,
                                      headers=_as(team, "reem"))
             assert mine.status_code == 200 and mine.json().get("sampling") is True, mine.text
             assert waiting.future.result() is True
@@ -335,7 +340,7 @@ def test_control_a_semantic_card_read_without_its_items(project_team) -> None:
 
 def _skips_own_cards(team: Any) -> dict[str, Any]:
     from kazma_core.agent.capacity_commands import apply_capacity_command
-    from kazma_core.agent.long_task import long_task_status
+    from kazma_core.agent.task_preset import chat_preset
     from kazma_core.safety.hitl_grants import grant_tool
     from kazma_core.safety.task_grants import grant_task
     from kazma_core.safety.yolo import YoloDisabledError, enable_yolo, yolo_status
@@ -351,7 +356,7 @@ def _skips_own_cards(team: Any) -> dict[str, Any]:
         out["tool"] = grant_tool(thread, "file_write", actor="reem")
         out["task"] = grant_task(thread, actor="reem")
         out["unrestricted"] = apply_capacity_command(thread, "/unrestricted", actor="reem").reply
-        out["long"] = long_task_status(thread).get("active")
+        out["long"] = chat_preset(thread) != "standard"
         out["yolo_after"] = yolo_status(thread).get("active")
     # Omar, her approver, grants for her from the card he answered.
     with bind_scope(team.space, team.accounts["omar"]):
@@ -547,7 +552,9 @@ def test_a_departed_askers_card_closes_their_turn(team) -> None:
     assert resumed == [], "a departed person's turn is resumed as nobody"
     [end] = written
     text = end["messages"][-1]["content"]
-    assert "reem-s205" in text and "no longer a member" in text and end["turn_failed"], text
+    # The line names her and says why (2026-12: "can no longer act", which a
+    # disabled person and a space being erased are too).
+    assert "reem-s205" in text and "can no longer act in this space" in text and end["turn_failed"], text
     assert gate == "settled"
 
 
@@ -623,13 +630,13 @@ def test_the_stream_route_refuses_another_members_message(team) -> None:
 
 
 def _long_seen_by_omar(team: Any) -> bool:
-    from kazma_core.agent.long_task import enable_long_task, long_task_status
+    from kazma_core.agent.task_preset import chat_preset, set_chat_preset
 
     thread = f"t{secrets.token_hex(6)}"
     with bind_scope(team.space, team.accounts["reem"]):
-        assert enable_long_task(thread, actor="reem", mode="mission")["active"]
+        assert set_chat_preset(thread, "long", actor="reem") == "long"
     with bind_scope(team.space, team.accounts["omar"]):
-        return bool(long_task_status(thread).get("active"))
+        return chat_preset(thread) == "long"
 
 
 def test_one_members_long_task_is_theirs_alone(team) -> None:
@@ -644,7 +651,7 @@ def test_control_a_long_task_kept_per_chat(team, monkeypatch) -> None:
 
 
 def test_with_spaces_off_the_long_task_key_is_the_chats(team, monkeypatch) -> None:
-    from kazma_core.agent.long_task import _record_key
+    from kazma_core.agent.task_preset import _record_key
 
     monkeypatch.setattr(scope, "_enforced", False)
     assert _record_key("t-1") == "long_task.t-1"
@@ -667,11 +674,13 @@ def _bridge_gate(team: Any, world: Any) -> str:
 def test_the_bridge_gate_is_answered_only_by_its_asker(team) -> None:
     with chat_paused(team) as world:
         thread = _bridge_gate(team, world)
-        omars = world.client.post(f"/api/approve/{thread}", json={"action": "approve"},
+        # Each answer names its gate (2026-12: no id, no approve).
+        named = {"action": "approve", "gate_id": f"g-{thread}"}
+        omars = world.client.post(f"/api/approve/{thread}", json=named,
                                   headers=_as(team, "omar"))
         assert omars.status_code == 403 and omars.json()["code"] == "not_yours", omars.text
         assert _state(world.gates, f"g-{thread}") == "pending"
-        reems = world.client.post(f"/api/approve/{thread}", json={"action": "approve"},
+        reems = world.client.post(f"/api/approve/{thread}", json=named,
                                   headers=_as(team, "reem"))
         assert reems.status_code == 200 and reems.json().get("bridge") is True, reems.text
 
@@ -682,7 +691,7 @@ def test_control_the_bridge_gate_without_the_rule(team, monkeypatch) -> None:
     monkeypatch.setattr(hitl_answerers, "refusal_for_card", lambda *_a, **_k: (None, None))
     with chat_paused(team) as world:
         thread = _bridge_gate(team, world)
-        omars = world.client.post(f"/api/approve/{thread}", json={"action": "approve"},
+        omars = world.client.post(f"/api/approve/{thread}", json={"action": "approve", "gate_id": f"g-{thread}"},
                                   headers=_as(team, "omar"))
         assert omars.status_code == 200, omars.text
 
@@ -802,7 +811,9 @@ def _gateway_decides(team: Any, monkeypatch: Any) -> tuple[list[str], str]:
             manager = SimpleNamespace(send=send)
             store = SimpleNamespace(get=AsyncMock(return_value={}))
             graph = SimpleNamespace(aget_state=AsyncMock(), ainvoke=AsyncMock(), astream=AsyncMock())
-            msg = IncomingMessage("telegram", "telegram:42", f"/hitl approve {thread}",
+            # The press names its card: one that names none is refused first
+            # (2026-12, tests/test_no_card_no_approve.py).
+            msg = IncomingMessage("telegram", "telegram:42", f"/hitl approve {thread}~i-gw",
                                   context_metadata={"chat_id": 42})
 
             async def decide() -> None:

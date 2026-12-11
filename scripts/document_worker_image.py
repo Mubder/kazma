@@ -33,6 +33,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "kazma-core"))
 
+from kazma_core.atomic_files import read_shared_text  # noqa: E402
 from kazma_core.container_services import docker_call  # noqa: E402
 from kazma_core.docker_cli import docker_argv  # noqa: E402
 from kazma_core.documents import worker_image  # noqa: E402
@@ -101,7 +102,7 @@ def _guard_broker() -> dict:
     home = Path(os.environ.get("KAZMA_USER_HOME") or REPO / ".kazma")
     path = Path(named) if named else home / "guard.state.json"
     try:
-        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+        data = json.loads(read_shared_text(path) or "{}")
     except (OSError, ValueError):
         return {}
     broker = data.get("document_broker") if isinstance(data, dict) else None

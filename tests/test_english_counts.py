@@ -62,7 +62,7 @@ DECLARED = {
     "kazma-cli/kazma_cli/doctor.py: {pname} in Settings": "a provider's name before a page's",
     "kazma-cli/kazma_cli/doctor.py: {_cat_owner} offers": "a provider's name, then a verb",
     "kazma-cli/kazma_cli/doctor.py: {_host(base)} serves": "a host, then a verb",
-    "kazma-cli/kazma_cli/update.py: {origin_url or '(unreadable)'} kazma update pulls": "a URL, then a verb",
+    "kazma-cli/kazma_cli/update.py: {_shown_remote(origin_url) or '(unreadable)'} kazma update pulls": "a URL, then a verb",
     "kazma-cli/kazma_cli/setup.py: {key} names": "a setting's name, then a verb",
     "kazma-cli/kazma_cli/update.py: {_IDLE_TIMEOUT_S / 60} minutes": (
         "a constant (15); the updater must run while kazma_core may not import, "
@@ -70,7 +70,6 @@ DECLARED = {
     ),
     "kazma-gateway/kazma_gateway/agent_handler/commands.py: "
     "{'running' if worker.get('running') else 'stopped'} parsers": "a word, not a number",
-    "kazma-gateway/kazma_gateway/agent_handler/hitl.py: {tool} Args": "a tool's name before a heading",
     "kazma-gateway/kazma_gateway/agent_handler/session_commands.py: "
     "{msg.platform.capitalize()} chat now continues": "a platform's name, then a verb",
     "kazma-gateway/kazma_gateway/mcp_server.py: {p} escapes": "a path, then a verb",

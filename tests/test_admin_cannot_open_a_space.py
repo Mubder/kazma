@@ -29,6 +29,8 @@ from kazma_core.config_store import get_config_store
 from kazma_core.spaces import identity, people, scope
 from kazma_core.spaces.scope import OWNER_ACCOUNT_ID
 
+from tests._refusal import refused_code
+
 ADMIN = {"source": "secret", "role": "admin", "user_id": "", "actor": "secret", "username": "admin"}
 
 
@@ -102,7 +104,7 @@ def _not_refused(app, client, space: str) -> list[str]:
                 pass
             continue
         answer = client.request(method, concrete, headers={space_binding.SPACE_HEADER: space})
-        refused = answer.status_code == 403 and "not_a_member" in answer.text
+        refused = answer.status_code == 403 and refused_code(answer) == "not_a_member"
         if not refused:
             reached.append(f"{method} {path} -> {answer.status_code}")
     return reached

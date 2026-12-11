@@ -114,14 +114,10 @@ def test_hitl_part_still_appended_with_streamed() -> None:
     # narration under the CoT block as though the model had replied, and
     # it was visibly REPLACED the moment Approve was clicked.
     #
-    # The turn stopped to ask permission, so what it said is thinking.
-    # The client folds it the same way at the gate
-    # (turn_document.js:foldNarration), which is what keeps live and
-    # hydrated converging. See tests/test_narration_is_not_the_answer.py.
-    assert text_of(parts) == "", (
-        "a paused turn persisted an answer; a refresh mid-pause will show "
-        "narration as though the model had replied"
-    )
-    assert [p["text"] for p in parts if p.get("type") == "reasoning"] == [
-        NARRATION.strip()
-    ]
+    # The turn stopped to ask permission (2026-09-20). What it said is a
+    # text stretch, not an unkeyed answer: a refresh draws it in the flow,
+    # and the answer region stays empty until the turn finishes.
+    texts = [p for p in parts if p.get("type") == "text"]
+    assert len(texts) == 1 and texts[0].get("stretch") == 0, parts
+    assert texts[0]["text"] == NARRATION.strip()
+    assert not [p for p in parts if p.get("type") == "reasoning"]

@@ -49,9 +49,8 @@ Two writers, no extra LLM calls required:
    …"*, *"التالي: …"* — becomes `next_action` (English and Arabic
    patterns; the last declaration wins, since the agent re-declares as it
    re-plans).
-2. **The `task_ledger_update` tool** — the agent maintains goal, next
-   step, findings, and step status deliberately. Maintaining the ledger is
-   how it makes "next" unambiguous.
+2. **The `task_plan` tool** — the agent records the task's steps. The
+   old `task_ledger_update` tool is gone.
 
 ## How intent resolves
 

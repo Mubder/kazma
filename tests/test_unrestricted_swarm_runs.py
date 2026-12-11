@@ -121,7 +121,10 @@ def test_dispatch_time_limit_under_unrestricted():
 def test_worker_budget_follows_the_bound_answer(monkeypatch):
     from kazma_core.swarm import worker
 
-    monkeypatch.setattr("kazma_core.agent.long_task._baseline_iterations", lambda: 15)
+    monkeypatch.setattr(
+        "kazma_core.agent.long_task.resolve_turn_budgets",
+        lambda thread_id=None: {"max_iterations": 15},
+    )
     assert worker.worker_iteration_budget() == 15
     with unrestricted_scope(True):
         assert is_unrestricted()
@@ -129,24 +132,32 @@ def test_worker_budget_follows_the_bound_answer(monkeypatch):
     with unrestricted_scope(False):
         assert worker.worker_iteration_budget() == 15
     assert worker.worker_iteration_budget() == 15
+    monkeypatch.setattr(
+        "kazma_core.agent.long_task.resolve_turn_budgets",
+        lambda thread_id=None: {"max_iterations": 100},
+    )
+    # A worker does not inherit a 100-round Settings ceiling.
+    assert worker.worker_iteration_budget() == 40
 
 
-def test_a_thread_is_unrestricted_only_when_unified_and_active(monkeypatch):
+def test_a_thread_is_unrestricted_only_when_its_preset_says_so():
+    """A chat is unrestricted when its preset is Unrestricted.
+
+    Negative control: Long, and a chat with no record, are not.
+    """
     from kazma_core.agent import unrestricted
+    from kazma_core.agent.task_preset import clear_chat_preset, set_chat_preset
 
-    answers = {
-        "t-on": {"active": True, "unified": True},
-        "t-long": {"active": True, "unified": False},
-        "t-paused": {"active": False, "paused": True, "unified": True},
-    }
-    import kazma_core.agent.long_task as long_task
-
-    monkeypatch.setattr(long_task, "long_task_status",
-                        lambda thread_id: answers.get(thread_id, {"active": False}))
-    assert unrestricted._thread_is_unrestricted("t-on")
-    assert not unrestricted._thread_is_unrestricted("t-long")
-    assert not unrestricted._thread_is_unrestricted("t-paused")
-    assert not unrestricted._thread_is_unrestricted(None)
+    set_chat_preset("t-on", "unrestricted", actor="t")
+    set_chat_preset("t-long", "long", actor="t")
+    try:
+        assert unrestricted._thread_is_unrestricted("t-on")
+        assert not unrestricted._thread_is_unrestricted("t-long")
+        assert not unrestricted._thread_is_unrestricted("t-paused")
+        assert not unrestricted._thread_is_unrestricted(None)
+    finally:
+        clear_chat_preset("t-on", actor="t")
+        clear_chat_preset("t-long", actor="t")
 
 
 def test_the_swarm_binds_the_tasks_answer_around_the_worker():

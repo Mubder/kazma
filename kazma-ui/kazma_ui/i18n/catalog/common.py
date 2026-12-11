@@ -14,7 +14,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "common.request_refused": {"en": "The request was refused.", "ar": "رُفض الطلب."},
     # The header's space switcher (space_scope.js, Spaces S1-06).
     "spaces.switcher": {"en": "Space", "ar": "المساحة"},
-    "spaces.personal": {"en": "My space", "ar": "مساحتي"},
+    "spaces.personal": {"en": "My Space", "ar": "مساحتي"},
     # The space's kind and "New private chat" in the header (Spaces S2-12).
     "spaces.kind_personal": {"en": "Personal", "ar": "شخصية"},
     "spaces.kind_shared": {"en": "Shared", "ar": "مشتركة"},
@@ -23,6 +23,54 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "spaces.new_private_chat_title": {
         "en": "A new chat in your own space: only you see it.",
         "ar": "محادثة جديدة في مساحتك الخاصة: لا يراها غيرك.",
+    },
+    # A page navigation the tenant middleware refuses is a page in the
+    # reader's language, never the API's JSON (refusal_page.py, 2026-12-05).
+    "spaces.refused.not_member_title": {"en": "Not your space", "ar": "ليست مساحتك"},
+    "spaces.refused.not_member_body": {
+        "en": "You are not a member of that space. Your own space is one click away.",
+        "ar": "لست عضوًا في تلك المساحة. مساحتك الخاصة على بُعد نقرة.",
+    },
+    "spaces.refused.space_required_body": {
+        "en": "This page must say which of your spaces it is for. Open it from your own space.",
+        "ar": "يجب أن تحدد هذه الصفحة أيّ مساحاتك تخصّ. افتحها من مساحتك الخاصة.",
+    },
+    "spaces.refused.no_account_title": {"en": "No account here", "ar": "لا حساب هنا"},
+    "spaces.refused.no_account_body": {
+        "en": "This sign-in is not an account of this Kazma. Ask its admin for one, then sign in with it.",
+        "ar": "تسجيل الدخول هذا ليس حسابًا في Kazma هذا. اطلب حسابًا من مسؤوله، ثم سجّل الدخول به.",
+    },
+    "spaces.refused.no_space_title": {"en": "No space yet", "ar": "لا مساحة بعد"},
+    "spaces.refused.no_space_body": {
+        "en": "This account is in no space yet. Ask the admin to add you to one.",
+        "ar": "هذا الحساب ليس في أي مساحة بعد. اطلب من المسؤول إضافتك إلى مساحة.",
+    },
+    "spaces.refused.unavailable_title": {"en": "Accounts cannot be read", "ar": "تتعذّر قراءة الحسابات"},
+    "spaces.refused.unavailable_body": {
+        "en": "Accounts cannot be read right now, so this page cannot be opened. Try again in a moment.",
+        "ar": "تتعذّر قراءة الحسابات الآن، لذا لا يمكن فتح هذه الصفحة. حاول مرة أخرى بعد قليل.",
+    },
+    "spaces.refused.host_only_title": {"en": "Not available in this space", "ar": "غير متاح في هذه المساحة"},
+    "spaces.refused.host_only_body": {
+        "en": "This page needs Development, which you do not have in this space.",
+        "ar": "تحتاج هذه الصفحة إلى التطوير، وهو غير متاح لك في هذه المساحة.",
+    },
+    "spaces.refused.go_own_space": {"en": "Go to my space", "ar": "الذهاب إلى مساحتي"},
+    "spaces.refused.sign_in_again": {"en": "Sign in with another account", "ar": "تسجيل الدخول بحساب آخر"},
+    "spaces.refused.try_again": {"en": "Try again", "ar": "حاول مرة أخرى"},
+    "spaces.refused.back_to_chat": {"en": "Back to chat", "ar": "العودة إلى المحادثة"},
+    # A page the person's role may not open (auth._role_refusal, 2026-12-05).
+    "refused.role_title": {"en": "Not available to you", "ar": "غير متاح لك"},
+    "refused.role_body": {
+        "en": "This page is for the admin of this Kazma. Ask them if you need something here.",
+        "ar": "هذه الصفحة لمسؤول Kazma هذا. اسأله إن احتجت شيئًا منها.",
+    },
+    # A page an operator may open, refused to a viewer (L4): it is not "the
+    # admin's".
+    "refused.role_body_operator": {
+        "en": "Your sign-in can only view on this Kazma, and this page is for people who work in it. "
+              "Ask the admin if you need it.",
+        "ar": "تسجيل دخولك على Kazma هذا للاطلاع فقط، وهذه الصفحة لمن يعمل فيه. اسأل المسؤول إن احتجتها.",
     },
     # OAuth sign-ins (GitHub, Google, Microsoft): auth-guard.js kazmaSignInProblem
     # and kazmaSignInFailed word what the start and the callback answer.
@@ -641,6 +689,68 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "nav.workspace": {
         "ar": "مساحة العمل",
         "en": "Workspace",
+    },
+    # The side menu each person arranges (kazma_ui/nav_menu.py, Edit mode in
+    # components/sidebar.html).
+    "nav.arrange": {
+        "ar": "ترتيب القائمة",
+        "en": "Arrange menu",
+    },
+    "nav.arrange_hint": {
+        "ar": "اسحب العناصر، أو استخدم الأزرار: للأعلى وللأسفل، والمجموعة، والإخفاء. الإعدادات تبقى ظاهرة دائمًا.",
+        "en": "Drag items, or use the buttons: up and down, the group, hide. Settings always stays shown.",
+    },
+    "nav.arrange_save": {
+        "ar": "حفظ القائمة",
+        "en": "Save menu",
+    },
+    "nav.arrange_cancel": {
+        "ar": "إلغاء",
+        "en": "Cancel",
+    },
+    "nav.arrange_reset": {
+        "ar": "استعادة القائمة الافتراضية",
+        "en": "Reset to default",
+    },
+    "nav.group_name": {
+        "ar": "اسم المجموعة «{group}»",
+        "en": "Name of the group “{group}”",
+    },
+    "nav.drag_item": {
+        "ar": "اسحب «{item}» لنقله",
+        "en": "Drag “{item}” to move it",
+    },
+    "nav.move_up": {
+        "ar": "انقل «{item}» إلى الأعلى",
+        "en": "Move “{item}” up",
+    },
+    "nav.move_down": {
+        "ar": "انقل «{item}» إلى الأسفل",
+        "en": "Move “{item}” down",
+    },
+    "nav.move_to_group": {
+        "ar": "المجموعة التي فيها «{item}»",
+        "en": "Group of “{item}”",
+    },
+    "nav.hide_item": {
+        "ar": "إخفاء «{item}»",
+        "en": "Hide “{item}”",
+    },
+    "nav.always_shown": {
+        "ar": "«{item}» ظاهر دائمًا: لا يمكن إخفاؤه",
+        "en": "“{item}” is always shown: it cannot be hidden",
+    },
+    "nav.menu_saved": {
+        "ar": "حُفظت القائمة",
+        "en": "Menu saved",
+    },
+    "nav.menu_reset": {
+        "ar": "عادت القائمة إلى ترتيبها الافتراضي",
+        "en": "The menu is back to the default",
+    },
+    "nav.menu_not_saved": {
+        "ar": "لم تُحفظ قائمتك: {error}",
+        "en": "Your menu was not saved: {error}",
     },
     "replay.about_browse": {
         "ar": "<strong>تصفّح</strong> الخطوات المحفوظة لمحادثة، دورًا بدور.",
@@ -1530,10 +1640,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "فارغ",
         "en": "Empty",
     },
-    "ide.drag_resize": {
-        "ar": "اسحب لتغيير الحجم",
-        "en": "Drag to resize",
-    },
     "ide.editor": {
         "ar": "المحرر",
         "en": "Editor",
@@ -2127,6 +2233,38 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "common.ui.model_not_switched": {
         "ar": "لم يُبدَّل النموذج: {error}",
         "en": "Model not switched: {error}",
+    },
+    "common.ui.model_not_served_here": {
+        "ar": "لا يُقدَّم في موقع هذا المزوّد",
+        "en": "not served at this provider's location",
+    },
+    # A model whose provider's last check failed (models/options.py `failing`).
+    "common.ui.model_provider_chat_failing": {
+        "ar": "غير متاح: آخر فحص للمزوّد فشل في المحادثة",
+        "en": "unavailable: its provider's last check failed to chat",
+    },
+    "common.ui.model_provider_down": {
+        "ar": "غير متاح: تعذّر الوصول إلى المزوّد في آخر فحص",
+        "en": "unavailable: its provider could not be reached at the last check",
+    },
+    "common.ui.model_not_offered": {
+        "ar": "لا يقدّمه أي مزوّد عامل: تفشل الطلبات عليه",
+        "en": "offered by no working provider: calls on it fail",
+    },
+    # Which model a turn runs on (kazma_core.runtime.running_model): the
+    # context_info tool, config_read's "model", the chat apps' /context and
+    # /config. The install's default is named beside it when they differ.
+    "common.ui.model_running_line": {
+        "ar": "النموذج: {model}  المزوّد: {provider}",
+        "en": "Model: {model}  Provider: {provider}",
+    },
+    "common.ui.model_install_default_line": {
+        "ar": "النموذج الافتراضي للتثبيت: {model}  المزوّد: {provider} (تستخدمه كل محادثة ليس لها نموذج خاص)",
+        "en": "Install default: {model}  Provider: {provider} (a chat with no model of its own uses it)",
+    },
+    "common.ui.model_provider_unknown": {
+        "ar": "غير معروف",
+        "en": "unknown",
     },
     "common.ui.st_install_started": {
         "ar": "بدأ تثبيت sentence-transformers في الخلفية",

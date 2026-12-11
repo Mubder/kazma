@@ -412,6 +412,13 @@ def create_ws_chat_router(
                                 last.get("role") == "assistant"
                                 and (last.get("content") or "").strip()
                                 and not last.get("pending")
+                                # An open row is a checkpoint or a pause. Its
+                                # content column is the last stretch, not a
+                                # finished answer. Sending it as turn_complete
+                                # painted that stretch over the transcript and
+                                # left the earlier narration as a second copy
+                                # (2026-12-09).
+                                and not last.get("open")
                                 # Slash confirmations are not a turn answer —
                                 # replaying them into the next prompt duplicated
                                 # "MISSION ON" (incident 2026-08-16).

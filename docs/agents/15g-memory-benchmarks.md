@@ -467,7 +467,10 @@
   embedding is counted for that size (one wrapper is served from recall's
   question-vector cache after the first). One untimed recall per size is
   `warmup_s`. `size` estimates a fill from a measured sample and `run` refuses
-  100x at two hours or over. A failed priority drop is reported as `not lowered`,
+  100x at two hours or over. `run --keep DIR` keeps each size's filled store
+  (`{factor}x.db`, its ops database, `{factor}x.json` with what it holds and
+  its fill time) and reuses it when there, timing a copy each run: two
+  versions of the code on one store, a fill paid once (C4). A failed priority drop is reported as `not lowered`,
   on `size` as on `run`. `scripts/longmemeval_bench.py size` counts
   LongMemEval-M's rounds, tokens and distinct embed texts (one question at a
   time; the file is not parsed whole) and estimates the embedding from a
@@ -598,7 +601,12 @@
   week whose attempts ran out (`failed`), named in the steps
   (`weeks_refused`) and on the answer row (`weeks_unsummarized`); an outage
   still leaves the question unwritten. An answer file keeps one compact row
-  a question (`dump_result`). LoCoMo: `scripts/locomo_bench.py`, its
+  a question (`dump_result`), each condition's verdicts and tokens one list
+  in the order its `row_lists` names (`pack_answer_run`, D1: the report
+  split's 300 under eight conditions passed the size rule). Every reader
+  opens one through `read_answer_run` (the page's `_result` unpacks), never
+  a plain `json.loads`; `tests/test_longmemeval_harness.py` holds the round
+  trip on every committed file and the readers. LoCoMo: `scripts/locomo_bench.py`, its
   speakers' mapping in its docstring (a shared space of the two speakers and
   an asker; Kazma's reply empty), scored against the original and the
   audited answers, its data and the reader prompt read from the data folder,
@@ -624,3 +632,94 @@
   have no result file. The page prints `W9_UNMEASURED` (the generator's
   constants) for each missing file and drops that line when the file is
   committed. It does not say the 1M tier is still running.
+- **The outside benchmarks say what each number rests on** (2026-12-02, the
+  recall fixes plan's A0, `docs/plans/MEMORY_RECALL_FIXES_PLAN.md`). W9's
+  plain baselines were read at three to seven times Kazma's tokens, so no
+  gap could say how much of it was size. Each harness (`scripts/locomo_bench.py`,
+  `memoryagentbench_bench.py`, `beam_bench.py`, `groupmembench_bench.py`, and
+  `longmemeval_bench.py answer`) asks four more conditions,
+  `longmemeval_bench.EQUAL_SIZE`: each plain method's nearest memories read
+  whole while they fit Kazma's block at its median and its 95th percentile
+  over the run's questions (`fit_budget`, the rendered whole counted as the
+  block is; the first memory always; `size_budgets` in the result). Every
+  answer row carries the free proxies, with no model (`PROXY_FIELDS`, one
+  list a retrieval condition: an evidence memory shown, from LoCoMo's
+  `evidence` ids and BEAM's `source_chat_ids`, MemoryAgentBench's by its own
+  match; every evidence session shown; the answer's text read, a phrase only,
+  at most 8 words on BEAM and GroupMemBench; `kazma_answer_in_shown` beside
+  the block) and each harness's `proxies` command writes them alone.
+  `kazma_turn` (W1c's turn, `longmemeval_turn.run_turn`, through
+  `ask_turns`, bound to LoCoMo's asker) runs on LoCoMo, MemoryAgentBench and
+  BEAM 100K on a fixed sample of 300 drawn by category before any run
+  (`draw_by_category`, the harness's `sample`, the committed
+  `turn_sample*.json`, ids only); its rate is out of the sample. A judge is
+  a model name on any provider the bench reaches: Google's endpoint gets its
+  own thinking setting, every judge gets `THINKING_ROOM` beside its
+  verdict's room (gemini-3.8-flash cannot turn thinking off), and an empty
+  verdict is asked again, never kept as a "no" (`usable_verdict`). Usage
+  sums bill a thinking model's reasoning as output (`billed_output`). Every
+  rate of LongMemEval's answer summary is out of the questions answered
+  (`<condition>_n`). The page's "recall fixes" section
+  (`benchmarks_page.RECALL_FIXES_RUNS`, A1's and D1's result files) prints
+  each rate with its count and refuses one without. Writes take `--bound`
+  and `--level` (the deep pass's call bound and level for B1's and B1b's
+  measures, `pilot.deep_pass_bound`), BEAM and GroupMemBench `--rounds N`
+  (G0's priced slice), and every model call of a write is timed in
+  `calls-<model>.jsonl` beside its replies (no text). Gates: each harness's
+  own test runs the equal-size condition through the real recall block
+  (`equal_size_problems`; ten memories put in an equal-size column past a
+  size they do not fit, the control), `tests/test_benchmarks_page.py` (a
+  rate with no count refuses the page), `tests/test_longmemeval_harness.py`
+  (a judge on Google's endpoint; the DeepSeek judge as the control).
+- **BEAM and GroupMemBench written as the product writes** (2026-12-02, the
+  recall fixes plan's D2). W9 wrote their facts alone; BEAM's summarization
+  ability depends on the weekly summaries. `beam_bench.py written` and
+  `groupmembench_bench.py written` add, to a copy of each facts store (BEAM:
+  each conversation's; GroupMemBench: the channel stores merged into the
+  domain's one store, in its shared space), the weekly summaries and roll-ups
+  and the nightly merge at the question's time, by the one writer
+  LongMemEval's written stores use (`longmemeval_written.write_rest`;
+  `nightly_merge` takes the store's tenant); `answer --written` reads them and
+  says so (`WRITTEN_ALL`, `summaries_written`). The harness difference is
+  LongMemEval's: everything after the facts is written at once, as after an
+  import. Gates: `tests/test_beam_bench.py` and
+  `tests/test_groupmembench_bench.py` (an ended week's summary in the written
+  store and in the asker's block; the facts store without it, the control).
+- **What the block keeps, and the line of each answer it cut** (2026-12-10,
+  a model consult's step 0, free). Recall returns up to its limit (more for
+  a list) and the block ends a section at the first line that does not fit,
+  so a count of what recall returned ("shown", "every answer session")
+  overstated what the reader is shown on a full block. The harness now
+  reads the lines kept from the block's own text: every episode line carries
+  its id, `(memory ID)` after a whole line and `memory_read("ID")` in the
+  note after a cut one, English or Arabic (`longmemeval_bench.kept_ids`; an
+  id written in a memory's text is not a line). `retrieve` adds `kept` and
+  `every_answer_session_kept`. `kept` (LongMemEval, `--written` stores) and
+  `memoryagentbench_bench.py kept` write, with no model call, each block's
+  lines returned and kept, and for every answer whose text recall returned
+  and the block cut, the line its memory had (`cut_line`: strong or weak,
+  cut short or left out, or spread when no one memory holds it), beside a
+  run's block verdicts. Measured at `fa3929800` on the `w9-dev-qwen` stores
+  (`tests/fixtures/longmemeval/kept.json`): 901 lines returned, 855 kept;
+  every line left out was a list question's (20 of 70 list questions, 46
+  lines; every answer session 55 -> 51 of 67 kept); 2 answers cut (1 strong,
+  1 weak line), both answered wrong; 134 of 200 blocks were the 2 Dec run's.
+  MemoryAgentBench (`tests/fixtures/memoryagentbench/kept.json`): 5,265
+  returned, 5,248 kept; of 541 answers returned, 242 cut: 195 in weak lines
+  (184 wrong), 47 in strong lines cut around other words (46 wrong), none
+  left out. `turn-tools` reads a turn run's cache for each turn's tools
+  beside the block's and the turn's verdicts, refusing another run's cache
+  (`tests/fixtures/longmemeval/turn_tools_dev_d1.json`: the 2 Dec dev run's
+  cache kept tool names, not arguments); since 2026-12-10 a turn keeps each
+  call's arguments and reply size in its cache (`tool_calls`, outside the
+  repository: the words are the reader's). `log-reading` logs, as a look in
+  `report_looks.json`, a review that read the report split's results with
+  no run, by the report files it read. The turn's noise, two runs on dev
+  (`answers_dev_e1.json`, `answers_dev_e2.json`, gemini-2.5-flash-lite, $0.56
+  and $0.55 under a $1 stop each): the block 135 and 135 (no flip), the turn
+  132 and 127 (27 flips, `noise_dev_turn.json`); against the block the turn
+  lost 21 and 26 and gained 18; it answered from `memory_list` alone on 9 of
+  the 21 and 13 of the 26 losses, 12 of 114 both-right
+  (`turn_tools_dev_e1.json`, `turn_tools_dev_e2.json`). Gate: `tests/test_bench_block_lines.py`
+  (a block that keeps every line, an id in a memory's text and a dev file
+  as the controls).

@@ -339,6 +339,61 @@ def test_one_row_per_provider_and_the_list_is_tidied(kazma, provider, lang) -> N
 
 
 @pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_owners_unused_qwen_rows_are_tidied(kazma, provider, lang) -> None:  # noqa: F811
+    """The owner's live list (2026-12-04): "rows to tidy" opened a plain card
+    with nothing ticked, and its Tidy could not be pressed. The two Qwen rows
+    that are off with no key are ticked to go, the dialog says what happens to
+    them, Tidy removes them, and the row in use stays."""
+    from kazma_ui.i18n import TRANSLATIONS
+    from playwright.sync_api import sync_playwright
+
+    base, _ = kazma
+    url, server = provider
+    for row in ({"name": "Qwen 1", "display_name": "Qwen (Alibaba Cloud Model Studio)", "preset": "dashscope",
+                 "base_url": url, "api_key": KEY, "models": ["qwen-plus"]},
+                {"name": "Qwen", "base_url": "https://ws-demo.qwen.example/compatible-mode/v1", "enabled": False},
+                {"name": "QwenCloud", "base_url": "https://intl.qwen.example/compatible-mode/v1", "enabled": False}):
+        assert httpx.post(f"{base}/api/providers", json=row, timeout=10).status_code == 200
+    errors: list[str] = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = _open_settings(browser, base, lang, errors)
+            page.locator("#provider-tidy-open").click()
+            unused = page.locator("#provider-tidy .tidy-unused")
+            unused.first.wait_for(state="visible", timeout=10000)
+            assert sorted(t.strip() for t in unused.locator("bdi:not(.setting-desc)").all_inner_texts()) == [
+                "Qwen", "QwenCloud"]
+            assert unused.locator("input:checked").count() == 2
+            assert page.locator("#tidy-unused-note").inner_text().strip() == TRANSLATIONS[
+                "settings.setup.tidy_unused_note"][lang]
+            assert page.locator("#tidy-run").is_enabled() and not page.locator("#tidy-pick").is_visible()
+            # Nothing ticked: Tidy cannot be pressed, and the dialog says why.
+            for box in unused.locator("input").all():
+                box.uncheck()
+            assert page.locator("#tidy-run").is_disabled()
+            assert page.locator("#tidy-pick").inner_text().strip() == TRANSLATIONS["settings.setup.tidy_pick"][lang]
+            for box in unused.locator("input").all():
+                box.check()
+            _shot(page, f"tidy_unused_qwen_{lang}")
+            page.locator("#tidy-run").click()
+            page.locator(".modal-overlay:has(#modal-title) .modal-footer .btn").last.click()
+            page.locator("#provider-tidy").wait_for(state="hidden", timeout=15000)
+            names = {r["name"] for r in httpx.get(f"{base}/api/providers", timeout=10).json()}
+            assert "Qwen 1" in names and not names & {"Qwen", "QwenCloud"}
+            # The page's list follows, and there is nothing left to tidy.
+            page.wait_for_function(
+                "(() => { const shown = [...document.querySelectorAll('.pc-row .pc-rname > span[translate=no]')]"
+                ".map(e => e.textContent.trim()); return shown.length > 0 && !shown.includes('Qwen')"
+                " && !shown.includes('QwenCloud'); })()", timeout=10000)
+            page.locator("#provider-tidy-open").wait_for(state="hidden", timeout=10000)
+        finally:
+            browser.close()
+    assert server.asked == []
+    assert errors == [], errors
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
 def test_a_key_goes_to_its_own_provider_alone(kazma, provider, lang) -> None:  # noqa: F811
     """The review of 470f10299, M3: a key pasted for OpenRouter was carried to
     a custom endpoint and sent there by "Find the models". And a name that is
@@ -416,7 +471,7 @@ def test_a_row_that_takes_no_key_is_shown_instead(kazma, provider, monkeypatch) 
             page.locator("#setup-custom-url").fill(url)
             page.locator("#setup-next").click()
             page.locator("#setup-same").wait_for(state="visible", timeout=15000)
-            assert not page.locator(".ps-use-row").is_visible()
+            page.locator(".ps-use-row").wait_for(state="hidden", timeout=10000)  # the step changed: waited for
             page.locator(".ps-show-row").click()
             page.locator("#provider-setup").wait_for(state="hidden", timeout=5000)
             page.wait_for_function("document.querySelector('.pc-row[aria-selected=true]').textContent.includes('My LM')", timeout=5000)
@@ -491,6 +546,161 @@ def test_the_dialogs_beside_it_ask_too(kazma) -> None:  # noqa: F811
             modal.wait_for(state="visible", timeout=5000)
             modal.locator(".modal-footer .btn").first.click()
             assert server_name.input_value() == "my-server"
+        finally:
+            browser.close()
+    assert errors == [], errors
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_swarm_edit_worker_dialog_asks_too(kazma, lang) -> None:  # noqa: F811
+    """The swarm's edit-worker dialog (plain script, not Alpine) dropped a
+    changed role on any click outside and on Escape, until 2026-12-04. What
+    it fills in on open is not typing: untouched, it closes at once. Its
+    Escape listener is on the document, ahead of the question's own on the
+    window: the question must stay up for that same key press."""
+    from kazma_ui.i18n import TRANSLATIONS
+    from playwright.sync_api import sync_playwright
+
+    base, _ = kazma
+    errors: list[str] = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+            ctx.add_cookies([{"name": "kazma-lang", "value": lang,
+                              "domain": base.split("//", 1)[1].split(":", 1)[0], "path": "/"}])
+            page = ctx.new_page()
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.goto(base + "/", wait_until="domcontentloaded")
+            page.locator("a.nav-link[href='/swarm']").first.click()
+            page.wait_for_function("location.pathname === '/swarm' && !!window.KazmaSwarm", timeout=15000)
+            # A worker's card as the page draws one (the test install runs no swarm).
+            page.evaluate("""() => { const card = document.createElement('div'); card.id = 'worker-card-w1';
+                card.innerHTML = '<span data-model="model-a" data-provider=""></span>'
+                  + '<span class="badge badge-accent">backend</span>';
+                (document.querySelector('.page-body') || document.body).appendChild(card); }""")
+            dialog = page.locator("#edit-worker-modal")
+            role = page.locator("#edit-worker-role")
+            question = page.locator(".modal-overlay:has(#modal-title)")
+
+            # Opened and left as it was filled in: a click outside closes it.
+            page.evaluate("KazmaSwarm.editWorker('w1')")
+            dialog.wait_for(state="visible", timeout=5000)
+            assert role.input_value() == "backend"
+            _outside(page)
+            dialog.wait_for(state="hidden", timeout=5000)
+            assert question.count() == 0
+
+            # Changed: a click outside asks, in the page's language; going on keeps it.
+            page.evaluate("KazmaSwarm.editWorker('w1')")
+            dialog.wait_for(state="visible", timeout=5000)
+            role.select_option("reviewer")
+            _outside(page)
+            question.wait_for(state="visible", timeout=5000)
+            assert question.locator("#modal-title").inner_text().strip() == TRANSLATIONS["common.discard_title"][lang]
+            question.locator(".modal-footer .btn").first.click()
+            question.wait_for(state="detached", timeout=5000)
+            assert dialog.is_visible() and role.input_value() == "reviewer"
+
+            # Escape asks too, and the question stays up; Escape on it keeps the dialog.
+            page.keyboard.press("Escape")
+            question.wait_for(state="visible", timeout=5000)
+            page.evaluate("new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)))")
+            assert question.is_visible()
+            page.keyboard.press("Escape")
+            question.wait_for(state="detached", timeout=5000)
+            assert dialog.is_visible() and role.input_value() == "reviewer"
+
+            # Discard closes it; opened again, it starts clean.
+            page.keyboard.press("Escape")
+            question.wait_for(state="visible", timeout=5000)
+            question.locator(".modal-footer .btn").last.click()
+            dialog.wait_for(state="hidden", timeout=5000)
+            page.evaluate("KazmaSwarm.editWorker('w1')")
+            dialog.wait_for(state="visible", timeout=5000)
+            assert role.input_value() == "backend"
+            page.keyboard.press("Escape")
+            dialog.wait_for(state="hidden", timeout=5000)
+            assert question.count() == 0
+        finally:
+            browser.close()
+    assert errors == [], errors
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_an_alpine_dialog_asks_on_the_same_key_press(kazma, lang) -> None:  # noqa: F811
+    """An Alpine dialog listens on the window: its question is asked within
+    the Escape's own dispatch, not a tick later (4 Dec review: every guarded
+    Escape waited one, for the swarm's document listener's sake)."""
+    from kazma_ui.i18n import TRANSLATIONS
+    from playwright.sync_api import sync_playwright
+
+    base, _ = kazma
+    errors: list[str] = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = _open_settings(browser, base, lang, errors)
+            question = page.locator(".modal-overlay:has(#modal-title)")
+            page.evaluate("Alpine.$data(document.querySelector('[x-data*=\"settingsApp\"]')).openHubProviderModal('openai')")
+            field = page.locator("#f-hub-editing-provider-display-name")
+            field.wait_for(state="visible", timeout=10000)
+            field.fill("My OpenAI")
+            asked_at_once = page.evaluate("""() => {
+                const field = document.querySelector('#f-hub-editing-provider-display-name');
+                field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                return Alpine.store('modal').open; }""")
+            assert asked_at_once is True
+            question.wait_for(state="visible", timeout=5000)
+            assert question.locator("#modal-title").inner_text().strip() == TRANSLATIONS["common.discard_title"][lang]
+            # The question stays up after the key press has gone round.
+            page.evaluate("new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)))")
+            assert question.is_visible()
+            page.keyboard.press("Escape")
+            question.wait_for(state="detached", timeout=5000)
+            assert field.is_visible() and field.input_value() == "My OpenAI"
+        finally:
+            browser.close()
+    assert errors == [], errors
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_escape_on_a_question_closes_no_swarm_dialog(kazma, lang) -> None:  # noqa: F811
+    """Escape on a confirmation closes the confirmation only: the swarm's
+    task-detail and logs dialogs under it stay (4 Dec review). With no
+    question up, Escape closes them as before."""
+    from playwright.sync_api import sync_playwright
+
+    base, _ = kazma
+    errors: list[str] = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+            ctx.add_cookies([{"name": "kazma-lang", "value": lang,
+                              "domain": base.split("//", 1)[1].split(":", 1)[0], "path": "/"}])
+            page = ctx.new_page()
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.goto(base + "/", wait_until="domcontentloaded")
+            page.locator("a.nav-link[href='/swarm']").first.click()
+            page.wait_for_function("location.pathname === '/swarm' && !!window.KazmaSwarm", timeout=15000)
+            detail = page.locator("#task-detail-modal")
+            logs = page.locator("#logs-modal")
+            question = page.locator(".modal-overlay:has(#modal-title)")
+            show_both = ("() => { document.getElementById('task-detail-modal').style.display = 'flex';"
+                         " document.getElementById('logs-modal').style.display = 'flex'; }")
+
+            page.evaluate(show_both)
+            page.evaluate("() => { window.kazmaConfirm({ message: 'x' }); }")
+            question.wait_for(state="visible", timeout=5000)
+            page.keyboard.press("Escape")
+            question.wait_for(state="detached", timeout=5000)
+            assert detail.is_visible() and logs.is_visible()
+
+            # No question: Escape closes them.
+            page.keyboard.press("Escape")
+            detail.wait_for(state="hidden", timeout=5000)
+            logs.wait_for(state="hidden", timeout=5000)
         finally:
             browser.close()
     assert errors == [], errors

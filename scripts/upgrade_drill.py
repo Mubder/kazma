@@ -199,16 +199,20 @@ def install(python: Path, wheel: Path, locked: Path | None, env: dict[str, str])
 class Server:
     """``kazma serve`` from the drill's environment, its output in a file."""
 
-    def __init__(self, python: Path, env: dict[str, str], cwd: Path, log: Path, port: int) -> None:
+    def __init__(self, python: Path, env: dict[str, str], cwd: Path, log: Path, port: int, *,
+                 suspended: bool = False) -> None:
+        """*suspended*: on Windows the process starts with its first thread
+        waiting (``CREATE_SUSPENDED``), for its caller to put it in a job and
+        resume it (``scripts/child_tree.py``)."""
         self.base = f"http://127.0.0.1:{port}"
         self.log = log
         flags: dict[str, Any] = {}
         if os.name == "nt":
-            flags["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            flags["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | (0x00000004 if suspended else 0)
         else:
             flags["start_new_session"] = True
         self._out = log.open("w", encoding="utf-8")
-        self.proc = subprocess.Popen([str(python), "-m", "kazma_cli", "serve", str(port)], env=env, cwd=cwd,
+        self.proc = subprocess.Popen([str(python), "-P", "-m", "kazma_cli", "serve", str(port)], env=env, cwd=cwd,
                                      stdout=self._out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **flags)
 
     def get(self, path: str) -> tuple[int, Any]:
@@ -270,7 +274,7 @@ def read_marker(python: Path, env: dict[str, str], cwd: Path, value: str | None 
     code = ("import sys\nfrom kazma_core.config_store import get_config_store\ns = get_config_store()\n"
             + (f"s.set({MARKER_KEY!r}, {value!r}, category='system')\n" if value is not None else "")
             + f"print(s.get({MARKER_KEY!r}, ''))\ns.close()\n")
-    result = run([str(python), "-c", code], env=env, cwd=cwd, timeout=300)
+    result = run([str(python), "-P", "-c", code], env=env, cwd=cwd, timeout=300)
     if result.returncode != 0:
         raise SystemExit(f"the settings store could not be read:\n{result.stderr[-2000:]}")
     return result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
@@ -321,7 +325,7 @@ def drill(new_wheel: Path, from_tag: str | None, *, any_version: bool = False) -
         install(python, new_wheel, new_locked, env)
         say(f"  upgraded to {new_wheel.name}")
 
-        shown = run([str(python), "-m", "kazma_cli", "--version"], env=env, cwd=work, timeout=120)
+        shown = run([str(python), "-P", "-m", "kazma_cli", "--version"], env=env, cwd=work, timeout=120)
         if new_version not in shown.stdout:
             failures.append(f"kazma --version says {shown.stdout.strip()!r}, not {new_version}")
         new = Server(python, env, work, root / "new.log", port)

@@ -21,7 +21,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS
-from kazma_core.safety.public_actions import PUBLIC_ACTIONS, public_action
+from kazma_core.safety.public_actions import PUBLIC_ACTIONS
 
 ROOT = Path(__file__).resolve().parents[1]
 CHAT_JS = ROOT / "kazma-ui" / "kazma_ui" / "static" / "js" / "chat.js"
@@ -35,6 +35,8 @@ NOT_PUBLIC = {
     "vault_retrieve": "puts a stored secret into the model's context; nothing is published",
     "vault_store": "writes a secret into the local vault; nothing is published",
     "vault_delete": "removes a secret from the local vault; nothing is published",
+    "memory_forget_mentions": "forgets the memories that hold some words, for good; "
+    "nothing is published",
 }
 
 
@@ -86,7 +88,9 @@ def _prompt(platform: str, tool: str, *, long_text: str = LONG_POST):
         "tool": tool, "args": {"text": "model text", "proposal_id": "prop_abc:1"},
         "tools": [{"name": tool, "args": {}, "proposal": {
             "proposal_id": "prop_abc", "items": [{"id": "prop_abc:1", "text": long_text}]}}],
-        "interrupt_id": "gate-1",
+        # The card answers an English message (``card_lang``): its words and
+        # buttons are English (tests/test_chat_app_approval_words.py: Arabic).
+        "interrupt_id": "gate-1", "card_lang": "en",
     }
     return _build_approval_prompt(payload, "th-1", platform=platform)
 
@@ -124,7 +128,7 @@ def test_any_other_card_keeps_its_buttons(platform):
 def test_every_public_always_ask_tool_gets_a_public_card():
     for tool in PUBLIC_ACTIONS:
         out = _prompt("telegram", tool)
-        title, button = public_action(tool)
+        title, button = PUBLIC_ACTIONS[tool]
         assert out["text"].startswith(f"📢 {title}"), tool
         assert any(button in b for b in _buttons("telegram", out["markup"])), tool
 

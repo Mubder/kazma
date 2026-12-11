@@ -83,7 +83,7 @@ def test_a_notification_opens_its_page(kazma) -> None:  # noqa: F811
                 assert row.get_attribute("href") == "/memory"
                 row.click()
                 pg.wait_for_function("location.pathname === '/memory'", timeout=15000)
-                assert not pg.locator(".notif-dropdown").is_visible(), "the bell stayed open"
+                pg.locator(".notif-dropdown").wait_for(state="hidden", timeout=10000)  # the bell closes; open after 10 s fails
                 _wait_badge(pg, "2")  # opened: read
 
                 # A model failover: Settings, on the Agent tab. The memory

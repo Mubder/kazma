@@ -47,33 +47,53 @@ class NotReadableError(Exception):
     """
 
 
-def connect_read_only(path: Path | str, *, live: bool = False) -> sqlite3.Connection:
-    """Open *path* for reading. The database file itself never changes.
+def connect_read_only(path: Path | str, *, snapshot: bool = False, timeout: float = 5.0,
+                      check_same_thread: bool = True,
+                      isolation_level: str | None = "") -> sqlite3.Connection:
+    """Open *path* for reading. The database file itself never changes, and
+    a missing file stays missing.
 
-    A ``-wal`` file that is already there is read with ``mode=ro``, so rows
-    committed into that log are visible. ``mode=ro`` with no ``-wal`` would
-    create ``-wal`` and ``-shm``, so that case stays ``immutable=1``.
+    By default the read is ``mode=ro``: it takes SQLite's locks and reads a
+    writer's log, so a writer that opens, commits and checkpoints while the
+    read runs never tears it. Kazma's stores are written through per-call
+    connections, so a store with no ``-wal`` at the moment of the open may
+    have one a millisecond later (the 7845d0254 review: ``immutable=1``
+    chosen by "no -wal now" tore reads of the operations file, the approval
+    registry and the effect journal). The cost: on a WAL database that no
+    connection holds open, the read leaves ``-wal`` and ``-shm`` beside it
+    until the next writer closes last.
 
-    The read can still leave a sidecar. A crashed writer leaves ``-wal`` and
-    no ``-shm``: this open creates ``-shm`` and leaves it. If ``-wal``
-    disappears between the check and the open, ``mode=ro`` creates both
-    ``-wal`` and ``-shm`` and leaves them. Neither case changes the database
-    file. There is no schema step, and the connection cannot insert, create
-    a table or checkpoint. On a read-only folder the crashed-writer case
-    fails to open; the caller reports that as not readable. The caller
-    closes the connection.
+    *snapshot* is for a copy no one writes: a restore drill's scratch copy,
+    a backup file, a fresh restore before Kazma starts on it. It is read
+    ``mode=ro&immutable=1``, which takes no lock and leaves nothing beside
+    the file (``immutable=1`` alone opened read-write and created a missing
+    database). A ``-wal`` or ``-journal`` beside the copy is read with plain
+    ``mode=ro`` (immutable would ignore it), and an immutable open whose
+    first read raises ``DatabaseError`` is opened once more plain. Every
+    ``snapshot=True`` caller is declared with its reason in
+    ``tests/test_read_only_opens.py``, the one gate.
 
-    *live* is for a store Kazma writes while it reads, where the read decides
-    what is sent next (the GitHub follow receipts): always ``mode=ro``. A
-    writer that opens after the ``-wal`` check commits into a log that
-    ``immutable=1`` never reads, so that open could miss a committed row.
-    ``mode=ro`` sees it, and creates ``-wal`` and ``-shm`` when they are
-    missing; the store's own writer removes them when it closes last.
+    *timeout*, *check_same_thread* and *isolation_level* are sqlite3's own
+    (``""``, sqlite3's default, unless given). The caller closes the
+    connection.
     """
     resolved = Path(path).resolve()
-    wal = resolved.with_name(resolved.name + "-wal")
-    mode = "mode=ro" if live or wal.is_file() else "immutable=1"
-    return sqlite3.connect(f"{resolved.as_uri()}?{mode}", uri=True, timeout=5)
+    uri = resolved.as_uri()
+
+    def _open(query: str) -> sqlite3.Connection:
+        return sqlite3.connect(f"{uri}?{query}", uri=True, timeout=timeout,
+                               check_same_thread=check_same_thread, isolation_level=isolation_level)
+
+    busy = any(resolved.with_name(resolved.name + suffix).is_file() for suffix in ("-wal", "-journal"))
+    if not snapshot or busy:
+        return _open("mode=ro")
+    conn = _open("mode=ro&immutable=1")
+    try:
+        conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+    except sqlite3.DatabaseError:
+        conn.close()
+        return _open("mode=ro")
+    return conn
 
 
 @contextmanager

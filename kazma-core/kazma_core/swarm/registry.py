@@ -359,21 +359,13 @@ class WorkerRegistry:
                     })
 
             if available_workers:
-                from concurrent.futures import ThreadPoolExecutor
-                import asyncio
+                # On a loop of its own, on a thread of its own only when a
+                # loop runs here, with the caller's context (an executor
+                # thread of its own carried none of it, until 2026-12-05).
+                from kazma_core.eventloop import run_coroutine_sync
 
-                def run_sync(coro):
-                    with ThreadPoolExecutor(max_workers=1) as executor:
-                        def _run():
-                            loop = asyncio.new_event_loop()
-                            try:
-                                asyncio.set_event_loop(loop)
-                                return loop.run_until_complete(coro)
-                            finally:
-                                loop.close()
-                        return executor.submit(_run).result()
-
-                selected_names = run_sync(router.route(task, available_workers))
+                selected_names = run_coroutine_sync(router.route(task, available_workers),
+                                                    name="kazma-swarm-routing")
                 result = []
                 for name in selected_names:
                     entry = self._entries.get(name)

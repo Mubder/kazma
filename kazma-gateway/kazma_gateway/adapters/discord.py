@@ -95,6 +95,17 @@ _CLEAN_CLOSE_MIN_S = 1.0
 
 
 
+def _press_needs_admin() -> str:
+    """What a press on an approval only the admin answers is told, and how
+    one becomes able, in the install's language (``approval_words``: the
+    adapter does not know the presser's; English for everyone before the
+    review of 699e2edc6, M2)."""
+    from kazma_gateway.allowlists import admin_hint
+    from kazma_gateway.approval_words import install_word
+
+    return install_word("gateway.press.needs_admin_discord", hint=lambda lang: admin_hint(lang))
+
+
 def _reconnect_backoff(failures: int) -> float:
     """Seconds to wait after *failures* connections in a row that never got
     to READY / RESUMED: 2, 4, 8 ... capped at ``_RECONNECT_BACKOFF_MAX_S``,
@@ -696,7 +707,7 @@ class DiscordAdapter(SenderGate, BaseAdapter):
         # shipped posture (allowed_users, or the owner's own id, ⇒ admin); it
         # bites only with the open switch, where any guild member could
         # otherwise answer the operator.
-        from kazma_gateway.allowlists import admin_hint, press_keeps_card, press_needs_admin
+        from kazma_gateway.allowlists import press_keeps_card, press_needs_admin
 
         if action.kind in ("hitl", "swarm", "run") and press_needs_admin(action.kind):
             from kazma_gateway.allowlists import is_gateway_admin
@@ -710,7 +721,7 @@ class DiscordAdapter(SenderGate, BaseAdapter):
                     {
                         "type": 7,
                         "data": {
-                            "content": "⛔ Admin privilege required to approve a danger tool. " + admin_hint(),
+                            "content": _press_needs_admin(),
                             "embeds": [],
                             "components": [],
                         },
@@ -845,6 +856,58 @@ class DiscordAdapter(SenderGate, BaseAdapter):
         except Exception:
             # fire-and-forget
             logger.debug("[Discord] typing indicator failed", exc_info=True)
+
+    def _plan_client(self) -> Any:
+        if not self._http:
+            self._http = httpx.AsyncClient(
+                base_url=_DISCORD_API,
+                timeout=httpx.Timeout(30.0, connect=5.0),
+                limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
+                headers={"Authorization": f"Bot {self._token}"},
+                verify=shared_ssl_context(),
+            )
+        return self._http
+
+    async def plan_send(self, target: str, text: str) -> str:
+        """Send the plan card. Discord's message id, or ""."""
+        if not target or not text:
+            return ""
+        from kazma_gateway import outbound_flags
+
+        try:
+            resp = await self._plan_client().post(
+                f"/channels/{target}/messages",
+                json=outbound_flags.discord({"content": text[:2000]}),
+            )
+        except (httpx.HTTPError, OSError, ValueError):
+            logger.warning("[discord] plan send failed", exc_info=True)
+            return ""
+        if resp.status_code >= 400:
+            logger.warning("[discord] plan send %s", resp.status_code)
+            return ""
+        try:
+            return str((resp.json() or {}).get("id") or "")
+        except (httpx.HTTPError, OSError, ValueError):
+            return ""
+
+    async def plan_edit(self, target: str, message_id: str, text: str) -> bool:
+        """Edit the one plan message."""
+        if not target or not message_id or not text:
+            return False
+        from kazma_gateway import outbound_flags
+
+        try:
+            resp = await self._plan_client().patch(
+                f"/channels/{target}/messages/{message_id}",
+                json=outbound_flags.discord({"content": text[:2000]}),
+            )
+        except (httpx.HTTPError, OSError, ValueError):
+            logger.warning("[discord] plan edit failed", exc_info=True)
+            return False
+        if resp.status_code >= 400:
+            logger.warning("[discord] plan edit %s", resp.status_code)
+            return False
+        return True
 
     async def send(self, outbound: OutboundMessage) -> bool:
         """Send a message to a Discord channel via REST API.

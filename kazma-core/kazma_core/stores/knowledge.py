@@ -70,8 +70,10 @@ __all__ = [
     "KnowledgeUrlRefused",
     "get_knowledge_store",
     "KnowledgeSpaceFull",
+    "KnowledgeSpaceLibraryLimit",
     "library_ceiling",
     "library_name_part",
+    "library_of_space",
     "reset_knowledge_store",
     "validate_web_url",
 ]
@@ -127,6 +129,24 @@ class KnowledgeLibraryLimit(KnowledgeStorageFull):
             f"The Knowledge Library holds its limit of {ceiling} libraries; delete a library you "
             "no longer need to add another."
         )
+
+
+class KnowledgeSpaceLibraryLimit(KnowledgeLibraryLimit):
+    """A space holds as many libraries as its own limit allows (Spaces
+    S2-08's ``libraries``, ``spaces.space_limits.library_limit``; the
+    many-spaces soak S4-09): a new one in that space is refused, and every
+    other space goes on. The install's ceiling (:class:`KnowledgeLibraryLimit`)
+    still bounds them all. A kind of it, so every surface that refuses a
+    library at the ceiling refuses here too; the Web API names it
+    ``kb_space_library_limit``. ``ceiling`` is the space's limit."""
+
+    def __init__(self, limit: int) -> None:
+        KnowledgeStorageFull.__init__(
+            self,
+            f"This space holds as many Knowledge libraries as its limit allows ({limit}); delete a "
+            "library it no longer needs, or ask the admin to raise the limit (Settings → People).",
+        )
+        self.ceiling = limit
 
 
 def library_ceiling() -> int:
@@ -217,6 +237,21 @@ def library_name_part(library_id: str) -> str:
     part = "".join(c if c.isalnum() or c in "-_" + _SPACE_MARK else "_" for c in str(library_id))
     part = part[:80]
     return part if part.strip(_SPACE_MARK) else "library"
+
+
+def library_of_space(library_id: str, space_id: str | None) -> bool:
+    """Whether the library *library_id* (or the folder named by it,
+    :func:`library_name_part`) is *space_id*'s, by the space mark its id
+    carries (:func:`_library_id_in_space`): the owner's space has none, every
+    other space its own. Never a space's when *space_id* is none. Pure."""
+    from kazma_core.spaces.scope import OWNER_SPACE_ID
+
+    if not space_id:
+        return False
+    text = str(library_id or "")
+    if space_id == OWNER_SPACE_ID:
+        return _SPACE_MARK not in text
+    return text.endswith(_SPACE_MARK + _space_suffix(space_id))
 
 
 def validate_web_url(url: str, *, allow_empty: bool = False) -> str:
@@ -625,7 +660,8 @@ class KnowledgeStore:
         if not legacy.exists() or legacy.resolve() == self._db_path.resolve():
             return
         try:
-            probe = sqlite3.connect(f"file:{legacy.as_posix()}?mode=ro", uri=True)
+            from kazma_core.db.sqlite_session import connect_read_only
+            probe = connect_read_only(legacy)
         except sqlite3.Error:
             return
         try:
@@ -801,7 +837,9 @@ class KnowledgeStore:
         switch to upsert semantics. A seed that is not an http(s) URL raises
         :class:`KnowledgeUrlRefused` (KB-S09); a library past
         :func:`library_ceiling`, counted in the same write transaction,
-        raises :class:`KnowledgeLibraryLimit` (KB-Q01)."""
+        raises :class:`KnowledgeLibraryLimit` (KB-Q01), and one past its
+        space's own limit, counted there too, :class:`KnowledgeSpaceLibraryLimit`
+        (once Spaces is enforced; the soak S4-09)."""
         now = _now_iso()
         # Library IDs become ChromaDB collection names + URL path segments,
         # so they must be slugs (lowercase [a-z0-9_-]), marked with their
@@ -814,6 +852,7 @@ class KnowledgeStore:
         about = self._checked_text(description, "description")
         tenant_id = self._current_tenant()
         ceiling = library_ceiling()
+        space_limit = self._space_library_limit(tenant_id)
         with self._lock:
             conn = self._get_conn()
             try:
@@ -821,6 +860,8 @@ class KnowledgeStore:
                 held = conn.execute("SELECT COUNT(*) FROM knowledge_libraries").fetchone()[0]
                 if held >= ceiling:
                     raise KnowledgeLibraryLimit(ceiling)
+                if space_limit is not None and self._space_holds(conn, tenant_id) >= space_limit:
+                    raise KnowledgeSpaceLibraryLimit(space_limit)
                 conn.execute(
                     """INSERT INTO knowledge_libraries
                        (id, name, description, seed_url, auto_inject,
@@ -2087,9 +2128,10 @@ class KnowledgeStore:
         """Refuse new work when the store is at its quota (raises
         :class:`KnowledgeStorageFull`), or when *library_id* names a library
         that does not exist yet and the install holds its
-        :func:`library_ceiling` (raises :class:`KnowledgeLibraryLimit`):
-        asked before anything is fetched. :meth:`create_library` counts
-        again when it writes."""
+        :func:`library_ceiling` (raises :class:`KnowledgeLibraryLimit`), or
+        its space holds its own limit of libraries (raises
+        :class:`KnowledgeSpaceLibraryLimit`): asked before anything is
+        fetched. :meth:`create_library` counts again when it writes."""
         status = self.storage_status()
         if status["full"]:
             raise KnowledgeStorageFull(
@@ -2106,13 +2148,43 @@ class KnowledgeStore:
         if library_id is None:
             return
         lib_id = self.library_id_for(library_id)
+        space = self._current_tenant()
+        space_limit = self._space_library_limit(space)
         with self._lock:
             conn = self._get_conn()
             exists = conn.execute("SELECT 1 FROM knowledge_libraries WHERE id = ?", (lib_id,)).fetchone()
             held = conn.execute("SELECT COUNT(*) FROM knowledge_libraries").fetchone()[0]
+            own = self._space_holds(conn, space) if space_limit is not None else 0
+        if exists is not None:
+            return
         ceiling = library_ceiling()
-        if exists is None and held >= ceiling:
+        if held >= ceiling:
             raise KnowledgeLibraryLimit(ceiling)
+        if space_limit is not None and own >= space_limit:
+            raise KnowledgeSpaceLibraryLimit(space_limit)
+
+    @staticmethod
+    def _space_library_limit(space: str) -> int | None:
+        """The most libraries *space* may hold (``space_limits.library_limit``),
+        or None while Spaces is not enforced: nothing is read, and the
+        install's ceiling alone holds, as before. Blocking (the identity
+        store): asked before the store lock is taken."""
+        from kazma_core.spaces.space_limits import library_limit
+
+        return library_limit(space)
+
+    @staticmethod
+    def _space_holds(conn: sqlite3.Connection, space: str) -> int:
+        """How many libraries *space* holds, archived ones too: each keeps
+        its vector collection. Under the store lock."""
+        return int(conn.execute("SELECT COUNT(*) FROM knowledge_libraries WHERE tenant_id = ?",
+                                (space,)).fetchone()[0])
+
+    def space_library_count(self, space_id: str) -> int:
+        """How many libraries *space_id* holds, for the admin's page
+        (``space_limits.usage_of``). Blocking."""
+        with self._lock:
+            return self._space_holds(self._get_conn(), space_id)
 
     def _space_over_its_share(self) -> bool:
         """The bound space's libraries hold its knowledge limit or more (its
@@ -2153,7 +2225,8 @@ class KnowledgeStore:
         held = self._space_bytes.get(space_id)
         if held is not None and now - held[0] < _SPACE_BYTES_TTL_S:
             return held[1]
-        conn = sqlite3.connect(f"file:{self._db_path.as_posix()}?mode=ro", uri=True, timeout=10)
+        from kazma_core.db.sqlite_session import connect_read_only
+        conn = connect_read_only(self._db_path, timeout=10)
         try:
             row = conn.execute(
                 "SELECT COALESCE(SUM(LENGTH(CAST(c.content AS BLOB))), 0) FROM knowledge_chunks c "

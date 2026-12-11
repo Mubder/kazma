@@ -23,6 +23,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from kazma_core.atomic_files import read_shared_text
+
 logger = logging.getLogger(__name__)
 
 __all__ = ["STALE_AFTER_S", "STATE_ENV", "check_supervisor", "request_guard_reload"]
@@ -42,7 +44,7 @@ def _supervisor_status(now: float | None = None) -> dict[str, Any] | None:
     if not path:
         return None
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8") or "{}")
+        data = json.loads(read_shared_text(path) or "{}")
     except (OSError, ValueError):
         data = {}
     if not isinstance(data, dict):
@@ -129,7 +131,14 @@ def request_guard_reload(reason: str) -> bool:
     tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps({"ts": time.time(), "pid": os.getpid(), "reason": reason}),
                    encoding="utf-8")
-    os.replace(tmp, target)
+    from kazma_core.atomic_files import replace_shared
+
+    try:
+        # The guard may be reading the last request this instant (§39).
+        replace_shared(tmp, target)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
     logger.info("[supervisor] asked guard pid %s to reload (%s)", status["guard_pid"], reason)
     return True
 

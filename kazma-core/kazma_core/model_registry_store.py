@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from kazma_core.providers import PROVIDER_PRESETS
+from kazma_core.providers import PROVIDER_PRESETS, default_location
 
 __all__ = ["REMOVED_PRESETS_KEY", "default_provider_entries", "detect_gcp_project_id", "load_providers", "normalize_models", "normalize_provider_entry", "parse_providers_raw", "removed_presets", "save_providers", "seed_missing_presets"]
 
@@ -92,7 +92,10 @@ def normalize_provider_entry(provider: dict[str, Any]) -> dict[str, Any]:
         "enabled": bool(provider.get("enabled", True)),
         "health": str(provider.get("health") or "unknown"),
         "project_id": str(provider.get("project_id") or ""),
-        "location": str(provider.get("location") or "us-central1"),
+        # A Google Agent Platform row without one is at global, its preset's
+        # default: "us-central1" (Vertex AI's) sent its calls to a region
+        # that does not serve the 3.x models (2026-12-01).
+        "location": str(provider.get("location") or default_location(provider)),
         "google_mode": str(provider.get("google_mode") or ""),
         **_optional_fields(provider),
     }

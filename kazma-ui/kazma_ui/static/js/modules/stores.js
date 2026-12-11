@@ -433,6 +433,11 @@ export function registerStores() {
 
             async doSearch() {
                 var epoch = this._searchEpoch = (this._searchEpoch || 0) + 1;
+                // One search (owner, 10 Dec): the Chat page narrows its
+                // Sessions list by the same words (chat.js listens).
+                document.dispatchEvent(new CustomEvent('kazma:search-query', {
+                    detail: { query: this.query || '' },
+                }));
                 var q = (this.query || '').trim().toLowerCase();
                 this.searched = true;
                 this.hovered = 0;
@@ -538,6 +543,7 @@ export function registerStores() {
                 this.expired = false;
                 this.reportId = '';
                 try {
+                    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                     const shown = await this._post('/api/support/report/preview', {
                         note: this.note.slice(0, 4000), where: this.where.slice(0, 200),
                         chat_session: this.includeChat ? this.chatSession.slice(0, 200) : '',
@@ -554,6 +560,7 @@ export function registerStores() {
                 this.sending = true;
                 this.failed = false;
                 try {
+                    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                     this.result = await this._post('/api/support/report', { report_id: this.reportId });
                 } catch (e) {
                     if (e && e.expired) {
@@ -581,12 +588,22 @@ export function registerStores() {
             resultText() {
                 const r = this.result;
                 if (!r) return '';
-                return r.sent
-                    ? window.kazmaT('support.sent', 'Sent.', { id: r.id })
-                    : window.kazmaT('support.saved', 'Not sent.', { why: r.why, path: r.saved });
+                // Where it went, by name (2026-12-04: "Sent" said not to whom);
+                // the host isolated (U+2068..U+2069) so it reads whole in Arabic.
+                if (r.sent) {
+                    const host = String.fromCharCode(0x2068) + String(r.to || '') + String.fromCharCode(0x2069);
+                    return window.kazmaT(r.developers ? 'support.sent' : 'support.sent_to', 'Sent.',
+                        { id: r.id, host: host });
+                }
+                return window.kazmaT('support.saved', 'Not sent.', { why: r.why, path: r.saved });
             },
         });
-        window.kazmaReportProblem = (opts) => Alpine.store('report').open(opts);
+        // A problem report carries the install's diagnostics (/api/support,
+        // the admin's): a member's page offers none, and every caller asks
+        // whether it exists (2026-12-05).
+        if (typeof kazmaInstallSettings !== 'function' || kazmaInstallSettings()) {
+            window.kazmaReportProblem = (opts) => Alpine.store('report').open(opts);
+        }
 
         // ── 4. Notifications Store ─────────────────────────────────────
         Alpine.store('notifications', {
@@ -622,10 +639,37 @@ export function registerStores() {
                         if (!document.hidden) this.refresh();
                     });
                 } catch (e) { /* no document in some tests */ }
+                try {
+                    // An approval card answered here, or in another tab of
+                    // this browser: its "Approval waiting for you" leaves the
+                    // bell at once and the list is read again. It stayed up
+                    // to the next poll, 15 s (live, 2026-12-11).
+                    window.addEventListener('kazma:hitl-resolved', (e) => this.cardAnswered(e && e.detail));
+                    window.addEventListener('storage', (e) => {
+                        if (e && e.key === 'kazma:hitl-resolved') this.cardAnswered(null);
+                    });
+                } catch (e) { /* no window in some tests */ }
+            },
+
+            // A card was answered (*detail*: the gate or interrupt id it
+            // names, when known): its bell row goes now, whatever the next
+            // answer says, and the bell is read again.
+            cardAnswered(detail) {
+                const ids = [detail && detail.gate_id, detail && detail.interrupt_id]
+                    .filter((id) => typeof id === 'string' && id)
+                    .map((id) => 'approval-' + id);
+                if (ids.length) {
+                    this.items = (this.items || []).filter((item) => !(item && ids.indexOf(item.id) >= 0));
+                    this.count = this.unreadItems().length;
+                }
+                this.refresh();
             },
 
             async refresh() {
                 let alerts;
+                // Only the newest read is applied: one sent before a card was
+                // answered, landing after it, would bring its row back.
+                const epoch = this._epoch = (this._epoch || 0) + 1;
                 try {
                     const res = await fetch('/api/alerts/recent', {
                         headers: { 'Accept': 'application/json' },
@@ -634,9 +678,11 @@ export function registerStores() {
                     if (!res.ok) throw new Error('HTTP ' + res.status);
                     alerts = await res.json();
                 } catch (e) {
+                    if (epoch !== this._epoch) return;
                     this._failed();
                     return;
                 }
+                if (epoch !== this._epoch) return;
                 this.items = Array.isArray(alerts) ? alerts : [];
                 this.count = this.unreadItems().length;
                 this._toastSuccesses();
@@ -781,14 +827,12 @@ export function registerStores() {
             appearance: {
                 active_chat_model: '',
             },
-            _modelOptions: [],  // [{ label, models: [] }] provider groups
 
             init() {
                 // Hydrate active model from backend: the install's, read only
                 // where this page may (a member's page is refused both).
                 if (typeof window.kazmaInstallSettings === 'function' && !window.kazmaInstallSettings()) return;
                 this._hydrateActiveModel();
-                this._loadModelOptions();
             },
 
             async _hydrateActiveModel() {
@@ -803,23 +847,6 @@ export function registerStores() {
                         this.appearance.active_chat_model = data.model;
                     }
                 } catch (e) { /* keep default */ }
-            },
-
-            async _loadModelOptions() {
-                try {
-                    const res = await fetch('/api/providers');
-                    if (!res.ok) return;
-                    const providers = await res.json();
-                    if (!Array.isArray(providers)) return;
-                    this._modelOptions = providers
-                        .filter(p => p.enabled)
-                        .map(p => {
-                            const disc = p.discovered_models || [];
-                            const manual = p.models || [];
-                            const models = [...new Set([...disc, ...manual])].filter(Boolean);
-                            return { label: p.display_name || p.name, models };
-                        }).filter(g => g.models.length > 0);
-                } catch (e) { /* keep empty */ }
             },
         });
     });

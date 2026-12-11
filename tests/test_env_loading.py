@@ -208,6 +208,15 @@ ENV_FREE_ENTRY_POINTS: dict[str, str] = {
         "the Low-integrity launcher: it hands the child the environment its runner built "
         "(tool_child_env, secret-free); loading .env would give a Low tool Kazma's secrets"
     ),
+    "kazma-core/kazma_core/safety/install_drift.py": (
+        "the deploy's `--record`: writes the commit HEAD is and the hashes of the checkout's "
+        ".venv into the checkout's own .kazma; it reads no Kazma setting, and a data folder "
+        "an .env names does not change where the record goes"
+    ),
+    "scripts/vault_key_judge.py": (
+        "judges a vault file -- usually a copy of another install's -- with the key the operator "
+        "puts in its environment for that run; an install's .env would judge it with the wrong key"
+    ),
     "scripts/postgres_suite.py": (
         "lists the tests each Postgres CI job must run and reads their JUnit report; "
         "it reads no Kazma setting (its one import is the XML parser for untrusted input)"
@@ -267,6 +276,10 @@ ENV_FREE_ENTRY_POINTS: dict[str, str] = {
     "scripts/verify_docx_rtl.py": "renders built-in RTL samples",
     "scripts/smoke_topic_shift_p0.py": "pure intent-policy smoke; no server, no settings",
     "scripts/memory_bench.py": "builds and scores the retrieval benchmark on a temp database",
+    "scripts/turn_prompt_tokens.py": (
+        "measures one turn's prompt with every store in a temporary folder and a recording model; "
+        "an install's .env would point it at the live stores and a real provider"
+    ),
     "scripts/longmemeval_facts_pilot.py": (
         "writes and reads private databases in a temporary folder and the benchmark's data folder; an "
         "install's .env would point Kazma at the live stores, and the model's key is named on the command "

@@ -907,7 +907,10 @@ def test_an_agent_memory_tool_runs_off_the_loop(seeded, monkeypatch, name):
     tool = _memory_tools()[name]
     for kwargs in TOOL_CALLS[name]:
         on_loop.clear()
-        answer = _as_tenant("alpha", lambda kw=kwargs: tool_answer(tool(**kw)))
+        from tests._forget_approval import approved_card
+
+        with approved_card(name, kwargs, tenant_id="alpha"):
+            answer = _as_tenant("alpha", lambda kw=kwargs: tool_answer(tool(**kw)))
         assert isinstance(answer, str)
         assert on_loop == [], f"{name}({kwargs}) ran SQL on the event loop: {on_loop[:3]}"
 

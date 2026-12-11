@@ -14,13 +14,13 @@ review:
   ``nt.replace('x', T)``, a lambda, a comprehension, ``+=``,
   ``'{}/x.py'.format(...)``, ``_io.FileIO(T, 'w')``, ``np.memmap(T,
   mode='w+')``, a junction made to the install (review of the install block's
-  follow-ups, 2026-12-02, H1 and H2).
+  follow-ups, 2026-12-02).
 
 **Default deny.** Every string the snippet spells -- a literal, or one made
 from literals by ``+``, ``/``, ``%``, f-strings, ``.format``, ``.join``,
 ``Path(...)``, ``os.path.join`` and the names they are given -- that names the
 install's code may only be read: handed to a known reader (``open`` and its
-kin in a reading mode, ``read_csv``, ``Path(...).read_text()``,
+kin in a reading mode, ``read_csv``, ``Path.read_text``,
 ``os.path.exists``, the source of a copy), compared, printed or logged, or
 carried -- into a name, a container, a string or path made from it, a
 function of the snippet's own -- to a place held to the same rule. Anything
@@ -105,8 +105,10 @@ _LISTERS = frozenset({"glob", "iglob", "rglob", "iterdir", "walk", "listdir", "s
                       "readlink"})
 
 #: Copies: the first argument (``src=``) is only read; the second is written.
+#: ``dump`` has the same shape: its first argument is data (json's, pickle's),
+#: its second the place written (joblib's writes the path it is given).
 COPY_SOURCES: frozenset[str] = frozenset({
-    "copy", "copy2", "copyfile", "copytree", "copymode", "copystat",
+    "copy", "copy2", "copyfile", "copytree", "copymode", "copystat", "dump",
 })
 
 #: Calls that take their arguments as data and keep nothing of them.
@@ -115,7 +117,9 @@ PURE_CALLS: frozenset[str] = frozenset({
     "callable", "hasattr", "any", "all", "abs", "round", "ord",
     "debug", "info", "warning", "warn", "error", "exception", "critical", "fatal", "log",
     "search", "fullmatch", "findall", "finditer", "compile", "escape",
-    "dedent", "indent", "wrap", "fill", "shorten", "dump", "writerow", "writerows",
+    # Not ``dump``: json's takes an open file, but joblib's writes the path it
+    # is given (an unknown call with a path in the install is refused).
+    "dedent", "indent", "wrap", "fill", "shorten", "writerow", "writerows",
     "plot", "bar", "barh", "scatter", "hist", "pie", "boxplot", "violinplot", "xlabel",
     "ylabel", "title", "suptitle", "legend", "text", "annotate", "xticks", "yticks",
     "set_xlabel", "set_ylabel", "set_title", "set_xticks", "set_yticks", "set_xticklabels",

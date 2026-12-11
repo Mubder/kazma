@@ -75,10 +75,15 @@ def test_sidebar_leads_with_the_work_surfaces() -> None:
     fragile display toggling here is, not about the disclosure it was written
     for.
     """
+    from tests._sidebar_markup import nav_chunk, rendered_sidebar
+
     html = _SIDEBAR.read_text(encoding="utf-8")
-    nav_chunk = html.split("<nav")[1].split("</nav>")[0]
-    assert 'style="display:' not in nav_chunk
-    assert "<details" not in nav_chunk
+    source = html.split("<nav")[1].split("</nav>")[0]
+    assert 'style="display:' not in source
+    assert "<details" not in source
+    # The menu is drawn from its catalog (kazma_ui/nav_menu.py): the default
+    # menu, as a page draws it.
+    nav = nav_chunk(rendered_sidebar())
     for href in ("/chat", "/settings", "/dashboard"):
-        assert f'href="{href}"' in nav_chunk
-    assert nav_chunk.index('href="/chat"') < nav_chunk.index('href="/dashboard"')
+        assert f'href="{href}"' in nav
+    assert nav.index('href="/chat"') < nav.index('href="/dashboard"')

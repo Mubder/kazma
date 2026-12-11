@@ -166,3 +166,26 @@ output force RESPOND with "what's missing + one concrete question"
 that caused the trim.
 
 
+
+**J. A note for a later turn carries what its turn had read** (2026-12, the
+owner's decision of 11 Dec). A scratchpad finding (`apply_scratchpad_write`)
+and a draft (`save_proposal`, `x_draft_posts`: the set's `outside` in its
+payload) are stamped by `memory.outside_source.note_stamp` and shown with
+`note_tag`: a finding written after a page opens with `NOTE_TAG_*` in the
+working-memory block, a draft set read back with `list_proposals` likewise,
+so the turn reading it has read outside text; a note of a turn that read
+none carries nothing and taints nothing. A draft set saved before the stamp
+reads as stamped (its provenance is not known). The task record keeps the
+plan's stamp (`TaskLedger.outside`, written by `task_plan`'s `_persist`) and
+`format_ledger_block` shows it (§7). X Studio's Generate saves with an empty
+stamp: the person's brief and the operator's own documents. Gate:
+`tests/test_outside_notes.py`.
+
+**K. A long tool result keeps its head and says what was cut** (2026-12-11,
+`graph_helpers.truncate_tool_result`): 32,000 characters for an ordinary
+tool (100,000 before), 64,000 for research, crawl and exec tools (200,000),
+32,000 for file tools. The mark `[truncated N chars]` stands on its own line
+(a cut fence ends at the mark's line), and Kazma's line after it says how
+much was shown of how much and to ask the tool for the rest (offset, page,
+a narrower read). A result that size was re-sent with every later call of
+the turn. Gates: `tests/test_research_read_url.py`, `tests/test_tools_quickwins.py`.

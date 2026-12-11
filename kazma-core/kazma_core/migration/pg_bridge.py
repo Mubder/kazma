@@ -483,8 +483,9 @@ def _redact_cmd(cmd: Sequence[str]) -> list[str]:
 
 def _redact(s: str) -> str:
     """Redact a potential secret in a command-line token for log safety: an
-    address cut to its start, a token-shaped value (``security.token_shapes``)
-    masked."""
-    from kazma_core.security.token_shapes import mask_tokens
+    address cut to its start; otherwise the shared text masker
+    (``url_credentials.mask_urls_in_text``: a credential phrase in either
+    language, a fullwidth colon's value, and every token shape)."""
+    from kazma_core.security.url_credentials import mask_urls_in_text
 
-    return s if len(s) <= 4 else s[:2] + "…" if any(c in s for c in ":/@") else mask_tokens(s)
+    return s if len(s) <= 4 else s[:2] + "…" if any(c in s for c in ":/@") else mask_urls_in_text(s)

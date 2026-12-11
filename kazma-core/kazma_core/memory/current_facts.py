@@ -176,6 +176,18 @@ _RESET_LINE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 
+# The same line in Arabic (2026-12: "موعد تجديد Grok الأسبوعي: 10 أغسطس"
+# kept nothing where "My Grok weekly next reset: August 10" kept the date):
+# "موعد تجديد Grok الأسبوعي: ...", "تجديد حصة Claude: ...", "ريست Cursor
+# الجاي يوم ...". Bounded words and one bounded value: linear.
+_RESET_LINE_AR = re.compile(
+    r"(?:موعد\s)?(?:ال)?(?:تجديد|ريست|إعادة\sتعيين|اعادة\sتعيين|اعاده\sتعيين)\s(?:(?:حصة|حصه|باقة|باقه|اشتراك)\s)?"
+    r"(?P<svc>supergrok|grok|zcode|z\scode|claude|cursor|copilot|openai|chatgpt|gpt)"
+    r"(?:\s(?:الأسبوعي|الاسبوعي|الأسبوعية|الاسبوعيه|الجاي|الجاية|الجايه|القادم|القادمة|القادمه))?"
+    r"\s?(?::|هو|في|يوم|بتاريخ)\s?(?P<val>[^\n.،؛]{4,80})",
+    re.IGNORECASE,
+)
+
 # Fallback: "Next reset: August 10, 02:48" near a service name earlier in text
 _BARE_NEXT_RESET = re.compile(
     r"(?:next\s+reset|reset\s+time)\s*:\s*(?P<val>[^\n]+)",
@@ -212,6 +224,11 @@ def parse_current_facts(
         val = re.split(r"(?<!\s)\s++And\s+my\s+", val, maxsplit=1, flags=re.I)[0].strip()
         val = re.sub(r"\s+", " ", val)[:500]
         if slug and val and len(val) >= 4:
+            found.append(_fact(f"{slug}_next_reset", val))
+    for m in _RESET_LINE_AR.finditer(body):
+        slug = normalize_service_slug(m.group("svc"))
+        val = re.sub(r"\s+", " ", (m.group("val") or "").strip())
+        if slug and len(val) >= 4:
             found.append(_fact(f"{slug}_next_reset", val))
 
     if found:

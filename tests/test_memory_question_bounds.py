@@ -14,8 +14,7 @@ import asyncio
 import base64
 import os
 import sqlite3
-import statistics
-import time
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -145,23 +144,63 @@ def _seed_names(mem, n: int = 1500) -> None:
     mem.db.commit()
 
 
-def _median_recall_s(words: int, runs: int = 5) -> float:
+def _recall_work(mp, words: int) -> tuple[int, int]:
+    """What one recall of a *words*-word question costs, counted, never
+    timed: (Python calls -- the graph walk's seeding is words times names --,
+    SQLite VM steps in hundreds -- the keyword MATCH grows with its terms).
+
+    It was the median of five wall-clock runs: on a loaded CI runner 20 words
+    took 27 ms and 2,000 words 91 ms, over twice + 20 ms, and main went red
+    (79892806f, 2026-12-04) with the bounds in place (AGENTS.md section 28: a
+    timing input is never certain). Recall runs on the calling thread here
+    (no embedder), so after one warm run of each length the counts repeat
+    exactly; :func:`_warm_work` holds that."""
     from kazma_core.memory.recall import recall
 
+    real = sqlite3.connect
+    steps = [0]
+
+    def connect(*args, **kwargs):
+        conn = real(*args, **kwargs)
+
+        def tick() -> int:
+            steps[0] += 1
+            return 0
+
+        conn.set_progress_handler(tick, 100)
+        return conn
+
+    calls = [0]
+
+    def profile(_frame, event, _arg) -> None:
+        if event in ("call", "c_call"):
+            calls[0] += 1
+
     query = " ".join(f"word{i}" for i in range(words))
-    times = []
-    for _ in range(runs):
-        started = time.perf_counter()
+    mp.setattr(sqlite3, "connect", connect)
+    sys.setprofile(profile)
+    try:
         recall(query, tenant_id="t", local_only=True)
-        times.append(time.perf_counter() - started)
-    return statistics.median(times)
+    finally:
+        sys.setprofile(None)
+        mp.setattr(sqlite3, "connect", real)
+    return calls[0], steps[0]
+
+
+def _warm_work(mp, words: int) -> tuple[int, int]:
+    """:func:`_recall_work` after a warm run of the same length, measured
+    twice: the same both times, or the measure is not certain."""
+    _recall_work(mp, words)
+    first, second = _recall_work(mp, words), _recall_work(mp, words)
+    assert first == second, (words, first, second)
+    return first
 
 
 def test_recall_at_2000_words_stays_within_twice_20_words(mem):
     _seed_names(mem)
-    _median_recall_s(20, runs=1)  # warm caches
-    short, long_ = _median_recall_s(20), _median_recall_s(2000)
-    assert long_ <= 2 * short + 0.02, (short, long_)
+    (short_calls, short_steps), (long_calls, long_steps) = _warm_work(mem.mp, 20), _warm_work(mem.mp, 2000)
+    assert long_calls <= 2 * short_calls, (short_calls, long_calls)
+    assert long_steps <= 2 * short_steps, (short_steps, long_steps)
 
 
 def test_without_the_bounds_a_long_question_cost_more(mem):
@@ -171,6 +210,6 @@ def test_without_the_bounds_a_long_question_cost_more(mem):
     _seed_names(mem)
     mem.mp.setattr(recall_mod, "_QUESTION_MAX_CHARS", 10**9)
     mem.mp.setattr(recall_mod, "_QUESTION_MAX_TERMS", 10**9)
-    _median_recall_s(20, runs=1)
-    short, long_ = _median_recall_s(20), _median_recall_s(2000)
-    assert long_ > 2 * short + 0.02, (short, long_)
+    (short_calls, short_steps), (long_calls, long_steps) = _warm_work(mem.mp, 20), _warm_work(mem.mp, 2000)
+    assert long_calls > 2 * short_calls, (short_calls, long_calls)
+    assert long_steps > 2 * short_steps, (short_steps, long_steps)

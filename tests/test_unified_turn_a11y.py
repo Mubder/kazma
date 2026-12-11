@@ -116,7 +116,7 @@ def test_the_header_announces_phase_not_every_tick(chat_js: str) -> None:
         "the live region has no dedupe, so a 1s repaint re-announces the "
         "phase every second"
     )
-    assert "if (live.getAttribute('data-said') !== say)" in paint
+    assert "if (live.getAttribute('data-said') !== phrase)" in paint
 
 
 def test_the_approval_group_is_a_named_group(chat_js: str) -> None:
@@ -207,22 +207,24 @@ def test_the_clock_does_not_jitter(css: str) -> None:
 
 
 def test_the_answer_is_never_inside_a_collapsible_region(chat_js: str) -> None:
-    """Plan §5: the answer is a sibling of the activity and approval
-    regions, never their descendant.
+    """The answer is a sibling of the flow and the approval group, never
+    their descendant.
 
-    This is the structural half of "collapsing thoughts never hides the
-    answer" — with the answer outside every collapsible region, the
-    failure is unrepresentable rather than guarded.
+    This is the structural half of "closing a tool row never hides the
+    answer" — the answer is its own slot on the flat list, so the failure
+    is unrepresentable rather than guarded.
     """
     view = (
         UI / "static" / "js" / "modules" / "turn_view.js"
     ).read_text(encoding="utf-8")
     plan = _block(view, "function slotPlan(doc, has, TD, gateState)",
                   "\n  function create(")
-    # Every region is pushed onto ONE flat list.
-    for region in ("kind: 'header'", "kind: 'workbench'", "kind: 'approvals'",
-                   "kind: 'text'"):
+    # Every region is pushed onto ONE flat list. There is no workbench
+    # to put the answer inside.
+    for region in ("kind: 'header'", "kind: 'approvals'", "kind: 'text'",
+                   "kind: 'narration'", "kind: 'tool'"):
         assert region in plan, region
+    assert "kind: 'workbench'" not in plan
     assert "plan.push(" in plan
     # And the renderer inserts them as direct children of the content host.
     render = _block(view, "// 3. One ordering pass.", "// 4. Chrome last")

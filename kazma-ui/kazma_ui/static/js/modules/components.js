@@ -159,6 +159,41 @@ function _systemTheme() {
     }
 }
 
+/**
+ * Set the interface language: this browser's kazma-lang cookie and its
+ * localStorage copy, and the signed-in person's account
+ * (PUT /api/account/language), so another browser, a private window or a
+ * cleared cookie finds it at the next sign-in (kazma_ui/page_language.py).
+ * A sign-in with no account keeps the cookie alone; any other failure is
+ * said, for a moment, before the caller reloads. Every page script that
+ * writes the cookie goes through here (tests/test_language_writers_save.py).
+ * Resolves when it may reload.
+ */
+async function saveLanguage(lang) {
+    if (lang !== 'ar' && lang !== 'en') return;
+    try { localStorage.setItem('kazma-lang', lang); } catch (e) { /* storage blocked: the cookie decides */ }
+    var secureFlag = window.location.protocol === 'https:' ? ';secure' : '';
+    document.cookie = 'kazma-lang=' + lang + ';path=/;max-age=31536000;samesite=lax' + secureFlag;
+    let saved = true;
+    try {
+        const resp = await fetch('/api/account/language', {
+            method: 'PUT',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ language: lang }),
+        });
+        saved = resp.ok || resp.status === 401 || resp.status === 403;
+    } catch (e) {
+        saved = false;
+    }
+    if (!saved && typeof window.showToast === 'function' && typeof window.kazmaT === 'function') {
+        window.showToast(window.kazmaT('common.language_not_saved',
+            'The language is set in this browser only: it could not be saved to your account.'), 'warning', 2500);
+        await new Promise(function (done) { setTimeout(done, 2500); });
+    }
+}
+window.kazmaSaveLanguage = saveLanguage;
+
 export function kazmaApp() {
     return {
         theme: 'dark',
@@ -336,14 +371,11 @@ export function kazmaApp() {
             }
         },
 
-        _doLanguageSwitch() {
+        async _doLanguageSwitch() {
             const newLang = this.lang === 'ar' ? 'en' : 'ar';
             this.lang = newLang;
-            // Store in localStorage
-            localStorage.setItem('kazma-lang', newLang);
-            // Store in cookie so server-side middleware reads it on next request
-            var secureFlag = window.location.protocol === 'https:' ? ';secure' : '';
-            document.cookie = 'kazma-lang=' + newLang + ';path=/;max-age=31536000;samesite=lax' + secureFlag;
+            // The cookie, and the person's account (saveLanguage).
+            await saveLanguage(newLang);
             // Reload so server-side rendering picks up the new language
             window.location.reload();
         },
@@ -407,6 +439,13 @@ export function sidebarComponent() {
         // "up since 20/11/2026, 2:58 AM": when this server started, in the
         // page's language (the card's data-started, epoch seconds).
         upSince: '',
+        // The side menu's Edit mode (kazma_ui/nav_menu.py): the person
+        // moves items between groups and inside one, names a group, hides
+        // an item, and saves it as their own (PUT /api/nav-menu).
+        editingMenu: false,
+        menuSaving: false,
+        _menuBefore: null,
+        _menuDragged: null,
 
         async init() {
             this._paintUpSince();
@@ -431,6 +470,289 @@ export function sidebarComponent() {
                     });
                 }
             });
+        },
+
+        // ── the side menu, arranged by the person ─────────────────────
+
+        // $root, never $el: called from a control's handler, $el is that
+        // control (the group picker found no menu inside itself).
+        _menuNav() {
+            return this.$root.querySelector('.nav-links');
+        },
+
+        _menuState() {
+            const node = document.getElementById('kazma-nav-menu');
+            if (!node) return {};
+            try { return JSON.parse(node.textContent || '{}') || {}; } catch (e) { return {}; }
+        },
+
+        _menuGroups() {
+            const nav = this._menuNav();
+            return nav ? Array.from(nav.querySelectorAll('[data-nav-group]')) : [];
+        },
+
+        _menuItemsOf(group) {
+            const box = group.querySelector('[data-nav-group-items]');
+            return box ? Array.from(box.querySelectorAll(':scope > [data-nav-item]')) : [];
+        },
+
+        // The menu as it stands now: {groups: [{id, name, items}], hidden}.
+        _menuArrangement() {
+            const hidden = [];
+            const groups = this._menuGroups().map((group) => {
+                const input = group.querySelector('[data-nav-group-name]');
+                const name = input ? input.value.trim() : '';
+                const items = this._menuItemsOf(group).map((item) => {
+                    if (item.hidden) hidden.push(item.dataset.navItem);
+                    return item.dataset.navItem;
+                });
+                return { id: group.dataset.navGroup, name: name || null, items: items };
+            });
+            return { groups: groups, hidden: hidden };
+        },
+
+        // Puts every drawn item where *arrangement* says, its hidden state
+        // and the groups' names with it (Cancel, Reset).
+        _menuApply(arrangement) {
+            const byId = {};
+            this._menuGroups().forEach((group) => {
+                this._menuItemsOf(group).forEach((item) => { byId[item.dataset.navItem] = item; });
+            });
+            const hidden = new Set(arrangement.hidden || []);
+            (arrangement.groups || []).forEach((wanted) => {
+                const group = this._menuGroups().find((g) => g.dataset.navGroup === wanted.id);
+                if (!group) return;
+                const box = group.querySelector('[data-nav-group-items]');
+                (wanted.items || []).forEach((id) => {
+                    const item = byId[id];
+                    if (item) box.appendChild(item);
+                });
+                const input = group.querySelector('[data-nav-group-name]');
+                if (input) input.value = wanted.name || '';
+            });
+            Object.keys(byId).forEach((id) => this._menuSetHidden(byId[id], hidden.has(id)));
+            this._menuRefresh();
+        },
+
+        _menuSetHidden(item, hidden) {
+            item.hidden = !!hidden;
+            const button = item.querySelector('[data-nav-hide]');
+            if (button) button.setAttribute('aria-pressed', hidden ? 'true' : 'false');
+        },
+
+        // Each item's group picker names its group; each group's title and
+        // the pickers' options carry its name; an empty group says so.
+        _menuRefresh() {
+            const names = {};
+            this._menuGroups().forEach((group) => {
+                const input = group.querySelector('[data-nav-group-name]');
+                const name = (input && input.value.trim()) || group.dataset.defaultName || '';
+                names[group.dataset.navGroup] = name;
+                const title = group.querySelector('[data-nav-group-title]');
+                if (title) title.textContent = name;
+                const items = this._menuItemsOf(group);
+                group.classList.toggle('nav-group-empty', !items.some((item) => !item.hidden));
+                items.forEach((item) => {
+                    const picker = item.querySelector('[data-nav-to-group]');
+                    if (picker) picker.value = group.dataset.navGroup;
+                });
+            });
+            this.$root.querySelectorAll('[data-nav-to-group] option').forEach((option) => {
+                if (names[option.value] !== undefined) option.textContent = names[option.value];
+            });
+        },
+
+        startArrange() {
+            // The collapsed sidebar is icons only: open it to arrange.
+            if (this.sidebarCollapsed) this.sidebarCollapsed = false;
+            this._menuBefore = this._menuArrangement();
+            this.editingMenu = true;
+            this.$nextTick(() => {
+                const first = this.$root.querySelector('[data-nav-group-name]');
+                if (first) first.focus();
+            });
+        },
+
+        cancelArrange() {
+            if (this._menuBefore) this._menuApply(this._menuBefore);
+            this._menuBefore = null;
+            this.editingMenu = false;
+            this._menuFocusStart();
+        },
+
+        _menuFocusStart() {
+            this.$nextTick(() => {
+                const start = this.$root.querySelector('[data-nav-arrange]');
+                if (start) start.focus();
+            });
+        },
+
+        _menuToast(key, fallback, kind, vars) {
+            const text = typeof window.kazmaT === 'function' ? window.kazmaT(key, fallback, vars || {}) : fallback;
+            if (window.showToast) window.showToast(text, kind, kind === 'error' ? 6000 : 2500);
+        },
+
+        // What this page shows, with the stored places of the items it does
+        // not offer (a feature off here) kept as they were.
+        _menuToSave() {
+            const now = this._menuArrangement();
+            const stored = (this._menuState().layout) || null;
+            if (!stored) return now;
+            const drawn = new Set();
+            now.groups.forEach((g) => g.items.forEach((id) => drawn.add(id)));
+            (stored.groups || []).forEach((was) => {
+                const group = now.groups.find((g) => g.id === was.id);
+                if (!group) return;
+                (was.items || []).forEach((id) => { if (!drawn.has(id)) { group.items.push(id); drawn.add(id); } });
+            });
+            (stored.hidden || []).forEach((id) => {
+                if (!drawn.has(id) || now.hidden.indexOf(id) !== -1) return;
+                now.hidden.push(id);
+            });
+            return now;
+        },
+
+        async _menuPut(layout) {
+            const res = await fetch('/api/nav-menu', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                credentials: 'same-origin',
+                body: JSON.stringify({ layout: layout }),
+            });
+            let data = {};
+            try { data = await res.json(); } catch (e) { data = {}; }
+            if (!res.ok || !data || data.ok !== true) {
+                throw new Error((data && data.error) || ('HTTP ' + res.status));
+            }
+            const node = document.getElementById('kazma-nav-menu');
+            if (node) {
+                const state = this._menuState();
+                state.layout = data.layout || null;
+                node.textContent = JSON.stringify(state);
+            }
+            return data.layout || null;
+        },
+
+        async saveArrange() {
+            if (this.menuSaving) return;
+            this.menuSaving = true;
+            try {
+                await this._menuPut(this._menuToSave());
+                this._menuRefresh();
+                this._menuBefore = null;
+                this.editingMenu = false;
+                this._menuToast('nav.menu_saved', 'Menu saved', 'success');
+                this._menuFocusStart();
+            } catch (e) {
+                this._menuToast('nav.menu_not_saved', 'Your menu was not saved: {error}', 'error',
+                    { error: e && e.message ? e.message : String(e) });
+            } finally {
+                this.menuSaving = false;
+            }
+        },
+
+        async resetArrange() {
+            if (this.menuSaving) return;
+            this.menuSaving = true;
+            try {
+                await this._menuPut(null);
+                this._menuApply({ groups: (this._menuState().default || []).map((g) => ({ id: g.id, name: null, items: g.items })), hidden: [] });
+                this._menuBefore = null;
+                this.editingMenu = false;
+                this._menuToast('nav.menu_reset', 'The menu is back to the default', 'success');
+                this._menuFocusStart();
+            } catch (e) {
+                this._menuToast('nav.menu_not_saved', 'Your menu was not saved: {error}', 'error',
+                    { error: e && e.message ? e.message : String(e) });
+            } finally {
+                this.menuSaving = false;
+            }
+        },
+
+        // Up or down by one; past the top or bottom of a group, into the
+        // group before or after (so the keyboard reaches every place).
+        menuMove(button, step) {
+            const item = button.closest('[data-nav-item]');
+            if (!item) return;
+            const group = item.closest('[data-nav-group]');
+            const items = this._menuItemsOf(group);
+            const at = items.indexOf(item);
+            const box = group.querySelector('[data-nav-group-items]');
+            if (step < 0 && at > 0) {
+                box.insertBefore(item, items[at - 1]);
+            } else if (step > 0 && at < items.length - 1) {
+                box.insertBefore(item, items[at + 1].nextSibling);
+            } else {
+                const groups = this._menuGroups();
+                const next = groups[groups.indexOf(group) + (step < 0 ? -1 : 1)];
+                if (!next) return;
+                const nextBox = next.querySelector('[data-nav-group-items]');
+                if (step < 0) nextBox.appendChild(item);
+                else nextBox.insertBefore(item, nextBox.firstChild);
+            }
+            this._menuRefresh();
+            button.focus();
+        },
+
+        menuToGroup(select) {
+            const item = select.closest('[data-nav-item]');
+            const group = this._menuGroups().find((g) => g.dataset.navGroup === select.value);
+            if (!item || !group) return;
+            group.querySelector('[data-nav-group-items]').appendChild(item);
+            this._menuRefresh();
+            select.focus();
+        },
+
+        menuToggleHidden(button) {
+            const item = button.closest('[data-nav-item]');
+            if (!item) return;
+            this._menuSetHidden(item, !item.hidden);
+            this._menuRefresh();
+            button.focus();
+        },
+
+        menuDragStart(event) {
+            // Outside Edit mode a link drags as the browser drags it (to a
+            // new tab, to the bookmarks bar): nothing here.
+            if (!this.editingMenu) return;
+            const item = event.target.closest && event.target.closest('[data-nav-item]');
+            if (!item) return;
+            this._menuDragged = item;
+            item.classList.add('nav-item-dragging');
+            if (event.dataTransfer) {
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', item.dataset.navItem);
+            }
+        },
+
+        // The dragged item follows the pointer: before the item under it
+        // (above its middle) or after it, or at the end of the group under it.
+        menuDragOver(event) {
+            const dragged = this._menuDragged;
+            if (!this.editingMenu || !dragged) return;
+            if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+            const group = event.target.closest && event.target.closest('[data-nav-group]');
+            if (!group) return;
+            const box = group.querySelector('[data-nav-group-items]');
+            const over = event.target.closest('[data-nav-item]');
+            if (over && over !== dragged && box.contains(over)) {
+                const rect = over.getBoundingClientRect();
+                const after = event.clientY > rect.top + rect.height / 2;
+                box.insertBefore(dragged, after ? over.nextSibling : over);
+            } else if (!over && dragged.parentNode !== box) {
+                box.appendChild(dragged);
+            }
+        },
+
+        menuDrop() {
+            this._menuRefresh();
+        },
+
+        menuDragEnd() {
+            if (!this._menuDragged) return; // a link dragged outside Edit mode
+            this._menuDragged.classList.remove('nav-item-dragging');
+            this._menuDragged = null;
+            this._menuRefresh();
         },
 
         _paintUpSince() {
@@ -481,7 +803,24 @@ export function sidebarComponent() {
                         byProvider[o.provider] = { label: o.provider_label || o.provider, models: [] };
                         groups.push(byProvider[o.provider]);
                     }
-                    byProvider[o.provider].models.push({ ref: o.ref, model: o.model });
+                    // The default kept although its provider's location does
+                    // not serve it (models/options.py `served`) is marked.
+                    function wordFor(key, fallback) {
+                        return typeof window.kazmaT === 'function' ? window.kazmaT(key, fallback) : fallback;
+                    }
+                    let mark = o.served === false
+                        ? ' · ' + wordFor('common.ui.model_not_served_here', "not served at this provider's location")
+                        : '';
+                    // Its provider's last check failed (models/options.py
+                    // `failing`): unavailable, and why; the default stays
+                    // choosable (live, 6 Dec: Qwen read "Chat failing").
+                    if (o.failing === 'down') {
+                        mark += ' · ' + wordFor('common.ui.model_provider_down', 'unavailable: its provider could not be reached at the last check');
+                    } else if (o.failing) {
+                        mark += ' · ' + wordFor('common.ui.model_provider_chat_failing', "unavailable: its provider's last check failed to chat");
+                    }
+                    const off = !!o.failing && o.ref !== (data && data.default);
+                    byProvider[o.provider].models.push({ ref: o.ref, model: o.model, label: o.model + mark, off });
                 });
                 this.modelOptions = groups;
                 if (data && data.default) {
@@ -501,6 +840,7 @@ export function sidebarComponent() {
             // Notify other components immediately (optimistic)
             document.dispatchEvent(new CustomEvent('model-changed', { detail: model }));
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 const res = await fetch('/api/settings/active_model', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
@@ -564,6 +904,7 @@ export function sidebarModel() {
         async saveModel() {
             if (!this.selectedModel) return;
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 await window.kazmaSave('/api/settings/active_model', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
@@ -686,6 +1027,7 @@ export function systemAlertsBanner() {
             if (this.installing) return;
             this.installing = true;
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 const res = await fetch('/api/system/install', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },

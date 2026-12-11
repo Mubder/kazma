@@ -15,7 +15,11 @@ what the English pass refuses by capitalisation, which Arabic does not have:
   (``documents.arabic.fold_for_search``: hamza forms, taa marbuta, alef
   maqsura and vowel marks do not matter) with an optional "و"/"ف" prefix;
   the value kept is the user's own spelling;
-* a negated statement ("ما أحب", "مو ساكن") keeps nothing;
+* a statement not said of the present keeps nothing: a negation before it
+  in its sentence ("ما أحب", "لم أعد أسكن"), a tense or modal word in its
+  clause ("كنت أسكن", "أتمنى أسكن", "راح أسكن"), a question --
+  ``clause_subject.asserted``, the one test the English pass asks too
+  (2026-12: a negation was read one word back, and no tense at all);
 * "اسمي" (my name, also in "نسيت اسمي") counts only where the user's own
   clause begins: the start of a sentence, after "أنا", a greeting, or joined
   by "و" to what came before;
@@ -47,23 +51,30 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from kazma_core.memory.clause_subject import OTHER, subjects
+from kazma_core.memory.clause_subject import _NEGATIONS, OTHER, asserted, subjects
 from kazma_core.memory.time_words import present_ar_words
 
-__all__ = ["extract_arabic_facts", "favourite_kind_words"]
+__all__ = ["extract_arabic_facts", "favourite_kind_words", "first_person_words"]
 
-#: A word, or one punctuation mark of its own.
-_TOKEN_RE = re.compile(r"[^\s.,!?،؛؟:;()\"«»]+|[.,!?،؛؟:;()]")
-_PUNCT = set(".,!?،؛؟:;()")
+#: A word, or one punctuation mark or line break of its own: a line break
+#: ends a sentence (``clause_subject``) and a value.
+_TOKEN_RE = re.compile(r"[^\s.,!?،؛؟:;()\"«»]+|[.,!?،؛؟:;()]|\n")
+_PUNCT = set(".,!?،؛؟:;()\n")
 _ARABIC_LETTER = re.compile(r"[ء-يٱ-ۓ]")
 _LATIN_NAME = re.compile(r"^[A-Z][A-Za-z0-9&'.-]*$")
 _LATIN_WORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9&'.+-]*$")
 
 # Every word list is written folded.
-_NEGATIONS = {"ما", "لا", "مو", "مب", "مش", "ماني", "لم", "لن", "ليس", "لست", "مافي"}
 _NAME_TRIGGERS = {"اسمي", "ناديني", "نادني"}
 _NAME_SKIP = {"الكامل", "الاول", "الحقيقي", "المستعار", "هو", "هي"}
 _NAME_HEADS = {"عبد", "ابو", "ام", "بن", "بنت", "ال"}
+#: What "اسمي" says of a name that is no name: "اسمي مكتوب غلط" (my name is
+#: written wrong), "اسمي طويل" (long). A closed list, never a pattern: the
+#: participle's shape (مفعول) is one of the commonest names' (محمود، منصور،
+#: مسعود). A negation after "اسمي" ("اسمي مو أحمد") is no name either
+#: (2026-12: both were filed as the name).
+_DESCRIBES_A_NAME = {"مكتوب", "مسجل", "موجود", "مذكور", "مطبوع", "مكرر", "ناقص", "غلط", "خطا", "طويل",
+                     "قصير", "صعب", "سهل", "غريب", "حلو", "جميل", "مختلف", "جديد", "قديم", "نفسه", "مثل"}
 _HOME_TRIGGERS = {"ساكن", "ساكنه", "ساكنين", "اسكن", "نسكن", "اعيش", "نعيش", "عايش", "عايشه",
                   "عايشين", "مقيم", "مقيمه", "اقيم", "نقيم"}
 _MOVE_TRIGGERS = {"انتقلت", "انتقلنا"}
@@ -82,6 +93,9 @@ _PLACE_HEADS = {"ابو", "ام", "راس", "مدينه", "شرم", "خميس", 
 _ENDERS = {"الشهر", "السنه", "الاسبوع", "العام", "امس", "قبل", "من", "منذ", "هذا", "هذي", "هذه",
            "الحين", "الان", "موخرا", "اليوم", "مع", "حاليا", "بعد", "لان", "عشان", "بس", "لكن",
            "علي", "كل", "دايم", "دايما", "دائما", "كثير", "وايد", "جدا", "مره", "اذا", "لما", "يعني"}
+#: Names the search fold makes one of :data:`_ENDERS`: "علي" (Ali) and
+#: "على" (on) fold alike; written with ي it is the name.
+_NAMES_LIKE_ENDERS = {"علي"}
 _WORK_TRIGGERS = {"اشتغل", "نشتغل", "اعمل", "نعمل", "شغال", "شغاله", "اداوم", "موظف", "موظفه"}
 #: Triggers whose form does not say who their subject is: participles, and
 #: a past verb whose ending is the same for I, you and she. The user's only
@@ -129,6 +143,23 @@ _ALLERGY = {"حساسيه"}
 _ALLERGY_PREPS = {"من", "ضد", "علي", "تجاه"}
 
 
+#: Every word that says the user speaks of themself: the pronouns and every
+#: trigger the quick pass reads as the user's.
+_FIRST_PERSON = frozenset(_I | _MARKED | _UNMARKED | _NAME_TRIGGERS | _HOME_TRIGGERS | _WORK_TRIGGERS
+                          | _MOVE_TRIGGERS | _SETTLE_TRIGGERS | _MOVE_HOME_TRIGGERS | _LIKE_TRIGGERS
+                          | _USE_TRIGGERS | _HAVE)
+
+
+def first_person_words() -> frozenset[str]:
+    """Every word, folded, that says the writer speaks of themself: "أنا",
+    "اسمي", and every trigger this pass reads as the user's ("أسكن", "نسكن",
+    "أقيم", "مقيمة", "شغالة"). ``own_words`` asks it whether a quote or a
+    label speaks in the first person: one list (2026-12: its own copy lacked
+    "نسكن", "أقيم", "مقيمة", "عايشة", "شغالة", so a quote of them stayed the
+    user's)."""
+    return _FIRST_PERSON
+
+
 def favourite_kind_words(kind: str) -> tuple[str, ...]:
     """The Arabic words of a favourite's kind named in English ("color" ->
     "لون", "لوني"), with "my": what recall reads beside a favourite's fact
@@ -158,6 +189,39 @@ class _Word:
         return bool(_ARABIC_LETTER.search(self.text))
 
 
+#: The marks a letter may carry, taken off with it ("بِالكويت").
+_LEADING_LETTER = re.compile(r"^.[ً-ْٰ]*")
+
+
+def _written_on(word: _Word, letter: str) -> _Word | None:
+    """What *word* names after the preposition *letter* ("ب" in, "ل" to)
+    written onto it -- "ساكن بالكويت" is "ساكن في الكويت", "انتقلت لدبي"
+    "انتقلت إلى دبي" -- by the one rule for a one-letter prefix
+    (``query_terms.without_prefix``: four letters left or a short place;
+    "بكرة" is no "كرة"); None when it names nothing so. "للرياض" is left
+    alone: "to the Riyadh" and "to London" ("للندن") are written alike.
+    2026-12: "ساكن بالكويت" filed nothing where "I live in Kuwait" filed
+    Kuwait."""
+    from kazma_core.memory.query_terms import without_prefix
+
+    rest = without_prefix(word.folded, letter)
+    if not rest or (letter == "ل" and rest.startswith("ل")):
+        return None
+    return _Word(_LEADING_LETTER.sub("", word.text, count=1), rest)
+
+
+def _after(words: list[_Word], at: int, letter: str, separate: set[str]) -> list[_Word] | None:
+    """The words after a trigger at *at* - 1 from where its preposition's
+    object begins: after a word of *separate* ("في"), or from *at* itself
+    when the preposition *letter* is written onto it; None when neither."""
+    if at >= len(words):
+        return None
+    if words[at].folded in separate:
+        return words[at + 1:]
+    held = _written_on(words[at], letter)
+    return None if held is None else [held, *words[at + 1:]]
+
+
 def _words(text: str) -> list[_Word]:
     from kazma_core.documents.arabic import fold_for_search
 
@@ -166,10 +230,6 @@ def _words(text: str) -> list[_Word]:
 
 def _is(word: _Word, names: set[str]) -> bool:
     return word.folded in names or word.bare in names
-
-
-def _negated(words: list[_Word], i: int) -> bool:
-    return i > 0 and words[i - 1].folded in _NEGATIONS
 
 
 def _own_clause(words: list[_Word], i: int) -> bool:
@@ -250,6 +310,15 @@ def _phrase(words: list[_Word], i: int, *, first_definite: bool) -> str:
     return " ".join(w.text for w in words[i:j])
 
 
+def _written_as_name(word: _Word) -> bool:
+    """Whether *word*, folded as one of the words that end a value, is
+    written as the name the search fold makes it: "علي" (Ali), never "على"
+    (on) -- "اسمي علي." kept nothing until 2026-12."""
+    from kazma_core.documents.arabic import fold_keeping_word_ends
+
+    return word.folded in _NAMES_LIKE_ENDERS and fold_keeping_word_ends(word.text) == word.folded
+
+
 def _name(words: list[_Word], i: int) -> str:
     while i < len(words) and words[i].folded in _NAME_SKIP:
         i += 1
@@ -259,7 +328,9 @@ def _name(words: list[_Word], i: int) -> str:
     if latin:
         return latin
     first = words[i]
-    if first.punct or not first.arabic or first.folded in _ENDERS | _IN | _TO | _MINE:
+    if first.punct or not first.arabic or first.folded in _NEGATIONS | _DESCRIBES_A_NAME:
+        return ""
+    if first.folded in _ENDERS | _IN | _TO | _MINE and not _written_as_name(first):
         return ""
     if first.folded in _NAME_HEADS and i + 1 < len(words) and words[i + 1].arabic and not words[i + 1].punct:
         return f"{first.text} {words[i + 1].text}"
@@ -270,6 +341,9 @@ def _employer(words: list[_Word], i: int) -> str:
     """Where the user works, from the word after the verb."""
     if i >= len(words):
         return ""
+    held = _written_on(words[i], "ب") if words[i].folded not in _IN | _EMPLOYER_PREPS else None
+    if held is not None:  # "أشتغل بشركة النفط" is "أشتغل في شركة النفط"
+        words, i = [_Word("في", "في"), held, *words[i + 1:]], 0
     prep = words[i]
     if prep.folded in _IN | _EMPLOYER_PREPS or prep.text.lower() in {"at", "for"}:
         latin, _ = _latin_run(words, i + 1)
@@ -342,6 +416,10 @@ def extract_arabic_facts(text: str) -> list[dict[str, Any]]:
         return []
     words = _words(text)
     named = subjects([w.text for w in words])
+    # Said of the present: no negation before it in its sentence, no tense
+    # or modal word in its clause ("لم أعد أسكن", "كنت أسكن", "أتمنى أسكن"),
+    # no question: the one test the English pass asks too.
+    stated = asserted([w.text for w in words])
     found: dict[str, dict[str, Any]] = {}
 
     def keep(fact: dict[str, Any]) -> None:
@@ -349,23 +427,23 @@ def extract_arabic_facts(text: str) -> list[dict[str, Any]]:
             found.setdefault(fact["predicate"], fact)
 
     for i, w in enumerate(words):
-        if w.punct or _negated(words, i) or not _first_person(words, i, named):
+        if w.punct or not stated[i] or not _first_person(words, i, named):
             continue
         nxt = words[i + 1] if i + 1 < len(words) else None
         if _is(w, _NAME_TRIGGERS):
             keep(_fact("name_is", _name(words, i + 1), "functional", 0.9, 5))
-        elif _is(w, _HOME_TRIGGERS | _SETTLE_TRIGGERS) and nxt is not None and nxt.folded in _IN:
-            keep(_fact("lives_in", _place(words, i + 2), "functional", 0.85, 4))
+        elif _is(w, _HOME_TRIGGERS | _SETTLE_TRIGGERS) and (where := _after(words, i + 1, "ب", _IN)) is not None:
+            keep(_fact("lives_in", _place(where, 0), "functional", 0.85, 4))
         elif (_is(w, _MOVE_HOME_TRIGGERS) and nxt is not None and nxt.folded in _HOME_NOUNS
               and i + 2 < len(words) and words[i + 2].folded in _TO):
             place = _place(words, i + 3)
             if place and _ARABIC_LETTER.search(place):
                 keep(_fact("lives_in", place, "functional", 0.85, 4))
-        elif _is(w, _MOVE_TRIGGERS) and nxt is not None and nxt.folded in _TO:
-            place = _place(words, i + 2)
+        elif _is(w, _MOVE_TRIGGERS) and (where := _after(words, i + 1, "ل", _TO)) is not None:
+            place = _place(where, 0)
             if place and _ARABIC_LETTER.search(place):  # "انتقلنا إلى Slack" is a tool
                 fact = _fact("lives_in", place, "functional", 0.8, 4)
-                if words[i + 2].folded not in _PLACE_HEADS:
+                if where[0].folded not in _PLACE_HEADS:
                     fact["reading"] = True  # no word says it is a place: Kazma's reading
                 keep(fact)
         elif _is(w, _WORK_TRIGGERS):

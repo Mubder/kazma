@@ -207,7 +207,8 @@ async def test_pop_backend_list_send_delete() -> None:
         await b.delete("1")
 
     # SMTP send
-    with patch("smtplib.SMTP") as mock_smtp:
+    # The backend sends through the checked SMTP client (2026-12).
+    with patch("kazma_skills.native.email_manager.backends.pop_smtp.CheckedSMTP") as mock_smtp:
         instance = MagicMock()
         mock_smtp.return_value.__enter__.return_value = instance
         res = await b.send(

@@ -17,7 +17,11 @@ Every way a chat goes away ends what it had, here:
   finishes and saves its answer in the archived chat, as before;
 * cleared -- ``/reset`` on the web and in the chat apps, the Dashboard's
   clear-all (``chat_cleared``); its waiting approvals cleared
-  (``approvals_cleared``).
+  (``approvals_cleared``);
+* its person may no longer act in its space -- left it, taken out of it,
+  disabled or deleted (``asker_left``, :func:`end_person_runs`, from
+  ``spaces.departure_ends``, 2026-12): only that person's turns there end;
+  the chat stays.
 
 What it had ends the same way each time:
 
@@ -35,6 +39,11 @@ What it had ends the same way each time:
   its drive started (``cut``, ``error``: its call may have run), denied, or
   expired; in a chat that stays its card is stamped settled; the
   commitments it held are dropped;
+* its task record: a chat deleted, cleared, erased with its space or removed
+  by the store's limit loses its whole record whatever ran
+  (:data:`RECORD_GOES`; a clear of every chat scrubs every idle chat's too);
+  a chat that stays loses its runtime task's when something ran; the
+  record's child runs are asked to stop with it;
 * its steers, its paused mark and an active ``/long`` go, its reply turn is
   closed, a cut turn is no longer offered -- archived, it is ended in its
   checkpoint (the abandonment marker) and the chat says why, in the
@@ -85,12 +94,16 @@ __all__ = [
     "CHAT_MECHANISMS",
     "GATE_OUTCOME",
     "REASONS",
+    "RECORD_GOES",
     "ChatRunsEnded",
     "begin_drive",
     "chat_went_away",
     "end_chat_runs",
     "end_every_chat_run",
+    "end_person_runs",
     "end_space_runs",
+    "end_thread_gates",
+    "fate_words",
 ]
 
 logger = logging.getLogger(__name__)
@@ -105,7 +118,16 @@ REASONS = (
     "chat_moved",
     "space_erased",
     "chat_store_full",
+    "asker_left",
 )
+
+#: The reasons whose chat is gone or emptied: its task record goes with it,
+#: whatever was running (2026-12: a chat deleted or cleared with no turn live
+#: returned before the record was scrubbed, and a chat app's next chat on the
+#: same thread got the old goal, steps and findings as its task note). Every
+#: other reason keeps the chat, and its record ends only with its runtime
+#: task, when something ran.
+RECORD_GOES = frozenset({"chat_deleted", "chat_cleared", "space_erased", "chat_store_full"})
 
 #: How the gates of a chat that went away are settled: nobody decided them,
 #: and they are no longer needed.
@@ -376,14 +398,16 @@ def settle_refused_card(thread_id: str, session_id: str = "", turn_id: str = "")
 
 
 def _fate_words() -> dict[str, str]:
-    """Each fate in English and Arabic, from the catalog
+    """Each fate in Arabic and English, from the catalog
     (``runs.gate_fate.<fate>``): the gate row's message, read by whoever
-    reads the row."""
+    reads the row. Arabic first, a line each: the one order of every text
+    in both languages (``language_lock.in_their_language``, a chat app's
+    approval words); English came first here (the review of 699e2edc6, L3)."""
     from kazma_core.safety.hitl_gates import CHAT_GONE_FATES
 
     from kazma_ui.i18n import t
 
-    return {fate: "\n".join(t(f"runs.gate_fate.{fate}", lang) for lang in ("en", "ar"))
+    return {fate: "\n".join(t(f"runs.gate_fate.{fate}", lang) for lang in ("ar", "en"))
             for fate in CHAT_GONE_FATES}
 
 
@@ -441,6 +465,21 @@ def _end_gates(thread_id: str, outcome: str, reason: str = "", *,
         if fate:
             fates.append(fate)
     return fates
+
+
+def fate_words() -> dict[str, str]:
+    """Each gate fate in Arabic and English (:func:`_fate_words`): the words
+    a gate ended by another writer keeps as its message."""
+    return _fate_words()
+
+
+def end_thread_gates(thread_id: str, *, reason: str, outcome: str = GATE_OUTCOME) -> list[str]:
+    """End *thread_id*'s chat gates for *reason* (:data:`REASONS`), each from
+    the state it is in (:func:`_end_gates`), and nothing else of the chat:
+    the cards of a person who may no longer act in its space, closed while
+    the chat stays (``kazma_ui.departed_cards``, 2026-12). The fates of the
+    gates this call ended. Blocking (the gate registry)."""
+    return _end_gates(thread_id, outcome, _checked(reason))
 
 
 def _telling(fates: list[str]) -> str:
@@ -556,6 +595,12 @@ def _end_what_is_left(thread_id: str, reason: str, *, session_id: str, title: st
     turn_id = take_reply_turn(thread_id)
     cut = forget_cut_turn(thread_id)
     ran = bool(cancelled or turn_id or cut)
+    record_goes = reason in RECORD_GOES
+    if record_goes or ran or gates:
+        # The chat gone or emptied: its whole record, a plan from before the
+        # long-task runtime included. A chat that stays: its runtime task's.
+        _step("scrubbing its task ledger", thread_id,
+              lambda: _scrub_record(thread_id, reason, space=space, whole=record_goes), 0)
     if not (ran or gates):
         return ChatRunsEnded(thread_id, reason)
     if session_id and gates and turn_id:
@@ -573,13 +618,6 @@ def _end_what_is_left(thread_id: str, reason: str, *, session_id: str, title: st
             return abort_pending_for_thread(thread_id, reason=f"chat_gone:{reason}")
 
         _step("dropping its commitments", thread_id, drop_commitments, 0)
-
-    def pause_long() -> None:
-        from kazma_core.agent.long_task import pause_long_task
-
-        pause_long_task(thread_id, reason=reason)
-
-    _step("pausing its long task", thread_id, pause_long, None)
     if turn_id and session_id:
         _step("closing its reply row", thread_id, lambda: close_reply_turn(thread_id, session_id, turn_id), None)
     if cut and session_id:
@@ -603,6 +641,17 @@ def _end_what_is_left(thread_id: str, reason: str, *, session_id: str, title: st
                 cut)
     return ChatRunsEnded(thread_id, reason, cancelled=cancelled, gates=gates, turn=bool(turn_id),
                          recorded=ran, approval=approval)
+
+
+def _scrub_record(thread_id: str, reason: str, *, space: str | None, whole: bool) -> int:
+    """Scrub the chat's task record for *reason*: every row of the thread
+    when *whole* (:data:`RECORD_GOES`), else its runtime task's only. In
+    *space* when the caller names it (a space erased), else the bound one.
+    Its child runs are asked to stop with it (``scrub_thread``). Blocking."""
+    from kazma_core.agent.task_ledger import scrub_ledger_for_forget
+
+    return scrub_ledger_for_forget(thread_ids=[thread_id], tenant_id=space, reason=reason,
+                                   runtime_only=not whole)
 
 
 def _open_row_turn(held: Any) -> str:
@@ -675,6 +724,13 @@ async def _end_on_loop(thread_id: str, reason: str, *, session_id: str, title: s
         logger.info("[chat] thread=%s %s while its turn runs: the turn finishes and saves its answer",
                     thread_id[:12], reason)
         return ChatRunsEnded(thread_id, reason)
+    if not waiting_only:
+        try:
+            from kazma_core.agent.task_stop import stop_task_and_children
+
+            await stop_task_and_children(thread_id, reason=reason, settle_gates=False)
+        except (RuntimeError, ValueError, OSError, LookupError):
+            logger.debug("[chat] stop_task_and_children skipped thread=%s", thread_id[:12], exc_info=True)
     cancelled = False
     if not waiting_only:
         try:
@@ -741,10 +797,36 @@ def end_space_runs(space: str) -> int:
     return ended
 
 
+async def end_person_runs(account: str, space: str) -> int:
+    """:func:`end_chat_runs` (``asker_left``) for every turn *account* runs,
+    holds open or waits on in *space*: they may no longer act there. Another
+    person's turns in the same chats go on. From the event loop. Returns how
+    many runs it ended."""
+    from kazma_core.spaces.threads import thread_home
+
+    from kazma_ui.hitl_answerers import whose_turn
+
+    def theirs() -> list[str]:
+        busy = _step("listing what runs", "-", _threads_with_work, set())
+        return sorted(t for t in busy
+                      if _step("reading its space", t, lambda t=t: thread_home(t), "") == space
+                      and _step("reading whose turn", t, lambda t=t: whose_turn(t).asker, "") == account)
+
+    ended = 0
+    for thread_id in await asyncio.to_thread(theirs):
+        ended += (await end_chat_runs(thread_id, reason="asker_left")).recorded
+    return ended
+
+
 async def end_every_chat_run(*, reason: str, mine: Any = None) -> int:
     """:func:`end_chat_runs` for every thread with work that *mine* (a
     blocking test, thread id -> bool; None: every one) says goes. For a clear
-    of every chat at once (the Dashboard's clear-all). Returns how many."""
+    of every chat at once (the Dashboard's clear-all). Returns how many.
+
+    For a reason that empties the chats (:data:`RECORD_GOES`), the task
+    record of every chat *mine* says goes is scrubbed too, an idle chat's as
+    well: only chats with work running were ended, and every other chat's
+    record came back as its next turn's task note (2026-12)."""
     _checked(reason)
 
     def busy() -> list[str]:
@@ -753,4 +835,18 @@ async def end_every_chat_run(*, reason: str, mine: Any = None) -> int:
     ended = 0
     for thread_id in await asyncio.to_thread(busy):
         ended += (await end_chat_runs(thread_id, reason=reason)).recorded
+    if reason in RECORD_GOES:
+        await asyncio.to_thread(_step, "scrubbing the task records of the chats cleared", "-",
+                                lambda: _scrub_every_record(reason, mine), 0)
     return ended
+
+
+def _scrub_every_record(reason: str, mine: Any) -> int:
+    """Scrub the task record of every thread *mine* says goes (None: every
+    one this work may touch). Blocking."""
+    from kazma_core.agent.task_ledger import get_ledger_store
+    from kazma_core.spaces.threads import thread_refusal
+
+    return get_ledger_store().scrub_where(
+        lambda thread_id: (mine is None or bool(mine(thread_id))) and thread_refusal(thread_id) is None,
+        reason=reason, space_id=None)

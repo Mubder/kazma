@@ -274,7 +274,7 @@ def test_the_runner_starts_every_pytest_through_the_command_builder(monkeypatch)
     basetemp = [a for a in seen[0] if a.startswith("--basetemp=")]
     assert len(basetemp) == 1, "every run has a temporary folder of its own"
     assert [a for a in seen[0] if a not in basetemp] == runner.pytest_command(["tests/test_x.py"])
-    assert seen[0][1:3] == ["-c", runner._BACKGROUND_BOOTSTRAP], "background is the default"
+    assert seen[0][1:4] == ["-P", "-c", runner._BACKGROUND_BOOTSTRAP], "background is the default"
 
     # One process launch in the whole runner, inside ``_start`` (which only
     # ``run_pytest`` calls), so no pytest process escapes the command builder.

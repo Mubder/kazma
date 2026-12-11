@@ -7,7 +7,10 @@ do on each. Nothing arms the lock yet; this is how the owner (or a session
 preparing the arming) looks at a database and puts the rules in place:
 
 * ``check`` -- the catalog against the rules, both ways (role, membership,
-  function, row security, policies, rights, the schema). Reads only.
+  function, row security, policies, rights, the schema), and each table
+  against what Kazma makes: that reference is made in a scratch database
+  on the same server and dropped (Kazma's login needs CREATEDB). Changes
+  nothing in Kazma's own database.
 * ``rows`` -- every row whose space the registry does not know, by table and
   space (review M6): such rows would be no space's once armed. Reads only, as
   the owner; ``--known`` names the spaces instead of reading the registry.
@@ -24,11 +27,18 @@ preparing the arming) looks at a database and puts the rules in place:
 The address is this install's (``KAZMA_DATABASE_URL``, read from its
 ``.env`` as the server reads it), or the one held by the environment variable
 ``--url-from`` names -- never an address on the command line, where its
-password would be in the process list and the shell's history (§26 D). The
-address is never printed.
+password would be in the process list and the shell's history (§26 D). Its
+password is never printed. This command's own lines never print the address;
+Kazma's ``[log]`` lines (below) may name the server and the login, as
+kazma.log does, with any password masked.
 
 ``rows`` and ``prove`` count and group every space's table in full, the
 checkpoints' included: on a live install, run them when it is idle.
+
+Kazma's warnings and errors print on this console as ``[log]`` lines, masked
+(``logging_config.command_console``): a finding "logged under the ref above"
+is there, never in the install's kazma.log, which this command does not
+write.
 
 Usage (repo root, the dev checkout's Python)::
 
@@ -123,8 +133,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--known", help="the spaces there are, comma-separated (default: the registry's)")
     parser.add_argument("--yes", action="store_true", help="apply without asking")
     args = parser.parse_args(argv)
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    # stderr too: Kazma's [log] lines go there, a finding's words with them.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    # Kazma's warnings and errors on this console, masked, one line each: a
+    # finding that says "logged under the ref above" means here (2026-12-05;
+    # it named kazma.log, which this command never writes).
+    from kazma_core.logging_config import command_console
+
+    command_console()
     url = _url(args.url_from)
     if args.url_from and not url:
         print(f"The environment variable {args.url_from} is not set, or empty: no address to read.",
@@ -138,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.action == "check":
-            return 1 if _print_findings(row_security.check(url)) else 0
+            return 1 if _print_findings(row_security.check(url, reference=True)) else 0
         if args.action == "rows":
             return 1 if _print_strays(row_security.space_rows(url, _known(args.known))) else 0
         if args.action == "prove":
@@ -147,6 +165,10 @@ def main(argv: list[str] | None = None) -> int:
             _print_strays(proof.strays)
             for failure in proof.failed:
                 print(f"  [FAILED] {failure}")
+            for problem in proof.copies:
+                print(f"  [MEMORY] {problem}")
+            for note in proof.notes:
+                print(f"  [note] {note}")
             print("The lock holds." if proof.holds else "The lock does not hold: it must not be armed.")
             return 0 if proof.holds else 1
         if not args.yes:

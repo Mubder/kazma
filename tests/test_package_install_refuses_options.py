@@ -77,7 +77,7 @@ def test_uv_installs_into_kazmas_own_interpreter(monkeypatch: pytest.MonkeyPatch
     import importlib
 
     mod = importlib.import_module(TOOLS)
-    monkeypatch.setattr(mod.shutil, "which", lambda name: "C:/bin/uv.exe" if name == "uv" else None)
+    monkeypatch.setattr("kazma_core.host_programs.shutil.which", lambda name: "C:/bin/uv.exe" if name == "uv" else None)
     out = asyncio.run(mod.install_python_packages(["requests"]))
     assert out.startswith("Successfully installed")
     cmd = ran[0]
@@ -94,7 +94,7 @@ def test_plain_package_specs_still_install(ran: list, monkeypatch: pytest.Monkey
     import importlib
 
     mod = importlib.import_module(TOOLS)
-    monkeypatch.setattr(mod.shutil, "which", lambda name: None)
+    monkeypatch.setattr("kazma_core.uv_cli.find_uv", lambda *a, **k: None)  # no uv anywhere: pip
     asyncio.run(mod.install_python_packages(["pandas==2.2", "requests[socks]"]))
     assert ran[0][-2:] == ["pandas==2.2", "requests[socks]"]
     assert ran[0][1:5] == ["-P", "-m", "pip", "install"]  # -P: no folder of its own on its path

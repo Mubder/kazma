@@ -136,6 +136,8 @@ class ChatPanel(Vertical):
         self._ac_matches: list[tuple[str, str]] = []
         self._ac_index: int = 0
         self._model_cache: list[str] = []
+        # reference -> the words by a model its location does not serve.
+        self._model_marks: dict[str, str] = {}
         self._ac_suppress: bool = False
         self._session_id: str = ""
         self._thread_id: str = ""
@@ -178,7 +180,7 @@ class ChatPanel(Vertical):
             if not self._model_cache:
                 self._refresh_model_cache()
             matches = [
-                (m, "")
+                (m, self._model_marks.get(m, ""))
                 for m in self._model_cache
                 if partial.lower() in m.lower()
             ]
@@ -213,16 +215,34 @@ class ChatPanel(Vertical):
         if self._ac_index < len(self._ac_matches):
             ac.index = self._ac_index
 
+    def _interface_language(self) -> str:
+        """The terminal app's interface language (English without an app)."""
+        try:
+            return str(getattr(self.app.theme_manager, "language", "") or "en")
+        except (RuntimeError, AttributeError):  # no running app (Textual's NoActiveAppError): English
+            return "en"
+
     def _refresh_model_cache(self) -> None:
         """Load available model names for autocomplete."""
         try:
             from kazma_core.model_registry import get_model_registry
-            from kazma_core.models.options import model_options
+            from kazma_core.models.options import failing_mark, model_options, not_served_mark
 
             # provider:model, from the list every picker reads (stage 3).
-            self._model_cache = [o["ref"] for o in model_options(get_model_registry(), details=False)["options"]]
+            options = model_options(get_model_registry(), details=False)["options"]
+            self._model_cache = [o["ref"] for o in options]
+            lang = self._interface_language()
+            mark = not_served_mark(lang)
+            # The active model a location does not serve is kept, marked; so
+            # is a model whose provider's last check failed (live, 6 Dec).
+            self._model_marks = {o["ref"]: mark for o in options if o.get("served") is False}
+            for o in options:
+                failing = failing_mark(str(o.get("failing") or ""), lang)
+                if failing:
+                    self._model_marks[o["ref"]] = "; ".join(m for m in (self._model_marks.get(o["ref"]), failing) if m)
         except Exception:
             self._model_cache = []
+            self._model_marks = {}
 
     def on_key(self, event) -> None:
         """Handle Tab/Arrow keys for autocomplete navigation."""

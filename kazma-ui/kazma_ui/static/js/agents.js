@@ -42,19 +42,24 @@ function agentsPage() {
         try { window.KazmaIcons.hydrate(this.$el || document); } catch (e) { /* icons are decoration */ }
       }
 
-      // Load personality templates
-      fetch('/api/settings/agent/personalities', {
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
-      }).then(r => r.json()).then(data => {
-        if (Array.isArray(data)) this.personalities = data;
-      }).catch(() => {});
+      // The personality is the install's, the admin's to read and choose
+      // (/api/settings): a member's page has no such section and asks
+      // nothing of it (2026-12-05).
+      if (typeof kazmaInstallSettings !== 'function' || kazmaInstallSettings()) {
+        // Load personality templates
+        fetch('/api/settings/agent/personalities', {
+          headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        }).then(r => r.json()).then(data => {
+          if (Array.isArray(data)) this.personalities = data;
+        }).catch(() => {});
 
-      // Load current personality
-      fetch('/api/settings/agent', {
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
-      }).then(r => r.json()).then(data => {
-        if (data && data.personality) this.agent.personality = data.personality;
-      }).catch(() => {});
+        // Load current personality
+        fetch('/api/settings/agent', {
+          headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        }).then(r => r.json()).then(data => {
+          if (data && data.personality) this.agent.personality = data.personality;
+        }).catch(() => {});
+      }
 
       // Initial load
       this.refresh();
@@ -143,6 +148,7 @@ function agentsPage() {
 
 
     async switchPersonality(name) {
+      if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
       this.agent.personality = name;
       try {
         const resp = await fetch('/api/settings/agent', {

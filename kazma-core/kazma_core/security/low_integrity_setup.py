@@ -116,13 +116,13 @@ def _secret_targets() -> list[tuple[Path, bool]]:
         path = Path(os.path.abspath(path))
         if path.is_file() and not _inside(path, data):
             out.append((path, False))
-    try:
-        from kazma_core.container_engine_setup import _client_dir
+    from kazma_core.container_engine_setup import engine_client_dir
 
-        client = Path(os.path.abspath(_client_dir()))
+    try:
+        client = Path(os.path.abspath(engine_client_dir()))
         if client.is_dir():
             out.append((client, True))
-    except (ImportError, OSError, RuntimeError, ValueError):
+    except (OSError, RuntimeError, ValueError):
         logger.debug("[low_integrity] no container engine client folder here", exc_info=True)
     return out
 

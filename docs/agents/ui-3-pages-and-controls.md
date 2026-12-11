@@ -1,4 +1,23 @@
 <!-- AGENTS.md, piece ui-3-pages-and-controls. The index is in AGENTS.md; scripts/agents_md.py joins the pieces. -->
+- **A member's page asks only for what the member may have** (2026-12-05,
+  live: a member's Memory, Documents and Agents pages called admin-only
+  routes, each refused with a WARNING). An admin-only call in a page
+  script comes after `window.kazmaInstallSettings()` (the page's
+  `<meta name="kazma-install-settings">`, `auth.install_settings_here`),
+  and the template does not show the panel to a member (the same test,
+  `install_settings_here()`). Admin-only is the role table
+  (`platform_rbac.role_allows`), a handler that asks for the admin, the
+  swarm's role table, or an install route outside
+  `auth.MEMBER_INSTALL_ROUTES` (2026-12, §70 (1)). A page the person's role may not open is a
+  refusal page in their language, not JSON (`auth._role_refusal`), and
+  the menu does not offer it (`nav_menu` `shown_when="admin"`), nor do the
+  shortcuts and the command palette (`search_pages` `admin: true`); its
+  words follow the role the page needs (`refused.role_body` or
+  `refused.role_body_operator`). The problem report is the admin's: no
+  header or bell entry for a member, and `/report` says why. Gate:
+  `tests/test_member_pages_ask_only_what_they_may.py` (scripts for admin
+  pages and Settings > Install declared; swarm actions held as
+  `KNOWN_OPEN`); tour: `tests/e2e/test_member_pages_browser.py`.
 - **Every page loads clean — four did not (2026-09-26).** Touring the live
   install page by page found the IDE, workspace, knowledge and settings pages
   throwing on every load; no test had opened them. The rules that broke:
@@ -66,9 +85,38 @@
   at most 500, the oldest read dropped), the list says `read` per item, the
   badge counts the unread, read news (a success or information) leaves the
   bell and a read problem stays dimmed until it is fixed; "Mark all as read"
-  marks the rest. Gates: `tests/test_notification_reads.py`, the store's half
+  marks the rest. Once Spaces is enforced the marks are each person's own
+  (2026-12): the owner's under that key, every other account's under
+  `system.notifications.read_by`, at most 500 each, none for work with no
+  account bound; one install list let a member push the owner's marks out.
+  Gate: `tests/test_bell_reads_per_person.py` (every own route a member
+  writes through, declared with where it keeps that person's own).
+  Gates: `tests/test_notification_reads.py`, the store's half
   in `tests/js/test_bell_links.js` (the old count as the control), the
   browser walk in `tests/e2e/test_bell_opens_the_page.py`.
+- **The side menu is one catalog, arranged by each person** (2026-12-04, the
+  owner's request of 2026-11-19). `kazma_ui/nav_menu.py` (`ITEMS`, `GROUPS`)
+  is the only list of the menu: an item's page, words, default group and
+  rule (`shown_when`: Development, a feature, Spaces). `components/sidebar.html`
+  draws it (`nav_menu()`) and names no page of its own. A new page in the
+  menu is a new `NavItem`, with its icon in the template's `nav_icon` macro
+  and its page in `search_pages.js`. Each account's layout is the setting
+  `ui.nav_menu` (`{account: layout}`, scope `account`), checked by
+  `_normalize_layout` on every write and saved only by `PUT /api/nav-menu`
+  (every role, its own account). Read back, it is read account by account
+  and leniently (`_stored_menus`): what a later build no longer holds (a
+  group removed, an item now always shown) is dropped from that layout,
+  never the other accounts' -- one strict failure once made every menu the
+  default and the next save erased them all. The page reads a copy
+  refreshed off the loop (with no copy yet: the default, while it is
+  read); a refresh a save overtook is dropped. Settings can never be hidden. An item the layout does not
+  place goes into its default group. A hidden item is drawn with `hidden`.
+  Edit mode moves items by drag and drop, by up/down buttons and by a group
+  picker, each with its name. Gates: `tests/test_nav_menu.py` (catalog
+  words, icons, rules and palette, each with a planted item as the control;
+  the shape rule; the route; per person with Spaces enforced),
+  `tests/e2e/test_nav_menu_browser.py` (EN and AR, by the sidebar, reload,
+  reset, a phone width).
 - **A page reached by soft navigation has every script it includes**
   (`modules/nav.js`, 2026-10-03). A sidebar link swaps the page and runs its
   scripts; each is one of three kinds: the base shell's (`GLOBAL_LIB_PATHS`,
@@ -269,6 +317,12 @@
   `tests/test_chat_i18n_bridge.py` (each `ti`/`tiFmt`/`tiCount` key has a
   line, each line's catalog key exists in English and Arabic, all six plural
   forms for a count).
+- **Settings -> People stays current while it is open** (2026-12):
+  `watchPeople` reads `/api/people` every 30 s while the tab is shown and the
+  page is seen, and at once when it is seen again; it takes only last
+  sign-in, sessions and the second factor (a draft being typed is kept), an
+  open session list reads again with it, and leaving the tab or the page
+  stops it. `tests/js/test_people_stays_current.js`.
 - **A polled route never calls a rate-limited API per poll.**
   `/api/github/status` spent ~2,000 GitHub calls an hour per open Workspace
   tab (10 s poll, fetched twice per tick, three calls each). It now keeps one

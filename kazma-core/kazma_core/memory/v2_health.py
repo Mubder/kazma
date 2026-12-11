@@ -44,7 +44,8 @@ def count_current_facts(tenant_id: str | None = None) -> int | None:
         sql += " AND tenant_id = ?"
         params = (tenant_id,)
     try:
-        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+        from kazma_core.db.sqlite_session import connect_read_only
+        conn = connect_read_only(path)
     except sqlite3.Error:
         logger.debug("[v2_health] memory database unreadable", exc_info=True)
         return None
@@ -446,6 +447,8 @@ def _findability(primary_conn: sqlite3.Connection) -> dict[str, Any] | None:
     stores cannot be read."""
     from kazma_core.config_store import get_config_store
     from kazma_core.db.pg_helpers import store_errors
+    from kazma_core.memory.file_turn_copies import file_copy_counts
+    from kazma_core.memory.old_turn_damage import old_damage_counts
     from kazma_core.memory.legacy_tables import legacy_archive_counts
     from kazma_core.memory.reembed import vector_repair_counts
     from kazma_core.memory.rehydrate import STATE_KEY, erased_counts
@@ -460,6 +463,14 @@ def _findability(primary_conn: sqlite3.Connection) -> dict[str, Any] | None:
             # Memories the old 4,000-character cut shortened: brought back
             # from the chat, never cut, or with no whole copy left.
             "cut_text": text_fill_counts(primary_conn),
+            # The copies of old turns with a file (2026-12): keyed so a forget
+            # takes them all, the only copy of their turn, left with a reason
+            # ("left:<reason>"), or still to be looked at.
+            "old_file_copies": file_copy_counts(primary_conn),
+            # What the forgets by number left (2026-12): turns written back
+            # forgotten again, left with a reason ("left:<reason>"), kept,
+            # facts emptied on remembered turns, or still to be looked at.
+            "old_turn_damage": old_damage_counts(primary_conn),
         }
         state = get_config_store().get(STATE_KEY)
         if isinstance(state, dict) and isinstance(state.get("last"), dict):

@@ -61,6 +61,286 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   missing purge as negative controls; every table declared, a planted one
   fails), `tests/test_memory_forget_witnesses.py` (the audit's witnesses,
   inverted).
+- **A forget by text forgets the exact form; the person sees every other
+  one** (`memory/mention_match.py`, `memory/forget_by_text.py`; the recall
+  fixes' stage 2 reviews and xhigh review, 2026-12-02). It matched the
+  search fold's text as a substring ("forget سارة" forgot every "خسارة"),
+  then forgot every prefixed form by default: "سام" took "بسام" and "وسام",
+  "ريم" "كريم", "أمل" "بشكل كامل", "دينا" "لدينا اجتماع", "علي" "لعلي أشوفك
+  بكرة", "حسن" "لحسن الحظ", "عمر" "توفي بعمر ثمانين"; "Will" took "I will
+  go" -- for good. Now:
+  - **The exact form alone by default** (`Form.default`): the words as
+    written, marks and the stretch aside; a bare alef stands for a hamza
+    alef, and two different hamza forms are two forms ("آمل", I hope, is a
+    spelling of "أمل"; `mention_match.same_letters`); a needle typed with a
+    bare alef is the one hamza spelling memory holds, and when memory holds
+    two each is a form of its own (`forget_by_text._settle_alefs`). Every
+    other form is listed with its kind (`mention_match.KINDS`): a prefix,
+    the article added or dropped ("للعنود", "للكويت": the "ل" drops the
+    alef), another spelling (ى/ي, the Persian ya "علی", ة/ه, Latin accents
+    "Jose"), joined or apart ("عبدالله"), another case class ("will" beside
+    "Will"; a capital mid-sentence -- a name, a codeword -- is one class,
+    "ZORBLAXQUINT" and "Zorblaxquint" alike), a capital that only starts a
+    sentence in prose ("^Will": read as the class of case the rest of memory
+    writes the word in, a form of its own only when memory writes both --
+    `forget_by_text._settle_starts`), a handle or digits ("@omar_99",
+    "Omar2"), an id holding it among other words (keyed by a hash of the id
+    salted with the space, `mention_match.id_key`, never the slug; a card
+    reads it by the needle's words alone, "omar_…", `Needle.label`), the name
+    in the
+    other alphabet (the name table only: `name_alphabets.forget_spellings`,
+    read with forget's own fold, never the search fold). Case separates
+    forms only of a word of letters: "BLUE-HERON-42" is no word.
+  - **Names and ids match exactly**: an id is the exact form when its
+    words are the needle's, case aside; anything else is a form of its own.
+    There is no list of "other words" (a closed one kept "علي" while
+    "Ali" was forgotten; a shipped frequency list would mix a share-alike
+    licence into the MIT package, the main session's call): every form,
+    the exact one included, shows up to three examples, each from another
+    memory and first from different neighbouring words
+    (`forget_by_text.EXAMPLES`, `_pick`), so "بشكل كامل" and "اتصل علي" read
+    as what they are before anything is approved.
+  - **One scan, every column** (`forget_by_text.scan`): each store's rows
+    that may hold a form (`kazma_maybe`), then every column of each read in
+    Python -- SQLite's `OR` stopped at the first column that matched, and a
+    form only a later column held was never seen. `Needle.maybe` reads a
+    text once with `mention_match.look_text` (`_loose_text`: `loose`'s steps
+    over the whole text, held to `loose` for every character there is) and
+    asks a form's pattern only where the text holds each of its `parts`
+    (2026-12; the same answers, fifty times faster on a long turn;
+    `tests/test_forgotten_name_said_in_any_spelling.py`). Lessons are read without
+    the legacy migration (`self_improvement.lesson_items`; a write on a read
+    path), and forgotten by id (`forget_lessons`).
+  - **The card holds references, never text** (H3): each form with its
+    kind, count (a kept form's: what it alone would add), ✓/○, and opaque
+    references (`[store, rowid, hash of the id, column, start, end]`, the
+    row checked when read); the web renders the examples when the card is
+    shown (`forget_by_text.render_examples` through
+    `/api/pending-approvals`, both codes), in the card's own space and for
+    its asker alone, so the approval record and the checkpoint's interrupt
+    keep no memory's words. A chat app's card lists forms and counts only
+    and says the examples are on the web card: a message there is a copy
+    Kazma cannot take back. Both copies are declared (`memory_stores`: the
+    forget-by-text approval cards, and `ERASURE_HORIZON`). **Every chosen
+    form is listed, never cut** ("none now" included); kept forms fill the
+    card to twelve and the rest are counted. A chat app's card that cannot
+    list every chosen form within its message says so and offers no
+    approve, and an approve typed there is refused
+    (`card_notes.forget_card_fits`, `agent_handler.hitl._forget_card_refusal`):
+    the web card lists them all. The card says each memory forgotten takes
+    its message's facts. A forget card is its asker's: neither N21's admin
+    nor N4's approvers answer it (`approvals._own_memory`).
+  - **What ran is what the card showed** (H4): the note's fingerprint
+    (`forget_by_text.fingerprint`: the chosen forms and every row they
+    reach, `fp:`, early in the payload as `forget_fp`) rides the resume
+    from the pending card (`commitment.resume`, never the answer). On
+    resume the worker makes the card again and asks again when it changed
+    (`graph_tool_worker._forget_changed`, three times at most); the
+    approved fingerprint reaches the tool through `forget.APPROVED_FORGET`,
+    beside `call_authority`, never a model argument; `forget_mentions`
+    checks it against a fresh scan before the journal and raises
+    `RefusedBeforeEffect` when it differs, then forgets by the ids found. A
+    call with no approved card forgets nothing.
+  - **A forgotten fact is not learned again from a kept turn**: each
+    forgotten fact's turn gets a keep-out of the chosen forms that reached it
+    (`memory_fact_keepouts`: chat key, turn, the turn's question hash, and a
+    mark of each form -- an id's salted hash, or the number and hash of a
+    text form's words, `forget_by_text.form_mark`; under every key of its
+    chat, journaled, a fork inherits it). `mutate_belief` asks it first
+    (`forget.fact_kept_out`): any fact from that turn holding a chosen form,
+    in its subject, name or value, is not written; a turn number an undo
+    reused holds another question and is another turn. The turn itself stays when it holds the words
+    in a form not chosen. **Never a row of the forget ledger**: every reader
+    of that one takes a row for a forgotten turn, and the convergence
+    emptied the kept turn's other facts (the xhigh review's High 1). Every
+    reader of the ledger and of the keep-outs is declared in the gate, read
+    from source.
+  - **Every approval surface shows the forms, or refuses** (the xhigh
+    recheck, 2026-12-03: the terminal UI, `kazma ask` and ACP approved a
+    forget card showing the word alone, and a batch card's arguments name
+    only the tools). The web chat, the chat apps, the terminal UI, `kazma
+    ask` and ACP render the card's notes (the header names the text;
+    `card_notes.forget_card_fits` on each) and say what they showed
+    (`card_notes.forget_shown`); the fingerprint reaches the resume only
+    from that (`commitment.resume` `shown_forget`), so the graph asks again
+    when it is missing; the approve route and the ask resume refuse an
+    approval that did not show it (`card_notes.forget_not_shown`).
+    `forget_shown` reports a fingerprint only where a forget note of that
+    call draws it (`card_notes.forget_note_fingerprints`; the high review's
+    L4). On the web no client names a fingerprint (the high review, M1: any
+    signed-in client of the asker copied them from the pending list and
+    approved): the pending list issues a receipt where it delivers the forms
+    and examples (`kazma_ui.forget_receipt`: an HMAC, under a key the
+    process never writes, of the chat, the card's calls and fingerprints and
+    a digest of the session's credential), no pending item carries a
+    fingerprint, and `/api/approve` takes them from a receipt that matches
+    the live card, the chat and the session alone (`shown_by_receipt`). A
+    receipt proves the forms were delivered to that session, not that a
+    person read them; a card whose examples could not be read gets none.
+    The chat card's Approve waits for the receipt.
+    - Refused, the card stays pending: it is rebuilt with a new receipt, and
+      the turn is paused again.
+    - It is never stamped "error", which the server's "pending" cannot undo
+      (the recheck's Medium).
+    - It is never frozen at "Sending decision..." when the answer's view is
+      not interactive (the registry unread, or its kill-switch on). The card
+      is then rebuilt from its part as pending (the xhigh review's L2).
+    - A receipt sent that does not match the card now (the card was
+      refreshed, a restart made a new key, or the receipt was another
+      session's) is refused apart, as `forget_receipt_stale`: check the forms
+      here and approve again (L3). The refused receipt is dropped with the
+      refusal.
+    Every surface that carries a card carries its notes, their language and
+    the jail note:
+    - `card_notes.card_fields`: the live chat frame, the pending list and its
+      checkpoint fallback;
+    - on the page, `kazmaCardFields` (agentStore.js) at every site that
+      writes a card: the socket's two pause frames, the recovered card and
+      `_payloadFromGate`.
+    The live frame and those sites copied a fixed set of fields, so a forget
+    card drew no form and every approval of it was refused (found by
+    `tests/e2e/test_forget_card_stale_receipt.py`). Gates: every builder that
+    names who answers a card (`card_who`) carries `card_fields` of that card,
+    and every page site that writes a card's payload carries
+    `kazmaCardFields`.
+    The chat store and the turn journal keep each note as a reference
+    (`card_notes.cards_for_storage`): its code, and a forget's call and
+    fingerprint.
+    - The chat store writes it where it writes any chat
+      (`SessionManager._upsert_db`, and its spool).
+    - The journal keeps it after the gate view's stamp, so the views' payloads
+      hold no form either (the recheck of 6431a0629).
+    - A forget's forms and a repository's settings stay in the gate registry
+      alone, which `memory_stores` declares. The chat kept a third copy of the
+      forms that no forget reached (the xhigh review's section 15 I Low).
+    - Chats written before were rewritten once
+      (`session_manager._rewrite_card_notes`; the chat store alone writes
+      chats, `test_chat_saves_go_through_the_spool`). The past-chat search
+      reads a chat's whole stored text, so it found the forms there. Nothing
+      else reads a card from the chat store: `outside_source` and
+      `turn_reconcile` read tool and memory parts, and `history_import`
+      reads other assistants' exports.
+    - How the rewrite runs (the recheck of 2081c77fa; gates
+      `tests/test_chat_card_notes_rewrite.py` and, armed on Postgres,
+      `tests/test_pg_armed_flows.py`):
+      - It reads a batch of 200 past the last key (rowid; tenant and chat on
+        Postgres, through `install_statements`: every space's chats). It
+        writes a row only if the row still holds what was read, and it
+        counts only what a write changed (`RETURNING` on Postgres).
+      - It never touches a chat in hand. Replacing one under the store's
+        lock but not the chat's dropped a reply written meanwhile. The next
+        save of a chat stores references.
+      - The start (`store_card_notes_at_start`) runs it off the loop,
+        through the chat store only when this process built it. Otherwise
+        it runs on a connection of its own, so a server nobody opened a chat
+        on builds no store. `get_session_manager` builds the store once,
+        under a module lock.
+      - A database that is away is a WARNING and no try. A failure is tried
+        three times, a minute apart, then alerted
+        ("chat.card_notes_unrewritten" in the catalog). A store closing
+        mid-pass stops it, said, with no mark.
+      - The store's own mark ends it: the SQLite chat file's `user_version`
+        (`CARD_NOTES_VERSION`, declared in `store_registry.STORES`), and on
+        Postgres the settings row `CARD_NOTES_KEY` in the same database.
+        A restored file or dump brings back its own "not yet", so the
+        rewrite runs again. A mark in the data dir survived a restore, and
+        a sample of the newest chats could miss older ones for good (the
+        recheck of f14852a7d). The old data-dir file is removed at a start.
+      - A writer that brings chat rows in keeps the mark honest (the
+        recheck of aa691b366; `CHAT_ROW_WRITERS` in
+        `tests/test_chat_card_notes_rewrite.py`, with a control):
+        - `scripts/migrate_sqlite_to_postgres.py` clears the Postgres row
+          unless the file's `user_version` says its notes are references.
+          It is cleared first, in the chats' own transaction: cleared after
+          their commit, a stop in between left whole notes under the mark
+          (the recheck of 25b85517d; the statements' order is tested).
+        - A space brought in stores each chat's and spooled save's notes as
+          references (`space_move._ON_ARRIVAL`, `chat_rows_as_references`).
+        - The gate reads the SQLite chat table and the spool too
+          (`sessions`, `spool`; the recheck of 25b85517d). The spool is
+          given a chat as stored. The chat apps' routing table, also named
+          `sessions`, holds no messages.
+      - A chat that holds a card's notes and does not read as JSON was kept
+        in silence (the recheck of 25b85517d), then alerted at every start
+        for good: the store stayed unmarked (the recheck of 7edff6f32).
+        - The rewrite says each one (a WARNING) and counts it. It records
+          them beside the mark by space and chat id
+          (`card_notes.CHAT_NOTES_UNREADABLE_KEY`, an install setting) and
+          marks the store as done but for them.
+        - Each is alerted once ("chat.card_notes_unrewritten",
+          `card_notes.note_unreadable_chats`). The alert names the chats
+          and says what to do: the chat opens empty, so delete it from the
+          chat list, or restore it from a backup made before it broke.
+        - A start that reads the store again (a restore cleared its mark)
+          alerts only a chat not recorded before. One that finds none
+          clears the record.
+        - A space import that brings one in says it, records and alerts
+          it, chat row or spooled save alike; a chat file also loses its
+          `user_version` in the same transaction.
+      - A forget never reaches a data fence's own wording: the preamble
+        says "colleague" and "administrator", and a forget of "colleague"
+        reached every turn that pasted a page (`mention_match`, through
+        `prompt_fence.without_fence_wording`).
+        - Only Kazma's exact layout is a fence (`prompt_fence.fence_spans`):
+          the opening line, one of the preambles and the BEGIN line,
+          through the END line and closing tag. A tag a person typed, or
+          an answer quoting one, read loosely as a fence and hid every word
+          after it from a forget (the recheck of 25b85517d's High).
+        - It is the one reader of a fence (section 35; the recheck of
+          7edff6f32). `outside_fences`, `holds_fence`, `observation_text`,
+          the gateway's transcript strip (`prompt_fence.without_fences`)
+          and the Soul cut (`prompt_fence.whole_fences`) read through it;
+          they kept loose copies, and a typed tag hid a person's words
+          there. No other module reads a fence's markers.
+        - Both preambles a stored fence may hold are written out in the
+          gate: the July 2026 one (before 2026-09-12) and today's. Planted
+          away, every test passed.
+        - A fence cut off by a bounded read is one. Past its BEGIN line it
+          holds what follows. Inside its head, at any offset, it holds
+          nothing and runs to the end of the text, or through the line of
+          the mark the read wrote there. The marks are read from the
+          writers in the source (`prompt_fence._CUT_MARK_RE`): the tool
+          result bound, code_exec, the swarm, file_read, the sandbox,
+          research, Time Travel, a card, the git tools, a mail.
+        - Linear: an opening is read where it stands (40,000 typed opening
+          lines took 4 s).
+        - Blanked wording keeps its line breaks: the first word after a
+          BEGIN line still starts a line, so a form keeps its kind.
+        - Gates (`tests/test_memory_excerpt_quotation.py`): typed and
+          quoted tags in EN and AR, and a property over drawn tag-like text
+          and fences of either preamble (the person's words around it are
+          always found). `tests/test_fence_one_reader.py`: the reader
+          against an independent reference, linear time, both preambles,
+          every cut of each head with each writer's mark, every reader in
+          both directions, and no module but `prompt_fence` reading a
+          fence; each with a control.
+    The frame sent live carries the notes whole: a card shows its notes now,
+    never only after a second request (section 7; the recheck's Medium). A
+    card that holds references -- a reload, a replay, a recovered card --
+    draws them from the pending list. Until they are drawn its Approve waits,
+    and when they cannot be drawn it stays disabled and the card says why,
+    whatever the note's kind. A settled card in the history looks nothing up.
+    The approvals panel draws no
+    forms, offers Deny alone on a forget card and says to answer it in the
+    chat, and a refused forget is said, never read as answered (L3). Gate:
+    `tests/test_forget_card_every_surface.py` (every resume site read from
+    source passes what its surface reported showing -- `forget_shown`,
+    `shown_by_receipt` or a decision's `forget_shown` -- or only denies; the
+    card's own `forget_fingerprints`, the old bug, planted as the control; the
+    route through a TestClient: refused without the receipt or with another
+    session's, nothing claimed, resumed with it).
+  - **A shared space** (N32): someone who does not own it forgets only
+    their own messages and the facts filed under them or said by them; the
+    card says so.
+  - **Three letters or digits, read loosely, in either language**
+    (`forget.mention_too_short`): "عمر", "Ali", "Sam"; "فِي" is two.
+  Gate: `tests/test_forget_means_gone.py` (the review's probes both ways,
+  every missed form, a name and its fact alike in both languages, a
+  generated EN/AR table, the card on every surface with no memory's words,
+  the fingerprint and the asking again, one scan and no write, the search
+  fold raising while a forget reads with the readers enumerated from
+  source; negative controls: a substring forget, a stale approval run, a
+  first-match read, the keep-out missing, a reader of the search fold).
 - **Forget converges, and a restore does not undo it** (Memory audits
   M08/M10, 2026-10-13; `memory/forget_journal.py`). Every forget, keep-out,
   "remember again" and summary forget is appended to the forget journal
@@ -92,6 +372,22 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   failed (`forget_remote_pending`, also in the journal file). The writer's
   ledger check and insert are one `BEGIN IMMEDIATE`, and it pushes the row
   as it is now to the mirror and the remote index, never its arguments.
+  **One pass applies every pending entry, and no older copy of the journal
+  takes back a newer one** (2026-12): `apply_pending` tried 200 a pass, so a
+  restored copy answered with what the user had taken back for a 15-minute
+  pass per 200 forgets, and a universal restore or a migration import put
+  the backup's or bundle's journal in place, without every forget made since
+  -- the memory restored with it held those turns whole, and nothing said
+  so. Both now keep in the older journal what the one in place holds beyond
+  it (`forget_journal.keep_later_forgets`, asked through `backup.newer_kept`
+  for every store `store_registry` marks `newer_kept`), in order and with
+  their numbers when the copy is the journal's own beginning; the restore's
+  step "newer entries kept" and the import's report say how many, and a
+  journal that cannot be kept fails the restore and installs nothing in the
+  import. Gate: `tests/test_forget_journal_outlives_restores.py` (EN/AR
+  turns; the old pass limit, restore and import as negative controls; the
+  registry and the keepers both ways; every path that lays out or swaps
+  stores asks the keeper).
   Recovery and `scripts/scan_old_sessions.py` ask the ledger. The scan files
   a chat's facts in the chat's own space, under its speaker (2026-11-25: it
   put every space's under one `--tenant-id`, the owner's): the chats through
@@ -118,12 +414,208 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   changes) keep to it; `replay_rewind` binds `_TAKEN_BEFORE` as before. Gate:
   `tests/test_memory_undo_reuses_the_turn_number.py` (EN/AR, the real rewind;
   the pass by the number as the negative control).
+- **A turn is named by its question, never by its number alone** (2026-12).
+  A turn number counts the user messages of the list a writer holds: the
+  live writer counts the graph's state (trimmed, a continue message added,
+  a chat app's message of a file alone kept), turn reconcile the stored
+  chat, so one turn had two numbers and a number repeated in one chat. So:
+  - one key for "the same turn" (`limits.turn_key` / `question_key`): the
+    user's own words outside data fences and attachment stubs
+    (`own_words.message_words`); a web turn with a file held the fenced text
+    live and the stub in the chat store, and reconcile wrote an unstamped
+    second copy a forget did not name. Reconcile stamps a stored message
+    with a file stub `file` (`outside_source.turn_sources`).
+    `forget.question_shas` also names the key of a row from before;
+    compare a ledger hash only with `forget._names_question` / `held_question`;
+  - `refuses_write` refuses a forgotten question under ANY number of the
+    chat; with `asked` (how many times the chat asked it: the live writer
+    counts its conversation, reconcile the stored chat) it writes while
+    memory and the ledger hold fewer of it than that, so a question asked
+    again after its forget is remembered. Reconcile counts ledgered turns
+    as held (`_in_memory`);
+  - a fact, a note and a day's source keep their turn's question hash
+    (`forget.TURN_SHA`, from `mutate_belief(source_question=)`, else the
+    newest memory of the number); a forget of one turn spares the facts,
+    archived facts, notes, changes and remote vectors of the OTHER
+    remembered turns of its number (`_SPARED`: a row stamped with one of
+    their questions stays; any other row of the number goes, so a stamp
+    that names no remembered turn fails closed), and "forget where this
+    came from" takes only the turn that told the fact: two turns numbered 9
+    lost each other's facts. A row from before has no hash and goes by its
+    number.
+  This is the rule for a turn from before ids (below). Gates:
+  `tests/test_forget_one_turn_one_name.py` (each probe EN/AR, the count, a
+  row from before), `tests/test_forget_turn_identity_gates.py` (no hash
+  compared by one key; every take of one turn keeps to its question; each
+  with today's code as the control).
+- **A turn has an id, and memory and forgetting key on it** (2026-12;
+  `agent/turn_identity.py`). The question rule above
+  still lost a turn asked twice (the ledger counted questions, so reconcile
+  wrote the forgotten one back), took the facts of another turn of the same
+  number AND words, refused a later turn asking a forgotten question, and a
+  restore brought back a forgotten chat's turns the copy never held. Now:
+  - **Minted once, where a message is accepted.** The web chat and voice
+    mint it (the reply row's `turn_id` is the same value) and stamp their
+    stored user row and the graph's message; `task_driver.drive_turn`, the
+    one function that runs the graph, names any new turn that reaches it
+    without one (`open_turn`: a chat app, the CLI, A2A, a scheduled task).
+    It is `turn_uid` everywhere: the user message dict, the `turn_uid`
+    state field (`respond_node` puts it on `_post_turn_memory`), the stored
+    user row (the gateway's rows take it from the state's messages,
+    `_convert_messages_to_dicts`; the history, the trim's skeleton and the
+    web's hydrate keep it). Never `turn_id` (the reply row's and a log
+    line's). It never reaches a model: `llm_provider._chat_payload` strips
+    it (`without_uids`); Anthropic and Bedrock rebuild each message.
+  - **Every memory row of the turn carries it**: the episode
+    (`metadata.turn_uid`, and in its id: two turns of one number and words
+    were one id), facts (`mutate_belief(source_turn_uid=)`, also on their
+    `closed_by` and day sources), changes (`memory_changes.source_turn_uid`
+    and the new fact's), the memory tools' notes and facts (`_turn_uid`, the
+    newest user message with one), lessons (`source.turn_uid`), the deep
+    pass and reconcile's facts (from the episode), the queue's payload, a
+    tombstone and a forgotten fact's provenance. A Time Travel step holds it
+    in its state: a forget deletes every step holding the id too.
+  - **The ledger keys on it**: `memory_forgotten.turn_uid`, in its primary
+    key (`schema_v2._ledger_keyed_by_turn_uid` rebuilt an older ledger
+    once, rows kept with `''`). `refuses_write(turn_uid=)` refuses a turn
+    with an id by its id alone; one without (a stored row from before ids)
+    by the question rule against every row. Every writer of a ledger row
+    names the id: `forget_episode` (from the memory), `keep_turn_out` (the
+    running turn's), `set_chat_remembered` (each stored turn kept out),
+    `inherit_ledger` (a fork keeps the source's ids), a rewind (the old
+    state's messages), the journal and its replay (`Entry.turn_uid`).
+  - **A forget of a turn with an id takes by it alone** (`_OF_TURN`): its
+    memories, facts, archived facts, notes, changes, days, lessons and
+    remote vectors, whatever number each was written under, and nothing of
+    another turn; a take by number (a turn from before ids) leaves every
+    row that has an id (`_NO_UID_SQL`). `enforce_ledger` joins ids to ids,
+    and numbers and questions to rows with none.
+  - **Turn reconcile**: a stored turn with an id is in memory when memory or
+    the ledger holds the id (`_held_uids`); it is written with it. The
+    count by question is for stored turns without one, over the memories no
+    stored id claims. The past-chats search and recovery leave a forgotten
+    id out too.
+  - **A chat's past forgotten is every stored turn ledgered** (2026-12):
+    `forget_chat` reads the chat store's turns (id and question) before its
+    journal entry, ledgers them all and records them in the entry
+    (`forget_journal.chat_detail`); the replay ledgers them whether or not
+    the restored copy held their memories. It raises when the chat store
+    cannot be read.
+  Gates: `tests/test_forget_by_turn_identity.py` (each probe EN/AR, failing
+  on the question rule: a question asked twice, in the chat and a fork; the
+  same number and words; a later turn after a trim; a restore past the
+  race window; the ledger rebuild), `tests/test_turn_identity.py` (the
+  surfaces, the driver, the wire, the trim, the gateway's rows),
+  `tests/test_forget_turn_uid_gates.py` (every ledger row written with its
+  id, every ledger read and take of one turn names the id, every writer
+  call that hands memory a turn's number hands its id; each with the
+  question rule as the negative control).
+  - **The fact keep-outs of a forget by text key on it too** (2026-12):
+    `memory_fact_keepouts.turn_uid`, in its primary key
+    (`schema_v2._keepouts_keyed_by_turn_uid` rebuilt an older table once,
+    rows kept with `''`). `_keep_outs` writes the forgotten fact's own id
+    (an archived fact's copy's); the journal's entry and its replay carry
+    it (five items; an entry from before has four), and a fork inherits
+    it. `fact_kept_out(turn_uid=)`: a keep-out of that id holds the write
+    whatever number either was counted under, one of another id is another
+    turn's; a keep-out from before ids, and any keep-out asked by a write
+    with no id, go by number and question (such a turn may be one of them).
+    The old-session scan and the live cleanup script ask the ledger and the
+    fact writers by each stored turn's id like every writer (only the
+    benchmarks' synthetic turns are exempt). Gates: the turn-id gates read
+    the keep-outs as they read the ledger (rows written with the id, every
+    reader names it, `fact_kept_out` is a writer call that hands the id);
+    `tests/test_fact_keepouts_by_turn_id.py` (EN/AR: the kept turn under
+    another number, another turn of the same number and words, the replay,
+    a fork, the rebuild, the scan; the number rule for rows from before).
+- **A forget touches what is kept by chat only for its own space's chats**
+  (2026-12). The Time Travel steps, the task record and the memory queue
+  keep a chat by its id, and they acted on any id a caller handed them: a
+  member forgetting the owner's chat-app chat by its id (or a note filed
+  under it) deleted its steps, stopped and emptied its running task and
+  blanked its queued turn. Now each store holds its keys to the thread's
+  space itself, through one helper, `spaces.threads.keys_of_space`
+  (`thread_refusal` per key; the work's space is `acting_space`: the one a
+  forget names, else the bound one): `SnapshotStore.clear_threads`,
+  `delete_turns_from`, `delete_after`, `TaskLedgerStore.scrub_thread`,
+  `save` (a whole-row write), and the scrub entry point
+  `scrub_ledger_for_forget(tenant_id=)`; a forget by text's task records
+  are matched in its own space's rows and as the forget reads text
+  (`Needle.in_text`: the bare pattern missed a capital, a vowel mark or a
+  taa marbuta, and took forms not chosen). The memory queue keeps to the
+  tenant a queued turn's payload names (`_scrub_queue`, `_scrub_ops_ids`).
+  Every forget names its space to them (a journal replay binds nothing),
+  and reads only its own space's copies of a chat's ids
+  (`chat_history.ids_of(tenant_id=)`, `conversations_for(tenant_id=)`):
+  another space's chat under the same id adds none of its ids to the
+  answer. With Spaces off nothing is held back. Gates:
+  `tests/test_forget_store_space_gates.py` (every write of steps or a task
+  record by thread holds it, every queued-turn scrub keeps to its space,
+  every core call names its space, every forget reads its own space's keys;
+  each with yesterday's code planted as the control),
+  `tests/test_forget_stores_keep_to_their_space.py` (two spaces behind the
+  real tenant middleware: each store and forget path called as the other
+  space leaves the chat's step, task and queued turn; called as its own
+  space takes them; Spaces off as before).
+- **A forget reaches every task record, and its work stops** (2026-12).
+  A forget by text reads the task records whatever memory holds ("nothing
+  holds it" returned first, and the record kept the words). It reads each
+  record's words as written (`task_ledger.record_text`): decoded from its
+  JSON (a line break or a tab before a word was stored as `\n` and read as
+  a letter of it), every value an item and not prose (a finding that was
+  the name alone read as a sentence's start, a form no default forget
+  chose), Kazma's own codes (a step's id, kind, status) left out, and
+  `superseded_by` -- the first words of the message that replaced the task
+  -- read, and emptied by every scrub. A scrubbed record is a stopped task
+  and its work stops: each child run it still names as running is
+  cancelled on the loop it runs on (`task_stop.stop_children_soon`, never
+  waited for; a research session with nothing here is ended in its row).
+  A save the store refuses after a forget is said: the plan tool refuses
+  (`RefusedBeforeEffect`), and the task check ends without routing on the
+  copy it read (it put the forgotten goal back as the task note). Gate:
+  `tests/test_task_record_ends_with_its_chat.py` (each probe EN/AR; every
+  write that marks a record forgotten stops its work, every save of a
+  record reads its result, each with yesterday's code as the control).
+- **A fact forgotten by its id leaves every copy** (2026-12). "Forget this
+  fact" in chat (`memory_invalidate` with `forget_source_turn`) forgets the
+  fact itself whatever its turn (`forget.forget_fact`, journaled as a
+  forget by ids): it only ended a fact with no source turn, so its value,
+  vector, index words and audit rows stayed. The facts the convergence pass
+  sweeps late, a member's entry forgotten and old tombstones finished reach
+  the mirror, the remote vector index and the audit log after the commit
+  (`_facts_gone_everywhere`); each emptied the row alone. Gate:
+  `tests/test_forgotten_fact_leaves_every_copy.py` (every function of
+  `forget.py` that empties facts reaches them; every chat tool that forgets
+  a fact's turn forgets the fact; yesterday's code planted as the control).
+- **What a chat said while kept out stays out** (2026-12): "remember again"
+  writes a ledger row for every stored turn asked from the keep-out's time
+  to now before the whole-chat row goes (`set_chat_remembered`,
+  `_said_while_kept_out`; a replay uses the journal's time); reconcile wrote
+  them all back, facts and all.
+- **An approved forget by text keeps its turn out whatever words asked**
+  (2026-12): `memory_forget_mentions` runs only on an approved card, so its
+  turn is kept out without asking the phrase reader; the phrase reader
+  stays for `memory_invalidate` (the update-turn exception, finding 16).
+  Arabic requests are read by word shape (`forget_request`: the imperative
+  "انس" with its endings and objects, a request word then "you forget" or
+  "نسيان", erasing verbs and nouns with Kazma's memory named, "stop
+  remembering", "don't keep"), never a list of spellings; "لو سمحت" is
+  courtesy, not a hypothetical (`own_words`). Pairs in
+  `tests/test_paired_languages.py`.
 - **"Don't remember this chat"** is the whole-chat ledger row: the writer
   refuses its turns, the post-turn worker (`_run_turn_memory`) extracts no
   facts, the past-chats search skips the chat -- and reads other chats
   without their forgotten turns. Web: the chat's menu (Memory...); chat
   apps: `/memory off` / `/memory on`. Turning it off also forgets what the
-  chat left (`forget_past`).
+  chat left (`forget_past`). **A chat kept out recalls nothing** (2026-12;
+  live, such a chat still recalled, and a recalled page made its every
+  action ask): no recall note and no past chats' excerpt
+  (`graph_supervisor._chat_kept_out_of_memory`, off the loop; a keep-out
+  that cannot be read is taken as one), and `memory_search`,
+  `memory_read` and `memory_list` answer that memory is not read there
+  (`tool_builtins.memory._recall_kept_out`). The task record and the
+  Knowledge Library are the chat's own working state and stay. Gate:
+  `tests/test_outside_notes.py` (EN/AR, through the real supervisor node).
 - **What the agent stores with its memory tools belongs to the chat**
   (2026-09-27). `memory_store` and `memory_link_entities` name the chat and
   turn they run in (`tool_builtins/memory._chat_of_call`: the bound thread

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextvars import ContextVar, Token
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,44 @@ CHAT_REASONING_KEY = "agent.chat_reasoning"
 LEVELS = ("default", "off", "low", "high", "max")
 
 _warned: set[str] = set()
+
+#: The level this chat chose for this turn (the chat page's effort menu, the
+#: owner's UI note 3, 10 Dec): it wins over the install's setting for the
+#: turn's own calls. A ContextVar, like the turn's model pin
+#: (``runtime/turn_model.py``): ``asyncio.to_thread`` copies it to the read.
+_turn_level: ContextVar[str | None] = ContextVar("kazma_chat_reasoning_turn", default=None)
+
+
+def pin_chat_reasoning(raw: Any) -> Token[str | None] | None:
+    """Pin *raw* for this turn when it names a level; None (nothing pinned)
+    otherwise, so a missing or unknown value leaves the install's setting."""
+    level = parse_level(raw)
+    if level is None:
+        return None
+    return _turn_level.set(level)
+
+
+def reset_chat_reasoning(token: Token[str | None] | None) -> None:
+    """Undo :func:`pin_chat_reasoning`."""
+    if token is None:
+        return
+    try:
+        _turn_level.reset(token)
+    except ValueError:
+        # A token from another context: the turn's own context ends with it.
+        logger.debug("[chat_reasoning] pin reset from another context")
+
+
+def chat_levels(base_url: str) -> list[str]:
+    """The levels a chat can choose for a provider at *base_url*: all of
+    them for DeepSeek's own API, Default and Off for Qwen on Model Studio,
+    none elsewhere (the effort menu is then not shown)."""
+    takes = levels_taken(base_url)
+    if takes == "all":
+        return list(LEVELS)
+    if takes == "off_only":
+        return ["default", "off"]
+    return []
 
 
 def parse_level(raw: Any) -> str | None:
@@ -55,6 +94,9 @@ def _chat_reasoning_level() -> str:
     A value the page could not have saved is said once and read as
     ``default``: the provider's own choice, never a guess.
     """
+    pinned = _turn_level.get()
+    if pinned:
+        return pinned
     from kazma_core.config_store import get_config_store
 
     raw = get_config_store().get(CHAT_REASONING_KEY, "default")
@@ -100,3 +142,22 @@ async def chat_reasoning_kwargs(client: Any) -> dict[str, Any]:
     """The chat level's keyword for a model call on *client*, read off the loop."""
     level = await asyncio.to_thread(_chat_reasoning_level)
     return _reasoning_kwargs_for(client, level)
+
+
+def _nudge_level(level: str) -> str:
+    """The level for a long task's nudge hop: the chat level turned down,
+    never up and never into another mode (spec 4.2).
+
+    ``off`` stays off and ``default`` stays the provider's choice; ``high``
+    and ``max`` go to ``low``. A fixed ``low`` turned DeepSeek's thinking ON
+    in a turn that ran with it off, and DeepSeek then refused the call: the
+    turn's earlier answers carried no reasoning to pass back (live burn-in,
+    2026-12-08).
+    """
+    return "low" if level in ("high", "max") else level
+
+
+async def nudge_reasoning_kwargs(client: Any) -> dict[str, Any]:
+    """The nudge hop's keyword for a model call on *client* (``_nudge_level``)."""
+    level = await asyncio.to_thread(_chat_reasoning_level)
+    return _reasoning_kwargs_for(client, _nudge_level(level))

@@ -291,6 +291,12 @@ Out-of-band signals to a **running** turn. These intercept *before* the
 in-flight turn's lock, so they take effect immediately rather than queuing
 behind it. Available on every platform (Web, Telegram, Discord, Slack).
 
+A plain message you send while a task runs is added to it too ("Added to the
+running task."). That needs a turn still working on the task. If the turn
+running it has stopped -- Kazma restarted, or the turn was cut off -- your
+message is answered as a new one, and the answer starts with a line saying the
+earlier task was ended and how many of its steps were done.
+
 ### `/steer` (soft)
 
 Adds extra context to the running task. The text is folded into the agent's
@@ -415,9 +421,11 @@ refuses catastrophic commands. It does not raise the tool-round budget —
 
 ### `/long yolo` and `/unrestricted`
 
-`/long yolo` is the research budget **and** YOLO. `/unrestricted` is the
-mission budget and YOLO — full power for this chat — until
-`/unrestricted off`.
+`/long yolo` is the Long budget **and** YOLO. `/unrestricted` is the
+Unrestricted budget and YOLO. That YOLO grant lasts the task's active
+time (Long 6 hours, Unrestricted 12 hours, unless the budget is changed),
+not `/yolo`'s one hour, and the reply says how long. `/unrestricted off`
+returns to Standard and turns YOLO off.
 
 **Usage:**
 ```
@@ -630,10 +638,10 @@ Lists all available commands grouped by category.
 • `/runs` — Running work: what is stalled, failed or waiting for you (`/runs all`, `/runs show <id>`, `/runs act <incident> <action>`)
 
 ⚡ *Capacity & YOLO*
-• `/long on` · `/long mission` (`/mission`) — raise tool-round budget (HITL stays on)
-• `/yolo` — skip danger-tool approvals (does **not** raise the budget)
-• `/long yolo` — research budget **and** YOLO
-• `/unrestricted` — mission + YOLO (full power this chat)
+• `/long` · `/long on` · `/long mission` (`/mission`) — Long budget for the next task (approvals stay on)
+• `/yolo` — skip danger-tool approvals (does **not** change the task preset)
+• `/long yolo` — Long budget **and** YOLO
+• `/unrestricted` — Unrestricted budget and YOLO
 • `/long off` · `/yolo off` · `/unrestricted off`
 
 📋 *Plan mode*
@@ -763,8 +771,8 @@ admin-only.
 
 Reports how many facts Kazma holds for you and whether it remembers this
 chat. `/memory off` keeps this chat out of memory from now on and forgets
-what it left there; `/memory on` lets new messages back in (what was
-forgotten stays forgotten).
+what it left there; Kazma recalls no memories in it either. `/memory on`
+lets new messages back in (what was forgotten stays forgotten).
 
 `/memory changes` lists the changes to facts you told Kazma, each with a
 short id: one Kazma made from your later words, which `/memory undo <id>`
@@ -817,8 +825,10 @@ ledger (`llm_calls.db`).
 
 ### `/report` {#report}
 
-Reports a problem to Kazma's makers, the same report as the web app's `?`
+Reports a problem to Kazma's developers, the same report as the web app's `?`
 beside the bell and `kazma report` (`kazma_core/support/problem_report.py`).
+After `/report send` the reply says where it went and gives its number, in
+the language of your words.
 
 **Usage:**
 ```

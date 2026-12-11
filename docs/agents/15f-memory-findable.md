@@ -209,7 +209,9 @@ came up short, and archiving had erased 76 memories.
   deep pass queued (`micro_consolidation`, at most `_DEEP_PER_PASS` = 60 a
   pass) -- at the turn's own time (§15H; a rowid cursor, `facts_after`).
   Repeated questions are counted, erased-row stubs count as present, and the
-  cursor passes only settled sessions. On live it found 1,004 of 1,174 chat
+  cursor passes only settled sessions. A stored turn with an id
+  (`agent/turn_identity.py`, 2026-12) is present when memory or the forget
+  ledger holds its id, and is written with it (§15 I). On live it found 1,004 of 1,174 chat
   turns missing. **The cursors live in `memory_state.db`**
   (`memory_reconcile_state`, `turn_reconcile.read_state`, 2026-10-14): in
   the settings store a restored older memory database met a cursor already

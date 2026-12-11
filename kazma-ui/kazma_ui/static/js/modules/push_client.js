@@ -45,7 +45,11 @@ window.KazmaPushClient = (function() {
         .catch(function() { return null; });
       if (!info || !info.available || !info.public_key) return;
 
-      const reg = await navigator.serviceWorker.register('/sw.js');
+      // The page's one registration (base.html): a second register() here
+      // asked again, and said its failure again, on every page.
+      const reg = typeof window.kazmaServiceWorker === 'function'
+        ? await window.kazmaServiceWorker() : null;
+      if (!reg) return;
       await navigator.serviceWorker.ready;
       const existing = await reg.pushManager.getSubscription();
       const sub = existing || await reg.pushManager.subscribe({

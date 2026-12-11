@@ -150,7 +150,7 @@ def test_approved_tools_actually_execute(harness: Harness) -> None:
     module-scoped harness's shared directory. Not the approve guard —
     it failed identically with ``KAZMA_GATE_REGISTRY=0``.)
     """
-    script = four_gate_script(harness.data_dir)
+    script = four_gate_script(harness.workspace)
     target = script.steps[0].args["path"]
     run = drive_turn(
         harness,
@@ -164,16 +164,16 @@ def test_approved_tools_actually_execute(harness: Harness) -> None:
         f"the approved file_write never ran: {target} does not exist. "
         "What IS under the isolated tree: "
         + repr(sorted(
-            os.path.relpath(os.path.join(r, f), harness.data_dir)
-            for r, _d, fs in os.walk(harness.data_dir) for f in fs
+            os.path.relpath(os.path.join(r, f), harness.workspace)
+            for r, _d, fs in os.walk(harness.workspace) for f in fs
         )[:40])
     )
     assert os.path.getsize(target) > 0, (
         f"{target} was created empty; the write was announced but the "
         "content never landed"
     )
-    assert os.path.isfile(os.path.join(harness.data_dir, "src", "index.js"))
-    assert not os.path.exists(os.path.join(harness.data_dir, "src", "old.js"))
+    assert os.path.isfile(os.path.join(harness.workspace, "src", "index.js"))
+    assert not os.path.exists(os.path.join(harness.workspace, "src", "old.js"))
 
 
 def test_failed_mutator_stops_before_followup_fixture_actions(
@@ -200,7 +200,7 @@ def test_failed_mutator_stops_before_followup_fixture_actions(
     assert run.finished
     assert "effects are unknown" in run.final_answer()
     assert "Scaffold ready" not in run.final_answer()
-    assert not os.path.exists(os.path.join(harness.data_dir, "src", "index.js"))
+    assert not os.path.exists(os.path.join(harness.workspace, "src", "index.js"))
 
 
 def test_persisted_row_carries_the_protocol_contract(harness: Harness) -> None:

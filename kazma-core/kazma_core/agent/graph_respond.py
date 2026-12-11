@@ -36,6 +36,8 @@ async def _ledger_synthesis_call(
     from kazma_core.observability.llm_ledger import (
         answered_with_own_key,
         arecord_llm_call,
+        generation_ms_of,
+        generation_tokens_of,
         provider_of,
     )
 
@@ -55,6 +57,8 @@ async def _ledger_synthesis_call(
         status="ok",
         priced=bool(getattr(resp, "cost_known", True)),
         own_key=answered_with_own_key(resp),
+        generation_ms=generation_ms_of(resp),
+        generation_tokens=generation_tokens_of(resp),
     )
 
 from kazma_core.spaces.scope import bound_asker, space_of_state
@@ -141,6 +145,80 @@ def _partial_notice(
     cause, remedy = _stop_cause(state, max_hit=max_hit, junk_final=junk_final)
     summary = f", and {summary}" if summary else ""
     return f"⚠️ Partial result: {cause}{summary}. {_what_ran(state, messages)} {remedy}"
+
+
+async def _apply_task_runtime_reply(state: SupervisorState, messages: list[dict[str, Any]]) -> None:
+    """Apply Spec 4.2/5 terminal reply rules (stopped summary / unpriced note) in place.
+
+    Only for a task that is this turn's (``turn_tasks``): one it saw running
+    or waiting. The chat's latest record was read at the end of every turn,
+    and a task stopped in an earlier turn put its summary in place of the
+    answer of every later, unrelated one (2026-12). A task this turn's
+    opening ended because no turn drove it any more is said in one plain
+    line before the answer, which stays the turn's own.
+    """
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled as _rt_on
+
+    if not (await asyncio.to_thread(_rt_on)):
+        return
+    tid = str(state.get("thread_id") or "").strip()
+    if not tid:
+        return
+    from kazma_core.agent.plan_fence import latest_person_text
+    from kazma_core.agent.turn_tasks import ended_notice, ended_this_turn, live_this_turn
+
+    live, ended = live_this_turn(state), ended_this_turn(state)
+    user_txt = latest_person_text(messages)
+    if live:
+        await _say_this_turns_task(tid, live, messages, user_txt)
+    for gone in ended:
+        notice = ended_notice(gone, user_txt)
+        if messages and messages[-1].get("role") == "assistant":
+            prev = str(messages[-1].get("content") or "").strip()
+            messages[-1] = {**messages[-1], "content": f"{notice}\n\n{prev}" if prev else notice}
+        else:
+            messages.append({"role": "assistant", "content": notice})
+
+
+async def _say_this_turns_task(tid: str, live: set[str], messages: list[dict[str, Any]], user_txt: str) -> None:
+    """The stopped summary (in place of the model's claim) or the unpriced
+    note, for the chat's latest task when it is one this turn saw live."""
+    from kazma_core.agent.task_check import (
+        format_stopped_task_summary,
+        format_unpriced_calls_note,
+    )
+    from kazma_core.agent.task_ledger import get_ledger_store
+
+    def _load_latest_task_ledger():
+        st = get_ledger_store()
+        cur = st.active_for(tid)
+        if cur is not None:
+            return cur
+        hist = st.history(tid, limit=1)
+        return hist[0] if hist else None
+
+    led = await asyncio.to_thread(_load_latest_task_ledger)
+    if led is None or not led.task_id or led.task_id not in live:
+        return
+    if led.task_state == "stopped":
+        summary = format_stopped_task_summary(led, user_text=user_txt)
+        if messages and messages[-1].get("role") == "assistant":
+            messages[-1] = {**messages[-1], "content": summary}
+        else:
+            messages.append({"role": "assistant", "content": summary})
+    elif led.task_state == "done":
+        unpriced_note = format_unpriced_calls_note(led, user_text=user_txt)
+        if not unpriced_note:
+            return
+        if messages and messages[-1].get("role") == "assistant":
+            prev = str(messages[-1].get("content") or "").strip()
+            if unpriced_note not in prev:
+                messages[-1] = {
+                    **messages[-1],
+                    "content": f"{prev}\n\n{unpriced_note}" if prev else unpriced_note,
+                }
+        else:
+            messages.append({"role": "assistant", "content": unpriced_note})
 
 
 async def respond_node(state: SupervisorState, llm: Any = None) -> dict[str, Any]:
@@ -315,6 +393,7 @@ async def respond_node(state: SupervisorState, llm: Any = None) -> dict[str, Any
                 _synth_started = time.monotonic()
                 _resp = await invoke_llm_chat(
                     _llm, with_source_grounding(pruned_for_synth + [_wrap_msg]), tools=None,
+                    thread_id=str(state.get("thread_id") or ""),
                     **(await chat_reasoning_kwargs(_llm)),
                 )
                 await _ledger_synthesis_call(
@@ -388,6 +467,10 @@ async def respond_node(state: SupervisorState, llm: Any = None) -> dict[str, Any
             summary="no clean final answer could be written",
         )})
 
+    # Spec section 4.2 & 5: stopped task gets honest summary (replacing model's
+    # completion claim); done task appends unpriced-calls note when applicable.
+    await _apply_task_runtime_reply(state, messages)
+
     # Un-glue ```plan fences on the terminal assistant message so Telegram /
     # SSE / WS / session reload never hide the answer inside an unclosed
     # CommonMark code block (````Saved.`` incident, 2026-08-26).
@@ -445,6 +528,9 @@ async def respond_node(state: SupervisorState, llm: Any = None) -> dict[str, Any
         "_post_turn_memory": {
             "session_id": state.get("thread_id"),
             "turn": user_turn_index(messages),
+            # Which turn it is, whatever the lists count: every memory
+            # row of the turn carries it, and the forget ledger names it.
+            "turn_uid": str(state.get("turn_uid") or ""),
             # The turn's space (the bound scope's once Spaces is enforced:
             # a checkpoint from before may hold another value).
             "tenant_id": space_of_state(state),

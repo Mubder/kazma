@@ -88,7 +88,7 @@ _BLOCKED_IMPORT_ROOTS: frozenset[str] = frozenset({
     "importlib", "runpy", "code", "codeop", "builtins",
     "pickle", "marshal", "shelve", "sqlite3",
     # What those are built on: the same functions under another name
-    # (review of the install block, 2026-12-02, H2: ``import nt`` ran
+    # (review of the install block, 2026-12-02: ``import nt`` ran
     # nt.system and nt.replace, ``_winapi.CreateProcess`` a program,
     # ``_io.FileIO`` wrote). tests/test_install_edits_refused.py reads every
     # private or system module a blocked module imports and fails on one
@@ -98,6 +98,10 @@ _BLOCKED_IMPORT_ROOTS: frozenset[str] = frozenset({
     "_pickle", "_sqlite3", "_multiprocessing", "_posixshmem", "_socket", "_ssl",
     "_xxsubinterpreters", "_xxinterpchannels", "_interpreters", "_testcapi",
     "_testinternalcapi",
+    # Shipped modules that write files or start programs through C with no
+    # audit event (Tcl's open and exec, an MSI database), and the one that
+    # opens a file by a pipe's door (the guard holds its own copy).
+    "tkinter", "_tkinter", "_msi", "_overlapped",
     # The path modules and glob hand out ``os`` itself (``glob.os.system``).
     "posixpath", "ntpath", "genericpath", "glob",
 })
@@ -128,8 +132,16 @@ _NETWORK_IMPORT_ROOTS: frozenset[str] = frozenset({
 })
 
 
-def _blocked_roots(network: bool) -> frozenset[str]:
-    return _BLOCKED_IMPORT_ROOTS - _NETWORK_IMPORT_ROOTS if network else _BLOCKED_IMPORT_ROOTS
+#: What a snippet held to a container may import that the host's runner
+#: blocks: ``glob`` hands out ``os``, an escape on the host only; in a
+#: container the host's install is out of reach, and it is how a person's
+#: code lists its workspace.
+_CONTAINER_IMPORT_ROOTS: frozenset[str] = frozenset({"glob"})
+
+
+def _blocked_roots(network: bool, container: bool = False) -> frozenset[str]:
+    blocked = _BLOCKED_IMPORT_ROOTS - _NETWORK_IMPORT_ROOTS if network else _BLOCKED_IMPORT_ROOTS
+    return blocked - _CONTAINER_IMPORT_ROOTS if container else blocked
 
 
 #: Builtins the snippet may not call itself: the import blocklist is worthless
@@ -202,23 +214,26 @@ exec(_snippet_code, _snippet_globals)
 '''
 
 
-def _build_sandbox_script(code: str, *, network: bool = False, guard: str = "") -> str:
+def _build_sandbox_script(code: str, *, network: bool = False, guard: str = "",
+                          container: bool = False) -> str:
     """The file ``python_exec`` runs: the runner with *code* embedded.
     *network*: the person's code may use the network (Spaces S4-05b), so the
     network modules are not blocked. *guard*: the install guard's boot
     (``safety/install_guard_boot``), first thing, for a run on the host.
+    *container*: the run is held to a container (:data:`_CONTAINER_IMPORT_ROOTS`).
 
     Tracebacks name ``snippet.py`` with the snippet's own line numbers.
     """
     return _SANDBOX_RUNNER.format(
         guard=guard,
-        blocked=sorted(_blocked_roots(network)),
+        blocked=sorted(_blocked_roots(network, container)),
         blocked_calls=_BLOCKED_BUILTINS,
         source=code,
     )
 
 
-def sandbox_refusal(code: str, *, network: bool | None = None) -> str | None:
+def sandbox_refusal(code: str, *, network: bool | None = None,
+                    container: bool | None = None) -> str | None:
     """Why the sandbox would refuse *code*, or None. *network*: whether the
     person's code may use the network (Spaces S4-05b; None reads it for the
     work running now -- the identity store, so off the loop).
@@ -236,11 +251,14 @@ def sandbox_refusal(code: str, *, network: bool | None = None) -> str | None:
         tree = ast.parse(code)
     except SyntaxError:
         return None  # the run reports the syntax error itself
-    if network is None:
+    if network is None or container is None:
         from kazma_core.spaces.member_code import code_rule
 
-        network = code_rule().network
-    blocked = _blocked_roots(network)
+        rule = code_rule()
+        network = rule.network if network is None else network
+        if container is None:
+            container = rule.container_only or use_docker_jail()
+    blocked = _blocked_roots(network, container)
     imports: list[str] = []
     calls: list[str] = []
     for node in ast.walk(tree):
@@ -1025,7 +1043,7 @@ async def _run_on_host(code: str, code_file: Path, tmp_dir: str, timeout: int) -
     read a path in Kazma's install, then run with the install guard in its
     process (``safety/install_guard``, strict: what the text cannot see -- a
     path built at runtime, a process, a native call -- is refused as it
-    happens; review of the install block's follow-ups, H4)."""
+    happens; review of the install block's follow-ups)."""
     from kazma_core.safety.install_guard_boot import guard_bootstrap, guard_spec
 
     await _refuse_host_install_write(code)
@@ -1112,7 +1130,10 @@ async def python_exec(code: str, timeout: int = DEFAULT_TIMEOUT) -> str:
     try:
         # The runner with the snippet embedded (its blocklist applies inside
         # Docker too, where it is belt-and-braces).
-        await asyncio.to_thread(code_file.write_text, _build_sandbox_script(code, network=network),
+        # Built for the container; a fall-back to the host builds its own,
+        # with the host's list and the install guard.
+        await asyncio.to_thread(code_file.write_text,
+                                _build_sandbox_script(code, network=network, container=True),
                                 encoding="utf-8")
         no_local = await asyncio.to_thread(local_exec_forbidden)
 

@@ -25,8 +25,18 @@ Who answers a card asked for *asker* in *space*:
 * a card that names no asker (work no person asked for, a card from before
   Spaces) is answered by the space's owners.
 
+Nobody who may no longer act is asked (2026-12: a disabled account still got
+the cards and their pushes): a disabled approver or owner is skipped, and the
+admin answers when none is left; an asker who was taken out of the space or
+disabled (``identity._acts_in``) does not answer their own card -- the admin
+sees it.
+
 Answering a card for someone never makes their turn yours: the resumed turn
-runs as its asker (``kazma_ui.routes_direct.misc``), whoever pressed.
+runs as its asker (``kazma_ui.routes_direct.misc``), whoever pressed. So a
+card whose asker may no longer act in its space is answered by nobody
+(:func:`resume_refusal`, ``asker_left``; 2026-12: the admin's Approve
+resumed the turn as the departed person, every tool refused and every model
+call made): Kazma closes it as denied, and nothing of it runs.
 
 Nothing here acts unless Spaces is enforced. Blocking (the identity store):
 async callers use ``asyncio.to_thread``.
@@ -43,6 +53,7 @@ from kazma_core.spaces.scope import OWNER_SPACE_ID, bound_asker, spaces_enforced
 __all__ = [
     "APPROVERS_DECIDE",
     "APPROVERS_POLICY",
+    "ASKER_LEFT",
     "IDENTITY_UNAVAILABLE",
     "NOT_YOURS",
     "Answerers",
@@ -50,6 +61,7 @@ __all__ = [
     "approvers_now",
     "card_fields",
     "own_click_refusal",
+    "resume_refusal",
     "standing_grant_refusal",
     "tool_names",
 ]
@@ -64,6 +76,9 @@ IDENTITY_UNAVAILABLE = "identity_unavailable"
 #: The refusal code for a person whose cards go to approvers asking to skip
 #: their own cards (N4).
 APPROVERS_DECIDE = "approvers_decide"
+#: The refusal code for an answer to a card whose asker may no longer act in
+#: its space (2026-12): nobody's answer resumes it; Kazma closes it as denied.
+ASKER_LEFT = "asker_left"
 
 
 @dataclass(frozen=True)
@@ -99,12 +114,23 @@ def _always_ask(names: Iterable[str]) -> bool:
     return any(name in ALWAYS_ASK_TOOLS for name in names)
 
 
+def _own_memory(names: Iterable[str]) -> bool:
+    """A card about the asker's own memory among *names*
+    (``call_preflight.OWN_MEMORY_ASKS``): it shows what their memories say,
+    so it stays theirs -- neither N21's admin nor N4's approvers answer it."""
+    from kazma_core.safety.call_preflight import OWN_MEMORY_ASKS
+
+    return any(name in OWN_MEMORY_ASKS for name in names)
+
+
 def _admin_of(registry: dict[str, Any]) -> str:
-    from kazma_core.spaces.identity import _is_admin_account
+    """The admin who answers, an enabled one (the owner, who cannot be
+    disabled, at the latest)."""
+    from kazma_core.spaces.identity import _enabled_account, _is_admin_account
     from kazma_core.spaces.scope import OWNER_ACCOUNT_ID
 
     for account_id, account in (registry.get("accounts") or {}).items():
-        if isinstance(account, dict) and _is_admin_account(account):
+        if isinstance(account, dict) and _is_admin_account(account) and _enabled_account(registry, account_id):
             return str(account_id)
     return OWNER_ACCOUNT_ID
 
@@ -132,10 +158,26 @@ def _approvers(registry: dict[str, Any], account_id: str) -> tuple[str, ...]:
         str(a) for a in raw if str(a or "") in accounts and str(a) != account_id))
 
 
+def _answering_approvers(registry: dict[str, Any], account_id: str) -> tuple[str, ...]:
+    """Who answers in *account_id*'s place now (N4): their approvers who are
+    enabled, else the admin when every one is disabled (2026-12: a disabled
+    approver was still sent the cards); empty when none is set."""
+    from kazma_core.spaces.identity import _enabled_account
+
+    set_ = _approvers(registry, account_id)
+    if not set_:
+        return ()
+    return tuple(a for a in set_ if _enabled_account(registry, a)) or (_admin_of(registry),)
+
+
 def _space_owners(registry: dict[str, Any], space_id: str) -> tuple[str, ...]:
+    """The space's owners who may act in it (a disabled one is skipped)."""
+    from kazma_core.spaces.identity import _acts_in
+
     return tuple(dict.fromkeys(
         str(m.get("account")) for m in registry.get("memberships") or ()
-        if isinstance(m, dict) and m.get("space") == space_id and m.get("role") == "owner"))
+        if isinstance(m, dict) and m.get("space") == space_id and m.get("role") == "owner"
+        and _acts_in(registry, str(m.get("account")), space_id)))
 
 
 def _name(registry: dict[str, Any], account_id: str) -> str:
@@ -147,7 +189,7 @@ def _answerers(space_id: str, asker: str | None, tools: Iterable[str] = ()) -> A
     """Who may answer a card *asker* is asked in *space_id* about *tools*
     (the module's rules). Reads the identity store whether or not Spaces is
     enforced; raises ``IdentityUnavailable`` when it cannot answer."""
-    from kazma_core.spaces.identity import read_registry
+    from kazma_core.spaces.identity import _acts_in, read_registry
 
     registry = read_registry()
     space = str(space_id or "") or OWNER_SPACE_ID
@@ -159,12 +201,19 @@ def _answerers(space_id: str, asker: str | None, tools: Iterable[str] = ()) -> A
         admin = _admin_of(registry)
         shared_host = (space != OWNER_SPACE_ID
                        and ((registry.get("spaces") or {}).get(space) or {}).get("kind") == "host")
-        if shared_host and who != admin and _always_ask(names) and _holds_development(registry, who):
+        if (shared_host and who != admin and _always_ask(names) and _holds_development(registry, who)
+                and not _own_memory(names)):
             ordered, why = (admin,), "admin"
-        elif approvers := _approvers(registry, who):
-            ordered, why = approvers, "approvers"
-        else:
+        elif (approvers := _answering_approvers(registry, who)) and not _own_memory(names):
+            # The admin, when every approver set is disabled.
+            ordered = approvers
+            why = "approvers" if set(approvers) <= set(_approvers(registry, who)) else "admin"
+        elif _acts_in(registry, who, space):
             ordered, why = (who,), "asker"
+        else:
+            # The asker may no longer act here (taken out, disabled; 2026-12):
+            # their card is the admin's to end, never theirs to answer.
+            ordered, why = (admin,), "admin"
     else:
         ordered, why = _space_owners(registry, space) or (_admin_of(registry),), "space_owners"
     return Answerers(accounts=frozenset(ordered), why=why,
@@ -190,6 +239,28 @@ def answer_refusal(space_id: str, asker: str | None, tools: Iterable[str] = (), 
     except IdentityUnavailable:
         return IDENTITY_UNAVAILABLE
     return None if person in found.accounts else NOT_YOURS
+
+
+def resume_refusal(space_id: str, asker: str | None) -> str | None:
+    """Why no person's answer -- Approve or Deny, the admin's included -- may
+    be carried out on a card *asker* is asked in *space_id*, or None when it
+    may: ``asker_left`` when the asker may no longer act there (taken out,
+    left, disabled, deleted, or the space being erased:
+    ``identity.asker_left``, the one rule), so answering it would resume
+    their turn as them (2026-12: the admin's Approve did, its tools refused
+    and its model calls made); ``identity_unavailable`` when the identity
+    store cannot be read (never a resume on a guess). Such a card is closed
+    by Kazma as denied (``kazma_ui.departed_cards``). None always while the
+    install does not enforce Spaces, and for a card that names no person.
+    Blocking (the identity store)."""
+    if not spaces_enforced() or not asker:
+        return None
+    from kazma_core.spaces.identity import IdentityUnavailable, asker_left
+
+    try:
+        return ASKER_LEFT if asker_left(str(space_id or "") or OWNER_SPACE_ID, str(asker)) else None
+    except IdentityUnavailable:
+        return IDENTITY_UNAVAILABLE
 
 
 def card_fields(space_id: str, asker: str | None, tools: Iterable[str] = ()) -> dict[str, Any]:
@@ -255,10 +326,10 @@ def own_click_refusal(lang: str = "en") -> str | None:
     from kazma_core.spaces.identity import read_registry
 
     registry = read_registry()
-    approvers = _approvers(registry, who)
+    approvers = _answering_approvers(registry, who)
     if not approvers:
         return None
-    names = "، ".join(_name(registry, a) for a in approvers) if lang == "ar" else ", ".join(
+    names ="، ".join(_name(registry, a) for a in approvers) if lang == "ar" else ", ".join(
         _name(registry, a) for a in approvers)
     if lang == "ar":
         return (f"منشوراتك على X تحتاج موافقة {names}: اطلب من Kazma في المحادثة أن ينشر أو يحذف، "
@@ -286,7 +357,7 @@ def approvers_now(person: str | None = None) -> frozenset[str] | None:
         registry = read_registry()
     except IdentityUnavailable:
         return frozenset()
-    found = _approvers(registry, who)
+    found = _answering_approvers(registry, who)
     return frozenset(found) if found else None
 
 

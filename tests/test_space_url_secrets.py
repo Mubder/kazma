@@ -27,12 +27,12 @@ PASSWORD = "Pa55-" + uuid.uuid4().hex[:10]
 
 
 def test_a_spaces_url_password_goes_under_the_spaces_name() -> None:
-    from kazma_core.config_store import _secret_vault_name
+    from kazma_core.config_store import _vault_entry_for
 
     url = f"https://user:{PASSWORD}@mirror.example/x"
-    assert _secret_vault_name("tenant.s1.web.mirror_url", url) == "cfg:tenant.s1.web.mirror_url"
+    assert _vault_entry_for("tenant.s1.web.mirror_url", url) == "cfg:tenant.s1.web.mirror_url"
     # The install's own settings keep their install-wide name.
-    assert _secret_vault_name("web.searxng_url", url) == "cfg-url:web.searxng_url"
+    assert _vault_entry_for("web.searxng_url", url) == "cfg-url:web.searxng_url"
 
 
 def test_every_spelling_of_a_spaces_setting_secret_is_that_spaces() -> None:

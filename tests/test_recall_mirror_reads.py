@@ -325,6 +325,30 @@ def test_nothing_found_with_the_mirror_unread_is_no_failure(local: sqlite3.Conne
     assert (MIRROR_UNREAD[1:] in out) is mirror_unread, out
 
 
+@pytest.mark.parametrize(("query", "unread", "whole"), [
+    (QUESTION, "could not be read just now", "searched in full"),
+    ("متى ينتهي جوازي", "تعذّرت الآن قراءة الذكريات التي كتبتها تثبيتات Kazma الأخرى", "بُحث في ذكريات هذا التثبيت كلها"),
+])
+def test_the_mirrors_sentence_is_in_the_questions_language(local: sqlite3.Connection,
+                                                          monkeypatch: pytest.MonkeyPatch, query: str,
+                                                          unread: str, whole: str) -> None:
+    """The mirror's sentence was English whatever the question (the recheck
+    of 2081c77fa): it is in the question's language, like the other notes,
+    "searched in full" only when it was."""
+    from kazma_core.memory.recall import RecallHit, RecallResult
+
+    hit = RecallHit(id="e_local", content="Passport renewal: valid until March 2031", score=0.9,
+                    kind="episode", source="local", metadata={})
+    for degraded in (None, _EMBEDDER_DOWN):
+        monkeypatch.setattr("kazma_core.memory.recall._recall",
+                            lambda *a, _d=degraded, **k: RecallResult(beliefs=[], episodes=[hit], degraded=_d,
+                                                                      mirror_unread=True))
+        out = _memory_search(query)
+        assert unread in out and (whole in out) is (degraded is None), out
+    other = "could not be read just now" if unread != "could not be read just now" else "تعذّرت الآن قراءة"
+    assert other not in out, out
+
+
 def test_the_turn_note_and_the_quality_records_leave_the_mirror_out() -> None:
     """M1: the per-turn note told the model "keyword matches only", and the
     quality page counted the recall as degraded, for an unread mirror."""

@@ -176,7 +176,7 @@ async def test_approval_command_cannot_mint_its_own_owner(monkeypatch):
     "/long yolo on", "long yolo research\nRun a task",
 ])
 async def test_non_admin_cannot_enable_yolo_through_early_handler(monkeypatch, text):
-    from kazma_core.agent.long_task import is_long_task_active
+    from kazma_core.agent.task_preset import chat_preset
     from kazma_core.safety.yolo import is_yolo_active
     from kazma_gateway.agent_handler.graph import create_graph_handler
     from kazma_gateway.agent_handler.store import _InMemoryStore
@@ -189,7 +189,7 @@ async def test_non_admin_cannot_enable_yolo_through_early_handler(monkeypatch, t
     msg = _message("telegram:42", text)
     await create_graph_handler(graph=graph, manager=manager, store=_InMemoryStore())(msg)
     assert not is_yolo_active("gw-telegram-42")
-    assert not is_long_task_active("gw-telegram-42")
+    assert chat_preset("gw-telegram-42") == "standard"
     graph.ainvoke.assert_not_awaited()
     assert "admin" in manager.send.call_args.args[0].text.lower()
 
@@ -276,7 +276,9 @@ async def test_real_checkpoint_resume_after_restart_records_owner_decision(monke
         graph = builder.compile(checkpointer=AsyncSqliteSaver(connection))
         manager = SimpleNamespace(send=AsyncMock())
         store = SimpleNamespace(get=AsyncMock(return_value={}))
-        assert await hitl._handle_hitl_resume(_message("telegram:42", f"/hitl {action}"),
+        # The decision names its card (2026-12: an approve that names none
+        # is refused, tests/test_no_card_no_approve.py).
+        assert await hitl._handle_hitl_resume(_message("telegram:42", f"/hitl {action} {thread}~{gate_id}"),
                                               graph, {}, thread, store, manager)
         assert not (await graph.aget_state(config)).next
         assert len(executions) == (1 if action == "approve" else 0)

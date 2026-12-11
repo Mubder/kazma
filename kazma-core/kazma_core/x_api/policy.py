@@ -65,13 +65,15 @@ def evaluate_post(
     body = (text or "").strip()
     if not body:
         return PolicyDecision(False, "Tweet text is empty.")
+    from kazma_core.x_api.capabilities import public_char_cap
     from kazma_core.x_api.text_length import validate_text
 
-    length = validate_text(body, maximum=cfg.max_chars)
+    cap = public_char_cap(cfg.max_chars)
+    length = validate_text(body, maximum=cap)
     if not length.valid:
         return PolicyDecision(
             False,
-            f"Tweet has weighted length {length.weighted}; cap is {cfg.max_chars}. "
+            f"Tweet has weighted length {length.weighted}; cap is {cap}. "
             "Shorten it or remove invalid characters.",
         )
 

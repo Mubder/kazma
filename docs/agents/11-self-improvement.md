@@ -28,6 +28,12 @@ memory hand-off): never a failed turn, a turn or chat the forget ledger keeps
 out, a refiner that could not answer (no template line), or a lesson longer
 than `_MAX_DELTA_CHARS` (refused, never cut). The cap keeps whole lessons
 (`_lessons` / `_render`). Gate: `tests/test_lessons_only_from_kept_turns.py`.
+**Nor a turn that read outside text** (2026-12): a lesson joins every later
+prompt, where a tag would make every turn ask, so a turn whose own reads
+were outside text (its episode's stamp, `outside_source.turn_sources`: a
+page, a file, recalled outside memory) teaches nothing; a clean turn still
+does. Gate: `tests/test_outside_notes.py` (EN/AR, the clean turn as the
+control).
 
 **A3. A turn teaches only on a signal, and a lesson is merged** (2026-11,
 the memory framework audit's F13, decision 12). Every finished turn used to

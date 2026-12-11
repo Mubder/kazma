@@ -29,6 +29,8 @@ vm.runInContext(fs.readFileSync(path.join(dir, "settings_provider_setup.js"), "u
 const S = sandbox.window.ProviderSetup;
 
 let fail = 0;
+// A check that ends after the last one below is still counted.
+process.on("exit", () => { if (fail) { console.error(fail + " failed"); process.exitCode = 1; } });
 function ok(name, cond, detail) {
   if (!cond) { fail++; console.error("FAIL", name, detail === undefined ? "" : detail); }
   else console.log("ok  ", name);
@@ -137,8 +139,20 @@ ok("an environment key's row takes none", !a.setupRowTakesKey({ env_key: true })
   a._fetch = async () => ({ merges: [{ keep: "A", display_name: "A", merge: [
     { name: "on", enabled: true, keys: 1 }, { name: "off-key", enabled: false, keys: 1 }, { name: "off", enabled: false, keys: 0 }], kept: [] }], unused: [{ name: "u" }] });
   await a.loadProviderTidy();
-  ok("a row that is off and holds a key is not ticked", a.tidy.picked.on && a.tidy.picked.off && !a.tidy.picked["off-key"] && !a.tidy.picked.u);
+  ok("a row that is off and holds a key is not ticked", a.tidy.picked.on && a.tidy.picked.off && !a.tidy.picked["off-key"] && a.tidy.picked.u);
   ok("what changes is said", a.tidyMergeNote(a.tidy.merges[0]).indexOf("A") !== -1);
+  // The owner's live list (2026-12-04): "Qwen 1" on with a key, "Qwen" and
+  // "QwenCloud" off with none, each at its own address. Nothing was ticked,
+  // so "rows to tidy" opened a list whose Tidy could not be pressed.
+  a._fetch = async () => ({ merges: [], unused: [
+    { name: "Qwen", display_name: "Qwen", base_url: "https://ws-demo.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1" },
+    { name: "QwenCloud", display_name: "QwenCloud", base_url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1" }] });
+  await a.loadProviderTidy();
+  ok("the owner's two unused Qwen rows are ticked to go", a.tidyCount() === 2 && a.tidyPickedCount() === 2
+    && a.tidy.picked.Qwen && a.tidy.picked.QwenCloud && !a.tidy.picked["Qwen 1"]);
+  a._fetch = async () => ({ merges: [], unused: [] });
+  await a.loadProviderTidy();
+  ok("a tidy list has nothing to tick", a.tidyCount() === 0 && a.tidyPickedCount() === 0);
 })();
 
 // ── A list is shown, and "Another" types one ──
@@ -164,5 +178,4 @@ ok("the models found are the model's list", pk.setupOptions("model").join() === 
   app.setupKeyChanged();
   release({ ok: true, status: 200, json: async () => ({ models: [{ id: "m" }] }) });
   ok("a late answer is dropped", (await late) === null && app.setup.found === null && app.setup.busy === "");
-  if (fail) { console.error(fail + " failed"); process.exit(1); }
 })();

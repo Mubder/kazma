@@ -87,9 +87,9 @@ _PGVECTOR_STATE_SQL = """
       EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector'),
       COALESCE(has_schema_privilege(current_schema(), 'CREATE'), false),
       (SELECT a.atttypmod FROM pg_attribute a
-        WHERE a.attrelid = to_regclass(%s) AND a.attname = 'embedding'
+        WHERE a.attrelid = pg_catalog.to_regclass(%s) AND a.attname = 'embedding'
           AND NOT a.attisdropped),
-      to_regclass(%s) IS NOT NULL
+      pg_catalog.to_regclass(%s) IS NOT NULL
 """
 
 
@@ -645,6 +645,44 @@ class QdrantVectorBackend:
             logger.debug("[qdrant] upsert failed", exc_info=True)
             return False
 
+    def _tenant_call(self, op: str, body: dict[str, Any], tenant_id: str) -> Any:
+        """One call over the points of *tenant_id* (``count``, ``delete``):
+        every point carries its space in its payload (:meth:`upsert`).
+        ``None`` when the collection does not exist; ``RuntimeError`` when
+        Qdrant does not answer it -- read as nothing there, a space's erase
+        would answer done over its vectors."""
+        import httpx
+
+        if not self._url or not str(tenant_id or ""):
+            raise RuntimeError("no Qdrant index, or no space, to read")
+        query = "?wait=true" if op == "delete" else ""
+        tenant = {"must": [{"key": "tenant_id", "match": {"value": str(tenant_id)}}]}
+        try:
+            with httpx.Client(timeout=self._timeout) as client:
+                r = client.post(f"{self._url}/collections/{self._collection}/points/{op}{query}",
+                                headers=self._headers(), json={**body, "filter": tenant})
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"Qdrant did not answer a {op} of a space's points") from exc
+        if r.status_code == 404:
+            return None
+        if r.status_code >= 300:
+            raise RuntimeError(f"Qdrant answered {r.status_code} to a {op} of a space's points")
+        return r.json()
+
+    def tenant_points(self, tenant_id: str) -> int:
+        """How many points of *tenant_id* the collection holds (Spaces: a
+        space's count and erase, ``space_data``)."""
+        answer = self._tenant_call("count", {"exact": True}, tenant_id)
+        return int(((answer or {}).get("result") or {}).get("count") or 0)
+
+    def erase_tenant(self, tenant_id: str) -> int:
+        """Delete every point of *tenant_id* (a space's erase). Returns how
+        many there were."""
+        there = self.tenant_points(tenant_id)
+        if there:
+            self._tenant_call("delete", {}, tenant_id)
+        return there
+
     def delete(self, item_id: str, *, tenant_id: str | None = None) -> bool:
         del tenant_id
         if not item_id or not self._url:
@@ -722,7 +760,7 @@ class PgvectorBackend:
                 self._kazmas_database = kazmas
         from kazma_core.memory.state_backend import _armed_door
 
-        held = _armed_door(kazmas)
+        held = _armed_door(kazmas, store="pgvector", dsn=self._dsn)
         if held is not None:
             return held
         if kazmas:

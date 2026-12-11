@@ -1353,8 +1353,9 @@ class _Cycle:
 
 
 def _child(plan_path: str) -> int:
-    logging.basicConfig(level=logging.WARNING, stream=sys.stderr,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(level=logging.WARNING,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+                        handlers=[logging.StreamHandler(sys.__stderr__)])
     plan = json.loads(Path(plan_path).read_text(encoding="utf-8"))
     cycle = _Cycle(plan)
     if sys.platform == "win32":
@@ -1612,7 +1613,7 @@ def _run_child(plan: dict[str, Any], env: dict[str, str], soak_dir: Path, timeou
     killed_by_parent = timed_out = False
     with open(soak_dir / "child.out", "w", encoding="utf-8") as out, \
             open(soak_dir / "child.err", "w", encoding="utf-8") as err:
-        proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--child", str(plan_file)],
+        proc = subprocess.Popen([sys.executable, "-P", str(Path(__file__).resolve()), "--child", str(plan_file)],
                                 env=env, stdout=out, stderr=err)
         try:
             child = psutil.Process(proc.pid)

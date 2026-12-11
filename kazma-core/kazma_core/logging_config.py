@@ -21,8 +21,23 @@ This module wires up a proper two-handler setup:
     older than the window, so the log always holds the last N days with no
     line lost. UTF-8. Retention is configurable via the Settings UI
     (``logging.retention_days`` in ConfigStore) or ``KAZMA_LOG_RETENTION_DAYS``.
-  - **StreamHandler** → stdout at the same level — preserves the "logs in
-    the terminal" behaviour during interactive development.
+  - **_ProcessStreamHandler** → the process's own stdout at the same level —
+    preserves the "logs in the terminal" behaviour during interactive
+    development.
+
+The process's own stream
+~~~~~~~~~~~~~~~~~~~~~~~~
+The console writes to ``sys.__stdout__``, the stdout the process started
+with, read at each record -- never to ``sys.stdout``. ``sys.stdout`` is
+whatever someone put there later: a test's capture (closed when the test
+ends: every later record then printed "--- Logging error ---" into whichever
+test came next, CI 2026-12-04), or a command's own result (log lines inside
+``--json`` output, or ``kazma mcp``'s protocol, which points ``sys.stdout``
+at stderr). A closed or absent stream skips the record; the file has it.
+Every ``logging.basicConfig`` in Kazma and its scripts writes to
+``sys.__stderr__`` the same way. Only the server's entry points set logging
+up, so a command that prints a result never shares its stdout with the
+console. Gate: tests/test_console_is_the_process_stream.py.
 
 The FILE's format is the ``logging.format`` setting (``text`` or ``json``;
 ``KAZMA_LOG_FORMAT=json`` when the setting says nothing): JSON writes each
@@ -90,6 +105,7 @@ from kazma_core.security.url_credentials import mask_urls_in_text
 __all__ = [
     "StructuredJSONFormatter",
     "SafeTimedRotatingFileHandler",
+    "command_console",
     "setup_logging",
     "is_debug",
     "LOG_LEVELS",
@@ -153,6 +169,44 @@ class SafeTimedRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
             # Advance the schedule past the colliding boundary, else emit()
             # would retry (and warn) on every record.
             self.rolloverAt = self.computeRollover(int(_time.time()))
+
+
+class _ProcessStreamHandler(logging.StreamHandler):
+    """A console handler on the process's own stdout or stderr
+    (``sys.__stdout__`` / ``sys.__stderr__``), read at each record.
+
+    A ``StreamHandler`` keeps the stream it was given. Given ``sys.stdout``,
+    it kept a test's capture after the test closed it, or a command's
+    redirected output. This one never holds a stream; a closed or absent
+    one (a server whose terminal went away, ``pythonw``) skips the record
+    without a "--- Logging error ---" report.
+    """
+
+    def __init__(self, which: str = "stdout", level: int | str = logging.NOTSET) -> None:
+        if which not in ("stdout", "stderr"):
+            raise ValueError(f"which must be 'stdout' or 'stderr', not {which!r}")
+        logging.Handler.__init__(self, level)
+        self._which = which
+
+    @property
+    def stream(self):  # type: ignore[override]
+        return getattr(sys, f"__{self._which}__", None)
+
+    @stream.setter
+    def stream(self, _value) -> None:
+        """Ignored: the stream is always the process's own."""
+
+    def _open(self) -> bool:
+        stream = self.stream
+        return stream is not None and not getattr(stream, "closed", False)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if self._open():
+            super().emit(record)
+
+    def flush(self) -> None:
+        if self._open():
+            super().flush()
 
 
 class StructuredJSONFormatter(logging.Formatter):
@@ -294,7 +348,8 @@ _last_effective_level: str = "INFO"
 def _console_never_raises() -> None:
     """A console that cannot encode a character writes it escaped, never raises.
 
-    The console handler writes to stdout. When stdout is a file or a pipe on
+    The console handler writes to the process's own stdout
+    (:class:`_ProcessStreamHandler`). When it is a file or a pipe on
     Windows its encoding is the locale's (cp1252), and every line holding a
     character outside it -- an arrow, Arabic text, an emoji -- raised in the
     handler: a "--- Logging error ---" traceback on stderr per line, and the
@@ -302,7 +357,7 @@ def _console_never_raises() -> None:
     2026-11: a server started with its output to a file). The file handler
     writes UTF-8 and is not affected.
     """
-    stream = sys.stdout
+    stream = sys.__stdout__
     encoding = (getattr(stream, "encoding", "") or "").lower().replace("-", "").replace("_", "")
     if encoding in ("utf8", "utf8sig"):
         return
@@ -421,8 +476,10 @@ def setup_logging(level: str | None = None) -> str:
                 "utc": False,
             },
             "console": {
-                "class": "logging.StreamHandler",
-                "stream": "ext://sys.stdout",
+                # The process's own stdout, never a capture or a command's
+                # output put in sys.stdout's place (_ProcessStreamHandler).
+                "()": "kazma_core.logging_config._ProcessStreamHandler",
+                "which": "stdout",
                 "formatter": console_formatter,
                 "level": effective,
             },
@@ -444,7 +501,7 @@ def setup_logging(level: str | None = None) -> str:
     except Exception:
         # Last-resort fallback: basic config so we at least get stderr --
         # its records one line each, like the queue handler's.
-        logging.basicConfig(level=effective)
+        logging.basicConfig(level=effective, handlers=[_ProcessStreamHandler("stderr")])
         for handler in logging.getLogger().handlers:
             if not any(isinstance(f, _OneLineFilter) for f in handler.filters):
                 handler.addFilter(_OneLineFilter())
@@ -527,7 +584,7 @@ def _one_record(record: logging.LogRecord) -> None:
     record one line (its traceback's lines indented). In place.
 
     ``mask_urls_in_text`` hides a password inside a URL and, through
-    ``errors.hide_prose_secrets``, a ``password:`` / ``secret=`` phrase, a
+    ``errors.redact_prose_secrets``, a ``password:`` / ``secret=`` phrase, a
     value on the next line, and a JSON member whose key is a credential
     label, in either language. An ordinary ``pin`` line is left as written.
     ASCII ``token: expired`` is left as written.
@@ -554,6 +611,37 @@ class _OneLineFilter(logging.Filter):
         return True
 
 
+#: How a command's console shows a record of Kazma's log.
+_COMMAND_FORMAT = "  [log] %(levelname)s %(name)s: %(message)s"
+
+
+def command_console(level: int = logging.WARNING) -> logging.Handler | None:
+    """A command's own console for Kazma's log, when nothing has set the log
+    up (:func:`setup_logging` not run, no handler on the root logger):
+    records at *level* and above on stderr, secrets masked and each one line
+    (its traceback indented), as the install's log has them -- and nothing
+    written to the install's log file, which a command run beside the
+    server never shares. Returns the handler, or None when the log is set
+    up already (``kazma`` itself, a test run).
+
+    A command that tells its reader "the log says why, under ref X" calls it
+    first: without it the ref went to Python's last-resort stderr, unmasked
+    and many lines, and the message named kazma.log (scripts/row_security.py,
+    2026-12-05)."""
+    root = logging.getLogger()
+    if _logging_configured or root.handlers:
+        return None
+    # The process's own stderr, read at each record: never a held stream
+    # (test_console_is_the_process_stream).
+    handler = _ProcessStreamHandler("stderr", level)
+    handler.addFilter(_OneLineFilter())
+    handler.setFormatter(logging.Formatter(_COMMAND_FORMAT))
+    root.addHandler(handler)
+    if root.level == logging.NOTSET or root.level > level:
+        root.setLevel(level)
+    return handler
+
+
 class _LogQueueHandler(logging.handlers.QueueHandler):
     """The root logger's one handler (FA-135): it hands the record to the
     log writer thread and returns. The file and console handlers ran in the
@@ -564,7 +652,7 @@ class _LogQueueHandler(logging.handlers.QueueHandler):
     Every message and traceback has its URL passwords masked here, and a
     ``password:`` / ``secret=`` phrase, a JSON member whose key is a
     credential label, in either language (``mask_urls_in_text``, the one
-    rule in ``errors.hide_prose_secrets``): a provider's or a database's
+    rule in ``errors.redact_prose_secrets``): a provider's or a database's
     address can carry a user and password, and model discovery, the model
     registry and others logged it as it was (2026-11-14, CodeQL
     py/clear-text-logging-sensitive-data). A planted ``password:`` or

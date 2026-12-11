@@ -54,23 +54,39 @@ def _acquisition_status(policy, allowances, durable_jobs, capacity):
             "credits": None}
 
 
-def research_readiness(*, probe_search: bool = False, job_id: str | None = None) -> dict[str, Any]:
+#: What another space's job answers: the words an unknown one is given.
+UNKNOWN_JOB = 'Retained acquisition job was not found; check its ID or retention.'
+
+
+def research_readiness(*, probe_search: bool = False, job_id: str | None = None,
+                       within: frozenset[str] | set[str] | None = None) -> dict[str, Any]:
     """Return a structured readiness report for deep research.
 
     Args:
         probe_search: When explicitly True, run a tiny live search (network).
             Default False keeps status, health and pipeline preflight local.
             Environment variables never override an explicit cached read.
+        within: The ids of the crawl-journal jobs the caller may see
+            (``crawl_jobs.jobs_here()``): the report lists only those, and
+            any other *job_id* is refused as an unknown job before its seed,
+            pages, policy or usage is read. None reads every job: the
+            install's own work, which its caller declares
+            (``tests/test_crawl_jobs_by_space.py``). Until 2026-12 nothing
+            was filtered, and a member read another space's jobs here.
     """
     from kazma_core.diagnostic_scope import read_only_diagnostic
 
+    if job_id and within is not None and job_id not in within:
+        from kazma_core.web_acquire.result import AcquisitionError, FetchErrorCode
+
+        raise AcquisitionError(FetchErrorCode.INVALID_URL, UNKNOWN_JOB)
     if probe_search is True:
-        return _research_readiness(probe_search=True, job_id=job_id)
+        return _research_readiness(probe_search=True, job_id=job_id, within=within)
     with read_only_diagnostic('cached research readiness'):
-        return _research_readiness(probe_search=False, job_id=job_id)
+        return _research_readiness(probe_search=False, job_id=job_id, within=within)
 
 
-def _research_readiness(*, probe_search, job_id):
+def _research_readiness(*, probe_search, job_id, within):
     checks: list[dict[str, Any]] = []
     ok = True
     from kazma_core.web_acquire.policy import AcquisitionPolicyError, acquisition_policy
@@ -124,7 +140,7 @@ def _research_readiness(*, probe_search, job_id):
 
     durable_jobs = None
     try:
-        durable_jobs = projection(job_id) if job_id else inspect_jobs()
+        durable_jobs = projection(job_id, within=within) if job_id else inspect_jobs(within=within)
         checks.append({'id': 'durable_crawls', 'ok': True, 'level': 'info',
             'message': 'KB and crawl_site frontiers/outcomes persist before acquisition; four active jobs, 24 retained, 8MiB registry cap. Interrupted work resumes explicitly; uncertain effects are not replayed. Research pipelines remain separate.'})
     except AcquisitionError as exc:
@@ -230,6 +246,7 @@ def _research_readiness(*, probe_search, job_id):
         try:
             import asyncio
 
+            from kazma_core.eventloop import run_coroutine_sync
             from kazma_core.web_acquire import search as web_search
 
             async def _probe() -> Any:
@@ -243,7 +260,7 @@ def _research_readiness(*, probe_search, job_id):
                 # Sync caller inside async — skip to avoid deadlock
                 search_note = "live probe skipped (async loop running)"
             else:
-                sr = asyncio.run(_probe())
+                sr = run_coroutine_sync(_probe(), name="kazma-research-probe")
                 search_live_ok = bool(sr.ok and (sr.urls or sr.markdown))
                 search_note = (
                     f"live search ok ({len(sr.urls or [])} urls)"

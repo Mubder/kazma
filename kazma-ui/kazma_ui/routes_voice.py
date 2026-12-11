@@ -11,13 +11,13 @@ import asyncio
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
+from kazma_core.http_tls import shared_ssl_context
 from pydantic import BaseModel
 
 from kazma_ui.rate_limit import rate_limit
 from kazma_ui.upload_limits import MAX_STT_BYTES
-from kazma_core.http_tls import shared_ssl_context
 
 logger = logging.getLogger(__name__)
 
@@ -452,8 +452,8 @@ async def _discover_groq_stt_models() -> list[str]:
     key = os.environ.get("GROQ_API_KEY")
     if not key:
         try:
-            from kazma_core.model_registry import ModelRegistry
             from kazma_core.config_store import get_config_store
+            from kazma_core.model_registry import ModelRegistry
 
             entry = ModelRegistry(get_config_store()).get_provider("groq")
             if entry:
@@ -499,27 +499,49 @@ def livekit_voice_status() -> dict[str, Any]:
     return _livekit_public_status()
 
 
+#: How long a minted room token may be used to join, in seconds. A LiveKit
+#: token cannot be taken back once given; the page joins at once.
+LIVEKIT_TOKEN_TTL_S = 300
+
+
 def _livekit_room(session_id: str, sanitize: Any) -> str:
     """The LiveKit room of a chat's live voice.
 
-    A room carries live audio, so it is its space's: the owner's space keeps
-    the name it always had, and every other space's rooms carry a mark made
-    from the space the request is bound to. A request can therefore never
-    name a room of a space it is not in, whatever chat id it sends.
+    A room carries live audio, so it is one person's, in one space, for one
+    chat: its name is a digest of the space the request is bound to, the
+    account asking and the chat id, the owner's space included. A request
+    can never name a room of a space it is not in, nor another member's
+    room in a shared space, whatever chat id it sends (2026-12: the owner's
+    rooms carried no mark, so ``"<mark>-web"`` asked in the owner's space was
+    a member's room, and two members of one space shared a chat's room).
+    The digest is short enough that LiveKit's name rule never cuts it, so
+    the room returned is the token's room.
     """
     import hashlib
 
-    from kazma_core.spaces.scope import OWNER_SPACE_ID, require_space_id
+    from kazma_core.spaces.scope import bound_asker, require_space_id
 
-    space = require_space_id()
-    if space == OWNER_SPACE_ID:
-        return f"kazma-{sanitize(session_id)}"
-    mark = hashlib.sha256(space.encode("utf-8")).hexdigest()[:12]
-    return f"kazma-{mark}-{sanitize(session_id)}"
+    parts = ("kazma-livekit-room", require_space_id(), bound_asker() or "", str(session_id or ""))
+    digest = hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()[:32]
+    return sanitize(f"kazma-{digest}")
+
+
+def _livekit_identity() -> str:
+    """The participant a room token is for: the account asking, never a name
+    the caller chose, with a random tail so two of their own tabs are two
+    participants."""
+    import secrets
+
+    from kazma_core.spaces.scope import bound_asker
+
+    return f"{bound_asker() or 'web'}-{secrets.token_hex(4)}"
 
 
 class _LiveKitTokenBody(BaseModel):
     session_id: str = ""
+    #: Ignored since 2026-12: the participant is the account asking
+    #: (:func:`_livekit_identity`). Kept so a page that still sends it is
+    #: not refused.
     identity: str = "web-user"
 
 
@@ -549,10 +571,11 @@ def livekit_voice_token(body: _LiveKitTokenBody | None = None) -> dict[str, Any]
     payload = body or _LiveKitTokenBody()
     session_id = str(payload.session_id or "web").strip()
     room = _livekit_room(session_id, sanitize_room_name)
-    identity = str(payload.identity or "web-user").strip() or "web-user"
+    identity = sanitize_room_name(_livekit_identity())
     try:
         token = mint_livekit_token(
-            identity=identity, room=room, name="Kazma web", config=cfg
+            identity=identity, room=room, name="Kazma web", config=cfg,
+            ttl_seconds=LIVEKIT_TOKEN_TTL_S,
         )
     except ValueError as exc:
         from kazma_core.errors import safe_error
@@ -562,7 +585,7 @@ def livekit_voice_token(body: _LiveKitTokenBody | None = None) -> dict[str, Any]
         "token": token,
         "url": cfg.url,
         "room": room,
-        "identity": sanitize_room_name(identity),
+        "identity": identity,
         "brain": "langgraph",
     }
 

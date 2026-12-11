@@ -5,8 +5,8 @@ and cost more than the rest of the day together; nothing in Kazma could have
 said "enough". ``agent.turn_token_budget`` (default 500,000, ``0`` none)
 now bounds every model call of a chat turn: at 70 % the next call carries a
 "SYSTEM BUDGET CHECK" note, at the limit the turn stops before its next call
-and says how to go on, and a reply that continues grants half the limit
-again past what the turn had used. ``agent.daily_cost_limit_usd`` (off by
+and says so. The next message, including "continue", is a new turn.
+``agent.daily_cost_limit_usd`` (off by
 default) refuses new turns once today's measured spend reached it, with one
 ops alert a day at 80 %.
 
@@ -89,8 +89,10 @@ def test_long_task_and_zero_mean_no_limit_and_an_unreadable_store_the_default(mo
     assert ttb.resolve_turn_token_budget("t-zero") is None
     store.set(ttb.TURN_TOKEN_BUDGET_KEY, 90000, category="agent")
     assert ttb.resolve_turn_token_budget("t-set") == 90000
-    monkeypatch.setattr("kazma_core.agent.long_task.long_task_status",
-                        lambda thread_id: {"active": thread_id == "t-long"})
+    monkeypatch.setattr(
+        "kazma_core.agent.task_ledger.turn_uses_task_budget",
+        lambda thread_id: thread_id == "t-long",
+    )
     assert ttb.resolve_turn_token_budget("t-long") is None
     assert ttb.resolve_turn_token_budget("t-other") == 90000
 
@@ -104,30 +106,20 @@ def test_long_task_and_zero_mean_no_limit_and_an_unreadable_store_the_default(mo
 # ── a turn's accounting ─────────────────────────────────────────────────
 
 
-def test_a_new_message_starts_at_zero_with_the_whole_budget():
+@pytest.mark.parametrize("reply", [
+    "summarize my inbox", "continue", "كمل", "كمّل", "go on", "",
+])
+def test_a_new_message_starts_at_zero_with_the_whole_budget(reply):
+    """A turn the budget stopped does not grow its limit for a continue word.
+
+    "كمّل" and "كمل" are the same word (2026-11-05). Neither keeps the
+    tokens the stopped turn had used.
+    """
     stopped = {"turn_budget_stopped": True, "turn_tokens": 900, "turn_token_budget_granted": 0}
-    assert ttb.start_of_turn(stopped, "summarize my inbox", 500) == {
+    assert ttb.start_of_turn(stopped, reply, 500) == {
         "turn_tokens": 0, "turn_budget_stopped": False, "turn_token_budget_granted": 0}
     # "continue" after a turn that was NOT stopped is a new turn too.
-    assert ttb.start_of_turn({"turn_tokens": 400}, "continue", 500)["turn_tokens"] == 0
-    # No budget: nothing to continue.
-    assert ttb.start_of_turn(stopped, "continue", None)["turn_tokens"] == 0
-
-
-@pytest.mark.parametrize("reply", ["continue", "كمل", "كمّل", "اكمل", "go on"])
-def test_a_continue_grants_the_promised_tokens_past_what_was_used(reply):
-    # The turn's last call ran far past its limit (one call read a page set).
-    state = {"turn_budget_stopped": True, "turn_tokens": 900, "turn_token_budget_granted": 0}
-    patch = ttb.start_of_turn(state, reply, 500)
-    more = math.ceil(500 * ttb.CONTINUE_FACTOR) - 500
-    assert patch == {"turn_budget_stopped": False, "turn_token_budget_granted": 900 + more}
-    assert "turn_tokens" not in patch  # the turn's tokens so far are kept
-    # A turn that stopped right at its limit gets 1.5x the limit.
-    at_limit = {"turn_budget_stopped": True, "turn_tokens": 510, "turn_token_budget_granted": 0}
-    assert ttb.start_of_turn(at_limit, reply, 500)["turn_token_budget_granted"] == 760
-    # A second continue grows from the grant the turn had.
-    again = {"turn_budget_stopped": True, "turn_tokens": 1200, "turn_token_budget_granted": 1150}
-    assert ttb.start_of_turn(again, reply, 500)["turn_token_budget_granted"] == 1200 + 575
+    assert ttb.start_of_turn({"turn_tokens": 400}, reply or "continue", 500)["turn_tokens"] == 0
 
 
 def test_the_limit_is_the_grant_else_the_base():
@@ -148,9 +140,9 @@ def test_a_calls_tokens_are_its_total_else_prompt_plus_completion():
 def test_the_stop_and_the_refusal_speak_the_users_language():
     en = ttb.stop_text("research the history of Kuwait", 512_000, 500_000)
     assert "I stopped before finishing" in en and "512,000" in en and "500,000" in en
-    assert "**continue**" in en and "250,000 more tokens" in en
+    assert "fresh budget" in en
     ar = ttb.stop_text("ابحث في تاريخ الكويت", 512_000, 500_000)
-    assert "توقفت قبل أن أنتهي" in ar and "**كمل**" in ar and "I stopped" not in ar
+    assert "توقفت قبل أن أنتهي" in ar and "ميزانية جديدة" in ar and "I stopped" not in ar
     refusal = ttb.daily_refusal_text("hello there", 10.5, 10.0)
     assert "Today's model cost limit is reached" in refusal and "$10.50" in refusal
     assert "بلغت تكلفة النموذج اليوم حدها" in ttb.daily_refusal_text("مرحبا", 10.5, 10.0)
@@ -267,27 +259,24 @@ def _stop_then_continue(monkeypatch, thread_id: str) -> tuple[_Scripted, dict[st
     return llm, second
 
 
-def test_continue_picks_up_the_stopped_turn_with_more_tokens(monkeypatch):
+def test_continue_after_a_stop_is_a_new_turn(monkeypatch):
     llm, out = _stop_then_continue(monkeypatch, "e1-continue")
     assert out["messages"][-1]["content"] == "Done."
     assert len(llm.seen) == 2
-    # 900 used of a 1,150 grant: past 70 %, so the call was told to finish.
-    assert out["turn_token_budget_granted"] == 900 + 250
-    assert _has_budget_note(llm.seen[1])
-    assert out["turn_tokens"] == 912 and out["turn_budget_stopped"] is False
+    assert out["turn_token_budget_granted"] == 0
+    assert out["turn_tokens"] == 12 and out["turn_budget_stopped"] is False
 
 
 def test_a_grant_measured_from_the_limit_alone_stops_again_at_once(monkeypatch):
-    """Negative control: 1.5x the limit (750) is below the 900 the turn had
-    used, so the continued turn stops before a single call."""
+    """Negative control: the old continue grant, 1.5x the limit (750), is
+    below the 900 the turn had used, so that turn stops before a single
+    call. The product no longer grants it."""
 
     def old_start(state, user_text, base):
-        from kazma_core.agent.long_task import is_continuation_reply
-
-        if base and state.get("turn_budget_stopped") and is_continuation_reply(user_text or ""):
+        if base and state.get("turn_budget_stopped") and (user_text or "").strip():
             had = int(state.get("turn_token_budget_granted") or 0) or int(base)
             return {"turn_budget_stopped": False,
-                    "turn_token_budget_granted": math.ceil(had * ttb.CONTINUE_FACTOR)}
+                    "turn_token_budget_granted": math.ceil(had * 1.5)}
         return {"turn_tokens": 0, "turn_budget_stopped": False, "turn_token_budget_granted": 0}
 
     monkeypatch.setattr(ttb, "start_of_turn", old_start)

@@ -1,0 +1,325 @@
+"""A task uses its own step budget. Settings' cap stays for a turn with no task.
+
+Stage 6 left ``/long`` storing a preset while the turn still stopped at
+Settings ``agent.max_iterations`` (default 15) and the baseline hop count.
+A Long task (300 steps) died at iteration 15. Standard and Unrestricted
+did too. The web chat and the chat apps both take the hop count from
+``resolve_turn_budgets`` and ``drive_turn``.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _isolated(tmp_path, monkeypatch):
+    from kazma_core import config_store as cs_mod
+    from kazma_core.agent import task_ledger as tl
+
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
+    cs_mod.reset_config_store()
+    cs_mod.get_config_store().set("agent.task_runtime.enabled", True, "agent")
+    tl.reset_ledger_store(tmp_path / "task_ledgers.db")
+    return cs_mod, tl
+
+
+def _cleanup(cs_mod, tl) -> None:
+    cs_mod.get_config_store().delete("agent.task_runtime.enabled")
+    cs_mod.get_config_store().delete("agent.max_iterations")
+    tl.reset_ledger_store()
+    cs_mod.reset_config_store()
+
+
+def test_web_and_chat_app_hop_caps_follow_the_chat_preset(tmp_path, monkeypatch) -> None:
+    """Both mouths ask resolve_turn_budgets for the hop count, and drive_turn
+    applies the chat's preset when the caller did not pass one.
+
+    Negative control: a chat with no preset is not given Long's hop count,
+    and Settings' tool-round count stays 15.
+    """
+    from kazma_core.agent.long_task import resolve_turn_budgets
+    from kazma_core.agent.task_driver import _apply_runtime_config
+    from kazma_core.agent.task_preset import clear_chat_preset, set_chat_preset
+    from kazma_core.agent.task_runtime_config import (
+        baseline_recursion_limit,
+        task_recursion_limit,
+    )
+
+    cs_mod, tl = _isolated(tmp_path, monkeypatch)
+    try:
+        cs_mod.get_config_store().set("agent.max_iterations", 15, "agent")
+        set_chat_preset("t-long", "long", actor="t")
+        long_hops = task_recursion_limit(preset="long")
+        assert resolve_turn_budgets("t-long")["recursion_limit"] == long_hops
+        assert resolve_turn_budgets("t-long")["max_iterations"] == 15
+        # drive_turn's config, which every mouth uses, with no preset argument.
+        driven = _apply_runtime_config(
+            {"recursion_limit": 100, "configurable": {"thread_id": "t-long"}},
+            thread_id="t-long",
+            runtime_on=True,
+        )
+        assert driven["recursion_limit"] == long_hops
+
+        plain = resolve_turn_budgets("t-plain")
+        assert plain["max_iterations"] == 15
+        assert plain["recursion_limit"] == max(
+            baseline_recursion_limit(15),
+            task_recursion_limit(preset="standard"),
+        )
+        assert plain["recursion_limit"] != long_hops
+
+        gateway = (ROOT / "kazma-gateway/kazma_gateway/agent_handler/graph.py").read_text(encoding="utf-8")
+        web = (ROOT / "kazma-ui/kazma_ui/sse_chat/__init__.py").read_text(encoding="utf-8")
+        assert "resolve_turn_budgets, thread_id" in gateway
+        assert "resolve_turn_budgets, thread_id" in web
+    finally:
+        clear_chat_preset("t-long", actor="t")
+        _cleanup(cs_mod, tl)
+
+
+class _Counter:
+    def should_compact(self, messages):
+        return False
+
+
+class _Authority:
+    counter = _Counter()
+
+
+class _CostBreaker:
+    def should_halt(self):
+        return False
+
+    def record_cost(self, *a, **k):
+        return None
+
+    def record_user_interaction(self, *a, **k):
+        return None
+
+
+class _Tracer:
+    def trace_llm_call(self, *a, **k):
+        return None
+
+    def trace_tool_call(self, *a, **k):
+        return None
+
+    def trace_tool_execution(self, *a, **k):
+        return None
+
+    def record_event(self, *a, **k):
+        return None
+
+
+class _CallingModel:
+    """One new file each call, so the loop breaker does not trip."""
+
+    def __init__(self, *, stop_after: int) -> None:
+        self.stop_after = stop_after
+        self.calls = 0
+
+    async def chat(self, *a, **k):
+        from kazma_core.llm_provider import LLMResponse, ToolCall
+
+        self.calls += 1
+        if self.calls > self.stop_after:
+            return LLMResponse(
+                content="The files are listed and the summary is complete.",
+                tool_calls=[],
+                finish_reason="stop",
+                model="fake",
+                usage={"total_tokens": 10, "prompt_tokens": 5, "completion_tokens": 5},
+                cost_usd=0.0,
+            )
+        return LLMResponse(
+            content="",
+            tool_calls=[ToolCall(
+                id=f"call_{self.calls}",
+                name="read_file",
+                arguments={"path": f"notes/file-{self.calls}.txt"},
+            )],
+            finish_reason="tool_calls",
+            model="fake",
+            usage={"total_tokens": 10, "prompt_tokens": 5, "completion_tokens": 5},
+            cost_usd=0.0,
+        )
+
+
+def _plant_long_task(tl, thread_id: str, *, steps: int) -> None:
+    from kazma_core.agent.task_ledger import LedgerStep
+
+    led = tl.get_ledger_store().get_or_create(thread_id)
+    led.task_id = "task-long"
+    led.task_state = "running"
+    led.budget = {
+        "preset": "long",
+        "max_steps": 300,
+        "max_active_s": 21600,
+        "max_tokens": 15_000_000,
+        "max_cost_usd": 30.0,
+    }
+    led.spend = {"steps": steps, "tokens": 0, "cost_usd": 0.0, "active_s": 0.0, "running_since": 0.0}
+    led.steps = [LedgerStep(text="Read the notes", status="running", id="s1", kind="read")]
+    tl.get_ledger_store().save(led)
+
+
+@pytest.mark.asyncio
+async def test_a_long_task_runs_past_settings_and_stops_on_its_step_budget(tmp_path, monkeypatch) -> None:
+    """A Long task is not ended at Settings' 15 rounds. It stops when its
+    own step budget is spent. A turn with no task still stops at 15.
+    """
+    from kazma_core.agent.graph_builder import build_supervisor_graph
+    from kazma_core.agent.state import NodeName
+    from kazma_core.agent.task_check import task_check_node
+    from tests._no_models import keep_models_out
+
+    keep_models_out(monkeypatch)
+    cs_mod, tl = _isolated(tmp_path, monkeypatch)
+    try:
+        tools = [{
+            "type": "function",
+            "function": {"name": "read_file", "description": "r", "parameters": {"type": "object", "properties": {}}},
+        }]
+
+        class _Exec:
+            async def execute(self, name: str, args: dict) -> dict:
+                return {"content": f"read {args.get('path', '')}", "is_error": False}
+
+        async def _rounds(thread_id: str, model: _CallingModel) -> None:
+            graph = build_supervisor_graph(
+                llm=model,  # type: ignore[arg-type]
+                system_prompt="You are a test assistant.",
+                tool_definitions=tools,
+                tool_executor=_Exec(),
+                cost_breaker=_CostBreaker(),
+                authority=_Authority(),
+                tracer=_Tracer(),
+                task_runtime_on=True,
+            )
+            async for _chunk in graph.astream(
+                {
+                    "messages": [{"role": "user", "content": "Read every note and summarise them."}],
+                    "thread_id": thread_id,
+                    "iteration": 0,
+                    "max_iterations": 15,
+                },
+                config={"configurable": {"thread_id": thread_id}, "recursion_limit": 400},
+                stream_mode="updates",
+            ):
+                pass
+
+        _plant_long_task(tl, "t-long-run", steps=0)
+        long_model = _CallingModel(stop_after=18)
+        await _rounds("t-long-run", long_model)
+        assert long_model.calls > 15
+        running = tl.get_ledger_store().active_for("t-long-run")
+        assert running is not None
+        assert running.stop_reason != "max_iter"
+
+        plain = _CallingModel(stop_after=40)
+        await _rounds("t-no-task", plain)
+        # 15 supervisor rounds, then one synthesis call in respond.
+        assert plain.calls <= 16
+        assert long_model.calls > plain.calls
+
+        _plant_long_task(tl, "t-spent", steps=300)
+        spent = await task_check_node({
+            "thread_id": "t-spent",
+            "messages": [
+                {"role": "user", "content": "Keep going."},
+                {"role": "assistant", "content": "Still working.", "tool_calls": [{"id": "c", "function": {"name": "read_file"}}]},
+            ],
+            "iteration": 40,
+            "max_iterations": 15,
+            "exit_cause": "max_iter",
+        })
+        assert spent["next_node"] == NodeName.RESPOND
+        stopped = tl.get_ledger_store().active_for("t-spent")
+        assert stopped is not None
+        assert stopped.task_state == "stopped"
+        assert str(stopped.stop_reason).startswith("budget:max_steps")
+    finally:
+        _cleanup(cs_mod, tl)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("spend", "budget", "reason"),
+    [
+        ({"steps": 295}, {}, "budget:max_steps"),
+        ({}, {"max_tokens": 50}, "budget:max_tokens"),
+    ],
+)
+async def test_a_spent_task_budget_stops_the_tool_loop_under_settings_cap(
+    tmp_path, monkeypatch, spend, budget, reason,
+) -> None:
+    """The tool loop stops when the task's own budget is spent, even while
+    Settings' cap (100 here) is far away. Old code only diverted at
+    Settings' cap, so the model ran all 40 scripted tool calls.
+
+    Negative control: the same task with budget left runs past 5 calls.
+    """
+    from kazma_core.agent.graph_builder import build_supervisor_graph
+    from tests._no_models import keep_models_out
+
+    keep_models_out(monkeypatch)
+    cs_mod, tl = _isolated(tmp_path, monkeypatch)
+    try:
+        tools = [{
+            "type": "function",
+            "function": {"name": "read_file", "description": "r", "parameters": {"type": "object", "properties": {}}},
+        }]
+
+        class _Exec:
+            async def execute(self, name: str, args: dict) -> dict:
+                return {"content": f"read {args.get('path', '')}", "is_error": False}
+
+        async def _run(thread_id: str) -> _CallingModel:
+            model = _CallingModel(stop_after=40)
+            graph = build_supervisor_graph(
+                llm=model,  # type: ignore[arg-type]
+                system_prompt="You are a test assistant.",
+                tool_definitions=tools,
+                tool_executor=_Exec(),
+                cost_breaker=_CostBreaker(),
+                authority=_Authority(),
+                tracer=_Tracer(),
+                task_runtime_on=True,
+            )
+            async for _chunk in graph.astream(
+                {
+                    "messages": [{"role": "user", "content": "Read every note and summarise them."}],
+                    "thread_id": thread_id,
+                    "iteration": 0,
+                    "max_iterations": 100,
+                },
+                config={"configurable": {"thread_id": thread_id}, "recursion_limit": 400},
+                stream_mode="updates",
+            ):
+                pass
+            return model
+
+        def _plant(thread_id: str, *, spent: bool) -> None:
+            _plant_long_task(tl, thread_id, steps=0)
+            led = tl.get_ledger_store().active_for(thread_id)
+            if spent:
+                led.spend.update(spend)
+                led.budget.update(budget)
+            tl.get_ledger_store().save(led)
+
+        _plant("t-spent-loop", spent=True)
+        stopped_model = await _run("t-spent-loop")
+        # A handful of calls reach the budget, then one closing call.
+        assert stopped_model.calls <= 7, stopped_model.calls
+        led = tl.get_ledger_store().get_or_create("t-spent-loop")
+        assert str(led.stop_reason).startswith(reason), led.stop_reason
+
+        _plant("t-budget-left", spent=False)
+        free_model = await _run("t-budget-left")
+        assert free_model.calls > 7
+    finally:
+        _cleanup(cs_mod, tl)

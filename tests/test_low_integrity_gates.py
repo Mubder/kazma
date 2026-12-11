@@ -472,3 +472,39 @@ def test_control_the_reader_finds_each_heading_and_a_missing_event():
            "post-index-change\n~~~~~~~~~~~~~~~~~\n\nupdate the index\n----------------\n")
     assert hook_events_in(doc) == {"pre-commit", "post-index-change"}
     assert sorted(hook_events_in(doc) - {"pre-commit"}) == ["post-index-change"]
+
+
+#: The one module that spells out git's hook events.
+_HOOK_LIST_HOME = "kazma-core/kazma_core/safety/git_read.py"
+
+
+def hook_event_lists(sources: dict[str, str]) -> list[str]:
+    """``file:line`` of each tuple, list or set literal that names five or
+    more of git's hook events: a second list of them, which would drift
+    from the one the gate holds to githooks(5)."""
+    from kazma_core.safety.git_read import HOOK_EVENTS
+
+    events = set(HOOK_EVENTS)
+    found = []
+    for rel, text in sources.items():
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+                named = {elt.value for elt in node.elts if isinstance(elt, ast.Constant)} & events
+                if len(named) >= 5:
+                    found.append(f"{rel}:{node.lineno}")
+    return found
+
+
+def test_the_hook_events_are_one_list():
+    """The install guard's shell children and Kazma's hardened git switch off
+    the same events (2 Dec 2026: both branches had written the list)."""
+    found = hook_event_lists({rel: text for rel, text in _sources().items() if rel != _HOOK_LIST_HOME})
+    assert found == [], "take the events from git_read.HOOK_EVENTS (hook_events_off): " + ", ".join(found)
+    assert hook_event_lists({_HOOK_LIST_HOME: (REPO / _HOOK_LIST_HOME).read_text(encoding="utf-8")})
+
+
+def test_control_a_second_list_is_found():
+    planted = ('EVENTS = ("pre-commit", "commit-msg", "post-commit", "pre-push", "post-checkout")\n'
+               'NOT_ONE = ("pre-commit", "post-commit", "status")\n')
+    assert hook_event_lists({"kazma-core/kazma_core/safety/post_hitl.py": planted}) == [
+        "kazma-core/kazma_core/safety/post_hitl.py:1"]

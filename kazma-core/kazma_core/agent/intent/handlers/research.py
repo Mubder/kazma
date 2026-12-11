@@ -89,18 +89,30 @@ async def run_research_deep(decision: TurnDecision, state: dict[str, Any], **ctx
             message=f"Research failed: {sess.error or 'unknown error'}",
         )
 
-    # Session created and running in background — report to user
-    steps = [
-        f"Research session started: {sess.id}",
-        f"Topic: {topic}",
-        f"Status: {sess.status} (stage: {sess.stage})",
-        "The pipeline is running in background. Track progress via the Research panel",
-        f"or GET /api/research/sessions/{sess.id}",
-    ]
+    # Session created and running in background: say so in the asker's own
+    # language, in plain words, with the page that follows it (2026-12-06:
+    # the reply was developer text, "GET /api/research/sessions/...", in
+    # English for everyone, and the chat showed nothing more).
+    from urllib.parse import quote
+
+    from kazma_core.language_lock import in_their_language
+
+    asked = next((m["content"] for m in reversed(state.get("messages", []))
+                  if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
+    link = "/research?session=" + quote(sess.id, safe="")
+    message = in_their_language(
+        asked,
+        f"🔍 I started a deep research on **{topic}**. It runs in the background and usually "
+        f"takes a few minutes. Follow it and read the report on the [Research page]({link}); "
+        "when it is done, ask me about it here and I will use the report.",
+        f"🔍 بدأت بحثاً معمّقاً عن **{topic}**. يعمل في الخلفية ويستغرق عادةً بضع دقائق. "
+        f"تابعه واقرأ التقرير في [صفحة الأبحاث]({link})، "
+        "وعندما ينتهي اسألني عنه هنا وسأستخدم التقرير.",
+    )
 
     return HandlerResult(
         ok=True,
-        message="🔍 Deep research started\n" + "\n".join(f"  {s}" for s in steps),
+        message=message,
         artifacts={
             "session_id": sess.id,
             "topic": topic,

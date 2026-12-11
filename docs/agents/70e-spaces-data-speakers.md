@@ -1,8 +1,66 @@
 <!-- AGENTS.md, piece 70e-spaces-data-speakers. The index is in AGENTS.md; scripts/agents_md.py joins the pieces. -->
 - **Count, export and erase one space (S1-27, 2026-11-20).** Only once
   Spaces is enforced (409 `spaces_off`); never the owner's personal space
-  (`owners_space`); not yet on Postgres or with memory's Postgres copy
-  (`postgres_not_yet`).
+  (`owners_space`).
+  - **On Postgres too (2026-12).** Until then every call refused on an
+    install whose shared state, or only memory's copy, is in Postgres
+    (`postgres_not_yet`): a member could not export their space, and a
+    deleted person's data could never be erased. The walk now reads every
+    table of `db.pg_backup.KAZMA_PG_TABLES` by its rule in
+    `db.row_security.RULES` (a space column, a field of a JSON column: the
+    rule the second lock enforces, one answer to whose row it is) or keeps
+    it with why (`space_data.PG_KEPT`: the settings table goes through the
+    settings store's own code); a table with neither refuses
+    (`unknown_table`). A table with a thread column is also found by the
+    space's threads (a checkpoint table the second lock has not reached has
+    no space column). Memory's copy and pgvector's table are walked in
+    Kazma's database, or at their own address (`space_data._pg_parts`).
+    Each database's rows go in one transaction (`_pg_run`), as the tables'
+    owner in the install's door (the space role may not delete an
+    append-only table's rows), the document audit's guard told by
+    `kazma.document_audit_prune`. The swarm's task ids are read there too,
+    so a task's pipeline log is found. Memory's Neo4j copy loses the
+    space's edges by tenant (`clear_tenant_edges`, then read again). A
+    database or Neo4j that cannot be reached refuses (`database_unavailable`,
+    `graph_unavailable`), the erase before it closes the space. The SQLite
+    stores a Postgres install keeps are walked as on any install. Moving a
+    space to or from another install stays refused there
+    (`space_move._postgres_install`). Gates: `tests/test_space_data_postgres.py`
+    (every table has a rule, a planted table and an unkept one as controls;
+    on a throwaway Postgres, a word planted for two spaces and a person's in
+    every table, the person deleted and their space erased, every text
+    column of both databases scanned), and an unreachable copy changes
+    nothing (`tests/test_space_export_erase.py`).
+  - **What an erase left behind (2026-12).** The X post ledger and the X
+    API's call record are found by their space column (a "no space column"
+    keep had outlived the column), and the chat apps' waiting messages,
+    replies and owed notices by the space's chats (`_space_chats`: a
+    personal space's person's direct chats and chat-app accounts, linked or
+    retired with them; the groups bound to the space; a reply stamped with
+    the space's work, `kazma_turn_of`): a `chat` rule. Button tokens stay
+    kept (ids only, a day). The gate: no kept table holds a person's words
+    (`SPACE_RULES` content) or has a space or thread column unless declared
+    (`memory_graph_outbox`: ids the graph sync needs). **An erase run again
+    finds what the first left**: the rows found by a thread or by another
+    database's ids go before that database, the thread records last
+    (`space_data._erase_order`), the space's chat settings before the rows,
+    and a library whose row went is still found by the space mark of the
+    ids hanging from it (`_marked_libraries`). A remote vector index
+    (Qdrant) is counted and erased by the space each point names
+    (`tenant_points`, `erase_tenant`), refused while away
+    (`vectors_unavailable`) or of a kind the walk cannot read
+    (`vectors_unknown`). Gates: `tests/test_space_erase_leftovers.py` (an
+    erase stopped at every database and run again; the order of before, the
+    keep rules of before, the erase of before as controls).
+  - **A space's settings are read as stored (2026-12).** The export read
+    each through the settings store's resolving `get`: the token of an
+    account a member connected came out in `settings.json` in plain text.
+    `space_data.space_settings` is the one read for the count, the export,
+    the erase and the move (never resolved); the export writes a `vault://`
+    pointer, and a text under a secret's name, as `{"secret": true}`. Gate:
+    `tests/test_space_export_secrets.py` (an English and an Arabic secret
+    in no entry of the zip; every settings read in `space_data` and
+    `space_move` declared, the export of before as the control).
   - `kazma_core/spaces/space_data.py` walks every table of every `row` store
     (`store_registry.SPACE_RULES`) and finds the space's rows by its rule:
     `TABLE_RULES`, else a space column (`tenant_id`, `tenant`, `space`,
@@ -37,7 +95,10 @@
     the owner's account, and an operator token moved the owner's shared
     space out, secrets included. The export is sealed with a
     password the person chooses (decision N10, `security/sealed_zip.py`:
-    WinZip AES-256, at least 12 characters).
+    WinZip AES-256, at least 12 characters). A member owns their personal
+    space and exports it from This space's data: the export is a POST that
+    carries the password (a GET of the address is no route, and is refused;
+    `tests/e2e/test_member_rehearsal_browser.py`, 2026-12).
   - Pages: Settings -> This space -> This space's data; People lists the
     closed spaces with Erase.
   - **A space's files are its own (2026-11-25).** Every walk of them (count,
@@ -70,7 +131,8 @@
   - Gates: `tests/test_space_export_erase.py` (a word planted in every table
     of A and of B; A's export holds A's only; erasing A leaves no column or
     file holding A's word, B whole; yesterday's erase that misses a store, a
-    table with no rule and a Postgres copy of memory as controls),
+    table with no rule and a Postgres copy of memory that cannot be reached
+    as controls),
     `tests/test_sealed_zip.py` (7-Zip and bsdtar open it with the password
     only, ZIP64 too; a big-endian counter as the control),
     `tests/e2e/test_people_page_browser.py` (EN and AR, by the sidebar).
@@ -83,8 +145,8 @@
     it holds no other space's `tenant.<id>.` keys and no other space's Soul,
     and a restore of an older file writes none (`kept.other_spaces`).
   - With a second account, no plain copy of the backup leaves the machine
-    (decision N10, `universal._plain_copy_refused`): restic's encrypted copy
-    only.
+    (decision N10, `universal._plain_copy_refused`): restic's encrypted
+    copies only (the Encrypted cloud copy in the owner's bucket, §21 F).
   - Gate: `tests/test_backup_restore_spaces.py` (a real universal backup and
     a real migration of two planted spaces, judged by a child pinned to the
     restored folder; a restore without the identity store, the Settings
@@ -154,6 +216,36 @@
     `test_every_writer_from_a_turn_passes_its_speaker`.
   - **Whose words** (`Room.label`): another member's words about a member
     are `member_stated`, which never replaces that member's own (N34).
+  - **A person's write takes one step** (`Room.writing`, 2026-12): where it
+    is filed, its label and its author (`said_by`). The Memory page's link
+    and edit and a confirmed change (`changes._confirmed_as_said`) ask it;
+    with no member bound in a shared space a page write is refused
+    (`no_member`). The page's link filed "I" under the one `user` entry with
+    no author, every member's to read as their own; its edit kept another
+    member's fact as that member's words; a confirm named no one. **The hub
+    is no one in a shared space**: `mutate_belief` refuses a fact naming
+    `user` there (`hub_in_a_shared_space`; the space's people unread:
+    `people_unread`), for a writer that did not ask, and the hub anchor
+    leaves a shared space's subjects unanchored (`ego_anchor`). **Nothing is
+    merged into a member's entry**, nor into a shared space's hub
+    (`entity_protection.merge_refusal`: `member_entry`): a merge moves facts
+    as they were labelled, and others' words would read as theirs.
+  - **Who may change a fact** (`speakers.may_change_fact`, the one answer,
+    2026-12): a fact under a member's entry is edited, moved, closed
+    (forget one or many, unlink, the hygiene's near copies, the clear) and
+    its change decided (`changes._not_theirs_to_decide`) by that member or
+    an owner of the space only (`not_theirs`, worded on the page in both
+    languages); a shared thing's fact is any member's. An edit by the
+    owner of a member's fact is the owner's words (`member_stated`); an
+    edit's undo puts back the label and the author too. The page asks it
+    through `memory_api._change_refusal`. Open: the chat's forget-a-fact
+    tool (`memory_invalidate`) does not ask yet (a follow-up, declared in the
+    gate). Gates: `tests/test_memory_page_writes_per_member.py` (the real
+    routes as each member, EN/AR, the code of before as controls),
+    `tests/test_memory_writes_name_their_speaker.py` (every `mutate_belief`
+    call passes `said_by` or is declared; every change a person reaches
+    asks the rule; a label set in place is the helper's; one copy of the
+    decision; the code of before planted).
   - **One vector text** (`speakers.fact_vector_text`): a member's facts
     embed as `user <predicate> <object>` (the study's 4.3). No fact vector is
     built by hand (`test_one_text_for_a_facts_vector`).
@@ -163,12 +255,32 @@
     chosen before ranking (`recall._whose_facts`: named first, then self
     first; `speakers.refers_to_asker` reads the first person, from the
     grammar: a three-letter imperfect, an object "me" on another person's
-    verb and MSA "لديّ" are named apart); chosen after, another member's
-    best match pushed the asker's own out by the gap.
+    verb and MSA "لديّ" are named apart, and (2026-12) "and"/"so" joined to
+    "I" ("وأنا"), a three-letter possessive ("أمي", "أخي") and a
+    first-person past ("سكنت", "كنت"; `_past_of_mine`), read only where no
+    other person's pronoun and no member's name is said); chosen after,
+    another member's best match pushed the asker's own out by the gap.
+    Gate: `tests/test_memory_asker_forms.py` (each form in both languages,
+    through real recall too; the look-alikes; the module's own word lists
+    read back; the reading of before as the control).
   - **The speakers benchmark** (`benchmark_data/speakers.json`,
     `run_speaker_benchmark`) has its own ratchet (`thresholds.json`
     `speakers`, `scripts/memory_bench.py lock`); the study's vectors are
-    replayed (`speakers_vectors.npz`).
+    replayed (`speakers_vectors.npz`). Version 2 (2026-12-02, finding 24,
+    §15 G (1)) adds a member's own turn and three later greetings by others
+    that say her name, in English and in Arabic, and what she said (q38,
+    q39); the new texts' bge-m3 vectors were appended to the file, every
+    earlier vector kept byte for byte, and the ratchet re-locked with
+    `--rebaseline`. The set records what each version added (`added`), and
+    a rebaseline first measures the old lock's version on its own cases
+    (`benchmark.speakers_as_of`): a score below the old lock refuses it (the
+    stage 2 review's M1: v2's first lock hid q29's drop).
+  - **A line says who said it** (finding 23, §15 G (1)): another member's
+    turn is named when its line is made (`recall._who`), so one with no
+    answer, a follow-up joined to a turn, and what `memory_search` and
+    `memory_read` read again by id are named too; one with no recorded
+    author is "Unknown member" / "عضو غير معروف", never the asker's
+    (`Room.line_author`).
   - **About me** is each member's own in a shared space
     (`memory_member_profile`, N31), with "Copy from my personal space".
   - **Forget** (N32, N33, N36): a shared turn is its author's and the space
@@ -188,11 +300,25 @@
     account that subscribed it (`_account`, always stamped, from the
     request's sign-in). Once enforced a finished turn goes only to its
     thread's opener's devices (`_recipient`: the thread's record, the
-    owner's for a thread from before Spaces), while they are still a member
-    of the thread's space; a turn with no thread, or a device with no
+    owner's for a thread from before Spaces), while they may still act in
+    the thread's space (`identity.may_act_here`: a member, enabled); a card's
+    push goes to the accounts it names that are enabled, its asker only
+    while they may act there (2026-12); a turn with no thread, or a device with no
     account, reaches nobody. `TurnBroker._push_terminal` hands its thread
     over. Gate: `tests/test_push_per_person.py` (every device, whatever the
-    thread, as the control; nothing else reads the stored devices).
+    thread, as the control; nothing else reads the stored devices). A
+    deleted person's devices are removed (`push.forget_account_devices`,
+    from `people.delete_person`, 2026-12). Gate:
+    `tests/test_deleted_person_leaves_no_devices.py` (after a delete no
+    setting names the person but those declared in `KEPT_AFTER_DELETE`).
+    **The install's push key is made when first asked** (`push.push_state`,
+    `GET /api/push/vapid-public-key`, one keypair at a time, 2026-12): it
+    was made only when a push was sent, which needed a device subscribed
+    with it, and py_vapid has no `application_server_key`: push never turned
+    on. The private half is kept as pywebpush reads it (raw, base64url).
+    Settings -> Task notifications says `on`, `not_installed` (add Push
+    notifications in Packages) or `no_key`, in both languages
+    (`tests/test_push_turns_on.py`).
   - **An echo of every setting** (`settings_scope.echo_view`,
     `shown_in_echo`): Settings' `GET /api/settings`, `/config show` and
     `/config export` (`slash_commands._load_config`) and `config_read` show
@@ -205,9 +331,16 @@
     before as the control).
   - **One answer to "is a plain copy configured"**
     (`universal.plain_copy_configured`): the universal backup's copy while
-    it is on, or a native provider set at all -- the Postgres WAL archive's
+    it is on, or a native provider set -- the Postgres WAL archive's
     segments and weekly base backups go to it whatever
-    `backups.offsite.enabled` says. Every path that sends a plain copy asks
+    `backups.offsite.enabled` says -- unless the encrypted cloud copy is on
+    (`encrypted_cloud.covers_wal`, the rule the push asks too: the archive
+    then goes encrypted, or stays here). The owner's path to N10: switch on
+    Settings -> Backup -> Encrypted cloud copy, Back Up Now and Prove a
+    restore, then turn off "Send an unencrypted copy (a zip) after each
+    backup"; the switch-on check's fix (`preconditions.PLAIN_COPY_FIX`, the
+    People page's `plain_copy` in both languages) names those words. Gate:
+    `tests/test_encrypted_cloud_plain_answer.py` (§21 F). Every path that sends a plain copy asks
     `universal._plain_copy_refused` before anything leaves
     (`wal_archive._push_offsite` too). Gate: `tests/test_plain_copies_refused.py`
     (every upload to a provider and every rclone copy in product code asks;
@@ -237,7 +370,7 @@
     (`code_exec.local_exec_forbidden`): every other space, and work bound
     to no space, a container or nothing, whatever the lab switch says.
   - **A URL password in a space's setting is that space's**
-    (`config_store._secret_vault_name`: a `tenant.<id>.` key's goes under
+    (`config_store._vault_entry_for`: a `tenant.<id>.` key's goes under
     `cfg:tenant.<id>.`); `cfg-url:tenant.<id>.` is read as the same space's
     (`vault.secret_scope`, `_install_scope_rule`), and
     `vault.space_name_prefixes` is the one list of names that carry a space

@@ -211,6 +211,10 @@ DECLARED = {
         "reads stubs for the attachment names working memory pins",
     ("kazma-gateway/kazma_gateway/forwarded.py", "forwarded_text"):
         "a forwarded message's text goes in format_untrusted_block (forwarded_message)",
+    ("kazma-core/kazma_core/memory/file_turn_copies.py", "<module>"):
+        "reads stubs: ties an old turn's two memories to their stored message; writes no text",
+    ("kazma-core/kazma_core/memory/old_turn_damage.py", "<module>"):
+        "reads stubs: leaves a turn with a file to the old file copies pass; writes no text",
 }
 
 #: The stubs that carry someone else's text into a message.

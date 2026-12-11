@@ -943,7 +943,7 @@ _LOOP_STALL_HELPERS = frozenset({
     # pointers a read resolves.
     "read_registry", "update_registry", "move_platform_users", "prime_enforcement",
     "watch_enforcement", "enforcement_enabled", "local_users",
-    "update_local_users", "list_accounts", "spaces_of",
+    "update_local_users", "list_accounts", "accounts_besides_owner", "spaces_of",
     "is_member", "create_space", "add_member", "remove_member", "_update_users",
     # Work for one row (kazma_core/spaces/row_work.py, S4-01): the same reads.
     "resolve_work_of", "resolve_act_of", "work_of",
@@ -1132,9 +1132,10 @@ _LOOP_STALL_HELPERS = frozenset({
     # turn's totals and the recent rows are SQLite reads of the same file.
     "record_llm_call", "_record_if_enabled", "turn_usage", "turn_totals",
     "query_recent", "turn_started_epoch",
-    # Settings' Models sub-tab (2026-11-08): the models used, and those
-    # with no known price, are reads of the same file.
-    "used_models", "unpriced_models",
+    # Settings' Models sub-tab (2026-11-08): the models used are a read of
+    # the same file (the Model prices card's list of those with no known
+    # price went with the card, 2026-12-05).
+    "used_models",
     # The Dashboard's usage over time (2026-10-22): the same file, read by
     # a plain-def route.
     "usage_series",
@@ -1253,6 +1254,14 @@ _LOOP_STALL_HELPERS = frozenset({
     # The guard's dependency record (2026-11-04): settings reads, `docker
     # inspect` and a file write, at boot and on the maintenance sweep.
     "_publish_dependencies", "start_dependency_records",
+    # The second lock's arming at start (2026-12-05): apply, a scratch
+    # database made and dropped, the proof counting every table. The start
+    # runs it through eventloop.run_where_no_loop; that helper and
+    # run_coroutine_sync are not listed here -- a guarded branch reaches them
+    # only where no loop runs (LLMProvider.reconfigure), which this gate
+    # cannot tell -- and tests/test_loops_from_sync_code.py refuses an async
+    # body that calls them.
+    "arm_at_start",
 })
 
 
@@ -2735,6 +2744,8 @@ FENCED_TOOL_FUNCTIONS: dict[str, dict[str, bool]] = {
         # The server's own tool names.
         "mcp_test_server": True,
         "current_datetime": False,
+        # Kazma's own list of a tool family's names (agent.tool_offer).
+        "use_tools": False,
         # Kazma's own message: the task id and where to look.
         "dispatch_swarm": False,
         # Output of a command or snippet run on this machine, not remote text.
@@ -2745,6 +2756,8 @@ FENCED_TOOL_FUNCTIONS: dict[str, dict[str, bool]] = {
         "spawn_agents": False,
         "repository_metrics": False,
         "context_info": False,
+        # Another chat's messages are the person's words, fenced in the tool.
+        "read_my_chats": True,
         "computer_use": False,
     },
     # The run registry (kazma_core.runs): a run's title and failure reason are
@@ -2826,7 +2839,9 @@ FENCED_TOOL_FUNCTIONS: dict[str, dict[str, bool]] = {
         "email_send": False,
         "email_delete": False,
         "email_categorize": False,
-        "email_analyze": False,
+        # Its summary and action items are the sender's words (the keyword
+        # check quotes the body): fenced since 2026-12-03.
+        "email_analyze": True,
     },
     # Crawled documentation read back to the model (Knowledge KB-S01, fixed
     # with Memory M11). The rest return the operator's names and our receipts.
@@ -2949,7 +2964,7 @@ SECURITY_ENV_NAMES = (
     "KAZMA_RATE_LIMIT_ENABLED", "KAZMA_TENANT_FILTER", "KAZMA_SESSION_OPEN_TAKEOVER",
     "KAZMA_MCP_INHERIT_ENV",
     "KAZMA_CLONE_HOSTS", "KAZMA_UPDATE_REMOTE_ALLOWLIST",
-    "KAZMA_HITL_GRANT_TTL_SECONDS", "KAZMA_UNRESTRICTED_TTL_SECONDS", "KAZMA_SHELL_STRICT",
+    "KAZMA_HITL_GRANT_TTL_SECONDS", "KAZMA_SHELL_STRICT",
     "KAZMA_SHELL_ALLOW_ARCHIVE", "KAZMA_GATE_REGISTRY", "KAZMA_COMMITMENT_ENABLED",
     "KAZMA_COMMITMENT_MODE", "KAZMA_COMMITMENT_SWARM_SCOPE_ENFORCE",
     "KAZMA_COMMITMENT_SOUL_REQUIRES_CONFIRM", "KAZMA_CHILD_ENV_ALLOW",

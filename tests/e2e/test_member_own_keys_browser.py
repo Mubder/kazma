@@ -168,7 +168,7 @@ def test_a_member_keeps_and_forgets_their_own_key(lang, tmp_path, monkeypatch):
             row = _open_my_keys(pg, lang)
             badge = row.locator(".badge")
             use = row.locator("button", has_text=_t("settings.own_keys_use", lang))
-            assert row.locator("button", has_text=_t("settings.own_keys_remove", lang)).is_hidden()
+            assert row.locator("button", has_text=_t("settings.own_keys_remove", lang)).is_hidden()  # never shown
 
             # A key the provider refuses: said, and nothing kept.
             row.locator("input[type='password']").fill(BAD)

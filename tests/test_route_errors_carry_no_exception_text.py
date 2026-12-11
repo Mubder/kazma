@@ -216,9 +216,14 @@ def _carries(expr: ast.AST, leaks: set[int], carriers: set[str]) -> bool:
 
 
 def _target_name(target: ast.AST) -> str | None:
-    """The local name a value is put into: ``x``, ``x[...]``; an object's
-    attribute (``self.errors``) is state, not this answer."""
-    while isinstance(target, ast.Subscript):
+    """The local name a value is put into: ``x``, ``x[...]``, and an
+    attribute of a local object (``res.error = f"...{exc}"; return res``:
+    the backup's restic runner answered that way, unseen, 2026-12-06). An
+    attribute of ``self`` or ``cls`` is state, not this answer."""
+    while isinstance(target, (ast.Subscript, ast.Attribute)):
+        if (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name)
+                and target.value.id in ("self", "cls")):
+            return None
         target = target.value
     return target.id if isinstance(target, ast.Name) else None
 

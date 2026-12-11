@@ -210,16 +210,7 @@ _PACKAGES = ("kazma-core/kazma_core", "kazma-ui/kazma_ui", "kazma-gateway/kazma_
 
 #: Graph runs that are not a turn of a chat thread, each with why its scope
 #: comes from somewhere else. A site that no longer exists must leave.
-NOT_A_THREADS_TURN: dict[tuple[str, str], str] = {
-    ("kazma-core/kazma_core/agent/turn.py", "_ainvoke"): (
-        "the one pass-through to graph.ainvoke; every caller sits inside "
-        "turn_segment_budget (tests/test_turn_budget.py holds them to it)"
-    ),
-    ("kazma-ui/kazma_ui/turn_runtime.py", "astream_events"): (
-        "the one pass-through to graph.astream_events; its consumer, the SSE "
-        "pump, reads it inside turn_segment_budget (tests/test_turn_budget.py)"
-    ),
-}
+NOT_A_THREADS_TURN: dict[tuple[str, str], str] = {}
 
 _GRAPH_RUNS = ("ainvoke", "astream_events", "astream")
 

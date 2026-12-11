@@ -250,11 +250,12 @@ class _EffectJournal:
     ) -> list[dict[str, Any]]:
         """Read receipt metadata without exposing results or changing state.
 
-        No schema step. The database file itself does not change. A crashed
-        writer's leftover ``-wal`` (no ``-shm``) leaves a new ``-shm``. If
-        ``-wal`` disappears between the check and the open, both ``-wal``
-        and ``-shm`` can be left. A log already beside the file is read, so
-        a committed row still in it counts. *turn_ids*
+        No schema step. The database file itself does not change. The read
+        is live (``sqlite_session.connect_read_only``, ``mode=ro``): a row
+        committed into the write-ahead log counts, and a writer that
+        checkpoints during the read never tears it. With no ``-wal`` beside
+        the file it can leave an empty ``-wal`` and a ``-shm``; on a
+        read-only data folder the file then reads as not readable. *turn_ids*
         or *space* on a file that has no such column raises
         :class:`~kazma_core.db.sqlite_session.NotReadableError`. With neither, an
         older file is read as it stands.

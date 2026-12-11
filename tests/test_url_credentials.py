@@ -414,12 +414,12 @@ def _probe_redact_for_log():
 
 def _probe_settings_export():
     """The settings backup (and Import/Export's export, the same file)."""
-    from kazma_core.settings_restore import _mask_backup_secrets
+    from kazma_core.settings_restore import _redact_backup_secrets
 
     return [
-        _mask_backup_secrets("memory.backends.state.url", DSN),
-        _mask_backup_secrets("x.list", [TOKEN_URL]),
-        _mask_backup_secrets("mcp.servers", '[{"name": "pg", "env": {"DATABASE_URL": "%s"}}]' % DSN),
+        _redact_backup_secrets("memory.backends.state.url", DSN),
+        _redact_backup_secrets("x.list", [TOKEN_URL]),
+        _redact_backup_secrets("mcp.servers", '[{"name": "pg", "env": {"DATABASE_URL": "%s"}}]' % DSN),
     ]
 
 
@@ -471,7 +471,7 @@ PROBES = {
     "kazma-core/kazma_core/security/config_mask.py::mask_deep": _probe_mask_deep,
     "kazma-core/kazma_core/memory/backends.py::mask_backends_cfg": _probe_mask_backends_cfg,
     "kazma-core/kazma_core/config_store.py::_redact_for_log": _probe_redact_for_log,
-    "kazma-core/kazma_core/settings_restore.py::_mask_backup_secrets": _probe_settings_export,
+    "kazma-core/kazma_core/settings_restore.py::_redact_backup_secrets": _probe_settings_export,
     "kazma-gateway/kazma_gateway/slash_commands.py::_redact_secrets": _probe_config_export_command,
     "kazma-core/kazma_core/security/approval_args.py::redact_arguments": _probe_approval_card,
     "kazma-core/kazma_core/migration/pg_bridge.py::_redact_cmd": _probe_pg_argv,

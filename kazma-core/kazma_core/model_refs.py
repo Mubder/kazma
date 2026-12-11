@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-__all__ = ["format_ref", "split_ref"]
+__all__ = ["format_ref", "ref_key", "split_ref"]
 
 
 def split_ref(ref: str, provider_names: Iterable[str]) -> tuple[str, str]:
@@ -39,6 +39,14 @@ def split_ref(ref: str, provider_names: Iterable[str]) -> tuple[str, str]:
         if str(name or "").strip().lower() == wanted:
             return str(name).strip(), rest
     return "", text
+
+
+def ref_key(ref: str) -> str:
+    """*ref* as references are compared: the provider's name in any case,
+    the model as written. The one comparison (a person's models, the chat
+    apps' /model menu); raw strings told ``VX:m`` from ``vx:m``."""
+    provider, sep, model = str(ref or "").strip().partition(":")
+    return f"{provider.strip().lower()}:{model.strip()}" if sep else provider.strip()
 
 
 def format_ref(provider: str, model: str) -> str:

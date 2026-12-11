@@ -37,6 +37,25 @@
     task, on the approve route and the timeout watchdog's journal resume.
     An approver or the admin pressing for someone never runs their turn as
     themself.
+  - **Nobody's answer resumes a departed person's card (2026-12).** The
+    admin is shown the card of an asker who may no longer act (`_answerers`),
+    and their Approve resumed the turn as that person: tools refused, model
+    calls made. `approvals.resume_refusal` (the one rule,
+    `identity.asker_left`) is asked wherever an answer would be carried out,
+    Approve and Deny alike (a Deny resumes the turn too): the one decision
+    writer (`hitl_decision.record_gate_decision` raises `GateAskerLeft`,
+    nothing recorded), the approve route before anything is claimed (graph
+    card, bridge question, MCP sampling: 409 `asker_left`,
+    `chat.approve_asker_left` EN/AR naming the person; the chat page and the
+    Dashboard's panel show it and settle the card as for `chat_gone`), a chat
+    app's press (`gateway.hitl.asker_left`), and a swarm request
+    (`shared_approvals.departed_refusal`; the Swarm page's 409,
+    `swarm.approval.asker_left`). Kazma closes the card as denied
+    (`kazma_ui.departed_cards`, section 70 (6)). Gate:
+    `tests/test_departed_cards_close.py` (every function that hands a
+    person's answer to a decider asks the rule, read from the source, a
+    planted decider as the control; the route with the rule of before as
+    the control).
   - **The page**: a card for someone else shows "Waiting for {names} to
     answer" (`chat.hitl_waiting_for`, EN/AR) with its buttons hidden
     (`chat.js` `_hitlWaitingFor`, `_markHitlWaiting`; the page's account is
@@ -149,9 +168,31 @@
     (`identity_unavailable`). Gate: `tests/test_turn_control_per_person.py`
     (through the real routes; the routes without the check, and the
     newest-row rule, as the controls).
-  - **The long-task record is each person's** (`long_task._record_key`,
-    `grant_holder.holder`): one member's `/long` or `/unrestricted`, and the
-    YOLO clock it slides, never reach another's turns.
+  - **A long task is its person's** (2026-12: a member's plain message in a
+    shared group chat went into another member's running task, a web or
+    voice message did too while no turn ran in this process, and another
+    member's "done" or "yes" answered the task's question). A task names the
+    person whose turn made it (`task_ledgers.asker`, from the bound scope's
+    `asker`; a new task on the chat is its maker's); a task from before has
+    the chat's opener. The rule sits where the
+    task is changed, `task_ledger.another_persons_task`, asked by
+    `steer_running_task` (it raises `TaskOfAnotherPerson` while another
+    person's task runs or waits, so their message neither enters it nor
+    starts a turn on it) and by both answer readers
+    (`task_parking._apply_effect_uncertain_answer`,
+    `task_check.apply_read_only_answer`: anyone else's words leave the task
+    as it is). Each channel catches the refusal and says whose task it is in
+    the sender's language (`hitl_answerers.task_refusal`): the gateway's
+    plain message and `/steer`, the web chat's message and
+    `/api/chat/steer`, a voice utterance. Gates:
+    `tests/test_turn_control_per_person.py` (web and voice with no turn in
+    flight, the three group chat apps, EN and AR; today's code as the
+    control) and `tests/test_task_person_gates.py` (every use of the steer
+    catches the refusal, every reader of a person's words into a task asks,
+    no read of a field `Scope` lacks; each with a planted control).
+  - **The long-task record is each person's** (`task_preset._record_key`,
+    `grant_holder.holder`): one member's `/long` or `/unrestricted` never
+    reaches another's turns.
   - Gate: `tests/test_approvals_review_fixes.py` (each with today's code as
     its control; also the bridge-gate branch, the gateway's `/hitl`, the
     identity-unavailable 503, the push wiring, the bell's route, N21 through
@@ -241,7 +282,11 @@
     model they may not use -- a stored run_model, a router's hint, a
     checkpointed `last_model` (the name the provider returned, which may not
     be the configured id) -- gives way to their default, else the install's
-    when they may use it, else the first they may use (the second review:
+    when they may use it, else the first option the install offers them
+    that its location serves (the first offered when none is; "" when none
+    of theirs is offered) -- `_default_for`, the one rule `offered` asks too
+    (review of 2ebde9601: work took the first of `sorted(allowed)`, which
+    held removed providers' models) (the second review:
     with the install's default allowed it was kept, and the call refused the
     turn; `person_models._their_choice`); swarm model selection
     (`select_provider_for_task`) never picks one they may not use. Async
@@ -250,7 +295,29 @@
   - **The pickers list only theirs** (`offered`): `/api/models/options` for
     the signed-in person, the chat apps' `/model` (a model not listed is "not
     offered"). The chat stream refuses a model the person names before
-    anything runs (an `error` frame, `chat.model_not_allowed`, EN/AR).
+    anything runs (an `error` frame, `chat.model_not_allowed`, EN/AR). A
+    default chosen for them is the first option whose location serves it
+    (an Agent Platform row's kept active model has `served: False`; with
+    only that one allowed it became their default, and every call 404ed);
+    when none is served the first is kept, the answer carries
+    `default_served: False` and a WARNING is logged once per person,
+    model and state (a bounded set). A default no working provider offers
+    (their own on a removed provider, a row with no key) is said too:
+    `default_offered: False`, and People's note says so (review of
+    3b2daaed2: it read as served). The install's default is kept when they may use it even where
+    its location does not serve it, by design: it is the install's own
+    choice, marked in every picker, and changing it is the admin's
+    (Settings -> Providers). People shows each person's default in use and
+    says when it is not served or not offered (`/api/people`
+    `models.in_use` with its `state`, `person_models.default_shown`,
+    `settings.people_models_default_not_served` and
+    `settings.people_models_default_not_offered`, EN/AR).
+    The chat apps' `/model` head line names the person's own default, and
+    says when no working provider offers it. A default is matched as
+    written or as the registry resolves it (a bare name, a merged
+    provider's old name): `person_models._option_for`.
+    Reviews of 73cb2effa, 2ebde9601 and 3b2daaed2,
+    `tests/test_unserved_model_marks.py`.
   - People: `people.set_models`, `PUT /api/people/{account_id}/models`, a
     `models_set` event; `GET /api/people` gives each person's; Settings ->
     People -> Models (Every model, a box per model, their default), EN/AR.
@@ -273,8 +340,10 @@
     when it runs, never a copy made at booking.
   - **People disables and enables a person** (`people.set_enabled`, `PUT
     /api/people/{account_id}/enabled`, events `account_disabled` /
-    `account_enabled`; disabling ends their sessions; the owner cannot be
-    disabled). Disabled, `features.Grants.disabled` holds nothing for them:
+    `account_enabled`; disabling ends their sessions, and is a departure
+    from each of their spaces, which ends their running work, sockets and
+    pushes there (section 70 (6), "One rule of who may act here"; the owner
+    cannot be disabled). Disabled, `features.Grants.disabled` holds nothing for them:
     every door (`work_refusal`, which answers `features._disabled_refusal`) and
     every tool refuses their work, so it waits as work of a feature that is
     off does; their switches stay as stored (People shows them).
@@ -303,6 +372,22 @@
     install's 10 GiB of documents, 256 MiB of libraries, half of each of the
     install's slots: 2 crawls, 2 research runs, 5 swarm tasks). The owner's
     space has no folder of its own, so no disk limit.
+  - **How many libraries** (`libraries`, `space_limits.library_limit`; the
+    many-spaces soak S4-09, 2026-12-04: the install's 500 were counted for
+    every space together, and one space could take them all). 100 by
+    default; counted by the Knowledge store in the same write transaction as
+    the install's ceiling (`create_library`) and at admission
+    (`ensure_capacity`), archived libraries included (each keeps its
+    collection); `KnowledgeSpaceLibraryLimit` (a `KnowledgeLibraryLimit`, so
+    every surface refuses it), 409 `kb_space_library_limit` with its
+    `limit` on the Web (EN/AR). The install's ceiling is asked first and
+    still bounds every space. **The owner's space keeps the ceiling** unless
+    a limit is set for it itself (not the limits for spaces): an owner with
+    more than 100 libraries would otherwise make none once Spaces is on (the
+    S4-09 review); People shows the ceiling there. A page ingest whose
+    library loses the last place after its admission is refused too
+    (`IngestResult.capacity_refusal`, the Web's same code). Not enforced:
+    nothing read, the ceiling alone.
   - **A share of the install's slots**: asked at admission, before a slot
     is taken, so a space at its share is refused and holds no place another
     space's work could run in -- the swarm in `SwarmEngine._dispatch`
@@ -337,5 +422,8 @@
     while another runs, for swarm tasks, research and crawls; the install's
     quota alone, the shares taken out, as the control: one space fills the
     install and the other is refused; each byte limit taken out as its
-    control; the routes and refusals; nothing read without Spaces),
+    control; a space at its library limit while another makes libraries, the
+    ceiling still holding, and the space's limit taken out as the control:
+    one space takes every library; the routes and refusals; nothing read
+    without Spaces),
     `tests/e2e/test_space_limits_browser.py` (by the sidebar, EN/AR).

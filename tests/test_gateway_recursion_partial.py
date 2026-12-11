@@ -1,14 +1,16 @@
-"""The gateway keeps a recursion Partial for "Proceed" and pauses the long task.
+"""A recursion Partial says the turn stopped, and does not store a continue blob.
 
-AGENTS.md §25: a turn that hits the recursion limit with salvaged progress
-stores it as the thread's continue context and pauses a running long task
-(the next message is a fresh command -- the 2026-08-19 Telegram desync). The
-gateway did this inline, importing a name removed on 2026-09-04
+The 2026-08-19 Telegram desync: a Partial left a mission active and the next
+command was prefixed with "do not re-do this work", so "Sweep for social
+media accounts" was answered "Saved." A Partial no longer stores that blob
+and does not pause a chat's preset. A new command is not a continuation;
+"كمّل" still is, with or without its shadda (2026-11-05).
+
+The gateway did the old settle inline, importing a name removed on 2026-09-04
 (``record_budget_exhausted``) inside ``except Exception: pass``: the import
-failed every time, so from then until 2026-09-26 no Partial was kept and no
-long task paused on Telegram, Discord or Slack. The long-task tests called
-the functions directly and never noticed. ``tests/test_imports.py`` now
-checks every imported name; this drives the gateway's own code.
+failed every time, so from then until 2026-09-26 the path was dead on
+Telegram, Discord and Slack. The failure is a warning. ``tests/test_imports.py``
+checks every imported name.
 """
 
 from __future__ import annotations
@@ -19,54 +21,52 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 
-def test_a_partial_is_kept_for_proceed_and_the_long_task_pauses(tmp_path, monkeypatch):
+def test_a_partial_stores_no_continue_blob_and_a_new_command_is_not_one(tmp_path, monkeypatch):
     monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
-    from kazma_core.agent.long_task import (
-        consume_continue_context,
-        disable_long_task,
-        enable_long_task,
-        long_task_status,
-    )
-    from kazma_gateway.agent_handler.graph import _settle_recursion_partial
+    from kazma_core.agent.task_preset import chat_preset, set_chat_preset
+    from kazma_core.agent.turn_input import classify_turn_intent, is_short_continuation
+    from kazma_core.config_store import get_config_store
 
     tid = "gw-telegram-partial-1"
-    enable_long_task(tid, actor="tester", preset="mission")
-    try:
-        assert _settle_recursion_partial(tid, "Verified 6 of 8 domains.") is True
-        status = long_task_status(tid)
-        assert status["active"] is False and status.get("paused_reason") == "recursion"
-        context = consume_continue_context(tid, user_text="Proceed")
-        assert context and "Verified 6 of 8 domains." in context
-    finally:
-        disable_long_task(tid)
+    set_chat_preset(tid, "long", actor="tester")
+    assert chat_preset(tid) == "long"
+    assert get_config_store().get(f"long_task.continue.{tid}") is None
+    # A fresh command is not a continuation (2026-08-19). "كمّل" is, marks or not.
+    assert classify_turn_intent(
+        "Sweep for social media accounts", task_status="in_progress",
+        use_embedding_drift=False) != "continue"
+    assert not is_short_continuation("Sweep for social media accounts")
+    assert is_short_continuation("كمّل") and is_short_continuation("كمل")
+    assert is_short_continuation("keep going")
+    assert classify_turn_intent(
+        "Proceed", task_status="in_progress", use_embedding_drift=False) == "continue"
+    assert chat_preset(tid) == "long"  # the preset was not paused
 
 
-def test_without_a_long_task_the_partial_is_still_kept(tmp_path, monkeypatch):
-    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
-    from kazma_core.agent.long_task import consume_continue_context
-    from kazma_gateway.agent_handler.graph import _settle_recursion_partial
+def test_the_handler_does_not_store_a_blob_with_or_without_a_preset():
+    """Negative control: the old settle is gone from the handler."""
+    source = (REPO / "kazma-gateway" / "kazma_gateway" / "agent_handler" / "graph.py").read_text(
+        encoding="utf-8")
+    store = (REPO / "kazma-gateway" / "kazma_gateway" / "agent_handler" / "store.py").read_text(
+        encoding="utf-8")
+    assert "_settle_recursion_partial" not in source
+    assert "store_continue_context" not in source and "pause_long_task" not in source
+    assert "consume_continue_context" not in store
+    assert "Turn stopped" in source
 
-    tid = "gw-telegram-partial-2"
-    assert _settle_recursion_partial(tid, "Found A and B.") is False
-    assert "Found A and B." in (consume_continue_context(tid, user_text="Proceed") or "")
 
-
-def test_the_recursion_path_goes_through_it_and_never_swallows_silently():
-    """The handler calls the function, and a failure there is a WARNING."""
+def test_the_recursion_path_never_swallows_silently():
+    """A failure recording the stop is a WARNING, not ``pass`` (2026-09-04)."""
     source = (REPO / "kazma-gateway" / "kazma_gateway" / "agent_handler" / "graph.py").read_text(
         encoding="utf-8")
     tree = ast.parse(source)
-    # Called directly, or handed to a thread: it writes settings, so the
-    # handler runs it off the loop (audit 2026-10-26 AUD-111).
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
-             and (getattr(n.func, "id", "") == "_settle_recursion_partial"
-                  or (getattr(n.func, "attr", "") == "to_thread" and n.args
-                      and getattr(n.args[0], "id", "") == "_settle_recursion_partial"))]
+             and getattr(n.func, "id", "") == "record_long_task_event"]
     assert len(calls) == 1
     handler = next(t for t in ast.walk(tree) if isinstance(t, ast.Try)
                    and any(c in list(ast.walk(t)) for c in calls))
     body = handler.handlers[0].body
-    assert not all(isinstance(s, ast.Pass) for s in body)  # negative: the old `pass`
+    assert not all(isinstance(s, ast.Pass) for s in body)
     assert "logger.warning" in ast.unparse(handler.handlers[0])
 
 

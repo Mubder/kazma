@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request
@@ -567,12 +568,55 @@ async def ms_device_start(body: _DeviceStartBody | None = None) -> JSONResponse:
         return _safe_error(exc)
 
 
+def _device_sign_in_scope(attempt: dict[str, Any]) -> Any:
+    """The scope a device-code sign-in finishes in: the space and person it
+    started in (``oauth_sign_in.attempt_scope``, as a browser sign-in's
+    callback), and only for that person -- another person polling the code
+    is refused ``other_browser``. Spaces not enforced: nothing is bound, as
+    before. Raises ``oauth_attempts.AttemptRefused``. Blocking (the
+    identity store): call from a thread."""
+    from kazma_core.security.oauth_attempts import AttemptRefused
+    from kazma_core.spaces.scope import bound_asker, spaces_enforced
+
+    from kazma_ui.oauth_sign_in import attempt_scope
+
+    if spaces_enforced() and str(bound_asker() or "") != str(attempt.get("asker") or ""):
+        raise AttemptRefused("other_browser")
+    return attempt_scope(attempt)
+
+
 @protected_router.post("/oauth/microsoft/device/poll", dependencies=[Depends(_verify_same_origin)])
 async def ms_device_poll(body: DevicePollBody) -> JSONResponse:
+    """Finish a device-code sign-in (mail, an extra account, or the
+    calendar's) in the space it started in (2026-12: it was kept in the
+    space of the poll's own request, so a person in two spaces could file
+    their mailbox into the other one)."""
     try:
-        from kazma_skills.native.email_manager.oauth_ms import poll_device_code_flow
+        import contextlib
 
-        result = await poll_device_code_flow(body.device_code)
+        from kazma_core.security.oauth_attempts import AttemptRefused
+        from kazma_skills.native.email_manager.oauth_ms import (
+            device_attempt,
+            forget_device_code,
+            poll_device_code_flow,
+        )
+
+        attempt = device_attempt(body.device_code)
+        in_its_space: Any = contextlib.nullcontext()
+        if attempt is not None:
+            try:
+                in_its_space = await asyncio.to_thread(_device_sign_in_scope, attempt)
+            except AttemptRefused as exc:
+                logger.warning("[email.oauth] Microsoft device-code sign-in refused: %s", exc.reason)
+                if exc.reason != "other_browser":
+                    forget_device_code(body.device_code)
+                from kazma_ui.i18n import current_language, t
+
+                return JSONResponse({"ok": False, "status": "failed", "code": exc.reason,
+                                     "error": t(f"oauth.failed.{exc.reason}", current_language())},
+                                    status_code=403)
+        with in_its_space:
+            result = await poll_device_code_flow(body.device_code)
         return JSONResponse(result)
     except Exception as exc:
         return _safe_error(exc)
@@ -627,8 +671,12 @@ def _login_refusal(exc: BaseException, kind: str, cfg: dict[str, str]) -> str:
     import ssl
 
     from kazma_core.errors import described_error, validation_error
+    from kazma_core.security.ssrf import MAIL_HOST_REFUSED, MailHostRefused
     from kazma_skills.native.email_manager.backends.imap_smtp import MailboxRefused
 
+    if isinstance(exc, MailHostRefused):
+        # One answer, whatever was refused, before any connection (2026-12).
+        return MAIL_HOST_REFUSED
     server_said = (imaplib.IMAP4.error, poplib.error_proto, smtplib.SMTPException, OSError, MailboxRefused)
     if not isinstance(exc, server_said):
         return described_error("The login could not be tried", exc)
@@ -661,11 +709,27 @@ def _login_refusal(exc: BaseException, kind: str, cfg: dict[str, str]) -> str:
     return f"The login did not work: {said}"
 
 
+def _mail_hosts_refusal(backend: Any) -> str | None:
+    """Why the space may not use one of the mail servers *backend* would
+    connect to (``ssrf.mail_host_refusal``), else None. Blocking (DNS)."""
+    from kazma_core.security.ssrf import mail_host_refusal
+
+    for host_field, port_field in (("imap_host", "imap_port"), ("pop_host", "pop_port"),
+                                   ("smtp_host", "smtp_port")):
+        host = getattr(backend, host_field, None)
+        if isinstance(host, str) and host:
+            refused = mail_host_refusal(host, getattr(backend, port_field, None))
+            if refused is not None:
+                return refused
+    return None
+
+
 @protected_router.post("/accounts", dependencies=[Depends(_verify_same_origin)])
 async def email_account_add(body: _AccountAddBody) -> JSONResponse:
     """Add an extra account that signs in with a password. Its login is
     tried first -- with the same code chat will use -- and a login that does
     not work is refused with the server's answer, never kept."""
+    from kazma_core.errors import validation_error
     from kazma_skills.native.email_manager.accounts import (
         add_password_account,
         alias_problem,
@@ -693,6 +757,15 @@ async def email_account_add(body: _AccountAddBody) -> JSONResponse:
     cfg.update({k: str(v) for k, v in hosts.items()})
     try:
         backend = backend_for_account(alias, cfg)
+    except EmailNotConnectedError as exc:
+        return JSONResponse({"ok": False, "error": exc.hint}, status_code=400)
+    # Every server the account would use, as the backend will use it (the
+    # SMTP one too, which the trial login below never opens): outside the
+    # owner's space only public mail servers on mail ports (2026-12).
+    refused = await asyncio.to_thread(_mail_hosts_refusal, backend)
+    if refused is not None:
+        return JSONResponse({"ok": False, "error": refused}, status_code=400)
+    try:
         await asyncio.wait_for(backend.list_messages(ListQuery(limit=1)), timeout=45)
     except EmailNotConnectedError as exc:
         return JSONResponse({"ok": False, "error": exc.hint}, status_code=400)

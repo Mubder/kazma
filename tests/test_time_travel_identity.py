@@ -373,7 +373,7 @@ def test_without_the_fan_out_a_forgotten_turn_stays_in_the_steps(tmp_path, monke
     from kazma_core.memory import forget
 
     _held_memory(tmp_path, monkeypatch)
-    monkeypatch.setattr(forget, "_forget_snapshots", lambda keys, turn: 0)
+    monkeypatch.setattr(forget, "_forget_snapshots", lambda keys, turn, uid="", **_: 0)
     eid = _remember_turn(tmp_path, "thr-f", 2)
     forget.forget_episode(eid, tenant_id="default")
     assert _held(tmp_path / "snapshots.db", "secret 2") == 2
@@ -388,7 +388,7 @@ def _held_memory(tmp_path, monkeypatch):
     monkeypatch.setenv("KAZMA_MEMORY_OPS_DB", str(tmp_path / "memory_ops.db"))
     monkeypatch.setattr("kazma_core.memory.embedder.get_embedder", lambda: None)
     monkeypatch.setattr("kazma_core.memory.embedder.encode_text_to_blob", lambda text: None)
-    monkeypatch.setattr(forget, "chat_keys", lambda key: [key] if key else [])
+    monkeypatch.setattr(forget, "chat_keys", lambda key, **_: [key] if key else [])
     with closing(sqlite3.connect(str(tmp_path / "memory_state.db"))) as db:
         ensure_primary_schema(db)
     with closing(sqlite3.connect(str(tmp_path / "memory_ops.db"))) as ops:

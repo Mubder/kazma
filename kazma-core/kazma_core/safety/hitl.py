@@ -37,6 +37,7 @@ __all__ = [
     "approval_need",
     "requires_approval",
     "standing_approval",
+    "yolo_holds",
     "set_current_thread_id",
     "reset_current_thread_id",
     "get_current_thread_id",
@@ -150,10 +151,14 @@ TOOL_TIERS: dict[str, str] = {
     "memory_list": "read",
     "sqlite_query": "read",
     "current_datetime": "read",
+    # Offers a held-back tool family for the next step (agent.tool_offer).
+    "use_tools": "read",
     # The reader of save_proposal's drafts. Read-tier on purpose: reading
     # back what the agent itself saved must never cost an approval (the
     # 2026-09-25 dump needed an approved python_exec to do it).
     "list_proposals": "read",
+    # This person's chats in the current space (2026-12-07).
+    "read_my_chats": "read",
     # Write — always allowed
     # (`send_message` moved to danger in the F-04 block below — it dispatches
     # to Telegram/Discord/Slack, which is an outbound side effect.)
@@ -205,12 +210,16 @@ TOOL_TIERS: dict[str, str] = {
     "x_post": "danger",
     "x_delete_post": "danger",
     "x_schedule_post": "danger",
+    "x_schedule_repost": "danger",
     "x_cancel_scheduled_post": "danger",
     "x_list_scheduled": "read",
     "x_status": "read",
     "x_account": "read",         # the account's counts (and newest followers) from X
     "x_download_media": "write",   # one X read + files saved in the workspace
-    "x_upload_media": "write",     # a workspace file uploaded to X; nothing published
+    # A workspace file sent to X. Nothing is published until a post uses it,
+    # but the file has left the machine: an outbound effect, so it asks
+    # (2026-12: it ran with no card, while every other outbound tool asked).
+    "x_upload_media": "danger",
     "x_api_operations": "read",    # X's own API catalog, offline
     "x_api_read": "read",          # any read of the X API (one from the read budget)
     "x_api_act": "danger",         # any other write of the X API: always asks
@@ -255,7 +264,7 @@ TOOL_TIERS: dict[str, str] = {
     "update_scratchpad": "write",
     "save_proposal": "write",       # durable draft persistence (S1-3) — makes posting SAFE
     "discard_proposal": "write",    # retire/restore unused drafts — reversible, internal
-    "task_ledger_update": "write",
+    "task_plan": "write",
     "memory_link_entities": "write",
     "knowledge_create_library": "write",
     "knowledge_ingest_url": "write",
@@ -298,6 +307,8 @@ TOOL_TIERS: dict[str, str] = {
     "plan_research_queries": "write",
     # A question to the operator in a chat app: no approval buttons and no
     # `hitl approve` line, so it decides no gate (audit 2026-10-26 AUD-060).
+    # It names no recipient: it asks in the conversation the turn runs in
+    # (side_effects.UNCARDED_EFFECTS says why that needs no card).
     "send_approval_request": "write",
     "mcp_test_server": "write",
     #
@@ -355,6 +366,7 @@ TOOL_TIERS: dict[str, str] = {
     "list_agent_skills": "read",
     "search_agent_skills": "read",
     "check_swarm_task": "read",
+    "wait_for_child_run": "read",
     "list_runs": "read",            # the run registry: what runs, stalled or failed
     "run_status": "read",
     "check_environment": "read",
@@ -442,8 +454,11 @@ CANONICAL_DANGER_TOOLS: tuple[str, ...] = (
     "x_post",
     "x_delete_post",
     "x_schedule_post",
+    "x_schedule_repost",
     "x_cancel_scheduled_post",
     "x_api_act",
+    # A workspace file sent to X (2026-12): an outbound effect.
+    "x_upload_media",
 )
 
 # Tools that ask every time: no YOLO window, grant or disabled gate skips
@@ -462,10 +477,15 @@ CANONICAL_DANGER_TOOLS: tuple[str, ...] = (
 # message, a list -- done with the owner's account, often in public.
 # GitHub follow and unfollow (2026-11-30): outward, in the owner's name.
 # One card lists every login. YOLO and a grant cannot skip it.
+# A forget by text (memory_forget_mentions, 2026-12-02, the recall fixes'
+# review): final, and every memory holding the words goes -- a YOLO window,
+# a task grant, the card's own "allow for this chat" or HITL turned off ran
+# it with no card.
 ALWAYS_HITL_TOOLS: frozenset[str] = frozenset({
     "x_post",
     "x_delete_post",
     "x_schedule_post",
+    "x_schedule_repost",
     "x_cancel_scheduled_post",
     "x_api_act",
     "github_follow",
@@ -474,6 +494,7 @@ ALWAYS_HITL_TOOLS: frozenset[str] = frozenset({
     "vault_retrieve",
     "vault_store",
     "vault_delete",
+    "memory_forget_mentions",
 })
 
 # Backward-compatible alias used throughout the codebase / tests.
@@ -514,14 +535,13 @@ def get_hitl_config(raw_config: dict[str, Any] | None = None) -> dict[str, Any]:
     )
     auto_deny_on_timeout = hitl.get("auto_deny_on_timeout", True)
 
-    # Check YOLO mode for thread ID override
+    # Check YOLO mode for thread ID override: a window that holds for the
+    # person now (:func:`yolo_holds` reads their approvers, N4).
     yolo_on = False
     tid = get_current_thread_id()
     if tid:
         try:
-            from kazma_core.safety.yolo import is_yolo_active
-
-            yolo_on = bool(is_yolo_active(tid))
+            yolo_on = yolo_holds(tid)
         except Exception as exc:
             logger.warning("YOLO check failed in get_hitl_config: %s", exc)
 
@@ -715,9 +735,7 @@ def standing_approval(thread_id: str | None, tool_name: str) -> str | None:
         return only_by is None or by in only_by
 
     try:
-        from kazma_core.safety.yolo import is_yolo_active, yolo_by
-
-        if is_yolo_active(thread_id) and made_by_an_approver(yolo_by(thread_id)):
+        if yolo_holds(thread_id, only_by):
             return BY_YOLO
     except Exception as exc:
         logger.warning("YOLO check failed in requires_approval: %s", exc)
@@ -738,6 +756,35 @@ def standing_approval(thread_id: str | None, tool_name: str) -> str | None:
     return None
 
 
+#: ``yolo_holds``'s "read the approvers now" (a sentinel: None is an answer).
+_READ_NOW: Any = object()
+
+
+def yolo_holds(thread_id: str | None, only_by: Any = _READ_NOW) -> bool:
+    """Whether *thread_id*'s YOLO window skips cards now: open, and -- for a
+    person whose cards go to approvers (N4) -- opened by one of them, read
+    now (*only_by*: ``approvals.approvers_now()``'s answer when the caller
+    already has it).
+
+    The one answer for every reader that lets a YOLO window turn a card off:
+    the graph's live config (:func:`get_hitl_config`), its re-check before
+    a card, :func:`standing_approval` (and so the swarm bus and the MCP
+    gate) and the commitment gate's mode. Two of the three gates read the
+    window alone (2026-12), so a window a person opened before the admin
+    gave them approvers kept skipping their cards. A settings and identity
+    read: async callers use ``asyncio.to_thread``.
+    """
+    from kazma_core.safety.yolo import is_yolo_active, yolo_by
+
+    if not thread_id or not is_yolo_active(thread_id):
+        return False
+    if only_by is _READ_NOW:
+        from kazma_core.spaces.approvals import approvers_now
+
+        only_by = approvers_now()
+    return only_by is None or yolo_by(thread_id) in only_by
+
+
 def approval_floor(tool_name: str, hitl_config: dict[str, Any]) -> bool:
     """Whether *tool_name* is gated by classification alone: the always-asked
     tools, an MCP tool not on the operator's allowlist, the configured
@@ -750,6 +797,13 @@ def approval_floor(tool_name: str, hitl_config: dict[str, Any]) -> bool:
     SW-S11: the bus gated only tiers danger/unsafe, so a tool with no tier
     the graph would gate ran from a swarm worker unasked)."""
     if tool_name in ALWAYS_HITL_TOOLS:
+        return True
+
+    # The install's MCP servers outside the admin's personal space ask,
+    # whatever the tier or the allowlist say (2026-12; spaces.tools).
+    from kazma_core.spaces.tools import mcp_asks_here
+
+    if mcp_asks_here(tool_name):
         return True
 
     if tool_name.startswith("mcp__"):

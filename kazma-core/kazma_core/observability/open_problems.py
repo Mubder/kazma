@@ -11,7 +11,16 @@ resolved leaves by itself:
 * the acquisition monitor's open research and crawl alerts;
 * unmet install requirements (``install_requirements``);
 * open dependency advisories (``security.advisory_watch``);
-* the outside observer's open incident (``observability.outside_watch``).
+* the outside observer's open incident (``observability.outside_watch``);
+* Spaces' second lock on Postgres asked for and not armed, disarmed while
+  running, or armed with its rules not put back (``db.second_lock``);
+* the document malware scanner: uploads refused because a required scan
+  cannot run, its daily signature refresh failing, its signatures out of date
+  (``documents.malware.open_problems``, 5 Dec 2026: uploads were refused for
+  16 days and nobody was told);
+* the document jobs that were dead-lettered (``documents.dead_letters``, the
+  job queue the Documents page's Operations counts: it read "degraded,
+  dead_letter_present" while this list said nothing was wrong, 6 Dec 2026);
 * tools at Low integrity: the switch read off while this machine's marker
   is armed, a folder that lost its label, a secret Low tools can read, a
   failed probe (``security.low_integrity``).
@@ -33,7 +42,7 @@ import hashlib
 import logging
 import sqlite3
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -49,7 +58,7 @@ _KEEP_SEEN = 500
 @dataclass
 class Problem:
     id: str
-    source: str  # alert | incident | acquisition | requirements | advisory | observer | integrity
+    source: str  # alert | incident | acquisition | requirements | advisory | observer | documents | integrity
     title: str
     detail: str
     since: float | None
@@ -59,6 +68,16 @@ class Problem:
     #: source says it closes by itself. When it is resolved is the page's
     #: sentence for its source (``problems.resolved.<source>``).
     fix: str = ""
+    #: Why, as a code, when its source gives one (Spaces' second lock): the
+    #: web words it in the page's language (``problems_api``), the detail
+    #: and fix above staying the English of the log and the digest.
+    reason: str = ""
+    #: What it names (a table, a view, a role), when its source gives them:
+    #: data, shown beside the page's own sentence for :attr:`reason`.
+    names: list[str] = field(default_factory=list)
+    #: How many things it is about, when its source counts them (dead-lettered
+    #: document jobs): the page's title says the number.
+    count: int = 0
 
 
 def _pid(*parts: Any) -> str:
@@ -171,10 +190,85 @@ def _integrity(language: str) -> list[Problem]:
     return out
 
 
-_SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer, _integrity)
+
+def _second_lock(language: str) -> list[Problem]:
+    """Spaces' second lock on Postgres (S4-01 step 6, decision 3): asked for
+    and not armed at the start, disarmed while running, or armed with its
+    rules not put back. Read from the running server's own state each time,
+    so it leaves at the start that arms it or the look that puts the rules
+    back. Shown as the alert it is, titled from the catalog in the page's
+    language."""
+    from kazma_core.db import second_lock
+    from kazma_core.observability.alert_catalog import entry_for
+
+    found: second_lock.OpenProblem | None = second_lock.open_problem()
+    if found is None:
+        return []
+    key, since = found.key, found.since
+    entry = entry_for(key)
+    if entry is None:  # the catalog names every key second_lock raises (gate)
+        return [Problem(_pid("alert", key, since), "alert", key, found.what, since, "/settings?tab=system",
+                        "critical", fix=found.closes, reason=found.reason, names=list(found.names))]
+    title = entry.title_ar if language == "ar" else entry.title
+    severity = "critical" if entry.severity in ("error", "critical") else "warn"
+    return [Problem(_pid("alert", key, since), "alert", title, found.what, since, entry.page, severity,
+                    fix=found.closes, reason=found.reason, names=list(found.names))]
+
+
+def _malware_scanner(language: str) -> list[Problem]:
+    """The document malware scanner's conditions, as its last check found
+    them (the maintenance sweep, a refused upload): each the alert it is,
+    titled from the catalog in the page's language, with its fix."""
+    from kazma_core.documents.malware import open_problems as scanner_problems
+    from kazma_core.observability.alert_catalog import entry_for
+
+    out = []
+    for row in scanner_problems():
+        key, since = str(row.get("key") or ""), row.get("since")
+        entry = entry_for(key)
+        title = (entry.title_ar if language == "ar" else entry.title) if entry else str(row.get("title") or key)
+        severity = "critical" if entry is not None and entry.severity in ("error", "critical") else "warn"
+        out.append(Problem(_pid("alert", key, since), "alert", title, str(row.get("what") or ""), since,
+                           entry.page if entry else "/settings?tab=documents", severity,
+                           fix=str(row.get("fix") or "")))
+    return out
+
+
+def _document_dead_letters(language: str) -> list[Problem]:
+    """The dead-lettered document jobs of the space bound to the page (every
+    space's on an install that does not enforce Spaces), as one problem
+    while any is left. A job whose run incident is still live is that
+    incident's (shown above, with its Retry): never said twice. Its id
+    changes with the jobs it names, so a new dead letter shows again after
+    an acknowledgement. The title and the sentences are the page's
+    (``problems_api``, source ``documents``); the detail names the jobs."""
+    from kazma_core.documents.dead_letters import open_dead_letters, problem_tenant
+    from kazma_core.runs.incidents import get_incident_store
+
+    shown, tenant = problem_tenant()
+    if not shown:
+        return []
+    letters = open_dead_letters(tenant_id=tenant)
+    if not letters:
+        return []
+    live = {str(row.get("run_id") or "") for row in get_incident_store().live(space=tenant)}
+    letters = [row for row in letters if f"document_job:{row['job_id']}" not in live]
+    if not letters:
+        return []
+    ids = sorted(row["job_id"] for row in letters)
+    since = min((row["at"] for row in letters if row["at"]), default=None)
+    detail = "; ".join(f"job {row['job_id'][:8]}: {row['error_code'] or 'failed'}" for row in letters[:5])
+    newest = letters[0]["job_id"]
+    return [Problem(_pid("documents", *ids), "documents",
+                    f"{len(letters)} document job(s) failed after every retry", detail, since,
+                    f"/documents?job={newest}", "warn", reason="dead_letter", count=len(letters))]
+
+
+_SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer, _second_lock,
+            _malware_scanner, _document_dead_letters, _integrity)
 #: The install's own problems: the admin's only once Spaces is enforced
 #: (S1-32). The incidents and acquisition alerts keep to their space.
-_INSTALL_SOURCES = (_alerts, _requirements, _advisories, _observer, _integrity)
+_INSTALL_SOURCES = (_alerts, _requirements, _advisories, _observer, _second_lock, _malware_scanner, _integrity)
 
 
 def _seen() -> dict[str, dict[str, Any]]:

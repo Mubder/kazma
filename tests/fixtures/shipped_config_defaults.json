@@ -5,7 +5,8 @@
  "agent.language": "en",
  "agent.name": "kazma",
  "agent.rtl": false,
- "agent.version": "0.21.2",
+ "agent.task_runtime.enabled": true,
+ "agent.version": "0.22.0",
  "backups.extra_paths": "research",
  "backups.offsite.enabled": true,
  "backups.offsite.keep": 7,
@@ -202,7 +203,9 @@
   "x_cancel_scheduled_post",
   "x_delete_post",
   "x_post",
-  "x_schedule_post"
+  "x_schedule_post",
+  "x_schedule_repost",
+  "x_upload_media"
  ],
  "skills.auto_discover": true,
  "skills.path": "kazma-skills/manifests/",

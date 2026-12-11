@@ -17,13 +17,18 @@ fi
 # --port N (Kazma's page port; a first install asks, Enter keeps 9090),
 # --workspace-folder FOLDER (Kazma's projects folder, where it creates and
 # clones your projects, outside Kazma's install; asked once, Enter keeps
-# ~/kazma-workspace; `kazma setup workspace FOLDER` changes it later).
+# ~/kazma-workspace; `kazma setup workspace FOLDER` changes it later),
+# --memory-model standard|light (Kazma's memory model: Standard, bge-m3, or
+# Light, for a PC with little RAM; a first install says what each costs and
+# loses and which suits this PC, and asks; with -y it keeps Standard; Settings
+# -> Memory -> Model size changes it later).
 # Anything after -- goes to `kazma setup install` as it is, for example
 #   ./setup.sh --mode express -y -- --without meaning_search
 MODE=""
 YES=0
 PORT=""
 WORKSPACE_FOLDER=""
+MEMORY_MODEL=""
 INSTALL_EXTRA=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -35,10 +40,14 @@ while [[ $# -gt 0 ]]; do
         --port=*) PORT="${1#*=}"; shift ;;
         --workspace-folder) WORKSPACE_FOLDER="${2:-}"; shift 2 ;;
         --workspace-folder=*) WORKSPACE_FOLDER="${1#*=}"; shift ;;
-        *) echo "unknown option: $1 (use --mode express|full|custom, -y, --port N, --workspace-folder FOLDER, -- <install options>)"; exit 2 ;;
+        --memory-model) MEMORY_MODEL="${2:-}"; shift 2 ;;
+        --memory-model=*) MEMORY_MODEL="${1#*=}"; shift ;;
+        *) echo "unknown option: $1 (use --mode express|full|custom, -y, --port N, --workspace-folder FOLDER, --memory-model standard|light, -- <install options>)"; exit 2 ;;
     esac
 done
 case "$MODE" in ""|express|full|custom) ;; *) echo "--mode is express, full or custom (not '$MODE')"; exit 2 ;; esac
+MEMORY_MODEL="$(printf '%s' "$MEMORY_MODEL" | tr '[:upper:]' '[:lower:]')"
+case "$MEMORY_MODEL" in ""|standard|light) ;; *) echo "--memory-model is standard or light (not '$MEMORY_MODEL')"; exit 2 ;; esac
 if [[ -n "$PORT" ]] && { [[ ! "$PORT" =~ ^[0-9]+$ ]] || (( PORT < 1024 || PORT > 65535 )); }; then
     echo "--port is a port from 1024 to 65535 (not '$PORT')"; exit 2
 fi
@@ -215,6 +224,12 @@ echo -e "  Kazma's workspace is the folder where it creates and clones your proj
 echo -e "  It must be outside Kazma's own install (default: ~/kazma-workspace)."
 echo -e "  مساحة عمل كاظمه هي المجلد الذي يُنشئ فيه مشاريعك ويستنسخها إليه."
 echo -e "  ويجب أن يكون خارج مجلد تثبيت كاظمه نفسه."
+echo
+# The memory model (kazma_core.memory.embedding_profiles.EXPLANATION, both
+# languages, with what suits this PC): `kazma setup install` says it in full
+# below and asks, once.
+echo -e "  It also asks for Kazma's memory model: Standard, or Light for a PC with little RAM."
+echo -e "  ويسأل أيضًا عن نموذج ذاكرة كاظمه: القياسي، أو الخفيف لجهاز ذاكرته العشوائية قليلة."
 
 # ── 1. Environmental Guardrails ─────────────────────────────────────────────
 
@@ -232,7 +247,7 @@ for cmd in python3.12 python3.11 python3; do
 done
 
 if [[ -n "$PYTHON_CMD" ]]; then
-    PY_VERSION=$("$PYTHON_CMD" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')
+    PY_VERSION=$("$PYTHON_CMD" -I -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')
     log_ok "Python $PY_VERSION detected ($PYTHON_CMD)"
 else
     # uv downloads a Python for Kazma's environment (pyproject's requires-python).
@@ -342,7 +357,7 @@ else
         log_ok "Disk space: ${AVAIL_MB}MB available"
     fi
 
-    if "$PYTHON_CMD" -c "import tomllib; tomllib.load(open('pyproject.toml', 'rb'))" 2>/dev/null; then
+    if "$PYTHON_CMD" -I -c "import tomllib; tomllib.load(open('pyproject.toml', 'rb'))" 2>/dev/null; then
         log_ok "pyproject.toml syntax valid"
     else
         log_warn "Could not validate pyproject.toml syntax"
@@ -356,7 +371,7 @@ else
 
     echo ""
     log_info "Fallback — install without uv:"
-    log_info "  $PYTHON_CMD -m pip install -e '.[rag,dev,tui]'"
+    log_info "  $PYTHON_CMD -P -m pip install -e '.[rag,dev,tui]'"
     exit 1
 fi
 
@@ -376,7 +391,7 @@ INTRO_ERRORS=0
 check_import() {
     local module="$1"
     local label="$2"
-    if $VENV_PYTHON -c "import $module" 2>/dev/null; then
+    if $VENV_PYTHON -P -c "import $module" 2>/dev/null; then
         log_ok "$label loaded"
     else
         log_fail "$label not importable"
@@ -416,6 +431,7 @@ INSTALL_ARGS=(-m kazma_cli setup install)
 [[ -n "$MODE" ]] && INSTALL_ARGS+=(--mode "$MODE")
 [[ -n "$PORT" ]] && INSTALL_ARGS+=(--port "$PORT")
 [[ -n "$WORKSPACE_FOLDER" ]] && INSTALL_ARGS+=(--workspace-folder "$WORKSPACE_FOLDER")
+[[ -n "$MEMORY_MODEL" ]] && INSTALL_ARGS+=(--memory-model "$MEMORY_MODEL")
 if [[ "$YES" == "1" ]]; then
     INSTALL_ARGS+=(-y)
 elif [[ ! -t 0 ]]; then
@@ -434,8 +450,8 @@ elif [[ "$INSTALL_EXIT" -ne 0 ]]; then
     log_info "What happened is in .kazma/install.log"
 fi
 
-if $VENV_PYTHON -c "import pytest" 2>/dev/null; then
-    TEST_OUTPUT=$($VENV_PYTHON -m pytest tests/ --co -q 2>&1 || true)
+if $VENV_PYTHON -P -c "import pytest" 2>/dev/null; then
+    TEST_OUTPUT=$($VENV_PYTHON -P -m pytest tests/ --co -q 2>&1 || true)
     TEST_COUNT=$(echo "$TEST_OUTPUT" | grep -oE '[0-9]+ tests? collected' | tail -1 | grep -oE '^[0-9]+' || true)
     if [[ -n "$TEST_COUNT" && "$TEST_COUNT" -gt 0 ]]; then
         log_ok "$TEST_COUNT tests collected"
@@ -464,10 +480,10 @@ log_info "First visit:    the chat page asks for a provider key (or edit .env)"
 # The port the install kept (KAZMA_PORT in .env); 9090 when none is set.
 KAZMA_PORT_SHOWN="$(grep -E '^[[:space:]]*KAZMA_PORT[[:space:]]*=[[:space:]]*[0-9]+' .env 2>/dev/null | tail -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/' || true)"
 log_info "Run Web UI:     .venv/bin/kazma serve          # http://127.0.0.1:${KAZMA_PORT_SHOWN:-9090}"
-log_info "Port:           .venv/bin/python -m kazma_cli setup port <N> changes it"
+log_info "Port:           .venv/bin/python -P -m kazma_cli setup port <N> changes it"
 log_info "Run TUI:        .venv/bin/kazma-tui"
-log_info "Run tests:      .venv/bin/python scripts/fast_test.py"
-log_info "Parts:          .venv/bin/python -m kazma_cli setup install --list"
+log_info "Run tests:      .venv/bin/python -P scripts/fast_test.py"
+log_info "Parts:          .venv/bin/python -P -m kazma_cli setup install --list"
 log_info "Everything:     ./setup.sh --mode full"
 log_info "Docs:           https://kazma.ai/docs/"
 echo ""

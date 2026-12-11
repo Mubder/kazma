@@ -22,6 +22,7 @@ __all__ = [
     "URL_PASSWORD_MASK",
     "mask_url_credentials",
     "mask_url_credentials_deep",
+    "mask_url_userinfo",
     "mask_urls_in_text",
     "restore_masked_url",
     "same_address",
@@ -111,22 +112,23 @@ def mask_url_credentials(value: Any) -> Any:
 
 def mask_urls_in_text(text: str) -> str:
     """Mask every URL password inside free text (a ``repr``, a log line),
-    credential phrases in either language (``errors.hide_prose_secrets``),
+    credential phrases in either language (``errors.redact_prose_secrets``),
     and every token-shaped value (``security.token_shapes``: a ``Bearer``
     credential in a command, an ``xapp-`` token in a log line). Every masker
     built on this one -- the log writer, :func:`mask_url_credentials_deep`,
     the approval cards -- reads the one table of token shapes.
 
     ASCII ``name: value`` and ``name=value`` for a credential label are the
-    same rule as ``errors.hide_prose_secrets`` (one copy, both languages),
+    same rule as ``errors.redact_prose_secrets`` (one copy, both languages),
     so a log line hides ``password: secret``, ``secret=value``, a value on
     the line after that separator, and a JSON member whose key is a
     credential label. A fullwidth colon, ``password is <secret>``, and the
-    Arabic label phrases are there too. English ``PIN`` is case-sensitive
-    and does not take an ordinary ``pin skipped`` line. "token: expired"
+    Arabic label phrases are there too. ``pin`` masks after a colon or
+    before four or more digits in any case, and ``PIN`` after any separator,
+    so an ordinary ``pin skipped`` or ``turn-model pin=<model>`` line stays. "token: expired"
     is left as written; ``errors.redact_secrets`` is what masks that form.
     """
-    from kazma_core.errors import hide_prose_secrets
+    from kazma_core.errors import redact_prose_secrets
     from kazma_core.security.token_shapes import mask_tokens
 
     if "://" in text:
@@ -138,7 +140,27 @@ def mask_urls_in_text(text: str) -> str:
         text = _QUERY_PASSWORD.sub(
             lambda q: q["key"] + (URL_PASSWORD_MASK if q["value"] else ""), text
         )
-    return mask_tokens(hide_prose_secrets(text, URL_PASSWORD_MASK), URL_PASSWORD_MASK)
+    return mask_tokens(redact_prose_secrets(text, URL_PASSWORD_MASK), URL_PASSWORD_MASK)
+
+
+#: A URL's whole userinfo, after its ``://`` up to the authority's LAST ``@``
+#: (an unencoded ``@`` in a password, as libpq reads it). Bounded: linear on
+#: any text.
+_WHOLE_USERINFO = re.compile(r"://(?P<userinfo>[^/?#\s'\"]{1,512})@")
+
+
+def mask_url_userinfo(text: str) -> str:
+    """*text* with the whole userinfo of every URL in it hidden, and all
+    :func:`mask_urls_in_text` hides. For an address a repository wrote (a git
+    remote) shown to a person or a model: a token alone in the user name
+    (``https://<token>@host/...``) is a credential too, and only the password
+    form was masked. Until 2026-12 a remote that failed the GitHub pattern
+    was echoed whole, password and all. ``git@`` (the SSH user) is kept."""
+    if "://" in text:
+        text = _WHOLE_USERINFO.sub(
+            lambda m: "://" + (m["userinfo"] if m["userinfo"] == "git" else URL_PASSWORD_MASK) + "@", text
+        )
+    return mask_urls_in_text(text)
 
 
 def mask_url_credentials_deep(node: Any, _depth: int = 0) -> Any:

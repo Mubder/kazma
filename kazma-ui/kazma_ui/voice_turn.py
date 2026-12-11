@@ -157,7 +157,7 @@ async def run_voice_user_turn(
 
     # A card waiting on another member (Spaces S2-05 review): the utterance
     # would drop it. Refused, nothing saved, as the typed message is.
-    from kazma_ui.sse_chat import _card_waits_on_someone_else, _turn_control, _waiting_text
+    from kazma_ui.sse_chat import _card_waits_on_someone_else, _steer_chat_task, _turn_control, _waiting_text
 
     waiting_on = await _card_waits_on_someone_else(thread_id, graph)
     if waiting_on is not None:
@@ -188,6 +188,19 @@ async def run_voice_user_turn(
             from kazma_core.bounded_cancel import cancel_and_wait
 
             await cancel_and_wait(stale, what=f"stale voice turn of {thread_id[:12]}")
+    from kazma_core.agent.task_ledger import steered_ack_text
+
+    # Only the task's own person, with or without a turn in this process
+    # (2026-12): another member's utterance is refused, nothing saved.
+    steered = await _steer_chat_task(thread_id, user_text, "message")
+    if isinstance(steered, dict):
+        result.error = steered["message"]
+        return result
+    if steered:
+        logger.info("[voice] steered running task thread=%s", thread_id[:12])
+        result.text = steered_ack_text(user_text)
+        return result
+
     if get_active_turn(thread_id) is not None and not get_active_turn(thread_id).done():
         logger.info("[voice] superseding in-flight turn thread=%s", thread_id[:12])
         old = cancel_turn(thread_id)
@@ -239,7 +252,12 @@ async def run_voice_user_turn(
     from kazma_ui.sse_chat import chat_gone_text
     from kazma_ui.sse_chat._persistence import _mutate_session
 
-    user_row = authored({"role": "user", "content": user_text, "ts": ts})
+    # The turn's id: its stored row, its message in the graph, its
+    # reply row and every memory it leaves carry it.
+    from kazma_core.agent.turn_identity import new_turn_uid, stamp
+
+    turn_uid = new_turn_uid()
+    user_row = authored(stamp({"role": "user", "content": user_text, "ts": ts}, turn_uid))
     try:
         stored = await asyncio.to_thread(
             _mutate_session, session_id, lambda sess: sess.messages.append(user_row), session)
@@ -261,10 +279,11 @@ async def run_voice_user_turn(
             user_text=user_text,
             system_messages=system_msgs,
             fallback_history=session.messages[:-1],
+            turn_uid=turn_uid,
         )
     except Exception:
         logger.exception("[voice] build_turn_messages failed — falling back to bare user line")
-        messages = [{"role": "user", "content": user_text}]
+        messages = [stamp({"role": "user", "content": user_text}, turn_uid)]
 
     from kazma_core.agent.state import initial_supervisor_state
     from kazma_core.memory.config import resolve_tenant_id
@@ -292,7 +311,7 @@ async def run_voice_user_turn(
     except Exception:
         logger.debug("[voice] working-memory pin skipped", exc_info=True)
 
-    reply_turn = open_reply_turn(thread_id)
+    reply_turn = open_reply_turn(thread_id, turn_uid)
 
     # CQRS, same as SSE: the graph runs in a registered background task that
     # journals only; this coroutine is a journal subscriber. Cancelling the
@@ -396,18 +415,6 @@ async def _async_system_messages(
             system_msgs.append({"role": "system", "content": lock})
     except Exception:
         logger.debug("[voice] language lock skipped", exc_info=True)
-    # Long-task budget consumption notice.
-    try:
-        from kazma_core.agent.long_task import consume_long_task_turn
-
-        notice = await asyncio.to_thread(consume_long_task_turn, thread_id)  # audit 2026-10-26 AUD-111
-        if notice:
-            system_msgs.append({
-                "role": "system",
-                "content": notice + " Begin your reply with this notice verbatim.",
-            })
-    except Exception:
-        logger.debug("[voice] long-task notice skipped", exc_info=True)
     return system_msgs
 
 

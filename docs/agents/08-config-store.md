@@ -62,6 +62,33 @@
   `api_key` fields inside `providers.list` must not share
   `cfg:providers.list.api_key` — that ping-ponged `vault.store` on every
   registry read and stalled SSE (2026-09-08 `_No response received._`).
+- **A `vault://` pointer is a pointer only where the store made it**
+  (2026-12-09). Write: `_prepare_value_for_storage` (every writer runs it)
+  keeps an incoming `vault://` string only when it is the pointer already
+  stored at that place, the name the store's own write there makes
+  (`cfg:<path>` / `cfg-url:<path>`), or a pointer carried by settings restore
+  or a space's move inside `carrying_stored_pointers()`; anything else raises
+  `ForeignVaultPointer` (a `SettingRejected`: a route answers 400). Read:
+  `_resolve_vault_value` resolves a pointer only when it names a secret of
+  the setting being read (`_pointer_belongs_to`); any other reads as nothing,
+  with a WARNING. A space's row may name its own secrets without the
+  `tenant.<id>.` prefix, never an install secret's name. Never write a
+  settings row past the preparation, and never resolve a pointer by hand
+  from a value a person or a page supplied. Gates:
+  `tests/test_vault_pointer_place.py` (every row writer runs the
+  preparation, from the source; every public writer refuses a foreign
+  pointer; the resolver without the rule as the control).
+  A reader outside the store that resolves a pointer it found in a setting
+  asks the same rule, `is_own_vault_pointer(value, key)` (the read-only
+  copy of the settings, `kazma setup`'s repoint). **Every place that reads
+  the vault** (`retrieve`, `retrieve_scoped`, `retrieve_with_tenant_ladder`:
+  called, handed on, or imported under another name) is declared in
+  `VAULT_RESOLVERS` in the same gate file: a pointer resolver calls its
+  guard before it reads, the agent's vault tool refuses Kazma's own names
+  first, any other reads only names its code builds and never takes a
+  pointer apart, or answers only whether a secret is there (2026-12; the
+  places beside the store run end to end in
+  `tests/test_vault_pointer_siblings.py`).
 - **A changed shipped default declares whether installs follow**
   (`kazma_core/config_defaults.py`, 2026-09-29). The first boot copies every
   merged shipped/local YAML value into the database (`reconcile_from_yaml`, through

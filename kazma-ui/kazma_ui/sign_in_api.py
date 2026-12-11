@@ -395,7 +395,8 @@ def create_sign_in_router() -> APIRouter:
             return closed
         return JSONResponse({"ok": True, "name": str(found.get("name") or "")})
 
-    @router.post("/api/invitations/lookup", dependencies=[Depends(rate_limit("invitation", 10))])
+    @router.post("/api/invitations/lookup",
+                 dependencies=[Depends(rate_limit("invitation", 10, per_address=True))])
     async def lookup_invitation(request: Request) -> JSONResponse:
         body = await _body(request)
         if body is None:
@@ -412,9 +413,21 @@ def create_sign_in_router() -> APIRouter:
             return _refused(exc)
         except IdentityUnavailable:
             return _unavailable()
+        # The language the person read the invitation in is their account's
+        # (page_language): their first sign-in, anywhere, is in it.
+        from kazma_core.spaces.account_language import set_language
+        from kazma_core.spaces.identity import IdentityError
+
+        from kazma_ui.i18n import current_language
+
+        try:
+            set_language(str(made.get("id") or ""), current_language())
+        except (IdentityError, IdentityUnavailable):
+            logger.warning("[invitations] the new account's language was not kept", exc_info=True)
         return JSONResponse({"ok": True, "name": str(made.get("name") or "")})
 
-    @router.post("/api/invitations/accept", dependencies=[Depends(rate_limit("invitation", 10))])
+    @router.post("/api/invitations/accept",
+                 dependencies=[Depends(rate_limit("invitation", 10, per_address=True))])
     async def accept_invitation(request: Request) -> JSONResponse:
         body = await _body(request)
         if body is None:

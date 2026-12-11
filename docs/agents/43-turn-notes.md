@@ -28,6 +28,9 @@ clarify-only lock, a notice to repeat verbatim).
   literal in the producing module), fails on a registered opening nothing
   writes, and fails on a kind with no producer -- each with a negative
   control. A note that must persist must not begin with a registered opening.
+- The iteration-0 workbench note (`UI WORKBENCH:`) is retired (stage 6).
+  It told the model to open a plan fence, and the hop that ran a fence
+  with no tool calls is gone. An older checkpoint's copy is still stripped.
 - **A retired kind is still stripped, and nothing writes it**
   (`turn_notes.RETIRED_TURN_NOTE_KINDS`). The procedural store's tool
   tallies ("file_read (C=0.99, n=812)") are no longer added before a reply
@@ -53,8 +56,9 @@ clarify-only lock, a notice to repeat verbatim).
   chat store, the chat's title, the language lock and the Knowledge lookup
   all took "The user has this file open in the IDE: ..." as the user's words.
 - **The gateway rebuilds a turn on its history through
-  `_rebuild_turn_messages`**, which keeps the turn's own notes (the §25
-  continue context was dropped whenever the chat had history) and its
+  `_rebuild_turn_messages`**, which keeps the turn's own notes (until
+  2026-09-29 a note the turn already held was dropped whenever the chat had
+  history) and its
   message's parts (a photo for a vision model reached it as the printed list,
   base64 and all).
 - **Prompt cache:** every turn note except the environment block is dynamic
@@ -85,6 +89,29 @@ clarify-only lock, a notice to repeat verbatim).
   every note opening and cache marker, through the real graph in English
   and Arabic with a tool round; no `<phrase> in <message>.get("content")`
   in product code outside `DECLARED`; the old rule as the control).
+- **The documents note** (`documents.chat_reach.documents_note`, kind
+  `documents`, 2026-12-11): when a message speaks of the person's uploaded
+  documents (`names_my_documents`, English and Arabic, the one copy the tool
+  families and the intent engine ask) or names a file in their library, the
+  turn lists their documents by name and id, newest first (12, plus up to 5
+  older ones the message names), from the scope the document tools use
+  (`principal.surface_scope`). Titles are fenced; the instruction to read
+  with `document_read` is after the fence. Live (6 Dec) the agent searched
+  the computer for an uploaded document. Gate:
+  `tests/test_document_reach_from_chat.py` (a real turn in EN and AR; the
+  turn without the note as the control).
+- **A call is offered the core tools and the families its turn needs**
+  (`agent.tool_offer`, 2026-12-11): the families the person's last three
+  messages name (EN and AR), the intent engine's acts, the families the
+  chat already used, those an activated skill names, and any the model
+  loads with `use_tools` (offered while a family is held back; its
+  description lists every family). All 183 schemas were ~30,500 of a plain
+  turn's ~42,000 tokens. A new tool is core unless put in a family. The
+  fixed prompt is measured by `scripts/turn_prompt_tokens.py`. Gates:
+  `tests/test_tool_offer.py` (every tool core or in one family, every family
+  asked in EN and AR, `use_tools` through the real graph),
+  `tests/test_turn_prompt_budget.py` (a plain turn under its budget; every
+  tool offered as the control).
 - Gates: `tests/test_turn_notes.py`; `tests/e2e/test_turn_notes_route.py`
   (four turns through the real route, a workspace switch, IDE context; CI
   lifecycle job).

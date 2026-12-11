@@ -30,9 +30,11 @@ _IDS = (
     # (docs/plans/UNIFIED_TURN_BLOCK.md §3) — the turn header is a
     # slot inside the assistant bubble, so it has no page-level id to
     # be unique about.
-    "new-session-btn",
+    # "new-session-btn" and "session-search" were here: one search and one
+    # New Chat, both in the header (owner, 10 Dec). The header's search
+    # narrows the list; this chip shows the words and clears them.
     "session-list",
-    "session-search",
+    "session-filter",
 )
 
 
@@ -76,14 +78,24 @@ def test_chat_keeps_page_header() -> None:
     assert ".app-layout.is-chat .page-header { display: none; }" not in v5
 
 
-def test_session_search_input_contained() -> None:
-    """RTL regression (2026-08-27): the sessions search input must be
-    width-constrained to its wrapper — the intrinsic browser default
-    overflowed the sidebar in Arabic."""
-    v5 = _V5.read_text(encoding="utf-8")
+def test_session_filter_contained() -> None:
+    """RTL regression (2026-08-27): the sessions search input overflowed the
+    sidebar in Arabic. The input is gone (owner, 10 Dec); the chip that
+    shows the header search's words keeps the same containment: it never
+    grows past the column, and a long query is cut with an ellipsis."""
     css = _V5.parent.joinpath("kazma.css").read_text(encoding="utf-8")
-    assert "width: 100%;" in v5.split(".session-search-input {")[1].split("}")[0]
-    assert "min-width: 0;" in css.split(".session-search-wrapper {")[1].split("}")[0]
+    chip = css.split(".session-filter {")[1].split("}")[0]
+    assert "min-width: 0;" in chip and "max-width: 100%;" in chip
+    text = css.split(".session-filter-text {")[1].split("}")[0]
+    assert "text-overflow: ellipsis;" in text
+
+
+def test_one_search_and_one_new_chat() -> None:
+    """Owner, 10 Dec: the Sessions panel's own search and New Chat are gone;
+    the header's are the only ones."""
+    html = _CHAT.read_text(encoding="utf-8")
+    assert 'id="session-search"' not in html
+    assert 'id="new-session-btn"' not in html
 
 
 def test_approval_card_never_eats_the_chat_pane() -> None:
@@ -126,7 +138,7 @@ def test_transcript_wider_measure_small_side_margins() -> None:
 
 
 def test_sidebar_shows_every_destination_grouped() -> None:
-    """Chat/Workspace/IDE lead; the other thirteen are visible under headings.
+    """Chat and Workspace lead; the others are visible under headings.
 
     This asserted the opposite until 2026-09-14: four links plus a
     `<details class="nav-more">` holding twelve. Two thirds of the product
@@ -138,14 +150,20 @@ def test_sidebar_shows_every_destination_grouped() -> None:
     `<details>` node beat the UA's closed-details hiding — a rule about how
     fragile display toggling in this nav is, which outlives the disclosure.
     """
+    from kazma_ui.nav_menu import GROUPS
+
+    from tests._sidebar_markup import nav_chunk, rendered_sidebar
+
     html = _SIDEBAR.read_text(encoding="utf-8")
-    assert "nav.primary" in html
-    nav_chunk = html.split("<nav")[1].split("</nav>")[0]
-    assert "<details" not in nav_chunk, "a disclosure is back in the nav"
-    assert 'style="display:' not in nav_chunk
-    # Every destination, each under a heading.
-    assert nav_chunk.count('class="nav-link ') == 17  # Activity (Spaces S2-09)
-    assert nav_chunk.count('class="nav-section-title"') >= 5
+    source = html.split("<nav")[1].split("</nav>")[0]
+    assert "<details" not in source, "a disclosure is back in the nav"
+    assert 'style="display:' not in source
+    # Every destination, each under a heading: drawn from the one catalog
+    # (kazma_ui/nav_menu.py) since 2026-12-04.
+    assert GROUPS[0].title_key == "nav.primary"
+    nav = nav_chunk(rendered_sidebar())
+    assert nav.count('class="nav-link ') == 17  # Activity (Spaces S2-09)
+    assert nav.count('class="nav-section-title"') >= 5
 
 
 def test_reduced_motion_and_tap_target() -> None:

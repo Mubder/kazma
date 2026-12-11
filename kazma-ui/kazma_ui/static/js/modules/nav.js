@@ -45,10 +45,12 @@ const GLOBAL_LIB_PATHS = [
     '/static/js/alpine.min.js',
     '/static/js/icons.js',
     '/static/js/space_scope.js',
+    '/static/js/person_colours.js',
     '/static/js/auth-guard.js',
     '/static/js/locale_format.js',
     '/static/js/account_notices.js',
     '/static/js/bidi.js',
+    '/static/js/modules/resizable_columns.js',
 ];
 
 const SHARED_SCRIPT_DIR = '/static/js/modules/';

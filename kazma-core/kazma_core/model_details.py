@@ -5,14 +5,21 @@ guessed price; the context sizes and prices the providers' own model lists
 carry were thrown away. A model's details now come from, the first that says:
 
 1. **your override** (Settings -> Providers & Connectors -> Models -> Model details:
-   ``models.details``, under ``provider:model`` or the bare model name);
+   ``models.details``, under ``provider:model``, its gaps filled from the bare
+   model name: :func:`owner_details`), your price per million tokens among
+   them -- the one :func:`kazma_core.model_prices.price_for` charges a call
+   at (2026-12-05: the price had a setting and card of its own,
+   ``models.prices``, and the two cards disagreed; :func:`fold_retired_prices`
+   moves that setting in, at boot and on a restore);
 2. **the provider's own model list** -- OpenRouter's context length, output
    limit, input kinds, tool support and per-token price, Groq's and
    Mistral's context windows, Gemini's token limits -- saved when the list
    is fetched (``registry.model_details.<name>``: found again, never in a
    settings backup);
 3. **Kazma's catalog** (:data:`CATALOG`): vision, tool use and the vendor's
-   own list price, for exact model ids on the vendor's own API, dated.
+   own list price, for model ids on the vendor's own API (an exact id, or a
+   dated id of one), dated; and the price the Anthropic and Bedrock clients
+   charge from their own table (:data:`kazma_core.model_prices.VENDOR_TABLES`).
 
 The catalog never holds a context window or output limit: a table of sizes
 went stale and capped models below what the owner had set, and was removed
@@ -27,22 +34,42 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from kazma_core.model_prices import price_number
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "CATALOG",
     "CATALOG_AS_OF",
     "OVERRIDES_KEY",
+    "PRICE_FIELDS",
+    "RETIRED_PRICES_KEY",
     "ModelDetails",
+    "apply_row_changes",
     "details_for",
+    "merge_entry",
+    "fold_retired_prices",
     "from_listing",
+    "owner_details",
     "parse_overrides",
     "reported_key",
 ]
 
 #: The setting holding the owner's details: ``{"provider:model" or "model":
-#: {"context_window", "max_output", "vision", "tools"}}``.
+#: {"context_window", "max_output", "vision", "tools", "input_per_1m",
+#: "output_per_1m", "cached_input_per_1m"}}`` -- a price is US dollars per
+#: million tokens, input and output together, cached input optional.
 OVERRIDES_KEY = "models.details"
+
+#: The owner's prices' own setting until 2026-12-05 (``{"provider:model" or
+#: "model": {"input", "output", "cached_input"}}``). Nothing reads it:
+#: :func:`fold_retired_prices` moves it into :data:`OVERRIDES_KEY`, and the
+#: Settings check refuses a write to it.
+RETIRED_PRICES_KEY = "models.prices"
+
+#: A price's fields in an override: taken whole, never one from one entry
+#: and another from the next.
+PRICE_FIELDS = ("input_per_1m", "output_per_1m", "cached_input_per_1m")
 
 #: When the catalog's prices were read from the vendors' own pages.
 CATALOG_AS_OF = "2026-11"
@@ -70,8 +97,15 @@ class ModelDetails:
         return {f: getattr(self, f) for f in _FIELDS} | {"sources": dict(self.sources)}
 
     def fill(self, values: dict[str, Any], source: str) -> None:
-        """Take each field *values* knows that is not known yet."""
+        """Take each field *values* knows that is not known yet. A price is
+        one fact: taken whole (input and output, with its cached-input price
+        or none) from the first that has one, never a cached price from one
+        source beside another's input price."""
+        has_price = self.input_per_1m is not None
+        offers_price = values.get("input_per_1m") is not None and values.get("output_per_1m") is not None
         for name in _FIELDS:
+            if name in PRICE_FIELDS and (has_price or not offers_price):
+                continue
             if getattr(self, name) is None and values.get(name) is not None:
                 setattr(self, name, values[name])
                 self.sources[name] = source
@@ -127,6 +161,14 @@ CATALOG: dict[str, dict[str, dict[str, Any]]] = {
     "deepseek": {
         "deepseek-chat": _m(False),
         "deepseek-reasoner": _m(False),
+        # api-docs.deepseek.com/quick_start/pricing, read 2026-12-11: peak
+        # (standard) prices; off-peak is half. Input is the cache-miss price,
+        # $0.006 the cache-hit one: Model details on live read "input $0.006"
+        # for flash, the cached price in the input field (6 Dec).
+        "deepseek-flash": _m(False, price=(0.30, 1.2, 0.006)),
+        # The legacy name, still accepted and billed at the flash price.
+        "deepseek-v4-flash": _m(False, price=(0.30, 1.2, 0.006)),
+        "deepseek-v4-pro": _m(False, price=(1.32, 3.96, 0.044)),
     },
     "xai": {
         "grok-4": _m(True, price=(3.0, 15.0)),
@@ -138,7 +180,27 @@ CATALOG: dict[str, dict[str, dict[str, Any]]] = {
 
 
 def _catalog(preset: str, model: str) -> dict[str, Any]:
-    return dict((CATALOG.get(str(preset or "").lower()) or {}).get(str(model or "").strip().lower()) or {})
+    """What Kazma's own tables say of *model* on *preset*'s API: the
+    catalog's entry for the exact id, else for the model a dated id or
+    variant is of (``claude-sonnet-4-5-20250929``), and the price the
+    client of the preset's wire format charges when no price is configured
+    (:func:`kazma_core.model_prices.vendor_table_price`). A dated Anthropic
+    or Bedrock id the client priced from its own table showed "Not known"
+    here (2026-12-06): the page and the charge read one price."""
+    from kazma_core.model_prices import table_name, vendor_table_price
+
+    key = str(preset or "").strip().lower()
+    name = str(model or "").strip().lower()
+    table = CATALOG.get(key) or {}
+    found = table.get(name) or table.get(table_name(table, name) or "") or {}
+    out = dict(found)
+    if out.get("input_per_1m") is None:
+        from kazma_core.providers import capabilities
+
+        priced = vendor_table_price(str(capabilities(key).get("api_style") or ""), name) if key else None
+        if priced is not None:
+            out["input_per_1m"], out["output_per_1m"] = priced
+    return out
 
 
 # ── What a provider's model list says ───────────────────────────────────
@@ -213,9 +275,28 @@ def from_listing(item: Any) -> dict[str, Any]:
 # ── The owner's overrides ───────────────────────────────────────────────
 
 
+def _owner_price(entry: dict[str, Any], names: tuple[str, str, str]) -> dict[str, float] | None:
+    """The price in one stored entry, under the field *names* (input,
+    output, cached input): {} when it holds none, None when what it holds
+    is not a price (one amount of two, or one out of range)."""
+    typed = [entry.get(n) for n in names]
+    if all(v in (None, "") for v in typed):
+        return {}
+    inp, outp, cached = (price_number(v) for v in typed)
+    if inp is None or outp is None or (cached is None and typed[2] not in (None, "")):
+        return None
+    price = {PRICE_FIELDS[0]: inp, PRICE_FIELDS[1]: outp}
+    if cached is not None:
+        price[PRICE_FIELDS[2]] = cached
+    return price
+
+
 def parse_overrides(raw: Any) -> dict[str, dict[str, Any]]:
     """The owner's details from the setting's stored value: each entry's
-    known fields, typed; anything else is left out (the route refuses it)."""
+    known fields, typed; anything else is left out (the route refuses it).
+    A price is kept only whole: input and output, each from 0 to
+    :data:`kazma_core.model_prices.MAX_PRICE_PER_1M`, and a cached-input
+    price when one is given."""
     out: dict[str, dict[str, Any]] = {}
     if not isinstance(raw, dict):
         return out
@@ -231,9 +312,133 @@ def parse_overrides(raw: Any) -> dict[str, dict[str, Any]]:
         for f in ("vision", "tools"):
             if isinstance(entry.get(f), bool):
                 values[f] = entry[f]
+        values.update(_owner_price(entry, PRICE_FIELDS) or {})
         if values:
             out[key] = values
     return out
+
+
+def owner_details(provider: str, model: str, *, store: Any = None,
+                  overrides: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """What the owner set for *model* served by *provider*: the entry under
+    ``provider:model``, its gaps filled from the bare model name's. A price
+    is taken whole from the first that has one. The one reading of the
+    owner's values: Model details shows it, :func:`details_for` fills from
+    it and :func:`kazma_core.model_prices.price_for` charges by it. Reads
+    the settings store (unless *overrides* is given): off the event loop."""
+    name = str(model or "").strip().lower()
+    prov = str(provider or "").strip().lower()
+    if not name:
+        return {}
+    if overrides is None:
+        overrides = parse_overrides(_store_get(store, OVERRIDES_KEY))
+    out: dict[str, Any] = {}
+    for key in (f"{prov}:{name}" if prov else "", name):
+        entry = overrides.get(key) if key else None
+        if entry:
+            out = merge_entry(out, entry)
+    return out
+
+
+def merge_entry(kept: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+    """*kept* with the gaps filled from *other*: each field *kept* lacks, and
+    *other*'s price only when *kept* has none -- a price is one fact, never
+    one entry's input beside another's cached price."""
+    out = dict(kept)
+    for f, value in other.items():
+        if f not in PRICE_FIELDS:
+            out.setdefault(f, value)
+    if PRICE_FIELDS[0] not in out and PRICE_FIELDS[0] in other:
+        out.update({f: other[f] for f in PRICE_FIELDS if f in other})
+    return out
+
+
+def apply_row_changes(stored: Any, changes: list[dict[str, Any]],
+                      rows: list[tuple[str, str]]) -> dict[str, Any]:
+    """*stored* (``models.details``) with the Model details rows' *changes*
+    applied: each ``{"provider", "model", "values": {field: value, or None
+    to clear}}`` names only the fields the owner changed in that row. Pure:
+    the Settings route runs it inside ``atomic_update``, so a field nobody
+    changed is read as stored now (another tab, a restore since the page
+    loaded), never written back from the page.
+
+    What a row shows is what its save changes (2026-12-05 review): a row
+    shows its ``provider:model`` entry with the gaps filled from the bare
+    model name's (:func:`owner_details`), so a save writes the row's whole
+    result under ``provider:model`` and takes the fields the row inherited
+    off the bare entry -- after copying them into each other row of *rows*
+    (``(provider, model)``, every model a person can choose) that inherits
+    them too, so no other row changes. A price is one unit: changing any of
+    its fields replaces the whole price."""
+    out = {str(k).strip().lower(): dict(v) for k, v in parse_overrides(stored).items()}
+    for change in changes:
+        prov = str(change.get("provider") or "").strip().lower()
+        name = str(change.get("model") or "").strip().lower()
+        values = change.get("values") if isinstance(change.get("values"), dict) else {}
+        if not prov or not name:
+            continue
+        ref = f"{prov}:{name}"
+        own = dict(out.get(ref) or {})
+        shared = dict(out.get(name) or {}) if name != ref else {}
+        current = merge_entry(own, shared)
+        result = {f: v for f, v in current.items() if f not in PRICE_FIELDS or not
+                  any(p in values for p in PRICE_FIELDS)}
+        for f, value in values.items():
+            if value is None or value == "":
+                result.pop(f, None)
+            else:
+                result[f] = value
+        inherited = {f for f in current if f not in own}
+        if inherited and shared:
+            for other_prov, other_model in rows:
+                op = str(other_prov or "").strip().lower()
+                if op == prov or str(other_model or "").strip().lower() != name:
+                    continue
+                other_ref = f"{op}:{name}"
+                taken = merge_entry(dict(out.get(other_ref) or {}),
+                                    {f: v for f, v in shared.items() if f in inherited})
+                if taken:
+                    out[other_ref] = taken
+            left = {f: v for f, v in shared.items() if f not in inherited}
+            if left:
+                out[name] = left
+            else:
+                out.pop(name, None)
+        if result:
+            out[ref] = result
+        else:
+            out.pop(ref, None)
+    return out
+
+
+def fold_retired_prices(details: Any, prices: Any) -> tuple[dict[str, Any], list[str], list[str]]:
+    """*prices* (the retired :data:`RETIRED_PRICES_KEY`'s stored value) put
+    into *details* (:data:`OVERRIDES_KEY`'s): ``(details with the prices,
+    names moved, names not moved)``. An entry whose name already holds a
+    price in *details* keeps that one (it was set in Model details, after);
+    one the same counts as moved. An entry that is not a price is not moved
+    (the old route refused it; nothing priced a call by it). Pure: the
+    caller writes, and says what was not moved."""
+    out = {str(k): dict(v) if isinstance(v, dict) else v
+           for k, v in details.items()} if isinstance(details, dict) else {}
+    moved: list[str] = []
+    unmoved: list[str] = []
+    if not isinstance(prices, dict):
+        return out, moved, unmoved
+    for name, entry in prices.items():
+        key = str(name or "").strip().lower()
+        price = _owner_price(entry, ("input", "output", "cached_input")) if isinstance(entry, dict) else None
+        if not key or not price:
+            unmoved.append(str(name)[:80])
+            continue
+        held = out.get(key) if isinstance(out.get(key), dict) else {}
+        have = _owner_price(held, PRICE_FIELDS)
+        if have and have != price:
+            unmoved.append(key[:80])
+            continue
+        out[key] = {**{f: v for f, v in held.items() if f not in PRICE_FIELDS}, **price}
+        moved.append(key)
+    return out, moved, unmoved
 
 
 def _store_get(store: Any, key: str) -> Any:
@@ -259,11 +464,7 @@ def details_for(provider: str, model: str, *, preset: str = "", store: Any = Non
     out = ModelDetails()
     if not name:
         return out
-    overrides = parse_overrides(_store_get(store, OVERRIDES_KEY))
-    for key in (f"{prov.lower()}:{name.lower()}" if prov else "", name.lower()):
-        if key and key in overrides:
-            out.fill(overrides[key], "owner")
-            break
+    out.fill(owner_details(prov, name, store=store), "owner")
     if prov:
         reported = _store_get(store, reported_key(prov))
         if isinstance(reported, dict) and isinstance(reported.get(name), dict):

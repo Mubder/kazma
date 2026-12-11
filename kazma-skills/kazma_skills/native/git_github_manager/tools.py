@@ -568,7 +568,11 @@ async def _git_sync(action: str = "pull", branch: str | None = None, remote: str
 
     def _safe_output(text: str) -> str:
         from kazma_core.errors import redact_secrets
+        from kazma_core.security.url_credentials import mask_url_userinfo
 
+        # Git may quote the remote's address (pushed by URL, above), a token
+        # in its user name and all (2026-12).
+        text = mask_url_userinfo(text)
         encoded = [
             value.rsplit(" ", 1)[-1] for key, value in env.items()
             if key.startswith("GIT_CONFIG_VALUE_") and value.startswith("AUTHORIZATION:")
@@ -1294,10 +1298,16 @@ async def _resolve_owner_repo() -> tuple[str, str] | str:
         url = out.strip()
         m = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?$", url)
         if not m:
-            return f"Could not determine owner/repo from origin remote URL: {url}"
+            # The remote's address may carry a password or a token; the
+            # model sees it without either (2026-12: echoed whole).
+            from kazma_core.security.url_credentials import mask_url_userinfo
+
+            return f"Could not determine owner/repo from origin remote URL: {mask_url_userinfo(url)}"
         return m.group(1), m.group(2)
     except Exception as e:
-        return f"Error resolving repository: {e}"
+        from kazma_core.errors import described_error
+
+        return str(described_error("Error resolving repository", e))
 
 
 def _in_the_owners_space() -> bool:

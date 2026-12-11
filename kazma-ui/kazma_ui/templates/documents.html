@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/col_resizer.html" import col_resizer, split_style with context %}
 {% set active_page = "documents" %}
 {% block title %}Kazma — {{ t('nav.documents') }}{% endblock %}
 {% block page_title %}<svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5" style="vertical-align:middle;margin-inline-end:6px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>{{ t('nav.documents') }}{% endblock %}
@@ -7,8 +8,6 @@
 <style>
   [x-cloak] { display: none !important; }
   .docs-wrap { max-width: 1100px; margin: 0 auto; padding: 0 1rem; box-sizing: border-box; }
-  .docs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
-  @media (max-width: 768px) { .docs-grid { grid-template-columns: 1fr; } }
   .drop-zone { border: 2px dashed var(--card-hairline); border-radius: var(--card-radius); padding: 1.5rem; text-align: center; color: var(--text-muted); cursor: pointer; transition: border-color .15s, background .15s; }
   .drop-zone.dragover { border-color: var(--accent); background: var(--bg-hover); color: var(--text-primary); }
   .doc-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .55rem .7rem; border: 1px solid var(--card-hairline); border-radius: var(--radius-sm); margin-bottom: .4rem; cursor: pointer; }
@@ -34,7 +33,7 @@
 {% endblock %}
 
 {% block content %}
-<div class="docs-wrap" x-data="documentsPage()" role="main" aria-label="{{ t('nav.documents') }}">
+<div class="docs-wrap" id="documents-root" data-job="{{ request.query_params.get('job', '') | e }}" x-data="documentsPage()" role="main" aria-label="{{ t('nav.documents') }}">
 
   <div class="page-banner" style="margin-bottom:1rem;">
     <div>
@@ -43,9 +42,9 @@
     </div>
   </div>
 
-  <div class="docs-grid">
+  <div class="col-split" style="{{ split_style('documents-list', '1rem', '1fr') }}">
     {# ── Left: upload + library ── #}
-    <div>
+    <div data-col-panel="documents-list">
       <div class="card" style="padding:1rem;margin-bottom:1rem;">
         <div class="drop-zone" :class="{ 'dragover': dragover }"
              role="region" aria-label="{{ t('documents.upload_region') }}"
@@ -187,6 +186,7 @@
         </div>
       </div>
     </div>
+    {{ col_resizer('documents-list') }}
 
     {# ── Right: detail ── #}
     <div>
@@ -444,8 +444,9 @@
           </div>
         </div>
 
-        {# Garbage collection — dry-run then confirm #}
-        <div style="margin-top:.6rem;display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;">
+        {# Garbage collection — dry-run then confirm. The admin's (its
+           handler asks): not on a member's page (2026-12-05). #}
+        <div style="margin-top:.6rem;display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;{{ '' if (install_settings_here is not defined or install_settings_here()) else 'display:none;' }}">
           <button class="btn btn-secondary btn-sm" @click="runGc()" :disabled="maintenanceRunning">
             <span x-show="!maintenanceRunning" x-cloak>{{ t('documents.run_gc') }}</span>
             <span x-show="maintenanceRunning" x-cloak>{{ t('documents.working') }}</span>
@@ -456,7 +457,9 @@
           </span>
         </div>
 
-        {# Operational audit history #}
+        {# Operational audit history: the admin's (its route asks), not on a
+           member's page (2026-12-05). #}
+        {% if (install_settings_here is not defined or install_settings_here()) %}
         <details style="margin-top:.5rem;">
           <summary style="cursor:pointer;font-size:.8rem;">{{ t('documents.audit_history') }} (<span x-text="auditEvents.length"></span>)</summary>
           <div x-show="auditFailed" x-cloak role="alert" style="color:var(--text-muted);font-size:.74rem;padding:.3rem 0;">{{ t('documents.audit_load_failed') }}</div>
@@ -471,6 +474,7 @@
             </div>
           </template>
         </details>
+        {% endif %}
       </div>
     </div>
   </div>

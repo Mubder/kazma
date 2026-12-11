@@ -169,6 +169,11 @@ def test_the_turn_opens_a_cut_memory_whole_with_memory_read(scripts, quiet):
     assert client.inner.calls[0]["reasoning"] == "low"
     assert outcome.usage["calls"] == 2 and outcome.usage["tool_requests"] == 1
     assert outcome.usage["tools"] == {"memory_read": 1}
+    # Each call kept with what it asked and the size of its reply (2026-12:
+    # a run that kept only the names could not say what a turn looked for).
+    [call] = outcome.usage["tool_calls"]
+    assert call["tool"] == "memory_read" and call["arguments"] == {"id": re.search(
+        r"memory_read\(\"(e_[0-9a-f]{8,})\"\)", seen["block"]).group(1)} and call["found"] > 0
     assert outcome.usage["prompt_tokens"] == 220 and outcome.usage["prompt_cache_hit_tokens"] == 120
     assert outcome.usage["reasoning_tokens"] == 4 and outcome.usage["failed_calls"] == 0
     # Nothing is left behind: the store, its address, the setting.
@@ -184,6 +189,7 @@ def test_at_most_three_tool_rounds_run(scripts, quiet):
 
     outcome, _ = _turn(scripts, item, Scripted(ask_forever))
     assert outcome.text and outcome.usage["tools"] == {"memory_search": 3}
+    assert [c["arguments"]["query"] for c in outcome.usage["tool_calls"]] == ["degree 1", "degree 2", "degree 3"]
     # The fourth round was asked for and refused by the turn's own budget.
     assert outcome.usage["tool_requests"] == 4
     # Control: with room for five rounds, five run: the cap is what stops it.
@@ -393,3 +399,47 @@ def test_the_turns_reader_follows_the_provider(scripts):
     # an effort level is sent to it as nothing.
     assert client.config.model == "qwen3.7-plus" and client.can_turn_off_reasoning() is True
     assert client.config.base_url == "https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1"
+
+
+def test_an_outside_sets_turn_reads_a_copy_of_its_store_as_the_asker(scripts, quiet, monkeypatch, tmp_path):
+    """``ask_turns`` (the recall fixes plan's A0): Kazma's own turn on an
+    outside set reads a copy of the question's store, bound to the asker who
+    asks in a shared space, keeps its answer once and is asked again only
+    when its block changes. The store file itself is never written."""
+    import sqlite3
+
+    lme, turn = scripts
+    from kazma_core.memory.schema_v2 import ensure_primary_schema
+    from kazma_core.spaces.scope import bound_asker
+
+    item = _item("Which degree did I graduate with?", "I graduated with a degree in Business Administration.")
+    store = tmp_path / "conv-0.db"
+    conn = sqlite3.connect(str(store))
+    conn.row_factory = sqlite3.Row
+    ensure_primary_schema(conn)
+    lme._seed_history(conn, lme.history_rows(item))
+    conn.close()
+    before = store.read_bytes()
+    seen: list[str | None] = []
+
+    def script(messages, tools, n):
+        seen.append(bound_asker())
+        return "Business Administration."
+
+    model = Scripted(script)
+    monkeypatch.setattr(lme, "_turn_reader", lambda *a, **k: (turn.CountingClient(model), BASE))
+    asks = [{"id": "q1", "question": item["question"], "now": lme.parse_date(item["question_date"]),
+             "tenant": lme.TENANT, "store": store, "block": "(a block)", "asker": "locomo_asker"}]
+    cache: dict = {}
+    saved: list[int] = []
+    lme.ask_turns(asks, cache, lambda: saved.append(1), model="m", endpoint=_endpoint(lme), reasoning="default")
+    entry = cache["q1"][lme.TURN]
+    assert entry["hypothesis"] == "Business Administration." and saved
+    assert seen and set(seen) == {"locomo_asker"}
+    assert store.read_bytes() == before
+    calls = len(model.calls)
+    lme.ask_turns(asks, cache, lambda: None, model="m", endpoint=_endpoint(lme), reasoning="default")
+    assert len(model.calls) == calls  # kept, not asked again
+    asks[0]["block"] = "(another block)"
+    lme.ask_turns(asks, cache, lambda: None, model="m", endpoint=_endpoint(lme), reasoning="default")
+    assert len(model.calls) > calls

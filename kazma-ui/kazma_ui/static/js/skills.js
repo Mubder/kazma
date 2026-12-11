@@ -30,6 +30,7 @@ function skillsApp() {
             }
             this.installing = true;
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 var resp = await fetch('/api/skills/install', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -52,6 +53,7 @@ function skillsApp() {
 
         async toggleSkill(skillId, enabled) {
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 await window.kazmaSave('/api/skills/toggle', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -73,6 +75,7 @@ function skillsApp() {
                 danger: true,
             }))) return;
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 const body = await window.kazmaSave('/api/skills/uninstall', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -93,6 +96,7 @@ function skillsApp() {
 
         async installSkill(skillId) {
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 var resp = await fetch('/api/skills/install', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -111,6 +115,9 @@ function skillsApp() {
         },
 
         async searchHub() {
+            // The Hub, Marketplace and Validate tabs are the admin's (the
+            // install's skills); a member's page draws none of them.
+            if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
             if (!this.hubQuery.trim()) {
                 this.hubResults = [];
                 return;
@@ -124,6 +131,7 @@ function skillsApp() {
         },
 
         async searchMarketplace() {
+            if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
             var q = (this.marketQuery || '').trim();
             if (!q) {
                 this.marketResults = [];
@@ -150,6 +158,7 @@ function skillsApp() {
             if (!source) return;
             this.installing = source;
             try {
+                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 var resp = await fetch('/api/skills/install', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -170,6 +179,7 @@ function skillsApp() {
         },
 
         async validateSkill() {
+            if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
             if (!this.validatePath.trim()) return;
             try {
                 var resp = await fetch('/api/skills/validate', {

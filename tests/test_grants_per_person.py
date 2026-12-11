@@ -76,10 +76,8 @@ def test_a_tool_grant_skips_only_its_persons_cards(shared) -> None:
     assert _standing(shared, "omar") is None
     with bind_scope(shared.space, "omar"):
         assert hitl_grants.list_grants(shared.thread) == []
-        # The swarm bus asks the same grants (swarm.safety._grant_tool).
-        from kazma_core.swarm.safety import _grant_tool
-
-        assert not _grant_tool(shared.thread, "file_write")
+        # The swarm bus asks the same answer (standing_approval, 2026-12).
+        assert hitl.standing_approval(shared.thread, "file_write") is None
 
 
 def test_a_task_grant_skips_only_its_persons_cards(shared) -> None:

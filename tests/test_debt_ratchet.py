@@ -87,10 +87,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 #: Lower these whenever the counts drop. Never raise them casually.
 BASELINE = {
-    # except Exception / except BaseException / bare except, any body
-    "blind_except": 3317,
-    # ...whose body is only `pass` (or a docstring): the error vanishes
-    "silent_except": 371,
+    # except Exception / except BaseException / bare except, any body.
+    # 3289 since 2026-12-09: stage 6 removed the progress sender's handlers.
+    # 3287 since 2026-12-10: the swarm bus asks standing_approval (one try).
+    "blind_except": 3286,
+    # ...whose body is only `pass` (or a docstring): the error vanishes.
+    # 364 since 2026-12-09: the progress sender and the YOLO slide are gone.
+    # 363 since 2026-12-10: the swarm bus's silent YOLO check is gone.
+    "silent_except": 361,
 }
 
 #: Structural debt, 2026-09-25 (see the module docstring). Same rules.
@@ -127,7 +131,19 @@ STRUCTURAL_BASELINE = {
     # 507 since 2026-11-28 (merged with kazma receipt): receipt calls list_by_thread, which had no other caller.
     # 506 since 2026-12-01 (Standard or Light): the embedder comparison's thresholds measure calls
     # topic_drift.is_interrogative_checkin, as the product's own gate.
-    "module_local_public_symbols": 506,
+    # 505 since 2026-12-02: one fewer once recall lanes A-B were merged with main (the vertex-key
+    # poisoning bench beside the spend guard).
+    # 504 since 2026-12-02: merged with the embedder choice (its read-only opener work made one
+    # module-local name private), one fewer again.
+    # 503 since 2026-12-03: merged with recall lane C (its fence reader made one more module-local
+    # name private).
+    # 502 since 2026-12-05 (the encrypted cloud copy, three module-local names gained callers, merged
+    # with the 5 Dec batch, whose X reply request bodies added some).
+    # 500 since 2026-12-08. 498 since 2026-12-09: stage 6. The old /long writers
+    # are gone, and the preset record helpers and the YOLO slide are private
+    # or deleted. Nothing new is module-local.
+    # 495 since 2026-12-09: the turn-view redesign merged with stage 6.
+    "module_local_public_symbols": 492,
     "patched_value_imports": 71,
     "sleep_then_assert": 51,
     "bare_module_attr_assignments": 0,

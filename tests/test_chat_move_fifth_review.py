@@ -321,7 +321,10 @@ def test_the_app_settles_before_anyone_is_served_and_until_it_stops(monkeypatch)
 
 def test_a_turn_with_a_steer_in_a_moved_chat_is_one_said_here() -> None:
     """A steer row opened with no time: in a moved chat its turn was never
-    known to be said here, by reconcile or by the past-chats search."""
+    known to be said here, by reconcile or by the past-chats search. A steer
+    is now part of the turn it steers (section 15 I, 2026-12): the turn's
+    question says where the turn was said, the steer and the answer go with
+    it, and the web still stamps its steer row with a time."""
     from kazma_core.memory.chat_history import said_since
 
     source = (REPO / "kazma-ui/kazma_ui/sse_chat/__init__.py").read_text(encoding="utf-8")
@@ -330,6 +333,12 @@ def test_a_turn_with_a_steer_in_a_moved_chat_is_one_said_here() -> None:
     at = "2026-11-25T10:00:00+00:00"
     rows = [{"role": "user", "content": "q", "ts": at}, {"role": "user", "content": "/steer more", "steer": True},
             {"role": "assistant", "content": "the answer"}]
-    assert len(said_since(rows, 1.0)) == 1, "control: with no time the answer is not read"
+    assert said_since(rows, 1.0) == rows, "the steer row's own time is not its turn's"
     rows[1]["ts"] = at
     assert said_since(rows, 1.0) == rows
+    # Asked before the move: the steer and the answer go with their turn,
+    # whatever the steer row's own time.
+    rows[1]["ts"] = "2026-12-01T10:00:00+00:00"
+    from kazma_core.memory.chat_history import epoch_of
+
+    assert said_since(rows, epoch_of("2026-11-30T00:00:00+00:00")) == []

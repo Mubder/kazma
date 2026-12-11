@@ -8,10 +8,11 @@ from __future__ import annotations
 import email
 import logging
 import poplib
-import smtplib
 import ssl
 import uuid
 from email.message import EmailMessage as StdEmailMessage
+
+from kazma_core.security.ssrf_mail import CheckedPOP3_SSL, CheckedSMTP, CheckedSMTP_SSL
 
 from kazma_skills.native.email_manager.models import (
     CategorizeRequest,
@@ -53,7 +54,8 @@ class PopSmtpBackend:
         self.smtp_starttls = smtp_starttls
 
     def _pop(self) -> poplib.POP3_SSL:
-        M = poplib.POP3_SSL(self.pop_host, self.pop_port, timeout=45)
+        # The checked address of the host (2026-12), as the IMAP backend.
+        M = CheckedPOP3_SSL(self.pop_host, int(self.pop_port), timeout=45)
         M.user(self.address)
         M.pass_(self.password)
         return M
@@ -205,14 +207,14 @@ class PopSmtpBackend:
 
         context = ssl.create_default_context()
         if self.smtp_starttls:
-            with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=30) as s:
+            with CheckedSMTP(self.smtp_host, int(self.smtp_port), timeout=30) as s:
                 s.ehlo()
                 s.starttls(context=context)
                 s.login(self.address, self.password)
                 s.send_message(msg)
         else:
-            with smtplib.SMTP_SSL(
-                self.smtp_host, self.smtp_port, context=context, timeout=30
+            with CheckedSMTP_SSL(
+                self.smtp_host, int(self.smtp_port), context=context, timeout=30
             ) as s:
                 s.login(self.address, self.password)
                 s.send_message(msg)

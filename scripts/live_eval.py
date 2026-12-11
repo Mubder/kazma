@@ -112,7 +112,7 @@ def run_cases(document: dict[str, Any], *, provider: str, model: str, output: Pa
             payload = {"isolated_root": str(root), "source_root": source_root, "provider_entry": entry,
                        "provider": provider, "model": model, "system_prompt": system_prompt, "case": case}
             try:
-                process = subprocess.run([sys.executable, script, "--worker"], input=json.dumps(payload),
+                process = subprocess.run([sys.executable, "-P", script, "--worker"], input=json.dumps(payload),
                                          text=True, encoding="utf-8", capture_output=True,
                                          cwd=root, env=environment(root), timeout=timeout)
                 if process.returncode:

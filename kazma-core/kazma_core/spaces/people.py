@@ -103,6 +103,8 @@ _KINDS = ("account_created", "password_reset", "account_deleted", "space_erased"
 _KINDS += ("chat_linked", "chat_unlinked")
 #: A space moved in from another install (S4-06, ``spaces.space_move``).
 _KINDS += ("space_imported",)
+#: A person's gender set or corrected on the People page (set_person_gender).
+_KINDS += ("gender_set",)
 #: Stronger sign-in (S4-02): a second factor (``security.second_factor``),
 #: invitations (``spaces.invitations``), one session ended, and sign-ins to
 #: an account paused after too many wrong passwords, or its codes after too
@@ -251,6 +253,9 @@ def list_people() -> list[dict[str, Any]]:
             # Whether they have a second factor (S4-02); None when the vault
             # cannot say.
             "second_factor": _second_factor_on(account_id),
+            # What their account records of their gender ("" not said): the
+            # People page shows it and the admin corrects it there.
+            "gender": str(account.get("gender") or ""),
         }
         for account_id, account in reg["accounts"].items()
     ]
@@ -365,9 +370,12 @@ def _sign_ins(reg: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def end_sessions(account_id: str, *, by: str) -> int:
     """End every open session of a person: they sign in again on each
-    device. Recorded, and the person is told at their next sign-in. Refused:
-    the owner (their own sessions are ended in My account). Returns how
-    many were ended."""
+    device, and what those sessions hold open -- a socket, a stream -- is
+    closed with them (``web_sessions.revoke_user_sessions`` tells
+    ``departures.signed_out``; 2026-12: only the records went, and an open
+    socket went on working). Recorded, and the person is told at their next
+    sign-in. Refused: the owner (their own sessions are ended in My
+    account). Returns how many were ended."""
     _require_enforced()
     if account_id == OWNER_ACCOUNT_ID:
         raise PeopleRefused("owner_in_my_account", 409, "Your own sessions are ended in My account.")
@@ -617,12 +625,45 @@ def _take_out(reg: dict[str, Any], space_id: str, account_id: str) -> None:
     ]
 
 
-def add_member(space_id: str, account_id: str, *, by: str) -> None:
+def _checked_gender(gender: object) -> str:
+    """*gender* as an account keeps it (``identity.gender_value``); a value
+    that is none is a refusal of the change (400), never a server error."""
+    try:
+        return identity.gender_value(gender)
+    except identity.IdentityError as exc:
+        raise PeopleRefused("bad_gender", 400, "Choose woman, man or not said.") from exc
+
+
+def set_person_gender(account_id: str, gender: object, *, by: str) -> str:
+    """Record or correct a person's gender (the People page, admin only):
+    how memory reads a verb that is "she" or "you" after their name in a
+    shared space (``identity.record_gender``). "" is not said. One step,
+    recorded. Returns what was kept."""
+    if not identity.is_admin_account(by):
+        raise PeopleRefused("admin_only", 403, "Only the admin sets a person's gender.")
+    kept = _checked_gender(gender)
+
+    def _change(reg: dict[str, Any]) -> None:
+        if account_id not in reg["accounts"]:
+            raise identity.IdentityError("no_such_account", "There is no such person.")
+        identity.record_gender(reg["accounts"][account_id], kept)
+        _record(reg, "gender_set", account_id, by)
+
+    _changed(_change)
+    return kept
+
+
+def add_member(space_id: str, account_id: str, *, by: str, gender: str | None = None) -> None:
     """Add a person to a shared space (plan 4.11): the admin adds them
-    directly; they are told at their next page load (``member_added``)."""
+    directly; they are told at their next page load (``member_added``).
+    *gender*: when given ("f", "m", or "" for not said), kept on their
+    account (``identity.record_gender``): how memory reads a verb that is
+    "she" or "you" after their name (the stage 2 sixth review)."""
     _require_enforced()
     if not identity.is_admin_account(by):
         raise PeopleRefused("admin_only", 403, "Only the admin adds people to a shared space.")
+    if gender is not None:
+        _checked_gender(gender)  # refused before anything is written
 
     def _change(reg: dict[str, Any]) -> None:
         _shared(reg, space_id)
@@ -631,6 +672,8 @@ def add_member(space_id: str, account_id: str, *, by: str) -> None:
         if _role_in(reg, space_id, account_id) is not None:
             raise identity.IdentityError("already_member", "That person is already in this space.")
         reg["memberships"].append({"account": account_id, "space": space_id, "role": "member"})
+        if gender is not None:
+            identity.record_gender(reg["accounts"][account_id], gender)
         _record(reg, "member_added", account_id, by, space=space_id)
 
     _changed(_change)
@@ -920,8 +963,9 @@ def create_person(name: str, password: str, *, by: str) -> dict[str, Any]:
 
 
 def reset_password(account_id: str, password: str, *, by: str) -> None:
-    """Set a person's password, end their sessions, and record it: they are
-    told at their next sign-in (:func:`notices_for`)."""
+    """Set a person's password, end their sessions -- and what they hold
+    open, as :func:`end_sessions` does -- and record it: they are told at
+    their next sign-in (:func:`notices_for`)."""
     _require_enforced()
     password_hash = _password_hash(_checked_password(password))
 
@@ -985,6 +1029,18 @@ def delete_person(account_id: str, *, by: str) -> None:
     except (SecondFactorUnavailable, sqlite3.Error, OSError, RuntimeError):
         logger.warning("[people] the second factor of deleted account %s was not removed",
                        account_id, exc_info=True)
+    # Their profile photo goes too (UI note 7).
+    from kazma_core.spaces import photos
+
+    try:
+        photos.remove_photo(account_id)
+    except OSError:
+        logger.warning("[people] the photo of deleted account %s was not removed",
+                       account_id, exc_info=True)
+    # Their browsers' push subscriptions go too (2026-12: they stayed listed).
+    from kazma_ui.push import forget_account_devices
+
+    forget_account_devices(account_id)
     logger.warning("[people] account deleted id=%s by=%s", account_id, by)
     # Every shared space they were in forgets the facts under their entry,
     # as if they had left it (N36); all are tried before a failure is said.

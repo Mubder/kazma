@@ -85,8 +85,16 @@ def install(tmp_path, monkeypatch):
         [("s1", "probe-93o4411y", "{}"), ("s2", "real-chat", "{}")])
     _db(data / "hitl_gates.db", "CREATE TABLE hitl_gates (gate_id TEXT, thread_id TEXT, state TEXT)",
         [("g1", "live-remind", "settled"), ("g2", "task-hitl-restart", "settled"), ("g3", "real-chat", "settled")])
-    _db(data / "task_ledgers.db", "CREATE TABLE task_ledgers (thread_id TEXT, status TEXT)",
-        [("live-long-20260922", "active"), ("real-chat", "active")])
+    # The store's own schema: a forget now scrubs the ledger through the
+    # store's code (long tasks stage 2), which reads its real columns.
+    from kazma_core.agent.task_ledger import _CREATE as ledger_schema
+
+    ledgers = sqlite3.connect(str(data / "task_ledgers.db"))
+    ledgers.executescript(ledger_schema)
+    ledgers.executemany("INSERT INTO task_ledgers (thread_id, status, updated_at) VALUES (?, 'active', ?)",
+                        [("live-long-20260922", now), ("real-chat", now)])
+    ledgers.commit()
+    ledgers.close()
     _db(data / "cron.db", "CREATE TABLE cron_jobs (job_id TEXT, thread_id TEXT, status TEXT)",
         [("cron-33da17dc", "live-remind", "done"), ("cron-real", "real-chat", "pending")])
     _db(data / "agent_artifacts.db", "CREATE TABLE agent_artifacts (thread_id TEXT, key TEXT)",

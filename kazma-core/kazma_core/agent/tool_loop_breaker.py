@@ -22,6 +22,9 @@ __all__ = [
     "count_recovery_probes",
     "detect_stagnation",
     "recovery_honest_message",
+    "collapse_paging_digits",
+    "detect_tool_loop",
+    "normalized_tool_signature",
     "tool_signature",
     "update_breaker",
     "HARD_FAILURE_THRESHOLD",
@@ -130,16 +133,32 @@ STAGNATION_REPEAT_THRESHOLD = 3
 #: was healthy (live 2026-11-14). The waited-on work keeps its own deadline
 #: (the task's time limit) and the turn its own (iterations, wall clock).
 STILL_RUNNING_PREFIX = "[still running]"
-#: The tools that wait and may answer :data:`STILL_RUNNING_PREFIX`. Only
-#: their answers count: another tool's text (a fetched page) that happens to
-#: begin the same way is not a wait.
-WAITING_TOOLS = frozenset({"check_swarm_task"})
+#: The tools that wait and may answer :data:`STILL_RUNNING_PREFIX` (or, for
+#: ``research_session_status``, a JSON session payload whose ``status`` is
+#: still active). Only their answers count: another tool's text (a fetched
+#: page) that happens to begin the same way is not a wait.
+WAITING_TOOLS = frozenset({"check_swarm_task", "research_session_status", "wait_for_child_run"})
+_ACTIVE_RESEARCH_STATUSES = frozenset({"pending", "running", "cancelling"})
 
 
 def _is_progress_wait(content: Any, tool_name: str = "") -> bool:
     """*content* is a waiting tool's "still running" answer."""
-    return (tool_name in WAITING_TOOLS and isinstance(content, str)
-            and content.startswith(STILL_RUNNING_PREFIX))
+    if tool_name not in WAITING_TOOLS or not isinstance(content, str):
+        return False
+    if content.startswith(STILL_RUNNING_PREFIX):
+        return True
+    if tool_name == "research_session_status" and content.lstrip().startswith("{"):
+        import json as _json
+
+        try:
+            payload = _json.loads(content)
+        except _json.JSONDecodeError:
+            return False
+        return (
+            isinstance(payload, dict)
+            and str(payload.get("status") or "").strip().lower() in _ACTIVE_RESEARCH_STATUSES
+        )
+    return False
 
 # Silent Windows SelectorEventLoop / Playwright deaths (AGENTS.md §23).
 # These used to return is_error=False in 0ms and never trip the breaker.
@@ -250,10 +269,23 @@ def classify_tool_result(result: dict[str, Any]) -> ToolOutcome:
     except (TypeError, ValueError):
         duration_ms = None
 
-    if _USER_DENY_PATTERNS.search(content) or "denied by user" in content.lower():
+    # A call that worked is judged by its own words, never by the data it
+    # quotes: a memory search whose recalled note said "does not exist" was
+    # classed a policy refusal, so the task check refused it as evidence and
+    # the task stopped with that step open (live burn-in, 2026-12-09). A page
+    # or a file saying "approval denied" or "NotImplementedError" is the
+    # same. A failed call keeps its whole text (an error page is the error).
+    if is_error:
+        words = content
+    else:
+        from kazma_core.safety.prompt_fence import outside_fences
+
+        words = outside_fences(content)
+
+    if _USER_DENY_PATTERNS.search(words) or "denied by user" in words.lower():
         return ToolOutcome.USER_DENY
 
-    if _SILENT_DEATH.search(content):
+    if _SILENT_DEATH.search(words):
         return ToolOutcome.HARD
 
     # Refused before anything ran (the registry marks it): correctable. A
@@ -286,13 +318,104 @@ def classify_tool_result(result: dict[str, Any]) -> ToolOutcome:
         return classify_mcp_error(content, is_error=True)
 
     # Soft local failures often return is_error=False with Safety/Error text
-    if content.startswith("Safety:") or _POLICY_PATTERNS.search(content):
+    if words.startswith("Safety:") or _POLICY_PATTERNS.search(words):
         return ToolOutcome.POLICY
 
     if not content.strip() or content.strip() == "[]":
         return ToolOutcome.EMPTY
 
     return ToolOutcome.OK
+
+
+def collapse_paging_digits(blob: str) -> str:
+    """Collapse paging offsets, and leave platform ids whole.
+
+    A run of 4 to 14 digits is a paging offset (``40001`` → ``80001`` →
+    ``120001``, the 2026-08-27 checkpoints loop) and becomes ``#``. A run of
+    15 or more digits is an id (an X post id is 17–19 digits). Collapsing
+    those made four deletes of four different posts one signature, and the
+    next call — the re-post — was stopped as that loop (2026-12-07).
+
+    A cursor is a paging offset even when it is 15 digits or longer
+    (``max_id``, ``since_id``, ``pagination_token``). The id a delete, a
+    post or a repost names stays whole.
+    """
+    def _hash_value(match: re.Match[str]) -> str:
+        return match.group(1) + "#"
+
+    blob = re.sub(
+        r'("(?:max_id|since_id|pagination_token)"\s*:\s*"?)\d{4,}',
+        _hash_value,
+        blob,
+    )
+    blob = re.sub(
+        r"((?<![A-Za-z0-9_])(?:max_id|since_id|pagination_token)=)\d{4,}",
+        _hash_value,
+        blob,
+    )
+
+    def _keep_ids(match: re.Match[str]) -> str:
+        return match.group(0) if len(match.group(0)) >= 15 else "#"
+
+    return re.sub(r"\d{4,}", _keep_ids, blob)
+
+
+def normalized_tool_signature(name: str, arguments: Any) -> str:
+    """Digit-normalized signature — repetition detector for PAGING loops.
+
+    Exact arg hashing allows a model that pages through
+    a blob in slices (``substr(hex(checkpoint), 40001, 40000)`` → ``80001``
+    → ``120001`` …) to never repeat. Collapsing digits to ``#`` makes every
+    page of the same query shape identical, which is exactly the pathology
+    the loop breaker must catch (2026-08-27 live incident: 26+ iterations
+    of one-python_exec-per-page on checkpoints.db, no final answer).
+    """
+    import json as _json
+    import re as _re
+
+    try:
+        blob = _json.dumps(arguments, sort_keys=True, default=str, ensure_ascii=False)
+    except Exception:
+        blob = str(arguments)
+    # Long digit runs only. Collapsing EVERY digit also collapses
+    # "/src/module_0.py" and "/src/module_8.py" into one signature, so
+    # reading nine numbered files tripped the breaker as a paging loop --
+    # while the call site's own comment promised "distinct real work
+    # (different files, different tweet bodies) does not" count. A breaker
+    # that stops legitimate numbered iteration is worse than no breaker,
+    # because it fails exactly the long multi-step tasks it exists to
+    # protect, and it does so silently.
+    #
+    # Paging offsets are large by nature (40001 -> 80001 -> 120001); index
+    # numbers in real work are small. Four digits separates them cleanly.
+    # The residual gap is a paging loop with small offsets, which produces
+    # distinct signatures and is left to the iteration-budget divert.
+    #
+    # A platform id is longer than a paging offset (an X post id is 17-19
+    # digits). Those stay, or four deletes of four posts are one loop and
+    # the next call is refused (2026-12-07). The rule lives in
+    # collapse_paging_digits.
+    blob = collapse_paging_digits(blob)
+    blob = _re.sub(r"\s+", " ", blob).strip()
+    return f"{name}:{blob[:140]}"
+
+
+def detect_tool_loop(
+    signatures: list[str],
+    *,
+    window: int = 12,
+    max_repeats: int = 3,
+) -> str | None:
+    """If the same tool+args signature repeats too often, return that signature."""
+    if not signatures:
+        return None
+    recent = signatures[-window:]
+    counts: dict[str, int] = {}
+    for sig in recent:
+        counts[sig] = counts.get(sig, 0) + 1
+        if counts[sig] >= max_repeats:
+            return sig
+    return None
 
 
 def tool_signature(name: str, arguments: Any) -> str:

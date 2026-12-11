@@ -359,9 +359,11 @@ def _effective_mode(cfg: dict[str, Any] | None, thread_id: str | None) -> str:
         get_commitment_config().get("mode", "balanced"))
     if mode != "yolo" and thread_id:
         try:
-            from kazma_core.safety.yolo import is_yolo_active
+            # A window that holds for the person now: one a person with
+            # approvers opened themself does not (hitl.yolo_holds, N4).
+            from kazma_core.safety.hitl import yolo_holds
 
-            if is_yolo_active(thread_id):
+            if yolo_holds(thread_id):
                 return "yolo"
         except Exception:
             logger.debug("[commitment] yolo bridge check failed", exc_info=True)
@@ -1039,8 +1041,13 @@ _EXEC_DENYLIST = [
     # home/PWD, the cwd itself (./ or . or * globs), or a >=2-level parent
     # climb. Deeper scoped paths (`/home/user/proj`, `./build`, `../pkgs`,
     # `dist/*`) intentionally fall through to the HITL card instead of denying.
+    # ``\s++``: the lazy run after it reads the same blanks (not a line
+    # break, which neither may cross), so nothing is lost; the plain ``\s+``
+    # gave back one blank at a time, each retried to the line's end
+    # (quadratic on ``rm`` and a run of tabs; the regex sweep, once it read
+    # this concatenation, 2026-12-06).
     _re.compile(
-        r"\brm\s+[^;|&\n]*?-[a-zA-Z]*r[a-zA-Z]*\s+" + _TOKSTART +
+        r"\brm\s++[^;|&\n]*?-[a-zA-Z]*r[a-zA-Z]*\s+" + _TOKSTART +
         r"(?:"
         r"[\"']?/[/.]*(?![\w.-])"                                             # / // /. /.. (rooted dot/sep runs)
         r"|/\*"                                                               # /*          (root glob)
@@ -1568,16 +1575,14 @@ def _this_conversation() -> str:
 
 def _sends_to_this_conversation(tool_name: str, args: dict[str, Any]) -> bool:
     """With no recipient left once this conversation's is taken out: a tool
-    with no recipient field always sends here; ``send_approval_request``
-    with none named defaults to this conversation; another tool whose
-    recipients were all this conversation's sends here too."""
+    with no recipient field (``send_file``, ``send_approval_request``)
+    always sends here; another tool whose recipients were all this
+    conversation's sends here too."""
     fields = _OUTBOUND_TARGET_FIELDS.get(tool_name) or ()
     if not fields:
         return True
     named = [a for f in fields for a in _split_addresses(args.get(f))]
-    if not named:
-        return tool_name == "send_approval_request" and bool(_this_conversation())
-    return True  # every named recipient was this conversation (filtered out)
+    return bool(named)  # every named recipient was this conversation (filtered out)
 
 
 def _resolve_config_change_act(profile, tool_name, args, *, audit, thread_id, tenant_id, cfg, source):

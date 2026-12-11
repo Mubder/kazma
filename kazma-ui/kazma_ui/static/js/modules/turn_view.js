@@ -32,7 +32,11 @@
 
    2. ORDER IS DECLARED, NOT PATCHED:
 
-          [header] [activity] [approvals] [answer] [chrome]
+          [header] [activity] [approvals] [thinking] [answer] [chrome]
+
+      `thinking` is the model's thinking text (agent.show_thinking), drawn
+      only when the host says it has some to show: its own region, right
+      above the answer and never inside it.
 
       This is the docs/plans/UNIFIED_TURN_BLOCK.md §3 layout. It replaces
 
@@ -117,6 +121,15 @@
   // (2026-09-19). Ordering asks the host's resolver, via slotPlan's
   // `gateState`, and nothing else may ask anything else.
 
+  /** Whether the parts hold any thinking text (agent.show_thinking). */
+  function hasThinking(parts) {
+    for (var i = 0; i < (parts || []).length; i++) {
+      var p = parts[i];
+      if (p && p.type === 'thinking' && String(p.text || '').trim()) return true;
+    }
+    return false;
+  }
+
   function textOf(doc, TD) {
     if (TD && typeof TD.textOf === 'function') {
       var t = TD.textOf((doc && doc.parts) || []);
@@ -149,6 +162,14 @@
    * and the resolved state rides on the entry — the painter is handed the
    * answer rather than invited to compute its own.
    */
+  function planPart(parts) {
+    for (var i = parts.length - 1; i >= 0; i--) {
+      var p = parts[i];
+      if (p && p.type === 'plan' && Array.isArray(p.steps) && p.steps.length) return p;
+    }
+    return null;
+  }
+
   function slotPlan(doc, has, TD, gateState) {
     has = has || {};
     var parts = (doc && doc.parts) || [];
@@ -201,7 +222,134 @@
     // first token." A header that only appears once there is content is
     // the gap the separate bottom bar was invented to fill.
     if (has.header) plan.push({ key: 'header', kind: 'header' });
-    if (has.workbench) plan.push({ key: 'workbench', kind: 'workbench' });
+    // The runtime task's plan, above the flow. One card; later frames
+    // replace its part, so the slot stays put.
+    var planShown = !!(has.plan && planPart(parts));
+    if (planShown) plan.push({ key: 'plan', kind: 'plan', part: planPart(parts) });
+    // Option B (owner, 10 Dec): a tool that recorded its plan step folds
+    // under that step in the plan outline, not in the flow.
+    var foldedSteps = {};
+    if (planShown) {
+      var shownSteps = planPart(parts).steps || [];
+      for (var si = 0; si < shownSteps.length; si++) {
+        var sk = (TD && typeof TD.planStepKey === 'function') ? TD.planStepKey(shownSteps[si]) : '';
+        if (sk) foldedSteps[sk] = 1;
+      }
+    }
+    // ── The flow, in event order ───────────────────────────────────────
+    //
+    // Text stays where it streamed. A tool is a row at the moment it ran.
+    // Thinking is a small block at the moment it happened. Nothing here
+    // is a folded panel: a shown paragraph is one slot for the whole turn.
+    // The last text stretch is the answer once the turn has finished (and
+    // for the whole of a plain reply). It keeps its slot key, so finishing
+    // restyles it and does not move it.
+    var status = String((doc && doc.status) || '');
+    var finished = status === 'done' || status === 'error';
+    var plain = true;
+    var lastText = -1;
+    var fi;
+    for (fi = 0; fi < parts.length; fi++) {
+      var fk = parts[fi] && parts[fi].type;
+      if (fk === 'tool' || fk === 'hitl') plain = false;
+      if (fk === 'text' && String((parts[fi] && parts[fi].text) || '').trim()) lastText = fi;
+    }
+    var answerNow = plain || finished;
+    var flow = [];
+    var answerEntry = null;
+    var answerAt = -1;
+    function flowKey(part) {
+      if (TD && typeof TD.partKey === 'function') return TD.partKey(part);
+      return String((part && part.type) || '');
+    }
+    for (fi = 0; fi < parts.length; fi++) {
+      var fp = parts[fi];
+      if (!fp) continue;
+      var ftype = fp.type;
+      if (ftype === 'plan' || ftype === 'hitl') continue;
+      if (ftype === 'thinking') {
+        if (!has.thinking || !String(fp.text || '').trim()) continue;
+        flow.push({ key: flowKey(fp), kind: 'thinking', part: fp });
+        continue;
+      }
+      if (ftype === 'tool') {
+        // The plan card is the view of a task_plan call; a row for it
+        // would say the same thing twice. Without a card the row stays.
+        if (TD && typeof TD.toolShown === 'function' ? !TD.toolShown(fp, planShown)
+            : (planShown && String(fp.name || '') === 'task_plan')) continue;
+        if (fp.step && foldedSteps[String(fp.step)]) continue;
+        flow.push({ key: flowKey(fp), kind: 'tool', part: fp });
+        continue;
+      }
+      if (ftype === 'memory') {
+        flow.push({ key: 'memory', kind: 'memory', part: fp });
+        continue;
+      }
+      if (ftype === 'status') {
+        // A status row is the rendering of another part (a gate's
+        // "Approved", a phase line). Planning it inserted a new row when
+        // the gate settled and moved the approval group. The gate's own
+        // row already says the state.
+        continue;
+      }
+      if (ftype === 'reasoning') {
+        if (!String(fp.text || '').trim()) continue;
+        flow.push({ key: flowKey(fp), kind: 'narration', part: fp });
+        continue;
+      }
+      if (ftype === 'text') {
+        if (!String(fp.text || '').trim()) continue;
+        var textEntry = {
+          key: flowKey(fp),
+          kind: (fi === lastText && answerNow) ? 'text' : 'narration',
+          part: fp,
+        };
+        if (fi === lastText) {
+          answerEntry = textEntry;
+          answerAt = flow.length;
+        }
+        flow.push(textEntry);
+      }
+    }
+    if (answerEntry && answerEntry.kind === 'text' && has.text === false) {
+      // The host refuses the answer slot. Drop it; the invariant reports
+      // the silence. Anything after it stays in event order.
+      flow.splice(answerAt, 1);
+      answerEntry = null;
+      answerAt = -1;
+    }
+    if (rows.length) {
+      // The group must not move once it is on screen. While the trailing
+      // text has no tool before it, the group follows the parts already
+      // shown (splicing it in front of that text put the gate above the
+      // narration, then the answer stretch pulled the gate down and the
+      // two changed places). The first text stretch that follows a tool
+      // is the anchor: the group stays immediately before that stretch
+      // for the rest of the turn. A later stretch does not pull it down.
+      var anchorAt = -1;
+      var seenTool = false;
+      var ai;
+      for (ai = 0; ai < flow.length; ai++) {
+        var akind = flow[ai] && flow[ai].kind;
+        if (akind === 'tool') seenTool = true;
+        else if (seenTool && (akind === 'text' || akind === 'narration')) {
+          anchorAt = ai;
+          break;
+        }
+      }
+      var groupEntry = { key: 'approvals', kind: 'approvals', rows: rows };
+      if (anchorAt >= 0) flow.splice(anchorAt, 0, groupEntry);
+      // A tool is on screen and the answer stretch is not, yet. The group
+      // follows what is already shown; the answer stretch lands after it.
+      else if (seenTool) flow.push(groupEntry);
+      // No tool. The only text is the answer, and the group stays above it.
+      else if (answerAt >= 0) flow.splice(answerAt, 0, groupEntry);
+      else flow.push(groupEntry);
+    }
+    // A host that says there is answer text, and the document has no text
+    // part yet, still gets the answer slot. The host is the one that knows.
+    if (has.text && !answerEntry) flow.push({ key: 'text', kind: 'text' });
+    for (fi = 0; fi < flow.length; fi++) plan.push(flow[fi]);
     // ── ONE approval region, above the answer ──────────────────────────
     //
     // This replaces one top-level slot per gate. Four requests were four
@@ -212,9 +360,8 @@
     //
     // docs/plans/UNIFIED_TURN_BLOCK.md §3: "Zero groups when there are no
     // gates; exactly one when at least one exists", "One row per actual
-    // gate ID", "Approval group location stays stable above the answer.
-    // Rows update in request order without moving the answer between
-    // containers."
+    // gate ID". The group stays where it was first shown. Rows update in
+    // request order without moving a paragraph that is already on screen.
     //
     // Rows stay in ASK order regardless of state, which is what makes the
     // position stable: settling a gate changes its label, not its place.
@@ -223,9 +370,8 @@
     //
     // Row identity is still partKey — the same string the document
     // dedupes with — so the renderer inside the region keys off exactly
-    // what the projector keys off (contract 1).
-    if (rows.length) plan.push({ key: 'approvals', kind: 'approvals', rows: rows });
-    if (has.text) plan.push({ key: 'text', kind: 'text' });
+    // what the projector keys off (contract 1). The group is one slot in
+    // the flow, not a second copy here.
     return plan;
   }
 
@@ -359,6 +505,7 @@
         else if (n.classList.contains('turn-header')) key = 'header';
         else if (n.classList.contains('agent-progress')) key = 'workbench';
         else if (n.classList.contains('turn-approvals')) key = 'approvals';
+        else if (n.classList.contains('turn-thinking')) key = 'thinking';
         else if (n.classList.contains('hitl-approval-card')) {
           // A LOOSE card, from history hydration or a transcript written
           // before the approvals region existed. It is adopted under its
@@ -444,7 +591,8 @@
 
       var plan = slotPlan(
         doc,
-        { header: can('header'), workbench: can('workbench'), text: can('text') },
+        { header: can('header'), plan: can('plan'), workbench: can('workbench'), text: can('text'),
+          thinking: can('thinking') },
         TD, renderers.gateState
       );
 
@@ -579,16 +727,36 @@
       var want = textOf(doc, TD);
       var issues = [];
       if (want) {
-        var textEl = slots['text'];
-        if (!textEl || textEl.parentNode !== content) {
-          issues.push('text-missing');
-        } else {
-          var shown = '';
-          try { shown = String(textEl.getAttribute('data-md') || ''); } catch (e) { shown = ''; }
-          if (!shown) {
-            try { shown = String(textEl.textContent || ''); } catch (e2) { shown = ''; }
+        // The answer is the last text stretch. While a stepped turn runs
+        // that stretch is still narration, in its own slot, not `text`.
+        var textEl = null;
+        var blankHost = null;
+        var shown = '';
+        var kidsV = content.children;
+        for (var ti = 0; ti < kidsV.length; ti++) {
+          var kid = kidsV[ti];
+          if (!kid.classList) continue;
+          var isAnswer = kid.classList.contains('message-text');
+          var isNarr = kid.classList.contains('turn-narration');
+          if (!isAnswer && !isNarr) continue;
+          var md = '';
+          try { md = String(kid.getAttribute('data-md') || ''); } catch (eMd) { md = ''; }
+          if (!md) {
+            try { md = String(kid.textContent || ''); } catch (eTx) { md = ''; }
           }
+          if (String(md).indexOf(want) >= 0) {
+            textEl = kid;
+            shown = md;
+          } else if (isAnswer && !blankHost) {
+            blankHost = kid;
+          }
+        }
+        if (textEl && textEl.parentNode === content) {
           if (!String(shown).trim()) issues.push('text-blank');
+        } else if (blankHost && blankHost.parentNode === content) {
+          issues.push('text-blank');
+        } else {
+          issues.push('text-missing');
         }
       }
       var parts = (doc && doc.parts) || [];
@@ -677,7 +845,7 @@
       // present, the gate has a row, nothing is missing. It just says
       // everything twice. Counting is the only way to see it, and the
       // count is cheap because these are direct children.
-      var UNIQUE = ['turn-header', 'turn-approvals', 'agent-progress', 'message-text'];
+      var UNIQUE = ['turn-header', 'turn-approvals', 'task-plan-card', 'agent-progress', 'turn-thinking', 'message-text'];
       for (var u = 0; u < UNIQUE.length; u++) {
         var seen = 0;
         var kids2 = content.children;

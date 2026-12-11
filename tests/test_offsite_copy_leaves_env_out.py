@@ -56,7 +56,7 @@ def test_the_rclone_copy_excludes_env(backup, monkeypatch):
 
     monkeypatch.setattr(universal, "_offsite_config",
                         lambda: {"enabled": True, "provider": "", "rclone_remote": "r2:kazma-backups"})
-    monkeypatch.setattr(universal.shutil, "which", lambda name: "rclone")
+    monkeypatch.setattr(universal, "_rclone_exe", lambda: "rclone")
     monkeypatch.setattr(subprocess, "run", run)
     result = universal._offsite_sync(backup)
     assert result.get("ok") is True, result

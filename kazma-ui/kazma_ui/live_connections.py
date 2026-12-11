@@ -9,6 +9,12 @@ space are closed (4403, ``not_a_member``) and their streams woken, which
 end once they see the departure. Their next request is refused by the
 membership check every request passes.
 
+A person whose sign-in sessions end (``departures.signed_out``, 2026-12) has
+every socket closed (4401, ``signed_out``), in every space: a page whose
+session still stands connects again, one whose session ended is refused at
+the handshake. Their streams end too, unless a session of theirs was kept
+(the page that changed the password).
+
 A chat that is deleted, or moved into another space (Spaces S2-12; a deleted
 chat in the space it left), has every socket and stream of it closed or ended
 (:func:`chat_gone`, told ``deleted`` or ``moved``): the page does not connect
@@ -37,15 +43,18 @@ _INSTALLED: list[Any] = []
 
 #: The close code a socket gets when its person left the space.
 CLOSE_CODE = 4403
+#: The close code a socket gets when its person's sessions were ended.
+SIGNED_OUT_CODE = 4401
 
 
 def _install() -> None:
     with _LOCK:
         if _INSTALLED:
             return
-        from kazma_core.spaces.departures import on_departure
+        from kazma_core.spaces.departures import on_departure, on_signed_out
 
         _INSTALLED.append(on_departure(_on_departure))
+        _INSTALLED.append(on_signed_out(_on_signed_out))
 
 
 @contextmanager
@@ -102,6 +111,24 @@ def _on_departure(account: str, space: str) -> None:
                     account, space, len(sockets), len(streams))
 
 
+def _on_signed_out(account: str, kept: bool) -> None:
+    """Close *account*'s sockets in every space and, unless a session of
+    theirs was *kept*, wake their streams (which end once they see it,
+    ``departures.signed_out_since``); called in the thread that ended the
+    sessions."""
+    with _LOCK:
+        sockets = [(ws, loop) for a, _s, ws, loop, _c in _SOCKETS.values() if a == account]
+        streams = [] if kept else [(q, wake, loop) for a, _s, q, wake, loop, _c in _STREAMS.values()
+                                   if a == account]
+    for websocket, loop in sockets:
+        _on_loop(loop, _close, websocket, "signed_out", SIGNED_OUT_CODE)
+    for queue, wake, loop in streams:
+        _on_loop(loop, queue.put_nowait, wake)
+    if sockets or streams:
+        logger.info("[spaces] the sessions of %s ended: %d socket(s) closed, %d stream(s) ended",
+                    account, len(sockets), len(streams))
+
+
 def is_gone(thread_id: str) -> bool:
     """Whether the chat of *thread_id* was deleted, or moved away."""
     from kazma_core.spaces.threads import thread_ended
@@ -134,12 +161,12 @@ def _on_loop(loop: asyncio.AbstractEventLoop, fn: Any, *args: Any) -> None:
         pass
 
 
-def _close(websocket: Any, reason: str = "not_a_member") -> None:
+def _close(websocket: Any, reason: str = "not_a_member", code: int = CLOSE_CODE) -> None:
     from kazma_core.background import spawn_background
 
     async def close() -> None:
         try:
-            await websocket.close(code=CLOSE_CODE, reason=reason)
+            await websocket.close(code=code, reason=reason)
         except (RuntimeError, OSError):  # already closed
             pass
 

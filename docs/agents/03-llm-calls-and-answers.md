@@ -72,7 +72,12 @@ blockquotes, JSON and multiline quoted literals remain intact. Headings may
 get ONE quiet, tool-free formatting call (15 s, 4096 output tokens, 16000 input
 characters), on the turn's resolved provider. Accept only unchanged wording
 and order, with exact quoted/inline-code spans; never execute returned tool
-calls. Account the call through the existing LLM ledger. Preserve the original
+calls. The draft is the turn's own answer, written by a model that may have
+read pages or mail: it reaches the formatter inside one data fence
+(`format_untrusted_block`, source `draft_answer`; 2026-12-04, until then
+bare JSON), and the prompt says the paragraph is the fence's text. A draft
+the fence's sanitizer changed (a role marker, a fence tag) cannot pass the
+wording check, so it keeps its original. Account the call through the existing LLM ledger. Preserve the original
 on failed/unsupported repair, and skip ALL formatting on `turn_failed`.
 This is a conservative layout safeguard, not arbitrary format compliance.
 Gate: `tests/test_answer_format.py` (real graph, old boundary as negative
@@ -181,3 +186,57 @@ code before styles, links and images. Gate: `tests/js/test_markdown_render.js`.
   `tests/test_content_refusal_failover.py` (every function of a client that
   raises `LLMError` where it reads a status code in any spelling,
   `is_error`, an HTTP or boto error class, asks `content_refusal`).
+- **Background calls are bounded by their work, not by a person's 60 s**
+  (2026-12-02, the recall fixes plan's B1, `kazma_core/call_bounds.py`).
+  Every client bounded every call at `LLMConfig.timeout` (60 s), httpx's
+  read bound. Memory's own calls are not streamed, so on a thinking model it
+  covered all of the thinking: W9 lost 250 of MemoryAgentBench's 1,461
+  chunks' deep passes, GroupMemBench crawled on 2,814 timeouts. One table,
+  `call_bounds.BOUNDS`, gives each `work` its bound and reasoning level:
+  `deep_pass`, `summaries`, `lessons` and `backfill` get `BACKGROUND_S`
+  (300 s: 16,384 tokens at 55 a second); a call a person waits on, and every
+  call made outside a bound, keeps the client's own 60 s (a turn's stream,
+  the intent refiner's 4 s). `llm_ledger.ledgered_chat` opens the bound from
+  its `work` (an unknown `work` is refused before the call, `UnknownWork`);
+  the bound travels in the call's context, so a failover chain, a reply
+  cache or an own-key twin carries it unknowing. Every client style applies
+  it per request: the four httpx styles build their `AsyncClient` with
+  `event_hooks={"request": [call_bounds.bound_request]}`, Bedrock builds a
+  boto3 client per bound (`read_timeout`). Never past `CEILING_S` (600 s)
+  without the main session's word; a call that comes within 20 % of its
+  bound is a stuck call to diagnose, not a reason to raise it. **The level
+  (B1b)**: `default` sends nothing (the model's own thinking); another level
+  reaches `_chat_payload` through `call_bounds.call_reasoning` and the
+  endpoint's switch: DeepSeek's `thinking`/`reasoning_effort`, Qwen's
+  `enable_thinking`, and Google's compatible endpoints (`_is_google_api`,
+  `_google_thinking`, measured on Agent Platform 2026-12-02: `reasoning_effort`
+  low/high/max; `off` is `extra_body.google.thinking_config.thinking_budget`
+  0, which gemini-3.8-flash takes as its lowest level; `none` is refused).
+  A style with no switch says so (`reasoning_switch = False`: Anthropic,
+  Azure, Bedrock). Turns are unchanged: `can_turn_off_reasoning` still says
+  False for Google, so `resilient_chat` passes no level there. Gate:
+  `tests/test_background_call_bounds.py` (the deep pass in English and
+  Arabic against a provider that takes 90 s, today's unbounded call as the
+  control; a turn's stream keeps 60 s; every `ledgered_chat(` names a bounded
+  work, a planted unknown work as the control; every style of
+  `provider_adapters.ADAPTER_STYLES` bounds its request, an unhooked style as
+  the control; every style carries the level or says it has none, a style
+  that drops it unsaid as the control; a deep pass inside its bound is
+  cancelled at once).
+
+**A shortcut that ends the turn answers only the whole ask** (2026-12-06,
+a seven-step long task cut to its first step). The intent engine's execute
+route (`agent/intent/policy.py` `decide`) answers with a handler's reply
+and ends the turn, so it is taken only for a single ask: a message with two
+or more list items, asks chained with "then" / ثم
+(`intent/heuristics.has_several_asks`), more kinds of work in the first
+pass (the whole message) than the model refinement kept (it reads 500
+characters) goes to the loop with a plan naming every step. Sequencers
+count ("next", "once you have", "after you finish", "finally", عقب, لما
+تخلص); a bare "and" does not. Focus `multi_part` is memory work's cue
+("job", "github"), never a sign of several steps. Every caller of `decide` passes `request=` and
+`first_pass_acts=`. There are no composers: one that started background
+research could never finish the document it promised. Gates:
+`tests/test_intent_several_asks.py` (every executable handler refused on
+every shape, the single ask as the control; every `decide(` caller read
+from source, a planted caller as the control).

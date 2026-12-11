@@ -12,7 +12,8 @@
   times an hour (the recorded day without the change as the negative control).
 - **One list of open problems** (G2, `observability/open_problems.py`): the
   bell's open alerts, run incidents, research and crawl alerts, unmet install
-  requirements, open advisories and the observer's open incident, built each
+  requirements, open advisories, the observer's open incident and the document
+  malware scanner's conditions (`documents.malware.open_problems`), built each
   time from where each lives, so a resolved problem leaves by itself. The
   Dashboard's card (`GET /api/problems`, `static/js/problems_panel.js`) words
   each in the page's language (`problems.source.*`, `problems.resolved.*`;
@@ -27,6 +28,17 @@
   bell text carries its reason; the observer's problem opens Settings →
   Alerts. Gate: `tests/test_problems_say_how_to_fix.py` (every kind the card
   knows has its line in both languages).
+  **A dead-lettered document job is an open problem** (2026-12-11, source
+  `documents`, `documents/dead_letters.py`): while any job of the page's
+  space is dead-lettered, and not already a live run incident. The Documents
+  page's Operations counts dead letters by the same rule
+  (`dead_letters.problem_tenant`), so "degraded, dead_letter_present" and the
+  Dashboard never disagree (they did, 6 Dec: the incident had expired after a
+  week). Its `since` is when the oldest was dead-lettered; its title is
+  counted in the page's language (`problems.documents.dead_letter.*`,
+  `problems_api._word_title`). Gate: `tests/test_document_dead_letters_are_problems.py`.
+  A problem's `since` is when its condition began wherever the machine can
+  say (`documents.malware._since`), never only when Kazma first looked.
 - **The weekly report against targets** (G3, `observability/weekly_targets.py`):
   uptime (the observer's), turns that succeed, restarts not asked for, the
   median time to recover, backups fresh every day, stops over budget and

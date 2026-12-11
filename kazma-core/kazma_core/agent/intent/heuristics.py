@@ -12,9 +12,59 @@ from kazma_core.agent.intent.types import (
     IntentAct,
 )
 
-__all__ = ["detect_acts"]
+__all__ = ["detect_acts", "has_several_asks"]
 
 logger = logging.getLogger(__name__)
+
+# ─── Several asks in one message ─────────────────────────────────────────
+#
+# A message that lists two or more steps, or chains its asks with "then",
+# asks for more than any one shortcut does. The 2026-12-06 long task (seven
+# numbered steps, the first "deep research") was answered by the research
+# shortcut alone: the turn ended in 1.5 s and steps 2-7 never ran. Linear
+# patterns only (§66): each is a run of bounded classes, no nesting.
+
+# A list item at a line's start: "1." "2)" "٣-" "- " "* " "• ".
+_LIST_ITEM_RE = re.compile(
+    r"(?m)^[^\S\n]*(?:[0-9٠-٩۰-۹]{1,2}[.)\-:]|[-*•])[^\S\n]+\S"
+)
+# An item numbered inside a sentence: "do 1) research X 2) write a PDF".
+_INLINE_ITEM_RE = re.compile(r"(?:^|\s)\(?[0-9٠-٩۰-۹]{1,2}\)[^\S\n]+\S")
+# Asks chained in order. Arabic as a Gulf speaker says it too: ثم, بعدين,
+# بعدها, بعد ذلك / بعد كذا, عقبها / عقب ما / عقب كذا, لما تخلص, وأخيراً
+# (then, after that, once you finish, finally). A sentence that opens with
+# "Next", "Finally" or "Lastly" starts another ask; a bare "and" does not
+# ("the causes and effects" is one subject), nor "after you get a fine" or
+# a bare عقب ("after the announcement"): those sit inside one question.
+_THEN_RE = re.compile(
+    r"\b(?:and\s+then|then|after\s+that|afterwards?|once\s+(?:it\s+is|it's|that's|that\s+is)\s+done"
+    r"|once\s+you(?:'ve|\s+have)?\s+(?:finish|finished|are\s+done|done)"
+    r"|once\s+you\s+have\s+the\s+(?:report|results?|research)"
+    r"|after\s+(?:you|this|it)\s+(?:finish|finishes|are\s+done|is\s+done)"
+    r"|when\s+(?:you(?:'re|\s+are)\s+done|you\s+finish|it(?:'s|\s+is)\s+done|done))\b"
+    # The mark, then spaces but never a newline: "\n" in both the mark and
+    # a \s* made a run of blank lines quadratic (the regex sweep, §66).
+    r"|(?:^|[.!?;:\n])[^\S\n]*(?:next|finally|lastly)\b"
+    r"|(?<![\w])(?:و?ثم|و?بعدين|و?بعدها|و?بعد\s+(?:ذلك|ذاك|كذا|هذا)|و?عقب(?:ها|\s+ما|\s+كذا|\s+ذلك)"
+    r"|لما\s+تخلص|بعد\s+ما\s+تخلص|و?[أا]خير[اًا]+)(?![\w])",
+    re.IGNORECASE,
+)
+
+
+def has_several_asks(text: str) -> bool:
+    """True when the message asks for more than one piece of work.
+
+    Two list items (at a line's start or numbered inside a sentence), or
+    asks chained with "then" / ثم. A false yes only sends the turn to the
+    normal loop, which does every kind of work; a false no lets a shortcut
+    end the turn with work undone, so the test leans to yes.
+    """
+    t = (text or "").strip()
+    if not t:
+        return False
+    # The larger count, never the sum: "1) x" at a line's start is both.
+    items = max(len(_LIST_ITEM_RE.findall(t)), len(_INLINE_ITEM_RE.findall(t)))
+    return items >= 2 or bool(_THEN_RE.search(t))
 
 # ─── Format tokens (whole words / extensions only — never docx?) ────────
 
@@ -308,7 +358,11 @@ def detect_acts(
         acts.append(IntentAct(kind=ActKind.ANALYSIS, confidence=0.70))
 
     # ── document_intel ───────────────────────────────────────────────
-    if _DOC_INTEL_RE.search(t) and not (has_gen_verb and fmt):
+    # "My uploaded document", "الملف اللي رفعته": the one copy of that
+    # decision (documents.chat_reach), so the plan note names document_read.
+    from kazma_core.documents.chat_reach import names_my_documents
+
+    if (_DOC_INTEL_RE.search(t) or names_my_documents(t)) and not (has_gen_verb and fmt):
         acts.append(IntentAct(kind=ActKind.DOCUMENT_INTEL, confidence=0.70))
 
     # ── remind ───────────────────────────────────────────────────────

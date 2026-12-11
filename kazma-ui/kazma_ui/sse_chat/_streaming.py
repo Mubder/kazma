@@ -21,6 +21,19 @@ from kazma_core.shutdown import SHUTDOWN_WAKE, is_shutting_down
 
 logger = logging.getLogger(__name__)
 
+
+async def _task_plan_frame(thread_id: str, since: float | None = None) -> dict[str, Any] | None:
+    """The plan card's frame, or None when the runtime is off or there is no plan.
+
+    *since*: the turn's start, so a task that finished in this turn still
+    sends its last change. The ledger read stays off the event loop.
+    """
+    if not thread_id:
+        return None
+    from kazma_core.agent.plan_card import frame_for
+
+    return await asyncio.to_thread(frame_for, thread_id, since=since)
+
 # ══════════════════════════════════════════════════════════════════════════
 # Turn Delivery V2 — SSE cursor attach (replay + live reattach)
 # ══════════════════════════════════════════════════════════════════════════
@@ -246,8 +259,10 @@ def _hitl_persist_parts(
 
     narration = (streamed or content or "").strip()
     if interrupted:
+        # The narration stays a text stretch. A refresh draws it where it
+        # was written; it is not an answer until the turn ends.
         parts = (
-            [{"type": "reasoning", "text": narration}] if narration else []
+            [{"type": "text", "text": narration, "stretch": 0}] if narration else []
         )
     else:
         parts = parts_from_stream(
@@ -325,7 +340,6 @@ class DurablePresentation:
         self.session_id = str(session_id or "")
         self.reply_turn_id = str(reply_turn_id or "")
         self.thread_id = str(thread_id or "")
-        self._parts: list[dict[str, Any]] = []
         # Seeded with "now", not 0.0. Against a monotonic clock, 0.0 means
         # "infinitely long ago", so the very first token of every turn
         # tripped the time trigger and the interval bounded nothing.
@@ -334,6 +348,26 @@ class DurablePresentation:
         #: Diagnostics for the write-amplification measurement.
         self.writes = 0
         self.failures = 0
+        # The model's thinking text of this stretch, as the turn's
+        # ``thinking`` part (``agent/show_thinking.py``): kept on the answer
+        # text's cadence, the latest record replacing the last.
+        self._thinking: dict[str, Any] | None = None
+        self._thinking_at = time.monotonic()
+        self._thinking_len = 0
+        # Closed text stretches, in order, and how much of the accumulator
+        # they cover. The open stretch is the suffix. A tool start closes
+        # the stretch so the tool lands after it, not instead of it.
+        self._flow: list[dict[str, Any]] = []
+        self._pending: list[dict[str, Any]] = []
+        self._closed_len = 0
+        self._arm_close = False
+        # The parts last written. A pause merges the gate into these
+        # stretches instead of sending the whole accumulator as stretch 0.
+        self._written: list[dict[str, Any]] = []
+        # Wall time the thinking text of a segment started, and the closed
+        # duration once a tool, the answer, or the end of the turn follows it.
+        self._think_wall: dict[str, float] = {}
+        self._think_secs: dict[str, int] = {}
 
     @property
     def enabled(self) -> bool:
@@ -342,7 +376,91 @@ class DurablePresentation:
     def note(self, part: dict[str, Any]) -> None:
         """Queue one presentation part for the next commit."""
         if isinstance(part, dict) and part.get("type"):
-            self._parts.append(part)
+            self._pending.append(part)
+            if part.get("type") == "tool" and str(part.get("state") or "") == "running":
+                self._arm_close = True
+
+    def _place(self, flow: list[dict[str, Any]], part: dict[str, Any]) -> None:
+        """Put *part* in *flow*: a tool call updates its own row."""
+        from kazma_ui.turn_document import merge_tool_part, running_plan_step, tool_call_id_of
+
+        if part.get("type") == "tool":
+            call_id = tool_call_id_of(part)
+            if call_id:
+                for i, old in enumerate(flow):
+                    if old.get("type") == "tool" and tool_call_id_of(old) == call_id:
+                        flow[i] = merge_tool_part(old, part)
+                        return
+            # A new call records the plan step running now (option B).
+            step = part.get("step") or running_plan_step(flow)
+            if step:
+                flow.append({**part, "step": step})
+                return
+        if part.get("type") == "thinking":
+            segment = str(part.get("segment") or "")
+            for i, old in enumerate(flow):
+                if old.get("type") == "thinking" and str(old.get("segment") or "") == segment:
+                    flow[i] = dict(part)
+                    return
+        flow.append(dict(part))
+
+    def _freeze_thinking(self, now_wall: float) -> None:
+        """Close each thinking segment's clock once. A later note does not
+        walk the stored duration forward: the page freezes "Thought for N s"
+        when the stretch stops being the live one."""
+        for seg, started in self._think_wall.items():
+            if seg in self._think_secs:
+                continue
+            self._think_secs[seg] = max(1, int(round(now_wall - started)))
+
+    def _apply_think_secs(self, flow: list[dict[str, Any]]) -> None:
+        for part in flow:
+            if part.get("type") != "thinking":
+                continue
+            secs = self._think_secs.get(str(part.get("segment") or ""))
+            if secs:
+                part["seconds"] = secs
+
+    def parts_for_pause(
+        self,
+        content: str,
+        hitl_payload: dict[str, Any] | None,
+        streamed: str = "",
+    ) -> list[dict[str, Any]]:
+        """The pause write. The checkpoint already holds the text stretches.
+
+        Sending the whole accumulator as ``stretch: 0`` overwrote the first
+        stretch and left the later one in place, so a reload showed that
+        narration twice with the tool between the copies. The gate is merged
+        into the stretches ``commit`` already wrote.
+        """
+        parts = _hitl_persist_parts(
+            content, True, hitl_payload, streamed=streamed,
+        ) or []
+        if any(
+            isinstance(p, dict)
+            and p.get("type") == "text"
+            and p.get("stretch") not in (None, "")
+            for p in self._written
+        ):
+            parts = [
+                p for p in parts
+                if not (isinstance(p, dict) and p.get("type") == "text")
+            ]
+        return parts
+
+    def note_thinking(self, segment: str, text: str, now: float) -> bool:
+        """Record this stretch's thinking text so far; True when it is due a
+        commit (the answer text's rule: :data:`DURABLE_TEXT_CHARS` new
+        characters or :data:`DURABLE_TEXT_INTERVAL_S` seconds)."""
+        if not self.enabled or not text:
+            return False
+        seg = str(segment or "")
+        if seg not in self._think_wall:
+            self._think_wall[seg] = time.time()
+        self._thinking = {"type": "thinking", "segment": seg, "text": text}
+        return (len(text) - self._thinking_len >= DURABLE_TEXT_CHARS
+                or (now - self._thinking_at) >= DURABLE_TEXT_INTERVAL_S)
 
     def text_is_due(self, text: str, now: float) -> bool:
         if not self.enabled:
@@ -361,13 +479,32 @@ class DurablePresentation:
             return False
         now = time.monotonic()
         wants_text = force or self.text_is_due(text, now)
-        if not self._parts and not wants_text:
+        thinking = self._thinking
+        if not self._pending and not wants_text and thinking is None and not self._arm_close:
             return False
-        parts = list(self._parts)
-        self._parts = []
         body = str(text or "")
-        if body and wants_text:
-            parts.append({"type": "text", "text": body})
+        flow = [dict(p) for p in self._flow]
+        closed_len = self._closed_len
+        if self._arm_close:
+            stretch = body[closed_len:].strip()
+            if stretch:
+                n = sum(1 for p in flow if p.get("type") == "text")
+                flow.append({"type": "text", "text": stretch, "stretch": n})
+            closed_len = len(body)
+        for part in self._pending:
+            self._place(flow, part)
+        if thinking is not None:
+            self._place(flow, thinking)
+        open_text = ""
+        if wants_text and body:
+            open_text = body[closed_len:].strip()
+        if self._arm_close or force or open_text:
+            self._freeze_thinking(time.time())
+        self._apply_think_secs(flow)
+        parts = [dict(p) for p in flow]
+        if open_text:
+            n = sum(1 for p in parts if p.get("type") == "text")
+            parts.append({"type": "text", "text": open_text, "stretch": n})
         if not parts:
             return False
         try:
@@ -392,6 +529,15 @@ class DurablePresentation:
                 thread_id=self.thread_id,
                 parts=parts,
             )
+            self._flow = flow
+            self._written = parts
+            self._pending = []
+            self._closed_len = closed_len
+            self._arm_close = False
+            if thinking is not None:
+                self._thinking = None
+                self._thinking_at = now
+                self._thinking_len = len(str(thinking.get("text") or ""))
             self.writes += 1
             if wants_text:
                 self._last_at = now
@@ -405,11 +551,54 @@ class DurablePresentation:
                 self.reply_turn_id[:12],
                 exc_info=True,
             )
-            # Put the parts back: the next checkpoint or the terminal write
-            # carries them. Dropping them here would lose exactly the
-            # activity this class exists to keep.
-            self._parts = parts + self._parts
+            # Pending parts stay queued: the next checkpoint carries them.
+            # `_flow` is unchanged, so a failed write is not applied twice.
             return False
+
+
+#: The most of one stretch's thinking text the turn keeps (§56: nothing a
+#: turn stores grows without bound): its first and last halves, an ellipsis
+#: between. A model can think for many minutes; the page shows all of it
+#: live, a reload shows this much.
+THINKING_KEEP_CHARS = 16_000
+_THINKING_CUT = "\n\n[…]\n\n"
+
+
+def _bounded_thinking(text: str, keep: int = THINKING_KEEP_CHARS) -> str:
+    """*text* with at most *keep* characters of its own: the first and last
+    halves around :data:`_THINKING_CUT`. Stable under appending: bounding
+    ``_bounded_thinking(a) + b`` keeps the same head and the newest tail."""
+    if len(text) <= keep + len(_THINKING_CUT):
+        return text
+    half = keep // 2
+    return text[:half] + _THINKING_CUT + text[-(keep - half):]
+
+
+class _ThinkingText:
+    """One running stretch's thinking text, as the page gets it and the turn
+    keeps it (``agent/show_thinking.py``). A new model call's thinking (after
+    a tool) starts its own paragraph -- as :func:`_paragraph_break` does for
+    the answer -- or two calls' thinking ran together ("...search the
+    web.The results show...")."""
+
+    def __init__(self, segment: str) -> None:
+        self.segment = segment
+        self.text = ""
+        self._new_call = False
+
+    def new_call(self) -> None:
+        """A model call starts after a tool: its thinking is a new paragraph."""
+        self._new_call = True
+
+    def add(self, piece: str) -> str:
+        """Take *piece*; answer it as the page is sent it ("" for nothing)."""
+        if not piece:
+            return ""
+        if self._new_call and self.text.strip():
+            piece = "\n\n" + piece.lstrip()
+        self._new_call = False
+        self.text = _bounded_thinking(self.text + piece)
+        return piece
 
 
 async def _note_memory(durable: DurablePresentation, payload: Any, text: str) -> None:
@@ -640,7 +829,7 @@ async def _stream_langgraph_events(
     from datetime import UTC as _UTC
     from datetime import datetime as _datetime
 
-    from kazma_ui.turn_usage import turn_started_epoch, turn_totals
+    from kazma_ui.turn_usage import turn_rate, turn_started_epoch, turn_totals
 
     _segment_started_iso = _datetime.now(_UTC).isoformat()
     _asked_at = await asyncio.to_thread(
@@ -648,6 +837,8 @@ async def _stream_langgraph_events(
     )
     # Seconds the turn had already run when this segment began.
     _turn_offset_s = max(0.0, time.time() - _asked_at) if _asked_at else 0.0
+    # The plan card also shows a task that finished in this turn.
+    _plan_since = float(_asked_at) if _asked_at else time.time()
     content_acc = ""  # accumulated assistant text for the done event
     # Streamed narration superseded by the terminal synthesis — persisted as
     # a reasoning part instead of being silently discarded (2026-09-09).
@@ -668,6 +859,20 @@ async def _stream_langgraph_events(
     # partial answer, every tool row and every reasoning note — and tool
     # rows were never persisted at all, at any point in the turn.
     _durable = DurablePresentation(session_id, reply_turn_id, thread_id)
+    # The model's thinking text: sent to the page and kept with the turn only
+    # when the owner asked to see it (agent/show_thinking.py). Each running
+    # stretch of the turn is its own segment (a turn that pauses for
+    # approval thinks again after it).
+    from kazma_core.agent.show_thinking import show_thinking
+    from kazma_core.db.pg_helpers import store_errors
+
+    try:
+        _show_thinking = await asyncio.to_thread(show_thinking)
+    except store_errors() as exc:  # the turn runs on; only the display is off
+        logger.warning("[SSE] the thinking-text setting could not be read (%s); "
+                       "it is not shown this turn", type(exc).__name__)
+        _show_thinking = False
+    _thinking = _ThinkingText(_segment_started_iso)
 
     # ── Turn Delivery V2: journaled emit ──────────────────────────────
     # Every client-visible frame of this turn is appended to the per-thread
@@ -810,7 +1015,7 @@ async def _stream_langgraph_events(
 
                 _resume_q: asyncio.Queue = asyncio.Queue(maxsize=2048)
                 _after_tool = False  # the next narration is a new model call's
-                _reg_q(thread_id, _resume_q)
+                _reg_q(thread_id, _resume_q, thinking=_show_thinking)
                 _last_hb = time.monotonic()
                 try:
                     while True:
@@ -853,12 +1058,26 @@ async def _stream_langgraph_events(
                                 # turn's words (llm_stream.emit_retraction).
                                 content_acc = content_acc.removesuffix(str(_d.get("text") or ""))
                                 await _durable.commit(content_acc)
+                            elif _k == "on_chat_model_thinking" and _show_thinking:
+                                # The model's thinking text: its own frame,
+                                # never the answer (agent/show_thinking.py).
+                                _piece = _thinking.add(str(_d.get("text") or ""))
+                                if _piece:
+                                    if _durable.note_thinking(
+                                        _thinking.segment, _thinking.text, time.monotonic()
+                                    ):
+                                        await _durable.commit(content_acc)
+                                    yield await emit_j("thinking", {
+                                        "content": _piece, "segment": _thinking.segment,
+                                    })
                             elif _k == "on_tool_start":
                                 _after_tool = True
+                                _thinking.new_call()
                                 _durable.note({
                                     "type": "tool",
                                     "name": str(_ev.get("name") or "tool"),
                                     "call_id": str(_ev.get("run_id") or ""),
+                                    "summary": hb_arg_summary(_d.get("input")) or "",
                                     "result": hb_arg_summary(_d.get("input")) or "",
                                     "state": "running",
                                 })
@@ -886,6 +1105,19 @@ async def _stream_langgraph_events(
                                     "result": _out,
                                     "state": _end_state,
                                 })
+                                if str(_ev.get("name") or "") == "task_plan":
+                                    _pp = await _task_plan_frame(thread_id, _plan_since)
+                                    if _pp:
+                                        _durable.note({
+                                            "type": "plan",
+                                            "steps": list(_pp["steps"]),
+                                            "waiting": bool(_pp["waiting"]),
+                                        })
+                                        await _durable.commit(content_acc)
+                                        yield await emit_j("task_plan", {
+                                            "steps": _pp["steps"],
+                                            "waiting": _pp["waiting"],
+                                        })
                         if _resume_task.done():
                             break
                         try:
@@ -921,7 +1153,7 @@ async def _stream_langgraph_events(
                 # on_chat_model_stream events (custom LLM is not a BaseChatModel).
                 from kazma_core.llm_stream import register_delta_queue, unregister_delta_queue
 
-                register_delta_queue(thread_id, _event_queue)
+                register_delta_queue(thread_id, _event_queue, thinking=_show_thinking)
                 _stream_done = False
                 # T1 watchdog: last-progress clock written by the pump on every
                 # queue put; read by _pump_watchdog to detect a stalled pump.
@@ -1148,9 +1380,23 @@ async def _stream_langgraph_events(
                             content_acc = content_acc.removesuffix(str(data.get("text") or ""))
                             await _durable.commit(content_acc)
 
+                        # ── the model's thinking text: its own frame, never
+                        # the answer (agent/show_thinking.py) ──
+                        elif kind == "on_chat_model_thinking" and _show_thinking:
+                            _piece = _thinking.add(str((data or {}).get("text") or ""))
+                            if _piece:
+                                if _durable.note_thinking(
+                                    _thinking.segment, _thinking.text, time.monotonic()
+                                ):
+                                    await _durable.commit(content_acc)
+                                yield await emit_j("thinking", {
+                                    "content": _piece, "segment": _thinking.segment,
+                                })
+
                         # ── on_chat_model_start: a new LLM invocation ────────
                         elif kind == "on_chat_model_start":
                             _first_token_of_model_call = True
+                            _thinking.new_call()
                             _hb["phase"] = "llm"
                             _hb["current"] = ""
                             _hb["detail"] = ""
@@ -1173,6 +1419,7 @@ async def _stream_langgraph_events(
 
                         # ── on_tool_start: tool execution beginning ────────────
                         elif kind == "on_tool_start":
+                            _thinking.new_call()
                             _hb["phase"] = "tool"
                             _hb["current"] = str(name)
                             inputs = data.get("input", {})
@@ -1187,6 +1434,7 @@ async def _stream_langgraph_events(
                                 "type": "tool",
                                 "name": str(name),
                                 "call_id": str(event.get("run_id") or ""),
+                                "summary": hb_arg_summary(inputs) or "",
                                 "result": hb_arg_summary(inputs) or "",
                                 "state": "running",
                             })
@@ -1236,6 +1484,19 @@ async def _stream_langgraph_events(
                                     "state": _tool_state,
                                 },
                             )
+                            if str(name or "") == "task_plan":
+                                _pp = await _task_plan_frame(thread_id, _plan_since)
+                                if _pp:
+                                    _durable.note({
+                                        "type": "plan",
+                                        "steps": list(_pp["steps"]),
+                                        "waiting": bool(_pp["waiting"]),
+                                    })
+                                    await _durable.commit(content_acc)
+                                    yield await emit_j("task_plan", {
+                                        "steps": _pp["steps"],
+                                        "waiting": _pp["waiting"],
+                                    })
 
                         # ── supervisor node end: memory explain panel ──────────
                         elif kind == "on_chain_end" and (
@@ -1440,6 +1701,12 @@ async def _stream_langgraph_events(
                                 from kazma_ui.hitl_answerers import card_who
 
                                 _hitl_payload_saved.update(card_who(payload))
+                                # Its notes, their language and the jail
+                                # note: a forget card drew no form here, and
+                                # its approval could only be refused.
+                                from kazma_core.safety.card_notes import card_fields
+
+                                _hitl_payload_saved.update(card_fields(payload))
                                 try:
                                     from kazma_core.safety.hitl import (
                                         approval_deadline_from,
@@ -1495,6 +1762,20 @@ async def _stream_langgraph_events(
                                     "approval_required",
                                     _hitl_payload_saved,
                                 )
+                                _pp = await _task_plan_frame(thread_id, _plan_since)
+                                if _pp:
+                                    _pp = dict(_pp)
+                                    _pp["waiting"] = True
+                                    _durable.note({
+                                        "type": "plan",
+                                        "steps": list(_pp["steps"]),
+                                        "waiting": True,
+                                    })
+                                    await _durable.commit(content_acc)
+                                    yield await emit_j("task_plan", {
+                                        "steps": _pp["steps"],
+                                        "waiting": True,
+                                    })
                                 logger.info(
                                     "[SSE] HITL interrupt: thread=%s tool=%s — awaiting approval",
                                     thread_id,
@@ -1596,6 +1877,10 @@ async def _stream_langgraph_events(
                         turn_totals, _usage_turn, since=_segment_started_iso
                     )
                     _segment_tokens, _segment_cost = _s_tok, _s_cost
+            # Tokens per second, the turn's: its calls' output tokens over
+            # their generation time (kazma_ui.turn_usage.turn_rate). None when
+            # no call reported output tokens: the footer shows no rate.
+            _rate = await asyncio.to_thread(turn_rate, _usage_turn) if _usage_turn else None
             logger.info(
                 "SSE turn complete: tokens=%d cost=$%.4f duration=%.0fms content_len=%d interrupted=%s",
                 total_tokens,
@@ -1642,6 +1927,7 @@ async def _stream_langgraph_events(
                 "cost": round(total_cost, 6),
                 "cost_known": _cost_known,
                 "duration_ms": duration_ms,
+                "tokens_per_second": _rate,
                 "interrupted": interrupted,
                 "empty": (not content_acc and not interrupted),
                 "content": content_acc or "",
@@ -1656,6 +1942,20 @@ async def _stream_langgraph_events(
             # checkpoint would be dropped on the last step of the turn it
             # survived all of.
             await _durable.commit(content_acc, force=True)
+            if interrupted:
+                # The checkpoint holds the stretches. Merge the gate into
+                # them; a stretch-0 copy of the whole accumulator duplicates
+                # the later narration on reload.
+                pause_parts = _durable.parts_for_pause(
+                    content_acc, _hitl_payload_saved, streamed=_narration_acc,
+                )
+            else:
+                pause_parts = _hitl_persist_parts(
+                    content_acc,
+                    interrupted,
+                    _hitl_payload_saved,
+                    streamed=_narration_acc,
+                )
             # ── Durable write, BEFORE the client is told the turn is over ──
             # Ordering matters: a user who refreshes the instant the answer
             # paints must find it in the store. Emitting `done` first left a
@@ -1675,12 +1975,8 @@ async def _stream_langgraph_events(
                 cost=total_cost,
                 cost_known=_cost_known,
                 duration_ms=duration_ms,
-                parts=_hitl_persist_parts(
-                    content_acc,
-                    interrupted,
-                    _hitl_payload_saved,
-                    streamed=_narration_acc,
-                ),
+                tokens_per_second=_rate,
+                parts=pause_parts,
             )
             if interrupted:
                 # Pause is not a finished turn. Journal the card; do not
@@ -1711,6 +2007,18 @@ async def _stream_langgraph_events(
                 await settle_thread_gates(thread_id)
             except Exception:
                 logger.debug("[SSE] gate settle skipped", exc_info=True)
+            _pp = await _task_plan_frame(thread_id, _plan_since)
+            if _pp:
+                _durable.note({
+                    "type": "plan",
+                    "steps": list(_pp["steps"]),
+                    "waiting": bool(_pp["waiting"]),
+                })
+                await _durable.commit(content_acc)
+                yield await emit_j("task_plan", {
+                    "steps": _pp["steps"],
+                    "waiting": _pp["waiting"],
+                })
             yield await emit_j("done", _done_payload)
             yield await emit_j("turn_complete", _done_payload)
             logger.info(
@@ -1761,6 +2069,9 @@ async def _stream_langgraph_events(
                 )
             # A crashed turn still owes the user a durable record of whatever
             # it managed to say; without this the transcript reloads blank.
+            # What is still queued (the thinking text since its last
+            # checkpoint, a tool row) goes first, as on the normal end.
+            await _durable.commit(content_acc, force=True)
             await asyncio.to_thread(
                 _turn_runtime.persist_reply,
                 session_id,
@@ -1913,6 +2224,7 @@ async def _sse_attach_stream(
     whose = current_scope() if spaces_enforced() else None
     asker, space = (whose.asker, whose.space_id) if whose is not None else (None, None)
     watched = stream_watched(asker, space, queue, SHUTDOWN_WAKE, chat=thread_id)
+    attached_at = time.monotonic()
     watched.__enter__()
     try:
         frames, gap, head = broker.resume(thread_id, after_seq)
@@ -1956,9 +2268,11 @@ async def _sse_attach_stream(
 
         idle_ticks = 0
         while True:
-            if departures.departed(asker, space) or is_gone(thread_id):
-                # Their person left the space, or the chat moved to another
-                # (Spaces S2-12): nothing more is sent.
+            if (departures.departed(asker, space) or departures.signed_out_since(asker, attached_at)
+                    or is_gone(thread_id)):
+                # Their person left the space, their sessions were ended
+                # (2026-12), or the chat moved to another (Spaces S2-12):
+                # nothing more is sent.
                 return
             if is_shutting_down():
                 # Kazma is restarting: the page re-attaches when it is back

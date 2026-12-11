@@ -54,6 +54,15 @@ MADE: dict[str, str] = {
     "kazma-core/kazma_core/db/availability.py::server_identity":
         "own sign-in: asks the server its system identifier and the database's name, to tell Kazma's "
         "own database by any address (S4-01 step 5 review M1); no row of any table",
+    "kazma-core/kazma_core/db/reference_schema.py::scratch_database":
+        "own sign-in: the second lock's reference makes and drops a scratch database of its own (S4-01 step 6); "
+        "no row of any table",
+    "kazma-core/kazma_core/db/reference_schema.py::_drop_scratch":
+        "own sign-in: drops the reference's scratch database when the connection that made it cannot (S4-01 "
+        "step 6); no row of any table",
+    "kazma-core/kazma_core/db/reference_schema.py::_check_template":
+        "own sign-in: reads what a scratch database made from the vector template holds before any maker runs "
+        "(S4-01 step 6); no row of any table",
     "kazma-core/kazma_core/db/row_security.py::_owner_connect":
         "own sign-in: the second lock's rules are read and put in place as the tables' owner (S4-01 step 2)",
     "kazma-core/kazma_core/db/row_security.py::_space_connect":
@@ -66,6 +75,9 @@ MADE: dict[str, str] = {
         "own sign-in: the upgrade counts every table before and after, as the owner",
     "kazma-core/kazma_core/postgres_upgrade.py::copy_database":
         "own sign-in: the upgrade copies the whole database to the new server, as the owner",
+    "kazma-core/kazma_core/spaces/space_data.py::_pg_run":
+        "own sign-in: one space's count, export or erase reads memory's copy or pgvector at an address "
+        "of their own, as the tables' owner",
     "kazma-core/kazma_core/runtime_ownership.py::_PostgresRuntimeLease.acquire":
         "own sign-in: the one writer's lease, an advisory lock held for the life of the process",
     "kazma-skills/kazma_skills/native/database_client/remote_reads.py::read_postgres":
@@ -84,13 +96,17 @@ CHECKOUTS: dict[str, tuple[str, ...]] = {
     ),
     "kazma-core/kazma_core/config_store.py": (
         "ConfigStore._collect_prefixed_pg", "ConfigStore._db_get_raw", "ConfigStore._pg_get_raw",
-        "ConfigStore._stored_raw", "ConfigStore._write_db_value", "ConfigStore.atomic_update",
+        "ConfigStore._stored_raw", "ConfigStore._stored_row", "ConfigStore._swap_db_value",
+        "ConfigStore._write_db_value", "ConfigStore.atomic_update",
         "ConfigStore.batch_set", "ConfigStore.delete", "ConfigStore.get_all", "ConfigStore.get_category",
         "ConfigStore.reconcile_from_yaml", "ConfigStore.reset_all", "ConfigStore.set", "ConfigStore.set_if_absent",
         "ConfigStore.snapshot",
     ),
     "kazma-core/kazma_core/db/pg_backup.py": (
         "verify_required_pg_tables",
+    ),
+    "kazma-core/kazma_core/db/reference_schema.py": (
+        "_make_shared",
     ),
     "kazma-core/kazma_core/db/postgres_pool.py": (
         "PostgresPool._space_checkout", "PostgresPool.held_connection", "_ensure_core_schema",
@@ -107,7 +123,8 @@ CHECKOUTS: dict[str, tuple[str, ...]] = {
     ),
     "kazma-core/kazma_core/documents/jobs_pg.py": (
         "PostgresDocumentJobRepository._ensure_schema", "PostgresDocumentJobRepository.cancel_claimed",
-        "PostgresDocumentJobRepository.claim_next", "PostgresDocumentJobRepository.document_job_ids",
+        "PostgresDocumentJobRepository.claim_next", "PostgresDocumentJobRepository.dead_letter_jobs",
+        "PostgresDocumentJobRepository.document_job_ids",
         "PostgresDocumentJobRepository.enqueue", "PostgresDocumentJobRepository.events",
         "PostgresDocumentJobRepository.get", "PostgresDocumentJobRepository.get_by_idempotency_key",
         "PostgresDocumentJobRepository.hand_back", "PostgresDocumentJobRepository.interrupted_intake_jobs",
@@ -161,6 +178,9 @@ CHECKOUTS: dict[str, tuple[str, ...]] = {
     "kazma-core/kazma_core/security/service_exposure.py": (
         "_role_answer",
     ),
+    "kazma-core/kazma_core/spaces/space_data.py": (
+        "_pg_run",
+    ),
     "kazma-core/kazma_core/swarm/task_store.py": (
         "TaskStore._init_db", "TaskStore._upsert", "TaskStore.clear", "TaskStore.delete_task",
         "TaskStore.get_all_worker_metrics", "TaskStore.get_paused_tasks", "TaskStore.get_task",
@@ -181,7 +201,7 @@ CHECKOUTS: dict[str, tuple[str, ...]] = {
         "SessionManager._delete_row", "SessionManager._evict_if_needed", "SessionManager._load_all_from_primary",
         "SessionManager._load_one_from_primary", "SessionManager._upsert_db", "SessionManager.another_chat_on",
         "SessionManager.clear", "SessionManager.get_by_thread_id", "SessionManager.space_erased",
-        "SessionManager.thread_is_exclusive",
+        "SessionManager.thread_is_exclusive", "_PgChats.batch", "_PgChats.write",
     ),
 }
 

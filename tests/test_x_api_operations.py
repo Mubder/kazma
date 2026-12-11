@@ -74,6 +74,47 @@ def test_posting_and_credentials_never_go_through_the_generic_tools():
     assert ops.operation("POST /2/media/upload/initialize").kind == "refused"
 
 
+def test_the_refreshed_catalog_is_276_operations_at_spec_2_175():
+    """Version 2.175 alone is not the document: the live spec added operations."""
+    every = ops.all_operations()
+    assert ops.spec_version() == "2.175"
+    assert len(every) == 276
+    moved = {
+        "deleteChatConversation": ("POST", "/2/chat/conversations/{id}/delete"),
+        "unarchiveChatConversation": ("POST", "/2/chat/conversations/{id}/unarchive"),
+        "unmuteChatConversation": ("POST", "/2/chat/conversations/{id}/unmute"),
+        "deleteChatConversationMessageTtl": ("POST", "/2/chat/conversations/{id}/message_ttl/remove"),
+        "disableChatGroupInvite": ("POST", "/2/chat/conversations/{id}/invite/disable"),
+    }
+    for name, (method, path) in moved.items():
+        op = ops.operation(name)
+        assert (op.method, op.path, op.kind) == (method, path, "write"), name
+
+
+def _get_keys_reads_that_are_not_refused(operations) -> list[str]:
+    return [
+        op.id for op in operations
+        if op.method == "GET" and op.path.rstrip("/").endswith("/keys") and op.kind != "refused"
+    ]
+
+
+def test_a_get_whose_path_ends_in_keys_is_refused():
+    """The answer is a credential. The class is the path, not one operation id."""
+    keys = [op for op in ops.all_operations() if op.method == "GET" and op.path.rstrip("/").endswith("/keys")]
+    assert keys and _get_keys_reads_that_are_not_refused(keys) == []
+    assert ops.operation("getChatConversationKeys").kind == "refused"
+    assert ops.operation("addConversationKeys").kind == "write"
+    assert ops.operation("getChatConversation").kind == "read"
+
+
+def test_negative_control_a_planted_keys_read_is_caught():
+    from types import SimpleNamespace
+
+    planted = SimpleNamespace(id="getSecretKeys", method="GET", path="/2/example/keys", kind="read")
+    post = SimpleNamespace(id="addConversationKeys", method="POST", path="/2/chat/conversations/{id}/keys", kind="write")
+    assert _get_keys_reads_that_are_not_refused([planted, post]) == ["getSecretKeys"]
+
+
 def test_streams_are_streams():
     streams = {o.id for o in ops.all_operations() if o.kind == "stream"}
     assert {"streamPostsSample", "streamPosts", "activityStream"} <= streams

@@ -13,7 +13,7 @@ Each assistant turn has exactly one persistent block in the transcript. Its head
 Required behavior:
 
 1. Merge the separate live status bar into the assistant turn header. Remove the bottom bar and its independent controller.
-2. Thoughts/activity start collapsed during live execution as well as history loading. Incoming events never override the user's expansion choice.
+2. Work is a vertical flow in the order it happened: narration, tool rows, thinking, and the answer last. Nothing that was shown moves or disappears while the turn runs. A tool row's details start closed; opening one is the reader's choice and events never change it.
 3. Thoughts remain available after the final answer arrives, session switching, reconnect, and refresh. Restart recovery requires durable storage, not DOM preservation.
 4. Four approval requests in a turn appear as four identifiable rows inside one approval group, not four independent cards or bubbles.
 5. Sequential approvals and resume cycles keep the same turn identity, block, and approval group.
@@ -59,16 +59,18 @@ During Phase 0, add supersession notices to the old plans, update their conflict
 Assistant turn
 ┌─────────────────────────────────────────────────────────┐
 │ Working · 12s · 3 tools                           [Stop] │
-│ ▸ Thoughts & activity                                  │
-│                                                         │
+│ Plan · only when a runtime task exists                   │
+│ I'll start with the time in Kuwait.                      │
+│ ✓ Checked the clock    Tuesday 8 Dec, 23:25              │
+│ Now both searches.                                       │
+│ ✓ Searched the web     latest stable Python              │
 │ Approvals · 4 requests · 1 awaiting your decision        │
 │   ▸ file_write     Approved · execution completed       │
 │   ▸ shell_exec     Denied                               │
 │   ▸ file_delete    Approved · execution completed       │
 │   Current request: tool, arguments/diff, scope           │
 │   [Approve once] [Allow tool (session)] [Deny]            │
-│                                                         │
-│ The answer streams here…                               │
+│ The answer is the last stretch, already in this place.  │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -84,15 +86,17 @@ The example is a layout sketch, not a change to danger-tool classification. Actu
 - A local timer may update elapsed display. It cannot mark a gate expired or a turn complete.
 - No second fixed or floating status bar. A sticky header is out of initial scope; it can be considered later without adding a second rendered copy.
 
-### Thoughts and activity
+### The flow
 
-- One disclosure section, collapsed by default. Empty turns can show a compact activity label until content exists; do not render an empty expanded log.
-- Opening exposes emitted reasoning summaries/text, tool activity, and relevant progress. Do not manufacture unavailable model reasoning.
-- Preserve the user's choice through updates and completion. A new turn starts collapsed.
-- Proposed preference behavior: persist expansion locally by session/turn within the browser session; when no preference exists, default collapsed. Preferences never travel as execution facts.
-- Tool rows use stable identities. Expanded row details and keyboard focus survive unrelated updates.
-- No duplicated approval decision log inside activity; link to the approval group when a timeline reference is useful.
-- Long content may be loaded progressively, but must remain retrievable. Visual limits must not silently discard stored content.
+The folded "Thinking & Activity" panel is gone. Replaced 2026-12-09. One vertical flow, top to bottom, in the order things happened. Nothing that was shown moves or disappears while the turn runs.
+
+- Text the model writes streams as its own paragraph, in its own direction, and stays in that container. A tool call below it does not move it.
+- Each tool call is one compact row at the point it ran: an icon, a catalog label in English and Arabic, and the one-line summary. A spinner while it runs, a check or a cross when it finishes. Arguments and the result open on click, per row, closed by default. The row is keyed by the tool call id.
+- Model thinking, only with `agent.show_thinking` on, is one small inline block at the point it happened. "Thinking…" with the last line while it streams. "Thought for N s" when it ends. It opens on click.
+- The answer is the last stretch of text. It is already in place, so finishing the turn only gives that stretch the answer's style and the answer's actions. Earlier stretches stay above it, in a quieter narration style.
+- A plain reply, with no tool, is one answer, as before.
+- Approvals stay one group above the answer. They are not rows in the flow.
+- Live, reload, and recovery draw this same order. The stored parts are text, tool, text, tool, text.
 
 ### Approval group
 
@@ -120,7 +124,7 @@ Assign these IDs to tests and review evidence:
 | ID | Invariant |
 |---|---|
 | U01 | One turn ID maps to one mounted assistant block in the active transcript. |
-| U02 | One turn block owns one header, at most one activity disclosure, one approval group, and one answer region. |
+| U02 | One turn block owns one header, one flow in event order, one approval group, and one answer (the last text stretch). |
 | U03 | Only the turn renderer mutates these content regions. |
 | U04 | Applying an already-applied event never duplicates text, activity, or gates. |
 | U05 | Old snapshots/events cannot regress authoritative turn or gate revisions. |

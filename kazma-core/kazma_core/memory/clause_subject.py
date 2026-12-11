@@ -49,7 +49,7 @@ from collections.abc import Callable, Sequence
 from functools import lru_cache
 from typing import NamedTuple
 
-__all__ = ["OTHER", "SPEAKER", "names_no_one_else", "subjects"]
+__all__ = ["OTHER", "SPEAKER", "asserted", "is_a_person_noun", "names_a_person", "names_no_one_else", "subjects"]
 
 SPEAKER = "speaker"
 OTHER = "other"
@@ -66,8 +66,30 @@ _QUESTION_END = {"?", "؟"}
 _NEGATIONS = {
     "not", "never", "no", "nor", "neither", "cannot", "dont", "doesnt", "didnt", "isnt", "arent", "wasnt",
     "werent", "wont", "cant", "couldnt", "wouldnt", "shouldnt", "havent", "hasnt", "hadnt", "aint",
-    "ما", "مو", "موب", "مب", "مش", "لا", "لم", "لن", "ليس", "ليست", "ماني", "مانيب",
+    "ما", "مو", "موب", "مب", "مش", "لا", "لم", "لن", "ليس", "ليست", "لست", "ماني", "مانيب", "مافي",
 }
+#: Words after which their clause says nothing of the present (2026-12): the
+#: past ("كنت أسكن", "ما عدت", "لم أعد", "I used to"), a wish or a want
+#: ("أتمنى", "ودي", "أبي", "I wish", "I want"), the future or a plan ("راح",
+#: "سوف", "ناوي", "I will", "going to"), a maybe or a must ("ممكن", "لازم",
+#: "might", "should"). "لم أعد أسكن في دبي" and "أتمنى أسكن في دبي" were the
+#: user's home until then. Written folded and lower-cased; an English word
+#: with an apostrophe keeps it ("i'll"). Not "may" (the month: "In May I
+#: moved to Porto"), not "صرت" ("I've come to live" is the present).
+_NOT_NOW = frozenset({
+    "كنت", "كنا", "عدت", "عدنا", "اعد", "نعد", "راح", "رح", "سوف", "اتمني", "نتمني", "ودي", "ودنا", "ابي",
+    "نبي", "ابغي", "ابغا", "نبغي", "بغيت", "اريد", "نريد", "اود", "نود", "ممكن", "يمكن", "ربما", "لازم",
+    "ليت", "ياليت", "عسي", "ناوي", "ناويه", "ناوين",
+    "used", "wish", "wished", "hope", "hoped", "will", "i'll", "we'll", "would", "i'd", "we'd", "want",
+    "wanted", "wanna", "gonna", "going", "might", "could", "should", "plan", "planning", "dream",
+})
+#: Of :data:`_NOT_NOW`, the words that say it only before "to" ("I used to",
+#: "going to"): "I used Python" and "I'm going home" are no tense.
+_NOT_NOW_BEFORE_TO = frozenset({"used", "going"})
+#: Words after which a clause speaks of the present again, past a negation
+#: or a tense word in its sentence: "كنت أسكن في دبي والحين أسكن في
+#: الكويت", "I don't live in Paris but in Dubai".
+_NOW_AGAIN = frozenset({"لكن", "بس", "بل", "الحين", "حاليا", "الان", "but", "now", "currently"})
 #: How a sentence that asks, or asks Kazma to act on a text, begins: nothing
 #: in it is the user saying something of themself ("Should I move to
 #: Rotterdam?", "How do I say my name is Pierre in French?", "Summarize this
@@ -94,10 +116,12 @@ _AR_WE_VERBS = {"نسكن", "نعيش", "نقيم", "نشتغل", "نعمل", "�
 _AR_PRONOUNS = {"هو", "هي", "هم", "هما", "هن"}
 #: Someone introduced by name: they stay named past the sentence's end.
 _AR_INTRODUCERS = {"اسمه", "اسمها", "اسمهم", "اسمهن"}
+#: Verbs reporting what someone else said: someone else, though not a
+#: person themselves (:func:`names_a_person`).
+_AR_REPORTING = {"قال", "قالت", "قالوا", "قالو", "يقول", "تقول", "يقولون", "يقولو"}
 #: Someone else wherever they stand: reporting verbs, and a grandmother
 #: ("جدة" alone is also Jeddah).
-_AR_OTHER_WORDS = {"قال", "قالت", "قالوا", "قالو", "يقول", "تقول", "يقولون", "يقولو", "جدتي", "جدته",
-                   "جدتها"}
+_AR_OTHER_WORDS = _AR_REPORTING | {"جدتي", "جدته", "جدتها"}
 #: People named in any form: bare, or with a possessive ("أختي", "أخته").
 _AR_PEOPLE = {"اخت", "اخو", "اخوان", "اخوات", "خوات", "ابن", "بنت", "زوج", "زوجه", "والد", "والده",
               "صديق", "صديقه", "صاحب", "صاحبه", "رفيق", "رفيقه", "زميل", "زميله", "مدير", "مديره",
@@ -148,6 +172,9 @@ class _Word(NamedTuple):
     introduces: bool = False
     #: English "her": an object unless a word follows it ("her house").
     her: bool = False
+    #: A verb reporting what someone else said ("قال"): someone else, not a
+    #: person named (:func:`names_a_person`).
+    reports: bool = False
 
 
 def _is_person_stem(stem: str) -> bool:
@@ -184,7 +211,7 @@ def _arabic_word(word: str, written: str = "") -> _Word:
         if form in _AR_INTRODUCERS:
             return _Word(OTHER, introduces=True)
         if form in _AR_OTHER_WORDS:
-            return _Word(OTHER)
+            return _Word(OTHER, reports=form in _AR_REPORTING)
         if form in _AR_PEOPLE:
             return _Word(OTHER, bare_noun=not prefix and not form.startswith("ال"))
         if prefix in _AR_ARTICLE_PREFIXES or form.startswith("ال"):
@@ -304,6 +331,27 @@ def _third_person_pronoun(token: str) -> bool:
     return folded.replace("’", "'").split("'", 1)[0] in _EN_PRONOUNS or bare in _AR_PRONOUNS
 
 
+def names_a_person(word: str) -> bool:
+    """Whether *word* alone names a person other than the speaker, as
+    :func:`subjects` reads it: a relative or a companion in any form
+    ("أبوي", "صديقه", "sister"), a third-person pronoun. Not a reporting
+    verb ("قال"), which :func:`subjects` reads as someone else's words
+    being reported. ``question_shape`` reads a verb's subject after "كم" by
+    it ("كم انتظر أبوي؟"; "كم كتاب قال أبوي إنه قرا؟" counts)."""
+    read = _classify(word)
+    return read.person == OTHER and not read.reports
+
+
+def is_a_person_noun(word: str) -> bool:
+    """Whether the folded Arabic *word* is a person noun, bare or with
+    whose it is ("ولد", "بنت", "صديقي"): the words :func:`subjects` reads
+    a person by."""
+    if _is_person_stem(word):
+        return True
+    return any(word.endswith(suffix) and len(word) - len(suffix) >= 2 and _is_person_stem(word[: -len(suffix)])
+               for suffix in _AR_SUFFIXES)
+
+
 def names_no_one_else(message: str | None, value: str | None) -> str | None:
     """The user's own spelling of *value* when it stands in the user's own
     words of *message* (``own_words``: never a quote, an attached document
@@ -339,40 +387,92 @@ def ends_in_own_words(message: str | None, value: str | None) -> str | None:
             or _said(message, value, (SPEAKER, None), reader=last_words, allow_denied=True))
 
 
-def _negates(token: str, following: str) -> bool:
+#: "ما" after these is "what", never "not": "حسب ما أعرف" (as far as I
+#: know), "كل ما", "مثل ما", "بعد ما".
+_WHAT_AFTER = frozenset({"حسب", "بحسب", "كل", "مثل", "زي", "بعد", "قبل", "عند", "لين", "الين", "طول"})
+#: "ما"/"لا" before these deny nothing: "ما زلت أسكن في دبي" (I still live
+#: in Dubai), "لا زال", "ما شاء الله".
+_NO_DENIAL_BEFORE = frozenset({"زلت", "زال", "زالت", "زلنا", "زالو", "زالوا", "يزال", "تزال", "نزال", "ازال",
+                               "شاء"})
+
+
+def _negates(token: str, following: str, previous: str = "") -> bool:
     """Whether *token* denies what follows it: a negation word, or one
     written with "و"/"ف" onto it ("وما"). "No"/"لا" before a mark or at the
-    end answer instead ("No, Lisbon.")."""
+    end answer instead ("No, Lisbon."); "ما" after *previous* "حسب" is
+    "what", and "ما زلت" is "still" (2026-12, when the quick passes came to
+    ask it)."""
     word = _fold(token).lower().replace("’", "").replace("'", "")
     if word not in _NEGATIONS and not (len(word) > 2 and word[0] in "وف" and word[1:] in _NEGATIONS):
         return False
     if word in ("no", "لا") and (not following or following in _PUNCTUATION or following == "\n"):
         return False
+    if _fold(following) in _NO_DENIAL_BEFORE or (word == "ما" and _fold(previous) in _WHAT_AFTER):
+        return False
     return True
 
 
-def _asserted(raw: list[str], *, allow_denied: bool = False) -> list[bool]:
-    """For each word of *raw*: whether its sentence states something -- no
-    negation before it in its sentence (unless *allow_denied*: an ending is
-    said by denying), the sentence neither a question (``?``/``؟`` at its
-    end, or a word that asks at its start) nor a request to act on a text.
+def _plain_word(token: str, words: frozenset[str]) -> str:
+    """*token* folded, lower-cased, its curly apostrophe straight, when it
+    is one of *words* as written or with a "و"/"ف" written onto it ("وكنت"
+    is "كنت", "ودنا" is itself); "" when it is neither."""
+    word = _fold(token).lower().replace("’", "'")
+    if word in words:
+        return word
+    bare = word[1:] if len(word) > 3 and word[0] in "وف" and not word.isascii() else ""
+    return bare if bare in words else ""
+
+
+def _not_now(raw: Sequence[str], j: int) -> bool:
+    """Whether word *j* of *raw* is a tense or modal word
+    (:data:`_NOT_NOW`): what follows it in its clause is not the present."""
+    word = _plain_word(raw[j], _NOT_NOW)
+    if not word:
+        return False
+    return word not in _NOT_NOW_BEFORE_TO or (j + 1 < len(raw) and raw[j + 1].lower() == "to")
+
+
+def asserted(raw: Sequence[str], *, allow_denied: bool = False) -> list[bool]:
+    """For each word of *raw* (words, each punctuation mark and line break a
+    word of its own): whether it is said of the present -- no negation
+    before it in its sentence, no tense or modal word before it in its
+    clause (:data:`_NOT_NOW`: "كنت أسكن", "I wish I live"), the sentence
+    neither a question (``?``/``؟`` at its end, or a word that asks at its
+    start) nor a request to act on a text. A contrast word
+    (:data:`_NOW_AGAIN`: "but", "الحين") speaks of the present again; a
+    punctuation mark ends a tense word's clause.
+
+    *allow_denied*: an ending is said by denying or in the past ("ما عدت
+    ساكن في الكويت", "I used to live in Paris"), so neither refuses then.
+
+    The one test of what a sentence asserts: the quick passes in both
+    languages (``belief_extractor.extract_beliefs_heuristic``,
+    ``arabic_facts``) and the deep pass's questions (:func:`_said`) ask it.
     One pass each way."""
     n = len(raw)
     asks_at_end = [False] * (n + 1)
     for j in range(n - 1, -1, -1):
         asks_at_end[j] = raw[j] in _QUESTION_END or (raw[j] not in _SENTENCE_END and asks_at_end[j + 1])
     out = [True] * n
-    start, denied = True, False
-    asking = False
+    start, denied, not_now, asking = True, False, False, False
     for j, token in enumerate(raw):
         if start and token not in _SENTENCE_END:
             asking = _fold(token).lower() in _ASKING_STARTS
-            start, denied = False, False
-        out[j] = not ((denied and not allow_denied) or asking or asks_at_end[j])
+            start, denied, not_now = False, False, False
+        out[j] = not (((denied or not_now) and not allow_denied) or asking or asks_at_end[j])
         if token in _SENTENCE_END:
-            start, denied, asking = True, False, False
-        elif _negates(token, raw[j + 1] if j + 1 < n else ""):
+            start, denied, not_now, asking = True, False, False, False
+        elif token in _PUNCTUATION:
+            # A colon ends a request's head: what follows it is the text
+            # (``own_words`` has taken out a text it works on) or the user's
+            # own ("صحح: اسمي محمد", "Correct: my name is Ahmad").
+            not_now, asking = False, asking and token != ":"
+        elif _plain_word(token, _NOW_AGAIN):
+            denied, not_now = False, False
+        elif _negates(token, raw[j + 1] if j + 1 < n else "", raw[j - 1] if j else ""):
             denied = True
+        elif _not_now(raw, j):
+            not_now = True
     return out
 
 
@@ -380,7 +480,7 @@ def _said(message: str | None, value: str | None, accept: tuple[str | None, ...]
           reader: Callable[[str | None], str] | None = None, allow_denied: bool = False) -> str | None:
     """The user's own spelling of *value* where the nearest person-naming
     word before it is one of *accept*, in a sentence that states it
-    (:func:`_asserted`: never denied before it, never a question or a
+    (:func:`asserted`: never denied before it, never a question or a
     request -- "I never lived in Paris", "Should I move to Rotterdam?" and
     "Summarize this page about Dubai" say nothing of the user), else None.
     *reader* gives the user's own words of *message* (``own_words``)."""
@@ -393,7 +493,7 @@ def _said(message: str | None, value: str | None, accept: tuple[str | None, ...]
     raw = _TOKEN_RE.findall((reader or own_words)(message))
     folded = [_fold(t) for t in raw]
     named = subjects(raw)
-    stated = _asserted(raw, allow_denied=allow_denied)
+    stated = asserted(raw, allow_denied=allow_denied)
     # Where each word's sentence ends, and whether a third-person pronoun
     # comes after it in that sentence: one pass from the end.
     pronoun_after = [False] * (len(raw) + 1)

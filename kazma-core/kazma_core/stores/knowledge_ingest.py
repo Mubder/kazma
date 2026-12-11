@@ -239,6 +239,10 @@ class IngestResult:
     #: public http(s), a store at its quota): the caller may answer it as
     #: a correctable refusal, not a failure of unknown effect.
     refused: bool = False
+    #: The store's own refusal when the page's library could not be made at
+    #: a limit (the install's ceiling, its space's own; the soak S4-09), for
+    #: a caller that answers it by its code (``kb_api._capacity_refusal``).
+    capacity_refusal: Exception | None = field(default=None, repr=False, compare=False)
 
 
 # ── URL helpers ─────────────────────────────────────────────────────────────
@@ -1528,7 +1532,19 @@ async def ingest_url(
                              description="", seed_url=url)
         return True
 
-    result.library_created = await asyncio.to_thread(_ensure_library)
+    try:
+        result.library_created = await asyncio.to_thread(_ensure_library)
+    except KnowledgeStorageFull as exc:
+        # Another library took the last place since ``ensure_capacity``
+        # (the install's ceiling, or the space's own limit): the page was
+        # read and nothing was stored, so a refusal naming the limit, never
+        # a failure of unknown effect (the soak S4-09 review).
+        result.errors.append(str(exc))
+        result.failed_urls.append(url)
+        result.pages_failed = 1
+        result.refused = True
+        result.capacity_refusal = exc
+        return result
     try:
         new, unchanged, _ = await asyncio.to_thread(
             _store_page, index, library_id, page_url, text, document_title

@@ -215,10 +215,10 @@ def _same(old, new, op: str, inputs) -> None:
 
 
 def _grows_faster_than_linear(fn, make, small: int, factor: int = 4) -> bool:
-    """True when ``factor`` times the input takes more than 1.5 x ``factor`` times as long.
+    """True when ``factor`` times the input costs more than 1.5 x ``factor`` times the work.
 
-    Measured by ``tests/_growth.py`` (in turns, the majority of three), so a
-    busy machine decides neither way."""
+    Counted by ``tests/_growth.py`` (the regex engine's steps and the Python
+    calls), never timed, so a busy machine cannot decide it."""
     return grows_faster_than_linear(fn, make, small, factor)
 
 
@@ -789,16 +789,30 @@ def test_control_the_old_patterns_grow_faster_than_the_input():
 OLD_GATEWAY_FENCE = re.compile(r"<kazma:data\b[^>]*>.*?</kazma:data>", re.DOTALL | re.IGNORECASE)
 
 
-def test_the_gateway_fence_strip_answers_as_the_pattern_did():
+def test_the_gateway_fence_strip_answers_as_the_one_reader():
+    """The strip answered as its old pattern did, which read any
+    ``<kazma:data ...>`` through the next closer as a fence: a tag a person
+    typed hid their words (the recheck of 7edff6f32). It is the one reader's
+    now (``prompt_fence.without_fences``), held to
+    ``tests/test_fence_one_reader.py``'s reference."""
+    from kazma_core.safety.prompt_fence import format_untrusted_block
     from kazma_gateway.agent_handler.graph import _without_fenced_blocks
 
+    from tests.test_fence_one_reader import reference_spans
+
+    fenced = format_untrusted_block("secret", source="file")
     words = ["<kazma:data", "<KAZMA:DATA", "</kazma:data>", "</KAZMA:Data>", ">", "<", " ",
-             "x", "a=1", "\n", "<kazma:datax", "data"]
+             "x", "a=1", "\n", "<kazma:datax", "data", fenced, '<kazma:data source="file" untrusted="true">']
     for _ in range(30000):
         s = _words(words, 10)
-        assert _without_fenced_blocks(s) == OLD_GATEWAY_FENCE.sub("", s), s
-    sample = 'see <kazma:data source="file">secret</kazma:data> after'
-    assert _without_fenced_blocks(sample) == "see  after"
+        kept, pos = [], 0
+        for start, end, _body_start, _body_end in reference_spans(s):
+            kept.append(s[pos:start])
+            pos = end
+        assert _without_fenced_blocks(s) == "".join(kept) + s[pos:], s
+    assert _without_fenced_blocks(f"see {fenced} after") == "see  after"
+    typed = 'see <kazma:data source="file">mine</kazma:data> after'
+    assert _without_fenced_blocks(typed) == typed
 
 
 def test_the_gateway_fence_strip_is_linear():
@@ -807,10 +821,8 @@ def test_the_gateway_fence_strip_is_linear():
     hostile = "<kazma:data" * 20000
     assert _timed(_without_fenced_blocks, hostile) < 0.5
     assert _timed(_without_fenced_blocks, "<kazma:data>" + "x" * 200000) < 0.5
-    small, big = "<kazma:data" * 2000, "<kazma:data" * 8000
-    old_small = _timed(OLD_GATEWAY_FENCE.sub, "", small)
-    old_big = _timed(OLD_GATEWAY_FENCE.sub, "", big)
-    assert old_big > 6 * old_small, "control: the old pattern grows with the square"
+    assert _grows_faster_than_linear(lambda s: OLD_GATEWAY_FENCE.sub("", s), lambda n: "<kazma:data" * n, 200), \
+        "control: the old pattern grows with the square"
 
 
 # -- docx_fonts: the w:settings opening tag (the regex sweep, CI 2026-11-16) --
@@ -833,10 +845,8 @@ def test_the_settings_opening_is_linear():
 
     hostile = "<w:settings" * 20000
     assert _timed(_settings_opening_end, hostile) < 0.5
-    small, big = "<w:settings" * 2000, "<w:settings" * 8000
-    old_small = _timed(OLD_SETTINGS_OPENING.search, small)
-    old_big = _timed(OLD_SETTINGS_OPENING.search, big)
-    assert old_big > 6 * old_small, "control: the old pattern grows with the square"
+    assert _grows_faster_than_linear(OLD_SETTINGS_OPENING.search, lambda n: "<w:settings" * n, 200), \
+        "control: the old pattern grows with the square"
 
 
 # -- event_text: "No" and a value, a whole message (step 4's review, M2) --
@@ -864,10 +874,8 @@ def test_no_then_is_linear():
 
     for unit in (",", ".", "!", "،"):
         assert _timed(_NO_THEN.match, "no" + unit * 20000) < 0.1, unit
-    small, big = "no" + "," * 3000, "no" + "," * 12000
-    old_small = _timed(OLD_NO_THEN.match, small)
-    old_big = _timed(OLD_NO_THEN.match, big)
-    assert old_big > 6 * old_small, "control: the old pattern grows with the square"
+    assert _grows_faster_than_linear(OLD_NO_THEN.match, lambda n: "no" + "," * n, 200), \
+        "control: the old pattern grows with the square"
 
 
 # -- what the sweep found once it read a head behind "^\W*(...|...)" (step 4's review) --
@@ -894,8 +902,7 @@ def test_the_auto_attach_paths_are_read_in_linear_time():
 
     for unit in ("data/", "kazma-data/documents/", "data/.pdf", "reports/x"):
         assert _timed(_auto_attach_matches, unit * 20000) < 0.5, unit
-    small, big = "data/" * 1500, "data/" * 6000
-    assert _timed(OLD_AUTO_ATTACH.findall, big) > 6 * _timed(OLD_AUTO_ATTACH.findall, small), \
+    assert _grows_faster_than_linear(OLD_AUTO_ATTACH.findall, lambda n: "data/" * n, 200), \
         "control: the old pattern grows with the square"
 
 
@@ -911,8 +918,7 @@ def test_the_sign_off_and_run_code_answer_as_before_and_are_linear():
         assert bool(run_code.search(t)) == bool(OLD_RUN_CODE.search(t)), t
     assert _timed(_SIGN_OFF.fullmatch, "best" + "\t" * 40000) < 0.1
     assert _timed(run_code.search, "run" + "\t" * 40000) < 0.1
-    small, big = "run" + "\t" * 1500, "run" + "\t" * 6000
-    assert _timed(OLD_RUN_CODE.search, big) > 6 * _timed(OLD_RUN_CODE.search, small), "control"
+    assert _grows_faster_than_linear(OLD_RUN_CODE.search, lambda n: "run" + "\t" * n, 200), "control"
 
 
 #: ``_NO_THEN`` at e4772d2ac: one mark, then ``\W*`` that hands marks back to the value.
@@ -944,8 +950,7 @@ def test_no_then_reads_a_run_of_marks_after_the_mark_once():
                  "لا يا كازما، عمر", "no, omar, i told you"):
         new, old = _NO_THEN.match(text), STEP4_NO_THEN.match(text)
         assert (new and new["value"]) == (old and old["value"]), text
-    small, big = "no," + "-" * 500 + "x.y", "no," + "-" * 2000 + "x.y"
-    assert _timed(STEP4_NO_THEN.match, big) > 6 * _timed(STEP4_NO_THEN.match, small), \
+    assert _grows_faster_than_linear(STEP4_NO_THEN.match, lambda n: "no," + "-" * n + "x.y", 200), \
         "control: step 4's pattern grows with the square"
 
 
@@ -965,8 +970,7 @@ def test_no_then_reads_the_vocative_once():
                  "لا، يا كازما، عمر"):
         new, old = _NO_THEN.match(text), STEP4_DELTA_NO_THEN.match(text)
         assert (new and new["value"]) == (old and old["value"]), text
-    small, big = "لا يا كازما" + "-" * 300 + "x.y", "لا يا كازما" + "-" * 1200 + "x.y"
-    assert _timed(STEP4_DELTA_NO_THEN.match, big) > 6 * _timed(STEP4_DELTA_NO_THEN.match, small), \
+    assert _grows_faster_than_linear(STEP4_DELTA_NO_THEN.match, lambda n: "لا يا كازما" + "-" * n + "x.y", 200), \
         "control: the vocative grew with the square"
 
 
@@ -985,7 +989,6 @@ def test_the_whatsapp_heading_and_the_plan_approval_answer_as_before_and_are_lin
         assert bool(plan_mode._APPROVE_RE.match(t)) == bool(old_approve.match(t)), t
     assert _timed(heading.sub, "x", "# a#" + "#" * 48000 + "a.a") < 0.05
     assert _timed(plan_mode._APPROVE_RE.match, "/plan go" + "\t" * 48000 + "a.a") < 0.05
-    small, big = "# a#" + "#" * 3000 + "a.a", "# a#" + "#" * 12000 + "a.a"
-    assert _timed(STEP4_WA_HEADING.sub, "x", big) > 6 * _timed(STEP4_WA_HEADING.sub, "x", small), "control"
-    small, big = "/plan go" + "\t" * 1500 + "a.a", "/plan go" + "\t" * 6000 + "a.a"
-    assert _timed(old_approve.match, big) > 6 * _timed(old_approve.match, small), "control"
+    assert _grows_faster_than_linear(lambda s: STEP4_WA_HEADING.sub("x", s), lambda n: "# a#" + "#" * n + "a.a",
+                                     200), "control"
+    assert _grows_faster_than_linear(old_approve.match, lambda n: "/plan go" + "\t" * n + "a.a", 200), "control"

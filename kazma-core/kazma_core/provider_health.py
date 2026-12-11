@@ -26,6 +26,8 @@ import logging
 import time
 from typing import Any
 
+from kazma_core.eventloop import run_coroutine_sync
+
 logger = logging.getLogger(__name__)
 
 __all__ = ["EVERY_S", "STAMP_KEY", "check_key", "health_sweep"]
@@ -114,7 +116,7 @@ def health_sweep(*, registry: Any = None, now: float | None = None, force: bool 
     rows = _checkable(registry)
     if not rows:
         return {}
-    answers = asyncio.run(_check_all(registry, rows))
+    answers = run_coroutine_sync(_check_all(registry, rows), name="kazma-provider-health")
     active = str((registry.get_active_profile() or {}).get("provider") or "").lower()
     out: dict[str, str] = {}
     for row in rows:

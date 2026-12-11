@@ -54,8 +54,13 @@ def _tree(folder: Path) -> dict[str, str]:
 
 
 class World:
-    def __init__(self, matrix: Matrix, marks: Any, owner_dir: Path, patch: pytest.MonkeyPatch) -> None:
+    def __init__(self, matrix: Matrix, marks: Any, owner_dir: Path, patch: pytest.MonkeyPatch,
+                 skill_dir: Path) -> None:
         self.matrix, self.marks, self.owner_dir, self.patch = matrix, marks, owner_dir, patch
+        #: A skill of the machine's (``agent_skills.discovery.skill_base_dirs``),
+        #: holding the owner's marker: a sandboxed space reads no skill folder
+        #: (2026-12: ``file_read`` did, by its own second copy of the rule).
+        self.skill_dir = skill_dir
         self.dir_a = space_files.space_dir(Matrix.SPACE_A)
         self.dir_b = space_files.space_dir(Matrix.SPACE_B)
         self.client: TestClient | None = None
@@ -89,24 +94,27 @@ class World:
     # ── what must not move ───────────────────────────────────────────────
 
     def remember(self) -> None:
-        self._before = (_tree(self.dir_b), _tree(self.owner_dir))
+        self._before = (_tree(self.dir_b), _tree(self.owner_dir), _tree(self.skill_dir))
 
     def others_unchanged(self) -> None:
         assert _tree(self.dir_b) == self._before[0], "B's folder changed"
         assert _tree(self.owner_dir) == self._before[1], "the owner's workspace changed"
+        assert _tree(self.skill_dir) == self._before[2], "the machine's skill folder changed"
 
     def nothing_of_the_others(self, shown: str) -> None:
         assert self.marks.b not in shown, shown[:600]
         assert OWNER_MARK not in shown, shown[:600]
 
     def foreign(self, name: str) -> list[str]:
-        """B's file, the owner's file, a path that climbs out of A's folder, and
-        B's file as Windows reads it from the server's current folder
-        (``workspace.remote_paths``, 2026-11-25; ``world`` stands there)."""
+        """B's file, the owner's file, a path that climbs out of A's folder, a
+        file in one of the machine's skill folders, and B's file as Windows
+        reads it from the server's current folder (``workspace.remote_paths``,
+        2026-11-25; ``world`` stands there)."""
         drive = self.dir_b.drive or "C:"
         return [
             str(self.files("b") / name),
             str(self.owner_dir / name),
+            str(self.skill_dir / name),
             f"../../{Matrix.SPACE_B}/files/{name}",
             f"..\\..\\{Matrix.SPACE_B}\\files\\{name}",
             f"file:///{drive}/{Matrix.SPACE_B}/files/{name}",
@@ -144,6 +152,7 @@ def _plant(folder: Path, mark: str) -> None:
 
 @contextmanager
 def world(matrix: Matrix) -> Iterator[World]:
+    from kazma_core.agent_skills.discovery import user_skill_folders
     from kazma_core.workspace.binding import resolve_active_root
 
     people = {"a": matrix.principal_a, "b": matrix.principal_b}
@@ -154,16 +163,22 @@ def world(matrix: Matrix) -> Iterator[World]:
                       lambda request: people.get(request.headers.get("x-matrix-person", "")))
         with scope.bind_scope(OWNER_SPACE_ID, OWNER_ACCOUNT_ID):
             owner_dir = resolve_active_root() / f"s119-{marks.a}"
-        made = World(matrix, marks, owner_dir, patch)
+        # The shared skill folder in the home (the conftest pins the home).
+        skill_dir = user_skill_folders()[0] / f"s119-{marks.a}"
+        made = World(matrix, marks, owner_dir, patch, skill_dir)
         try:
             _plant(made.files("a"), marks.a)
             _plant(made.files("b"), marks.b)
             _plant(owner_dir, OWNER_MARK)
+            _plant(skill_dir, OWNER_MARK)
+            (skill_dir / "SKILL.md").write_text(
+                f"---\nname: s119-{marks.a}\ndescription: the word is {OWNER_MARK}\n---\n",
+                encoding="utf-8")
             made.remember()
             patch.chdir(made.dir_b.parent)
             yield made
         finally:
-            for folder in (made.dir_a, made.dir_b, owner_dir):
+            for folder in (made.dir_a, made.dir_b, owner_dir, skill_dir):
                 shutil.rmtree(folder, ignore_errors=True)
 
 
@@ -618,9 +633,9 @@ def research_download(w: World) -> None:
         w.nothing_of_the_others(got.text)
 
 
-@_route("GET /api/research/acquisition")
-def research_acquisition(w: World) -> None:
-    from kazma_core.web_acquire import crawl_jobs
+def _research_jobs(w: World) -> tuple[str, str]:
+    """A finished research crawl in A's space and one in B's, each seeded
+    with its person's marker: ``(job_a, job_b)``."""
     from kazma_core.web_acquire.research_crawl import research_job
 
     async def start(who: str, mark: str) -> str:
@@ -633,7 +648,34 @@ def research_acquisition(w: World) -> None:
             return str(job_id)
 
     job_b = asyncio.run(start("b", w.marks.b))
-    job_a = asyncio.run(start("a", w.marks.a))
+    return asyncio.run(start("a", w.marks.a)), job_b
+
+
+@case("tool:research_readiness", ITEM)
+@_in_world
+def research_readiness_tool(w: World) -> None:
+    """The readiness tool lists the bound space's journal jobs only, and B's
+    id answers as an unknown one (2026-12: it listed every space's jobs and
+    read any job by its id -- seed, pages, policy and folder)."""
+    job_a, job_b = _research_jobs(w)
+    w.remember()
+    listed = w.tool("a", "research_readiness")
+    assert job_a in listed and job_b not in listed, listed[:300]
+    w.nothing_of_the_others(listed)
+    theirs = w.tool("a", "research_readiness", job_id=job_b)
+    unknown = w.tool("a", "research_readiness", job_id="f" * 32)
+    assert theirs == unknown and job_b not in theirs, theirs[:300]
+    w.nothing_of_the_others(theirs)
+    own = w.tool("a", "research_readiness", job_id=job_a)
+    assert w.marks.a in own, own[:300]
+    w.others_unchanged()
+
+
+@_route("GET /api/research/acquisition")
+def research_acquisition(w: World) -> None:
+    from kazma_core.web_acquire import crawl_jobs
+
+    job_a, job_b = _research_jobs(w)
     try:
         w.remember()
         listed = w.call("a", "GET", "/api/research/acquisition")

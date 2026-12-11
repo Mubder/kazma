@@ -13,15 +13,18 @@ fails (the whole output of each is in ``.pytest-tmp/prepush/``):
 * ``tests``   the test files near the change (they import, name or read a
   changed file, or are one; from git, against ``origin/main``), here, in
   ``scripts/fast_test.py``;
-* ``linux``   the same near files and every gate that reads the source
-  (``GATE_PATTERN``) on Linux, Python 3.11 and no psycopg, as CI's Tests job
+* ``linux``   the same near files, every gate that reads the source
+  (``source_gates``: itself, or through a script it names) and every gate
+  that reads a register (``register_gates``) on Linux, Python 3.11 and no psycopg, as CI's Tests job
   has them, in a container (``deploy/prepush/Dockerfile``) built once per
   ``uv.lock``; the source is copied in, not mounted. The gates read files,
   and a file read is what Windows is slow at: 327 files took 25 minutes here
   and 5 there (``--gates-here`` runs them here as well; ``--whole`` runs the
   whole suite there);
-* ``browser`` every file of ``tests/e2e``, several at a time, each a pytest
-  process of its own (``--near``: only those near the change);
+* ``browser`` the files of ``tests/e2e`` near the change, several at a time,
+  each a pytest process of its own; every one of them when the change
+  touches the web UI (``UI_ROOTS``) or ``--all-browsers`` is given
+  (``--near``: only the near ones, always);
 * ``ruff`` and ``bandit`` as ci.yml runs them, from the locked versions;
 * ``readme``  ``generate_metrics.py --check-readme``, the JavaScript syntax
   check and ``agents_md.py check``.
@@ -38,10 +41,19 @@ the budgets that assume the whole machine grow as ``fast_test``'s do
 (``fast_test.budget_factor``). With no setting, or outside its hours,
 nothing changes. See :class:`Quiet`.
 
+Per commit and per branch (2026-12-08, the owner: "It's incredibly waste to
+do 6 full pre-push on a task have 6 commits"). A commit in the middle of a
+branch gets ``--commit``: the near tests here (``COMMIT_NEAR_MINUTES`` of
+them), ruff and the readme part, a few minutes. The whole prepush runs once,
+on the branch's last commit, before it is handed over or pushed: a branch is
+merged whole, so its last commit is the one that has to pass.
+
 Usage::
 
-    python scripts/prepush.py                     # everything
+    python scripts/prepush.py                     # everything: once, on the branch's last commit
+    python scripts/prepush.py --commit            # the light check of a commit in the middle of a branch
     python scripts/prepush.py --near              # browser files near the change only
+    python scripts/prepush.py --all-browsers      # every browser file, whatever the change touches
     python scripts/prepush.py --whole             # the whole suite on Linux, not only the near files
     python scripts/prepush.py --only tests,linux  # a part
     python scripts/prepush.py --skip browser
@@ -81,7 +93,62 @@ PARTS = ("tests", "linux", "browser", "ruff", "bandit", "readme")
 LOG_DIR = REPO / ".pytest-tmp" / "prepush"
 
 #: A test file holding one of these reads the repository's own source.
-GATE_PATTERN = re.compile(r'ls-files|_test_sources|rglob\(|glob\("test_')
+#: ``"git", "grep"`` is a test that runs git grep over the checkout:
+#: tests/test_source_segment.py does, was never in the plan, and main went
+#: red on 2026-12-09 after two branches added a gate that read source the
+#: way it forbids.
+GATE_PATTERN = re.compile(r'ls-files|_test_sources|rglob\(|glob\("test_|"git",\s*"grep"')
+
+#: A test that names a script by its path (``scripts/x.py`` or
+#: ``"scripts" / "x.py"``). When that script reads the source, the test is a
+#: gate as well: tests/test_env_reference.py hands the scan to
+#: scripts/generate_env_reference.py, was never in the plan, and main went
+#: red on 2026-12-05 after a merge that added one reader of a variable.
+_SCRIPT_REF = re.compile(r'scripts/([A-Za-z0-9_]+\.py)|"scripts"\s*/\s*"([A-Za-z0-9_]+\.py)"')
+
+
+def source_gates(tests: dict[str, str], scripts: dict[str, str]) -> list[str]:
+    """The tests that read the repository's own source, themselves or through a script they name.
+
+    ``tests`` and ``scripts`` map a file name to its text; ``scripts`` holds
+    the files under ``scripts/``, keyed by their path from the repository.
+    """
+    scanning = {Path(n).name for n, t in scripts.items() if GATE_PATTERN.search(t)}
+    gates = []
+    for name, text in tests.items():
+        if GATE_PATTERN.search(text) or any((a or b) in scanning for a, b in _SCRIPT_REF.findall(text)):
+            gates.append(name)
+    return sorted(gates)
+
+
+#: A test holding one of these reads a register of AGENTS.md's "Declare what
+#: you add" table (tools, stores, routes, settings, alerts, sweeps, kinds of
+#: run, turn notes, shipped defaults, the Spaces cases). Such a test fails when
+#: something new is added and not declared, wherever the new thing lives, so
+#: it is near no changed file: a register named by hundreds of tests also
+#: scores too low to fit the near budget. Main's CI went red four times in
+#: the week of 2026-12-07 on the Spaces matrix, the feature grants, the shipped
+#: defaults and the Spaces part inventories after branches that passed prepush.
+REGISTER_PATTERN = re.compile(
+    r"\bTOOL_TIERS\b|\bTOOL_WRITES\b|\bspaces\.(?:features|tools)\b|\bspaces\s+import\s+(?:features|tools)\b"
+    r"|\bstore_registry\b|\bmemory_stores\b|\bKAZMA_PG_TABLES\b|\brow_security\b|\broute_scopes\b"
+    r"|\bsettings_restore\b|\bsettings_scope\b|\balert_catalog\b|\b_MAINTENANCE_SWEEPS\b"
+    r"|\bruns\.kinds\b|\bruns\s+import\s+kinds\b|\bturn_notes\b|\bconfig_defaults\b|\bshipped_defaults\b"
+    r"|\b_\w*space_cases\b|website-pages\.json")
+
+
+def register_gates(tests: dict[str, str]) -> list[str]:
+    """The tests that read a register a new tool, store, route or setting is declared in."""
+    return sorted(name for name, text in tests.items() if REGISTER_PATTERN.search(text))
+
+
+#: A change under one of these reaches the pages: every browser file runs.
+UI_ROOTS = ("kazma-ui/", "tests/e2e/")
+
+#: ``--commit``: the parts, and the measured minutes of near tests, of the
+#: light check a commit in the middle of a branch gets.
+COMMIT_PARTS = ("tests", "ruff", "readme")
+COMMIT_NEAR_MINUTES = 5.0
 
 #: How many at a time, measured on this machine (32 logical cores, 31 GB):
 #: docs/agents/testing-2-full-suite.md has the numbers. ``sized`` takes them
@@ -278,7 +345,7 @@ def imports_this_checkout(python: Path) -> str:
     """Why *python* would test other code than this checkout's, or ``""``.
     The main checkout's virtualenv has it installed editable: without the
     PYTHONPATH a worktree's tests ran the main checkout's code."""
-    out = subprocess.run([str(python), "-c", "import kazma_core, kazma_ui; print(kazma_core.__file__); print(kazma_ui.__file__)"],
+    out = subprocess.run([str(python), "-P", "-c", "import kazma_core, kazma_ui; print(kazma_core.__file__); print(kazma_ui.__file__)"],
                          cwd=REPO, capture_output=True, text=True)
     if out.returncode:
         return f"{python} cannot import Kazma: {out.stderr.strip().splitlines()[-1:]}"
@@ -547,20 +614,20 @@ def run_tests(part: Part, files: list[str], processes: int, near: Iterable[str] 
     process's own hold, to the schedule's."""
     quiet = quiet or whole_machine()
     listing = write_list("tests.txt", files)
-    code, output = run_logged([sys.executable, str(REPO / "scripts" / "fast_test.py"), "--files-from", str(listing),
+    code, output = run_logged([sys.executable, "-P", str(REPO / "scripts" / "fast_test.py"), "--files-from", str(listing),
                                "--chunks", str(processes), "--files-per-process", "40",
                                "--cores", str(quiet.host if quiet.held else 0),
                                "--durations-json", str(LOG_DIR / "tests-durations.json")], part.log,
                               timeout=TESTS_TIMEOUT * quiet.host_factor())
     judge(part, code, output, near, lambda ids: run_logged(
-        [sys.executable, "-m", "pytest", *ids, *ALONE], part.log.with_name("tests-alone.log")))
+        [sys.executable, "-P", "-m", "pytest", *ids, *ALONE], part.log.with_name("tests-alone.log")))
 
 
 def browser_units(name: str, seconds: float, python: str) -> list[list[str]]:
     """The pytest processes one browser file runs as."""
     if seconds <= SPLIT_BROWSER_SECONDS:
         return [[name]]
-    done = subprocess.run([python, "-m", "pytest", name, "--collect-only", "-q", "-p", "no:cacheprovider",
+    done = subprocess.run([python, "-P", "-m", "pytest", name, "--collect-only", "-q", "-p", "no:cacheprovider",
                            "-o", "addopts="], cwd=REPO, capture_output=True, text=True, timeout=300)
     ids = [line.strip().replace("\\", "/") for line in done.stdout.splitlines() if "::" in line]
     if done.returncode or len(ids) < 2:
@@ -851,7 +918,7 @@ def locked_tool(group: str, words: list[str]) -> list[str]:
     """*words* run from a locked dependency group, in an environment of its
     own: the checkout's virtualenv is not touched."""
     if words and words[0] in _AS_MODULE:
-        words = ["python", "-m", *words]
+        words = ["python", "-P", "-m", *words]
     return ["uv", "run", "--isolated", "--frozen", "--only-group", group, "--python", sys.executable, *words]
 
 
@@ -890,9 +957,16 @@ def plan_files(base: str, near_minutes: float) -> dict[str, list[str]]:
     if any(n.endswith(".js") for n in changed) and "tests/test_js_suites.py" in unit and "tests/test_js_suites.py" not in near:
         near.append("tests/test_js_suites.py")
     near, left = cut_to_budget(near, ci_shards.load_table("unit"), near_minutes * 60)
+    script_names = [n for n in git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "scripts").split("\0")
+                    if n.endswith(".py") and (REPO / n).is_file()]
     return {"changed": changed, "near": near, "left": left,
-            "gates": sorted(n for n, t in unit.items() if GATE_PATTERN.search(t)),
+            "gates": sorted({*source_gates(unit, read_texts(script_names)), *register_gates(unit)}),
             "browser": sorted(e2e), "browser near": near_tests(changed, e2e)}
+
+
+def touches_ui(changed: Iterable[str]) -> bool:
+    """Whether the change reaches the pages, so every browser file runs."""
+    return any(name.startswith(UI_ROOTS) for name in changed)
 
 
 def choose_parts(only: str | None, skip: str | None) -> list[str]:
@@ -911,13 +985,19 @@ def choose_parts(only: str | None, skip: str | None) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--base", default="origin/main", help="what the change is measured against")
+    ap.add_argument("--commit", action="store_true",
+                    help=f"the light check of a commit in the middle of a branch: {','.join(COMMIT_PARTS)}, "
+                         f"{COMMIT_NEAR_MINUTES:g} minutes of near tests; the whole prepush runs on the last commit")
     ap.add_argument("--near", action="store_true", help="only the browser files near the change")
+    ap.add_argument("--all-browsers", action="store_true",
+                    help="every browser file (default: every one when the web UI changed, else the near ones)")
     ap.add_argument("--only", default=None, metavar="PARTS", help=f"only these parts: {','.join(PARTS)}")
     ap.add_argument("--skip", default=None, metavar="PARTS", help="every part but these")
     ap.add_argument("--whole", action="store_true", help="the whole suite in the Linux container")
     ap.add_argument("--gates-here", action="store_true", help="the source-reading gates here as well as on Linux")
-    ap.add_argument("--near-minutes", type=float, default=NEAR_MINUTES,
-                    help="measured minutes of near tests, the nearest first (default %(default)s); the rest is CI's")
+    ap.add_argument("--near-minutes", type=float, default=None,
+                    help=f"measured minutes of near tests, the nearest first (default {NEAR_MINUTES:g}, "
+                         f"--commit {COMMIT_NEAR_MINUTES:g}); the rest is CI's")
     ap.add_argument("--processes", type=int, default=None, help="pytest processes of the tests part")
     ap.add_argument("--browsers", type=int, default=None, help="browser files at a time")
     ap.add_argument("--cores", type=int, default=None,
@@ -925,12 +1005,14 @@ def main(argv: list[str] | None = None) -> int:
                          "checkout's .kazma/fast_test.json, else all); split between here and the Linux container")
     ap.add_argument("--list", action="store_true", help="say what would run, and run nothing")
     args = ap.parse_args(argv)
-    parts = choose_parts(args.only, args.skip)
+    if args.near_minutes is None:
+        args.near_minutes = COMMIT_NEAR_MINUTES if args.commit else NEAR_MINUTES
+    parts = choose_parts(args.only or (",".join(COMMIT_PARTS) if args.commit else None), args.skip)
 
     python = find_python()
     prepare_environment(python)
     if argv is None and Path(sys.executable).resolve() != python.resolve():
-        return subprocess.call([str(python), str(Path(__file__).resolve()), *sys.argv[1:]], cwd=REPO)
+        return subprocess.call([str(python), "-P", str(Path(__file__).resolve()), *sys.argv[1:]], cwd=REPO)
     with contextlib.suppress(AttributeError, ValueError):
         sys.stdout.reconfigure(errors="replace")
 
@@ -954,16 +1036,23 @@ def run_parts(args: argparse.Namespace, parts: list[str]) -> int:
     if not args.list:
         quiet = hold(quiet)
     plan = plan_files(args.base, args.near_minutes)
-    browser = plan["browser near"] if args.near else plan["browser"]
+    every_browser = args.all_browsers or (not args.near and touches_ui(plan["changed"]))
+    browser = plan["browser"] if every_browser else plan["browser near"]
     tests = sorted({*plan["near"], *(plan["gates"] if args.gates_here else [])})
     linux = sorted({*plan["near"], *plan["gates"]})
     count = sized(parts, args.whole, available_gb(), quiet)
     count = {**count, "tests": args.processes or count["tests"], "browser": args.browsers or count["browser"]}
     print(f"[prepush] {len(plan['changed'])} files changed against {args.base}: {len(plan['near'])} test files near them, "
-          f"{len(plan['gates'])} source gates, {len(browser)} browser files; parts: {', '.join(parts)}", flush=True)
+          f"{len(plan['gates'])} source and register gates, {len(browser)} browser files; parts: {', '.join(parts)}", flush=True)
     if quiet.held or quiet.note:
         print(quiet.line() if quiet.held else f"[prepush] {quiet.note}", flush=True)
     print("[prepush] at a time: " + ", ".join(f"{p} {n}" for p, n in count.items() if p in parts), flush=True)
+    if "browser" in parts and not every_browser:
+        print(f"[prepush] browser: the {len(browser)} files near the change; the web UI did not change "
+              f"({', '.join(UI_ROOTS)}), so the rest is CI's (--all-browsers for every one)", flush=True)
+    if args.commit:
+        print("[prepush] --commit: the light check of one commit; run the whole prepush once, "
+              "on the branch's last commit", flush=True)
     if plan["left"] and not args.whole:
         print(f"[prepush] {len(plan['left'])} more test files refer to the change and are left to CI "
               f"(--near-minutes {args.near_minutes:g}): {', '.join(plan['left'][:5])}...")
@@ -987,8 +1076,8 @@ def run_parts(args: argparse.Namespace, parts: list[str]) -> int:
         "browser": lambda p: run_browser(p, browser, count["browser"], quiet),
         "ruff": lambda p: run_commands(p, [locked_tool("lint", c) for c in ci_commands("lint", "ruff")], slower),
         "bandit": lambda p: run_commands(p, [locked_tool("scan", c) for c in ci_commands("security", "bandit")], slower),
-        "readme": lambda p: run_commands(p, [[py, "scripts/generate_metrics.py", "--check-readme"],
-                                             [py, "scripts/check_js_syntax.py"], [py, "scripts/agents_md.py", "check"]],
+        "readme": lambda p: run_commands(p, [[py, "-P", "scripts/generate_metrics.py", "--check-readme"],
+                                             [py, "-P", "scripts/check_js_syntax.py"], [py, "-P", "scripts/agents_md.py", "check"]],
                                          slower),
     }
     empty = {"tests": not tests, "browser": not browser}

@@ -67,6 +67,7 @@
     .login-error.info { background: var(--warning-subtle); color: var(--warning); }
     .login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
     .login-brand img { height: 32px; width: 32px; border-radius: 6px; object-fit: contain; }
+    .login-brand .login-lang { margin-inline-start: auto; }
     /* The sign-in modes are the shared segmented control. */
     .login-tabs { display: flex; width: 100%; box-sizing: border-box; margin-bottom: 16px; }
     .login-tabs > button { flex: 1 1 0; }
@@ -83,6 +84,11 @@
     <div class="login-brand">
       <img src="/static/img/kazma-icon-dark-theme.png" alt="Kazma" class="brand-on-dark"><img src="/static/img/kazma-icon.png" alt="Kazma" class="brand-on-light">
       <div><h1>{{ t('login.sign_in') }}</h1></div>
+      {# The page's language (5 Dec 2026): the other language's own name;
+         sign_in_language.js writes the cookie and loads the page again. #}
+      {% set _other = 'en' if lang() == 'ar' else 'ar' %}
+      <button type="button" class="btn btn-ghost btn-sm login-lang" id="sign-in-language" data-lang="{{ _other }}"
+              aria-label="{{ t('language.switch_other') }}" title="{{ t('language.switch_other') }}"><span lang="{{ _other }}">{{ t('language.other_name') }}</span></button>
     </div>
     <p id="blurb">{{ t('login.blurb') }}</p>
     {% if everyone_signs_in %}
@@ -130,6 +136,7 @@
     </div>
   </div>
   <script src="/static/js/safe_next.js?v={{ js_version() }}"></script>
+  <script src="/static/js/sign_in_language.js?v={{ js_version() }}"></script>
   <script>
     (function () {
       var err = document.getElementById('err');
@@ -143,6 +150,22 @@
         err.textContent = {{ t('auth.session_expired') | tojson }};
         err.classList.add('show', 'info');
       }
+
+      // The language switch keeps the name typed; a password is never kept,
+      // and the page says so.
+      var kept = window.kazmaSignInLanguage.restore();
+      if (kept.fields.username) document.getElementById('username').value = String(kept.fields.username);
+      if (kept.lost && err) {
+        err.textContent = {{ t('language.password_not_kept') | tojson }};
+        err.classList.add('show', 'info');
+      }
+      document.getElementById('sign-in-language').addEventListener('click', function (e) {
+        var typed = ['password', 'secret', 'code'].some(function (id) {
+          return !!document.getElementById(id).value;
+        });
+        window.kazmaSignInLanguage.switchTo(e.currentTarget.getAttribute('data-lang'),
+          { username: document.getElementById('username').value }, typed);
+      });
 
       document.querySelectorAll('.login-tabs button').forEach(function (btn) {
         btn.addEventListener('click', function () {

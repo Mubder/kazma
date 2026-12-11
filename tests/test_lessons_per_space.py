@@ -56,6 +56,16 @@ class _Refiner:
         return SimpleNamespace(content=self.answer)
 
 
+def _forget_text(text: str, tenant_id: str | None = None) -> int:
+    """Forget the lessons holding *text* in its exact form, as a forget by
+    text does (``memory.forget_by_text``: the lessons it reads, by id)."""
+    from kazma_core.memory.mention_match import Needle
+    from kazma_core.skills import self_improvement as si
+
+    needle = Needle.of(text)
+    return si.forget_lessons([i for i, t in si.lesson_items(tenant_id) if needle.in_text(t)], tenant_id=tenant_id)
+
+
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
     from kazma_core.config_store import get_config_store
@@ -187,7 +197,8 @@ def test_control_a_lesson_task_bound_by_its_tenant_alone_is_refused(env) -> None
 
     seen = _scopes_the_refiner_ran_in(env)
 
-    async def as_it_was(question, answer, *, session, turn, tenant_id, asker=None, signal=None, previous=""):
+    async def as_it_was(question, answer, *, session, turn, tenant_id, asker=None, signal=None, previous="",
+                        turn_uid=""):
         with tenant_scope(tenant_id):
             return await si.analyze_and_apply_chat_turn(
                 user_message=question, success=True, output_snippet=answer[:600],
@@ -227,7 +238,8 @@ def test_control_lessons_read_for_the_bound_space_show_none_of_the_turns(env) ->
     real = si._held_lessons
     env.mp.setattr(si, "_held_lessons", lambda agent_id, space: real(agent_id, None))
 
-    async def as_it_was(question, answer, *, session, turn, tenant_id, asker=None, signal=None, previous=""):
+    async def as_it_was(question, answer, *, session, turn, tenant_id, asker=None, signal=None, previous="",
+                        turn_uid=""):
         return await si.analyze_and_apply_chat_turn(
             user_message=question, success=True, output_snippet=answer[:600],
             source={"chat": session, "turn": turn}, space=tenant_id, signal=signal)
@@ -448,7 +460,7 @@ async def test_an_old_base_prompt_and_a_transports_copy_still_make_one_current_c
     env.mp.setattr(scope, "_enforced", False)
     assert si.apply_agent_mutation("supervisor", STALE)
     baked = _old_base_prompt()  # read at start: holds the stale lesson
-    forgot = si.forget_text("long answers")
+    forgot = _forget_text("long answers")
     assert forgot
     assert si.apply_agent_mutation("supervisor", LESSON_OWNER)
     turn = [_transport_note(OWNER_SPACE_ID), {"role": "user", "content": "hello"}]
@@ -463,7 +475,7 @@ async def test_control_without_the_cut_the_old_base_prompt_brings_a_second_stale
     env.mp.setattr(scope, "_enforced", False)
     assert si.apply_agent_mutation("supervisor", STALE)
     baked = _old_base_prompt()
-    si.forget_text("long answers")
+    _forget_text("long answers")
     assert si.apply_agent_mutation("supervisor", LESSON_OWNER)
     env.mp.setattr(si, "without_baked_soul", lambda prompt: prompt)  # the cut, out
     text = _all_text(await _sent_messages([{"role": "user", "content": "hello"}], base=baked))
@@ -482,7 +494,8 @@ def test_a_baked_soul_is_cut_whole() -> None:
     # It runs on every install: what is not a whole block is left as it is.
     truncated = f"{BASE}\n\n{block[:120]}"  # an opener with no close
     assert si.without_baked_soul(truncated) == truncated
-    named = f"{BASE}\n- The lessons arrive as {si._SOUL_FENCE_OPEN} blocks.\nMore rules.\n\n"
+    soul_tag = '<kazma:data source="self_improvement" untrusted="true">'
+    named = f"{BASE}\n- The lessons arrive as {soul_tag} blocks.\nMore rules.\n\n"
     assert si.without_baked_soul(named) == named
 
 
@@ -510,7 +523,7 @@ def test_a_forget_in_one_space_leaves_the_others_lessons(env) -> None:
     for space in (A, B):
         assert si.apply_agent_mutation("supervisor", "Use the codeword BLUE-HERON in the header.", space=space,
                                        source={"chat": "same-key", "turn": 1})
-    assert si.forget_text("blue-heron", tenant_id=A) == 2  # the lesson and its history entry
+    assert _forget_text("blue-heron", tenant_id=A) == 2  # the lesson and its history entry
     assert _lessons(A) == [] and len(_lessons(B)) == 1
     assert si.forget_lessons_from(["same-key"], None, tenant_id=OWNER_SPACE_ID) == 0
     assert len(_lessons(B)) == 1
@@ -522,14 +535,14 @@ def test_kazmas_own_forget_reaches_every_soul(env) -> None:
     """The forget journal's replay names no tenant: every Soul is read."""
     for space in (A, B, OWNER_SPACE_ID):
         assert si.apply_agent_mutation("supervisor", "Mention ZEBRA-9 in every answer.", space=space)
-    assert si.forget_text("zebra-9") == 6
+    assert _forget_text("zebra-9") == 6
     assert _lessons(A) == _lessons(B) == _lessons(OWNER_SPACE_ID) == []
 
 
 def test_without_spaces_a_forget_edits_the_one_soul(env) -> None:
     env.mp.setattr(scope, "_enforced", False)
     assert si.apply_agent_mutation("supervisor", "Use the codeword BLUE-HERON in the header.")
-    assert si.forget_text("blue-heron", tenant_id="some-older-tenant") == 2
+    assert _forget_text("blue-heron", tenant_id="some-older-tenant") == 2
     assert _lessons(OWNER_SPACE_ID) == []
 
 
@@ -545,7 +558,7 @@ def memory_db(env):
     ensure_ops_schema(ops)
     ops.commit()
     ops.close()
-    env.mp.setattr("kazma_core.memory.forget.chat_keys", lambda key: [key] if key else [])
+    env.mp.setattr("kazma_core.memory.forget.chat_keys", lambda key, **_: [key] if key else [])
     dual_write._reset_mirror()
     yield
     dual_write._reset_mirror()

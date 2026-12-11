@@ -1,7 +1,7 @@
 """X auto-reply: the gates, the rails, and the one that fails closed.
 
 The property under test throughout is **a hallucinated subject cannot become
-a reply, and unmatched posts fall back to voice (emoji sets the tone)**.
+a reply, and unmatched posts draft as Objective (emoji sets the tone only)**.
 Everything else here exists to stop a reply the operator did not sanction:
 the summoner allowlist, the per-target cap, the thread cooldown, the small
 account floor, the draft screen, and idempotency across a restart.
@@ -139,7 +139,7 @@ async def test_non_ascii_keyword_matches(_no_llm):
 
 @pytest.mark.asyncio
 async def test_unmatched_stays_silent_when_subjects_exist(monkeypatch):
-    """Declared subjects mean skip, not a generic take that can flip polarity."""
+    """A miss is Objective. The stored id is empty, not a voice card."""
     async def _none(*a, **k):
         return None
 
@@ -153,7 +153,7 @@ async def test_unmatched_stays_silent_when_subjects_exist(monkeypatch):
         summon_text="@KazmaAI",
     )
     assert res.action == "awaiting_approval"
-    assert res.subject_id == "voice"
+    assert res.subject_id == ""
 
 
 @pytest.mark.asyncio
@@ -180,7 +180,7 @@ async def test_stranger_joins_when_parent_has_open_marker(_no_llm, monkeypatch):
         summon_text="@KazmaAI what about TTFT?",
     )
     assert res.action == "awaiting_approval"
-    assert res.subject_id == "voice"
+    assert res.subject_id == ""
 
 
 def test_open_hashtag_does_not_match_openai():
@@ -221,7 +221,7 @@ async def test_close_marker_stops_strangers(_no_llm, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_unmatched_roast_emoji_criticises_this_post(monkeypatch):
-    """No Settings card: 😂 means against whatever the post is about."""
+    """No chip: 😂 sets the roast tone and does not choose a side."""
     async def _none(*a, **k):
         return None
 
@@ -243,7 +243,8 @@ async def test_unmatched_roast_emoji_criticises_this_post(monkeypatch):
         summon_text="@KazmaAI \U0001F602",
     )
     assert res.action == "awaiting_approval"
-    assert seen["id"] == "post" and seen["side"] == SIDE_AGAINST
+    assert res.subject_id == ""
+    assert seen["id"] == "objective" and seen["side"] == ""
     assert seen["mood"] == "roast"
 
 
@@ -274,7 +275,7 @@ async def test_llm_cannot_tag_an_ai_post_as_kuwait_when_you_roast(monkeypatch):
         summon_text="@KazmaAI \U0001F602",
     )
     assert res.action == "awaiting_approval"
-    assert seen["id"] == "post" and seen["side"] == SIDE_AGAINST
+    assert seen["id"] == "objective" and seen["side"] == ""
 
 
 @pytest.mark.asyncio
@@ -302,7 +303,7 @@ async def test_arabic_ai_opinion_ask_is_not_kuwait(monkeypatch):
         summon_text="@3li3 @KazmaAI شرايك بكلام اخونا علي؟ 👍🏻 والا 👎🏻؟",
     )
     assert res.action == "awaiting_approval"
-    assert seen["id"] == "voice"
+    assert seen["id"] == "objective"
     assert seen["side"] == ""
 
 
@@ -330,7 +331,7 @@ async def test_how_can_we_use_this_in_kazma_is_voice(monkeypatch):
         ),
     )
     assert res.action == "awaiting_approval"
-    assert seen["id"] == "voice"
+    assert seen["id"] == "objective"
     assert "Dynamo" in seen["parent"]
 
 
@@ -349,7 +350,7 @@ async def test_unmatched_voice_when_configured(monkeypatch):
         summon_text="what do you think? \U0001F602",
     )
     assert res.action == "awaiting_approval"
-    assert res.subject_id == "voice"
+    assert res.subject_id == ""
 
 
 @pytest.mark.asyncio
@@ -366,7 +367,7 @@ async def test_classifier_cannot_invent_a_subject(monkeypatch):
         "kazma_core.model_registry.get_model_registry",
         lambda: type("R", (), {"get_client": staticmethod(lambda *a, **k: _Provider())})(),
     )
-    with pytest.raises(stance_mod.ClassifierUnavailable):
+    with pytest.raises(stance_mod._ClassifierUnavailable):
         await classify("something unrelated entirely", _cfg())
 
 
@@ -884,7 +885,7 @@ async def test_anyone_policy_lets_a_stranger_summon(_no_llm, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_anyone_unmatched_still_needs_a_subject(monkeypatch):
-    """Opening the gate plus no keyword hit still drafts — emoji is the dial."""
+    """Opening the gate plus no keyword hit drafts Objective."""
     async def _none(*a, **k):
         return None
 
@@ -896,8 +897,7 @@ async def test_anyone_unmatched_still_needs_a_subject(monkeypatch):
         cfg=_cfg(summoner_policy=SUMMON_ANYONE),
         summon_text="@KazmaAI",
     )
-    assert res.action == "skipped"
-    assert "no declared subject" in res.reason
+    assert res.action == "awaiting_approval" and res.subject_id == ""
 
 
 @pytest.mark.asyncio
@@ -1504,10 +1504,10 @@ async def test_classifier_failure_is_not_a_no_match(monkeypatch):
     the exception was swallowed, and the log said "no declared subject matched
     - not replying". The operator was told their subject did not fit a post the
     classifier never actually read."""
-    from kazma_core.x_api.stance import ClassifierUnavailable
+    from kazma_core.x_api.stance import _ClassifierUnavailable
 
     async def _broken(*a, **k):
-        raise ClassifierUnavailable("no usable API key")
+        raise _ClassifierUnavailable("no usable API key")
 
     monkeypatch.setattr(stance_mod, "_llm_pick", _broken)
     _stub_draft(monkeypatch)
@@ -1516,15 +1516,14 @@ async def test_classifier_failure_is_not_a_no_match(monkeypatch):
         parent_handle="t", summoner="a_stranger", target_followers=9_000,
         cfg=_cfg(summoner_policy=SUMMON_ANYONE),
     )
-    assert res.action == "skipped", "LLM guess is off; no emoji → stay silent"
+    assert res.action == "awaiting_approval" and res.subject_id == ""
 
     res_llm = await handle_summon(
         summon_id="cf2", parent_id="p2", parent_text="nothing matches this",
         parent_handle="t", summoner="a_stranger", target_followers=9_000,
         cfg=_cfg(summoner_policy=SUMMON_ANYONE, classify_llm=True),
     )
-    assert res_llm.action == "failed"
-    assert "classifier could not run" in res_llm.reason
+    assert res_llm.action == "awaiting_approval" and res_llm.subject_id == ""
 
 
 @pytest.mark.asyncio
@@ -1539,16 +1538,16 @@ async def test_a_genuine_no_match_still_says_so(monkeypatch):
         parent_handle="t", summoner="a_stranger", target_followers=9_000,
         cfg=_cfg(summoner_policy=SUMMON_ANYONE),
     )
-    assert res.action == "skipped" and "no declared subject" in res.reason
+    assert res.action == "awaiting_approval" and res.subject_id == ""
 
 
 @pytest.mark.asyncio
 async def test_a_keyword_hit_never_reaches_the_classifier(monkeypatch):
     """A working keyword is immune to a broken classifier."""
-    from kazma_core.x_api.stance import ClassifierUnavailable
+    from kazma_core.x_api.stance import _ClassifierUnavailable
 
     async def _broken(*a, **k):
-        raise ClassifierUnavailable("should not be reached")
+        raise _ClassifierUnavailable("should not be reached")
 
     monkeypatch.setattr(stance_mod, "_llm_pick", _broken)
     _stub_draft(monkeypatch)
@@ -1584,39 +1583,36 @@ async def test_no_match_names_what_was_checked(monkeypatch):
         cfg=_cfg(summoner_policy=SUMMON_ANYONE),
         summon_text="@KazmaAI",
     )
-    assert res.action == "skipped"
-    assert "checked" in res.reason
-    assert "var" in res.reason
-    assert "Elon Musk" in res.reason
+    assert res.action == "awaiting_approval" and res.subject_id == ""
 
 
 def test_no_match_detail_lists_keywords_and_the_post():
-    from kazma_core.x_api.stance import no_match_detail
+    from kazma_core.x_api.stance import _no_match_detail
 
-    d = no_match_detail("a post about nothing relevant", (VAR, COFFEE))
+    d = _no_match_detail("a post about nothing relevant", (VAR, COFFEE))
     assert "var" in d and "offside" in d and "espresso" in d
     assert "a post about nothing relevant" in d
 
 
 def test_no_match_detail_handles_no_subjects():
-    from kazma_core.x_api.stance import no_match_detail
+    from kazma_core.x_api.stance import _no_match_detail
 
-    assert "no subjects are declared" in no_match_detail("x", ())
+    assert "no subjects are declared" in _no_match_detail("x", ())
 
 
 def test_no_match_detail_is_bounded():
     """A 4000-character quote chain must not become the whole reason string."""
-    from kazma_core.x_api.stance import no_match_detail
+    from kazma_core.x_api.stance import _no_match_detail
 
-    d = no_match_detail("x" * 4000, (VAR,))
+    d = _no_match_detail("x" * 4000, (VAR,))
     assert len(d) < 400
 
 
 def test_no_match_detail_flattens_newlines():
-    from kazma_core.x_api.stance import no_match_detail
+    from kazma_core.x_api.stance import _no_match_detail
 
     raw = "line one" + chr(10) + "line two" + chr(10) + chr(10) + "line three"
-    d = no_match_detail(raw, (VAR,))
+    d = _no_match_detail(raw, (VAR,))
     assert chr(10) not in d
     assert "line one line two line three" in d
 
@@ -1641,7 +1637,7 @@ def test_catch_all_matches_an_unrelated_post():
     from kazma_core.x_api.stance import _keyword_hit
 
     hit = _keyword_hit("Elon Musk and his algorithm", (CATCH_ALL,))
-    assert hit is not None and hit.id == "general"
+    assert hit is None
 
 
 def test_a_specific_subject_beats_the_catch_all():
@@ -1651,7 +1647,7 @@ def test_a_specific_subject_beats_the_catch_all():
     # Catch-all listed FIRST, to prove order in the list does not decide it.
     subs = (CATCH_ALL, VAR)
     assert _keyword_hit("that VAR call again", subs).id == "var"
-    assert _keyword_hit("something else entirely", subs).id == "general"
+    assert _keyword_hit("something else entirely", subs) is None
 
 
 @pytest.mark.asyncio
@@ -1666,7 +1662,7 @@ async def test_catch_all_never_costs_a_model_call(monkeypatch):
     monkeypatch.setattr("kazma_core.x_api.approval.capture_basis", lambda cfg: {"unit_fixture": True})
     monkeypatch.setattr("kazma_core.x_api.approval.binding_hold", lambda basis: "")
     got = await classify("wholly unrelated", _cfg(subjects=(CATCH_ALL,)))
-    assert got is not None and got.id == "general"
+    assert got is None
 
 
 @pytest.mark.asyncio
@@ -1704,10 +1700,10 @@ async def test_catch_all_still_passes_the_screen(_no_llm, monkeypatch):
 
 def test_no_match_detail_points_at_the_star():
     """The dead end should name the way out of it."""
-    from kazma_core.x_api.stance import no_match_detail
+    from kazma_core.x_api.stance import _no_match_detail
 
-    assert "*" in no_match_detail("x", (VAR,)) or "*" in no_match_detail("x", (VAR,))
-    assert "*" in no_match_detail("x", ())
+    assert "*" in _no_match_detail("x", (VAR,)) or "*" in _no_match_detail("x", (VAR,))
+    assert "*" in _no_match_detail("x", ())
 
 
 @pytest.mark.asyncio
@@ -1769,7 +1765,7 @@ async def test_emoji_drives_tone_on_a_catch_all(_no_llm, monkeypatch):
         cfg=_cfg(subjects=(CATCH_ALL,)),
         summon_text="what do you think? 🤬",
     )
-    assert seen["subject"] == "general"
+    assert seen["subject"] == "objective"
     assert seen["mood"] == "angry"
 
 
@@ -1792,7 +1788,8 @@ async def test_empty_subjects_still_drafts(_no_llm, monkeypatch):
         summon_text="@KazmaAI \U0001F602",
     )
     assert res.action == "awaiting_approval"
-    assert seen["id"] == "voice" and seen["catch"] is True
+    assert res.subject_id == ""
+    assert seen["id"] == "objective" and seen["catch"] is False
     assert seen["mood"] == "roast"
 
 
@@ -1814,37 +1811,37 @@ def test_prompt_fences_untrusted_tweet_text():
 
 
 def test_thumbs_up_or_down_is_an_opinion_ask():
-    from kazma_core.x_api.stance import is_opinion_ask
+    from kazma_core.x_api.stance import _is_opinion_ask
 
-    assert is_opinion_ask("@KazmaAI شرايك بكلام اخونا علي؟ 👍🏻 والا 👎🏻؟")
-    assert is_opinion_ask("@KazmaAI what do you think? ❤️ or 😂")
-    assert is_opinion_ask("شرايك بالموضوع")
-    assert is_opinion_ask(
+    assert _is_opinion_ask("@KazmaAI شرايك بكلام اخونا علي؟ 👍🏻 والا 👎🏻؟")
+    assert _is_opinion_ask("@KazmaAI what do you think? ❤️ or 😂")
+    assert _is_opinion_ask("شرايك بالموضوع")
+    assert _is_opinion_ask(
         "@NVIDIAAI @KazmaAI How er can make use of this into Kazma framework?"
     )
-    assert not is_opinion_ask("@KazmaAI 😂")
-    assert not is_opinion_ask("@KazmaAI 👍")
-    assert not is_opinion_ask("@KazmaAI check this")
+    assert not _is_opinion_ask("@KazmaAI 😂")
+    assert not _is_opinion_ask("@KazmaAI 👍")
+    assert not _is_opinion_ask("@KazmaAI check this")
 
 
 def test_side_from_summon_emoji_and_words():
-    from kazma_core.x_api.stance import side_from_summon
+    from kazma_core.x_api.stance import _side_from_summon
 
-    assert side_from_summon("@KazmaAI \U0001F602") == SIDE_AGAINST
-    assert side_from_summon("@KazmaAI \u2764\ufe0f") == SIDE_SUPPORT
-    assert side_from_summon("@KazmaAI \U0001F44E") == SIDE_AGAINST  # thumbs down
-    assert side_from_summon("@KazmaAI \U0001F44D") == SIDE_SUPPORT  # thumbs up
-    assert side_from_summon("kazma against this") == SIDE_AGAINST
-    assert side_from_summon("kazma support this") == SIDE_SUPPORT
-    assert side_from_summon("what do you think") == ""
+    assert _side_from_summon("@KazmaAI \U0001F602") == SIDE_AGAINST
+    assert _side_from_summon("@KazmaAI \u2764\ufe0f") == SIDE_SUPPORT
+    assert _side_from_summon("@KazmaAI \U0001F44E") == SIDE_AGAINST  # thumbs down
+    assert _side_from_summon("@KazmaAI \U0001F44D") == SIDE_SUPPORT  # thumbs up
+    assert _side_from_summon("kazma against this") == SIDE_AGAINST
+    assert _side_from_summon("kazma support this") == SIDE_SUPPORT
+    assert _side_from_summon("what do you think") == ""
 
 
 def test_summon_against_prompt_does_not_name_settings_topics():
     from kazma_core.x_api.reply import _build_prompt
-    from kazma_core.x_api.stance import implicit_summon_subject
+    from kazma_core.x_api.stance import _implicit_summon_subject
 
     sysmsg = _build_prompt(
-        implicit_summon_subject(side=SIDE_AGAINST, mood="roast"),
+        _implicit_summon_subject(side=SIDE_AGAINST, mood="roast"),
         "xAI shipped a model",
         "t",
         "roast",
@@ -1896,13 +1893,13 @@ def test_knowledge_notes_are_fenced_and_policy_cannot_override_facts():
 
 def test_kb_query_skips_synthetic_subject_ids():
     from kazma_core.x_api.reply import _kb_query
-    from kazma_core.x_api.stance import implicit_summon_subject, implicit_voice_subject
+    from kazma_core.x_api.stance import _implicit_summon_subject, implicit_voice_subject
 
     post = "NVIDIA Dynamo is interesting"
     q = _kb_query(VAR, post)
     assert q.lower().startswith("var ")
     assert "NVIDIA" in q
-    ask = _kb_query(implicit_summon_subject(side=SIDE_AGAINST), post)
+    ask = _kb_query(_implicit_summon_subject(side=SIDE_AGAINST), post)
     assert not ask.lower().startswith("post ")
     assert "NVIDIA" in ask
     voice = _kb_query(implicit_voice_subject(), post)

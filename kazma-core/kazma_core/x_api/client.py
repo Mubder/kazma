@@ -477,6 +477,8 @@ class XClient:
         """Upload a file to X in chunks (initialize, append, finalize), wait
         while X processes a video, and set its alt text: the media id a post
         attaches. Each step is one write, never retried."""
+        if not str(alt_text or "").strip():
+            raise XApiError("Alt text is required before an upload.", outcome="not_sent")
         if not data:
             raise XApiError("The file is empty.", outcome="not_sent")
         started = await self._request(
@@ -556,10 +558,14 @@ class XClient:
         return [p for p in (people if isinstance(people, list) else [people]) if isinstance(p, dict)]
 
     async def create_tweet(self, text: str, *, reply_to_id: str = "",
-                           media_ids: list[str] | None = None) -> dict[str, Any]:
+                           media_ids: list[str] | None = None,
+                           quote_tweet_id: str = "") -> dict[str, Any]:
         body: dict[str, Any] = {"text": text}
         if reply_to_id:
             body["reply"] = {"in_reply_to_tweet_id": str(reply_to_id).strip()}
+        quote = str(quote_tweet_id or "").strip()
+        if quote:
+            body["quote_tweet_id"] = quote
         if media_ids:
             body["media"] = {"media_ids": [str(m) for m in media_ids]}
         data = await self._request(
@@ -571,6 +577,36 @@ class XClient:
         if not ident.isascii() or not ident.isdigit():
             raise XApiError("X accepted the request but did not return a valid tweet ID. Outcome unknown; do not resend.", outcome="unknown")
         return tweet
+
+    def _mentions_path(
+        self,
+        user_id: str,
+        *,
+        since_id: str = "",
+        start_time: str = "",
+        max_results: int = 25,
+        pagination_token: str = "",
+    ) -> str:
+        params = [
+            f"max_results={max(5, min(100, int(max_results)))}",
+            "tweet.fields=author_id,conversation_id,referenced_tweets,created_at,text,attachments,note_tweet,entities",
+            "expansions=author_id,referenced_tweets.id,referenced_tweets.id.author_id",
+            "user.fields=username,public_metrics",
+        ]
+        sid = str(since_id or "").strip()
+        if sid:
+            params.append(f"since_id={sid}")
+        start = str(start_time or "").strip()
+        if start:
+            from urllib.parse import quote
+
+            params.append(f"start_time={quote(start, safe='')}")
+        token = str(pagination_token or "").strip()
+        if token:
+            from urllib.parse import quote
+
+            params.append(f"pagination_token={quote(token, safe='')}")
+        return f"/2/users/{str(user_id).strip()}/mentions?" + "&".join(params)
 
     async def get_mentions(
         self,
@@ -591,25 +627,13 @@ class XClient:
         Read quota is the scarce resource: poll interval is operator config
         (``connectors.x.reply.poll_interval_s``), not a constant here.
         """
-        params = [
-            f"max_results={max(5, min(100, int(max_results)))}",
-            # entities: a pasted link's expanded URL, read instead of fetching
-            # the t.co redirect (mentions_fire._tweet_id_from_post).
-            "tweet.fields=author_id,conversation_id,referenced_tweets,created_at,text,attachments,note_tweet,entities",
-            "expansions=author_id,referenced_tweets.id,referenced_tweets.id.author_id",
-            "user.fields=username,public_metrics",
-        ]
-        sid = str(since_id or "").strip()
-        if sid:
-            params.append(f"since_id={sid}")
-        # RFC 3339, second granularity, inclusive. The poller's cursor: a
-        # time cannot be deleted, a since_id tweet can (mentions_fire).
-        start = str(start_time or "").strip()
-        if start:
-            from urllib.parse import quote
-
-            params.append(f"start_time={quote(start, safe='')}")
-        path = f"/2/users/{str(user_id).strip()}/mentions?" + "&".join(params)
+        # entities: a pasted link's expanded URL, read instead of fetching
+        # the t.co redirect (mentions_fire._tweet_id_from_post).
+        # RFC 3339 start_time is inclusive. The poller's cursor: a time
+        # cannot be deleted, a since_id tweet can (mentions_fire).
+        path = self._mentions_path(
+            user_id, since_id=since_id, start_time=start_time, max_results=max_results,
+        )
         data = await self._read_context(path, action="read_mentions")
         tweets = data.get("data")
         includes = data.get("includes")
@@ -617,6 +641,66 @@ class XClient:
             [self._canonical_post(t) for t in tweets] if isinstance(tweets, list) else [],
             self._canonical_includes(includes),
         )
+
+    async def read_mention_pages(
+        self,
+        user_id: str,
+        *,
+        start_time: str = "",
+        max_results: int = 100,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any], int]:
+        """Up to three pages of mentions. One read each.
+
+        Asks for 100 posts. If X refuses that page size, the first page is
+        read once more at 25. A later refusal is not retried here.
+
+        A next token is followed only when ``result_count`` equals the size
+        asked for. A short page is the end, even when X sends a token.
+        """
+        size = max(5, min(100, int(max_results)))
+        tweets: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        includes: dict[str, Any] = {}
+        token = ""
+        pages = 0
+        while pages < 3:
+            path = self._mentions_path(
+                user_id, start_time=start_time, max_results=size, pagination_token=token,
+            )
+            try:
+                data = await self._read_context(path, action="read_mentions")
+            except XApiError as exc:
+                if exc.status == 400 and size > 25 and pages == 0 and not token:
+                    size = 25
+                    continue
+                raise
+            pages += 1
+            page = data.get("data")
+            for post in page if isinstance(page, list) else []:
+                item = self._canonical_post(post)
+                ident = str(item.get("id") or "")
+                if not ident or ident in seen:
+                    continue
+                seen.add(ident)
+                tweets.append(item)
+            extra = self._canonical_includes(data.get("includes"))
+            for key, value in extra.items():
+                if isinstance(value, list):
+                    bucket = includes.get(key)
+                    if isinstance(bucket, list):
+                        bucket.extend(value)
+                    else:
+                        includes[key] = list(value)
+                elif key not in includes:
+                    includes[key] = value
+            meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+            token = str(meta.get("next_token") or meta.get("pagination_token") or "")
+            count = meta.get("result_count")
+            # A short page is the end. Live 2026-12-07: one old post, a token,
+            # then an empty second read every poll.
+            if not token or type(count) is not int or count != size:
+                break
+        return tweets, includes, pages
 
     async def get_tweet(self, tweet_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
         """``GET /2/tweets/:id`` — one tweet plus its author. Basic tier and up.
@@ -711,6 +795,13 @@ class XClient:
                 return posts
         raise XApiError("More posts than one check reads in that window; check on X.", outcome="unknown")
 
+    async def get_usage(self) -> dict[str, Any]:
+        """``GET /2/usage/tweets`` (``getUsage``). App auth. One local read."""
+        fields = "project_usage,project_cap,daily_project_usage,daily_client_app_usage,cap_reset_day"
+        return await self._request(
+            "GET", f"/2/usage/tweets?usage.fields={fields}", auth="app", audit_action="getUsage",
+        )
+
     async def get_media(self, tweet_id: str) -> list[dict[str, Any]]:
         """``GET /2/tweets/:id`` with its media expanded -- each attached
         photo, video or GIF (``type``, ``url``, ``variants``, ``duration_ms``),
@@ -773,6 +864,29 @@ class XClient:
         if isinstance(posts, list):
             result["tweets"] = [cls._canonical_post(post) for post in posts]
         return result
+
+    async def repost_post(self, user_id: str, tweet_id: str) -> str:
+        """``POST /2/users/:id/retweets``. Returns the source post id.
+
+        X answers ``retweeted: true`` and no new id. Anything else is an
+        unknown outcome: the caller does not send it again.
+        """
+        uid = str(user_id or "").strip()
+        tid = str(tweet_id or "").strip()
+        if not uid.isdigit() or not tid.isdigit():
+            raise XApiError("A repost needs the account id and the post id.", outcome="not_sent")
+        data = await self._request(
+            "POST", f"/2/users/{uid}/retweets",
+            json_body={"tweet_id": tid},
+            audit_action="repost", audit_tweet_id=tid,
+        )
+        result = data.get("data") or data
+        if not isinstance(result, dict) or result.get("retweeted") is not True:
+            raise XApiError(
+                "X did not confirm the repost. Outcome unknown; verify on X.",
+                outcome="unknown",
+            )
+        return tid
 
     async def delete_tweet(self, tweet_id: str) -> dict[str, Any]:
         tid = str(tweet_id).strip()

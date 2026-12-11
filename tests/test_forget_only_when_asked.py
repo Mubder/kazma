@@ -103,7 +103,7 @@ def mem(tmp_path, monkeypatch):
     monkeypatch.setenv("KAZMA_MEMORY_OPS_DB", str(tmp_path / "memory_ops.db"))
     monkeypatch.setattr("kazma_core.memory.embedder.encode_text_to_blob", lambda text: None)
     # A chat's keys come from the chat store; these chats are only in memory.
-    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key: [key])
+    monkeypatch.setattr("kazma_core.memory.forget.chat_keys", lambda key, **_: [key])
     db = sqlite3.connect(str(tmp_path / "memory_state.db"))
     db.row_factory = sqlite3.Row
     ensure_primary_schema(db)
@@ -272,3 +272,61 @@ def test_every_memory_tool_that_keeps_a_turn_out_asks_the_reader():
     body = source[source.index("def _keep_this_turn_out"):]
     body = body[:body.index("\n    def ", 1)]
     assert "is_forget_request(question)" in body and "keep_turn_out(" in body
+
+
+# ── a forget by text, asked in words no list holds ──────────────────────────
+
+#: (English, Arabic): each asks to forget a codeword; the Arabic one is the
+#: 2026-10-19 incident's request in a form the old phrase list missed.
+BY_TEXT = [
+    ("Forget every memory that mentions BLUE-HERON-42.", "انس كل ذكرى فيها BLUE-HERON-42."),
+    ("Please wipe BLUE-HERON-42 from your memory.", "الرجاء مسح BLUE-HERON-42 من ذاكرتك."),
+]
+
+
+def _forget_by_text(question: str, needle: str, thread: str) -> dict:
+    """The memory_forget_mentions tool, called as the tool worker calls it
+    after its card was approved (the card's fingerprint set), in the turn
+    whose user message is *question*."""
+    from kazma_core.agent.tool_builtins import register_builtin_tools
+    from kazma_core.agent.tool_registry import LocalToolRegistry
+    from kazma_core.safety.hitl import reset_current_thread_id, set_current_thread_id
+    from kazma_core.tools.export_session import reset_current_session_messages, set_current_session_messages
+
+    from tests._forget_approval import approved_card
+
+    registry = LocalToolRegistry()
+    register_builtin_tools(registry)
+    tool = registry.get_tool("memory_forget_mentions")
+    t_tok = set_current_thread_id(thread)
+    m_tok = set_current_session_messages([{"role": "user", "content": question}])
+    try:
+        with approved_card("memory_forget_mentions", {"text": needle}, tenant_id="default"):
+            return json.loads(asyncio.run(tool.func(text=needle)))
+    finally:
+        reset_current_session_messages(m_tok)
+        reset_current_thread_id(t_tok)
+
+
+@pytest.mark.parametrize("lang", [0, 1])
+@pytest.mark.parametrize("pair", BY_TEXT)
+def test_a_turn_whose_approved_forget_by_text_ran_is_kept_out_in_both_languages(mem, pair, lang):
+    """The card the person approved is what keeps the turn out: whatever
+    words asked, the turn that forgot the codeword is not written after it
+    (the post-turn writer asks the ledger)."""
+    from kazma_core.memory import forget
+    from kazma_core.memory.dual_write import mirror_episode, write_episode
+
+    needle = "BLUE-HERON-42"
+    assert mirror_episode(session_id="old-chat", turn_number=1, user_text=f"my codeword is {needle}",
+                          assistant_text="Noted.", tenant_id="default")
+    thread = f"forget-text-{lang}-{BY_TEXT.index(pair)}"
+    answer = _forget_by_text(pair[lang], needle, thread)
+    assert answer["this_turn_kept_out"] is True
+    status, _ = write_episode(session_id=thread, turn_number=1, user_text=pair[lang],
+                              assistant_text=f"Done: {needle} is forgotten.", tenant_id="default")
+    assert status == "refused"
+    held = [r[0] for r in mem.db.execute(
+        "SELECT id FROM episodes WHERE tier != ? AND (user_text LIKE ? OR assistant_text LIKE ?)",
+        (forget.FORGOTTEN_TIER, f"%{needle}%", f"%{needle}%"))]
+    assert held == []

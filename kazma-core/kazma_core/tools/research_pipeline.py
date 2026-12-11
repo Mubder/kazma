@@ -101,12 +101,9 @@ def _candidate_report_roots() -> list[Path]:
 def _owners_space_here() -> bool:
     """True before Spaces, and once enforced for work in the owner's space
     only (nothing bound is no one's)."""
-    from kazma_core.spaces.scope import OWNER_SPACE_ID, current_scope, spaces_enforced
+    from kazma_core.spaces.scope import in_owners_space
 
-    if not spaces_enforced():
-        return True
-    bound = current_scope()
-    return bound is not None and bound.space_id == OWNER_SPACE_ID
+    return in_owners_space()
 
 
 #: The papers index's key in the owner's space (and before Spaces).
@@ -453,7 +450,8 @@ async def _pipeline_preflight(progress_cb, log):
             research_readiness,
         )
 
-        ready = await call(research_readiness, probe_search=False)
+        # The preflight reads the stack's health and lists no crawl job.
+        ready = await call(research_readiness, probe_search=False, within=frozenset())
         if not isinstance(ready, dict) or type(ready.get('ready')) is not bool:
             raise ValueError('Invalid research readiness receipt')
         log.append(f"Preflight: {format_readiness_message(ready)}")
@@ -573,6 +571,7 @@ async def _run_research_pipeline(
 
     from kazma_core.tools.read_url import digest_research_file, save_url_extract
     from kazma_core.tools.research_synthesize import (
+        KazmaOutline,
         report_language,
         report_words,
         synthesize_from_digests,
@@ -883,7 +882,8 @@ async def _run_research_pipeline(
 
     # ── Stage 5: synthesize ───────────────────────────────────────────
     await _emit(progress_cb, "reduce", "Synthesizing multi-source analysis…")
-    outline = words["outline"]
+    # Kazma's own sections: an instruction to the synthesis, never fenced.
+    outline = KazmaOutline(words["outline"])
     synth_paths = digests
     synth_paths = digests + [(await call(_rel, out_dir / "claims-0.md"))]
     synthesis = await _job.effect('synthesis:0', {'paths': synth_paths}, lambda: synthesize_from_digests(

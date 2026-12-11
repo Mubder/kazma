@@ -69,7 +69,16 @@ Every surface shows
 `https://status.kazma.ai/v1/report`, the Kazma Watch Worker's
 `src/reports.js`: size-capped, rate-limited, D1, the owner told, listed behind
 Access at `/reports`), at most `MAX_PER_HOUR` an hour; anything it cannot send
-is saved in `<data dir>/problem_reports/` and the person told where. It is
+is saved in `<data dir>/problem_reports/` and the person told where. **A
+sent report says to whom** (2026-12-04: the web said "Sent" and the owner's
+report reached no one's email): `send` answers the inbox's `host` and
+whether it is Kazma's own (`developers`, `problem_report.destination`);
+`describe(result, lang)` and the dialog say "Sent to Kazma's developers
+(<host>)" or "Sent to <host>" from the catalog (`support.sent`,
+`support.sent_to`), in the language of the person's words for `kazma report`
+and `/report` (`language_of`); Settings -> System shows where reports go now
+(`settings.report_url_goes_<kind>`, one line per kind `destination` answers).
+Kazma Watch emails and pages each report with its link (§39). It is
 offered where something went wrong: a turn that failed or ended without an
 answer (`turn-header-report`), stuck or failed work (the Running work card),
 an error toast (its action), `/report` in the web chat (opens the dialog), and
@@ -77,7 +86,7 @@ an error toast (its action), `/report` in the web chat (opens the dialog), and
 not healthy, `REPORT_HINT`) name `kazma report`; the dialog's Save
 to file keeps the report shown. Gates:
 `tests/test_problem_report.py`, `tests/e2e/test_problem_report_browser.py`,
-`deploy/observer/test/reports.test.mjs`.
+`deploy/observer/test/reports.test.mjs`, `deploy/observer/test/report_inbox.test.mjs`.
 
 **`kazma uninstall` takes off what setup put on, and keeps data unless
 asked** (2026-11-14, REMAINING 2.5; `kazma_cli/uninstall.py`). One plan
@@ -336,19 +345,59 @@ loses; `scripts/embedder_compare.py`). The rules:
   (`_read_embedding_config`): the variable's with the variable's model (or,
   when no variable names one, kazma.yaml's), Settings' with Settings'; a save
   from the page clears Settings' own.
-- **Values set on bge-m3's similarity scale are read on the running
-  model's** through `embedder._SIMILARITY_SCALES` (one measured number a model;
-  1 for bge-m3 and any model not measured): topic drift
-  (`scaled_cosine_distance`), the entity merge (`scaled_unit_l2`) and the
-  roll-ups' bar floor (`scaled_similarity`). Recall's own values, the
-  Knowledge index's floors and the swarm router's margin are bge-m3's still.
+- **Values set on bge-m3's scale are read on the running model's**, each
+  through a number measured where it acts (1 for bge-m3 and any model not
+  measured): the entity merge (`scaled_unit_l2`) and the roll-ups' bar floor
+  (`scaled_similarity`) on the similarity scale (`embedder._SIMILARITY_SCALES`),
+  topic drift (`scaled_cosine_distance`) on its own (`embedder._DISTANCE_SCALES`:
+  the distance at which the model flags as many message pairs as bge-m3 does;
+  the similarity number over-corrected it, the 7c0449138 review). Recall's own
+  values, the Knowledge index's floors and the swarm router's margin are
+  bge-m3's still. **Every bar is found from the source**: a value between 0
+  and 1 named like a similarity or distance bar in a module that works with
+  embeddings is read through a scale helper (`SCALED`) or kept with its reason
+  (`KEPT`) in `tests/test_embedder_scale.py`; a new one fails until it is one
+  or the other.
+- **Setup asks once, every path, one paragraph** (the owner, 2026-12-02).
+  `kazma setup install --memory-model standard|light`
+  (`kazma_cli/memory_model_setup.py`), setup.cmd/setup.ps1 `-MemoryModel`,
+  setup.sh `--memory-model`, the Windows installer's page (`kazma.iss`,
+  `CreateMemoryPage`) and the /setup guide's step (the Settings picker,
+  `components/memory_model.html` + `static/js/memory_model.js`, shared) say
+  `embedding_profiles.EXPLANATION` with the measured figures and this PC's
+  suggestion (`SUGGESTIONS`), in English and Arabic: the catalog
+  (`setup.memory_model_explanation`, `settings.embedder_suggest_*`,
+  `settings.embedder_profile_<name>`) and the installer's Pascal
+  (`MemoryWords`, `MemoryFigures`, `LightBelowRamTenths`/`LightBelowCores`)
+  are held equal to the Python. Enter takes the suggestion; an install that
+  asks nothing keeps Standard unless the flag says Light (the installer's page
+  picks Standard when silent); a model chosen before
+  (`embedding_profiles.chosen_before`, decided from the plan the embedder
+  runs: a saved `embedding.model`, a `KAZMA_EMBED_*` variable that changes
+  what runs (`EMBED_VARIABLES`: model, remote provider or base URL, size, the
+  fleet switch with a key), a kazma.yaml embedding block other than the
+  shipped one (`auto` and `""` are local, a size the embedder cannot read is
+  its 1024), or memories
+  already embedded, `reembed.embedded_rows`; a remote embedder names no local
+  model to look for or download, and the meaning-search step plans none; the
+  page reads the same answer and says when it could not be read)
+  is kept and never replaced; a Custom install without meaning search is not
+  asked. The choice is kept by `keep_profile` (the page's own write,
+  `settings_manager.write_embedder_settings`), and the meaning-search part
+  downloads the model chosen, not bge-m3 by name.
 Gates: `tests/test_embedding_profiles.py` (profile -> settings, the
 suggestion with given hardware, the page's answer writes nothing, the wrong
 order refused, a row of another size rebuilt with the name-only filter as
 the control, old rows kept until rebuilt, the revision rule, the published
 figures read from the evidence), `tests/test_embedder_scale.py` (each of the
-three on both scales; a threshold read as it is as the negative control),
+three on both scales, the drift scale read from the evidence, the bars found
+from the source; a planted bar and a threshold read as it is as the negative
+controls), `tests/test_memory_model_setup.py` (the words in both languages,
+the catalog and the installer held to them with drifted copies as controls,
+the choice on each kind of run, chosen before, the install downloading the
+chosen model with the old plan as the control, each path's option),
 `tests/test_embedding_model_pinned.py` (the Light pin and number type; a load
 without `_load_kwargs` as the negative control),
-`tests/e2e/test_embedder_profiles_browser.py` (Settings, EN and AR).
+`tests/e2e/test_embedder_profiles_browser.py` (Settings, EN and AR),
+`tests/e2e/test_memory_model_setup_browser.py` (the guide's step, EN and AR).
 

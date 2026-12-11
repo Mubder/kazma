@@ -39,11 +39,14 @@
       patches = args.patches;
     }
     if (!patches || !patches.length) {
+      var text;
       try {
-        return '<pre>' + escapeHtml(JSON.stringify(args || {}, null, 2)) + '</pre>';
+        text = JSON.stringify(args || {}, null, 2);
       } catch (e) {
-        return '<pre>' + escapeHtml(String(args)) + '</pre>';
+        text = String(args);
       }
+      var shown = cardMarks(text);
+      return hiddenMarksNote(shown[1]) + '<pre>' + escapeHtml(shown[0]) + '</pre>';
     }
     // AUD-120: the count is said in its plural form, in the page's language
     // ("3 file(s):" was English on every page); the header is its own row.
@@ -66,10 +69,11 @@
         out.push('+ ' + ln);
       });
     });
-    return '<div class="hitl-diff" role="region" aria-label="' +
+    var marked = cardMarks(out.join('\n'));
+    return hiddenMarksNote(marked[1]) + '<div class="hitl-diff" role="region" aria-label="' +
       escapeHtml(t('dashboard.hitl_patch_preview', 'Patch preview')) + '">' +
       '<div class="hitl-diff-file">' + escapeHtml(header) + '</div>' +
-      out.join('\n').split('\n').map(function (ln) {
+      marked[0].split('\n').map(function (ln) {
         var cls = 'hitl-diff-ctx';
         if (/^\d+\.\s/.test(ln)) cls = 'hitl-diff-file';
         else if (/^(\+\+\+|---|@@|diff )/.test(ln)) cls = 'hitl-diff-meta';
@@ -85,6 +89,20 @@
   function receivedLoginLines(loginLines) {
     if (typeof loginLines !== 'string' || !loginLines) return null;
     return loginLines;
+  }
+
+  // A card's text with each character it would not draw, or would draw in
+  // another order (a right-to-left override), as a mark (KazmaBidi.
+  // markHidden): "rm -rf ~/<RLO>txt.sh" read "rm -rf ~/hs.txt" (2026-12).
+  function cardMarks(text) {
+    var kb = window.KazmaBidi;
+    return (kb && typeof kb.markHidden === 'function') ? kb.markHidden(text) : [String(text == null ? '' : text), 0];
+  }
+
+  function hiddenMarksNote(count) {
+    if (!count) return '';
+    return '<p class="hitl-hidden-marks" dir="auto">' + escapeHtml(t('chat.hitl_hidden_marks',
+      'The arguments hold invisible characters that can change how the text reads; each is shown as ⟨U+…⟩.')) + '</p>';
   }
 
   function t(key, fallback) {
@@ -121,6 +139,40 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  // A server's text, one block per line, each line taking its own direction
+  // (UI 1, "text follows its own language"). A text in both languages comes
+  // as one line per language (an approval's chat that went away, a card
+  // with no language): under one dir="auto" both lines took the first
+  // line's direction, and in an inline status they ran into one line (the
+  // delete-chat review, 2026-11-28).
+  function linesHtml(text) {
+    return String(text == null ? '' : text).split('\n').map(function (line) {
+      return '<span class="hitl-line" dir="auto" style="display:block">' + escapeHtml(line) + '</span>';
+    }).join('');
+  }
+
+  // The chat of a decision went away before it was carried out
+  // (/api/approve's 409 `chat_gone`, chat_runs_end.begin_drive): nothing
+  // ran. The panel said nothing and the card went away with the next
+  // refresh; now it says so, as the chat page does (a toast, and the card).
+  function chatGoneText(body) {
+    return String((body && body.error) || t('chat.decision_chat_gone',
+      'This chat is no longer available, so your answer was not carried out and nothing was run.'));
+  }
+
+  // A decision nothing ran for and the card is settled: its chat went away
+  // (`chat_gone`), or its person can no longer act in this space
+  // (`asker_left`: Kazma closed it as denied). The server's words say which.
+  function settledRefusal(status, body) {
+    return status === 409 && !!body && (body.reason === 'chat_gone' || body.reason === 'asker_left');
+  }
+
+  function sayChatGone(text) {
+    try {
+      if (typeof window.showToast === 'function') window.showToast(text, 'warning', 8000);
+    } catch (eGone) { /* the notice must never break the card */ }
   }
 
   function renderApprovals(pending) {
@@ -177,6 +229,7 @@
       if (toolName === 'undefined' || toolName === 'null') toolName = 'unknown';
       var message = item.message != null ? String(item.message) : '';
       if (message === 'undefined' || message === 'null') message = '';
+      var messageLines = message ? linesHtml(message) : '';
       message = escapeHtml(message);
       var rawArgs = item.arguments || item.args || {};
       var toolRaw = item.tool_name || item.tool || '';
@@ -205,9 +258,15 @@
         );
       }
 
+      // A forget by text is approved only where its every form is delivered and shown
+      // (the chat card, which sends the server's receipt): this panel draws none,
+      // so it offers Deny and says where to answer (the high review's L3).
+      var forgetCard = Array.isArray(item.card_notes) && item.card_notes.some(function (n) {
+        return n && (n.code === 'forget_mentions_forms' || n.code === 'forget_mentions_none');
+      });
       // Always-HITL tools (X ToU fail-safes) re-prompt even under YOLO —
       // hide the button so YOLO never reads as "approve once".
-      var yoloOk = item.yolo_allowed !== false;
+      var yoloOk = item.yolo_allowed !== false && !forgetCard;
       // An always-ask card names the public action it approves (header and
       // button, catalog chat.hitl_public_<tool>[_btn], the chat card's words):
       // live 2026-10-16 an x_post card was approved as part of reading.
@@ -231,19 +290,26 @@
           ? '    <span class="hitl-thread-id" title="thread">' + threadId + '</span>'
           : '') +
         '  </div>' +
-        (message ? '<div class="hitl-approval-message" dir="auto">' + message + '</div>' : '') +
+        (messageLines ? '<div class="hitl-approval-message">' + messageLines + '</div>' : '') +
         '  <div class="hitl-approval-args">' + argsHtml + '</div>' +
-        (yoloOk ? '' :
+        (yoloOk || forgetCard ? '' :
         '  <div class="hitl-approval-message" dir="auto" style="font-size:0.75rem;">' +
         escapeHtml(t('dashboard.hitl_always_note', 'This tool always requires approval — YOLO cannot skip it.')) +
         '</div>') +
+        (forgetCard
+          ? '  <div class="hitl-approval-message hitl-forget-in-chat" dir="auto">' +
+            escapeHtml(t('dashboard.hitl_forget_in_chat',
+              'This forgets memories for good: answer it in the chat, where its card shows every form it forgets.')) +
+            '</div>'
+          : '') +
         '  <div class="hitl-approval-actions">' +
+        (forgetCard ? '' :
         '    <button class="btn btn-sm btn-success hitl-approve-btn" data-thread-id="' + threadId + '" data-scope="once">' +
         '      ' + safeIcon('check') + ' ' + (publicButton ? escapeHtml(publicButton) : t('dashboard.hitl_once', 'Once')) +
-        '    </button>' +
+        '    </button>') +
         // An always-ask tool (X writes) takes a one-time approval only: no
         // "Allow tool" (it approved THIS call; the approve route refuses it).
-        (item.always_ask === true ? '' :
+        (item.always_ask === true || forgetCard ? '' :
         '    <button class="btn btn-sm btn-primary hitl-approve-tool-btn" data-thread-id="' + threadId + '" data-scope="tool" data-tool="' + toolName + '">' +
         '      ' + t('dashboard.hitl_allow_tool', 'Allow tool') +
         '    </button>') +
@@ -306,14 +372,22 @@
           // brings the card's options back.
           return r.json().catch(function () { return {}; }).then(function (body) {
             body = body || {};
+            if (settledRefusal(r.status, body)) {
+              var gone = chatGoneText(body);
+              if (act) act.innerHTML = '<span class="text-warning">' + linesHtml(gone) + '</span>';
+              sayChatGone(gone);
+              setTimeout(refreshPending, 4000);
+              return;
+            }
             if (r.status === 409 || body.reason === 'not_pending') { refreshPending(); return; }
             if (!r.ok || body.ok === false) {
               var why = String(body.error || body.reason || ('HTTP ' + r.status));
               if (act) act.innerHTML = '<span class="text-danger">' +
                 escapeHtml(t('chat.gate_failed_retry', 'Failed — retry')) +
-                '</span> <span translate="no">' + escapeHtml(why) + '</span>';
+                '</span> <span translate="no">' + linesHtml(why) + '</span>';
               return;
             }
+            announceAnswered(tid, gid, iid);
             refreshPending();
           });
         })
@@ -362,6 +436,34 @@
       });
       var body = {};
       try { body = await resp.json(); } catch (eParse) { body = {}; }
+      if (resp.status === 409 && body.reason === 'forget_not_shown') {
+        // Refused, not resolved: the card is still waiting for its asker in
+        // the chat. Say so here; never remove it as if it were answered.
+        if (statusEl) {
+          statusEl.innerHTML = linesHtml(String(body.error || t('dashboard.hitl_forget_in_chat',
+            'This forgets memories for good: answer it in the chat, where its card shows every form it forgets.')));
+          statusEl.className = 'hitl-approval-status hitl-status-error';
+          statusEl.style.display = 'inline-block';
+        }
+        buttons.forEach(function (b) { b.disabled = false; });
+        return;
+      }
+      if (settledRefusal(resp.status, body)) {
+        // Nothing ran and the card is settled: said here and in a toast,
+        // then the card leaves with the refresh.
+        var goneText = chatGoneText(body);
+        if (statusEl) {
+          statusEl.innerHTML = linesHtml(goneText);
+          statusEl.className = 'hitl-approval-status hitl-status-denied';
+          statusEl.style.display = 'inline-block';
+        }
+        sayChatGone(goneText);
+        setTimeout(function () {
+          if (card) card.remove();
+          refreshPending();
+        }, 4000);
+        return;
+      }
       if (resp.status === 409 || body.reason === 'not_pending') {
         if (body.running) {
           if (statusEl) {
@@ -383,7 +485,7 @@
         var errText = String(body.error || body.reason || ('HTTP ' + resp.status));
         if (statusEl) {
           statusEl.innerHTML =
-            (window.KazmaIcons ? KazmaIcons.span('alert') : '') + ' ' + escapeHtml(errText) +
+            (window.KazmaIcons ? KazmaIcons.span('alert') : '') + ' ' + linesHtml(errText) +
             ' <a href="#" class="hitl-dismiss-link" style="margin-inline-start:8px;color:var(--danger);text-decoration:underline;">' +
             t('dashboard.hitl_dismiss', 'Dismiss') + '</a>';
           statusEl.className = 'hitl-approval-status hitl-status-error';
@@ -400,6 +502,9 @@
         buttons.forEach(function (b) { b.disabled = false; });
         return;
       }
+      // Answered: every other surface showing this card waiting (the bell,
+      // the chat, another tab) hears it now, not at its next poll (2026-12).
+      announceAnswered(threadId, gateId, interruptId);
       if (statusEl) {
         statusEl.textContent = approve
           ? t('dashboard.hitl_approved', 'Approved — running')
@@ -438,9 +543,25 @@
   // every resolved gate still fetched /api/pending-approvals from whatever
   // page was open (audit 2026-10-26 AUD-030).
   var _pageListeners = new AbortController();
+  // A card answered on this panel, said to the rest of the page and to the
+  // other tabs of this browser (the event chat.js sends for its own cards).
+  // The panel itself keeps the answered card a moment, saying what was done.
+  function announceAnswered(threadId, gateId, interruptId) {
+    try {
+      window.dispatchEvent(new CustomEvent('kazma:hitl-resolved', { detail: {
+        thread_id: threadId || '', gate_id: gateId || '', interrupt_id: interruptId || '',
+        source: 'approvals-panel',
+      } }));
+    } catch (eEv) { /* no CustomEvent: the other surfaces catch up at their poll */ }
+    try {
+      localStorage.setItem('kazma:hitl-resolved', String(Date.now()));
+    } catch (eLs) { /* blocked storage: this tab only */ }
+  }
+
   function _bindHitlResolvedRefresh() {
     var opts = { signal: _pageListeners.signal };
-    window.addEventListener('kazma:hitl-resolved', function () {
+    window.addEventListener('kazma:hitl-resolved', function (ev) {
+      if (ev && ev.detail && ev.detail.source === 'approvals-panel') return;
       refreshPending();
     }, opts);
     window.addEventListener('storage', function (ev) {

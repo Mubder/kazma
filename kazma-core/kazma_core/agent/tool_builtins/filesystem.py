@@ -276,6 +276,7 @@ def _request_path_access_sync(path: str, mode: str, scope: str, label: str) -> s
     """``request_path_access``'s body: stores read and written, so it runs in a thread."""
     from kazma_core.safety.hitl import get_current_thread_id
     from kazma_core.workspace.path_grants import (
+        grant_refusal,
         grant_session_path,
         list_durable_roots,
         set_durable_roots,
@@ -284,6 +285,19 @@ def _request_path_access_sync(path: str, mode: str, scope: str, label: str) -> s
 
     if not path or not str(path).strip():
         raise RefusedBeforeEffect("Error: path is required.")
+    # Outside the owner's own space no grant opens anything (the file tools
+    # work in the space's own folder), and a durable one was written into the
+    # owner's install-wide list (2026-12).
+    from kazma_core.workspace.path_grants import machine_folders_refusal
+
+    elsewhere = machine_folders_refusal()
+    if elsewhere:
+        raise RefusedBeforeEffect(f"Error: {elsewhere}. No folder grant is made here; tell the user.")
+    # Kazma's own folders: no grant, and no card (asked before it too,
+    # safety.call_preflight; live 2026-12-06).
+    refused = grant_refusal(str(path), str(mode))
+    if refused:
+        raise RefusedBeforeEffect(f"Error: {refused}")
     mode_n = "write" if str(mode).lower() in ("write", "rw", "readwrite") else "read"
     scope_n = "durable" if str(scope).lower() in ("durable", "permanent", "always") else "session"
     # Resolved once, here, the way every file tool resolves it -- so the
@@ -772,7 +786,11 @@ def register_filesystem_tools(registry: Any) -> None:
                 raise RefusedBeforeEffect("Error: this web chat has no conversation to share the file into.")
             try:
                 shared = await asyncio.to_thread(share_file, p, thread_id=thread)
-            except (OSError, ValueError) as exc:
+            except ValueError as exc:
+                # Refused before the copy (no chat, too large, the space's
+                # disk limit -- share_file's ValueError): nothing was shared.
+                raise RefusedBeforeEffect(f"Error sharing file: {exc}") from exc
+            except OSError as exc:
                 return f"Error sharing file: {exc}"
             return (
                 f"File shared in this chat: {shared.name} ({max(1, shared.size // 1024)} KB). "

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
+import sqlite3
 import time
 from typing import Any
 
@@ -88,19 +90,9 @@ _PROPOSAL_PUBLISH_FALLBACK = frozenset(
 def _last_user_text(state: SupervisorState) -> str:
     """Most recent user message text (the commitment gate anchors relative
     phrases to it). Returns '' if none — the gate then degrades to audit-only."""
-    msgs = state.get("messages") or []
-    for m in reversed(msgs):
-        if not isinstance(m, dict) or m.get("role") != "user":
-            continue
-        c = m.get("content")
-        if isinstance(c, str):
-            return c
-        if isinstance(c, list):  # multimodal parts
-            return " ".join(
-                str(p.get("text", "")) for p in c
-                if isinstance(p, dict) and p.get("type") == "text"
-            )
-    return ""
+    from kazma_core.agent.plan_fence import latest_person_text
+
+    return latest_person_text(state.get("messages") or [])
 
 
 def _severed_by_truncation(tc: PendingToolCall, truncated: bool) -> bool:
@@ -257,11 +249,15 @@ def _commitment_resolve_gate(
     pending: list[PendingToolCall],
     *,
     allow_interrupt: bool = True,
+    asked: list[int] | None = None,
 ) -> tuple[list[PendingToolCall], list[ToolResult]]:
     """Phase 2.5 (SRP): the semantic commitment gate, extracted from
     tool_worker_node for independent testing + cleaner separation of policy
     (resolve) from execution. Runs authorize_effect per semantic tool, rewrites
     args, holds clarify/confirm (interrupt()), blocks deny.
+
+    *asked* counts the interrupts it makes (``asked[0]``): the step reads
+    the answer to its approval card at the next index (``_card_answer``).
     """
     from langgraph.types import interrupt  # not imported at module level
     semantic_blocked: list[ToolResult] = []
@@ -533,6 +529,8 @@ def _commitment_resolve_gate(
             }
             # Who answers it (Spaces S2-05): this function runs in a thread.
             _sem_payload.update(_whose_card(_tc["name"] for _tc, _ in semantic_hold))
+            if asked is not None:
+                asked[0] += 1
             _sem_choice = interrupt(_sem_payload)
             _choice_map = (_sem_choice if isinstance(_sem_choice, dict)
                            else {str(semantic_hold[0][0].get("id") or ""): _sem_choice})
@@ -683,6 +681,132 @@ def _tc_is_git_write(tc: "PendingToolCall") -> bool:
         return False
 
 
+#: How many times a forget by text's card is shown again when the memory
+#: changed between the card and its approval.
+_FORGET_ASKS_AGAIN = 3
+
+
+async def _forget_card_note(tc: Any) -> dict[str, Any] | None:
+    """What a forget by text would forget, before it is approved: every form
+    with its count and references to its examples, and the fingerprint an
+    approval approves (``memory.forget_by_text``). None when it cannot be
+    read: the card goes on without it, and the tool then forgets nothing."""
+    from kazma_core.memory.forget import forget_mentions_note
+    from kazma_core.safety.hitl import get_current_tenant_id
+
+    try:
+        return await asyncio.to_thread(  # the memory database
+            forget_mentions_note, tc.get("arguments") or {}, tenant_id=get_current_tenant_id())
+    except (RuntimeError, ValueError, OSError, sqlite3.Error):
+        # No space bound, the members unreadable, the file gone.
+        logger.warning("[hitl] could not preview a forget by text for its card", exc_info=True)
+        return None
+
+
+def _forget_changed(approval: Any, fingerprints: dict[str, str]) -> bool:
+    """Whether a forget by text in this batch reaches other rows (or forms)
+    than the card the person approved: the fingerprint the resume carries
+    (``commitment.resume``, from the card) against the one made now."""
+    if not fingerprints:
+        return False
+    shown = approval.get("forget_fp") if isinstance(approval, dict) else None
+    shown = shown if isinstance(shown, dict) else {}
+    return any(str(shown.get(call) or "") != fp for call, fp in fingerprints.items())
+
+
+def _approved_forget(tc: Any, approval: Any) -> Any:
+    """Within: the fingerprint approved for this forget by text
+    (``forget.APPROVED_FORGET``, read by the tool); nothing for another call."""
+    if str(tc.get("name") or "") != "memory_forget_mentions":
+        return contextlib.nullcontext()
+    from kazma_core.memory.forget import APPROVED_FORGET
+
+    shown = approval.get("forget_fp") if isinstance(approval, dict) else None
+    approved = str((shown or {}).get(str(tc.get("id") or "")) or "") if isinstance(shown, dict) else ""
+
+    @contextlib.contextmanager
+    def bound() -> Any:
+        token = APPROVED_FORGET.set(approved or None)
+        try:
+            yield
+        finally:
+            APPROVED_FORGET.reset(token)
+
+    return bound()
+
+
+# ── An answered card decides the calls it showed ──────────────────────────
+#
+# A resume runs the step again from its start, and LangGraph hands the
+# person's answer to the step's next interrupt(). The step used to classify
+# its calls again first: a standing approval made while the card waited (a
+# /yolo in that chat, an "allow this tool" answer naming other calls of the
+# card) moved the call to the calls that run unasked, interrupt() was never
+# reached, and a Deny -- or the watchdog's expiry -- was never read: the call
+# ran and the record said "denied" (2026-12). The answer is read first now,
+# and it decides every call its card showed.
+
+
+def _card_answer(asked: int) -> dict[str, Any] | None:
+    """The answer a person gave to this step's approval card, when the step
+    runs again to carry it out; None on a first run, outside a graph run, or
+    when what waits is not a security card's answer (a semantic choice).
+
+    Read without taking it: the ``interrupt()`` below takes it. *asked* is
+    how many interrupts this run of the step has made before (the semantic
+    gate's): the answer for the next one is LangGraph's resume value at that
+    index, or the one sent unkeyed.
+    """
+    try:
+        from langgraph.config import get_config
+
+        configurable = get_config().get("configurable") or {}
+    except RuntimeError:  # not inside a graph run
+        return None
+    try:
+        from langgraph._internal._constants import CONFIG_KEY_SCRATCHPAD as _PAD_KEY
+    except ImportError:  # pragma: no cover - the key's name in langgraph 1.x
+        _PAD_KEY = "__pregel_scratchpad"  # noqa: N806 - LangGraph's constant
+    pad = configurable.get(_PAD_KEY)
+    if pad is None:
+        return None
+    resumed = list(getattr(pad, "resume", None) or [])
+    if asked < len(resumed):
+        value = resumed[asked]
+    else:
+        peek = getattr(pad, "get_null_resume", None)
+        value = peek(False) if callable(peek) else None
+    return value if isinstance(value, dict) and "approved" in value else None
+
+
+def _calls_answered(answer: dict[str, Any] | None) -> set[str] | None:
+    """The call ids the answered card showed (``commitment.resume`` carries
+    them from the card); None when the answer does not name them (an older
+    build's, a resume built by hand), and the floor decides which calls the
+    card held."""
+    calls = answer.get("calls") if isinstance(answer, dict) else None
+    if not isinstance(calls, list) or not calls:
+        return None
+    return {str(c) for c in calls if str(c or "")}
+
+
+def _not_on_the_card(tc: PendingToolCall) -> ToolResult:
+    """A call that asks now but was not on the card the person answered:
+    the answer is not about it, so nothing runs and the model may ask."""
+    return ToolResult(
+        tool_call_id=str(tc.get("id") or ""),
+        name=str(tc.get("name") or ""),
+        content=(
+            f"Tool '{tc.get('name')}' was not on the approval card the user answered, so it was "
+            "not run. Call it again and the user will be asked about it."
+        ),
+        is_error=True,
+        duration_ms=0.0,
+        outcome="policy",
+        refused=True,
+    )
+
+
 async def tool_worker_node(
     state: SupervisorState,
     *,
@@ -712,6 +836,9 @@ async def tool_worker_node(
     hold_to_own_keys(state)
     from kazma_core.safety.unasked import BY_YOLO, note_ran_without_asking
 
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled as _tw_rt_fn
+
+    _tw_rt_on = await asyncio.to_thread(_tw_rt_fn)
     pending = state.get("tool_calls_pending", [])
     if not pending:
         logger.warning("[ToolWorker] No pending tool calls — routing back")
@@ -741,8 +868,12 @@ async def tool_worker_node(
             }
             for tr in results
         ]
+        _iter_now = int(state.get("iteration", 0) or 0)
+        _ts_now = time.time()
         cumulative = dict(state.get("tool_results", {}))
         for tr in results:
+            tr.setdefault("iteration", _iter_now)
+            tr.setdefault("completed_at", _ts_now)
             cumulative[tr["tool_call_id"]] = tr
 
         return {
@@ -753,6 +884,7 @@ async def tool_worker_node(
             "consecutive_tool_failures": state.get("consecutive_tool_failures", 3),
             "circuit_breaker_tripped": True,
             "next_node": NodeName.RESPOND,
+            **({"exit_cause": "breaker"} if _tw_rt_on else {}),
         }
 
     logger.info("[ToolWorker] Executing %d tool calls", len(pending))
@@ -762,6 +894,12 @@ async def tool_worker_node(
     # any non-allowlisted tool is blocked here too.
     constraint_blocked_results: list[ToolResult] = []
     _hc_list = list(state.get("hard_constraints") or [])
+    from kazma_core.agent.task_plan_tool import (
+        reset_current_task_iteration,
+        set_current_task_iteration,
+    )
+
+    _iter_tok = set_current_task_iteration(int(state.get("iteration", 0) or 0))
     try:
         from kazma_core.agent.turn_input import (
             is_tool_allowed_under_constraints,
@@ -797,6 +935,12 @@ async def tool_worker_node(
             allowed: list[PendingToolCall] = []
             for tc in pending:
                 name = str(tc.get("name") or "")
+                # Spec section 13: when the long-task runtime is on, task_plan stays
+                # allowed under read_only/audit_only so the model can record the plan
+                # and TASK_CHECK can ask the read-only conflict question.
+                if _tw_rt_on and name == "task_plan":
+                    allowed.append(tc)
+                    continue
                 if not is_tool_allowed_under_constraints(name, _hc_list):
                     constraint_blocked_results.append(
                         ToolResult(
@@ -874,6 +1018,13 @@ async def tool_worker_node(
 
     session_messages = [_normalize_msg(m) for m in state.get("messages", [])]
     _messages_token = set_current_session_messages(session_messages)
+    # The model whose call asked for these tools (the name the reply's footer
+    # shows), for a tool that tells the turn which model it is on
+    # (runtime/running_model). context_info read the install's default and a
+    # chat on a local model answered "deepseek-flash" (live 2026-12-02).
+    from kazma_core.runtime.turn_model import bind_answered_model, reset_answered_model
+
+    _answered_token = bind_answered_model(state.get("last_model"))
     # The running turn, for save_proposal's stamp and the outbound resolver:
     # a draft is never published in the turn that wrote it (2026-10-16).
     from kazma_core.safety.commitment.proposals import bind_turn, reset_turn
@@ -968,8 +1119,9 @@ async def tool_worker_node(
         # interrupt(), which reads the node's config from the context
         # to_thread copies -- the way a sync node's interrupt runs in a
         # worker thread -- and its GraphInterrupt propagates through the await.
+        _asked = [0]  # the interrupts this run made before the approval card
         pending, semantic_blocked = await asyncio.to_thread(
-            _commitment_resolve_gate, state, pending, allow_interrupt=allow_interrupt
+            _commitment_resolve_gate, state, pending, allow_interrupt=allow_interrupt, asked=_asked
         )
         semantic_blocked = [*preflight_refused, *semantic_blocked]
 
@@ -1049,6 +1201,28 @@ async def tool_worker_node(
 
             return tc["name"] in _ALWAYS or _tc_is_git_write(tc) or str(tc.get("id") or "") in _tainted
 
+        # A card this step showed, answered: its answer decides every call
+        # the card showed, before -- and whatever -- the classification below
+        # says now (a standing approval made while it waited never answers
+        # it; 2026-12). The calls are the ones the answer names
+        # (``commitment.resume``), else every call the floor cards.
+        _answer = _card_answer(_asked[0]) if hitl_config is not None and allow_interrupt else None
+        _named = _calls_answered(_answer)
+        _on_card: set[str] = set()
+        if _answer is not None and _named is not None:
+            _on_card = {str(tc.get("id") or "") for tc in pending} & _named
+        elif _answer is not None:
+            from kazma_core.safety.hitl import approval_floor
+
+            def _floor() -> set[str]:
+                return {
+                    str(tc.get("id") or "") for tc in pending
+                    if _always_asks(tc) or approval_floor(tc["name"], hitl_config or {})
+                    or fetch_needs_card(tc["name"], tc.get("arguments") or {}, _seen, _user_text)
+                }
+
+            _on_card = await asyncio.to_thread(_floor)  # settings reads
+
         # What this step's calls were written after: a task a call starts
         # (a sub-agent, a swarm task, a scheduled task) carries it.
         _turn_seen = _seen.copy()
@@ -1069,7 +1243,9 @@ async def tool_worker_node(
             # The approval floor and the tool grants are settings reads (audit 2026-10-26 AUD-111).
             _needs_card = await asyncio.to_thread(_split)
             for tc, (_card, _unasked_by, _host, _host_by) in zip(pending, _needs_card):
-                if _card or _tc_is_git_write(tc) or str(tc.get("id") or "") in _tainted:
+                if str(tc.get("id") or "") in _on_card:
+                    danger_tools.append(tc)
+                elif _card or _tc_is_git_write(tc) or str(tc.get("id") or "") in _tainted:
                     danger_tools.append(tc)
                 elif _host and not _host_by:
                     danger_tools.append(tc)
@@ -1087,10 +1263,17 @@ async def tool_worker_node(
                         )
         else:
             for tc in pending:
-                if _always_asks(tc):
+                if _always_asks(tc) or str(tc.get("id") or "") in _on_card:
                     danger_tools.append(tc)
                 else:
                     safe_tools.append(tc)
+        if _named is not None:
+            # A call that asks now but was not on the answered card: the
+            # answer is not about it (an Approve never covers a call it did
+            # not show). Refused; called again, it gets its own card.
+            semantic_blocked.extend(
+                _not_on_the_card(tc) for tc in danger_tools if str(tc.get("id") or "") not in _on_card)
+            danger_tools = [tc for tc in danger_tools if str(tc.get("id") or "") in _on_card]
 
         async def _exec_one(tc: PendingToolCall) -> ToolResult:
             start = time.monotonic()
@@ -1184,20 +1367,28 @@ async def tool_worker_node(
             except Exception:
                 _activity = None
             try:
+                from kazma_core.agent.supervisor_watchdog import heartbeat_ticker
                 from kazma_core.agent.tool_registry import _graph_hitl_gate_ctx, call_authority
+                from kazma_core.bounded_cancel import wait_for_bounded
 
                 # A task this call starts (a sub-agent, a swarm task, a
                 # scheduled task) carries what the turn had read
                 # (safety.outside_text_fetch.delegation_state).
                 with (call_authority(_graph_hitl_gate_ctx, tc["name"]) if _hitl_active
                       else contextlib.nullcontext()), turn_scope(_turn_seen, _user_text):
-                    if _tool_timeout and _tool_timeout > 0:
-                        result = await asyncio.wait_for(
-                            execute_effect(tool_executor, state, tc, _args),
-                            timeout=_tool_timeout,
-                        )
-                    else:
-                        result = await execute_effect(tool_executor, state, tc, _args)
+                    async with heartbeat_ticker(
+                        str(state.get("thread_id") or ""),
+                        f"tool:{tc['name']}",
+                        deadline_s=_tool_timeout,
+                    ):
+                        if _tool_timeout and _tool_timeout > 0:
+                            result = await wait_for_bounded(
+                                execute_effect(tool_executor, state, tc, _args),
+                                timeout=_tool_timeout,
+                                what=f"tool {tc['name']}",
+                            )
+                        else:
+                            result = await execute_effect(tool_executor, state, tc, _args)
             except (EffectUncertain, asyncio.TimeoutError) as exc:
                 duration_ms = (time.monotonic() - start) * 1000
                 uncertain_effect = isinstance(exc, EffectUncertain)
@@ -1396,7 +1587,9 @@ async def tool_worker_node(
         # it would without YOLO. It was refused here as a disabled gate,
         # telling the model to "re-enable safety.hitl.enabled" (2026-11-01).
         _yolo_window = bool(hitl_config) and bool(hitl_config.get("yolo"))
-        if danger_tools and not (_hitl_active or _yolo_window):
+        # An answered card's calls are decided by the answer, even when the
+        # gate was turned off while it waited.
+        if danger_tools and not (_hitl_active or _yolo_window or _answer is not None):
             for tc in danger_tools:
                 results.append(ToolResult(
                     tool_call_id=str(tc.get("id") or ""),
@@ -1423,6 +1616,14 @@ async def tool_worker_node(
                 _args = tc.get("arguments") or {}
                 item = {"id": tc.get("id"), "name": tc["name"], "args": _args}
                 _lines = approval_text(str(tc.get("name") or ""), _args)
+                if not _lines:
+                    # An irreversible X call whose arguments are only an id.
+                    # The records are SQLite and the one read is the network:
+                    # off the loop (2026-12-07: the card showed the id alone).
+                    from kazma_core.x_api.irreversible_card import describe_x_card
+
+                    _lines = await asyncio.to_thread(
+                        describe_x_card, str(tc.get("name") or ""), _args)
                 if _lines:
                     item["login_lines"] = _lines
                 tools_payload.append(item)
@@ -1578,6 +1779,9 @@ async def tool_worker_node(
             from kazma_core.safety.git_repo_programs import git_card_note
 
             _card_notes: list[dict[str, Any]] = []
+            # Each forget by text's fingerprint, by call: what its card shows
+            # (forget_by_text.fingerprint). "" when no card could show it.
+            _forget_fps: dict[str, str] = {}
             for _tc in danger_tools:
                 _host = _outside_hosts.get(str(_tc.get("id") or ""))
                 if _host:
@@ -1588,9 +1792,23 @@ async def tool_worker_node(
                 _git_note = await git_card_note(str(_tc.get("name") or ""), _tc.get("arguments") or {})
                 if _git_note:
                     _card_notes.append(_git_note)
+                if str(_tc.get("name") or "") == "memory_forget_mentions":
+                    _forget_note = await _forget_card_note(_tc)
+                    _forget_fps[str(_tc.get("id") or "")] = str((_forget_note or {}).get("fp") or "")
+                    if _forget_note:
+                        _card_notes.append({**_forget_note, "call": str(_tc.get("id") or "")})
+            from kazma_core.x_api.readd_warning import readd_delete_note
+
+            _readd = readd_delete_note(state.get("messages"), danger_tools)
+            if _readd:
+                _card_notes.append(_readd)
             approval_input = {
                 "type": "hitl_approval",
                 "kind": "security",  # self-describing (§4.3): every payload carries kind
+                # Early in the payload: the approval record cuts a long one
+                # (hitl_gates._PAYLOAD_MAX), and this is what an approval of
+                # a forget by text approves.
+                **({"forget_fp": _forget_fps} if _forget_fps else {}),
                 "tool": primary_tool,
                 "args": primary_args,
                 "tools": tools_payload,
@@ -1622,12 +1840,16 @@ async def tool_worker_node(
 
             # Defense-in-depth: requires_approval() already filtered YOLO/grants
             # when splitting safe/danger above. Re-check here in case grants
-            # were applied mid-turn (e.g. YOLO enabled just before resume).
-            from kazma_core.safety.yolo import is_yolo_active
+            # were applied mid-turn (e.g. YOLO enabled just before resume) --
+            # never over a card already answered: its answer decides it, and
+            # a window opened while it waited is no answer to it (2026-12).
+            # The window holds only as hitl.yolo_holds says (N4: approvers).
+            from kazma_core.safety.hitl import yolo_holds
 
             current_thread = get_current_thread_id() or state.get("thread_id") or ""
             _always = [tc for tc in danger_tools if _always_asks(tc)]
-            if current_thread and not _always and await asyncio.to_thread(is_yolo_active, str(current_thread)):
+            if (current_thread and not _always and _answer is None
+                    and await asyncio.to_thread(yolo_holds, str(current_thread))):
                 for tc in danger_tools:
                     note_ran_without_asking(tc["name"], str(current_thread), BY_YOLO)
                 approved = True
@@ -1639,6 +1861,20 @@ async def tool_worker_node(
                 approval = interrupt(approval_input)
                 approval_mode = "human"
                 approved = isinstance(approval, dict) and approval.get("approved", False)
+                # A forget by text runs what its card showed (the recall
+                # fixes' review, H4): the card was made again above, on
+                # resume. When what its forms reach changed since the card
+                # the person approved, it asks again with the card as it is
+                # now; a memory that keeps changing is not forgotten.
+                _asked_again = 0
+                while approved and _forget_changed(approval, _forget_fps) and _asked_again < _FORGET_ASKS_AGAIN:
+                    _asked_again += 1
+                    approval = interrupt(approval_input)
+                    approved = isinstance(approval, dict) and approval.get("approved", False)
+                if approved and _forget_changed(approval, _forget_fps):
+                    approved = False
+                    approval = {"approved": False,
+                                "reason": "memory kept changing while the forget's card was shown"}
             # Optional selective ids; None/missing → all tools in the batch.
             if isinstance(approval, dict):
                 raw_ids = approval.get("approved_ids")
@@ -1687,8 +1923,9 @@ async def tool_worker_node(
                 allow = approved and (approved_ids is None or tc_id in approved_ids)
                 if allow:
                     logger.info("[ToolWorker] HITL approved: %s", tc["name"])
-                    # The approval covers this call, not the work it starts.
-                    with call_authority(_hitl_approved_ctx, tc["name"]):
+                    # The approval covers this call, not the work it starts;
+                    # a forget by text carries the fingerprint approved for it.
+                    with call_authority(_hitl_approved_ctx, tc["name"]), _approved_forget(tc, approval):
                         results.append(await _exec_one(tc))
                 else:
                     logger.info("[ToolWorker] HITL denied: %s", tc["name"])
@@ -1856,7 +2093,13 @@ async def tool_worker_node(
 
         # Soft research-depth gate + R4 pipeline prefer (nudge once each)
         try:
+            # Imported under another name: a bare `_last_user_text` here would
+            # make the module's own helper of that name local to this whole
+            # function, and every earlier use of it would fail (ruff F823).
             from kazma_core.agent.research_policy import (
+                _last_user_text as _asked_text,
+                is_research_intent,
+                research_on_here,
                 should_nudge_more_sources,
                 should_prefer_pipeline,
             )
@@ -1864,16 +2107,21 @@ async def tool_worker_node(
             already = bool(state.get("_research_depth_nudged"))
             already_pipe = bool(state.get("_research_pipeline_nudged"))
             turn_tools = [str(tc.get("name") or "") for tc in (safe_tools + danger_tools)]
+            # Neither nudge for a person whose Research is off: "more sources"
+            # by hand is the stand-in the feature-off note forbids (M3). One
+            # identity read, off the loop, only for a research request.
+            research_on = bool(is_research_intent(_asked_text(messages))) and await asyncio.to_thread(
+                research_on_here)
             # Prefer pipeline first when deep intent + manual tools
             pipe_nudge = should_prefer_pipeline(
-                messages, turn_tools, already_nudged=already_pipe
+                messages, turn_tools, research_on=research_on, already_nudged=already_pipe
             )
             if pipe_nudge:
                 tool_messages.append({"role": "system", "content": pipe_nudge})
                 state = {**state, "_research_pipeline_nudged": True}
             else:
                 nudge = should_nudge_more_sources(
-                    messages, turn_tools, already_nudged=already
+                    messages, turn_tools, research_on=research_on, already_nudged=already
                 )
                 if nudge:
                     tool_messages.append({"role": "system", "content": nudge})
@@ -1886,12 +2134,26 @@ async def tool_worker_node(
         # the thread's whole life (memory + checkpoint bloat on long
         # mission threads). dict order ≈ insertion order, so the tail is
         # the newest entries.
+        _iter_now = int(state.get("iteration", 0) or 0)
+        _ts_now = time.time()
         cumulative = dict(state.get("tool_results", {}))
         for tr in results:
+            tr["iteration"] = _iter_now
+            tr["completed_at"] = _ts_now
             cumulative[tr["tool_call_id"]] = tr
         if len(cumulative) > 200:
             cumulative = dict(list(cumulative.items())[-200:])
 
+        def _is_task_plan_claim(tr_obj: Any) -> bool:
+            if not isinstance(tr_obj, dict) or tr_obj.get("name") != "task_plan" or tr_obj.get("is_error"):
+                return False
+            try:
+                parsed = json.loads(str(tr_obj.get("content") or ""))
+                return isinstance(parsed, dict) and parsed.get("claim_recorded") is True
+            except (TypeError, ValueError):
+                return False
+
+        _claim_recorded_now = any(_is_task_plan_claim(tr) for tr in results)
         out: dict[str, Any] = {
             "messages": messages + tool_messages,
             "tool_calls_pending": [],  # all consumed
@@ -1906,12 +2168,25 @@ async def tool_worker_node(
             "outside_text": _seen.as_state(),
             # If the breaker just tripped or max consecutive failures hit, force RESPOND
             "next_node": NodeName.RESPOND if (breaker_tripped_now or consecutive_failures >= 3 or _terminal_now) else NodeName.SUPERVISOR,
+            **(
+                {
+                    "exit_cause": (
+                        "breaker"
+                        if (breaker_tripped_now or consecutive_failures >= 3)
+                        else ("terminal" if _terminal_now else ("claim_check" if _claim_recorded_now else ""))
+                    )
+                }
+                if _tw_rt_on
+                else {}
+            ),
         }
         if state.get("turn_failed"):
             out["turn_failed"] = True
             out["error_message"] = state.get("error_message") or "⚠️ A tool effect needs reconciliation."
             out["messages"].append({"role": "assistant", "content": out["error_message"]})
             out["next_node"] = NodeName.RESPOND
+            if _tw_rt_on:
+                out["exit_cause"] = "failed"
         if state.get("_research_depth_nudged"):
             out["_research_depth_nudged"] = True
         if state.get("_research_pipeline_nudged"):
@@ -1930,6 +2205,7 @@ async def tool_worker_node(
         # Always restore prior ContextVar values, even if a tool raised or
         # the graph was interrupted by HITL.
         reset_current_session_messages(_messages_token)
+        reset_answered_model(_answered_token)
         reset_turn(_proposal_turn_token)
         if _state_tid_token is not None:
             reset_current_thread_id(_state_tid_token)
@@ -1937,6 +2213,7 @@ async def tool_worker_node(
         if _delivery_token is not None:
             reset_current_delivery_target(_delivery_token)
         reset_current_platform(_platform_token)
+        reset_current_task_iteration(_iter_tok)
         try:
             if _turn_tok_tw is not None:
                 from kazma_core.agent.turn_input import reset_active_turn_context

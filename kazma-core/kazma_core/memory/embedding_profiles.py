@@ -35,6 +35,7 @@ import os
 import platform
 import shutil
 import sys
+import threading
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -44,13 +45,23 @@ from kazma_core.memory.embedder import DEFAULT_DIM, DEFAULT_MODEL, LIGHT_DIM, LI
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "CHANGE_LATER",
+    "EXPLANATION",
+    "GB",
     "LIGHT_BELOW_CORES",
     "LIGHT_BELOW_RAM_GB",
+    "NAMES",
     "PROFILES",
+    "SUGGESTIONS",
+    "ChosenBefore",
     "EmbeddingProfile",
     "Hardware",
+    "chosen_before",
     "describe_profiles",
+    "explanation",
     "get_profile",
+    "install_model",
+    "keep_profile",
     "profile_settings",
     "rebuild_seconds",
     "suggest_profile",
@@ -67,6 +78,8 @@ class EmbeddingProfile:
     ram_gb: float
     disk_gb: float
     rebuild_s_per_1000: float
+    #: The model's short name, as setup and the page say it.
+    label: str = ""
 
 
 #: Standard first: the model every install has used, and the better one.
@@ -76,13 +89,106 @@ PROFILES: dict[str, EmbeddingProfile] = {
         # 4.6 GB: the pinned pytorch_model.bin (2.3 GB) and the safetensors
         # copy transformers fetches beside it from the model's conversion
         # pull request (refs/pr/130), both on disk after the install.
-        ram_gb=2.4, disk_gb=4.6, rebuild_s_per_1000=75.0,
+        ram_gb=2.4, disk_gb=4.6, rebuild_s_per_1000=75.0, label="bge-m3",
     ),
     "light": EmbeddingProfile(
         name="light", model=LIGHT_MODEL, dim=LIGHT_DIM,
-        ram_gb=1.2, disk_gb=0.22, rebuild_s_per_1000=11.0,
+        ram_gb=1.2, disk_gb=0.22, rebuild_s_per_1000=11.0, label="IBM Granite 97M",
     ),
 }
+
+# -- what every setup path says (English and Arabic, equals) --------------------
+#
+# The owner (2026-12-02): setup offers Standard or Light on every install
+# path with one paragraph: what each costs and loses, the suggestion for
+# this machine and why, and where to change it later. ``kazma setup
+# install`` says it before it asks; the /setup guide shows it from the
+# catalog (``setup.memory_model_explanation`` and the Settings keys below,
+# equal to these: tests/test_memory_model_setup.py); the Windows installer's
+# page carries it in Pascal (the same test reads it there).
+
+#: Each profile's name as people read it (the catalog's
+#: ``settings.embedder_profile_<name>``).
+NAMES: dict[str, dict[str, str]] = {
+    "standard": {"en": "Standard (best quality)", "ar": "قياسي (أفضل جودة)"},
+    "light": {"en": "Light (for smaller PCs)", "ar": "خفيف (للأجهزة الأصغر)"},
+}
+
+#: The paragraph. ``{suggestion}`` is one of :data:`SUGGESTIONS`, filled in,
+#: last: what suits this PC is the last thing said before the question. A
+#: size is filled in whole, with its unit (:data:`GB`): no number is glued
+#: to a word that changes with it, in either language (tests/test_count_labels.py).
+EXPLANATION: dict[str, str] = {
+    "en": ("Memory model: Kazma remembers your conversations and finds what they are about with a model "
+           "that runs on this computer. Standard ({standard_label}) finds the most, in English and in "
+           "Arabic; it needs about {standard_ram} of RAM and a {standard_disk} download. Light "
+           "({light_label}) needs about {light_ram} of RAM and a {light_disk} download, but it finds "
+           "somewhat fewer memories, most of all in Arabic, and shows more unrelated ones beside them. "
+           "You can change it later in Settings → Memory → Model size; the memories kept by then are "
+           "redone with the new model. {suggestion}"),
+    "ar": ("نموذج الذاكرة: يتذكّر كاظمه محادثاتك ويجد ما تدور حوله بنموذج يعمل على هذا الجهاز. القياسي "
+           "({standard_label}) يجد أكثر، بالإنجليزية وبالعربية، ويحتاج نحو {standard_ram} من الذاكرة "
+           "العشوائية (RAM) وتنزيل {standard_disk}. والخفيف ({light_label}) يحتاج نحو {light_ram} من "
+           "الذاكرة العشوائية وتنزيل {light_disk}، لكنه يجد ذكريات أقل قليلًا، ولا سيما بالعربية، "
+           "ويُظهر معها ذكريات لا صلة لها أكثر. يمكنك تغييره لاحقًا من الإعدادات ← الذاكرة ← حجم "
+           "النموذج، وتُعاد حينها معالجة الذكريات المحفوظة بالنموذج الجديد. {suggestion}"),
+}
+
+#: A size with its unit (the catalog's ``settings.embedder_gb``).
+GB: dict[str, str] = {"en": "{size} GB", "ar": "{size} غيغابايت"}
+
+#: The suggestion, by :func:`suggest_profile`'s reason (the catalog's
+#: ``settings.embedder_suggest_<reason>``): ``{name}`` the suggested
+#: profile's name, ``{ram}`` this machine's memory and ``{need}``
+#: Standard's (whole sizes, :data:`GB`), ``{cores}`` its processor cores.
+SUGGESTIONS: dict[str, dict[str, str]] = {
+    "low_ram": {
+        "en": "Suggested for this PC: {name}. It has {ram} of memory, and the standard model needs about {need} of it.",
+        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته {ram}، والنموذج القياسي يحتاج منها نحو {need}.",
+    },
+    "no_gpu_few_cores": {
+        "en": "Suggested for this PC: {name}. It has no graphics card the model can use, and its processor core count is {cores}, so the standard model would be slow here.",
+        "ar": "المقترح لهذا الجهاز: {name}. لا بطاقة رسوميات فيه يستطيع النموذج استخدامها، وعدد أنوية معالجه {cores}، فسيكون النموذج القياسي بطيئًا عليه.",
+    },
+    "enough": {
+        "en": "Suggested for this PC: {name}. It has {ram} of memory, enough for the standard model.",
+        "ar": "المقترح لهذا الجهاز: {name}. ذاكرته {ram}، وهي تكفي النموذج القياسي.",
+    },
+    "unknown": {
+        "en": "This PC's memory could not be read, so nothing is suggested: Standard is the default.",
+        "ar": "تعذّرت قراءة ذاكرة هذا الجهاز، فلا اقتراح: القياسي هو الافتراضي.",
+    },
+}
+
+#: Where the choice is changed later (the Settings page's own words).
+CHANGE_LATER = {"en": "Settings → Memory → Model size", "ar": "الإعدادات ← الذاكرة ← حجم النموذج"}
+
+
+def _gb(value: float, lang: str = "en") -> str:
+    """A size as setup says it, with its unit: ``2.4 GB``, ``0.22 غيغابايت``."""
+    return GB["ar" if lang == "ar" else "en"].format(size=f"{value:g}")
+
+
+def _suggestion_words(suggestion: Mapping[str, Any], lang: str = "en") -> str:
+    """:func:`suggest_profile`'s answer in words, in *lang* (``en`` / ``ar``)."""
+    lang = "ar" if lang == "ar" else "en"
+    template = SUGGESTIONS.get(str(suggestion.get("reason") or ""), SUGGESTIONS["unknown"])[lang]
+    return template.format(
+        name=NAMES.get(str(suggestion.get("profile") or ""), NAMES["standard"])[lang],
+        ram=_gb(float(suggestion.get("ram_gb") or 0), lang),
+        need=_gb(float(suggestion.get("standard_ram_gb") or PROFILES["standard"].ram_gb), lang),
+        cores=int(suggestion.get("cpu_count") or 0))
+
+
+def explanation(lang: str = "en", suggestion: Mapping[str, Any] | None = None) -> str:
+    """The paragraph every setup path says, in *lang*, with the measured
+    figures and the suggestion for *suggestion* (default: this machine's)."""
+    lang = "ar" if lang == "ar" else "en"
+    std, light = PROFILES["standard"], PROFILES["light"]
+    return EXPLANATION[lang].format(
+        standard_label=std.label, standard_ram=_gb(std.ram_gb, lang), standard_disk=_gb(std.disk_gb, lang),
+        light_label=light.label, light_ram=_gb(light.ram_gb, lang), light_disk=_gb(light.disk_gb, lang),
+        suggestion=_suggestion_words(suggestion if suggestion is not None else suggest_profile(), lang))
 
 #: Below this much memory (in GB, as the machine reports it: an 8 GB PC
 #: reports a little less) the standard model's share is too large a part.
@@ -141,6 +247,205 @@ def rebuild_seconds(name: str, rows: int) -> int:
     if rows <= 0:
         return 0
     return max(1, round(get_profile(name).rebuild_s_per_1000 * rows / 1000))
+
+
+@dataclass(frozen=True)
+class ChosenBefore:
+    """The memory model an install chose before setup ran again; setup keeps it."""
+
+    #: ``"standard"``, ``"light"``, or ``""`` for a model of the operator's own.
+    profile: str
+    #: The local model the install loads; ``""`` with a remote embedder
+    #: (nothing to download or look for in the model cache).
+    model: str
+    #: ``setting`` (saved in Settings or by an earlier setup), ``variable``
+    #: (one of :data:`EMBED_VARIABLES`), ``file`` (kazma.yaml's own embedding
+    #: block), or ``memories`` (memories already embedded).
+    why: str
+    #: The model the install runs, local or remote: what the install names
+    #: when it keeps it (a remote one has no profile and no local model).
+    running: str = ""
+    #: A remote embedder: True, with the host it is sent to (``""`` unknown).
+    remote: bool = False
+    remote_host: str = ""
+
+    def named(self, lang: str) -> str:
+        """The model kept, as said in *lang* (``"en"`` / ``"ar"``): the
+        profile's name, or the model, with where it runs when remote (built
+        per language: the ea9bc5f1b review found English inside the Arabic
+        sentence)."""
+        if self.profile:
+            return NAMES[self.profile][lang]
+        model = self.running or self.model
+        if not self.remote:
+            return model
+        if lang == "ar":
+            return f"{model} على {self.remote_host} (عن بُعد)" if self.remote_host else f"{model} (عن بُعد)"
+        return f"{model} at {self.remote_host} (remote)" if self.remote_host else f"{model} (remote)"
+
+
+#: The environment variables that choose the embedder (``embedder.
+#: _read_embedding_config`` and ``apply_hosted_fleet_defaults``). Each one that
+#: changes what the install runs is a choice setup keeps (the 947b806b0
+#: review: a remote embedder set only by variables was asked about again,
+#: kept as Standard, and bge-m3 planned for download).
+EMBED_VARIABLES = ("KAZMA_EMBED_MODEL", "KAZMA_VECTOR_MODEL", "KAZMA_EMBED_PROVIDER",
+                   "KAZMA_EMBED_BASE_URL", "KAZMA_EMBED_DIM", "KAZMA_EMBED_FLEET")
+
+
+def _dim_used(value: Any, where: str) -> int:
+    """The size the embedder runs for a configured *value*: its own rule
+    (``int(value)``, bge-m3's 1024 when that fails). A value it cannot read
+    is no choice (the ea9bc5f1b review: ``"abc"`` counted as one while the
+    embedder ran 1024); it is said in a WARNING."""
+    if value is None or str(value).strip() == "":
+        return DEFAULT_DIM
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        said = (where, str(value)[:40])
+        with _SIZES_LOCK:  # once per value: the page asks on every load (§58)
+            new = said not in _SIZES_SAID and len(_SIZES_SAID) < _SIZES_KEPT
+            if new:
+                _SIZES_SAID.add(said)
+        if new:
+            logger.warning("[embedding_profiles] %s's embedding size %r is not a whole number; the embedder "
+                           "runs %d", where, said[1], DEFAULT_DIM)
+        return DEFAULT_DIM
+
+
+#: The unreadable sizes already said in a WARNING (``where``, value), at most
+#: :data:`_SIZES_KEPT` of them; once that many were said, a new one is not
+#: (the warning is about a configuration, which has few sizes).
+_SIZES_SAID: set[tuple[str, str]] = set()
+_SIZES_KEPT = 32
+_SIZES_LOCK = threading.Lock()
+
+
+def _local_provider(value: Any) -> bool:
+    """Whether a provider name means the local embedder (``auto`` resolves to
+    it unless the fleet switch picks a hosted one)."""
+    return str(value or "").strip().lower() in ("", "local", "auto")
+
+
+def _variables_choose(plan: Mapping[str, Any]) -> bool:
+    """Whether the environment chooses the embedder the install runs: a model,
+    a provider other than the local one, a size other than bge-m3's, or a
+    base URL or the fleet switch that made the embedder remote."""
+    env = os.environ
+    if any((env.get(name) or "").strip() for name in ("KAZMA_EMBED_MODEL", "KAZMA_VECTOR_MODEL")):
+        return True
+    if not _local_provider(env.get("KAZMA_EMBED_PROVIDER")):
+        return True
+    dim = (env.get("KAZMA_EMBED_DIM") or "").strip()
+    if dim and _dim_used(dim, "KAZMA_EMBED_DIM") != DEFAULT_DIM:
+        return True
+    remote = plan.get("kind") == "remote"
+    fleet = (env.get("KAZMA_EMBED_FLEET") or "").strip().lower() in ("1", "true", "on", "yes")
+    return remote and (bool((env.get("KAZMA_EMBED_BASE_URL") or "").strip()) or fleet)
+
+
+def chosen_before() -> ChosenBefore | None:
+    """The model this install chose already, or None on a first install.
+
+    Chosen means: a model saved in Settings or by an earlier setup, an
+    embedder the environment chooses (:data:`EMBED_VARIABLES`: a model, a
+    remote provider or base URL, a size, the fleet switch), a working remote
+    embedder from anywhere, a kazma.yaml embedding block other than the
+    shipped one (the store would win over the operator's file), or memories
+    already embedded (they were made by the model the install runs, and
+    another would have to redo them: setup never switches by itself). A
+    memory database that cannot be read counts as holding memories. The
+    model is the local one the install loads, ``""`` with a working remote
+    embedder (the 36be7d968 review: a remote model was looked for in the
+    model cache and planned for download). Blocking (settings and a
+    read-only database read); raises OSError or RuntimeError when the
+    settings cannot be read.
+    """
+    from kazma_core.config_store import get_config_store
+    from kazma_core.memory import embedder
+    from kazma_core.memory.reembed import embedded_rows
+
+    store = get_config_store()
+    # A model saved, or a provider other than the local one (a remote
+    # embedder saved in Settings with no model of its own).
+    stored = bool(str(store.get("embedding.model") or "").strip()) or not _local_provider(
+        store.get("embedding.provider"))
+    # Decided from the plan the install runs, as the embedder decides it.
+    plan = embedder._plan_embedder(embedder._read_embedding_config())
+    local = plan["kind"] == "local"
+    if _variables_choose(plan):
+        why = "variable"
+    elif stored:
+        why = "setting"
+    elif _yaml_names_its_own():
+        why = "file"
+    elif not local:
+        why = "setting"  # remote with nothing above naming it: what Settings saved
+    else:
+        rows = embedded_rows()
+        why = "memories" if rows is None or rows > 0 else ""
+    if not why:
+        return None
+    running = {"provider": "local" if local else "remote", "model": plan["model"], "dim": plan["dim"]}
+    return ChosenBefore(_profile_of(running), str(plan["model"]) if local else "", why,
+                        running=str(plan["model"]), remote=not local,
+                        remote_host="" if local else _remote_host(plan))
+
+
+def _remote_host(plan: Mapping[str, Any]) -> str:
+    """The host a remote embedder is sent to, so a remote default
+    (``BAAI/bge-m3`` with no model given) never reads as the local model
+    (the ea9bc5f1b review). Only the host: a base URL may carry a path or a
+    key."""
+    from urllib.parse import urlsplit
+
+    try:
+        return urlsplit(str(plan.get("base_url") or "")).hostname or ""
+    except ValueError:
+        return ""
+
+
+def _yaml_names_its_own() -> bool:
+    """Whether kazma.yaml's ``memory.embedding`` block names another embedder
+    than the one Kazma ships with (a local bge-m3 of 1024 numbers)."""
+    from kazma_core.config_loader import install_yaml_section
+
+    block = install_yaml_section("memory", "embedding") or {}
+    if not _local_provider(block.get("provider")):
+        return True
+    model = str(block.get("model") or DEFAULT_MODEL).strip()
+    dim = _dim_used(block.get("dim"), "kazma.yaml")
+    return (model, dim) != (DEFAULT_MODEL, DEFAULT_DIM)
+
+
+def install_model() -> str:
+    """The local model this install's server loads, the one its
+    meaning-search part downloads; ``""`` with a remote embedder configured.
+    Blocking (a settings read). Settings that cannot be read leave
+    kazma.yaml's and the variables' model, said in a WARNING."""
+    from kazma_core.config_store import get_config_store
+    from kazma_core.memory import embedder
+
+    try:
+        get_config_store()  # the embedder reads the store only once it is open
+    except (OSError, RuntimeError):
+        logger.warning("[embedding_profiles] the settings could not be read; the model is kazma.yaml's",
+                       exc_info=True)
+    plan = embedder._plan_embedder(embedder._read_embedding_config())
+    return str(plan["model"]) if plan["kind"] == "local" else ""
+
+
+def keep_profile(name: str) -> EmbeddingProfile:
+    """Keep profile *name* as this install's memory model: the ordinary
+    ``embedding.*`` keys in one write (``settings_manager.write_embedder_settings``,
+    the Embedder page's own). It applies at Kazma's next start. Blocking."""
+    from kazma_core.config_store import get_config_store
+    from kazma_core.settings_manager import write_embedder_settings
+
+    profile = get_profile(name)
+    write_embedder_settings(get_config_store(), {"profile": profile.name})
+    return profile
 
 
 @dataclass(frozen=True)

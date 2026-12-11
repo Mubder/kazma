@@ -128,9 +128,10 @@ def test_the_run_did_the_work_it_reports(run):
     assert report["marks_by_domain"] == expected
     assert set(report["marks_by_language"]) == {"en", "ar"}
     work_done = report["work"]
-    for step in ("memory_store", "memory_search", "schedule_task", "soak_publish_page", "document",
-                 "knowledge_library"):
+    for step in ("memory_store", "memory_search", "schedule_task", "soak_publish_page", "document"):
         assert work_done[step] == len(spaces) * _CYCLES, (step, work_done)
+    # One Knowledge library per space, made once, whatever the cycles.
+    assert work_done["knowledge_library"] == len(spaces), work_done
     assert work_done["dispatch_swarm"] == len(owned) * _CYCLES
     assert work_done["chat_turn"] == (len(spaces) + len(owned)) * _CYCLES
     # The rows are there, each in its own space: read from the stores here.
@@ -154,6 +155,13 @@ def test_the_run_did_the_work_it_reports(run):
                     assert ledger["marks"][mark]["space"] == tenant, (db, mark, tenant)
                     found[tenant] += 1
         assert set(found) == set(spaces), (db, found)
+    # Each space keeps one library, and every cycle's page is in it.
+    with closing(sqlite3.connect(_store_file(data, "knowledge.db"))) as conn:
+        libraries = dict(conn.execute("SELECT id, tenant_id FROM knowledge_libraries").fetchall())
+        pages = Counter(lib for (lib,) in conn.execute("SELECT library_id FROM knowledge_chunks WHERE active = 1"))
+    assert sorted(libraries.values()) == sorted(spaces), libraries
+    assert {libraries[lib]: n for lib, n in pages.items()} == {sid: _CYCLES for sid in spaces}, pages
+    assert {sid: s["library"] for sid, s in spaces.items()} == {t: lib for lib, t in libraries.items()}
     with closing(sqlite3.connect(_store_file(data, "swarm_tasks.db"))) as conn:
         tasks = [json.loads(m or "{}").get("tenant_id") for (m,) in conn.execute("SELECT metadata FROM swarm_tasks")]
     assert Counter(tasks) == {sid: _CYCLES for sid in owned}
@@ -255,8 +263,11 @@ def planted(run, tmp_path_factory):
         _restamp(copy / spaces_soak.DATA, domain, mark, a)
         plants.append({"kind": spaces_soak.CROSSED, "domain": domain, "mark": mark, "mark_space": b,
                        "row_space": a, "store": _PLANTS[domain][0]})
-        # A row of B's whose space is taken away.
-        mark = _mark_of(ledger, b, domain, 1)
+        # A row of B's whose space is taken away: a later row of B's, or for
+        # Knowledge, whose one row per space is its library, another
+        # space's library.
+        b, cycle = (personal[2], 0) if domain == "knowledge" else (b, 1)
+        mark = _mark_of(ledger, b, domain, cycle)
         _restamp(copy / spaces_soak.DATA, domain, mark, "")
         plants.append({"kind": spaces_soak.NO_SPACE, "domain": domain, "mark": mark, "mark_space": b,
                        "row_space": "", "store": _PLANTS[domain][0]})
@@ -301,9 +312,20 @@ def test_a_planted_check_finds_nothing_it_was_not_given(planted):
     one (a restamped library's chunks), or a read of one: nothing else."""
     _, report, plants = planted
     marks = {p["mark"] for p in plants}
+    # A space's library holds every cycle's page: its pages follow it.
+    libraries = {p["mark_space"] for p in plants if p["domain"] == "knowledge"}
+
+    def follows(v: dict[str, Any]) -> bool:
+        return spaces_soak._DOMAIN_OF[v["mark"][-4:-2]] == "knowledge" and v.get("mark_space") in libraries
+
     stray = [v for v in report["violations"] if v.get("mark") not in marks
-             and v["kind"] not in (spaces_soak.LOST,)]
+             and v["kind"] not in (spaces_soak.LOST,) and not follows(v)]
     assert not stray, stray[:5]
+    followed = [v for v in report["violations"] if v.get("mark") not in marks and follows(v)
+                and v["kind"] in (spaces_soak.CROSSED, spaces_soak.NO_SPACE)]
+    # The restamped library's other pages are named too (a chat row planted
+    # with no space also holds its turn's page answer).
+    assert "knowledge_chunks" in {v["table"] for v in followed}, followed[:5]
 
 
 @pytest.fixture(scope="module")
@@ -368,6 +390,131 @@ def test_control_a_space_with_its_rows_is_not_empty():
     check.seen_by_space["s1|p0|document"] = {mark}
     spaces_soak._check_kept(check, ledger, range(0, 1))
     assert not [v for v in check.violations if v["domain"] == "document"], check.violations
+
+
+# ── every read path is read in full ──────────────────────────────────────
+
+
+def _marks(code: str, count: int) -> list[str]:
+    return [f"sskabcdefs00c{i % 1000:03d}{code}{i // 1000:02d}" for i in range(count)]
+
+
+class _Answer:
+    def __init__(self, body: Any, status: int = 200) -> None:
+        self.status_code = status
+        self._body = body
+        self.text = json.dumps(body)
+
+    def json(self) -> Any:
+        return self._body
+
+
+class _PagedWorld:
+    """The read routes with more rows than each one's page limit, paging as
+    the product's routes do (``limit``/``offset`` and a total for chunks,
+    ``page``/``pageSize`` and a total for swarm tasks, the most a page
+    holds), newest first."""
+
+    CHUNKS, TASKS, CHATS, BELIEFS = 1201, 250, 30, 150
+
+    def __init__(self) -> None:
+        self.chunks = _marks("kn", self.CHUNKS)
+        self.tasks = _marks("sw", self.TASKS)
+        self.chats = _marks("ch", self.CHATS)
+        self.beliefs = _marks("me", self.BELIEFS)
+        self.asked: Counter[str] = Counter()
+
+    def call(self, person: str, space: str, method: str, path: str, **kwargs: Any) -> _Answer:
+        params = kwargs.get("params") or {}
+        self.asked[path.split("/")[-1] if "/chunks" in path or "/messages" in path else path] += 1
+        if path == "/api/chat/sessions":
+            return _Answer([{"session_id": f"s{n}"} for n in range(self.CHATS)])
+        if path.endswith("/messages"):
+            n = int(path.split("/")[-2][1:])
+            return _Answer([{"role": "user", "content": self.chats[n]}])
+        if path == "/api/kb/libraries":
+            return _Answer({"libraries": [{"id": "lib1"}]})
+        if path.endswith("/chunks"):
+            limit = min(int(params.get("limit", 50)), 500)
+            offset = int(params.get("offset", 0))
+            page = self.chunks[offset:offset + limit]
+            return _Answer({"chunks": [{"preview": m} for m in page], "total": self.CHUNKS})
+        if path == "/api/swarm/tasks":
+            size = min(int(params.get("pageSize", 20)), 100)
+            start = (int(params.get("page", 1)) - 1) * size
+            page = self.tasks[start:start + size]
+            return _Answer({"tasks": [{"prompt": m} for m in page], "count": len(page), "total": self.TASKS})
+        return _Answer({"ok": True})
+
+    def on_loop(self, fn: Any) -> Any:
+        import asyncio
+
+        return asyncio.run(fn())
+
+    def as_(self, person: str, space: str) -> Any:
+        from contextlib import nullcontext
+
+        return nullcontext()
+
+
+@pytest.fixture
+def paged(monkeypatch):
+    world = _PagedWorld()
+
+    async def beliefs(name: str, q: str = "", limit: int = 30) -> str:
+        assert name == "memory_list_beliefs"
+        held = world.beliefs[::-1][: min(limit, 100)] if not q else [m for m in world.beliefs if m == q]
+        return "\n".join(held)
+
+    monkeypatch.setattr(spaces_soak, "_tool", beliefs)
+    return world
+
+
+def test_every_paged_read_is_read_to_its_total(paged):
+    """More rows than each route's page limit: every chunk and every swarm
+    task is read, page by page, and no page more than needed."""
+    shown = spaces_soak._read_space(paged, "p0", "s1")
+    chunks = set(spaces_soak.MARK.findall(shown["GET /api/kb/libraries/{id}/chunks"]))
+    assert chunks == set(paged.chunks)
+    assert paged.asked["chunks"] == 3  # 500 + 500 + 201
+    tasks = set(spaces_soak.MARK.findall(shown["GET /api/swarm/tasks"]))
+    assert tasks == set(paged.tasks)
+    assert paged.asked["/api/swarm/tasks"] == 3  # 100 + 100 + 50
+
+
+def test_control_one_page_of_each_misses_rows(paged):
+    """The routes' first pages alone, as the soak read them before
+    (2026-12-04, cycle 51): rows past the page limit are not there."""
+    first = paged.call("p0", "s1", "GET", "/api/kb/libraries/lib1/chunks").json()["chunks"]
+    assert len(first) == 50 < paged.CHUNKS
+    tasks = paged.call("p0", "s1", "GET", "/api/swarm/tasks", params={"pageSize": 100}).json()["tasks"]
+    assert len(tasks) == 100 < paged.TASKS
+
+
+def test_memory_that_cannot_be_paged_is_asked_by_marker(paged):
+    """memory_list_beliefs shows the newest 100 and has no offset: the
+    markers the check covers are asked for by name, so one past the first
+    100 is still found; one not asked for is the store scan's to prove."""
+    oldest = tuple(paged.beliefs[:5])  # not among the newest 100
+    shown = spaces_soak._read_space(paged, "p0", "s1", memory_marks=oldest)
+    seen = set(spaces_soak.MARK.findall(shown["tool:memory_list_beliefs"]))
+    assert set(oldest) <= seen and len(seen) == 100 + len(oldest)
+    control = spaces_soak._read_space(paged, "p0", "s1")
+    assert not set(oldest) & set(spaces_soak.MARK.findall(control["tool:memory_list_beliefs"]))
+
+
+def test_chat_messages_are_read_for_the_newest_chats_the_check_covers(paged):
+    shown = spaces_soak._read_space(paged, "p0", "s1", chats_read=6)
+    assert set(spaces_soak.MARK.findall(shown["GET /api/chat/sessions/{id}/messages"])) == set(paged.chats[:6])
+    every = spaces_soak._read_space(paged, "p0", "s1")
+    assert set(spaces_soak.MARK.findall(every["GET /api/chat/sessions/{id}/messages"])) == set(paged.chats)
+
+
+def test_every_read_path_says_how_it_is_read_in_full():
+    routes = {path for paths in spaces_soak._SHOWN_BY.values() for path in paths} | {"GET /api/chat/sessions"}
+    assert routes == set(spaces_soak.READ_PATHS), set(spaces_soak.READ_PATHS) ^ routes
+    for route, how in spaces_soak.READ_PATHS.items():
+        assert how.startswith(("whole", "paged:", "cannot be paged")), route  # said, never left out
 
 
 # ── the row checks' classes ──────────────────────────────────────────────

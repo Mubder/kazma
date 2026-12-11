@@ -26,10 +26,13 @@ one meant (``belief_extractor._take_replaces``).
 from __future__ import annotations
 
 import functools
+import itertools
 import re
 import unicodedata
+from collections.abc import Callable
 
-__all__ = ["arabic_names_in", "in_arabic", "is_a_name", "may_be", "same_name", "same_spelling"]
+__all__ = ["arabic_names_in", "forget_same_name", "forget_spellings", "in_arabic", "is_a_name", "may_be",
+           "same_name", "same_spelling"]
 
 # A name as Arabic writes it (one way only: "ملك", Malak and a king, is left
 # out), and the Latin spellings that are nobody else's.
@@ -105,12 +108,28 @@ def _names() -> tuple[dict[str, frozenset[str]], dict[str, str]]:
     Arabic name it is)``."""
     from kazma_core.documents.arabic import fold_for_search
 
+    return _table(fold_for_search)
+
+
+@functools.lru_cache(maxsize=1)
+def _written() -> tuple[dict[str, frozenset[str]], dict[str, str]]:
+    """:func:`_names` with each Arabic name as the list writes it, read with
+    forget's own fold (``mention_match.forget_fold``: ى apart from ي, ة from
+    ه), never the search fold: what a forget by text asks. Through the
+    search fold "هدي" was ``huda`` and "رحمه" ``rahma`` (the recall fixes'
+    review, 2026-12-02)."""
+    from kazma_core.memory.mention_match import forget_name_fold
+
+    return _table(forget_name_fold)
+
+
+def _table(fold: Callable[[str], str]) -> tuple[dict[str, frozenset[str]], dict[str, str]]:
     made: dict[str, set[str]] = {}
 
     def add(entries: list[str], arabic: str = "", latin: tuple[str, ...] = ("",)) -> None:
         for entry in entries:
             name, _, spellings = entry.partition(":")
-            made.setdefault(arabic + fold_for_search(name), set()).update(
+            made.setdefault(arabic + fold(name), set()).update(
                 before + s for before in latin for s in spellings.split(","))
 
     add(_NAMES)
@@ -244,6 +263,56 @@ def same_name(one: str, other: str) -> bool:
         return False
     read = in_arabic(first)
     return read is not None and read == _arabic_words(second)
+
+
+#: The most spellings a forget by text tries for one name of several words.
+_MOST_SPELLINGS = 12
+
+
+def _forget_arabic_words(text: str) -> list[str]:
+    """An Arabic name's words as forget reads them, "عبد" joined to the
+    "ال..." after it as the list writes it ("عبد الرحمن" is "عبدالرحمن")."""
+    from kazma_core.memory.mention_match import forget_name_fold
+
+    words = forget_name_fold(str(text or "").replace("_", " ")).split()
+    out: list[str] = []
+    for word in words:
+        if out and out[-1] == "عبد" and word.startswith("ال"):
+            out[-1] += word
+        else:
+            out.append(word)
+    return out
+
+
+def forget_spellings(text: str) -> tuple[str, ...]:
+    """The other alphabet's spellings of the name *text* as the list writes
+    them, for a forget by text: ``("omar", "omer", "umar")`` for "عمر",
+    ``("عمر",)`` for "Omar"; ``()`` when a word of it is no listed name. Read
+    with forget's own fold, never the search fold (:func:`_written`)."""
+    raw = str(text or "").strip()
+    if not raw:
+        return ()
+    latin_of, arabic_of = _written()
+    if _is_latin(raw):
+        names = [arabic_of.get(word) for word in _latin_words(raw)]
+        return (" ".join(names),) if names and all(names) else ()  # type: ignore[arg-type]
+    choices = [sorted(latin_of.get(word, ())) for word in _forget_arabic_words(raw)]
+    if not choices or not all(choices):
+        return ()
+    return tuple(" ".join(c) for c in itertools.islice(itertools.product(*choices), _MOST_SPELLINGS))
+
+
+def forget_same_name(text: str, value: str) -> bool:
+    """Whether the id or name *value* holds the name *text* written in the
+    other alphabet (:func:`forget_spellings`), as some of its words side by
+    side: ``omar_khaled`` for "عمر خالد", ``khaled_alotaibi`` for "خالد",
+    ``عمر`` for "Omar". Never two names of one alphabet."""
+    raw = str(value or "")
+    if not raw or _is_latin(raw) == _is_latin(str(text or "")):
+        return False
+    words = _latin_words(raw) if _is_latin(raw) else _forget_arabic_words(raw)
+    spellings = set(forget_spellings(text))
+    return any(" ".join(words[i:j]) in spellings for i in range(len(words)) for j in range(i + 1, len(words) + 1))
 
 
 def same_spelling(one: str, other: str) -> bool:

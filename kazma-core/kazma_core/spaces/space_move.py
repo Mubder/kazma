@@ -222,6 +222,7 @@ MOVE_RULES: dict[tuple[str, str], MoveRule] = {
     ("memory_state.db", "entity_merges"): _moves(entries=("source_entity_id", "target_entity_id")),
     ("memory_state.db", "entity_merges_archive"): _moves(entries=("source_entity_id", "target_entity_id")),
     ("memory_state.db", "memory_forgotten"): _moves(),
+    ("memory_state.db", "memory_fact_keepouts"): _moves(),
     ("memory_state.db", "memory_profile"): _moves(),
     ("memory_state.db", "memory_member_profile"): _moves(work="account"),
     ("memory_state.db", "memory_profile_suggestions"): _moves(work="account"),
@@ -306,6 +307,16 @@ MOVE_RULES: dict[tuple[str, str], MoveRule] = {
     ("x_publications.db", "x_composer_history"): _moves(work="actor"),
     ("x_publications.db", "x_threads"): _stopped(work="actor"),
     ("x_publications.db", "x_thread_events"): _out(_LEDGER),
+    # The X post ledger counts posts against the X account's limits on the
+    # old install; the API's call record is a ledger. Both are the space's
+    # rows (its count, export and erase), and neither travels.
+    ("x_posts.db", "x_posts"): _out("the old install's count of posts against the X account's limits"),
+    ("x_audit.db", "x_audit_log"): _out(_LEDGER),
+    # The chat apps' waiting messages and replies are the old install's
+    # bots' (the space's rows there: its count, export and erase).
+    ("chat_inbox.db", "inbox"): _out("messages the old install's chat-app bots kept while its database was away"),
+    ("chat_outbox.db", "outbox"): _out("replies the old install's chat-app bots were still sending"),
+    ("chat_outbox.db", "owed_notices"): _out("notices the old install's chat-app bots owed its chats"),
     # Knowledge
     ("knowledge.db", "knowledge_libraries"): _moves(),
     ("knowledge.db", "knowledge_chunks"): _moves(),
@@ -336,9 +347,23 @@ def _rule(store: str, table: str) -> MoveRule:
     return rule
 
 
-def _logical_store(name: str, path: Path) -> str | None:
+def _postgres_install() -> bool:
+    """Whether this install keeps shared state, or memory's copy, in Postgres:
+    a bundle carries SQLite stores only, so no space moves out or in there
+    (a space's count, export and erase walk Postgres: ``space_data``)."""
+    from kazma_core.db.backend import is_postgres
+    from kazma_core.memory.state_backend import mirrors_to_postgres
+
+    return is_postgres() or mirrors_to_postgres()
+
+
+def _logical_store(name: str, path: Path | None) -> str | None:
     """The name a row store travels under: checkpoints under one name; a
-    store kept only for tests or a repair copy, None (never moved)."""
+    store kept only for tests or a repair copy, None (never moved); a
+    Postgres table (no file), None: a bundle carries SQLite stores only, and
+    a Postgres install moves no space (:func:`_postgres_install`)."""
+    if path is None:
+        return None
     if name in ("checkpoints.db", "checkpoints_*.db"):
         return CHECKPOINTS
     if "*" in name:
@@ -601,6 +626,8 @@ _STAYING_SETTINGS: dict[str, str] = {
     "connectors.x.ai_limits": "what the X model may spend, decided on each install",
     "connectors.x.ai_usage": "a ledger: the X model's calls",
     "connectors.x.read_usage": "a ledger: the X API's reads",
+    "connectors.x.entitlements": "the last probe of what this install may call; measured again after a move",
+    "connectors.x.capabilities": "the last media and note-write check; measured again after a move",
     "connectors.github.app_": "the install's GitHub App",
     "connectors.github.oauth_state": "a sign-in in progress on the old install",
 }
@@ -671,35 +698,28 @@ def _pointers(value: Any) -> Iterator[str]:
 
 def _space_settings(space: str, staying: set[str], secret_names: set[str],
                     left_out: dict[str, int]) -> dict[str, dict[str, Any]]:
-    """The space's settings that move, as stored, each with its category:
-    its connections' settings (a connection that stays leaves all of them,
-    and one holding a value an import would refuse stays, counted) and its
-    entries of the mappings kept by space (an extra mail account that stays
-    leaves its entry)."""
-    from kazma_core.config_store import get_config_store
-
+    """The space's settings that move, as stored (``space_data.space_settings``,
+    never resolved), each with its category: its connections' settings (a
+    connection that stays leaves all of them, and one holding a value an
+    import would refuse stays, counted) and its entries of the mappings kept
+    by space (an extra mail account that stays leaves its entry)."""
     found: dict[str, dict[str, Any]] = {}
-    for category, group in get_config_store().get_all().items():
-        for key, value in group.items():
-            base = _moved_setting(key, space)
-            if base is not None:
-                if _setting_group(base) in staying or any(p not in secret_names for p in _pointers(value)):
-                    continue
-                if not _holds_what_it_should(base, value):
-                    left_out["settings"] = left_out.get("settings", 0) + 1
-                    continue
-                found[key] = {"category": category, "value": value}
-            elif key in _MAPPINGS:
-                holder = value
-                for step in _MAPPINGS[key]:
-                    holder = holder.get(step) if isinstance(holder, dict) else None
-                if not isinstance(holder, dict) or space not in holder:
-                    continue
-                entry = holder[space]
-                if key == "email.accounts_by_space" and isinstance(entry, list):
-                    entry = [a for a in entry if not (isinstance(a, dict)
-                                                       and f"email.account.{a.get('alias')}" in staying)]
-                found[key] = {"category": category, "value": {space: entry}}
+    for key, held in space_data.space_settings(space, []).items():
+        category, value = held["category"], held["value"]
+        base = _moved_setting(key, space)
+        if base is not None:
+            if _setting_group(base) in staying or any(p not in secret_names for p in _pointers(value)):
+                continue
+            if not _holds_what_it_should(base, value):
+                left_out["settings"] = left_out.get("settings", 0) + 1
+                continue
+            found[key] = {"category": category, "value": value}
+        elif key in _MAPPINGS:
+            entry = value[space]
+            if key == "email.accounts_by_space" and isinstance(entry, list):
+                entry = [a for a in entry if not (isinstance(a, dict)
+                                                   and f"email.account.{a.get('alias')}" in staying)]
+            found[key] = {"category": category, "value": {space: entry}}
     return found
 
 
@@ -913,6 +933,8 @@ def export_bundle(space: str, target: Path, password: str, *, by: str) -> dict[s
     bundle's manifest (counts only)."""
     from kazma_core.security.sealed_file import MIN_PASSWORD, SealedWriter
 
+    if _postgres_install():
+        raise SpaceMoveRefused("postgres_not_yet", 409, "Moving a space out is not done on a Postgres install yet.")
     found = space_data._checked(space)
     if found.get("personal_of"):
         raise SpaceMoveRefused(
@@ -1214,7 +1236,8 @@ def _read_only(path: Path) -> sqlite3.Connection:
     checkpoint file is made only once the bundle is taken: until then its
     schema alone, in memory."""
     if path.is_file():
-        return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        from kazma_core.db.sqlite_session import connect_read_only
+        return connect_read_only(path)
     conn = sqlite3.connect(":memory:", check_same_thread=False)
     _checkpoint_schema(conn)
     return conn
@@ -1378,7 +1401,8 @@ def _emptied_here(space: str) -> bool:
             for e in identity.read_registry().get("events") or ()):
         return False
     try:
-        with closing(sqlite3.connect(f"file:{own}?mode=ro", uri=True)) as conn:
+        from kazma_core.db.sqlite_session import connect_read_only
+        with closing(connect_read_only(own)) as conn:
             return not any(conn.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone()
                            for table, _virtual in space_data._tables(conn))
     except sqlite3.Error:
@@ -1570,6 +1594,44 @@ def _stop_x_thread(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
 
 #: How live work is stopped on arrival, table by table (every ``stopped``
 #: rule has one).
+def _notes_as_references(column: str) -> Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]:
+    """A chat row's *column* with its cards' notes as references
+    (``card_notes.chat_rows_as_references``): a bundle made before the chat
+    store kept them so, brought into a store whose mark says it does, kept a
+    forget's forms whole for good (the recheck of aa691b366, section 15 I)."""
+    from kazma_core.safety.card_notes import chat_rows_as_references
+
+    def converted(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+        def unread() -> None:
+            ctx.setdefault(_CHATS_UNREAD, []).append(f"{row.get('tenant_id') or '?'}/{row.get('session_id') or '?'}")
+
+        return {**row, column: chat_rows_as_references(row[column], unread=unread)} if column in row else row
+
+    return converted
+
+
+#: The chat rows and spooled saves an import brought in that hold cards'
+#: notes and do not read (``card_notes.chat_rows_as_references``), by
+#: "space/chat id": recorded and alerted once
+#: (``card_notes.note_unreadable_chats``; a spooled save was only logged:
+#: the recheck of 7edff6f32), and the chat file they land in loses its mark
+#: (its ``user_version``) in the same transaction, so the start's rewrite
+#: reads it again.
+_CHATS_UNREAD = "chats_unread"
+#: The chat files whose ``user_version`` says their cards' notes are
+#: references (``kazma_ui.session_manager``); the spool keeps none.
+_CHAT_FILES_MARKED = frozenset({"chat_sessions.db", "chat_sessions_test.db"})
+
+
+#: What a row of a table that moves becomes as it is brought in: a chat's
+#: cards' notes stored as references (the tables whose live work is stopped
+#: are :data:`_STOPS`'s).
+_ON_ARRIVAL: dict[tuple[str, str], Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]] = {
+    ("chat_sessions.db", "sessions"): _notes_as_references("messages"),
+    ("chat_sessions_test.db", "sessions"): _notes_as_references("messages"),
+    ("chat_sessions_spool.db", "spool"): _notes_as_references("payload"),
+}
+
 _STOPS: dict[tuple[str, str], Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]] = {
     ("cron.db", "cron_jobs"): _stop_cron,
     ("swarm_tasks.db", "swarm_tasks"): _stop_swarm,
@@ -1686,7 +1748,7 @@ def _write_rows(bundle: _Bundle, targets: dict[tuple[str, str], _Target], people
                 for target in items:
                     if target.virtual:
                         continue  # an index: written by its store's own code below
-                    stop = _STOPS.get((target.store, target.table))
+                    stop = _STOPS.get((target.store, target.table)) or _ON_ARRIVAL.get((target.store, target.table))
                     for raw in bundle.lines(target.store, target.table):
                         row = {k: _rewrite(v, people.swap, k)[1] for k, v in _decoded(raw).items()}
                         if checkpoints:
@@ -1702,8 +1764,15 @@ def _write_rows(bundle: _Bundle, targets: dict[tuple[str, str], _Target], people
                         written += 1
                         if target.store == "knowledge.db" and target.table == "knowledge_chunks":
                             _index_chunk(conn, cur.lastrowid, row)
+                unread = stop_ctx.pop(_CHATS_UNREAD, [])
+                if unread and any(t.store in _CHAT_FILES_MARKED for t in items):
+                    conn.execute("PRAGMA user_version = 0")  # the start's rewrite reads them again
                 conn.execute("COMMIT")
                 committed = True
+                if unread:
+                    from kazma_core.safety.card_notes import note_unreadable_chats
+
+                    note_unreadable_chats(unread, every=False)
             except sqlite3.IntegrityError as exc:
                 raise SpaceMoveRefused("id_collides", 409, f"A row of {path.name} is here already.") from exc
             finally:
@@ -1771,7 +1840,7 @@ def _expire_waiting_cards(space: str, threads: list[str]) -> int:
 
 
 def _write_settings(space: str, settings: dict[str, Any], people: _Import) -> int:
-    from kazma_core.config_store import get_config_store
+    from kazma_core.config_store import carrying_stored_pointers, get_config_store
 
     store = get_config_store()
     for key, held in settings.items():
@@ -1790,9 +1859,11 @@ def _write_settings(space: str, settings: dict[str, Any], people: _Import) -> in
                 holder[space] = value[space]
                 return current
 
-            store.atomic_update(key, _add, category)
+            with carrying_stored_pointers():  # the bundle's pointers, as its install stored them
+                store.atomic_update(key, _add, category)
         else:
-            store.set(key, value, category)
+            with carrying_stored_pointers():
+                store.set(key, value, category)
     return len(settings)
 
 
@@ -1994,14 +2065,12 @@ def _settle() -> list[str]:
 def import_bundle(source: Path, password: str, *, owner: str, by: str) -> dict[str, Any]:
     """Take the space in *source* into this install, owned by *owner*. *by*
     is the admin doing it. Returns what was taken (counts)."""
-    from kazma_core.db.backend import is_postgres
-    from kazma_core.memory.state_backend import mirrors_to_postgres
     from kazma_core.security.sealed_file import SealedFileRefused, SealedReader
     from kazma_core.spaces import identity, people
 
     if not spaces_enforced():
         raise SpaceMoveRefused("spaces_off", 409, "A space is brought in once Spaces is on for this install.")
-    if is_postgres() or mirrors_to_postgres():
+    if _postgres_install():
         raise SpaceMoveRefused("postgres_not_yet", 409, "Bringing a space in is not done on a Postgres install yet.")
     if not identity.is_admin_account(by):
         raise SpaceMoveRefused("admin_only", 403, "Only the admin brings a space in.")

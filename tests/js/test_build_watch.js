@@ -2,7 +2,7 @@
  * An open tab is told when Kazma was updated -- once, and only then.
  *
  * modules/build_watch.js compares the build that rendered the page
- * (<meta name="kazma-build">) with the one /health/live reports, and offers a
+ * (<meta name="kazma-build">) with the one GET /api/build reports, and offers a
  * Refresh toast when they differ (the owner's request, 2026-10-16: a fix to
  * the chat page reached the server but not tabs opened before the deploy).
  * Runs the REAL module source with `export` stripped, against stubs.
@@ -26,6 +26,7 @@ function check(name, cond) {
 /** A fresh world: a page rendered by *pageBuild*, a server reporting *live*. */
 function world(pageBuild, live, { visible = true } = {}) {
   const toasts = [];
+  const asked = [];
   const document = {
     visibilityState: visible ? "visible" : "hidden",
     querySelector: (sel) => (sel === 'meta[name="kazma-build"]' && pageBuild !== null
@@ -33,7 +34,7 @@ function world(pageBuild, live, { visible = true } = {}) {
     addEventListener: () => {},
   };
   const window = {
-    kazmaGetJson: async (url) => (url === "/health/live" ? live : null),
+    kazmaGetJson: async (url) => { asked.push(url); return url === "/api/build" ? live : null; },
     kazmaT: (key) => key,
     Alpine: { store: (n) => (n === "toast" ? { add: (...a) => { toasts.push(a); return 1; } } : null) },
     location: { reload: () => { window.reloaded = true; } },
@@ -41,7 +42,7 @@ function world(pageBuild, live, { visible = true } = {}) {
   // eslint-disable-next-line no-new-func
   const mod = new Function("window", "document", "setInterval",
     src + "\nreturn { buildNoticeDue, startBuildWatch };")(window, document, () => 0);
-  return { mod, window, toasts };
+  return { mod, window, toasts, asked };
 }
 
 (async () => {
@@ -55,7 +56,7 @@ function world(pageBuild, live, { visible = true } = {}) {
 
   // A deploy: one toast, persistent, with a Refresh that reloads.
   {
-    const w = world("aaa", { status: "alive", build: { commit: "bbb" } });
+    const w = world("aaa", { commit: "bbb", started_at: 1 });
     const watch = w.mod.startBuildWatch();
     check("a deploy notifies", (await watch.check()) === true);
     check("one toast", w.toasts.length === 1);
@@ -68,11 +69,14 @@ function world(pageBuild, live, { visible = true } = {}) {
     check("Refresh reloads the page", w.window.reloaded === true);
     check("only once per tab", (await watch.check()) === false && w.toasts.length === 1);
     check("the watcher is on window", w.window.KazmaBuildWatch === watch);
+    // The signed-in route, never /health/live: the access gate in front of
+    // the public address answers that one itself (403, live 11 Dec).
+    check("it reads the signed-in route", w.asked.length > 0 && w.asked.every((u) => u === "/api/build"));
   }
 
   // Nothing to say.
   {
-    const w = world("aaa", { status: "alive", build: { commit: "aaa" } });
+    const w = world("aaa", { commit: "aaa", started_at: 1 });
     check("a restart of the same build shows nothing",
       (await w.mod.startBuildWatch().check()) === false && w.toasts.length === 0);
   }
@@ -82,12 +86,12 @@ function world(pageBuild, live, { visible = true } = {}) {
       (await w.mod.startBuildWatch().check()) === false && w.toasts.length === 0);
   }
   {
-    const w = world("aaa", { build: { commit: "bbb" } }, { visible: false });
+    const w = world("aaa", { commit: "bbb" }, { visible: false });
     check("a hidden tab waits until it is seen",
       (await w.mod.startBuildWatch().check()) === false && w.toasts.length === 0);
   }
   {
-    const w = world(null, { build: { commit: "bbb" } });
+    const w = world(null, { commit: "bbb" });
     check("a page without the build tag shows nothing",
       (await w.mod.startBuildWatch().check()) === false && w.toasts.length === 0);
   }

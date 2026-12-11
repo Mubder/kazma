@@ -91,7 +91,7 @@ scheduler needs a case there.
   report (§70 (1), S4-01 step 1: the database doors' counts added to `space_doors.json`), forget
   convergence (§15I), memory vector repair, memory recovery,
   retired knowledge promotions and memory turn reconcile (§15F), memory
-  text fill (§15F), memory mirror sync (§15K), memory graph sync (§15K2), weekly topic summaries (§15J), entity count repair
+  text fill (§15F), memory old file copies (§15I, once per copy), memory old turn damage (§15I, once per memory), memory mirror sync (§15K), memory graph sync (§15K2), weekly topic summaries (§15J), entity count repair
   (§15L) and knowledge vector repair (§24F, last), run by ONE isolated
   runner so a failing sweep never stops the rest -- and is logged at WARNING
   (it was DEBUG: a sweep failing every pass is a feature that is off). A new periodic cleanup is a
@@ -179,6 +179,20 @@ turn path and dropped them. Gate: `tests/test_memory_io_outside_locks.py`
 `belief_mutation`, `macro_sleep`, `hygiene`, `forget` and the episode writer
 finds the database free and no memory lock held; one embedding per write; the
 forget race; a gate on local upserts; each with its negative control).
+
+**D3. Every task the memory package starts is a `spawn_background` task**
+(2026-12): the queue's poll loop (`memory-queue-worker`) and lease renewal
+(`memory-queue-lease-renewal`), each handler it runs (`memory-task:<type>:<id>`)
+and every scheduler `start_memory_worker` starts (`memory-scheduler:*`). They
+were bare `create_task` calls kept in module sets: the stop's
+`drain_background` never saw them, a dying scheduler said so only when its
+task was collected, and none had a name. Now the drain cancels the loops
+before `stop_memory_worker` runs (no row is claimed during the rest of the
+stop) and waits its bound for a running handler. Gate:
+`tests/test_memory_tasks_are_retained.py` (each one in `background_tasks()`
+under its name and ended by the drain; no `create_task` or `ensure_future`
+anywhere in `kazma_core/memory`, the old worker's lines as the negative
+control).
 
 **E. The split-DB design is load-bearing.** `memory_state.db` (hot reads:
 beliefs, episodes, entities, procedural DAGs) is isolated from

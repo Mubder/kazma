@@ -55,8 +55,10 @@ __all__ = [
     "SpaceRefused",
     "account_of",
     "bound_to",
+    "member_space_ids",
     "must_name_its_space",
     "named_space",
+    "own_space_of",
     "space_for_request",
     "space_for_socket",
     "spaces_for_account",
@@ -154,6 +156,13 @@ def space_for_socket(principal: dict[str, Any] | None, websocket: Any) -> Bindin
     """
     from kazma_core.tenant_isolation import principal_tenant_id
 
+    from kazma_ui.auth import token_acts_for_the_owner
+
+    if token_acts_for_the_owner(principal, str(websocket.url.path), "GET"):
+        # A socket is a space's route: an API token below admin is the
+        # owner's account, and acted as the owner there (2026-12).
+        raise SpaceRefused("own_sign_in_only", 403,
+                           "This answers a person's own sign-in, never an API token below admin.")
     legacy = principal_tenant_id(principal) or OWNER_SPACE_ID
     named = named_space(websocket.headers, websocket.query_params)
     try:
@@ -235,6 +244,35 @@ def spaces_for_account(account_id: str) -> list[dict[str, Any]]:
     ]
 
 
+def member_space_ids(account_id: str) -> list[str]:
+    """The ids of the spaces *account_id* is a member of, its personal space
+    first, leaving out a space being erased (nobody is a member of one,
+    ``identity.is_member``). What the page says in ``<meta
+    name="kazma-member-spaces">``: ``space_scope.js`` sends a tab back to a
+    space it remembers only when it is one of these. Raises
+    ``IdentityUnavailable``; blocking (the identity store)."""
+    return [
+        str(space["id"])
+        for space in identity.spaces_of(account_id)
+        if valid_space_id(space.get("id")) and not space.get("erasing_at")
+    ]
+
+
+def own_space_of(principal: dict[str, Any] | None) -> str | None:
+    """The space a refused page sends its reader to: the first of their own
+    (the personal one), or None when the sign-in is no account, is in no
+    space, or the accounts cannot be read. Blocking (the identity store)."""
+    try:
+        account = account_of(principal)
+        if account is None:
+            return None
+        own = member_space_ids(account)
+    except identity.IdentityUnavailable:
+        logger.warning("[spaces] the identity store is unreadable; the refused page links to no space")
+        return None
+    return own[0] if own else None
+
+
 def must_name_its_space(method: str, path: str, route_scope: str | None) -> bool:
     """Whether a request of *route_scope* must name its space (Spaces S1-06).
 
@@ -257,6 +295,7 @@ def space_for_request(
     *,
     legacy_tenant: str,
     needs_space: bool,
+    open_route: bool = False,
 ) -> Binding:
     """The space and asker of a request, or :class:`SpaceRefused`.
 
@@ -264,7 +303,12 @@ def space_for_request(
     session tenant, else ``default``); it is the answer for a request that
     names no space on an install that does not enforce Spaces. *needs_space*
     says the route reads a space's data (``route_scopes``): only such a route
-    is refused for naming none.
+    is refused for naming none. *open_route* says the route reads no one's
+    data (``route_scopes`` ``open``: sign-in, sign-out, the sign-in status,
+    static files, an invitation): a sign-in with no account, or an account
+    in no space, reaches it with no asker bound -- refused, it could neither
+    sign out nor reach the sign-in page its refusal page linked to, and that
+    page had no stylesheet (review of b8814f3ce, M1).
     """
     enforced = spaces_enforced()
     legacy = legacy_tenant or OWNER_SPACE_ID
@@ -273,7 +317,7 @@ def space_for_request(
         named = None
     account = account_of(principal)
     if account is None:
-        if principal is not None and enforced:
+        if principal is not None and enforced and not (open_route and named is None):
             raise SpaceRefused(
                 "no_account", 403,
                 "This sign-in is not an account of this Kazma. Ask its admin for one.",
@@ -302,6 +346,8 @@ def space_for_request(
         # A route about the install or the person runs in their first space
         # (the personal one) for the stores that still key by tenant.
         return Binding(space_id=own[0]["id"], asker=account)
+    if not own and open_route:
+        return Binding(space_id=legacy, asker=None)
     if not own:
         raise SpaceRefused("no_space", 403, "This account is in no space yet.")
     raise SpaceRefused(

@@ -35,8 +35,11 @@ def pipeline_fingerprint(cfg: ReplyConfig) -> str:
     xcfg = get_x_config()
     modules = ("reply", "stance", "routing", "subject_policy", "verification", "context", "model_selection",
                "qualification", "ai_budget", "approval", "account_binding", "evidence", "text_length",
-               "policy", "thread_policy", "ownership", "publication_service", "shadow", "reply_style")
+               "policy", "thread_policy", "ownership", "publication_service", "shadow", "reply_style",
+               "acceptance")
     code = {name: hashlib.sha256(Path(__file__).with_name(name + ".py").read_bytes().replace(b"\r\n", b"\n")).hexdigest() for name in modules}
+    miss = Path(__file__).with_name("informative_miss.json")
+    code["informative_miss.json"] = hashlib.sha256(miss.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
     knowledge = None
     if cfg.use_knowledge:
         from kazma_core.memory.embedder import get_embedding_model_name
@@ -160,7 +163,25 @@ HOLD_TEXT: dict[str, str] = {
     "evaluation_missing": "Unattended posting needs a current human-reviewed bilingual evaluation. Draft held for approval.",
     "evaluation_stale": "The X release evaluation is invalid or stale. Draft held for revalidation and approval.",
     "evaluation_unverifiable": "Release qualification could not be verified. Draft held for approval.",
+    "informative_miss_unproven": "Informative auto needs a shadow case whose reply is the fixed miss line. Draft held for approval.",
 }
+
+
+def _informative_shadow_proven(report: Any) -> bool:
+    """True when a shadow case replied with the fixed Informative miss line.
+
+    Support and Against do not call this. The line is the English or Arabic
+    sentence in ``informative_miss.json``, not a dataset of articles.
+    """
+    from kazma_core.x_api.shadow import stance_table
+
+    if not any(row.get("miss") for row in stance_table()):
+        raise ValueError("Shadow table has no informative miss.")
+    lines = {str(item) for item in json.loads(Path(__file__).with_name("informative_miss.json").read_text(encoding="utf-8")).values()}
+    cases = report.get("cases") if isinstance(report, dict) else None
+    if not isinstance(cases, list):
+        cases = [report] if isinstance(report, dict) else []
+    return any(isinstance(case, dict) and str(case.get("candidate") or "").strip() in lines for case in cases)
 
 
 def qualification_hold_code(cfg: ReplyConfig) -> str:
@@ -182,6 +203,13 @@ def qualification_hold_code(cfg: ReplyConfig) -> str:
         return "evaluation_stale"
     except (OSError, sqlite3.Error, RuntimeError):
         return "evaluation_unverifiable"
+    if any(subject.side == "informative" and subject.allow_auto for subject in cfg.subjects):
+        try:
+            proven = _informative_shadow_proven(report)
+        except (ValueError, TypeError, KeyError, OSError):
+            return "evaluation_stale"
+        if not proven:
+            return "informative_miss_unproven"
     return ""
 
 

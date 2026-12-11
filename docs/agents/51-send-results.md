@@ -19,6 +19,11 @@ sent: ... -> Error: ...", and the document pipeline logged "✓ Delivered".
   through to the fan-out and says when no chat app took it, the cron denial
   notice warns, `send_file` and the dispatcher tools return the `Error:` (a
   failed tool call, §37).
+- **WhatsApp's backend knows its 24-hour window** (2026-12,
+  `kazma_gateway/adapters/whatsapp_send.py`, section 64): a message Meta
+  takes may still fail later for the window, so it answers `sent:` only
+  inside a window it saw open or once a delivery status says so, and an
+  `Error:` saying why otherwise.
 - **Files are read off the loop and carry their bytes.**
   `send_file_message` resolves the path and reads the file (up to 50 MB) in a
   thread (`_file_attachment`); the backend reads the Telegram auto-attach

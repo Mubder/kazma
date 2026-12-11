@@ -65,7 +65,8 @@ Each cycle produces a *staging generation* under
 separately to `kazma-data/backups/pg/` with `pg_dump -Fc`.
 
 That generation is then snapshotted into **two independent restic
-repositories**, and a third when a backup folder is chosen:
+repositories**, and one more each for a backup folder and the encrypted cloud
+copy when they are on:
 
 | Repository | Location | Credential |
 |---|---|---|
@@ -73,6 +74,7 @@ repositories**, and a third when a backup folder is chosen:
 | Offsite (recommended) | `s3:https://<account>.r2.cloudflarestorage.com/<bucket>` (or B2) | append-only host key (`PutObject`/`GetObject`/`ListBucket` + `DeleteObject` on `locks/*` only) |
 | Offsite (legacy) | `rclone:<remote>/restic` | rclone OAuth — **do not use Google Drive / a service account**. Service accounts have no Drive quota; `rclone:` write probes can look healthy while every upload 403s. |
 | Backup folder (optional) | `<folder>/kazma-restic` on another drive, a USB disk or a network share (Settings → Backup → A copy on another drive) | the same passphrase as the local repository. Restore with `python -m kazma_core.backup.restore --repo <folder>/kazma-restic --target <empty folder>`. A folder that is not there is said once and again when it is back; old copies go by its own count |
+| Encrypted cloud copy (optional, recommended) | `s3:<endpoint>/<bucket>/kazma-restic` in the bucket of the S3 / Backblaze B2 card (Cloudflare R2, B2, S3, MinIO) — Settings → Backup → **Encrypted cloud copy** | the card's key and secret (the secret from the vault, handed to each restic run alone) and the same passphrase. The Postgres WAL archive and its base backups go here too, encrypted, instead of to the provider unencrypted. Old copies go by **Keep cloud copies**. Restore with `--repo cloud` (below) |
 
 An rclone destination must name an existing configured remote, such as
 `backup:restic`. For a restic repository use `rclone:backup:restic`.
@@ -91,11 +93,32 @@ path must not fail when a connector token is revoked. Drive+rclone did
 exactly that on 2026-08-27, and 29 consecutive backups went local-only
 without anyone noticing.
 
-**Operator still to do (not code):** create the R2/B2 bucket and the
-append-only host key, set `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`,
-point `backups.restic.remote` at `s3:…`, `restic init`, then run
-`python -m kazma_core.backup.restore_drill` against a restored generation
-before retiring Drive. Escrow the restic passphrase off this host.
+**The encrypted cloud copy is set up on the Backup page** (since
+2026-12-05): fill in the S3 / Backblaze B2 card (endpoint, bucket, key and
+secret) and save it. Copy the backup passphrase off this machine (the
+section says where it is), then under **Encrypted cloud copy** tick "A copy
+of the backup passphrase is kept off this machine", switch on "Copy every
+backup to the cloud, encrypted" and Save. Switching on is refused until the
+copy can work: the passphrase answer, the bucket taking a write, and no
+`kazma-restic` there that the passphrase does not open. **Test the cloud
+copy** checks the same: restic, the passphrase, the bucket and its key, a
+probe written and removed under `kazma-restic/locks/`, and the repository
+(the first backup makes it). The cloud keeps **Keep cloud copies** of each
+kind and always its newest complete backup. **Back Up Now** makes the first copy; **Prove a restore**
+restores the newest backup from the bucket into a scratch folder and checks
+it (`python -m kazma_core.backup.restore_drill --cloud` runs the same). A
+proof made while a copy is still on its way (the Postgres dump Back Up Now
+queued, the WAL archive's first copy, which switching on sends at once) says
+what is still being copied instead of failing; prove a restore again a few
+minutes later. A copy still missing 45 minutes on is a failure. When
+both pass, turn off **Send an unencrypted copy (a zip) after each backup**
+under Offsite Backup: nothing then leaves this machine unencrypted, which is
+what Spaces asks before a second person is let in. Zips already sent stay in
+the bucket's `kazma-backups` folder until you delete them there. Escrow the
+restic passphrase **and** the bucket's key and secret off this host: a new
+machine needs all three. (The older way still works: `backups.restic.remote`
+pointing at `s3:…` with `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` in the
+server's environment.)
 
 **Why restic rather than the zip archives** this runbook used to describe:
 deduplication, encryption, and a restore that upstream tests harder than we
@@ -188,6 +211,7 @@ consequence:
 | the dump restored into a scratch database, checked, dropped | a dump that reads back but does not restore: a schema that will not recreate, rows that will not load, Kazma's tables missing, an empty `kazma_settings`. On by default with Postgres — see below |
 | `restic check --read-data-subset=5%` | bit rot inside the repository's packs |
 | a `HEAD` read-back of the offsite object, comparing stored size to uploaded size | a truncated upload. A short object and a complete one look identical from the sending side, which returns 200 for both |
+| the encrypted cloud copy's newest backup restored from the bucket into a scratch folder (readable by this account only) and checked as the daily pass checks one here (`cloud:` checks), its Postgres dump listed, and the newest backup here in it; the WAL archive's copy listed with no segment missing from its newest base backup's start, and that base backup read back and laid out as a point-in-time restore begins | a cloud copy that uploads and never restores, that stopped receiving new backups, or whose WAL copy has a hole. Starting Postgres on the laid-out base to replay stays a step by hand. Also on the page (**Prove a restore**) and with `restore_drill --cloud` |
 
 **The restore rehearsal** (`kazma_core.backup.restore_rehearsal`) is the only
 backup check that writes to the database server. It is **on by default**
@@ -255,7 +279,20 @@ python -m kazma_core.backup.restore --target D:\fresh-kazma
 ```
 
 Add `--generation <epoch>` to pick a specific point, or `--repo <path>` to
-restore from the offsite repository when the machine is gone.
+restore from the offsite repository when the machine is gone. `--repo cloud`
+(or `folder`, `remote`) names this install's own while its settings are
+there. From the encrypted cloud copy on a new machine, set the bucket's key
+in that shell first and give the address:
+
+```powershell
+$env:AWS_ACCESS_KEY_ID = '<the key>'; $env:AWS_SECRET_ACCESS_KEY = '<the secret>'; $env:AWS_DEFAULT_REGION = 'auto'
+python -m kazma_core.backup.restore --repo s3:https://<account>.r2.cloudflarestorage.com/<bucket>/kazma-restic --target D:\fresh-kazma
+```
+
+The database's WAL archive is in the same repository (snapshots tagged
+`pgwal`): restore the newest one into empty folders, put its archive and base
+backup folders where setup records them, then `kazma restore postgres --to
+TIME --into DIR` as below.
 
 The target must be **empty** — a restore over an existing tree interleaves
 two states into one that looks plausible and is neither.
@@ -311,10 +348,12 @@ Copy `.env`, `kazma.yaml` and `kazma-data/` into the install root, or point
 - `GET /health/ready` → `ready`, all checks ok
 - **Forgets made after the backup stay forgotten.** Restoring an older
   `memory_state.db` brings back the turns forgotten since; the forget journal
-  (`memory_forget_journal.db`, beside it, NOT restored from the older copy)
-  names them, and Kazma applies them again at start and every 15 minutes
-  ("forget convergence"). Keep the journal you have when you restore the
-  memory database; the drill reports how many forgets a backup would replay.
+  (`memory_forget_journal.db`, beside it) names them, and Kazma applies them
+  again at start, all in one pass ("forget convergence"). The restore keeps in
+  the restored journal every forget this install made since the backup (its
+  step "newer entries kept" says how many), and `kazma migrate import` does
+  the same for a bundle's journal; the drill reports how many forgets a backup
+  would replay.
 - **Memory catches up to the chat store.** Turn reconcile's cursor lives in
   `memory_state.db`, so a restored copy reads every chat changed since its
   backup again and writes the turns since then back as memories. Restoring

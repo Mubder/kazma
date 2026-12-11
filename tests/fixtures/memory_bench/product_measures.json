@@ -1,22 +1,32 @@
 {
  "what": "The product measures every memory change is gated on: Kazma's benchmark in English and Arabic, the tokens the recall block adds to a turn, recall's time, the small store. Written by scripts/memory_product_measures.py; times are this PC's.",
- "made_on": "2026-11-21",
- "dataset_version": 8,
+ "made_on": "2026-12-11",
+ "first_token": {
+  "p50_s": 0.115,
+  "p95_s": 0.12,
+  "turns": 12,
+  "measured_by": "tests/e2e/test_first_token_latency.py (run with -s), 2026-11-22"
+ },
+ "embed_ms": {
+  "p50": 75.6,
+  "p95": 85.8
+ },
+ "dataset_version": 9,
  "questions": 183,
  "benchmark": {
   "en": {
    "questions": 137,
    "answered": 0.9565,
-   "mrr": 0.7715,
-   "precision": 0.4773,
+   "mrr": 0.7672,
+   "precision": 0.4772,
    "abstained": 0.0,
    "unanswerable": 22
   },
   "ar": {
    "questions": 46,
    "answered": 0.9048,
-   "mrr": 0.6952,
-   "precision": 0.4275,
+   "mrr": 0.6833,
+   "precision": 0.4303,
    "abstained": 0.0,
    "unanswerable": 4
   }
@@ -25,149 +35,138 @@
   "store": {
    "en": {
     "n": 137,
-    "p50": 711,
-    "p95": 1035,
-    "max": 1341,
+    "p50": 675,
+    "p95": 999,
+    "max": 1305,
     "none": 0.0
    },
    "ar": {
     "n": 46,
-    "p50": 592,
-    "p95": 826,
-    "max": 1109,
+    "p50": 557,
+    "p95": 790,
+    "max": 1074,
     "none": 0.0
    },
    "all": {
     "n": 183,
-    "p50": 676,
-    "p95": 1030,
-    "max": 1341,
+    "p50": 640,
+    "p95": 995,
+    "max": 1305,
     "none": 0.0
    }
   },
   "scale": {
    "en": {
     "n": 137,
-    "p50": 738,
-    "p95": 1211,
-    "max": 1361,
+    "p50": 706,
+    "p95": 1175,
+    "max": 1325,
     "none": 0.0
    },
    "ar": {
     "n": 46,
-    "p50": 598,
-    "p95": 848,
-    "max": 1103,
+    "p50": 562,
+    "p95": 880,
+    "max": 1067,
     "none": 0.0217
    },
    "all": {
     "n": 183,
-    "p50": 711,
-    "p95": 1111,
-    "max": 1361,
+    "p50": 679,
+    "p95": 1075,
+    "max": 1325,
     "none": 0.0055
    }
   },
   "long": {
    "en": {
     "n": 137,
-    "p50": 1085,
+    "p50": 1080,
     "p95": 1483,
-    "max": 1498,
+    "max": 1500,
     "none": 0.0
    },
    "ar": {
     "n": 46,
-    "p50": 1071,
-    "p95": 1486,
+    "p50": 1083,
+    "p95": 1488,
     "max": 1498,
     "none": 0.0
    },
    "all": {
     "n": 183,
-    "p50": 1080,
+    "p50": 1083,
     "p95": 1484,
-    "max": 1498,
+    "max": 1500,
     "none": 0.0
    }
   }
  },
- "recall_ms": {
-  "p50": 95.9,
-  "p95": 102.9
- },
- "recall_ms_scale": {
-  "p50": 243.6,
-  "p95": 252.9
- },
- "small_store": {
-  "questions": 164,
-  "answered": 0.9638,
-  "precision": 0.6752,
-  "abstained": 0.0385,
-  "shown": 2.73
- },
- "embed_ms": {
-  "p50": 75.6,
-  "p95": 85.8
- },
- "first_token": {
-  "p50_s": 0.115,
-  "p95_s": 0.12,
-  "turns": 12,
-  "measured_by": "tests/e2e/test_first_token_latency.py (run with -s), 2026-11-22"
- },
- "times_measured_while": "a below-normal embedding job (LongMemEval's dev vectors) ran on the same PC",
  "block_tokens_by_evidence": {
   "store": {
    "strong": {
     "n": 129,
-    "p50": 686,
-    "p95": 1035,
-    "max": 1315,
-    "mean": 708.4
+    "p50": 658,
+    "p95": 999,
+    "max": 1280,
+    "mean": 672.9
    },
    "weak": {
     "n": 28,
-    "p50": 662,
-    "p95": 1018,
-    "max": 1341,
-    "mean": 698.6
+    "p50": 626,
+    "p95": 982,
+    "max": 1305,
+    "mean": 662.7
    },
    "no_answer": {
     "n": 26,
-    "p50": 670,
-    "p95": 973,
-    "max": 1075,
-    "mean": 687.8
+    "p50": 637,
+    "p95": 937,
+    "max": 1040,
+    "mean": 659.7
    }
   },
   "long": {
    "strong": {
     "n": 129,
-    "p50": 1137,
-    "p95": 1486,
-    "max": 1498,
-    "mean": 1112.1
+    "p50": 1135,
+    "p95": 1488,
+    "max": 1500,
+    "mean": 1105.5
    },
    "weak": {
     "n": 28,
     "p50": 881,
     "p95": 1403,
-    "max": 1431,
-    "mean": 888.4
+    "max": 1433,
+    "mean": 887.6
    },
    "no_answer": {
     "n": 26,
-    "p50": 1027,
-    "p95": 1494,
-    "max": 1497,
-    "mean": 1019.3
+    "p50": 1059,
+    "p95": 1492,
+    "max": 1494,
+    "mean": 1036.3
    }
   }
  },
+ "recall_ms": {
+  "p50": 48.4,
+  "p95": 51.7
+ },
+ "recall_ms_scale": {
+  "p50": 115.5,
+  "p95": 120.4
+ },
  "recall_ms_long": {
-  "p50": 69.2,
-  "p95": 104.1
+  "p50": 64.3,
+  "p95": 79.7
+ },
+ "small_store": {
+  "questions": 164,
+  "answered": 0.9638,
+  "precision": 0.6771,
+  "abstained": 0.0385,
+  "shown": 2.76
  }
 }

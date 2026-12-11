@@ -51,7 +51,9 @@ import fnmatch
 import logging
 import os
 import re
-from collections.abc import Iterable
+import sys
+import tempfile
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -61,6 +63,7 @@ __all__ = [
     "DATA_DIR_ENTRIES",
     "DYNAMIC_NAME_SITES",
     "INSTALL_CODE_ENTRIES",
+    "INSTALL_DEPLOY_RECORD",
     "IMPORTABLE_SUFFIXES",
     "KAZMA_PACKAGES",
     "MIGRATION_DISPOSITIONS",
@@ -70,6 +73,7 @@ __all__ = [
     "SPACE_RULE_KINDS",
     "SPACE_TODAY_STATES",
     "STORES",
+    "STORE_ARCHIVES",
     "STORE_FAMILIES",
     "TOOL_WRITES",
     "DataDirEntry",
@@ -96,7 +100,9 @@ __all__ = [
     "kazma_excluded_among",
     "kazma_file_under",
     "kazma_files_in",
+    "kazma_member",
     "kazma_paths_among",
+    "newer_kept_stores",
     "readers_for_store",
     "space_rule",
     "store_name_for",
@@ -127,6 +133,16 @@ class Store:
     #: Generic filename (``sessions.db``): recognised by LOCATION only, never
     #: by bare name — a user's own ``sessions.db`` must not trip anything.
     ambiguous_name: bool = False
+    #: An older copy put in place -- a universal restore's, a migration
+    #: bundle's -- keeps what the copy in place holds beyond it
+    #: (``backup.newer_kept``, 2026-12): the forget journal brought back as a
+    #: backup had it undid every forget made since, and nothing said so.
+    newer_kept: bool = False
+
+
+def newer_kept_stores() -> tuple[str, ...]:
+    """The stores an older copy never takes back (:attr:`Store.newer_kept`)."""
+    return tuple(name for name, store in STORES.items() if store.newer_kept)
 
 
 STORES: dict[str, Store] = {
@@ -142,7 +158,8 @@ STORES: dict[str, Store] = {
     "memory_ops.db": Store(
         "the memory task queue and the memory audit log", "bundle"),
     "memory_forget_journal.db": Store(
-        "every forget, keep-out and summary forget, in order: ids and hashes, never text", "bundle"),
+        "every forget, keep-out and summary forget, in order: ids and hashes, never text", "bundle",
+        newer_kept=True),
     "knowledge_graph.db": Store("the swarm memory property graph", "bundle"),
     "checkpoints.db": Store("conversation state checkpoints", "bundle"),
     # Time Travel audit TT-05 (2026-10-14): not carried, not backed up
@@ -157,7 +174,8 @@ STORES: dict[str, Store] = {
         "the Time Travel audit trail: who restored, forked or cleared which chat (ids, no text)",
         "bundle"),
     # ── conversations and sessions ─────────────────────────────────────
-    "chat_sessions.db": Store("chat transcripts", "bundle"),
+    "chat_sessions.db": Store("chat transcripts; its user_version 1 marks that its cards keep their notes as "
+                              "references (session_manager.CARD_NOTES_VERSION)", "bundle"),
     "chat_sessions_spool.db": Store(
         "chat saves the primary transcript store refused", "bundle"),
     "sessions.db": Store(
@@ -455,6 +473,12 @@ DATA_DIR_ENTRIES: dict[str, DataDirEntry] = {
         "your own Kazma Watch's code and configuration (kazma observer setup; no secret)", "machine",
         reason="made again by the next kazma observer setup from this build's code"),
     "images": DataDirEntry("generated images and browser screenshots", "bundle"),
+    # One small square per account (spaces.photos, UI note 7). Kept while the
+    # account lives; it goes with the account (people.delete_person) and its
+    # personal space's erase, and into that space's export.
+    "photos": DataDirEntry(
+        "each person's profile photo, re-encoded to a small square (spaces.photos); kept while "
+        "the account lives, removed with it", "bundle"),
     "workspace": DataDirEntry("the default workspace: the files the agent works on", "bundle"),
     # One folder per space other than the owner's (Spaces S1-19,
     # kazma_core.spaces.files): its working folder, uploads, images,
@@ -519,6 +543,12 @@ DATA_DIR_ENTRIES: dict[str, DataDirEntry] = {
         "(db/space_doors.py, Spaces S4-01 report mode)", "machine",
         reason="it counts what this install's code did against its own database; "
                "another install starts its own count"),
+    "second_lock.json": DataDirEntry(
+        "whether Spaces' second lock is armed, as the server's last start and its changes since left it "
+        "(db/second_lock.py, S4-01 step 6): what kazma spaces migrate --check reads", "machine",
+        reason="it says what this install's running server did; restored, or on another machine, it would "
+               "say a lock is armed that no start there armed, and the next start writes it again",
+        backed_up=False),
     "kazma.log": DataDirEntry(
         "a log file", "machine", reason="logs stay with the machine that wrote them"),
     "restart.log": DataDirEntry(
@@ -570,6 +600,25 @@ DATA_DIR_ENTRIES: dict[str, DataDirEntry] = {
 #: ``tests/test_repair_copies_stay_home.py`` reads each suffix product code
 #: and the repair scripts write and fails on one missing here.
 REPAIR_COPY_SUFFIXES: tuple[str, ...] = (".pre_entity_key", ".pre_relabel", ".pre_reopen", ".pre_reembed")
+
+#: Archives of Kazma's stores (2026-12): each holds a copy of every store,
+#: the vault and the key that opens it. A pattern with a folder is relative
+#: to the data dir (and refused there with the rest of it, by
+#: :func:`is_kazma_store`); a bare name pattern is refused wherever the file
+#: is (``kazma migrate export`` writes to the operator's home, or to any
+#: ``--out``). An archive is also judged by what it holds: every door that
+#: extracts one refuses it when a member carries Kazma's name
+#: (:func:`kazma_member`; ``safety/shell_paths``). Until 2026-12 a
+#: download archive of the universal backup was any file: one approved
+#: ``unzip`` card that named only the ``.zip``, and ``file_read`` printed
+#: the extracted ``.env``.
+STORE_ARCHIVES: dict[str, str] = {
+    "backups/universal/*": "the universal backup: every store, the vault and its key (backup.universal)",
+    "kazma-bundle-*.zip": "a kazma migrate bundle: every store, the vault and its key (kazma_cli.migrate)",
+    ".kazma-bundle-*.zip.partial": "a kazma migrate bundle being written (migration.exporter): the same",
+    "kazma-backup-*.zip": "a scripts/backup_kazma.py archive: the data dir with the vault, the key with --include-env",
+    ".kazma-backup-*.zip.partial": "a scripts/backup_kazma.py archive being written: the same",
+}
 
 # ── how each store keeps a space apart ───────────────────────────────────
 #
@@ -674,7 +723,7 @@ SPACE_RULES: dict[str, SpaceRule] = {
         "row",
         why="a plan is its chat's: it is read and made through its thread, whose record "
             "(thread_scopes.db) is its space",
-        content={"task_ledgers": ("goal", "next_action", "steps", "findings", "open_questions")},
+        content={"task_ledgers": ("goal", "next_action", "steps", "findings", "open_questions", "steer_inbox")},
         today="apart"),
     "tool_effects.db": SpaceRule(
         "row",
@@ -910,6 +959,10 @@ SPACE_RULES: dict[str, SpaceRule] = {
     "history_import": SpaceRule("folder", today="refuses"),
     "kazma-watch": _install("the install's own Kazma Watch code and configuration"),
     "images": SpaceRule("folder", today="apart"),
+    "photos": _install(
+        "a person's photo is their account's, not a space's: shown only to them, the admin and "
+        "the people who share a space with them (photos.may_see); erased with the account and "
+        "exported with its personal space", today="apart"),
     "workspace": SpaceRule("folder", today="apart"),
     # Each space's document files under its own folder once Spaces is
     # enforced: the root for the owner's space, spaces/<id> for the others
@@ -936,6 +989,7 @@ SPACE_RULES: dict[str, SpaceRule] = {
     "outage_pages.json": _install("the install's own outage pages"),
     "pg_tables_seen.json": _install("the install's own Postgres tables"),
     "space_doors.json": _install("function names and counts of the install's own code: no space's content"),
+    "second_lock.json": _install("whether the install's second lock is armed, and why not: no space's content"),
     "kazma.log": _install("the install's log: ids, never a member's words"),
     "restart.log": _install("the log of a restart"),
     "update-state.json": _install("the state of the install's update"),
@@ -1032,11 +1086,13 @@ _OUTPUT_ONLY = "the result is the tool output; nothing is saved"
 
 TOOL_WRITES: dict[str, Write] = {
     # ── the agent's own state ──────────────────────────────────────────
+    "read_my_chats": Write(("none",), note="reads this person's chats in the current space; writes nothing"),
     "save_proposal": Write(("agent_artifacts.db",), ("list_proposals",)),
     "x_draft_posts": Write(("agent_artifacts.db",), ("list_proposals",)),
     "discard_proposal": Write(("agent_artifacts.db",), ("list_proposals",)),
     "update_scratchpad": Write(("agent_artifacts.db",), ("context:scratchpad",)),
-    "task_ledger_update": Write(("task_ledgers.db",), ("context:task_ledger",)),
+    "task_plan": Write(("task_ledgers.db",), ("context:task_ledger",)),
+    "wait_for_child_run": Write(("task_ledgers.db",), ("context:task_ledger",)),
     "memory_store": Write(("memory_state.db",), _MEMORY_READERS),
     "memory_link_entities": Write(("memory_state.db",), _MEMORY_READERS),
     "memory_admin": Write(("memory_state.db",), _MEMORY_READERS),
@@ -1084,6 +1140,7 @@ TOOL_WRITES: dict[str, Write] = {
     "x_api_act": Write(("external:x",), ("x_api_read",)),
     "download_image": Write(("workspace",), ("file_list", "analyze_image")),
     "x_schedule_post": Write(("x_scheduled.db", "x_publications.db"), ("x_list_scheduled",)),
+    "x_schedule_repost": Write(("x_publications.db",), ("x_list_scheduled",)),
     "x_cancel_scheduled_post": Write(("x_scheduled.db", "x_publications.db"), ("x_list_scheduled",)),
     # ── documents ──────────────────────────────────────────────────────
     "document_import": Write(
@@ -1198,11 +1255,21 @@ def _under(path: Path, root: Path) -> bool:
 # (read tier, no card) returned the live install's .env and restic.pass
 # (audit 2026-11, FA-001).
 
-#: Secret files refused by name wherever they are.
+#: Secret files refused by name wherever they are. ``.kazma-pg-upgrade.json``
+#: is the Postgres upgrade's journal beside the compose file (the kept
+#: container's definition, its password among them); until 2026-12 it was
+#: written owner-only but any tool could read it. Every writer of a secret
+#: file (``write_private`` and its kin) is listed by
+#: ``tests/test_secret_writers_declared.py`` with what refuses its file.
 SECRET_FILE_NAMES: frozenset[str] = frozenset(
     {"restic.pass", "document_broker.token", "meta.env", "observer.key", "postgres_superuser.pass",
-     "owner_api.token"}
+     "owner_api.token", ".kazma-pg-upgrade.json"}
 )
+
+#: Folders in the system's temporary folder that hold restored secrets for
+#: one drill (``backup.restore_drill``: a copy of the vault, a whole restored
+#: backup with its ``.env``), each restricted to this account and swept after.
+SECRET_SCRATCH_PREFIXES: tuple[str, ...] = ("kazma-vault-drill-", "kazma-cloud-drill-")
 
 #: An env file with one of these endings is a template (``.env.example``),
 #: never a secret.
@@ -1260,6 +1327,47 @@ def _install_env_dirs() -> list[Path]:
     return dirs
 
 
+def _engine_client_dir() -> Path | None:
+    """The folder of the client certificate and key Windows presents to
+    Kazma's container engine (``container_engine_setup.engine_client_dir``)."""
+    try:
+        from kazma_core.container_engine_setup import engine_client_dir
+
+        return engine_client_dir().expanduser().resolve()
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return None
+
+
+def _secret_folders() -> list[Path]:
+    """Folders whose every file is one of Kazma's secrets: the container
+    engine's client folder (``key.pem``, a generic name, opens the engine as
+    root; 2026-12) and the drills' scratch folders in the temporary folder."""
+    found: list[Path] = []
+    client = _engine_client_dir()
+    if client is not None:
+        found.append(client)
+    try:
+        temp = Path(tempfile.gettempdir()).resolve()
+        found.extend(child for child in temp.iterdir()
+                     if child.name.startswith(SECRET_SCRATCH_PREFIXES))
+    except OSError:
+        pass  # a temporary folder that cannot be listed holds no drill
+    return found
+
+
+def _in_a_secret_folder(resolved: Path) -> bool:
+    client = _engine_client_dir()
+    if client is not None and _under(resolved, client) and resolved != client:
+        return True
+    try:
+        temp = Path(tempfile.gettempdir()).resolve()
+    except OSError:
+        return False
+    if not _under(resolved, temp) or resolved == temp:
+        return False
+    return resolved.relative_to(temp).parts[0].startswith(SECRET_SCRATCH_PREFIXES)
+
+
 def is_kazma_secret_file(path: str | Path) -> bool:
     """True if *path* is one of Kazma's own secret files.
 
@@ -1268,14 +1376,26 @@ def is_kazma_secret_file(path: str | Path) -> bool:
     (``.env``, ``.env.local``; never ``.env.example``) directly in Kazma's
     home, the install folder or the project root, or at any depth under the
     data dir except the coding sandbox (backups keep copies of ``.env``).
-    A ``.env`` in the user's own project is theirs and stays readable.
+    A ``.env`` in the user's own project is theirs and stays readable. Every
+    file in the container engine's client folder and in a drill's scratch
+    folder (:func:`_secret_folders`). A file with more than one name (a hard
+    link) by every name it has (:func:`_by_another_name`).
     """
     try:
         resolved = Path(path).expanduser().resolve()
     except (OSError, RuntimeError, ValueError):
         return False
+    if _is_secret_here(resolved):
+        return True
+    return _by_another_name(resolved, _is_secret_here, _store_link_roots)
+
+
+def _is_secret_here(resolved: Path) -> bool:
+    """:func:`is_kazma_secret_file` for this one name of the file."""
     name = resolved.name.lower()
     if name in SECRET_FILE_NAMES:
+        return True
+    if _in_a_secret_folder(resolved):
         return True
     explicit = (os.environ.get("KAZMA_ENV_FILE") or "").strip()
     if explicit:
@@ -1342,6 +1462,103 @@ def _a_persons_files(resolved: Path, root: Path) -> bool:
     return _under(resolved, root / "workspace") or _in_a_spaces_files(resolved)
 
 
+def _a_persons_outputs(resolved: Path, root: Path) -> bool:
+    """True when *resolved*, under the data dir *root*, is in a folder of what
+    Kazma made for a person (``spaces.files.FOLDER_KINDS``: attachments,
+    images, documents, exports): the owner's ``<data dir>/<kind>``, or a
+    space's ``spaces/<id>/<kind>``; or is the bound space's own folder
+    itself (another space's, and Kazma's part of one, were refused before
+    this is asked). Their files are the person's; a database there is still
+    Kazma's (the location rule, as before 2026-12)."""
+    try:
+        from kazma_core.spaces.files import FOLDER_KINDS
+    except ImportError:
+        return False
+    try:
+        parts = [os.path.normcase(part) for part in resolved.relative_to(root).parts]
+    except ValueError:
+        return False
+    if parts and parts[0] in FOLDER_KINDS:
+        return True
+    if len(parts) == 2 and parts[0] == "spaces":
+        return True
+    return len(parts) >= 3 and parts[0] == "spaces" and parts[2] in FOLDER_KINDS
+
+
+#: Kazma's home's own skill folders (``paths.agent_skills_dir``,
+#: ``paths.installed_skills_dir``; a project's ``.kazma/skills`` when the
+#: project is the install): their scripts and references are read by a
+#: skill's file reads (``agent.tool_scope``), never written by a tool.
+_HOME_SKILL_FOLDERS = ("agent-skills", "skills")
+
+
+def _in_kazmas_folders(resolved: Path, name: str, write: bool) -> bool:
+    """The location rule (2026-12): every file under the data dir and Kazma's
+    home is Kazma's, except a person's own folders there. Under the data dir:
+    the default coding sandbox and a space's working folder are theirs
+    whole; the folders of what Kazma made for them (images, documents...)
+    hold their files, and a database there is Kazma's; Kazma's configuration
+    there is read (never written). Under the home: the skill folders are
+    read (never written)."""
+    from kazma_core import paths as _paths
+
+    try:
+        root = _paths.data_dir().resolve()
+    except (OSError, RuntimeError):
+        root = None
+    if root is not None and _under(resolved, root):
+        if _a_persons_files(resolved, root):
+            return False
+        if _a_persons_outputs(resolved, root):
+            return (
+                name.endswith(_DB_SUFFIXES)
+                or bool(_DB_COPY_NAME.search(name))
+                or _has_sqlite_header(resolved)
+            )
+        # Kazma's configuration stays readable, never writable (section 62).
+        return write or not is_kazma_config_file(resolved)
+    try:
+        home = _paths.user_home().resolve()
+    except (OSError, RuntimeError):
+        return False
+    if not _under(resolved, home):
+        return False
+    if write:
+        return True
+    parts = [os.path.normcase(part) for part in resolved.relative_to(home).parts]
+    return not (len(parts) >= 2 and parts[0] in _HOME_SKILL_FOLDERS)
+
+
+def _is_archive_name(name: str) -> bool:
+    """A file named as one of :data:`STORE_ARCHIVES`' bare patterns."""
+    return any(
+        "/" not in pattern and fnmatch.fnmatch(name, pattern) for pattern in STORE_ARCHIVES
+    )
+
+
+def kazma_member(members: Iterable[str]) -> str | None:
+    """The first of an archive's *members* that is one of Kazma's own files
+    by its name, or None (the store names worked out once for the list).
+
+    Kazma's by its name: a secret file or the vault (:func:`holds_a_secret`),
+    a store whose name is Kazma's alone (:func:`distinctive_store_names`) or
+    a copy named after one (``memory_state.db.pre_relabel``), or an archive
+    of the stores (:data:`STORE_ARCHIVES`). A generic name (``sessions.db``)
+    is Kazma's by location only, never inside an archive. For the doors that
+    extract an archive: one that holds such a member is refused whole
+    (2026-12)."""
+    distinct = distinctive_store_names()
+    for member in members:
+        name = _strip_sidecar(Path(str(member or "").replace("\\", "/")).name.strip())
+        if not name:
+            continue
+        copy = _DB_COPY_NAME.search(name)
+        stem = name[: copy.end() - 1] if copy else name
+        if holds_a_secret(name) or _is_archive_name(name) or stem in distinct:
+            return str(member)
+    return None
+
+
 def install_secret_files() -> list[Path]:
     """Every secret file of this install that exists, resolved, once each.
 
@@ -1352,8 +1569,9 @@ def install_secret_files() -> list[Path]:
     install folder and the project root (never a template), the file
     ``KAZMA_ENV_FILE`` names, every :data:`SECRET_FILE_NAMES` file in those
     folders and in the data dir, the broker token the guard hands Kazma
-    (``KAZMA_DOCUMENT_BROKER_TOKEN_FILE``) and the vault. The restic
-    passphrase can live elsewhere (``restic_repo.password_file``); the
+    (``KAZMA_DOCUMENT_BROKER_TOKEN_FILE``), the vault and the container
+    engine's client certificate and key. The restic passphrase can live
+    elsewhere (``restic_repo.password_file``); the
     report adds it.
     """
     found: dict[Path, None] = {}
@@ -1386,6 +1604,13 @@ def install_secret_files() -> list[Path]:
         named = (os.environ.get(variable) or "").strip()
         if named:
             _add(Path(named))
+    client = _engine_client_dir()
+    if client is not None:
+        try:
+            for child in client.iterdir():
+                _add(child)
+        except OSError:
+            pass  # no engine client folder: nothing of it to check
     return sorted(found)
 
 
@@ -1796,22 +2021,93 @@ def is_kazma_store(path: str | Path, *, write: bool = False) -> bool:
     also one of its configuration files (:func:`is_kazma_config_file`), which
     every door may read and none may change.
 
-    By LOCATION: any SQLite file under the data dir, except the default
-    coding sandbox (``data_dir()/workspace``), whose databases are the
-    user's. Matched by suffix rather than by name, so a store added later is
-    covered on the day it is added; a copy named after a database
-    (``memory_state.db.pre_relabel``) and any file that starts with the
-    SQLite header count too. By NAME, anywhere: the gate registry and
-    the vault — a stray copy of either is still the crown jewels.
+    By LOCATION: every file and folder under the data dir and Kazma's home,
+    except a person's own folders there (:func:`_in_kazmas_folders`): the
+    default coding sandbox (``data_dir()/workspace``) and a space's working
+    folder, whose databases are the user's; the folders of what Kazma made
+    for a person (images, documents, attachments, exports), where a database
+    is still Kazma's (by suffix, a copy named after a database such as
+    ``memory_state.db.pre_relabel``, or the SQLite header); and, for a read,
+    the home's skill folders. Until 2026-12 only a database counted there,
+    so the universal backup's archive (the vault and its key), the logs and
+    the settings' snapshot were any file. By NAME, anywhere: the gate
+    registry and the vault — a stray copy of either is still the crown
+    jewels — and a migration bundle (:data:`STORE_ARCHIVES`).
 
     The path is resolved first: a Windows short name (``ENV~1``), a trailing
     dot or space, an NTFS stream suffix (``.env::$DATA``), a symbolic link
-    or a junction all name the file they open.
+    or a junction all name the file they open. A file with more than one
+    name (a hard link) is judged by every name it has (2026-12).
     """
     try:
         resolved = Path(path).expanduser().resolve()
     except (OSError, RuntimeError, ValueError):
         return False
+    if _is_store_here(resolved, write):
+        return True
+    return _by_another_name(resolved, lambda name: _is_store_here(name, write), _store_link_roots)
+
+
+# ── a file with more than one name ──────────────────────────────────────
+#
+# A hard link is the same file under a second name, and resolving a path
+# never follows one: until 2026-12 a hard link made in the workspace to the
+# vault, the install's .env or a store was judged by its own name only, and
+# file_read opened it as any file (a probe). Each answer here that names
+# Kazma's files judges a multiply-linked file by every name it has
+# (``security.hard_links``); ``tests/test_hard_links_judged.py`` drives
+# every one with a planted link.
+
+
+def _by_another_name(
+    resolved: Path, judge: Callable[[Path], bool], roots: Callable[[], list[tuple[Path, bool]]],
+) -> bool:
+    """True when the file at *resolved* has another name that *judge* claims,
+    or other names that cannot all be found (an index cut short: Kazma's
+    then, said in a warning). An ordinary file costs one ``stat``."""
+    from kazma_core.security import hard_links
+
+    if hard_links.link_count(resolved) <= 1:
+        return False
+    # The roots are worked out only here: for a file with more than one name.
+    names, complete = hard_links.other_names(resolved, roots())
+    if any(judge(name) for name in names):
+        return True
+    if not complete:
+        logger.warning("[store_registry] %s has names that could not all be found; it is refused "
+                       "as Kazma's own", resolved.name)
+        return True
+    return False
+
+
+def _store_link_roots() -> list[tuple[Path, bool]]:
+    """Where another name of one of Kazma's stores or secret files can be
+    (POSIX; Windows lists a file's names itself): the data dir and Kazma's
+    home throughout, the secret folders, the install's own env and
+    configuration folders (their own files), and the files the environment
+    names."""
+    roots: list[tuple[Path, bool]] = []
+    try:
+        from kazma_core import paths as _paths
+
+        roots.append((_paths.data_dir().resolve(), True))
+        roots.append((_paths.user_home().resolve(), True))
+    except (ImportError, OSError, RuntimeError):
+        pass  # no data dir: the other folders are still looked in
+    roots.extend((folder, True) for folder in _secret_folders())
+    roots.extend((folder, False) for folder in dict.fromkeys(_install_env_dirs() + _kazma_config_dirs()))
+    for variable in ("KAZMA_ENV_FILE", "KAZMA_DOCUMENT_BROKER_TOKEN_FILE"):
+        named = (os.environ.get(variable) or "").strip()
+        if named:
+            try:
+                roots.append((Path(named).expanduser().resolve(), False))
+            except (OSError, RuntimeError, ValueError):
+                continue
+    return roots
+
+
+def _is_store_here(resolved: Path, write: bool) -> bool:
+    """:func:`is_kazma_store` for this one name of the file."""
     if is_kazma_secret_file(resolved):
         return True
     if write and is_kazma_config_file(resolved):
@@ -1819,22 +2115,13 @@ def is_kazma_store(path: str | Path, *, write: bool = False) -> bool:
     if in_another_spaces_folder(resolved) or _in_kazmas_part_of_a_space(resolved):
         return True
     name = _strip_sidecar(resolved.name)
-    if name in _ALWAYS_PROTECTED:
+    if name in _ALWAYS_PROTECTED or _is_archive_name(name):
         return True
     try:
-        from kazma_core.paths import data_dir
-
-        root = data_dir().resolve()
-    except (ImportError, OSError, RuntimeError):
+        return _in_kazmas_folders(resolved, name, write)
+    except ImportError:
         # Cannot classify; the callers' own rules still apply.
         return False
-    if not _under(resolved, root) or _a_persons_files(resolved, root):
-        return False
-    return (
-        name.endswith(_DB_SUFFIXES)
-        or bool(_DB_COPY_NAME.search(name))
-        or _has_sqlite_header(resolved)
-    )
 
 
 # ── Kazma's own install ─────────────────────────────────────────────────
@@ -1901,7 +2188,6 @@ def _package_roots() -> list[Path]:
     install's too). Read where the code is, never from the working
     directory (sections 37, 38)."""
     import importlib.util
-    import sys
 
     found: list[Path] = []
     for name in KAZMA_PACKAGES:
@@ -1931,6 +2217,11 @@ def _package_roots() -> list[Path]:
 #: Endings that make a file at the checkout's top importable by an
 #: interpreter that starts there (its folder first on ``sys.path``).
 IMPORTABLE_SUFFIXES: tuple[str, ...] = (".py", ".pyc", ".pyd", ".pyw", ".so", ".pth")
+
+#: The deploy's record of the commit and environment it deployed
+#: (``safety/install_drift``), relative to the checkout: the drift check
+#: trusts it over HEAD, so it is as much the install's as its code.
+INSTALL_DEPLOY_RECORD = ".kazma/install_deploy.json"
 
 
 def _importable_at_top(checkout: Path, parts: tuple[str, ...]) -> bool:
@@ -1971,6 +2262,7 @@ def _install_code_roots() -> list[Path]:
     checkout = install_checkout_root()
     if checkout is not None:
         roots.extend(checkout / name for name in sorted(INSTALL_CODE_ENTRIES))
+        roots.append(checkout.joinpath(*INSTALL_DEPLOY_RECORD.split("/")))
     for found in _package_roots():
         if not any(found == root or _under(found, root) for root in roots):
             roots.append(found)
@@ -1989,7 +2281,9 @@ def is_kazma_install_path(path: str | Path) -> bool:
 
     The path is resolved first, as :func:`is_kazma_store` does: a short name,
     a link or a junction names the file it opens, and names compare without
-    case where the file system does.
+    case where the file system does. A file with more than one name (a hard
+    link) is judged by every name it has (2026-12): a write through a hard
+    link to the install's code changes that code.
     """
     try:
         # Folded as the system folds a name first (abspath: GetFullPathNameW
@@ -1997,10 +2291,25 @@ def is_kazma_install_path(path: str | Path) -> bool:
         resolved = Path(os.path.abspath(Path(path).expanduser())).resolve()
     except (OSError, RuntimeError, ValueError):
         return False
+    if os.name == "nt" and ":" in str(resolved)[2:]:
+        # A stream of a name (``uvicorn.py::$DATA``) is written as the name is.
+        resolved = Path(resolved.anchor, *(part.split(":")[0] for part in resolved.parts[1:]))
+    if _is_install_code_here(resolved):
+        return True
+    return _by_another_name(
+        resolved, _is_install_code_here, lambda: [(root, True) for root in _install_code_roots()],
+    )
+
+
+def _is_install_code_here(resolved: Path) -> bool:
+    """:func:`is_kazma_install_path` for this one name of the file."""
     checkout = install_checkout_root()
     if checkout is not None and _under(resolved, checkout) and resolved != checkout:
         parts = resolved.relative_to(checkout).parts
         if os.path.normcase(parts[0]) in {os.path.normcase(n) for n in INSTALL_CODE_ENTRIES}:
+            return True
+        if [os.path.normcase(p) for p in parts] == [
+                os.path.normcase(p) for p in INSTALL_DEPLOY_RECORD.split("/")]:
             return True
         if _importable_at_top(checkout, parts):
             return True
@@ -2435,6 +2744,11 @@ def store_refusal(path_or_name: str | Path, *, door: str) -> str:
     key = store_name_for(path_or_name)
     store = STORES.get(key or "") or STORE_FAMILIES.get(key or "")
     what = f" ({store.holds})" if store else ""
+    kind = "stores"
+    if store is None:
+        held = _what_kazmas_file_holds(path_or_name)
+        if held is not None:
+            kind, what = "files", f" ({held})" if held else ""
     readers = readers_for_store(key or raw)
     tools = [r for r in readers if not r.startswith("context:")]
     fed = [
@@ -2442,7 +2756,7 @@ def store_refusal(path_or_name: str | Path, *, door: str) -> str:
         for r in readers
         if r.startswith("context:") and r.split(":", 1)[1] in CONTEXT_FEEDERS
     ]
-    parts = [f"{raw} is one of Kazma's own stores{what}; {door} may not open it."]
+    parts = [f"{raw} is one of Kazma's own {kind}{what}; {door} may not open it."]
     if tools:
         parts.append("Read it with " + ", ".join(tools) + ".")
     if fed:
@@ -2455,6 +2769,36 @@ def store_refusal(path_or_name: str | Path, *, door: str) -> str:
             "need instead of looking for another way in."
         )
     return " ".join(parts)
+
+
+def _what_kazmas_file_holds(path_or_name: str | Path) -> str | None:
+    """What a file of Kazma's that is not a database holds, for its refusal:
+    an archive of the stores (:data:`STORE_ARCHIVES`), or the entry of the
+    data dir it is in (:data:`DATA_DIR_ENTRIES`); "" for another file in the
+    data dir or Kazma's home; None when it is neither (a database's
+    refusal)."""
+    raw = str(path_or_name or "")
+    name = Path(raw).name.lower()
+    if _is_archive_name(name):
+        return next(held for pattern, held in STORE_ARCHIVES.items()
+                    if "/" not in pattern and fnmatch.fnmatch(name, pattern))
+    try:
+        from kazma_core import paths as _paths
+
+        resolved = Path(raw).expanduser().resolve()
+        root = _paths.data_dir().resolve()
+        home = _paths.user_home().resolve()
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return None
+    if _under(resolved, root):
+        rel = resolved.relative_to(root).as_posix()
+        for pattern, held in STORE_ARCHIVES.items():
+            if "/" in pattern and fnmatch.fnmatch(rel, pattern):
+                return held
+        first = rel.split("/", 1)[0]
+        entry = _data_dir_entry(first) if first not in ("", ".") else None
+        return entry.holds if entry is not None else ""
+    return "" if _under(resolved, home) else None
 
 
 def bundle_store_names() -> tuple[str, ...]:

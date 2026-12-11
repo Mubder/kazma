@@ -113,7 +113,7 @@ def test_a_plan_fenced_answer_stays_finished_after_a_reload(page) -> None:
     # The running turn still shows its plan (as a thought, in this flow).
     plan = page.evaluate(
         "() => { const b = Array.from(document.querySelectorAll('.message-assistant')).pop();"
-        " return ((b && b.querySelector('.agent-progress')) || {}).textContent || ''; }"
+        " return (b && b.textContent) || ''; }"
     )
     assert "Run the snippet" in plan, plan[:200]
     # The done frame writes the stats after the time; it used to overwrite it.

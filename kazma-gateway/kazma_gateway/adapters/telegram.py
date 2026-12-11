@@ -1446,7 +1446,7 @@ class TelegramAdapter(SenderGate, BaseAdapter):
                 "[telegram] Callback rejected (allowlist fail-closed) user=%s",
                 from_user.get("id", 0),
             )
-            self._spawn(self._answer_callback_query(cb_id, "Not authorized"))
+            self._spawn(self._answer_callback_query(cb_id, _press_refused()))
             return
 
         from kazma_gateway.adapters.callback_store import decode_callback_data
@@ -1470,7 +1470,7 @@ class TelegramAdapter(SenderGate, BaseAdapter):
         # changes nothing. It bites only with the open switch, where it is
         # supposed to: every member of a group chat could otherwise answer
         # the operator's approvals.
-        from kazma_gateway.allowlists import admin_hint, press_keeps_card, press_needs_admin
+        from kazma_gateway.allowlists import press_keeps_card, press_needs_admin
 
         _approver = f"telegram:{from_user.get('id', '')}"
         if action.kind in ("hitl", "swarm", "run") and press_needs_admin(action.kind):
@@ -1482,35 +1482,13 @@ class TelegramAdapter(SenderGate, BaseAdapter):
                     from_user.get("id"),
                     action.kind,
                 )
-                self._spawn(
-                    self._answer_callback_query(
-                        cb_id,
-                        "Not authorized: approving a danger tool requires admin. " + admin_hint(),
-                    )
-                )
+                self._spawn(self._answer_callback_query(cb_id, _press_refused(admin=True)))
                 return
 
         # Dismiss loading indicator with status text
-        alert_text = None
         _direct = str((message.get("chat") or {}).get("type") or "private") == "private"
         _keeps = press_keeps_card(action.kind, direct=_direct)
-        if _keeps:
-            # Whose press counts is the handler's to say (S3-04).
-            alert_text = "Processing..."
-        elif action.kind == "hitl":
-            if data.startswith("hitl:opt:"):
-                # Semantic clarify/confirm option buttons — their data never
-                # contains "approve", so the old substring check showed
-                # "❌ Denied." for every option the user actually selected.
-                alert_text = "🔘 Option selected — processing..."
-            else:
-                approved = "approve" in data
-                alert_text = "✅ Approved — processing..." if approved else "❌ Denied."
-        elif action.kind == "swarm":
-            alert_text = "Answer recorded."
-        elif action.kind == "run":
-            alert_text = "Working on it..."
-        self._spawn(self._answer_callback_query(cb_id, alert_text))
+        self._spawn(self._answer_callback_query(cb_id, _press_answer(action.kind, data, keeps=_keeps)))
 
         # Immediately deactivate the inline keyboard to prevent double-click or stale interaction
         # (not after a run card's Diagnose: it decides nothing, the card stays answerable).
@@ -1706,13 +1684,70 @@ class TelegramAdapter(SenderGate, BaseAdapter):
         return _build(providers)
 
     @staticmethod
-    def build_model_keyboard(provider_name: str, models: list[str]) -> dict[str, Any]:
-        """Build inline keyboard for model selection within a provider."""
+    def build_model_keyboard(provider_name: str, models: list[str],
+                             marked: dict[str, str] | None = None) -> dict[str, Any]:
+        """Build inline keyboard for model selection within a provider
+        (*marked*: model -> the words its button adds)."""
         from kazma_gateway.adapters.telegram_keyboards import (
             build_model_keyboard as _build,
         )
 
-        return _build(provider_name, models)
+        return _build(provider_name, models, marked)
+
+    async def plan_send(self, target: str, text: str) -> str:
+        """Send the plan card. The platform message id, or "" when it was not taken."""
+        if not target or not text:
+            return ""
+        try:
+            chat_id = int(target)
+        except (TypeError, ValueError):
+            return ""
+        self._http = self._ensure_http()
+        from kazma_gateway import outbound_flags
+
+        try:
+            resp = await self._http.post(
+                "/sendMessage",
+                json=outbound_flags.telegram({"chat_id": chat_id, "text": text[:4000]}),
+            )
+        except (httpx.HTTPError, OSError, ValueError):
+            logger.warning("[telegram] plan send failed", exc_info=True)
+            return ""
+        if resp.status_code >= 400:
+            logger.warning("[telegram] plan send %s", resp.status_code)
+            return ""
+        try:
+            data = resp.json()
+        except (httpx.HTTPError, OSError, ValueError):
+            return ""
+        return str((data.get("result") or {}).get("message_id") or "")
+
+    async def plan_edit(self, target: str, message_id: str, text: str) -> bool:
+        """Edit the one plan message. False when Telegram did not take it."""
+        if not target or not message_id or not text:
+            return False
+        try:
+            chat_id = int(target)
+            mid = int(message_id)
+        except (TypeError, ValueError):
+            return False
+        self._http = self._ensure_http()
+        from kazma_gateway import outbound_flags
+
+        try:
+            resp = await self._http.post(
+                "/editMessageText",
+                json=outbound_flags.telegram({
+                    "chat_id": chat_id, "message_id": mid, "text": text[:4000],
+                }, "editMessageText"),
+            )
+        except (httpx.HTTPError, OSError, ValueError):
+            logger.warning("[telegram] plan edit failed", exc_info=True)
+            return False
+        if resp.status_code >= 400:
+            logger.warning("[telegram] plan edit %s", resp.status_code)
+            return False
+        return True
 
     async def send(self, outbound: OutboundMessage) -> bool:
         """Send a message back to Telegram with 429 retry.
@@ -1890,6 +1925,43 @@ class TelegramAdapter(SenderGate, BaseAdapter):
 _WEBHOOK_WARN_EVERY_S = 600.0
 #: reason -> (monotonic time of its last WARNING, refusals held back since)
 _webhook_warnings: dict[str, tuple[float, int]] = {}
+
+
+def _press_refused(*, admin: bool = False) -> str:
+    """What a refused press is told in its pop-up: not allowed to press at
+    all, or (*admin*) an approval only the admin answers, and how one
+    becomes able. In the install's language (``approval_words.install_word``:
+    the adapter does not know the presser's); English for everyone before
+    the review of 699e2edc6 (M2)."""
+    from kazma_gateway.allowlists import admin_hint
+    from kazma_gateway.approval_words import install_word
+
+    if not admin:
+        return install_word("gateway.press.not_authorized")
+    return install_word("gateway.press.needs_admin", hint=lambda lang: admin_hint(lang))
+
+
+def _press_answer(kind: str, data: str, *, keeps: bool) -> str | None:
+    """The pop-up a press is answered with before the handler decides it, in
+    the install's language: a press whose card stays (whose press counts is
+    the handler's to say, S3-04), an option, an Approve or a Deny, a swarm
+    answer, a run card. None: no text."""
+    from kazma_gateway.approval_words import install_word
+
+    if keeps:
+        return install_word("gateway.press.processing")
+    if kind == "hitl":
+        if data.startswith("hitl:opt:"):
+            # Semantic clarify/confirm option buttons -- their data never
+            # contains "approve", so the old substring check showed
+            # "Denied" for every option the user actually selected.
+            return install_word("gateway.press.option_selected")
+        return install_word("gateway.press.approved" if "approve" in data else "gateway.press.denied")
+    if kind == "swarm":
+        return install_word("gateway.press.answer_recorded")
+    if kind == "run":
+        return install_word("gateway.press.working")
+    return None
 
 
 def _warn_webhook_refused(reason: str, message: str) -> None:

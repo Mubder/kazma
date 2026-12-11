@@ -43,6 +43,7 @@ __all__ = [
     "PROGRAM_ENV",
     "READ_CONFIG",
     "READ_GLOBALS",
+    "hook_events_off",
     "no_hook_settings",
     "no_hooks_dir",
     "read_argv",
@@ -135,13 +136,21 @@ def no_hooks_dir() -> str:
     return _NO_HOOKS_DIR
 
 
+def hook_events_off() -> list[tuple[str, str]]:
+    """``(key, value)`` settings that switch off every event of
+    :data:`HOOK_EVENTS` (``hook.<event>.enabled=false``): no hook a
+    configuration names runs. The one list: a shell child's git
+    (``post_hitl.restricted_child_env``, beside its null-device hooks path)
+    and :func:`no_hook_settings` take it here."""
+    return [(f"hook.{event}.enabled", "false") for event in HOOK_EVENTS]
+
+
 def no_hook_settings() -> list[tuple[str, str]]:
     """``(key, value)`` settings under which git runs no hook at all: the
     empty hooks folder, and each event of :data:`HOOK_EVENTS` switched off
     (a hook a configuration names). A command that makes a commit also
     takes ``--no-verify``."""
-    return [("core.hooksPath", no_hooks_dir()),
-            *((f"hook.{event}.enabled", "false") for event in HOOK_EVENTS)]
+    return [("core.hooksPath", no_hooks_dir()), *hook_events_off()]
 
 
 def _remove_no_hooks_dir(path: str) -> None:

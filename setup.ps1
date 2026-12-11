@@ -33,6 +33,7 @@
     .\setup.cmd -Mode express -Yes
     .\setup.cmd -Port 9191      # Kazma's page on another port (9090 by default)
     .\setup.cmd -WorkspaceFolder D:\Projects   # where Kazma creates and clones your projects
+    .\setup.cmd -MemoryModel Light   # the smaller memory model, for a PC with little RAM
     .\setup.cmd -Mode express -Yes -InstallOptions "--without meaning_search"
     .\setup.cmd -Debug
 #>
@@ -53,6 +54,12 @@ param(
     # %USERPROFILE%\kazma-workspace), and one chosen before is kept.
     # `kazma setup workspace FOLDER` changes it later.
     [string]$WorkspaceFolder = "",
+    # Kazma's memory model: Standard (bge-m3, best quality) or Light (for a
+    # PC with little RAM). Unset: a first install says what each costs and
+    # loses and which suits this PC, and asks; with -Yes it keeps Standard;
+    # a model chosen before is kept. Settings -> Memory -> Model size
+    # changes it later.
+    [string]$MemoryModel = "",
     # Passed to `kazma setup install` as it is, split at spaces (a -File call
     # hands every argument over as one string).
     [string]$InstallOptions = "",
@@ -288,6 +295,12 @@ Write-Kazma "  Kazma's workspace is the folder where it creates and clones your 
 Write-Kazma "  It must be outside Kazma's own install (default: %USERPROFILE%\kazma-workspace)."
 Write-Kazma "  مساحة عمل كاظمه هي المجلد الذي يُنشئ فيه مشاريعك ويستنسخها إليه."
 Write-Kazma "  ويجب أن يكون خارج مجلد تثبيت كاظمه نفسه."
+Write-Host ""
+# The memory model (kazma_core.memory.embedding_profiles.EXPLANATION, both
+# languages, with what suits this PC): `kazma setup install` says it in full
+# below and asks, once.
+Write-Kazma "  It also asks for Kazma's memory model: Standard, or Light for a PC with little RAM."
+Write-Kazma "  ويسأل أيضًا عن نموذج ذاكرة كاظمه: القياسي، أو الخفيف لجهاز ذاكرته العشوائية قليلة."
 
 if ($Port -and ($Port -lt 1024 -or $Port -gt 65535)) {
     Write-Kazma "  -Port is a port from 1024 to 65535 (not '$Port')" fail
@@ -295,6 +308,10 @@ if ($Port -and ($Port -lt 1024 -or $Port -gt 65535)) {
 }
 if ($Mode -and @("express", "full", "custom") -notcontains $Mode.ToLower()) {
     Write-Kazma "  -Mode is express, full or custom (not '$Mode')" fail
+    exit 2
+}
+if ($MemoryModel -and @("standard", "light") -notcontains $MemoryModel.ToLower()) {
+    Write-Kazma "  -MemoryModel is Standard or Light (not '$MemoryModel')" fail
     exit 2
 }
 
@@ -317,6 +334,7 @@ if ($Interactive -and -not $IsAdmin -and -not $NoElevate -and $env:OS -eq "Windo
     if ($Yes) { $forward += "-Yes" }
     if ($Port) { $forward += "-Port $Port" }
     if ($WorkspaceFolder) { $forward += "-WorkspaceFolder '$($WorkspaceFolder -replace "'", "''")'" }
+    if ($MemoryModel) { $forward += "-MemoryModel $MemoryModel" }
     if ($Debug) { $forward += "-Debug" }
     # Every parameter goes to the administrator window (2026-11-19: the
     # options were left behind, and a Full install with --without installed
@@ -448,7 +466,7 @@ function Find-SignedPython {
         $env:PYTHON_MANAGER_AUTOMATIC_INSTALL = "false"
         try {
             foreach ($version in @("3.14", "3.13", "3.12", "3.11")) {
-                $exe = Invoke-Native -StdoutOnly { py "-$version" -c "import sys; print(sys.executable)" }
+                $exe = Invoke-Native -StdoutOnly { py "-$version" -I -c "import sys; print(sys.executable)" }
                 if ($LASTEXITCODE -eq 0 -and $exe) { $found.Add("$exe".Trim()) }
             }
         } finally {
@@ -574,7 +592,7 @@ if ($LASTEXITCODE -eq 0) {
 
     # pyproject.toml syntax
     try {
-        $null = Invoke-Native -StdoutOnly { & $PythonCmd -c "import tomllib; tomllib.load(open('pyproject.toml', 'rb'))" }
+        $null = Invoke-Native -StdoutOnly { & $PythonCmd -I -c "import tomllib; tomllib.load(open('pyproject.toml', 'rb'))" }
         if ($LASTEXITCODE -eq 0) {
             Log-Ok "pyproject.toml syntax valid"
         } else {
@@ -594,7 +612,7 @@ if ($LASTEXITCODE -eq 0) {
 
     Write-Host ""
     Log-Info "Fallback — install without uv:"
-    Log-Info "  $PythonCmd -m pip install -e `".[rag,dev,tui]`""
+    Log-Info "  $PythonCmd -P -m pip install -e `".[rag,dev,tui]`""
     exit 1
 }
 
@@ -616,7 +634,7 @@ if (-not (Test-Path $VenvPython)) {
 $IntroErrors = 0
 
 function Check-Import($module, $label) {
-    $null = Invoke-Native { & $VenvPython -c "import $module" }
+    $null = Invoke-Native { & $VenvPython -P -c "import $module" }
     if ($LASTEXITCODE -eq 0) {
         Log-Ok "$label loaded"
     } else {
@@ -658,6 +676,7 @@ $installArgs = @("-m", "kazma_cli", "setup", "install")
 if ($Mode) { $installArgs += @("--mode", $Mode.ToLower()) }
 if ($Port) { $installArgs += @("--port", "$Port") }
 if ($WorkspaceFolder) { $installArgs += @("--workspace-folder", $WorkspaceFolder) }
+if ($MemoryModel) { $installArgs += @("--memory-model", $MemoryModel.ToLower()) }
 if ($Yes) { $installArgs += "-y" }
 elseif (-not $Interactive) { $installArgs += "--packages-only" }
 if ($InstallOptions) { $installArgs += @($InstallOptions -split '\s+' | Where-Object { $_ }) }
@@ -674,9 +693,9 @@ elseif ($installExit -ne 0) {
     Log-Info "What happened is in .kazma\install.log"
 }
 
-$null = Invoke-Native { & $VenvPython -c "import pytest" }
+$null = Invoke-Native { & $VenvPython -P -c "import pytest" }
 if ($LASTEXITCODE -eq 0) {
-    $testOutput = @(Invoke-Native { & $VenvPython -m pytest tests/ --co -q })
+    $testOutput = @(Invoke-Native { & $VenvPython -P -m pytest tests/ --co -q })
     $testLine = ($testOutput | Where-Object { $_ -match '(\d+) tests? collected' } | Select-Object -Last 1)
     if ($testLine -match '(\d+) tests? collected') {
         $testCount = $matches[1]
@@ -706,13 +725,13 @@ $KazmaPort = "9090"
 $PortLine = Select-String -Path ".env" -Pattern '^\s*KAZMA_PORT\s*=\s*(\d+)' -ErrorAction SilentlyContinue | Select-Object -Last 1
 if ($PortLine) { $KazmaPort = $PortLine.Matches[0].Groups[1].Value }
 Log-Info "Kazma:          runs as a service when that part is installed (http://127.0.0.1:$KazmaPort)"
-Log-Info "Port:           $VenvPython -m kazma_cli setup port <N> changes it"
+Log-Info "Port:           $VenvPython -P -m kazma_cli setup port <N> changes it"
 # Python itself, never the venv's console-script launchers: pip makes those on
 # this PC and nothing signs them (Windows' file check, docs/plans/WINDOWS_TRUST_PLAN.md).
-Log-Info "Without it:     $VenvPython -m kazma_cli serve"
-Log-Info "Run TUI:        $VenvPython -m kazma_tui"
-Log-Info "Run tests:      $VenvPython scripts\fast_test.py"
-Log-Info "Parts:          $VenvPython -m kazma_cli setup install --list"
+Log-Info "Without it:     $VenvPython -P -m kazma_cli serve"
+Log-Info "Run TUI:        $VenvPython -P -m kazma_tui"
+Log-Info "Run tests:      $VenvPython -P scripts\fast_test.py"
+Log-Info "Parts:          $VenvPython -P -m kazma_cli setup install --list"
 Log-Info "Everything:     .\setup.cmd -Mode full"
 Log-Info "Docs:           https://kazma.ai/docs/"
 Write-Host ""

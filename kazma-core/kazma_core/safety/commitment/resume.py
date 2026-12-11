@@ -22,6 +22,7 @@ from langgraph.types import Command
 __all__ = [
     "build_resume_command",
     "build_resume_value",
+    "card_calls",
     "is_semantic_kind",
     "pending_interrupt",
     "read_pending_interrupt",
@@ -93,8 +94,13 @@ def build_resume_command(
     action: str | None = None,
     extra: dict[str, Any] | None = None,
     interrupt_id: str | None = None,
+    shown_forget: dict[str, str] | None = None,
 ) -> Command | None:
     """Build the single LangGraph resume ``Command`` for any interrupt kind.
+
+    *shown_forget*: the forget-by-text fingerprints the approving surface
+    rendered (``card_notes.forget_shown``); a forget it did not show gets no
+    fingerprint, and the graph asks again.
 
     This is THE chokepoint — the only place production code constructs
     ``Command(resume=…)``. An architectural test (tests/test_resume_chokepoint.py)
@@ -146,7 +152,38 @@ def build_resume_command(
         rv["approved_ids"] = list(approved_ids)
     if extra:
         rv.update(extra)
+    # What a forget by text's card showed (its fingerprint, by call): the
+    # pending card's own, and only those the approving surface says it
+    # rendered (*shown_forget*: card_notes.forget_shown) -- never from the
+    # answer alone. The graph checks it against the card it makes on resume
+    # (graph_tool_worker._forget_changed); a forget the surface did not show
+    # gets no fingerprint, and the graph asks again.
+    from kazma_core.safety.card_notes import forget_fingerprints
+
+    rv.pop("forget_fp", None)
+    got = shown_forget if isinstance(shown_forget, dict) else {}
+    carried = {call: fp for call, fp in forget_fingerprints(payload).items() if str(got.get(call) or "") == fp}
+    if approved and carried:
+        rv["forget_fp"] = carried
+    # The calls the card showed, from the card itself: the answer decides
+    # those calls and no other, whatever a standing approval made while it
+    # waited would say (graph_tool_worker._card_answer, 2026-12).
+    rv.pop("calls", None)
+    calls = card_calls(payload)
+    if calls:
+        rv["calls"] = calls
     return Command(resume=_keyed(rv, interrupt_id))
+
+
+def card_calls(payload: dict[str, Any] | None) -> list[str]:
+    """The ids of the calls a security card shows, in its order; ``[]`` when
+    any of them has none (a provider may send an empty id): the graph then
+    takes the calls its floor cards."""
+    tools = (payload or {}).get("tools")
+    if not isinstance(tools, list) or not tools:
+        return []
+    ids = [str(t.get("id") or "") if isinstance(t, dict) else "" for t in tools]
+    return ids if all(ids) else []
 
 
 def _is_interrupt_id(value: Any) -> bool:

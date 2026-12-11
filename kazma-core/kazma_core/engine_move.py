@@ -1151,7 +1151,7 @@ def _prepare_worker_image(docker: Docker, root: Path | None, python: str, say: S
     say(f"   building the document worker image {tag} on Kazma's engine (minutes the first time)")
     env = {**_child_env(), "DOCKER_CONTEXT": ENGINE}
     try:
-        done = run([python, str(root / "scripts" / "document_worker_image.py"), "build"], cwd=str(root), env=env,
+        done = run([python, "-P", str(root / "scripts" / "document_worker_image.py"), "build"], cwd=str(root), env=env,
                    stdin=subprocess.DEVNULL, capture_output=True, timeout=3600, check=False,
                    creationflags=_NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as exc:

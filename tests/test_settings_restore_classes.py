@@ -52,18 +52,16 @@ DYNAMIC_WRITES: dict[str, tuple[str, ...] | str] = {
     # A long task and a YOLO window are each a chat's and, once Spaces is
     # enforced, a person's in it (S2-06, the review's fixes): the key is
     # built by _record_key / the window's key from safety.grant_holder.
-    "kazma-core/kazma_core/agent/long_task.py::consume_long_task_turn": ("long_task.",),
-    "kazma-core/kazma_core/agent/long_task.py::disable_long_task": ("long_task.",),
-    "kazma-core/kazma_core/agent/long_task.py::enable_long_task": ("long_task.",),
-    "kazma-core/kazma_core/agent/long_task.py::long_task_status": ("long_task.",),
-    "kazma-core/kazma_core/agent/long_task.py::pause_long_task": ("long_task.",),
+    "kazma-core/kazma_core/agent/task_preset.py::set_chat_preset": ("long_task.",),
     "kazma-core/kazma_core/safety/yolo.py::disable_yolo": ("yolo.",),
     "kazma-core/kazma_core/safety/yolo.py::enable_yolo": ("yolo.",),
-    "kazma-core/kazma_core/safety/yolo.py::slide_yolo_expiry": ("yolo.",),
     "kazma-core/kazma_core/safety/yolo.py::yolo_status": ("yolo.",),
     # The papers index of the space the work is in (papers_index_key):
     # research.papers_index, under tenant.<id>. for every space but the owner's.
     "kazma-core/kazma_core/tools/research_final_paper.py::keep_final_paper": ("research.papers_index",),
+    # The X account's last counts, per space (x_config_key): the account
+    # counts key, under tenant.<id>. for every space but the owner's.
+    "kazma-skills/kazma_skills/native/x_publisher/tools.py::_save_account_snapshot": ("system.x.account_counts",),
     # ``mutate(name, ...)`` writes acquisition.<name> and its revision; the
     # names are read from its callers by test_every_durable_state_name_is_declared.
     "kazma-core/kazma_core/web_acquire/durable_state.py::mutate": (
@@ -100,6 +98,8 @@ DYNAMIC_WRITES: dict[str, tuple[str, ...] | str] = {
     "kazma-core/kazma_core/web_acquire/crawl_jobs.py::_migrate_legacy": (
         "acquisition.crawl.", "acquisition.crawls", "acquisition.crawls_revision"),
     "kazma-core/kazma_core/x_api/ai_budget.py::reserve_daily": ("connectors.x.ai_usage", "connectors.x.read_usage"),
+    "kazma-core/kazma_core/x_api/entitlement.py::_store": ("connectors.x.entitlements",),
+    "kazma-core/kazma_core/x_api/capabilities.py::_store": ("connectors.x.capabilities",),
     "kazma-core/kazma_core/x_api/account_binding.py::record_account": ("connectors.x.",),
     # The whole X API's sign-ins (2026-11-17): the tokens are credentials,
     # the client a setting (settings_restore's connectors.x.oauth2.* rules).
@@ -155,6 +155,13 @@ DYNAMIC_WRITES: dict[str, tuple[str, ...] | str] = {
     "kazma-ui/kazma_ui/routes_direct/settings.py::_save": ("memory.v2.", "knowledge."),
     "kazma-ui/kazma_ui/settings.py::api_save_document_settings": ("documents.",),
     "kazma-ui/kazma_ui/settings.py::api_set_backup_folder": ("backups.folder.",),
+    # The encrypted cloud copy's switch (Settings -> Backup), and the last
+    # copies' outcomes it shows (runtime: never restored).
+    "kazma-ui/kazma_ui/settings.py::_save_encrypted_cloud": (
+        "backups.encrypted_cloud.enabled", "backups.restic.password_offsite_ack",
+        "system.backups.encrypted_cloud.switched_on_at"),
+    "kazma-core/kazma_core/backup/encrypted_cloud.py::record_copy": (
+        "system.backups.encrypted_cloud.last_copy", "system.backups.encrypted_cloud.wal_copy"),
     "kazma-ui/kazma_ui/settings.py::api_save_voice_settings": ("voice.",),
     "kazma-ui/kazma_ui/settings.py::api_update_settings": (
         "the page's batch save writes the keys the page sends (settings), each "

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/col_resizer.html" import col_resizer, split_style with context %}
 {% set active_page = "swarm" %}
 {% block title %}Kazma — {{ t('swarm.title') }}{% endblock %}
 {% block page_title %}<span class="ki" data-icon="swarm" aria-hidden="true"></span> {{ t('swarm.title') }}{% endblock %}
@@ -84,7 +85,9 @@
     <button class="tab" data-tab="active-tasks" onclick="KazmaSwarm.switchTab('active-tasks')"><span x-html="KazmaIcons.zap()"></span> {{ t('swarm.tab_active_tasks') }}</button>
     <button class="tab" data-tab="results-dashboard" onclick="KazmaSwarm.switchTab('results-dashboard')"><span class="ki" data-icon="bar-chart" aria-hidden="true"></span> {{ t('swarm.tab_results_dashboard') }}</button>
     <button class="tab" data-tab="worker-registry" onclick="KazmaSwarm.switchTab('worker-registry')"><span class="ki" data-icon="bot" aria-hidden="true"></span> {{ t('swarm.tab_worker_registry') }}</button>
+    {% if (install_settings_here is not defined or install_settings_here()) %}{# the install's templates: the admin's #}
     <button class="tab" data-tab="templates" onclick="KazmaSwarm.switchTab('templates')"><span class="ki" data-icon="layers" aria-hidden="true"></span> {{ t('swarm.tab_templates') }}</button>
+    {% endif %}
     <button class="tab" data-tab="task-history" onclick="KazmaSwarm.switchTab('task-history')"><span class="ki" data-icon="scroll" aria-hidden="true"></span> {{ t('swarm.tab_task_history') }}</button>
   </div>
 
@@ -92,10 +95,10 @@
   <!-- TAB: Task Builder                                                -->
   <!-- ═══════════════════════════════════════════════════════════════ -->
   <div class="tab-panel" id="panel-task-builder" style="display:block;">
-    <div class="two-col-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:20px;">
+    <div class="col-split" style="{{ split_style('swarm-task', '20px', '1fr') }}">
 
       <!-- Left: Task Configuration -->
-      <div class="card">
+      <div data-col-panel="swarm-task" class="card">
         <h3 class="card-title swarm-card-title"><span class="ki" data-icon="upload" aria-hidden="true"></span> {{ t('swarm.create_task') }}</h3>
         <form id="dispatch-form" onsubmit="return false;">
 
@@ -201,6 +204,7 @@
           </div>
         </form>
       </div>
+      {{ col_resizer('swarm-task') }}
 
       <!-- Right: Recent Results Preview -->
       <div style="display:flex;flex-direction:column;gap:16px;">
@@ -224,9 +228,9 @@
   <!-- TAB: Workflow Editor (Option A)                                 -->
   <!-- ═══════════════════════════════════════════════════════════════ -->
   <div class="tab-panel" id="panel-workflow-editor" style="display:none;">
-    <div class="two-col-grid" style="display:grid;grid-template-columns:1fr 1.2fr;gap:20px;">
+    <div class="col-split" style="{{ split_style('swarm-workflow', '20px', '1.2fr') }}">
       <!-- Visual Pipeline Editor Left Column -->
-      <div class="card" style="display:flex;flex-direction:column;gap:12px;min-height:550px;">
+      <div data-col-panel="swarm-workflow" class="card" style="display:flex;flex-direction:column;gap:12px;min-height:550px;">
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <h3 class="card-title swarm-card-title swarm-flush"><span class="ki" data-icon="edit" aria-hidden="true"></span> {{ t('swarm.visual_pipeline_editor') }}</h3>
           <div style="display:flex;gap:6px;">
@@ -301,6 +305,7 @@
           <div id="pipeline-terminal" class="swarm-terminal" style="height:120px;"></div>
         </div>
       </div>
+      {{ col_resizer('swarm-workflow') }}
 
       <!-- Live Rendered Right Column -->
       <div class="card" style="display:flex;flex-direction:column;gap:12px;min-height:550px;">
@@ -317,10 +322,10 @@
   <!-- TAB: Playground (Option C)                                      -->
   <!-- ═══════════════════════════════════════════════════════════════ -->
   <div class="tab-panel" id="panel-playground" style="display:none;">
-    <div class="two-col-grid" style="display:grid;grid-template-columns:1fr 1.2fr;gap:20px;">
+    <div class="col-split" style="{{ split_style('swarm-playground', '20px', '1.2fr') }}">
       
       <!-- Playground Config Left Column -->
-      <div class="card" style="min-height:550px;">
+      <div data-col-panel="swarm-playground" class="card" style="min-height:550px;">
         <h3 class="card-title swarm-card-title"><span class="ki" data-icon="gamepad" aria-hidden="true"></span> {{ t('swarm.playground_title') }}</h3>
         <form id="playground-form" onsubmit="return false;">
           
@@ -405,6 +410,7 @@
           </div>
         </form>
       </div>
+      {{ col_resizer('swarm-playground') }}
 
       <!-- Playground Live Monitor Right Column -->
       <div style="display:flex;flex-direction:column;gap:16px;min-height:550px;">
@@ -515,10 +521,10 @@
   <!-- TAB: Worker Registry                                            -->
   <!-- ═══════════════════════════════════════════════════════════════ -->
   <div class="tab-panel" id="panel-worker-registry" style="display:none;">
-    <div class="two-col-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:20px;">
+    <div class="col-split" style="{{ split_style('swarm-workers', '20px', '1fr') }}">
 
       <!-- Left: Worker Cards -->
-      <div>
+      <div data-col-panel="swarm-workers">
         <h3 class="card-title swarm-card-title"><span class="ki" data-icon="bot" aria-hidden="true"></span> {{ t('swarm.registered_workers') }}</h3>
         <div id="worker-cards-container" class="worker-list-body">
           {% if workers %}
@@ -543,7 +549,7 @@
                           title="{{ t('swarm.cb_reset_hint') }}"{% if not (cb and cb.state != 'closed') %} hidden{% endif %}>{{ t('swarm.cb_reset') }}</button>
                 </div>
                 <div style="display:flex;gap:16px;font-size:0.8rem;color:var(--text-tertiary);">
-                  <span data-model="{{ w.get('model', '?') }}">{{ t('swarm.model') }}: <span translate="no" style="color:var(--text-secondary);font-family:var(--font-mono);">{{ w.get('model', '?') }}</span></span>
+                  <span data-model="{{ w.get('model', '?') }}" data-provider="{{ w.get('provider', '') }}">{{ t('swarm.model') }}: <span translate="no" style="color:var(--text-secondary);font-family:var(--font-mono);">{{ w.get('model', '?') }}</span></span>
                   <span>{{ t('swarm.provider') }}: <span translate="no" style="color:var(--text-secondary);">{{ w.get('provider', '?') }}</span></span>
                   <span>{{ t('swarm.type_label') }}: <span translate="no" style="color:var(--text-secondary);">{{ w.get('type', '?') }}</span></span>
                 </div>
@@ -580,6 +586,7 @@
           {% endif %}
         </div>
       </div>
+      {{ col_resizer('swarm-workers') }}
 
       <!-- Right: Add Worker + Dynamic Spawn Form -->
       <div style="display:flex;flex-direction:column;gap:16px;">
@@ -594,7 +601,7 @@
             <div class="form-row">
               <div class="form-group">
                 <label for="add-role" class="form-label">{{ t('swarm.role') }}</label>
-                <select id="add-role" class="form-select" onchange="KazmaSwarm.applyRole(this.value)">
+                <select id="add-role" class="form-select">
                   <option value="">{{ t('swarm.custom') }}</option>
                   <option value="orchestrator">{{ t('swarm.orchestrator') }}</option>
                   <option value="observer">{{ t('swarm.observer') }}</option>
@@ -642,7 +649,9 @@
         <!-- Phase 5: Output Routing — MOVED to Settings → Providers & Connectors →
      Platform Connectors (Delivery & Routing card, 2026-09-03). Kept as a
      pointer so existing muscle-memory finds it. -->
-        <div class="card" id="output-routing-card">
+        {# Where swarm results go is the install's (the admin's route): hidden on
+           a member's page, whose script asks nothing (2026-12-05). #}
+        <div class="card" id="output-routing-card" style="{{ '' if (install_settings_here is not defined or install_settings_here()) else 'display:none;' }}">
           <h3 class="card-title swarm-card-title"><span class="ki" data-icon="upload" aria-hidden="true"></span> {{ t('swarm.output_routing') }}</h3>
           <p style="font-size:0.8rem;color:var(--text-muted);">
             {{ t('swarm.output_routing_moved') | safe }}
@@ -660,17 +669,20 @@
       <span class="ki" data-icon="info" aria-hidden="true"></span>
       <span>{{ t('swarm.templates_hint') }}</span>
     </div>
-    <div class="two-col-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:20px;">
+    <div class="col-split" style="{{ split_style('swarm-templates', '20px', '1fr') }}">
       <!-- Left: Template Cards -->
-      <div>
+      <div data-col-panel="swarm-templates">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
           <h3 class="card-title swarm-card-title swarm-flush"><span class="ki" data-icon="layers" aria-hidden="true"></span> {{ t('swarm.templates_title') }}</h3>
+          {% if (install_settings_here is not defined or install_settings_here()) %}{# the admin's (its handler asks) #}
           <button class="btn btn-sm btn-secondary" onclick="KazmaSwarm.reapIdle()">{{ t('swarm.reap_idle') }}</button>
+          {% endif %}
         </div>
         <div id="template-cards-container" class="worker-list-body">
           <div style="text-align:center;padding:32px;color:var(--text-muted);">{{ t('swarm.loading') }}</div>
         </div>
       </div>
+      {{ col_resizer('swarm-templates') }}
       <!-- Right: Add/Edit Template Form -->
       <div>
         <h3 class="card-title swarm-card-title"><span class="ki" data-icon="plus-circle" aria-hidden="true"></span> <span id="template-form-title">{{ t('swarm.add_template') }}</span></h3>
@@ -825,7 +837,7 @@
 </div>
 
 <!-- ── Edit Worker Modal ── -->
-<div id="edit-worker-modal" class="modal-overlay" style="display:none;" onclick="if(event.target===this)KazmaSwarm.closeEditWorker()">
+<div id="edit-worker-modal" class="modal-overlay" data-dialog-guard style="display:none;" onclick="if(event.target===this)KazmaDialogGuard.close(this, KazmaSwarm.closeEditWorker)">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-worker-title">
     <h2 id="edit-worker-title" style="display:flex;align-items:center;gap:8px;"><span class="ki" data-icon="edit" aria-hidden="true"></span> {{ t('swarm.edit_worker_modal') }}</h2>
     <input type="hidden" id="edit-worker-name">

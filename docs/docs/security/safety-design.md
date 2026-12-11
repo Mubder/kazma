@@ -207,19 +207,32 @@ separator, and the form after "is". A line break before the separator is
 not the phrase. The value on the line after a colon or an equals sign is
 masked.
 
-The English PIN label is the letters PIN in that case. It masks the next
-word after a separator, and it masks a next word of four or more digits.
-A shorter number after "PIN is" stays. A plain word after PIN stays.
-Lowercase "pin" is a different word. "Pin this chat to the sidebar" stays,
-and so does a line about pinning a workspace, a working memory or a turn's
-model.
+The English PIN label in capitals masks the next word after a separator,
+and it masks a next word of four or more digits, also after "is". In any
+case, "pin" masks the next word after a colon, and a next word of four or
+more digits; "pin code" is the same label. A shorter number after "PIN
+is" stays. A plain word after PIN stays. "Pin this chat to the sidebar"
+stays, and so does a line about pinning a workspace, a working memory or
+a turn's model.
+
+A value is never the next key with its own separator. In a settings file
+where one key has no value of its own and the next line holds a password,
+the password is masked, not the next key's name.
 
 The Arabic labels الرقم السري and رمز المرور mask the next word, whatever
 that word is.
 
 A JSON member whose key is a credential label, in either language, follows
-the same rule. The log writer uses it. A key that only looks similar, such
-as a plural of "token", is left as written.
+the same rule. The log writer uses it. The member may be quoted the JSON
+way or the Python way, its value may hold an escaped quote, and it may sit
+in JSON inside a JSON string. A key that only looks similar, such as a
+plural of "token", is left as written.
+
+Apart from the two Arabic PIN labels, a plain word after "is", or after a
+label with no separator, stays in either language, because it reads like
+an ordinary word. A three-piece
+compound after a label and the first word on the line after a bare
+"password:" are masked, because they read like a secret.
 
 An unquoted token label followed by a colon and a plain word is masked in
 an error. The log and a weekly summary leave that unquoted form as written.

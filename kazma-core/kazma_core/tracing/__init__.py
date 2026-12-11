@@ -285,12 +285,9 @@ class KazmaTracer:
         no words. An install that does not enforce Spaces traces as before."""
         if self.backend != TracingBackend.LANGFUSE or not self._client:
             return False
-        from kazma_core.spaces.scope import OWNER_SPACE_ID, current_scope, spaces_enforced
+        from kazma_core.spaces.scope import in_owners_space
 
-        if not spaces_enforced():
-            return True
-        bound = current_scope()
-        return bound is not None and bound.space_id == OWNER_SPACE_ID
+        return in_owners_space()
 
     def trace_llm_call(
         self,

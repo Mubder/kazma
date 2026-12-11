@@ -350,6 +350,12 @@ def _established_kind(
 #: The account whose words the write in progress are (``mutate_belief``'s
 #: *said_by*), read where the row is built.
 _SAID_BY: contextvars.ContextVar[str | None] = contextvars.ContextVar("kazma_belief_said_by", default=None)
+#: The question hash of the turn the write in progress came from
+#: (``forget.TURN_SHA``), read where the row is built.
+_TURN_SHA: contextvars.ContextVar[str | None] = contextvars.ContextVar("kazma_belief_turn_sha", default=None)
+#: The id of the turn the write in progress came from (``forget.TURN_UID``,
+#: 2026-12), read where the row and its changes are built.
+_TURN_UID: contextvars.ContextVar[str] = contextvars.ContextVar("kazma_belief_turn_uid", default="")
 #: When the fact the write in progress records began, as its turn named it
 #: (``mutate_belief``'s *started*), read where the row is built.
 _STARTED: contextvars.ContextVar[str | None] = contextvars.ContextVar("kazma_belief_started", default=None)
@@ -451,6 +457,115 @@ def _write_audit(
 # ── public mutation entry point ──────────────────────────────────────────
 
 
+def _canonical_ids(conn: sqlite3.Connection, sub: str, obj: str, *, tenant_id: str) -> tuple[str, str]:
+    """*sub* and *obj* following ``merged_into``, so beliefs land on the
+    canonical entity, not a retired id. This is the write-side fix for the
+    re-orphan bug (an owner's alias merged into ``user``): extraction kept
+    minting under the alias after the merge because nothing read
+    merged_into. The object too: objects can
+    be entity ids (e.g. operator links), and a retired object id would leave
+    a dangling edge to a merged-away node. Best-effort; on any failure the id
+    is unchanged."""
+    from kazma_core.memory.entity_resolution import canonical_entity_id
+
+    try:
+        sub = canonical_entity_id(conn, sub, tenant_id=tenant_id)
+    except Exception:
+        pass
+    try:
+        obj = canonical_entity_id(conn, obj, tenant_id=tenant_id)
+    except Exception:
+        pass
+    return sub, obj
+
+
+def _forgotten_from_its_turn(conn: sqlite3.Connection, tenant_id: str | None, session: str | None,
+                             turn: int | None, subject: str, predicate: str, obj: str = "", *,
+                             turn_sha: str | None = None, turn_uid: str = "") -> dict[str, Any] | None:
+    """The write's refusal when a forget by text kept this fact's forms out
+    of this turn (``forget.fact_kept_out``: by the turn's id *turn_uid*, the
+    number and question for a turn from before ids), else None."""
+    from kazma_core.memory.forget import fact_kept_out
+
+    if not fact_kept_out(conn, tenant_id=str(tenant_id or ""), session=session, turn=turn,
+                         subject=subject, predicate=predicate, obj=obj, turn_sha=turn_sha, turn_uid=turn_uid):
+        return None
+    logger.info("[belief_mutate] a forgotten fact of %r turn %r was not written again", session, turn)
+    return {"action": "noop", "belief_id": "", "superseded_id": None, "rejected": "forgotten"}
+
+
+def _own_source(conn: sqlite3.Connection, tenant_id: str | None, session: str | None, turn: int | None,
+                question: str | None, method: str, recorded: float,
+                uid: str | None = None) -> tuple[str | None, str, dict[str, Any]]:
+    """The question hash of the write's turn (``forget.turn_question_sha``),
+    its id (*uid*, kept only for a write that names a turn) and the write's
+    own source as a day's source records it."""
+    from kazma_core.memory.forget import TURN_SHA, TURN_UID, turn_question_sha
+
+    turn_sha = turn_question_sha(conn, tenant_id=tenant_id, session=session, turn=turn, question=question)
+    turn_uid = str(uid or "") if turn else ""
+    own = {"session": session, "turn": turn, "method": method, "at": recorded}
+    if turn_sha:
+        own[TURN_SHA] = turn_sha
+    if turn_uid:
+        own[TURN_UID] = turn_uid
+    return turn_sha, turn_uid, own
+
+
+#: ``mutate_belief``'s refusal of a fact naming the hub ``user`` in a shared
+#: space, and of any write naming it when the space's people cannot be read.
+HUB_IN_A_SHARED_SPACE = "hub_in_a_shared_space"
+PEOPLE_UNREAD = "people_unread"
+
+
+def _the_hub_in_a_shared_space(sub: str, obj: object, tenant_id: str) -> str | None:
+    """Why a fact naming the hub ``user`` (its subject or object) is not
+    written in *tenant_id*, else None. In a shared space ``user`` is nobody:
+    every member reads a fact filed there as their own (2026-12: the Memory
+    page's link wrote one, with no author). A writer files "I" under the
+    speaker's entry (``speakers.Room.writing``); one that did not is refused
+    here. A personal space, and every space while Spaces is not enforced,
+    writes as it always did. The space's people unread: refused too, never
+    filed on a guess. Blocking (the identity store, only for a fact naming
+    the hub outside the owner's space): asked before the mutation lock."""
+    from kazma_core.memory.speakers import USER, room
+
+    if USER not in (sub, obj):
+        return None
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    try:
+        shared = room(tenant_id).shared
+    except IdentityUnavailable:
+        logger.warning("[belief_mutate] the people of space %s could not be read: a fact naming the hub "
+                       "was not written", tenant_id)
+        return PEOPLE_UNREAD
+    if shared:
+        logger.warning("[belief_mutate] a fact naming the hub 'user' in shared space %s was not written: "
+                       "it would read as every member's own", tenant_id)
+        return HUB_IN_A_SHARED_SPACE
+    return None
+
+
+def _refused_as_filed(sub: str, obj: object, tenant_id: str) -> str | None:
+    """Why the fact as filed (slugged, merges followed) is not written, else
+    None: the hub in a shared space (:func:`_the_hub_in_a_shared_space`,
+    asked before the mutation lock, for a writer that did not ask
+    ``speakers.Room.writing``), or a blocked subject after slugify (spaces
+    -> underscores)."""
+    hub = _the_hub_in_a_shared_space(sub, obj, tenant_id)
+    if hub:
+        return hub
+    try:
+        from kazma_core.memory.hygiene import is_blocked_belief_subject
+
+        if is_blocked_belief_subject(sub):
+            return "blocked_subject"
+    except Exception:
+        pass
+    return None
+
+
 def mutate_belief(
     primary_conn: sqlite3.Connection,
     subject: str,
@@ -478,8 +593,21 @@ def mutate_belief(
     day_sure: bool = False,
     day_source: dict[str, Any] | None = None,
     corrects: str | None = None,
+    source_question: str | None = None,
+    source_turn_uid: str | None = None,
 ) -> dict[str, Any]:
     """Apply a belief mutation per the predicate-type rules.
+
+    *source_question* is the message of the turn the fact came from: its
+    hash is kept on the fact (``metadata.turn_sha``, ``forget.TURN_SHA``), so
+    a forget takes this turn's facts and never another turn's that carries the
+    same number in the chat (a trimmed state counts again from a lower
+    number). Without it, the newest memory of that chat and turn names it.
+
+    *source_turn_uid* is that turn's id (``agent/turn_identity.py``,
+    2026-12), kept on the fact (``metadata.turn_uid``, ``forget.TURN_UID``),
+    on its changes and on the day it gives: a forget of the turn takes them
+    by it, whatever number each was filed under, and nothing of another turn.
 
     *started* is when the fact began, as the turn named it (``YYYY``,
     ``YYYY-MM`` or ``YYYY-MM-DD``: "we moved last month"; framework audit
@@ -581,45 +709,21 @@ def mutate_belief(
         return {"action": "noop", "belief_id": "", "superseded_id": None,
                 "rejected": "empty_subject"}
     sub = subject_id if subject_id else _slug(subject)
-    # Follow merged_into so beliefs land on the canonical entity, not a
-    # retired id. This is the write-side fix for the mubder→user re-orphan
-    # bug: extraction kept minting under 'mubder' after the merge because
-    # nothing read merged_into. Also applied to obj below (objects can be
-    # entity ids). Best-effort; on any failure the id is unchanged.
-    try:
-        from kazma_core.memory.entity_resolution import canonical_entity_id
-        sub = canonical_entity_id(primary_conn, sub, tenant_id=tenant_id)
-    except Exception:
-        pass
-    # Also follow merged_into for the object when it's an entity id. Objects
-    # can be entity ids (e.g. operator links), and a retired object id would
-    # otherwise leave a dangling edge to a merged-away node.
-    try:
-        from kazma_core.memory.entity_resolution import canonical_entity_id
-        obj = canonical_entity_id(primary_conn, obj, tenant_id=tenant_id)
-    except Exception:
-        pass
-    # Re-check after slugify (spaces → underscores)
-    try:
-        from kazma_core.memory.hygiene import is_blocked_belief_subject
-
-        if is_blocked_belief_subject(sub):
-            return {
-                "action": "noop",
-                "belief_id": "",
-                "superseded_id": None,
-                "rejected": "blocked_subject",
-            }
-    except Exception:
-        pass
+    sub, obj = _canonical_ids(primary_conn, sub, obj, tenant_id=tenant_id)
+    refused = _refused_as_filed(sub, obj, tenant_id)
+    if refused:
+        return {"action": "noop", "belief_id": "", "superseded_id": None, "rejected": refused}
     trust = _trust_weight(extraction_method, cfg)
     mem_class = derive_memory_class(ptype, importance, cfg=cfg)
     recorded = time.time()
     now = recorded if now is None else float(now)
 
     result: dict[str, Any] | None = None
-    own = {"session": source_session, "turn": source_turn, "method": extraction_method, "at": recorded}
+    turn_sha, turn_uid, own = _own_source(primary_conn, tenant_id, source_session, source_turn, source_question,
+                                          extraction_method, recorded, source_turn_uid)
     tokens = _bind_write_context(said_by, started, happened, planned, own, day_source, day_sure)
+    sha_token = _TURN_SHA.set(turn_sha)
+    uid_token = _TURN_UID.set(turn_uid)
     try:
         with _mutation_lock:
             # W6: the name the subject already uses for the same words and
@@ -635,6 +739,13 @@ def mutate_belief(
                 )
             except sqlite3.Error:
                 logger.debug("[belief_mutate] predicate names unreadable; keeping %r", pred)
+            # A fact a forget by text forgot is never learned again from the
+            # turn that taught it (§15 I; the recall fixes' review: the turn
+            # was kept, and the deep pass or a scan brought the fact back).
+            refused = _forgotten_from_its_turn(primary_conn, tenant_id, source_session, source_turn, sub, pred,
+                                               str(obj or ""), turn_sha=turn_sha, turn_uid=turn_uid)
+            if refused:
+                return refused
             ptype = _established_kind(primary_conn, tenant_id=tenant_id, subject=sub,
                                       predicate=pred, ptype=ptype)
             if ptype != "set":
@@ -779,6 +890,8 @@ def mutate_belief(
     except Exception as exc:
         return _after_failure(exc, result)
     finally:
+        _TURN_UID.reset(uid_token)
+        _TURN_SHA.reset(sha_token)
         _unbind_write_context(tokens)
 
 
@@ -821,6 +934,7 @@ def end_belief(
     source_session: str | None = None,
     source_turn: int | None = None,
     confirms_change: tuple[str, str] | None = None,
+    source_turn_uid: str = "",
 ) -> dict[str, Any]:
     """End a current fact: it stopped being true ("I stopped", "no longer";
     the memory framework audit's part C2, retractions). *now* is when that
@@ -862,7 +976,8 @@ def end_belief(
                 change_id = changes.record_update(
                     primary_conn, tenant_id=tenant_id, subject=str(row[0]), predicate=str(row[1]),
                     old_belief_id=belief_id, old_value=str(row[2] or ""), new_belief_id=None, new_value="",
-                    session=source_session, turn=source_turn, now=recorded, confirms=confirms_change)
+                    session=source_session, turn=source_turn, now=recorded, confirms=confirms_change,
+                    turn_uid=source_turn_uid)
             if began:
                 primary_conn.commit()
             committed = True
@@ -1085,6 +1200,16 @@ def _insert_belief(
     said_by = _SAID_BY.get()
     if said_by:
         meta["said_by"] = said_by
+    turn_sha = _TURN_SHA.get()
+    if turn_sha and source_turn:
+        from kazma_core.memory.forget import TURN_SHA
+
+        meta[TURN_SHA] = turn_sha
+    turn_uid = _TURN_UID.get()
+    if turn_uid and source_turn:
+        from kazma_core.memory.forget import TURN_UID
+
+        meta[TURN_UID] = turn_uid
     meta.update(_written_day(gained=False))
     try:
         from kazma_core.memory.embedder import get_embedding_model_name
@@ -1447,7 +1572,7 @@ def _note_in_change_log(
                 conn, tenant_id=tenant_id, subject=sub, predicate=pred, old_belief_id=old_id,
                 old_value=str(before["object"] if before else ""), new_belief_id=bid, new_value=obj,
                 session=kw.get("source_session"), turn=kw.get("source_turn"), now=now,
-                confirms=kw.get("confirms_change"), also_closed=also_closed,
+                confirms=kw.get("confirms_change"), also_closed=also_closed, turn_uid=_TURN_UID.get(),
             )
         else:
             changes.answer_pending(conn, tenant_id=tenant_id, subject=sub, predicate=pred, now=now,

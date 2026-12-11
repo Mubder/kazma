@@ -146,46 +146,52 @@ def apply_capacity_command(
             return _out(CapacityCommandResult(
                 handled=True,
                 action="status",
-                reply=format_capacity_status(thread_id),
+                reply=format_capacity_status(thread_id, text),
                 **_flags(thread_id),
             ))
         if action == "off_long":
-            from kazma_core.agent.long_task import disable_long_task
+            from kazma_core.agent.task_preset import clear_chat_preset
+            from kazma_core.language_lock import in_their_language
 
-            disable_long_task(thread_id, actor=actor)
+            clear_chat_preset(thread_id, actor=actor)
             return _out(CapacityCommandResult(
                 handled=True,
                 action="off_long",
-                reply=(
-                    "📋 Long-task / mission **OFF**. Chat baseline restored "
-                    "(Settings → Max tool rounds).\n"
-                    "HITL unchanged — `/yolo off` if you also want approvals back.\n"
-                    "Re-enable: `/long on` · `/long mission` · `/long yolo`"
+                reply=in_their_language(
+                    text,
+                    "Preset: Standard. The next task uses the Standard budget. "
+                    "Approvals are unchanged.",
+                    "الإعداد: عادي. المهمة التالية تستخدم الميزانية العادية. "
+                    "الموافقات كما هي.",
                 ),
                 **_flags(thread_id),
             ))
         if action == "off_both":
-            from kazma_core.agent.long_task import disable_long_task
+            from kazma_core.agent.task_preset import clear_chat_preset
+            from kazma_core.language_lock import in_their_language
             from kazma_core.safety.yolo import disable_yolo
 
-            disable_long_task(thread_id, actor=actor)
+            clear_chat_preset(thread_id, actor=actor)
             disable_yolo(thread_id, actor=actor)
             return _out(CapacityCommandResult(
                 handled=True,
                 action="off_both",
-                reply=(
-                    "🛡️ **Restricted again.** Budget back to Settings baseline. "
-                    "HITL approvals are required for danger tools.\n"
-                    "Power modes: `/long on` · `/long yolo` · `/unrestricted`"
+                reply=in_their_language(
+                    text,
+                    "Preset: Standard. Approvals are required again for danger tools.",
+                    "الإعداد: عادي. الأدوات الخطرة تحتاج موافقة من جديد.",
                 ),
                 **_flags(thread_id),
             ))
-        if action == "on" and parsed.get("unified"):
+        if action == "on" and parsed.get("preset") == "unrestricted":
             # /unrestricted turns the person's approval cards off with the
             # mission: a person whose cards go to approvers does not (Spaces
-            # S2-05, N4). Refused whole, nothing changed.
+            # S2-05, N4). Space owners only (Spec section 5). Refused whole,
+            # nothing changed.
             from kazma_core.safety.yolo import standing_grant_reason
             from kazma_core.spaces.approvals import standing_grant_refusal
+            from kazma_core.spaces.identity import owns_space
+            from kazma_core.spaces.scope import current_scope, spaces_enforced
 
             refused = standing_grant_refusal()
             if refused:
@@ -193,16 +199,24 @@ def apply_capacity_command(
                     handled=True, action="error",
                     reply=f"🛡️ /unrestricted is not available: {standing_grant_reason(refused)}.",
                 )
+
+            if spaces_enforced():
+                # The bound scope's asker and space (it read fields Scope
+                # does not have, so every owner was refused too, 2026-12).
+                _scope = current_scope()
+                if _scope is None or not owns_space(_scope.asker, _scope.space_id):
+                    return CapacityCommandResult(
+                        handled=True,
+                        action="error",
+                        reply="🛡️ /unrestricted is only available to space owners.",
+                    )
         if action == "on":
             return _out(_enable(
                 thread_id,
                 actor=actor,
-                mode=str(parsed.get("mode") or "budget"),
-                preset=str(parsed.get("preset") or "research"),
-                max_iterations=parsed.get("max_iterations"),
+                preset=str(parsed.get("preset") or "long"),
                 with_yolo=bool(parsed.get("yolo")),
-                remaining_turns=int(parsed.get("remaining_turns") or 1),
-                unified=bool(parsed.get("unified")),
+                user_text=text,
             ))
     except Exception:
         logger.exception("[capacity] apply failed thread=%s action=%s", thread_id[:12], action)
@@ -214,52 +228,39 @@ def apply_capacity_command(
     return CapacityCommandResult(handled=True, action="help", reply=_help_text())
 
 
-def format_capacity_status(thread_id: str) -> str:
-    """User-facing combined budget + HITL status."""
-    from kazma_core.agent.long_task import format_status_message, long_task_status
+def format_capacity_status(thread_id: str, user_text: str | None = None) -> str:
+    """The chat's preset, its budget numbers, and whether YOLO is on."""
+    from kazma_core.agent.task_preset import preset_status_reply
+    from kazma_core.language_lock import in_their_language
     from kazma_core.safety.yolo import yolo_allowed, yolo_status
 
-    long_st = long_task_status(thread_id)
     yolo_st = yolo_status(thread_id)
-
-    long_block = format_status_message(thread_id)
     if yolo_st.get("active"):
-        rem = yolo_st.get("remaining_seconds")
-        ttl = f"expires in ~{int(rem) // 60}m" if rem is not None else "no auto-expiry"
-        yolo_block = f"🚀 **HITL: YOLO ON** ({ttl}). Danger tools auto-approve. `/yolo off` restores the gate."
+        yolo_block = in_their_language(
+            user_text,
+            "YOLO is on. Danger tools run without approval. `/yolo off` restores it.",
+            "YOLO مفعّل. الأدوات الخطرة تعمل بلا موافقة. `/yolo off` يعيد الموافقة.",
+        )
     else:
         prod = ""
         if not yolo_allowed():
             prod = " Production blocks YOLO (`KAZMA_ALLOW_YOLO=1` to opt in)."
-        yolo_block = (
-            "🛡️ **HITL: ON** — danger tools need Approve / Allow tool / YOLO."
-            f"{prod}"
+        yolo_block = in_their_language(
+            user_text,
+            "Approvals are on. Danger tools need approval." + prod,
+            "الموافقات مفعّلة. الأدوات الخطرة تحتاج موافقة.",
         )
-
-    follow = long_st.get("remaining_turns")
-    follow_note = ""
-    if long_st.get("active") and follow is not None:
-        left = int(follow)
-        follow_note = (
-            "\nThis is the **last** turn on this raised budget (next message returns to Settings)."
-            if left <= 0
-            else f"\nFollow-up turns left on this budget: **{left}** (then back to Settings)."
-        )
-
-    return (
-        f"{long_block}{follow_note}\n\n{yolo_block}\n\n"
-        "One-shot power: `/long yolo` (research + YOLO) · `/unrestricted` (mission + YOLO)\n"
-        "Independent offs: `/long off` · `/yolo off` · both: `/unrestricted off`"
-    )
+    return f"{preset_status_reply(thread_id, user_text)}\n\n{yolo_block}"
 
 
 def snapshot_capacity(thread_id: str) -> dict[str, Any]:
     """JSON snapshot for the Web capacity bar / GET /api/chat/capacity."""
-    from kazma_core.agent.long_task import long_task_status, resolve_turn_budgets
+    from kazma_core.agent.long_task import resolve_turn_budgets
+    from kazma_core.agent.task_preset import chat_preset
     from kazma_core.safety.yolo import yolo_allowed, yolo_status
 
     budgets = resolve_turn_budgets(thread_id)
-    long_st = long_task_status(thread_id)
+    preset = chat_preset(thread_id)
     yolo_st = yolo_status(thread_id)
     plan_active = False
     try:
@@ -272,12 +273,12 @@ def snapshot_capacity(thread_id: str) -> dict[str, Any]:
         "thread_id": thread_id,
         "max_iterations": int(budgets.get("max_iterations") or 15),
         "recursion_limit": int(budgets.get("recursion_limit") or 100),
-        "mode": str(budgets.get("mode") or "budget"),
+        "mode": preset if preset != "standard" else str(budgets.get("mode") or "budget"),
         "mission_hard_rounds": int(budgets.get("mission_hard_rounds") or 0),
-        "long_active": bool(long_st.get("active")),
-        "preset": str(long_st.get("preset") or ""),
-        "remaining_turns": long_st.get("remaining_turns"),
-        "remaining_seconds": long_st.get("remaining_seconds"),
+        "long_active": preset != "standard",
+        "preset": preset,
+        "remaining_turns": None,
+        "remaining_seconds": None,
         "yolo_active": bool(yolo_st.get("active")),
         "yolo_allowed": bool(yolo_allowed()),
         "yolo_remaining_seconds": yolo_st.get("remaining_seconds"),
@@ -289,11 +290,11 @@ def snapshot_capacity(thread_id: str) -> dict[str, Any]:
 
 
 def _flags(thread_id: str) -> dict[str, Any]:
-    from kazma_core.agent.long_task import is_long_task_active
+    from kazma_core.agent.task_preset import chat_preset
     from kazma_core.safety.yolo import is_yolo_active
 
     return {
-        "long_active": is_long_task_active(thread_id),
+        "long_active": chat_preset(thread_id) != "standard",
         "yolo_active": is_yolo_active(thread_id),
     }
 
@@ -311,14 +312,11 @@ def _parse(text: str) -> dict[str, Any] | None:
             return {"action": "off_both"}
         if sub in _STATUS:
             return {"action": "status"}
-        # Unified /unrestricted: mission + YOLO on ONE sliding clock, no
-        # turn metering — armed until /unrestricted off or idle timeout.
+        # /unrestricted chooses the Unrestricted task preset and arms YOLO.
         return {
             "action": "on",
-            "mode": "mission",
-            "preset": "mission",
+            "preset": "unrestricted",
             "yolo": True,
-            "unified": True,
         }
 
     if cmd in _MISSION_CMDS or cmd.lstrip("/") == "mission":
@@ -327,13 +325,7 @@ def _parse(text: str) -> dict[str, Any] | None:
             return {"action": "status"}
         if sub in _OFF:
             return {"action": "off_long"}
-        return {
-            "action": "on",
-            "mode": "mission",
-            "preset": "mission",
-            "yolo": False,
-            "remaining_turns": 3,
-        }
+        return {"action": "on", "preset": "long", "yolo": False}
 
     if cmd not in _LONG_CMDS and cmd.lstrip("/") != "long":
         return None
@@ -343,198 +335,99 @@ def _parse(text: str) -> dict[str, Any] | None:
         with_yolo = True
         rest = rest[1:]
 
-    sub = rest[0] if rest else ("on" if with_yolo else "status")
+    # Bare `/long` chooses Long. `/long status` still shows the preset.
+    sub = rest[0] if rest else "on"
     if sub in _STATUS:
         return {"action": "status"}
     if sub in _OFF:
         return {"action": "off_both" if with_yolo else "off_long"}
-    if sub in _MISSION_ALIASES:
-        return {
-            "action": "on",
-            "mode": "mission",
-            "preset": "mission",
-            "yolo": with_yolo,
-            "remaining_turns": 3,
-        }
-    if sub in _ON:
-        return {
-            "action": "on",
-            "mode": "budget",
-            "preset": "research",
-            "yolo": with_yolo,
-            "remaining_turns": 1 if not with_yolo else 2,
-        }
-    if sub in _PRESETS:
-        return {
-            "action": "on",
-            "mode": "budget",
-            "preset": sub,
-            "yolo": with_yolo,
-            "remaining_turns": 1 if not with_yolo else 2,
-        }
-    if sub.isdigit():
-        return {
-            "action": "on",
-            "mode": "budget",
-            "preset": "custom",
-            "max_iterations": int(sub),
-            "yolo": with_yolo,
-            "remaining_turns": 1 if not with_yolo else 2,
-        }
+    if sub in _MISSION_ALIASES or sub in _ON or sub in _PRESETS or sub.isdigit():
+        return {"action": "on", "preset": "long", "yolo": with_yolo}
     return None
+
+
+def _yolo_window_words(seconds: int) -> tuple[str, str]:
+    """How long the grant lasts, in English and Arabic."""
+    hours = seconds // 3600
+    if seconds >= 3600 and seconds % 3600 == 0:
+        if hours == 1:
+            return "1 hour", "ساعة واحدة"
+        if hours == 2:
+            return "2 hours", "ساعتان"
+        if hours <= 10:
+            return f"{hours} hours", f"{hours} ساعات"
+        return f"{hours} hours", f"{hours} ساعة"
+    minutes = max(1, seconds // 60)
+    if minutes == 1:
+        return "1 minute", "دقيقة واحدة"
+    if minutes == 2:
+        return "2 minutes", "دقيقتان"
+    if minutes <= 10:
+        return f"{minutes} minutes", f"{minutes} دقائق"
+    return f"{minutes} minutes", f"{minutes} دقيقة"
 
 
 def _enable(
     thread_id: str,
     *,
     actor: str,
-    mode: str,
     preset: str,
-    max_iterations: int | None,
     with_yolo: bool,
-    remaining_turns: int,
-    unified: bool = False,
+    user_text: str,
 ) -> CapacityCommandResult:
-    from kazma_core.agent.long_task import enable_long_task
+    from kazma_core.agent.task_preset import preset_status_reply, set_chat_preset
+    from kazma_core.language_lock import in_their_language
     from kazma_core.safety.yolo import YoloDisabledError, enable_yolo
 
-    st = enable_long_task(
-        thread_id,
-        actor=actor,
-        preset=preset,
-        max_iterations=max_iterations,
-        mode=mode,
-        remaining_turns=remaining_turns,
-        unified=unified,
-    )
-
-    if unified:
-        # ── Unified /unrestricted: ONE clock, no turn metering ──────────
-        yolo_blocked = False
-        yolo_note = ""
-        unified_ttl = st.get("ttl_seconds")
-        if with_yolo:
-            try:
-                enable_yolo(
-                    thread_id, actor=actor,
-                    ttl_seconds=int(unified_ttl) if unified_ttl else 0,
-                )
-                urem = st.get("remaining_seconds")
-                clock = (
-                    f"Expires after **~{int(urem) // 60}m of inactivity** — every "
-                    "message you send refreshes the clock."
-                    if urem is not None
-                    else "**No auto-expiry** — until `/unrestricted off`."
-                )
-                yolo_note = (
-                    f"\n🚀 **YOLO ON** — danger tools run without approval.\n"
-                    f"⏱️ One clock for both: {clock}\n"
-                    "🔢 **No turn limit** — the mode stays armed for this chat.\n"
-                    "Disable both: `/unrestricted off` (YOLO only: `/yolo off`)."
-                )
-            except YoloDisabledError as yde:
-                yolo_blocked = True
-                yolo_note = (
-                    f"\n🛡️ YOLO blocked: {yde}\n"
-                    "Mission budget is still ON. Approvals remain required."
-                )
-            except Exception:
-                logger.exception("[capacity] enable_yolo failed thread=%s", thread_id[:12])
-                yolo_note = "\n⚠️ Could not enable YOLO; mission budget is still ON."
-        head = (
-            "🔥 **UNRESTRICTED ON** — run until done "
-            f"(hard wall **{st.get('mission_hard_rounds', st.get('max_iterations'))}** "
-            f"tool rounds · ~**{st.get('recursion_limit')}** graph steps)."
-        )
-        reply = f"{head}{yolo_note}"
-        flags = _flags(thread_id)
-        return CapacityCommandResult(
-            handled=True,
-            action="on",
-            reply=reply,
-            yolo_blocked=yolo_blocked,
-            extra={"long": st},
-            **flags,
-        )
-
-    rem = st.get("remaining_seconds")
-    ttl_note = (
-        f"Budget auto-expires in ~{int(rem) // 60}m."
-        if rem is not None
-        else "Budget has no time expiry."
-    )
+    chosen = set_chat_preset(thread_id, preset, actor=actor)
     yolo_blocked = False
     yolo_note = ""
     if with_yolo:
         try:
-            yst = enable_yolo(thread_id, actor=actor)
-            yrem = yst.get("remaining_seconds")
-            yttl = (
-                f"YOLO expires in ~{int(yrem) // 60}m."
-                if yrem is not None
-                else "YOLO has no time expiry."
-            )
-            yolo_note = (
-                f"\n🚀 **YOLO ON** — danger tools run without approval. {yttl}\n"
-                "`/yolo off` restores HITL without touching the budget."
+            from kazma_core.agent.task_runtime_config import get_task_budget
+
+            window = int(get_task_budget(chosen)["max_active_s"])
+            enable_yolo(thread_id, actor=actor, ttl_seconds=window)
+            en_len, ar_len = _yolo_window_words(window)
+            yolo_note = "\n" + in_their_language(
+                user_text,
+                f"YOLO is on for {en_len}. Danger tools run without approval until then, "
+                "or until `/yolo off`.",
+                f"YOLO مفعّل لمدة {ar_len}. الأدوات الخطرة تعمل بلا موافقة حتى ذلك، "
+                "أو حتى `/yolo off`.",
             )
         except YoloDisabledError as yde:
             yolo_blocked = True
-            yolo_note = (
-                f"\n🛡️ YOLO blocked: {yde}\n"
-                "Budget is still ON. Approvals remain required."
+            yolo_note = "\n" + in_their_language(
+                user_text,
+                f"YOLO blocked: {yde}. The preset is still {chosen}. Approvals stay on.",
+                f"YOLO مرفوض: {yde}. الإعداد ما زال {chosen}. الموافقات تبقى.",
             )
         except Exception:
             logger.exception("[capacity] enable_yolo failed thread=%s", thread_id[:12])
-            yolo_note = "\n⚠️ Could not enable YOLO; budget is still ON."
-
-    if mode == "mission":
-        head = (
-            "🚀 **MISSION ON** — run until done "
-            f"(hard wall **{st.get('mission_hard_rounds', st.get('max_iterations'))}** "
-            f"tool rounds · ~**{st.get('recursion_limit')}** graph steps)."
-        )
-    else:
-        head = (
-            f"🧠 **Long-task BUDGET ON** ({st.get('preset', preset)}).\n"
-            f"Soft ceiling: **{st.get('max_iterations')}** tool rounds · "
-            f"**~{st.get('recursion_limit')}** graph steps "
-            "(may PARTIAL — then **Proceed** or `/long mission`)."
-        )
-
-    combo = " `/long yolo` / `/unrestricted` already include YOLO." if not with_yolo else ""
-    hitl_hint = (
-        ""
-        if with_yolo
-        else f"\nHITL still on.{combo} `/yolo` to skip danger-tool cards."
-    )
-
-    reply = (
-        f"{head}\n{ttl_note}\n"
-        f"This budget covers **{remaining_turns}** user turn(s) (plus the one that just armed it).\n"
-        f"Disable budget: `/long off`.{hitl_hint}{yolo_note}"
-    )
-    flags = _flags(thread_id)
+            yolo_note = "\n" + in_their_language(
+                user_text,
+                "Could not enable YOLO. The preset is still on.",
+                "تعذّر تفعيل YOLO. الإعداد ما زال مفعّلًا.",
+            )
+    reply = preset_status_reply(thread_id, user_text) + yolo_note
     return CapacityCommandResult(
         handled=True,
         action="on",
         reply=reply,
         yolo_blocked=yolo_blocked,
-        extra={"long": st},
-        **flags,
+        extra={"preset": chosen},
+        **_flags(thread_id),
     )
 
 
 def _help_text() -> str:
     return (
-        "Usage — **capacity** (rounds) and **YOLO** (HITL) are independent:\n"
-        "  `/long` · `/long on` · `/long deep` · `/long research` · `/long 50`\n"
-        "  `/long mission` or `/mission on` — run-until-done (hard wall ~500)\n"
-        "  `/long yolo` — research budget **and** skip danger-tool approvals\n"
-        "  `/unrestricted` — mission **and** YOLO, **one clock**: armed for the\n"
-        "     chat, no turn limit, expires only after ~60m of *inactivity*\n"
-        "     (every message refreshes it)\n"
-        "  `/long off` — budget only · `/yolo off` — HITL only\n"
-        "  `/unrestricted off` or `/long yolo off` — both off\n"
-        "  `/long status` — show both knobs"
+        "Usage:\n"
+        "  `/long` · `/long on` · `/long mission` · `/mission` — Long budget for the next task\n"
+        "  `/unrestricted` — Unrestricted budget, and YOLO\n"
+        "  `/long yolo` — Long budget and YOLO\n"
+        "  `/long off` — back to Standard (approvals unchanged)\n"
+        "  `/unrestricted off` — Standard, and YOLO off\n"
+        "  `/long status` — the preset and its budget numbers"
     )

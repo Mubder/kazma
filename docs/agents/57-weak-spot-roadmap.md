@@ -125,6 +125,20 @@ is the reasoning setting below plus the tool count per turn (open).
   mirror (`plan_mode._APPROVE_RE`); and fixed replies in Arabic whatever the
   user wrote -- the supervisor's budget message and four chat-app replies
   -- now `language_lock.in_their_language`.
+  - A declined gap (2026-12-03, the C5 review's Low 4): "How many recipes
+    have I tried?" is a list (`question_shape.asks_for_all`: "how many"),
+    and "كم وصفة جربت؟" is not, though both are counts (`asks_how_many`).
+    - Reading Arabic "كم" before a noun as a list too was measured on the
+      locks, with no model. It lost gated precision (dense 0.2259 -> 0.2199,
+      overall 0.4878 -> 0.4871) and the small store's (0.6771 -> 0.6712).
+      The fact kinds' lock failed (a list of some of a kind showed others
+      first), and so did the product measures' recorded tokens.
+    - A list of "كم حفلة غنائية حضرت؟" showed a neighbour's wedding as
+      possibly related (C5, the same day).
+    - Reading English "how many" as no list would move every English
+      "how many" row of the locked sets.
+    - So the gap stays, said where it is tested
+      (`tests/test_memory_gathered_line.py`, `DECLINED_PARITY`).
 - **A dependency advisory reaches the owner the day it is published**
   (theme 11). The maintenance sweep "dependency advisories"
   (`security/advisory_watch.advisory_sweep`) asks OSV about the installed
@@ -144,3 +158,20 @@ is the reasoning setting below plus the tool count per turn (open).
   attention" until it is gone. Gate for 11 and 12:
   `tests/test_dependency_notices_reach_the_owner.py`.
 
+- **The paired-languages gate sees inside a module** (2026-12). A module
+  paired once passed with forty English lists and nine pairs, and a memory
+  module with no Arabic at all was invisible. Now
+  `tests/test_paired_languages.py` also fails on an English table (a name
+  with an `EN` part) with no Arabic twin by name (`_AR`, `_AR_RAW`,
+  `_AR_RE`) and no declared place for its Arabic side (`EN_WITHOUT_AR`,
+  with `own_words`' `EN_ONLY`), and on a memory module that reads English
+  words (an alternation of three, or three phrases) with no Arabic and no
+  pair (`ENGLISH_ONLY_MEMORY`). It found three English-only readers, now
+  paired: the quota-reset line (`current_facts`), the V1 migration's fact
+  reader (`backfill_v2`, through the Arabic quick pass) and the
+  assistant-prose filter (`hygiene`). A table of statement shapes (said,
+  denied, past, wished, to come, another's, asked; behind "and", with
+  vowel marks, with Arabic digits) runs through the quick fact pass, the
+  remember and forget requests and the asker reading in both languages,
+  each answer named (`SHAPES`; the quick pass with Arabic tense and
+  negation unread is the control).

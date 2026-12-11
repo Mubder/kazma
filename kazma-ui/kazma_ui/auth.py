@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import functools
 import logging
 import os
 import socket
@@ -536,10 +537,9 @@ def everyone_signs_in() -> bool:
     if not spaces_enforced():
         return False
     from kazma_core.spaces import identity
-    from kazma_core.spaces.scope import OWNER_ACCOUNT_ID
 
     try:
-        return any(account.get("id") != OWNER_ACCOUNT_ID for account in identity.list_accounts())
+        return bool(identity.accounts_besides_owner())
     except identity.IdentityUnavailable:
         logger.warning("[auth] whether others have accounts cannot be read: no auto-login", exc_info=True)
         return True
@@ -1424,6 +1424,15 @@ def websocket_principal(websocket: Any) -> dict[str, Any] | None:
 _PAGE_VIEWER: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
     "kazma_page_viewer", default=None)
 
+#: The spaces the person viewing the page being drawn is a member of, set by
+#: the tenant middleware for a page once Spaces is enforced (the same thread
+#: as its rules), read by the page shell with no I/O: ``<meta
+#: name="kazma-member-spaces">``, which ``space_scope.js`` checks before it
+#: sends a tab back to a space it remembers (live, 2026-12-05: a tab that
+#: remembered the owner's space sent a member into it).
+_PAGE_MEMBER_SPACES: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
+    "kazma_page_member_spaces", default=())
+
 #: The install's settings a page shell reads on every page -- the
 #: appearance, the active model, the providers, the voice settings -- are
 #: judged by this route: the admin's.
@@ -1435,6 +1444,12 @@ def _viewer_of(principal: dict[str, Any] | None) -> dict[str, str] | None:
     if principal is None:
         return None
     return {"role": str(principal.get("role") or "viewer"), "source": str(principal.get("source") or "")}
+
+
+def member_spaces_here() -> tuple[str, ...]:
+    """The spaces the person viewing the page being drawn is a member of
+    (empty unless Spaces is enforced and the page is an account's). No I/O."""
+    return _PAGE_MEMBER_SPACES.get()
 
 
 def install_settings_here() -> bool:
@@ -1459,6 +1474,18 @@ TOKEN_MAY_ASK: dict[tuple[str, str], str] = {
     ("GET", "/api/auth/me"): "describes the credential that asks: its own role and id",
     ("GET", "/api/push/vapid-public-key"): "the install's public Web Push key, the same for everyone",
     ("GET", "/api/notifications/turn-complete"): "the install's switch, the same for everyone",
+    ("GET", "/api/build"): "the build the install runs, the same for everyone",
+}
+
+
+#: A space's routes (``route_scopes`` SPACE) an API token below admin may
+#: still ask once Spaces is enforced, with why. Every API token is the
+#: owner's account, so on a space's route it read and wrote the owner's
+#: chats, memory and files, and answered the owner's approval cards as the
+#: owner (2026-12); only another agent's own endpoint is left to it.
+TOKEN_MAY_ASK_IN_SPACE: dict[tuple[str, str], str] = {
+    ("POST", "/api/a2a"): "another agent's request (A2A), which the A2A guide gives a token for: one "
+    "read-only turn with read tools only, nothing written to memory, no approval card",
 }
 
 
@@ -1472,30 +1499,94 @@ def token_below_admin(principal: dict[str, Any] | None) -> bool:
 
 def token_acts_for_the_owner(principal: dict[str, Any] | None, path: str, method: str = "GET") -> bool:
     """Whether *principal* is an API token below admin asking a route of the
-    signed-in person's own account (``route_scopes`` ACCOUNT), once Spaces
-    is enforced (the stage 3 review's account-route class).
+    signed-in person's own account (``route_scopes`` ACCOUNT) or of a space
+    (SPACE, a socket included), once Spaces is enforced (the stage 3
+    review's account-route class; the space routes since 2026-12).
 
     Every API token is the owner's account (``space_binding.account_of``),
     so on these routes a token acts as the owner whatever its role: an
     operator token -- one handed to another agent for A2A, say -- linked a
     chat app as the admin (H1), marked the owner's notices read, subscribed
     its own endpoint to the owner's answers and approval cards, cleared the
-    owner's bell. Only a person's own sign-in (a browser session), the
-    shared secret and an admin token act there; a route in
-    :data:`TOKEN_MAY_ASK` is excepted. Before Spaces nothing changes. Reads
-    nothing but memory."""
+    owner's bell; on a space's routes it read the owner's chats and memory,
+    ran turns with the owner's host tools and approved their cards as the
+    owner. Only a person's own sign-in (a browser session), the shared
+    secret and an admin token act there; a route in :data:`TOKEN_MAY_ASK`
+    or :data:`TOKEN_MAY_ASK_IN_SPACE` is excepted. Before Spaces nothing
+    changes. Reads nothing but memory."""
     if not token_below_admin(principal):
         return False
     from kazma_core.spaces.scope import spaces_enforced
 
     if not spaces_enforced():
         return False
-    from kazma_ui.route_scopes import ACCOUNT, scope_of
+    from kazma_ui.route_scopes import ACCOUNT, SPACE, scope_of
 
     verb = (method or "GET").upper()
-    if scope_of(verb, path) != ACCOUNT:
+    asked = (verb, path.rstrip("/") or "/")
+    route_scope = scope_of(verb, path)
+    if route_scope == ACCOUNT:
+        return asked not in TOKEN_MAY_ASK
+    if route_scope == SPACE:
+        return asked not in TOKEN_MAY_ASK_IN_SPACE
+    return False
+
+
+#: The install's routes (``route_scopes`` INSTALL) a principal below admin
+#: still reaches once Spaces is enforced, with why: each serves a page in a
+#: member's own menu, or checks the caller against the space it names
+#: itself, and shows no other space's content. Every other install route is
+#: the admin's then (:func:`kept_from_the_install`). Until 2026-12 the role
+#: table alone decided, and a member started a whole-install backup, pulled
+#: models onto the machine, read the hardening report and changed the
+#: owner's vulnerability reports. ``tests/test_member_install_routes.py``
+#: walks every install route of the built app with a member's own sign-in.
+MEMBER_INSTALL_ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/settings"): "Settings is everyone's page (S1-23): My account and This space are each person's",
+    ("GET", "/skills"): "the Skills page of every member's menu: what is installed, with no control",
+    ("GET", "/api/skills"): "the Skills page's list of what is installed",
+    ("GET", "/api/models/options"): "the chat's and the swarm's model picker: the models this person may use",
+    ("GET", "/api/voice/livekit/status"): "the chat's voice button asks whether live voice is on (no secret) "
+    "before it asks its own room's token",
+    ("GET", "/api/dashboard/status"): "the Dashboard page: its counts and traces are the bound space's own (S1-22)",
+    ("GET", "/api/telemetry/stream"): "the Dashboard page's machine load: two numbers, CPU and memory",
+    ("GET", "/api/documents/health"): "the Documents page: which engines read and render a document",
+    ("GET", "/api/documents/ops/readiness"): "the Documents page's storage status",
+    ("GET", "/api/pipelines/scaffold"): "the Swarm page's workflow editor: the steps a design may use; nothing is kept",
+    ("POST", "/api/pipelines/validate"): "the Swarm page's workflow editor checks a design; nothing is kept",
+    ("GET", "/api/spaces/{space_id}/counts"): "a space the caller is in, counted (spaces_api._refusal asks)",
+    ("GET", "/api/spaces/{space_id}/members"): "the people of a space the caller is in (spaces_api._refusal asks)",
+    ("DELETE", "/api/spaces/{space_id}/members/{account_id}"): "an owner of a shared space removes a member "
+    "(spaces_api._refusal asks)",
+    ("POST", "/api/spaces/{space_id}/leave"): "a member leaves a shared space (spaces_api._refusal asks)",
+    ("POST", "/api/spaces/{space_id}/export"): "an owner exports their own space (spaces_api._refusal asks)",
+    ("POST", "/api/spaces/{space_id}/move"): "an owner moves their own shared space out (spaces_api._refusal asks)",
+    ("DELETE", "/api/spaces/{space_id}"): "an owner erases their own shared space (spaces_api._refusal asks)",
+}
+
+@lru_cache(maxsize=1)
+def _member_install_rules() -> tuple[Any, ...]:
+    """:data:`MEMBER_INSTALL_ROUTES` in the form ``route_scopes`` matches
+    a request with: each its own route, that route alone."""
+    from kazma_ui.route_scopes import INSTALL, compile_rules
+
+    return compile_rules(((verb, route + "$"), INSTALL) for verb, route in MEMBER_INSTALL_ROUTES)
+
+
+def kept_from_the_install(path: str, method: str = "GET") -> bool:
+    """Whether ``method path`` is an install route (``route_scopes``) that
+    a principal below admin is refused once Spaces is enforced: every one
+    not in :data:`MEMBER_INSTALL_ROUTES`. Before Spaces nothing changes.
+    Reads nothing but memory."""
+    from kazma_core.spaces.scope import spaces_enforced
+
+    if not spaces_enforced():
         return False
-    return (verb, path.rstrip("/") or "/") not in TOKEN_MAY_ASK
+    from kazma_ui.route_scopes import INSTALL, deciding_rule, scope_of
+
+    if scope_of(method, path) != INSTALL:
+        return False
+    return deciding_rule(method, path, _member_install_rules()) is None
 
 
 def principal_allows(principal: dict[str, Any], path: str, method: str) -> bool:
@@ -1505,18 +1596,31 @@ def principal_allows(principal: dict[str, Any], path: str, method: str) -> bool:
     ``platform_rbac.role_allows``, the rule the HTTP middleware applies. A
     socket that does what an HTTP route does asks with that route. An API
     token below admin never acts on the person's own routes once Spaces is
-    enforced (:func:`token_acts_for_the_owner`).
+    enforced (:func:`token_acts_for_the_owner`), and no one below admin
+    reaches the install's routes then, but those declared for a member
+    (:func:`kept_from_the_install`).
     """
     if token_acts_for_the_owner(principal, path, method):
         return False
     if principal.get("source") == "secret" or principal.get("role") == "admin":
         return True
+    if kept_from_the_install(path, method):
+        return False
     from kazma_core.security.platform_rbac import role_allows
 
     return role_allows(str(principal.get("role") or "viewer"), path, method)
 
 
-def _role_refusal(principal: dict[str, Any] | None, path: str, method: str) -> Response | None:
+def _answers_with_page(request: Request) -> bool:
+    """Whether a refusal of *request* is a page (``refusal_page.answers_with_page``:
+    a page path, asked for by a browser's navigation), else the API's JSON."""
+    from kazma_ui.refusal_page import answers_with_page
+
+    return answers_with_page(request.method, judged_path(request), request.headers)
+
+
+def _role_refusal(principal: dict[str, Any] | None, path: str, method: str, *,
+                  page: bool = False) -> Response | None:
     """The HTTP middleware's role check: a 403 when *principal* may not do
     ``method path`` (:func:`principal_allows`; no principal is a viewer),
     else None. One function, so the Spaces matrix's cases test a member as
@@ -1527,15 +1631,30 @@ def _role_refusal(principal: dict[str, Any] | None, path: str, method: str) -> R
     if principal_allows(who, path, method):
         return None
     if token_acts_for_the_owner(who, path, method):
-        logger.warning("[RBAC] an API token (role=%s) was refused on the person's own route %s %s",
-                       who.get("role") or "viewer", method, path)
+        logger.warning("[RBAC] an API token (role=%s) was refused on a person's own or a space's "
+                       "route %s %s", who.get("role") or "viewer", method, path)
         return Response(
-            content=('{"ok":false,"error":"own_sign_in_only","message":"This is the signed-in '
-                     'person\'s own account: it answers their own sign-in, never a token."}'),
+            content=('{"ok":false,"error":"own_sign_in_only","message":"This answers a person\'s '
+                     'own sign-in, never an API token below admin."}'),
             status_code=403,
             media_type="application/json",
         )
     logger.warning("[RBAC] denied role=%s %s %s", who.get("role") or "viewer", method, path)
+    if page:
+        # A page navigation is answered with a page in the reader's language,
+        # never the API's JSON (refusal_page, 2026-12-05).
+        from kazma_ui.i18n import current_language, t
+        from kazma_ui.refusal_page import refusal_page
+
+        lang = current_language()
+        # Word it by the role the page needs: an operator's page refused to a
+        # viewer is not "the admin's" (review of b8814f3ce, L4), and an
+        # install page refused to a member is (2026-12): the one rule asked.
+        operator_may = principal_allows({"role": "operator", "source": "session"}, path, method)
+        body = "refused.role_body_operator" if operator_may else "refused.role_body"
+        return refusal_page(title=t("refused.role_title", lang), text=t(body, lang),
+                            link_href="/chat", link_label=t("spaces.refused.back_to_chat", lang),
+                            status_code=403, element_id="role-refused", lang=lang, code="forbidden_role")
     return Response(
         content='{"detail":"Forbidden for your role"}',
         status_code=403,
@@ -1699,7 +1818,10 @@ def _mint_auth_cookie(response: Response, request: Request, expected: str, via: 
             # written out because create_session no longer guesses: when
             # sessions become per-user, this line is the one that has to be
             # revisited, and it should be visible when that happens.
-            sid = create_session(actor="auto-cookie", role="admin", via=via or None)
+            from kazma_core.security.session_device import device_of
+
+            sid = create_session(actor="auto-cookie", role="admin", via=via or None,
+                                 device=device_of(request.headers.get("user-agent")))
             response.set_cookie(
                 key=_SC,
                 value=sid,
@@ -1950,7 +2072,8 @@ def create_auth_middleware(
                 principal = await asyncio.to_thread(get_request_principal, request)
                 # Shared-secret and admin still full access: principal_allows,
                 # the one role rule (the Spaces matrix's cases apply it too).
-                refused = _role_refusal(principal, path, request.method)
+                refused = _role_refusal(principal, path, request.method,
+                                        page=_answers_with_page(request))
                 if refused is not None:
                     return refused
             except Exception as exc:
@@ -1998,14 +2121,18 @@ def extract_tenant_from_jwt(token: str) -> str | None:
     return None
 
 
-def _rules_here() -> tuple[Any, Any]:
+def _rules_here(member_of: str | None = None, *, page: bool = False) -> tuple[Any, Any, tuple[str, ...]]:
     """The host groups and the features of the work bound now (Spaces S1-20,
-    S2-11): one thread for both reads. Raises ``IdentityUnavailable`` when
-    the features cannot be read."""
+    S2-11), and for a *page* drawn for the account *member_of* the spaces it
+    is a member of (:func:`member_spaces_here`): one thread for the reads.
+    Raises ``IdentityUnavailable`` when they cannot be read."""
     from kazma_core.spaces.features import grants_here
     from kazma_core.spaces.tools import host_allowance
 
-    return host_allowance(), grants_here()
+    from kazma_ui import space_binding
+
+    spaces = tuple(space_binding.member_space_ids(member_of)) if page and member_of else ()
+    return host_allowance(), grants_here(), spaces
 
 
 def _lacking_feature(needed: tuple[str, ...], grants: Any) -> str | None:
@@ -2026,13 +2153,19 @@ def _switched_off_tool(tools: tuple[str, ...], grants: Any) -> str | None:
 
 def _tool_off_response(request: Request, tool: str) -> Response:
     """The answer to a route door of a tool switched off for the person
-    (Spaces S2-01), in the page's language."""
+    (Spaces S2-01), in the page's language: a page says so as a page."""
     from kazma_core.spaces.features import tool_off_text
 
-    from kazma_ui.i18n import current_language
+    from kazma_ui.i18n import current_language, t
+    from kazma_ui.refusal_page import refusal_page
 
     lang = "ar" if current_language() == "ar" else "en"
-    return JSONResponse({"ok": False, "code": "tool_off", "tool": tool, "error": tool_off_text(tool, lang)},
+    text = tool_off_text(tool, lang)
+    if _answers_with_page(request):
+        return refusal_page(title=t("settings.feature_off_title", lang), text=text, link_href="/chat",
+                            link_label=t("settings.feature_off_back", lang), status_code=403,
+                            element_id="tool-off", lang=lang, code="tool_off")
+    return JSONResponse({"ok": False, "code": "tool_off", "tool": tool, "error": text},
                         status_code=403)
 
 
@@ -2040,8 +2173,6 @@ def _feature_off_response(request: Request, feature: str, *, page: bool) -> Resp
     """The answer to a request for a feature the person has not got (Spaces
     S2-11), in the page's language: a page says so, an API call answers
     ``feature_off`` with the same words."""
-    from html import escape
-
     from kazma_ui.i18n import current_language, t
 
     lang = current_language()
@@ -2050,20 +2181,44 @@ def _feature_off_response(request: Request, feature: str, *, page: bool) -> Resp
     if not page:
         return JSONResponse({"ok": False, "code": "feature_off", "feature": feature, "error": text},
                             status_code=403)
-    from fastapi.responses import HTMLResponse
+    from kazma_ui.refusal_page import refusal_page
 
-    title = t("settings.feature_off_title", lang)
-    page_dir = "rtl" if lang == "ar" else "ltr"
-    return HTMLResponse(
-        f'<!doctype html><html lang="{lang}" dir="{page_dir}"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f'<title>{escape(title)}</title><link rel="stylesheet" href="/static/css/kazma.css"></head>'
-        '<body><main class="card" id="feature-off" style="max-width:36rem;margin:15vh auto;padding:1.5rem">'
-        f'<h1 class="card-title">{escape(title)}</h1><p>{escape(text)}</p>'
-        f'<p><a class="btn btn-primary" href="/chat">{escape(t("settings.feature_off_back", lang))}</a></p>'
-        '</main></body></html>',
-        status_code=403,
-    )
+    return refusal_page(title=t("settings.feature_off_title", lang), text=text, link_href="/chat",
+                        link_label=t("settings.feature_off_back", lang), status_code=403,
+                        element_id="feature-off", lang=lang, code="feature_off")
+
+
+def _own_space_for_page(request: Request, principal: dict[str, Any] | None) -> str | None:
+    """The person's own space, for the way out of a refused page; None for an
+    API call (it gets JSON, no link). Blocking (the identity store)."""
+    from kazma_ui import space_binding
+
+    if not _answers_with_page(request):
+        return None
+    return space_binding.own_space_of(principal)
+
+
+def _space_refusal(
+    request: Request,
+    code: str,
+    status_code: int,
+    error: str,
+    *,
+    own_space: str | None = None,
+    headers: dict[str, str] | None = None,
+) -> Response:
+    """The tenant middleware's refusal *code*: the JSON an API call reads
+    (``{"ok": false, "error", "code"}``, as always), or for a page navigation
+    a page in the reader's language with a way out (``refusal_page``): on
+    live a member's browser showed the JSON (2026-12-05)."""
+    from kazma_ui.refusal_page import space_refusal_page
+
+    path = judged_path(request)
+    if _answers_with_page(request):
+        here = f"{path}?{request.url.query}" if request.url.query else path
+        return space_refusal_page(code, status_code, own_space=own_space, here=here, headers=headers)
+    return JSONResponse({"ok": False, "error": error, "code": code},
+                        status_code=status_code, headers=headers)
 
 
 def _connecting_here(request: Request) -> contextlib.AbstractContextManager[None]:
@@ -2093,6 +2248,7 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
     )
 
     from kazma_ui import space_binding
+    from kazma_ui.refusal_page import page_request
     from kazma_ui.route_scopes import scope_of
 
     async def tenant_middleware(
@@ -2176,6 +2332,7 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
         # that names none, on an install that does not enforce Spaces, runs
         # in the tenant worked out above, as before.
         named = space_binding.named_space(request.headers, request.query_params)
+        route_scope = scope_of(request.method, judged_path(request))
         asker: str | None = None
         if principal is not None or named is not None:
             try:
@@ -2185,23 +2342,20 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
                     named,
                     legacy_tenant=tenant_id,
                     needs_space=space_binding.must_name_its_space(
-                        request.method, judged_path(request),
-                        scope_of(request.method, judged_path(request)),
+                        request.method, judged_path(request), route_scope,
                     ),
+                    open_route=route_scope == "open",
                 )
                 tenant_id, asker = binding.space_id, binding.asker
             except space_binding.SpaceRefused as refused:
-                return JSONResponse(
-                    {"ok": False, "error": refused.message, "code": refused.code},
-                    status_code=refused.status,
-                )
+                own = await asyncio.to_thread(_own_space_for_page, request, principal)
+                return _space_refusal(request, refused.code, refused.status, refused.message, own_space=own)
             except IdentityUnavailable:
                 if spaces_enforced() or (named is not None and named != tenant_id):
                     # Membership cannot be checked: never guessed.
-                    return JSONResponse(
-                        {"ok": False, "error": "Accounts cannot be read right now. Try again.",
-                         "code": "identity_unavailable"},
-                        status_code=503,
+                    return _space_refusal(
+                        request, "identity_unavailable", 503,
+                        "Accounts cannot be read right now. Try again.",
                         headers={"Retry-After": "5"},
                     )
                 logger.warning(
@@ -2226,6 +2380,8 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
             token = set_current_tenant_id(tenant_id)
         allowance_token = None
         grants_token = None
+        # Reset whatever a page's rules set below (Spaces, 2026-12-05).
+        member_token = _PAGE_MEMBER_SPACES.set(())
         try:
             if spaces_enforced():
                 # Host pages and routes exist only where the space may have
@@ -2241,27 +2397,26 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
                 host_route = is_development_route(path, request.method)
                 needed = features_of_route(path, request.method)
                 door_of = tools_of_route(path, request.method)
-                page = request.method in ("GET", "HEAD") and not path.startswith(
-                    ("/api/", "/static/", "/ws/", "/health"))
+                page = page_request(request.method, path)
                 if host_route or page or needed or door_of:
                     try:
-                        allowance, grants = await asyncio.to_thread(_rules_here)
+                        allowance, grants, member_spaces = await asyncio.to_thread(
+                            functools.partial(_rules_here, asker, page=page))
                     except IdentityUnavailable:
-                        return JSONResponse(
-                            {"ok": False, "error": "Accounts cannot be read right now. Try again.",
-                             "code": "identity_unavailable"},
-                            status_code=503,
+                        return _space_refusal(
+                            request, "identity_unavailable", 503,
+                            "Accounts cannot be read right now. Try again.",
                             headers={"Retry-After": "5"},
                         )
                     if host_route and not allowance.development:
-                        return JSONResponse(
-                            {"ok": False, "code": "host_only",
-                             "error": f"Not available in this space: {allowance.why_not}."},
-                            status_code=403,
+                        return _space_refusal(
+                            request, "host_only", 403,
+                            f"Not available in this space: {allowance.why_not}.",
                         )
+                    _PAGE_MEMBER_SPACES.set(member_spaces)
                     lacking = _lacking_feature(needed, grants)
                     if lacking:
-                        return _feature_off_response(request, lacking, page=page)
+                        return _feature_off_response(request, lacking, page=page and _answers_with_page(request))
                     # A route door of a tool switched off for the person
                     # (Spaces S2-01): the effect is off, not only the tool.
                     switched_off = _switched_off_tool(door_of, grants)
@@ -2283,6 +2438,7 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
                     )
             return response
         finally:
+            _PAGE_MEMBER_SPACES.reset(member_token)
             if allowance_token is not None:
                 from kazma_core.spaces.tools import forget_allowance
 

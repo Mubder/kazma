@@ -10,7 +10,10 @@ functions, at module level or inside a function, in every product package --
 is run against hostile inputs built from its own characters, and one that
 grows faster than its input fails unless it is declared below with why it is
 contained (its input is Kazma's own, or bounded, or read in a worker process
-with a deadline).
+with a deadline). A pattern built from literals and the module's own string
+constants (``"(" + _FRAGMENTS + ")"``, ``rf"...{_EXT}"``) is read as the
+string it makes (2026-12-06: the old ``errors._REDACT_SECRETS`` was such a
+concatenation, quadratic and unseen; folding found three more).
 
 The inputs, per pattern: each character the pattern names (literals, the
 ends of its classes, a representative of ``\s``, ``\d``, ``\w``), and the
@@ -20,15 +23,20 @@ names; the same after the pattern's literal head (``<`` before the spaces of
 pattern). A pattern is used the way its call uses it: ``match`` and
 ``fullmatch`` anchored, everything else read to the end (as ``sub`` and
 ``findall`` do). Each input is run at a quarter of the size, then the whole
-size, and one that takes over :data:`SUSPECT_S` there at four times the size:
-slow means more than :data:`SLOW_S` at four times and more than eight times
-the whole size's time (linear grows four-fold, quadratic sixteen), or more
-than :data:`CLEARLY_SLOW_S` at the quarter or the whole size. The first slow
-input names the pattern. A quadratic pattern with a small constant
-(``<[^>]+>``: 3 ms at 3,000 characters, 0.5 s at 40,000) is caught by the
-growth, not by a time at one size. A pattern with no unbounded repeat is
-linear by its shape (:func:`every_repeat_bounded`): only its time at each
-size is read, since a busy runner's timing of its growth decides nothing.
+size, and one that takes over :data:`SUSPECT_S` there at four times the size.
+Slow means more than :data:`CLEARLY_SLOW_S` at the quarter or the whole
+size, or growth: over :data:`SLOW_S` at four times the size (the clock only
+screens), then the regex engine's work counted at two small sizes
+(``tests/_regex_work.py``, a matcher checked against ``re``) grows more
+than six-fold on four times the input (linear four-fold, quadratic
+sixteen). The count decides, never a ratio of two timings: a busy runner
+paused a plain character class's runs (2026-11-24) and read a bounded
+pattern at 8.9 times (2026-11-27), and six timed confirmations still left it
+to the clock. The first slow input names the pattern. A quadratic pattern
+with a small constant (``<[^>]+>``: 3 ms at 3,000 characters, 0.5 s at
+40,000) is caught by the growth, not by a time at one size. A pattern with
+no unbounded repeat is linear by its shape (:func:`every_repeat_bounded`):
+only its time at each size is read.
 
 The patterns run in a child process, one at a time; a pattern that does not
 finish within :data:`PATTERN_TIMEOUT_S` is named (the child is stopped and
@@ -57,6 +65,8 @@ from re import _constants as sre_c
 from re import _parser as sre_parse
 
 import pytest
+
+from tests._regex_work import largest_bound
 
 REPO = Path(__file__).resolve().parents[1]
 N = 3000
@@ -123,7 +133,7 @@ DECLARED: dict[tuple[str, str], str] = {
      '\\s+[—–·|/-]\\s+'):
         "Split on heading_key's output, which folds every whitespace run to one space first (0.13 ms at 100,000 through heading_key).",
     ('kazma-core/kazma_core/documents/rich_render.py',
-     '\\*\\*(.+?)\\*\\*|__(.+?)__|(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)|(?<!_)_(?!_)(.+?)(?<!_)_(?!_)|`([^`]+)`|\\[([^\\]]+)\\]\\(([^)]+)\\)'):
+     '\\*\\*(.+?)\\*\\*|(?<![\\w_])__(?!\\s)(.+?)(?<!\\s)__(?![\\w_])|(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)|(?<![\\w_])_(?![_\\s])(.+?)(?<![_\\s])_(?![\\w_])|`([^`]+)`|\\[([^\\]]+)\\]\\(([^)]+)\\)'):
         'Document Markdown, rendered by the engines inside the document worker process, under its time limit.',
     ('kazma-core/kazma_core/memory/backfill_v2.py',
      '\\s*```$'):
@@ -229,11 +239,67 @@ def _anchored_names(tree: ast.AST) -> dict[str, str]:
     return anchored
 
 
+def _module_strings(tree: ast.Module) -> dict[str, str]:
+    """The module's own string constants: a name bound at module level to a
+    string :func:`_folded` can read, and bound nowhere else in the module (a
+    second binding anywhere, a function's local of that name included, and
+    the name is not read) (2026-12-06)."""
+    bound: dict[str, int] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            bound[node.id] = bound.get(node.id, 0) + 1
+    strings: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        else:
+            continue
+        if isinstance(target, ast.Name) and bound.get(target.id) == 1:
+            text = _folded(value, strings)
+            if text is not None:
+                strings[target.id] = text
+    return strings
+
+
+def _folded(node: ast.AST, strings: dict[str, str]) -> str | None:
+    """The string *node* makes from literals and *strings* alone: ``+`` and an
+    f-string whose fields are such names. ``None`` for anything else (a call,
+    a join, an imported name), which the sweep does not see."""
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else None
+    if isinstance(node, ast.Name):
+        return strings.get(node.id)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _folded(node.left, strings), _folded(node.right, strings)
+        return None if left is None or right is None else left + right
+    if isinstance(node, ast.JoinedStr):
+        parts: list[str] = []
+        for value in node.values:
+            if isinstance(value, ast.FormattedValue):
+                if value.conversion != -1 or value.format_spec is not None:
+                    return None
+                value = value.value
+            text = _folded(value, strings)
+            if text is None:
+                return None
+            parts.append(text)
+        return "".join(parts)
+    return None
+
+
 def regex_literals(files: list[Path], root: Path = REPO) -> list[Literal]:
-    """Every ``re.<function>("literal", ...)`` call in *files*."""
+    """Every ``re.<function>(pattern, ...)`` call in *files* whose pattern is a
+    string literal, or is built from literals and the module's own string
+    constants (``re.compile("(" + _FRAGMENTS + ")")``, ``rf"...{_EXT}"``).
+    Until 2026-12-06 only a literal was read, and the old
+    ``errors._REDACT_SECRETS`` (such a concatenation) took 107 s on 100,000
+    letters unseen."""
     found: list[Literal] = []
     for path in files:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        strings = _module_strings(tree)
         anchored = _anchored_names(tree)
         bound: dict[int, str] = {}  # id of a re.compile call -> the name it is assigned to
         for node in ast.walk(tree):
@@ -244,8 +310,8 @@ def regex_literals(files: list[Path], root: Path = REPO) -> list[Literal]:
                     and isinstance(node.func.value, ast.Name) and node.func.value.id in _RE_MODULES
                     and node.func.attr in _FLAG_INDEX and node.args):
                 continue
-            first = node.args[0]
-            if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+            pattern = _folded(node.args[0], strings)
+            if pattern is None:
                 continue
             index = _FLAG_INDEX[node.func.attr]
             flag_node = node.args[index] if len(node.args) > index else next(
@@ -256,7 +322,7 @@ def regex_literals(files: list[Path], root: Path = REPO) -> list[Literal]:
             op = node.func.attr if node.func.attr in {"match", "fullmatch"} else "scan"
             if node.func.attr == "compile" and bound.get(id(node)) in anchored:
                 op = anchored[bound[id(node)]]
-            found.append(Literal(path.relative_to(root).as_posix(), node.lineno, first.value, flags, op))
+            found.append(Literal(path.relative_to(root).as_posix(), node.lineno, pattern, flags, op))
     return found
 
 
@@ -459,8 +525,31 @@ def _run(compiled: re.Pattern[str], op: str, text: str) -> float:
     return time.perf_counter() - start
 
 
-#: How many more runs a slow growth must survive before it names a pattern.
-CONFIRMATIONS = 6
+#: The smallest and the largest size (characters) at which a growth the clock
+#: screened is counted, and the larger is four times the smaller. The work is
+#: exact, so a small input shows it; a cubic pattern costs the matcher about
+#: a million steps at 187 characters.
+COUNTED_SMALLEST = N // 64
+COUNTED_LARGEST = N // 4
+
+
+def counted_sizes(pattern: str, flags: int) -> tuple[int, int]:
+    """Where to count: past twice the pattern's largest bound. Below it a
+    bounded repeat's work at each start still grows with the input, and
+    ``event_text._NO_THEN`` (``{1,60}?``) read 7.9-fold at 46 and 187
+    characters, linear past 250."""
+    small = min(max(COUNTED_SMALLEST, 2 * largest_bound(pattern, flags)), COUNTED_LARGEST // 4)
+    return small, 4 * small
+
+
+def counted_growth(compiled: re.Pattern[str], op: str, recipe) -> tuple[int, int] | None:
+    """The regex engine's work on *recipe* at :func:`counted_sizes`, when four
+    times the input costs more than six times the work; else None."""
+    from tests._regex_work import steps
+
+    how = op if op in ("match", "fullmatch") else "all"
+    small, large = (steps(compiled, recipe.text(n), how) for n in counted_sizes(compiled.pattern, compiled.flags))
+    return (small, large) if large > 6 * small else None
 
 
 def every_repeat_bounded(pattern: str, flags: int) -> bool:
@@ -521,17 +610,16 @@ def measure(literal: Literal) -> dict | None:
         if whole < SUSPECT_S or linear_by_shape:
             continue
         four = _run(compiled, literal.op, recipe.text(4 * N))
-        # Confirmed, so a late scheduling slice decides nothing: the fastest of
-        # up to CONFIRMATIONS more runs. A busy CI runner paused both of two
-        # runs of a plain character class (0.5 ms, then 20.6 ms, 2026-11-24).
-        for _ in range(CONFIRMATIONS):
-            if not (four > SLOW_S and four > 8 * whole):
-                break
-            whole = min(whole, _run(compiled, literal.op, recipe.text(N)))
-            four = min(four, _run(compiled, literal.op, recipe.text(4 * N)))
-        else:
-            if four > SLOW_S and four > 8 * whole:
-                return {"input": str(recipe), "seconds at n": round(whole, 4), "seconds at 4n": round(four, 4)}
+        if four <= SLOW_S:
+            continue
+        # The clock only screens: a busy CI runner paused both of two runs of
+        # a plain character class (0.5 ms, then 20.6 ms, 2026-11-24). The
+        # engine's work, counted, decides.
+        grown = counted_growth(compiled, literal.op, recipe)
+        if grown is not None:
+            sizes = counted_sizes(compiled.pattern, compiled.flags)
+            return {"input": str(recipe), "seconds at 4n": round(four, 4),
+                    f"steps at {sizes[0]} and {sizes[1]} characters": grown}
     return None
 
 
@@ -570,7 +658,10 @@ def sweep(packages: tuple[str, ...] = PACKAGES, root: Path = REPO, pattern_timeo
     deadline = time.monotonic() + overall_timeout
     while start < len(literals):
         proc = subprocess.Popen(
-            [sys.executable, "-c", "import sys, json; sys.path.insert(0, sys.argv[1]);"
+            # The repository's root on the path too: a growth is counted by
+            # tests._regex_work (CI's Linux child had only tests/, 2026-12-05).
+            [sys.executable, "-c", "import sys, json, os; sys.path.insert(0, sys.argv[1]);"
+             " sys.path.insert(1, os.path.dirname(sys.argv[1]));"
              " import test_regex_sweep as s; s._child(json.loads(sys.argv[2]), int(sys.argv[3]))",
              str(Path(__file__).parent), json.dumps(list(packages)), str(start)],
             cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
@@ -647,23 +738,19 @@ def test_every_product_regex_literal_is_linear_or_declared():
     assert not problems, "\n".join(problems)
 
 
-@pytest.mark.parametrize(("paused_runs", "named"), [(2, False), (10_000, True)])
-def test_a_paused_runner_is_no_patterns_time(monkeypatch, paused_runs, named):
-    """Two paused runs of a fast pattern decide nothing (with one
-    confirmation they named it); a pattern that stays slow is named."""
-    calls = {"four": 0}
-
+@pytest.mark.parametrize(("pattern", "named"), [("[a-z]+", False), ("[a-z]+@", True)])
+def test_a_paused_runner_is_no_patterns_time(monkeypatch, pattern, named):
+    """A runner paused on every large run (2026-11-24: a plain character
+    class, 0.5 ms then 20.6 ms) names no linear pattern: the clock only
+    screens, the engine's work, counted, decides. A pattern whose work does
+    grow (each letter's start scans the rest of the run for an ``@``) is
+    named."""
     def run(compiled, op, text):
-        if len(text) < 3 * N:
-            return SUSPECT_S
-        calls["four"] += 1
-        slow = max(SLOW_S, 8 * SUSPECT_S) * 2
-        return slow if calls["four"] <= paused_runs else 4 * SUSPECT_S
+        return SUSPECT_S if len(text) < 3 * N else 2 * SLOW_S
 
     monkeypatch.setattr(sys.modules[__name__], "_run", run)
-    # Unbounded, so its growth is timed (``[a-z]`` alone is linear by shape).
-    literal = Literal(*[{"pattern": "[a-z]+", "flags": 0, "op": "sub"}.get(f, "x") for f in Literal.__dataclass_fields__])
-    assert (measure(literal) is not None) is named
+    # Unbounded, so its growth is read (``[a-z]`` alone is linear by shape).
+    assert (measure(Literal("x.py", 1, pattern, 0, "scan")) is not None) is named
 
 
 @pytest.mark.parametrize(("pattern", "bounded"), [
@@ -694,6 +781,19 @@ def test_a_bounded_pattern_is_not_named_for_a_noisy_growth(monkeypatch, pattern,
 
     monkeypatch.setattr(sys.modules[__name__], "_run", run)
     assert (measure(Literal("x.py", 1, pattern, 0, "scan")) is not None) is named
+
+
+def test_a_bounded_repeat_is_counted_past_its_bound(monkeypatch):
+    """``event_text._NO_THEN`` holds ``{1,60}?``: counted at 46 and 187
+    characters its work grew 7.9-fold, linear past 250. Counted past twice
+    its bound, it is linear; the control counts it below."""
+    from kazma_core.memory.event_text import _NO_THEN
+
+    recipe = Recipe("no,يا a ", "\t", "a.a")
+    assert counted_sizes(_NO_THEN.pattern, _NO_THEN.flags)[0] >= 120
+    assert counted_growth(_NO_THEN, "match", recipe) is None
+    monkeypatch.setattr(sys.modules[__name__], "largest_bound", lambda pattern, flags: 0)
+    assert counted_growth(_NO_THEN, "match", recipe) is not None
 
 
 def test_a_bounded_pattern_that_is_slow_at_one_size_is_still_named(monkeypatch):
@@ -738,6 +838,56 @@ def test_control_a_planted_quadratic_pattern_fails(tmp_path: Path):
                        r"^\W*(?:no|nope)[,.-]\W*(?P<v>[^.,\n]{1,60}?)\W*$",
                        r"^\W*(?:no|nope),\W*+(?:يا [^\W\d_]+\W+)?(?P<v>[^.,\n]{1,60}?)\W*$"}, (flagged, slow, hung)
     assert len(_report(literals, slow, hung)) == 6
+
+
+#: ``errors._REDACT_SECRETS`` before c6740be0b (its URL-userinfo part): a
+#: concatenation of a module constant, so the sweep never read it. 107 s on
+#: 100,000 letters (review-receipts-3, L6).
+_OLD_REDACT_SECRETS_MODULE = (
+    "import re\n"
+    "_SECRET_FRAGMENTS = r'''\n"
+    "        token\\s*[=:]\\s*\\S+\n"
+    "      | [a-z][a-z0-9+.-]*://[^/\\s:@'\"]+:[^@\\s/'\"]+@\n"
+    "'''\n"
+    "_REDACT_SECRETS = re.compile('(' + _SECRET_FRAGMENTS + ')', re.IGNORECASE | re.VERBOSE)\n"
+    "_EXT = r'(?:md|pdf)'\n"
+    "_FILE = re.compile(rf'[a-z][a-z.]*\\.{_EXT}')\n"
+    "_TWICE = r'[ \\t]+'\n"
+    "_TWICE = _TWICE + r'\\n'\n"
+    "_UNREAD = re.compile(_TWICE)\n"
+    "def built(words):\n"
+    "    return re.compile('|'.join(words) + '[ \\t]+\\n')\n"
+)
+
+
+def test_a_pattern_built_from_module_constants_is_swept(tmp_path: Path):
+    """The old ``_REDACT_SECRETS`` construction and an f-string over a module
+    constant are read and named. A name bound twice and a pattern built by a
+    call are not read (what the sweep cannot see it does not guess)."""
+    package = tmp_path / "kazma-planted" / "kazma_planted"
+    package.mkdir(parents=True)
+    (package / "planted.py").write_text(_OLD_REDACT_SECRETS_MODULE, encoding="utf-8")
+    literals, slow, hung = sweep(("kazma-planted/kazma_planted",), tmp_path)
+    seen = {lit.pattern for lit in literals}
+    assert len(literals) == 2, seen
+    assert any("://" in pattern for pattern in seen) and r"[a-z][a-z.]*\.(?:md|pdf)" in seen
+    flagged = {literals[i].pattern for i in slow} | {literals[i].pattern for i in hung}
+    assert flagged == seen, (flagged, slow, hung)
+
+
+def test_control_a_literal_only_scan_missed_the_old_pattern(tmp_path: Path):
+    """Before 2026-12-06 the scan kept a ``Constant`` first argument only."""
+    planted = tmp_path / "planted.py"
+    planted.write_text(_OLD_REDACT_SECRETS_MODULE, encoding="utf-8")
+    tree = ast.parse(planted.read_text(encoding="utf-8"))
+    literal_only = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        and getattr(node.func.value, "id", "") == "re" and node.args
+        and isinstance(node.args[0], ast.Constant)
+    ]
+    assert literal_only == []
+    assert len(regex_literals([planted], root=tmp_path)) == 2
 
 
 def _plant_linear(tmp_path: Path) -> None:

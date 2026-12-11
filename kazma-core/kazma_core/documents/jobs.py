@@ -669,6 +669,22 @@ class DocumentJobRepository:
             ).fetchall()
         return [_job(row) for row in rows]
 
+    def dead_letter_jobs(self, *, tenant_id: str | None = None, limit: int = 50) -> list[DocumentJobRecord]:
+        """The dead-lettered jobs (of *tenant_id* when given), newest first, at
+        most *limit*: what :meth:`queue_stats` counts as ``dead_letter``, by
+        the same state. The Dashboard's open problems list them
+        (``documents.dead_letters``)."""
+        tenant = _required(tenant_id, "tenant_id") if tenant_id is not None else None
+        clause = " AND tenant_id = ?" if tenant is not None else ""
+        params: tuple[object, ...] = (tenant,) if tenant is not None else ()
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM document_jobs WHERE state = 'dead_letter'{clause} "
+                "ORDER BY updated_at DESC LIMIT ?",
+                (*params, max(1, min(int(limit), 500))),
+            ).fetchall()
+        return [_job(row) for row in rows]
+
     def interrupted_intake_jobs(
         self, *, tenant_id: str | None = None
     ) -> list[DocumentJobRecord]:

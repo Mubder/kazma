@@ -1279,7 +1279,7 @@ class PostgresDocumentRepository:
         the insert that follows, so two publishers cannot both pass it.
         """
         cur.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0::bigint))",
             (f"kazma-document-quota:{tenant}",),
         )
         cur.execute(

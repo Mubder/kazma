@@ -258,8 +258,10 @@ class WatchSetup:
                 "to move it to your own Kazma Watch, run: kazma observer setup --move "
                 "(it leaves that watch first)")
         vault = self._vault()
-        npx = self.npx or shutil.which("npx")
-        npm = self.npm or shutil.which("npm")
+        from kazma_core.host_programs import find
+
+        npx = self.npx or find("npx")
+        npm = self.npm or find("npm")
         if not npx or not npm:
             raise SetupStopped("Node's npx is not installed (Cloudflare's tool runs on it).",
                                "kazma setup install --with node, then run this again")

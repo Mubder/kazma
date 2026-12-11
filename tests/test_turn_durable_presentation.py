@@ -23,6 +23,7 @@ difference is written down as a test rather than as a claim:
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 from typing import Any
 
@@ -96,6 +97,84 @@ def test_activity_is_durable_immediately(session) -> None:
     assert len(tools) == 1
     assert tools[0]["call_id"] == "r1"
     assert tools[0]["state"] == "running"
+
+
+def test_a_running_tool_keeps_later_text_out_of_the_answer(session, monkeypatch) -> None:
+    """After the first tool, a checkpoint keeps each stretch once.
+
+    A reload mid-answer was painting the whole stream in the answer and
+    again beside it. The narration stays the text part in front of the
+    tool; the later stretch is its own part.
+    """
+    from kazma_ui.sse_chat import _streaming
+    from kazma_ui.turn_document import text_of
+
+    monkeypatch.setattr(_streaming, "DURABLE_TEXT_CHARS", 10_000)
+    monkeypatch.setattr(_streaming, "DURABLE_TEXT_INTERVAL_S", 999.0)
+
+    sid, turn = session
+    dp = _streaming.DurablePresentation(sid, turn, sid)
+    narr = "Let me look at the workspace first."
+    dp.note({"type": "tool", "name": "file_list", "call_id": "c1",
+             "result": "", "state": "running"})
+    assert asyncio.run(dp.commit(narr, force=True))
+    parts = _row(sid, turn).get("parts") or []
+    texts = [p.get("text") for p in parts if p.get("type") == "text"]
+    assert texts == [narr]
+    assert [p.get("type") for p in parts] == ["text", "tool"]
+
+    stretch = "sentence1 of the final answer."
+    assert asyncio.run(dp.commit(narr + "\n\n" + stretch, force=True))
+    parts = _row(sid, turn).get("parts") or []
+    texts = [p.get("text") for p in parts if p.get("type") == "text"]
+    assert texts == [narr, stretch]
+    assert text_of(parts) == stretch
+    assert not [p for p in parts if p.get("type") == "reasoning"]
+
+
+def test_a_pause_after_two_stretches_keeps_each_once(session) -> None:
+    """The pause merges the gate into the checkpoint. It does not rewrite
+    stretch 0 as the whole accumulator."""
+    from kazma_ui.sse_chat._streaming import DurablePresentation
+    from kazma_ui.turn_runtime import persist_reply
+
+    sid, turn = session
+    dp = DurablePresentation(sid, turn, sid)
+    first = "First I check the date."
+    second = "Now I check the time."
+    whole = first + "\n\n" + second
+    assert asyncio.run(dp.commit(first, force=True))
+    dp.note({"type": "tool", "name": "current_datetime", "call_id": "c1",
+             "result": "", "state": "running"})
+    assert asyncio.run(dp.commit(first, force=True))
+    assert asyncio.run(dp.commit(whole, force=True))
+    parts = dp.parts_for_pause(
+        whole, {"interrupt_id": "g1", "tool": "file_write"}, streamed=whole,
+    )
+    assert not [p for p in parts if p.get("type") == "text"], parts
+    assert persist_reply(
+        sid, turn, whole, interrupted=True, thread_id=sid, parts=parts,
+    )
+    stored = [p for p in (_row(sid, turn).get("parts") or []) if isinstance(p, dict)]
+    texts = [p.get("text") for p in stored if p.get("type") == "text"]
+    assert texts == [first, second], texts
+    assert any(p.get("type") == "hitl" for p in stored)
+
+
+def test_a_closed_thinking_stretch_stores_its_seconds(session) -> None:
+    """Reload paints "Thought for N s" from the part, not from the live clock."""
+    from kazma_ui.sse_chat._streaming import DurablePresentation
+
+    sid, turn = session
+    dp = DurablePresentation(sid, turn, sid)
+    dp.note_thinking("s1", "Thinking about the date.", time.monotonic())
+    assert asyncio.run(dp.commit("The date is Tuesday.", force=True))
+    thinking = [
+        p for p in (_row(sid, turn).get("parts") or [])
+        if isinstance(p, dict) and p.get("type") == "thinking"
+    ]
+    assert len(thinking) == 1, thinking
+    assert int(thinking[0].get("seconds") or 0) >= 1
 
 
 def test_a_tool_row_advances_rather_than_duplicating(session) -> None:
@@ -308,7 +387,9 @@ def test_resume_leg_binds_a_delta_queue() -> None:
         ROOT / "kazma-ui" / "kazma_ui" / "sse_chat" / "_streaming.py"
     ).read_text(encoding="utf-8")
     resume = src.split("_is_resume:", 1)[1].split("            else:", 1)[0]
-    assert "_reg_q(thread_id, _resume_q)" in resume, (
+    # The queue may say whether the page shows thinking text
+    # (``thinking=``, agent/show_thinking.py); the binding is what counts.
+    assert "_reg_q(thread_id, _resume_q" in resume, (
         "the resume leg no longer binds a delta queue, so tokens and tool "
         "activity produced by approved work go nowhere"
     )

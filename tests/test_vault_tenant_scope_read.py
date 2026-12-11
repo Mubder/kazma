@@ -118,7 +118,10 @@ def test_resolve_live_client_builds_the_client_inside_the_tenant():
 
     from kazma_core.runtime import live_llm
 
-    src = inspect.getsource(live_llm.resolve_live_client)
+    # The decision moved into turn_registry_client (2026-12-03), which
+    # resolve_live_client and a tool's running_client both ask.
+    assert "turn_registry_client(state=state, model=model)" in inspect.getsource(live_llm.resolve_live_client)
+    src = inspect.getsource(live_llm.turn_registry_client)
     assert "with _turn_tenant(state):" in src
     body = src.split("with _turn_tenant(state):", 1)[1]
     assert body.lstrip().startswith("registry_client = get_model_registry().get_client")
@@ -148,10 +151,17 @@ def test_ambient_tenant_still_wins_over_another_tenants_row(vault, as_tenant):
 
 def test_global_row_still_wins_over_a_tenant_row(vault, as_tenant):
     """The new path is a last resort, reached only when global has nothing."""
-    vault.store(NAME, "global-key", tenant_id=None)
-    as_tenant("default")
-    vault.store(NAME, "tenant-key")
-    as_tenant(None)
+    from unittest import mock
+
+    from kazma_core.security import vault as vault_mod
+
+    # Two copies that disagree, as the vault of before wrote them (a write
+    # now gives the owner's other copy of an account's secret its value).
+    with mock.patch.object(vault_mod, "_owners_twin", lambda name, tenant: vault_mod._NO_TWIN):
+        vault.store(NAME, "global-key", tenant_id=None)
+        as_tenant("default")
+        vault.store(NAME, "tenant-key")
+        as_tenant(None)
 
     assert vault.retrieve(NAME) == "global-key"
 

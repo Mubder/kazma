@@ -122,7 +122,7 @@ daily digest's "ran without asking" found it), and a path grant widens what
 every file tool may read or write for the session. It is on
 `ALWAYS_HITL_TOOLS` (and `swarm/safety._ALWAYS_HITL_FALLBACK`, the same
 list). It is not public: its card keeps the ordinary header and says it asks
-every time (chat apps: `ASKS_EVERY_TIME`; web: `chat.hitl_tip_always`), and
+every time (chat apps: `gateway.hitl.asks_every_time`; web: `chat.hitl_tip_always`), and
 `tests/test_public_action_cards.py` declares it in `NOT_PUBLIC`. **A YOLO
 window is not a gate that is off:** `get_hitl_config` gives `enabled: False`
 under YOLO and `yolo: True` when the gate is otherwise on, and the tool worker
@@ -131,6 +131,22 @@ YOLO as a disabled gate ("Re-enable safety.hitl.enabled"), X posts too; a gate
 the operator turned off still refuses them. Gate:
 `tests/test_folder_access_always_asks.py` (the old list and the config without
 `yolo` as negative controls).
+
+**A forget by text always asks** (2026-12-02, the recall fixes' review):
+`memory_forget_mentions` forgets every memory holding some words, and a
+forget is final (§15 I). As a plain danger tool a YOLO window, a task grant
+or the card's own "allow for this chat" ran it unseen, and approvals off
+ran it. It is on `ALWAYS_HITL_TOOLS` and the swarm's fallback copy, not
+public (`NOT_PUBLIC`), and its card stays its asker's: N21 never sends it to
+the admin, since it shows what the asker's memories say
+(`call_preflight.OWN_MEMORY_ASKS`). Gate:
+`tests/test_forget_mentions_always_asks.py` (the old list as control).
+Its card is approved only where its forms were shown: every surface renders
+the card's notes and says what it showed -- on the web, the receipt the
+pending list issued where it delivered them (`kazma_ui.forget_receipt`), never
+fingerprints a client names -- and the approve route and the ask resume
+refuse one that did not; the approvals panel offers Deny alone (§15 I;
+`tests/test_forget_card_every_surface.py`).
 
 **A fetch after outside text asks, narrowly** (2026-11-11, the owner's
 decision; `safety/outside_text_fetch.py`, the one decision). `read_url`,
@@ -188,6 +204,26 @@ Unicode dashes, DeepSeek's tokens) are redacted on a folded copy
 and `_SENTINEL_RE` is linear. Hosts from search results still count as named
 (the owner's call). Gates: `tests/test_outside_text_delegation.py`,
 `tests/test_fence_marker_variants.py`, `tests/test_regexes_stay_linear.py`.
+
+**Another member's message is not the asker's own text** (2026-12: in a
+shared chat a host one member named was fetched in another member's later
+turn with no card). The graph's copy of each user message names its author
+(`agent/message_authors.py`, `AUTHOR`, the stored row's key), stamped when
+the turn opens (`turn_identity.open_turn`) and kept by the history and the
+trim (`turn_input.normalize_history_messages`, the skeleton). In a turn, a
+message another member said (`said_by_another`, once Spaces is enforced)
+counts as outside text read and names no host
+(`_messages_hold_outside_text`, `_history_named_hosts`), is never the
+person's latest message (`plan_fence.latest_person_text`), and reaches the
+model as attributed, fenced data at the LLM boundary
+(`source_grounding.with_source_grounding` -> `others_as_data`; the history
+itself is unchanged). A message that names no author (from before, or
+Kazma's own prompt) is the asker's. The key never reaches a provider
+(`without_authors` in `LLMProvider._chat_payload`). Gate:
+`tests/test_shared_chat_authors.py` (a real graph: a host another member
+named asks, EN and AR; an all-asker history as the control; every reader of
+a user message in `outside_text_fetch` asks who said it, with a planted
+control).
 
 **A draft is published only after the user has seen it, on a card that says
 it publishes** (2026-10-16, the same incident: "check the metrics" saved a
@@ -268,6 +304,49 @@ classified, the shipped catalog equal to the script's rendering, hostile path
 values, the sign-in end to end with another browser refused, the old
 Disconnect's empty write as the control).
 
+**A standing approval holds only as the approvers say, on every gate**
+(2026-12). `standing_approval` read the approvers (N4), but the graph's live
+config turned the gate off on the YOLO window alone (`get_hitl_config`), its
+re-check before a card approved on it, the swarm bus read YOLO and the
+grants itself, and the commitment gate's mode read the window too: a window
+or grant a person made before the admin gave them approvers kept skipping
+their cards on two of three gates. `hitl.yolo_holds` is the one answer for
+a YOLO window and `standing_approval` for every standing approval; the
+graph, the bus (`_allowed_without_asking`), the MCP gate and the
+commitment gate (`authorize._effective_mode`) ask them. Gate:
+`tests/test_approvers_hold_on_every_gate.py` (every function that reads a
+window or a grant raw is one of the two or declared; a planted reader as
+the control).
+
+**A cut command is Deny only from chat; a card shows what it cannot draw**
+(2026-12). A chat-app card cut at its budget for a tool that runs a command
+or code (`approval_args.deny_only_when_cut`: effect EXEC in
+`side_effects`) said "Do NOT approve this from chat" while its Approve
+worked. Its card now offers Deny alone and says why
+(`gateway.hitl.command_cut`), a press or typed approve on it is refused on
+the live card (`_payload_command_cut`, `gateway.hitl.command_cut_refused`),
+and the swarm bus never posts such a card (`approval_card.render_arguments`
+`complete` False). A character a card would not draw, or would draw in
+another order (format characters such as a zero-width space or a
+right-to-left override), is shown as `⟨U+XXXX⟩` with a note
+(`chat.hitl_hidden_marks`, EN/AR): on the chat-app card
+(`approval_args.visible_marks`), the swarm card, the web chat card and the
+approvals panel (`KazmaBidi.markHidden`). Measured in Chromium before the
+fix: `rm -rf ~/<RLO>txt.sh` drew as `rm -rf ~/hs.txt`. Gates:
+`tests/test_cut_command_deny_only.py`, `tests/test_hidden_marks_on_cards.py`,
+`tests/js/test_hitl_hidden_marks.js`.
+
+**A standing approval needs a card that asked about a tool** (2026-12).
+`tools_to_grant` granted the tool a request named when the card listed none,
+and a scheduling question (`semantic_clarify`/`semantic_confirm`) lists
+none: its answerer could grant any tool for the chat, around
+`KAZMA_ALLOW_YOLO=0`. Now a card that asked about no tool grants nothing,
+the approve route answers a scheduling card with scope "once", a chat app's
+"approve for task" on one is refused (`gateway.hitl.no_tool_to_grant`), and
+"allow this tool" grants only the tools of the calls the answer approved
+(`approved_ids`). Gate: `tests/test_grants_name_their_card.py` (every
+grant written from a card goes through `tools_to_grant` or is declared).
+
 **Danger tool list SoT (must stay one list):**
 - **Canonical:** `kazma_core.safety.hitl.CANONICAL_DANGER_TOOLS`
 - **YAML:** `kazma.yaml` `safety.hitl.require_approval_for` (parity-tested by
@@ -282,6 +361,24 @@ Disconnect's empty write as the control).
   same object — spawn tools only if on CANONICAL)
 - **MCP tools:** `classify_mcp_tool()` name patterns (write/exec/delete → danger).
   Gate is in `UnifiedToolExecutor.execute()`
+
+**The tier follows the effect** (2026-12). `send_approval_request` (write
+tier) sent model-written text, its title unbounded, to any chat the model
+named, and `x_upload_media` (write tier) sent a workspace file to X: both
+profiled OUTBOUND, both with no card, while `send_message` and
+`dispatch_notification`, the same send, asked. A tool whose
+`side_effects` profile is OUTBOUND, EXEC or IDENTITY
+(`side_effects.CARDED_EFFECTS`), or that names a recipient
+(`OUTBOUND_TARGET_FIELDS`), is danger tier unless
+`side_effects.UNCARDED_EFFECTS` says why not. `x_upload_media` is danger;
+`send_approval_request` names no recipient (it asks in the conversation the
+turn runs in, its backend that conversation's app; title up to 500
+characters, at most four answers of 40) and is declared there. To message
+another chat is `send_message`, which asks. Gate:
+`tests/test_effect_tier_follows.py` (every profile read; a planted tool and
+the old declarations as controls; a real graph and a scripted model calling
+the tool after a fenced tool result: the card is raised before the stub
+upload, and the question never reaches the chat the page named).
 
 **Diagnosis map (multi-path “X relates to Y”):** `docs/docs/ops/diagnosis-map.md`
 
@@ -306,3 +403,33 @@ chokes ask it: the chat graph's split (`_tainted`, `_always_asks`) and
 `LocalToolRegistry.execute` (`registry_memory_taint`,
 `SafetyMiddleware.check(always_ask=True)`). Gates:
 `tests/test_memory_outside_source.py`, `tests/test_memory_outside_route.py`.
+
+**The taint follows the stamp, never "it came from memory"** (2026-12, the
+owner's decision of 11 Dec; live 6 Dec: long tasks stopped on cards over the
+agent's own clean notes). The stamp read the data fence around Kazma's own
+records as outside text: a turn that only read its own memory
+(`memory_search` read as a web search, `memory_read`/`memory_list` as
+"other") or its drafts (`list_proposals`) was stamped as if it had read a
+page, and so were its episode, a `memory_store` note and the past chats'
+excerpt of it; every later turn that recalled one asked before every
+action. A whole fence of the record a tool of
+`outside_source.PROVENANCE_CARRIED` reads back, in that tool's own result,
+now counts by the tags it carries (`_outside_parts`, `holds_outside_text`;
+the same fence in another tool's result, or cut off, still counts). Every
+other fence -- a page, a mail, a sub-agent's or worker's answer, a run's
+record, a person's chats -- stays outside text (unknown provenance fails
+closed). The other way: a note the agent writes for a later turn is
+stamped with what its turn had read (`outside_source.note_stamp`) and shown
+with its tag (`note_tag`). Written unasked after recalled outside memory (a
+task's plan: `task_plan` stays exempt from asking) it carries
+`NOTE_MEMORY_TAG_*`, and every later turn that shows it asks as after the
+memory; any other stamped note (a scratchpad finding or a draft written
+after a page, or approved on a card after outside memory) carries
+`NOTE_TAG_*`: the turn reading it has read outside text (a fetch of an
+unnamed address asks), as with a page still in its history, and is not
+stamped by it. A draft saved before the stamp reads as stamped. A chat kept
+out of memory recalls nothing (§15 I). Every writer of the agent's notes is
+declared in `outside_source.NOTE_WRITERS`. Gate:
+`tests/test_outside_notes.py` (EN/AR through the real tools and stores;
+the writers and the carried fences enumerated from the source, planted
+controls).

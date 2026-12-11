@@ -94,7 +94,9 @@ def test_a_persons_code_network_is_offered_only_where_kazma_filters_it(lang, mon
             pg.wait_for_function(
                 "(id) => { const b = document.querySelector(`[data-person-code='${id}'] input[data-network-switch]`);"
                 " return b && !b.disabled && b.checked; }", arg=y["id"], timeout=20000)
-            assert not pg.locator("#people-code-network-refused").is_visible()
+            # Shown above, before the engine could filter: it leaves now. Waited
+            # for, never read at once (the review of 2026-12-06).
+            pg.locator("#people-code-network-refused").wait_for(state="hidden", timeout=10000)
             with pg.expect_response(lambda r: r.url.endswith("/code-network")) as off:
                 box.click()
             assert off.value.ok, off.value.text()

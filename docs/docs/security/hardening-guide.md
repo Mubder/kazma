@@ -208,7 +208,9 @@ API tokens are stored as SHA-256 hashes. The raw token is only returned once at 
 Each token acts with the role chosen when it was made (viewer, operator or
 admin; operator by default), and that role is enforced on every request
 whether or not the install has platform users. A token made before tokens
-had a role acts as an operator.
+had a role acts as an operator. Once Spaces is on, a token below admin is
+refused every space's routes and sockets and the person's own routes
+(`own_sign_in_only`), except the A2A endpoint.
 
 ## Password hashing
 
@@ -255,9 +257,9 @@ Consequences worth knowing:
 
 These can never be skipped — not by YOLO, not by a grant, not by
 `hitl.enabled: false` (X's automation rules require a human per outbound post;
-a GitHub follow and a vault change ask every time too):
+a GitHub follow, a vault change and a forget by text ask every time too):
 
-`github_follow`, `github_unfollow`, `request_path_access`, `vault_delete`, `vault_retrieve`, `vault_store`, `x_api_act`, `x_cancel_scheduled_post`, `x_delete_post`, `x_post`, `x_schedule_post`
+`github_follow`, `github_unfollow`, `memory_forget_mentions`, `request_path_access`, `vault_delete`, `vault_retrieve`, `vault_store`, `x_api_act`, `x_cancel_scheduled_post`, `x_delete_post`, `x_post`, `x_schedule_post`
 
 The vault tools also refuse Kazma's own secrets (settings secrets named `cfg:...`, mail and calendar sign-ins) and leave them out of `vault_list`: those belong to Settings.
 

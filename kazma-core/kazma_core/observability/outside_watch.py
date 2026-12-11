@@ -46,6 +46,8 @@ from typing import Any
 
 import httpx
 
+from kazma_core.atomic_files import read_shared_text
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -200,7 +202,9 @@ def _write_pairing(data: dict[str, Any]) -> Path:
                                "not_restricted")
         with tmp.open("w", encoding="utf-8") as fh:
             json.dump(data, fh)
-        os.replace(tmp, path)
+        from kazma_core.atomic_files import replace_shared
+
+        replace_shared(tmp, path)  # a reader may hold it this instant (§39)
     finally:
         tmp.unlink(missing_ok=True)
     if not _restrict_to_owner(path):
@@ -318,7 +322,7 @@ def _guard_view() -> dict[str, Any] | None:
     """The guard's record of its heartbeats (state file, ``outside_watch``)."""
     path = _guard_state_path()
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8") or "{}")
+        data = json.loads(read_shared_text(path) or "{}")
     except (OSError, ValueError):
         return None
     rec = data.get("outside_watch") if isinstance(data, dict) else None

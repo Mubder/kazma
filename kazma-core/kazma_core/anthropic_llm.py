@@ -36,9 +36,11 @@ from kazma_core.llm_provider import (
     own_key_delta,
     retry_after_seconds,
 )
-from kazma_core.llm_stream import StreamDelta
-from kazma_core.reasoning_text import ThinkFilter, split_reasoning
+from kazma_core.llm_stream import GenerationClock, StreamDelta, answer_deltas
+from kazma_core.reasoning_text import ThinkFilter, split_reasoning, thinking_text
+from kazma_core.call_bounds import bound_request
 from kazma_core.http_tls import shared_ssl_context
+from kazma_core.model_prices import VENDOR_TABLES
 
 logger = logging.getLogger(__name__)
 
@@ -66,21 +68,17 @@ def _clamp_max_tokens(model: str, requested: int) -> int:
 _API_BASE = "https://api.anthropic.com/v1"
 _ANTHROPIC_VERSION = "2023-06-01"
 
-# Claude model → approx cost per 1M tokens (USD), input/output. Update as
-# Anthropic changes pricing. Used only for cost accounting, not billing.
-_MODEL_COSTS: dict[str, tuple[float, float]] = {
-    "claude-opus-4": (15.0, 75.0),
-    "claude-sonnet-4": (3.0, 15.0),
-    "claude-3-7-sonnet": (3.0, 15.0),
-    "claude-3-5-sonnet": (3.0, 15.0),
-    "claude-3-5-haiku": (0.8, 4.0),
-    "claude-3-opus": (15.0, 75.0),
-    "claude-3-haiku": (0.25, 1.25),
-}
+#: The price this client charges a model at when none is configured: the
+#: one table Model details reads too (kazma_core.model_prices.VENDOR_TABLES).
+_MODEL_COSTS: dict[str, tuple[float, float]] = VENDOR_TABLES["anthropic"]
 
 
 class AnthropicProvider(LLMProvider):
     """Native Anthropic Messages API client."""
+
+    #: No reasoning switch: Anthropic's extended thinking is not sent, so a
+    #: call's level (``call_bounds``) leaves the model's own default.
+    reasoning_switch = False
 
     def __init__(self, config: LLMConfig | None = None) -> None:
         super().__init__(config)
@@ -105,6 +103,8 @@ class AnthropicProvider(LLMProvider):
                 },
                 timeout=httpx.Timeout(self.config.timeout, connect=10.0),
                 verify=shared_ssl_context(),
+                # A background call's own bound (call_bounds, B1).
+                event_hooks={"request": [bound_request]},
             )
         return self._http
 
@@ -523,6 +523,7 @@ class AnthropicProvider(LLMProvider):
         cache_read = 0
         cache_written = 0
         thinking = ThinkFilter()
+        generation = GenerationClock()  # first to last output chunk
         # Duplicated-prefix invariant (§29F): once any user-visible delta has
         # been emitted, a recovery attempt of the same call must not emit
         # content again — the authoritative text arrives via the final
@@ -585,11 +586,23 @@ class AnthropicProvider(LLMProvider):
                     elif etype == "content_block_delta":
                         delta = data.get("delta") or {}
                         dtype = delta.get("type")
+                        # Output, of any kind (text, thinking, a tool call's
+                        # arguments): timed for the reply's tokens per second.
+                        carried = str(delta.get("text") or delta.get("thinking")
+                                      or delta.get("partial_json") or "")
+                        if carried:
+                            generation.tick(len(carried), reasoning=dtype == "thinking_delta")
+                        if dtype == "thinking_delta" and delta.get("thinking"):
+                            # Extended thinking: its own blocks, never the answer.
+                            yield StreamDelta(thinking=str(delta.get("thinking")))
                         if dtype == "text_delta":
                             piece = str(delta.get("text") or "")
                             if piece:
                                 text_parts.append(piece)
                                 shown = thinking.feed(piece)
+                                thought = thinking.take_thinking()
+                                if thought:
+                                    yield StreamDelta(thinking=thought)
                                 if shown:
                                     _emitted_any = True
                                     yield StreamDelta(content=shown)
@@ -664,24 +677,28 @@ class AnthropicProvider(LLMProvider):
         }
         cost, cost_known = self._anthropic_cost(payload["model"], usage_blob)
         shown = thinking.finish(cut=stop_reason == "max_tokens")
-        if shown:
-            yield StreamDelta(content=shown)
+        for out in answer_deltas(shown, thinking.take_thinking()):
+            yield out
         if thinking.retracted:
             yield StreamDelta(retract=thinking.retracted)
         content, hidden = split_reasoning("".join(text_parts), cut=stop_reason == "max_tokens")
         refused = refused_by_finish("Anthropic", stop_reason, content, tool_calls)
         if refused is not None:
             raise refused
+        answered_usage = {**usage_blob, "total_tokens": usage_in + usage_out}
+        generation_ms, generation_tokens = generation.timing(answered_usage)
         assembled = LLMResponse(
             content=content,
             reasoning_chars=len(hidden),
             tool_calls=tool_calls,
             finish_reason=finish,
             model=payload["model"],
-            usage={**usage_blob, "total_tokens": usage_in + usage_out},
+            usage=answered_usage,
             cost_usd=cost,
             cost_known=cost_known,
             duration_ms=(time.monotonic() - start) * 1000,
+            generation_ms=generation_ms,
+            generation_tokens=generation_tokens,
         )
         yield StreamDelta(response=assembled)
 
@@ -690,12 +707,16 @@ class AnthropicProvider(LLMProvider):
     ) -> LLMResponse:
         """Map an Anthropic Messages response onto :class:`LLMResponse`."""
         text_parts: list[str] = []
+        thought_parts: list[str] = []
         tool_calls: list[ToolCall] = []
         stop_reason = data.get("stop_reason", "")
         for block in data.get("content", []):
             btype = block.get("type")
             if btype == "text":
                 text_parts.append(block.get("text", ""))
+            elif btype == "thinking" and block.get("thinking"):
+                # Extended thinking: shown apart when asked, never the answer.
+                thought_parts.append(str(block.get("thinking")).strip())
             elif btype == "tool_use":
                 tool_calls.append(
                     ToolCall(
@@ -733,6 +754,7 @@ class AnthropicProvider(LLMProvider):
         return LLMResponse(
             content=content,
             reasoning_chars=len(hidden),
+            thinking=thinking_text(thought_parts, hidden, content),
             tool_calls=tool_calls,
             finish_reason=finish,
             model=model,

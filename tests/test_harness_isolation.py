@@ -58,11 +58,15 @@ def isolated(tmp_path, monkeypatch):
     """Apply exactly what ``unified_turn_server`` applies, and no more."""
     from tests.e2e._unified_turn_harness import _isolate_workspace_store
 
+    # The data dir's own coding sandbox is the workspace, as on a fresh
+    # install: every other file under the data dir is Kazma's (2026-12).
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
     monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("KAZMA_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("KAZMA_WORKSPACE", str(workspace))
     try:
-        with _isolate_workspace_store(str(tmp_path)):
-            yield tmp_path
+        with _isolate_workspace_store(str(tmp_path), str(workspace)):
+            yield workspace
     finally:
         import kazma_core.stores.workspaces as ws
         from kazma_core.workspace.binding import configure_workspace

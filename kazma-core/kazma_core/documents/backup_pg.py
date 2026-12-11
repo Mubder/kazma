@@ -207,7 +207,7 @@ def _snapshot_references(cur: Any) -> dict[str, Any]:
 def _table_counts(cur: Any) -> dict[str, int]:
     counts: dict[str, int] = {}
     for table in DOCUMENT_PG_TABLES:
-        cur.execute("SELECT to_regclass(%s) AS reg", (table,))
+        cur.execute("SELECT pg_catalog.to_regclass(%s) AS reg", (table,))
         if cur.fetchone()["reg"] is None:
             continue
         cur.execute(f"SELECT COUNT(*) AS n FROM {table}")  # noqa: S608 - fixed allowlist

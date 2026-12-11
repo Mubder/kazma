@@ -70,6 +70,12 @@ SWEEPS: dict[str, Sweep] = {
     "memory turn reconcile": Sweep(
         65.0, "own", "the chat store's rowid (memory_reconcile_state): only chats changed since"),
     "memory text fill": Sweep(65.0, "changes", "skipped while no memory row changed; a row is marked once"),
+    "memory old file copies": Sweep(
+        65.0, "changes", "skipped while no memory row changed; a copy is marked once (keyed, the only one, or "
+        "left with its reason), a forgotten turn's is a tombstone"),
+    "memory old turn damage": Sweep(
+        65.0, "changes", "skipped while no memory row changed; a copy is marked once (kept, or left with its "
+        "reason), a proven write-back is a tombstone, a memory whose facts were emptied is marked once"),
     "memory mirror sync": Sweep(
         60.0, "own", "the mirror outbox (memory_mirror_outbox); the full comparison once a day"),
     "memory graph sync": Sweep(

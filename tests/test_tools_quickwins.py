@@ -224,8 +224,8 @@ class TestTruncation:
         assert len(raw_content) == 5000  # registry doesn't truncate
 
         # Test through the actual production truncation function. The DEFAULT
-        # cap is now 200k chars (file/research tools keep full output), so
-        # pass an explicit cap to exercise the truncation logic itself.
+        # cap is 32k chars (64k for research tools), so pass an explicit cap
+        # to exercise the truncation logic itself.
         content = truncate_tool_result(raw_content, max_chars=1000)
 
         assert len(content) < 5000

@@ -112,6 +112,11 @@ def clear_orphan_stamp(thread_id: str) -> None:
         _orphaned_at.pop(thread_id, None)
 
 
+def _now() -> float:
+    """Monotonic clock read by the active-turns registry (test-steppable)."""
+    return time.monotonic()
+
+
 def mark_turn_orphaned(thread_id: str) -> None:
     """Record the moment the client detached from *thread_id*'s turn.
 
@@ -132,12 +137,12 @@ def mark_turn_orphaned(thread_id: str) -> None:
         except Exception:
             logger.debug("[active-turns] task.done() check failed for thread=%s", thread_id[:12], exc_info=True)
         if thread_id not in _orphaned_at:
-            _orphaned_at[thread_id] = time.monotonic()
+            _orphaned_at[thread_id] = _now()
 
 
 def reap_stale_turn(thread_id: str, ttl_s: float = DETACHED_TTL_S) -> Any | None:
     """Return and unregister the turn task if its client has been gone for
-    longer than *ttl_s*, else ``None``.
+    longer than *ttl_s* AND its heartbeat is not fresh, else ``None``.
 
     Atomic under the registry lock — two racing callers cannot reap the
     same turn. The caller MUST ``task.cancel()`` and await the task to
@@ -146,12 +151,17 @@ def reap_stale_turn(thread_id: str, ttl_s: float = DETACHED_TTL_S) -> Any | None
     """
     if not thread_id:
         return None
+    from kazma_core.agent.supervisor_watchdog import is_heartbeat_fresh
+
     with _lock:
         task = _turns.get(thread_id)
         stamp = _orphaned_at.get(thread_id)
         if task is None or stamp is None:
             return None
-        if time.monotonic() - stamp < ttl_s:
+        now = _now()
+        if is_heartbeat_fresh(thread_id, now=now):
+            return None
+        if now - stamp < ttl_s:
             return None
         _turns.pop(thread_id, None)
         _orphaned_at.pop(thread_id, None)
@@ -200,8 +210,12 @@ def pump_is_stalled(
     stamp = get_orphan_stamp(thread_id)
     if stamp is None:
         return False
-    _now = time.monotonic() if now is None else now
-    return (_now - max(stamp, last_progress)) >= ttl_s
+    from kazma_core.agent.supervisor_watchdog import is_heartbeat_fresh
+
+    _now_val = _now() if now is None else now
+    if is_heartbeat_fresh(thread_id, now=_now_val):
+        return False
+    return (_now_val - max(stamp, last_progress)) >= ttl_s
 
 
 def cancel_turn(thread_id: str) -> Any | None:

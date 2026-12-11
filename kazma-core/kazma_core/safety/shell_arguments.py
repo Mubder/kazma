@@ -141,6 +141,30 @@ def split_subcommand(binary: str, args: list[str]) -> tuple[int, str]:
     )
 
 
+#: uv's pip commands that may build a source distribution, which read no
+#: ``UV_NO_BUILD`` (uv 0.13: only its project commands do).
+_UV_PIP_BUILDERS = frozenset({"install", "sync", "compile"})
+
+
+def shell_uv_argv(args: list[str]) -> list[str]:
+    """*args* (uv first) with ``--no-build`` after a pip command that may
+    build (``uv pip install ./project`` runs the project's build backend,
+    code nothing here read; review of the install block). Other uv
+    commands read ``UV_NO_BUILD`` from the shell's environment."""
+    try:
+        index, sub = split_subcommand("uv", args[1:])
+    except ValueError:
+        return list(args)
+    if sub != "pip":
+        return list(args)
+    at = 2 + index
+    while at < len(args) and args[at].startswith("-"):
+        at += 1
+    if at < len(args) and args[at] in _UV_PIP_BUILDERS and "--no-build" not in args[at + 1:]:
+        return [*args[:at + 1], "--no-build", *args[at + 1:]]
+    return list(args)
+
+
 def _uv_switch_cluster(arg: str) -> bool:
     """``-qq`` / ``-vv`` / ``-qn``: uv's repeatable short switches."""
     return (
@@ -373,6 +397,15 @@ def argument_refusal(binary: str, sub: str, words: list[str], sub_words: list[st
         return (
             f"'uv {sub or 'run'}' runs another program and would bypass the "
             "binary allowlist. Use python_exec, or `uv pip`/`uv sync`."
+        )
+    # A build runs the project's own build backend, code nothing here
+    # checked (review of the install block); an install that would
+    # build is stopped by UV_NO_BUILD in the shell's environment.
+    if binary == "uv" and sub == "build":
+        return (
+            "'uv build' runs the project's own build code, which no check here "
+            "reads. Install built wheels with `uv pip install`, or build in your "
+            "own terminal."
         )
     if binary != "git":
         return None

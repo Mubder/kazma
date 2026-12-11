@@ -1080,6 +1080,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "هذه الأداة تتطلب الموافقة دائمًا — لا يستطيع YOLO تخطّيها.",
         "en": "This tool always requires approval — YOLO cannot skip it.",
     },
+    # A forget by text is approved in the chat, where its card draws every
+    # form it forgets; the approvals panel draws none (the high review's L3).
+    "dashboard.hitl_forget_in_chat": {
+        "ar": "هذا ينسى ذكريات نهائيًا: أجب عنه في المحادثة، حيث تعرض بطاقته كل صيغة سينساها.",
+        "en": "This forgets memories for good: answer it in the chat, where its card shows every form it forgets.",
+    },
     # A trace's type and status (dashboard and its cards); a value with no
     # key is shown as it is, marked as content.
     "dashboard.trace_type_llm": {
@@ -1130,6 +1136,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "problems.error": {"en": "Open problems could not be read right now.", "ar": "تعذّرت قراءة المشكلات المفتوحة الآن."},
     "problems.unreadable": {"en": "Could not be read:", "ar": "تعذّرت قراءة:"},
     "problems.fix": {"en": "What fixes it:", "ar": "ما يصلحها:"},
+    "problems.names": {"en": "It concerns:", "ar": "يخصّ:"},
     "problems.open": {"en": "Open", "ar": "فتح"},
     "problems.ack": {"en": "Acknowledge", "ar": "إقرار"},
     "problems.snooze": {"en": "Snooze for a day", "ar": "تأجيل ليوم"},
@@ -1145,6 +1152,39 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "problems.source.advisory": {"en": "Security advisory", "ar": "تنبيه أمني"},
     "problems.source.observer": {"en": "Outside watch", "ar": "المراقبة من الخارج"},
     "problems.source.integrity": {"en": "Tools at Low integrity", "ar": "الأدوات بالمستوى المنخفض"},
+    "problems.source.documents": {"en": "Documents", "ar": "المستندات"},
+    "problems.todo.documents": {
+        "en": "Open it to see why the job failed; once the cause is fixed, press Retry on its document's Jobs list.",
+        "ar": "افتحه لترى سبب فشل المهمة؛ بعد إصلاح السبب اضغط «إعادة المحاولة» في قائمة مهام المستند.",
+    },
+    "problems.resolved.documents": {
+        "en": "It closes when the job is retried, or when its keeping time ends and it is cleared.",
+        "ar": "تُغلق عند إعادة محاولة المهمة، أو عند انتهاء مدة حفظها ومسحها.",
+    },
+    "problems.documents.dead_letter.zero": {
+        "en": "No document failed after every retry",
+        "ar": "لم يتعذّر عمل أي مستند بعد كل المحاولات",
+    },
+    "problems.documents.dead_letter.one": {
+        "en": "A document could not be processed after every retry",
+        "ar": "تعذّرت معالجة مستند بعد كل المحاولات",
+    },
+    "problems.documents.dead_letter.two": {
+        "en": "{n} documents could not be processed after every retry",
+        "ar": "تعذّرت معالجة مستندين بعد كل المحاولات",
+    },
+    "problems.documents.dead_letter.few": {
+        "en": "{n} documents could not be processed after every retry",
+        "ar": "تعذّرت معالجة {n} مستندات بعد كل المحاولات",
+    },
+    "problems.documents.dead_letter.many": {
+        "en": "{n} documents could not be processed after every retry",
+        "ar": "تعذّرت معالجة {n} مستندًا بعد كل المحاولات",
+    },
+    "problems.documents.dead_letter.other": {
+        "en": "{n} documents could not be processed after every retry",
+        "ar": "تعذّرت معالجة {n} مستند بعد كل المحاولات",
+    },
     "problems.resolved.alert": {"en": "It closes when the service recovers.", "ar": "تُغلق عندما تتعافى الخدمة."},
     "problems.todo.alert": {
         "en": "Open it: the page it names is where it is fixed.",

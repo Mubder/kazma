@@ -1274,7 +1274,8 @@ def _tcp_listen_refused(listen: str) -> OSError | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
+                        handlers=[logging.StreamHandler(sys.__stderr__)])
     args = _parse_args(argv)
     refused = _tcp_listen_refused(args.listen)
     if refused is not None:

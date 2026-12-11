@@ -52,6 +52,7 @@
         this.error = '';
         this.result = '';
         try {
+          if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
           var res = await fetch('/api/import/history/preview', {
             method: 'POST', credentials: 'same-origin', body: this.file,
             headers: { 'Content-Type': 'application/octet-stream' },
@@ -85,6 +86,7 @@
         this.busy = 'start';
         this.error = '';
         try {
+          if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
           await window.kazmaSave('/api/import/history/start', { method: 'POST', body: { token: this.token } });
           this.token = '';
           this.running = true;
@@ -97,6 +99,7 @@
       },
 
       async stop() {
+        if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
         try { await window.kazmaSave('/api/import/history/stop', { method: 'POST', body: {} }); } catch (_) { /* the next poll says */ }
       },
 
@@ -110,6 +113,7 @@
 
       async poll() {
         var self = this;
+        if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
         var data = window.kazmaGetJson ? await window.kazmaGetJson('/api/import/history/status') : null;
         if (data) {
           this.done = data.done || 0;

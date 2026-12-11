@@ -239,6 +239,9 @@
   async function loadRunbooks() {
     var box = document.getElementById('runs-runbook-list');
     if (!box) return;
+    // The automatic first steps are one setting of the install's: the
+    // admin's once Spaces is enforced (a member's page draws no list).
+    if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
     var data = await window.kazmaGetJson('/api/runs/runbooks');
     if (!data || !data.ok || !box.isConnected) return;
     box.replaceChildren.apply(box, data.runbooks.map(function (book) {

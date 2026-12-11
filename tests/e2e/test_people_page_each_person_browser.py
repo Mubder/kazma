@@ -114,7 +114,7 @@ def test_the_people_page_shows_each_person_whole(lang):
             pg.wait_for_function(
                 "(args) => (document.querySelector(\"[data-person-sessions='\" + args[0] + \"']\") || {})"
                 ".innerText?.trim() === args[1]", arg=[pid, _sessions_say(pg, 0)], timeout=20000)
-            assert not end.is_visible()
+            end.wait_for(state="hidden", timeout=10000)  # the button leaves with the sessions
             assert them.request.get(f"{h.base}/api/auth/me").status == 401
             assert identity.read_registry()["events"][-1]["kind"] == "sessions_ended"
         finally:

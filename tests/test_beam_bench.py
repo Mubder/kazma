@@ -325,7 +325,7 @@ def test_a_point_that_does_not_parse_leaves_the_question_unscored(beam):
          "bm25_top10_judge_error": True, "block_tokens": 30},
         {"ability": "made_up", "kazma": None, "bge_top10": None, "bm25_top10": None, "block_tokens": 0},
     ]
-    summary = beam.summarise(rows, beam.CONDITIONS, "qwen3.7-plus")
+    summary = beam.summarise(rows, ("kazma", "bge_top10", "bm25_top10"), "qwen3.7-plus")
     assert summary["unanswered"] == {"kazma": 1, "bge_top10": 2, "bm25_top10": 2}
     assert summary["overall"]["kazma_n"] == 2 and summary["overall"]["kazma"] == 0.5
     assert summary["overall"]["bge_top10_n"] == 1
@@ -355,11 +355,12 @@ def test_the_result_names_the_prompts_and_holds_no_dataset_text(beam):
 def test_extract_without_a_key_does_not_start(beam, tmp_path, monkeypatch):
     monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
     assert beam.main(["extract", "--data", str(tmp_path), "--tier", "100K",
-                      "--base-url", "http://127.0.0.1"]) == 2
+                      "--base-url", "http://127.0.0.1", "--stop-usd", "1"]) == 2
     assert not (tmp_path / "cache").exists()
+    # A write calls a model: with no stop it is refused before anything
+    # (the third review: unpriced and uncapped means unrun).
     with pytest.raises(SystemExit):
-        beam.main(["extract", "--data", str(tmp_path), "--tier", "100K",
-                   "--base-url", "http://127.0.0.1", "--stop-usd", "1"])
+        beam.main(["extract", "--data", str(tmp_path), "--tier", "100K", "--base-url", "http://127.0.0.1"])
 
 
 def _home() -> dict:
@@ -622,3 +623,131 @@ def test_the_page_prints_the_100k_tier_and_says_the_1m_tier_was_not_measured(tmp
     for name in ("LOCOMO", "MAB", "GROUPMEM", "BEAM_100K", "BEAM_1M", "POISON"):
         monkeypatch.setattr(page, name, tmp_path / f"no-{name}.json")
     assert page._w9(tmp_path) == []
+
+
+# ── The recall fixes plan's A0: equal size, the free proxies, the own turn ──
+
+
+def test_the_equal_size_baselines_read_no_more_than_kazmas_block(beam, private):
+    """From the real recall block's tokens; the control is ten rounds read
+    whole in an equal-size column, past a size they do not fit."""
+    store, _model, _stats = _write(beam, private, _home())
+    conv = _home()
+    rows = beam.history_rows(conv, "100K")
+    asked = [{"id": "q1", "conv": "lisbon", "question": "Where do I live?", "ability": "information_extraction"},
+             {"id": "q2", "conv": "lisbon", "question": "What do I do for work?", "ability": "information_extraction"}]
+    shown = {q["id"]: beam.contexts(q, conv, rows, store, "100K", Vec()) for q in asked}
+    budgets = beam.bench.size_budgets([{"block_tokens": c["block_tokens"]} for c in shown.values()])
+    beam.fill_equal_size(shown, budgets)
+    assert beam.bench.equal_size_problems(shown, budgets, beam.bench.read_whole) == []
+    assert all(name in shown["q1"] for name in beam.bench.EQUAL_SIZE)
+    shown["q1"]["entries"]["bge_p95"] = rows * 3
+    shown["q1"]["bge_p95"] = beam.bench.read_whole(rows * 3)
+    assert "q1 bge_p95" in beam.bench.equal_size_problems(
+        shown, {"p50": budgets["p50"], "p95": 5}, beam.bench.read_whole)
+
+
+def test_the_free_proxies_read_beams_source_messages(beam):
+    """A round holding a source message id shown; every session holding one
+    shown; the answer's text read only when it is a phrase. An abstention
+    question names no source: its proxies do not apply."""
+    conv = {"conversation_id": "s", "chat": [
+        [{"id": 0, "role": "user", "content": "I moved to Lisbon.", "time_anchor": "March-15-2024"},
+         {"id": 1, "role": "assistant", "content": "Nice."}],
+        [{"id": 2, "role": "user", "content": "My job is dentistry."}, {"id": 3, "role": "assistant", "content": "Ok."}],
+    ]}
+    rows = beam.history_rows(conv, "100K")
+    assert [r["ids"] for r in rows] == [[0, 1], [2, 3]]
+    sessions = beam.sessions_by_message(rows)
+    q = {"sources": [1, 2], "gold": "Lisbon"}
+    assert beam.proxies(q, rows[:1], "I moved to Lisbon.", sessions) == [True, False, True]
+    assert beam.proxies(q, rows, "", sessions)[:2] == [True, True]
+    assert beam.proxies({"sources": [], "gold": "a whole sentence that is far too long to be a phrase here"},
+                        rows, "anything", sessions) == [None, None, None]
+    assert beam.source_ids({"first": [4], "second": [2, 4]}) == [2, 4] and beam.source_ids(None) == []
+
+
+def test_the_own_turns_sample_is_fixed_drawn_by_ability_and_holds_ids_only(beam):
+    sample = json.loads(beam.turn_sample_path("100K").read_text(encoding="utf-8"))
+    assert sample["size"] == len(set(sample["ids"])) == 300
+    assert set(sample["by_category"].values()) == {30} and len(sample["by_category"]) == 10
+    assert all(i.startswith("beam_100K_") for i in sample["ids"])
+
+
+# ── The recall fixes plan's D2: written as the product writes ───────────────
+
+FUNDRAISER = ["Our pottery club is planning a spring fundraiser, can you help?",
+              "For the fundraiser we want a raffle of handmade bowls.",
+              "The fundraiser raffle tickets will cost five dollars each.",
+              "We fixed the fundraiser raffle for the twentieth of May."]
+SUMMARY = {"title": "Pottery club spring fundraiser",
+           "summary": "The user's pottery club planned a spring fundraiser: a raffle of handmade bowls.",
+           "skip": False}
+
+
+class WriterModel(Model):
+    """The deep pass as :class:`Model`; a weekly summary when asked for one."""
+
+    async def chat(self, messages, **kw):
+        from kazma_core.llm_provider import LLMResponse
+
+        said = "\n".join(str(m.get("content") or "") for m in messages)
+        if "memory of one topic" in said:
+            return LLMResponse(content=json.dumps(SUMMARY), model="scripted",
+                               usage={"prompt_tokens": 100, "completion_tokens": 10})
+        if "longer stretch" in said:
+            return LLMResponse(content=json.dumps({"title": "", "summary": "", "skip": True}), model="scripted",
+                               usage={"prompt_tokens": 100, "completion_tokens": 10})
+        return await super().chat(messages, **kw)
+
+
+def _fundraiser() -> dict:
+    """A week of fundraiser talk (4-10 March 2024), then a later session: the
+    question is asked a day after it, so the March week has ended."""
+    first = [m for text in FUNDRAISER for m in (_message("user", text), _message("assistant", "Noted."))]
+    first[0]["time_anchor"] = "March-04-2024"
+    return {"conversation_id": "club", "chat": [first, [_message("user", "Thanks!", "April-01-2024"),
+                                                        _message("assistant", "Any time.")]]}
+
+
+def _summaries(store: Path) -> int:
+    conn = sqlite3.connect(str(store))
+    try:
+        return int(conn.execute("SELECT COUNT(*) FROM memory_summaries WHERE status = 'active'").fetchone()[0])
+    except sqlite3.OperationalError:
+        return 0
+    finally:
+        conn.close()
+
+
+def test_the_written_step_adds_the_weekly_summary_and_the_answer_reads_it(beam, private):
+    """D2: BEAM written as the product writes. The facts store, copied, gains
+    its ended week's summary and the nightly merge (``written``), by the one
+    writer LongMemEval's stores use; the answer reads the written store with
+    ``--written``. Control: the facts store itself holds no summary."""
+    import longmemeval_written as written
+
+    conv = _fundraiser()
+    model = WriterModel()
+    cached = beam.pilot.CachedModel(model, private / "replies.jsonl")
+    registry = type("Registry", (), {"get_client": lambda self, *_a, **_k: cached})()
+    beam.pilot._route_memory_paths()
+    with mock.patch("kazma_core.model_registry.get_model_registry", lambda: registry), \
+            mock.patch("kazma_core.memory.belief_extractor._turn_zone", lambda: UTC):
+        asyncio.run(beam.write_conversation(conv, "100K", private, cached.spend))
+    written.route_queue()
+    written.in_utc()
+    with written.as_the_active_model(cached):
+        stats = asyncio.run(beam.write_rest(conv, "100K", private, "scripted"))
+    assert not isinstance(stats, str), stats
+    assert stats["weekly"] == 1 and stats["summaries"]["weeks_left"] == 0
+    facts_store = private / "stores" / "conv-club.db"
+    written_store = private / "written" / "stores" / "conv-club.db"
+    assert _summaries(written_store) == 1 and _summaries(facts_store) == 0
+    assert (private / "written" / "done" / "conv-club.json").is_file()
+    assert beam.store_folder(private.parent, "x", "100K", True).name == "written"
+    question = {"conv": "club", "question": "What did the pottery club plan for the fundraiser?",
+                "ability": "summarization"}
+    block, _shown = beam.kazma_block(question, conv, written_store, "100K")
+    assert "Pottery club spring fundraiser" in block
+    assert "Pottery club spring fundraiser" not in beam.kazma_block(question, conv, facts_store, "100K")[0]

@@ -185,7 +185,11 @@ def look_copy(tmp_path, monkeypatch):
     path = tmp_path / "sealed_questions.json"
     path.write_text(json.dumps(sealed, ensure_ascii=False), encoding="utf-8")
     locked = tmp_path / "thresholds.json"
-    locked.write_text(THRESHOLDS.read_text(encoding="utf-8"), encoding="utf-8")
+    # The lock as before any look: the real one holds the set's first look
+    # (2026-12-12), and these tests are of a lock that holds none yet.
+    held = json.loads(THRESHOLDS.read_text(encoding="utf-8"))
+    held.pop("sealed", None)
+    locked.write_text(json.dumps(held, ensure_ascii=False), encoding="utf-8")
     monkeypatch.setattr(script, "SEALED", path)
     monkeypatch.setattr(script, "SEALED_VECTORS", tmp_path / "sealed_vectors.npz")
     monkeypatch.setattr(script, "THRESHOLDS", locked)

@@ -77,9 +77,12 @@ from kazma_core.spaces.scope import (
 __all__ = [
     "DEPARTED_ACCOUNT",
     "ENFORCED_KEY",
+    "GENDERS",
     "REGISTRY_KEY",
     "IdentityError",
     "IdentityUnavailable",
+    "AskerDisabled",
+    "AskerLeft",
     "acting_account",
     "disabled_accounts",
     "work_scope",
@@ -87,13 +90,18 @@ __all__ = [
     "create_space",
     "enforcement_enabled",
     "is_member",
+    "left_here",
     "list_accounts",
     "local_users",
+    "may_act_here",
     "move_platform_users",
     "owns_space",
     "prime_enforcement",
+    "gender_value",
     "read_registry",
+    "record_gender",
     "remove_member",
+    "set_gender",
     "spaces_of",
     "update_local_users",
     "update_registry",
@@ -301,7 +309,7 @@ def update_registry(change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
     def _updater(current: Any) -> Any:
         reg = _normalized(current)
         spaces_before[:] = [set(reg["spaces"])]
-        members_before[:] = [_member_pairs(reg)]
+        members_before[:] = [_active_pairs(reg)]
         if not reg["moved_platform_users"]:
             for account_id, account_ in _legacy_accounts(legacy).items():
                 reg["accounts"].setdefault(account_id, account_)
@@ -309,6 +317,11 @@ def update_registry(change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
         recorded = copy.deepcopy(reg["events"])
         try:
             change(reg)
+            # Every account keeps a colour of its own (``spaces.colours``):
+            # one that has none is given the first free one, in this step.
+            from kazma_core.spaces.colours import fill_colours
+
+            fill_colours(reg)
             if reg.get("events", [])[: len(recorded)] != recorded:
                 # The record is append-only: no change edits or drops an
                 # earlier event (S1-25).
@@ -330,9 +343,11 @@ def update_registry(change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
     if written and members_before:
         # What is still open for a person who just left a space is closed
         # (the S2-12 review, finding 7): the one writer of memberships says.
+        # A departure is a pair that may no longer act (2026-12): taken out,
+        # left, disabled, deleted, or its space closed for erasing.
         from kazma_core.spaces import departures
 
-        departures.note(members_before[0], _member_pairs(written[-1]))
+        departures.note(members_before[0], _active_pairs(written[-1]))
     if legacy:
         # The list's users are in the registry now; the old key goes. A crash
         # between the two leaves the key behind, read by nothing: the
@@ -348,9 +363,51 @@ def update_registry(change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
     return copy.deepcopy(written[-1]) if written else read_registry()
 
 
-def _member_pairs(reg: dict[str, Any]) -> set[tuple[str, str]]:
-    return {(str(m.get("account")), str(m.get("space"))) for m in reg.get("memberships") or ()
-            if isinstance(m, dict)}
+def _active_pairs(reg: dict[str, Any]) -> set[tuple[str, str]]:
+    """Every ``(account, space)`` of *reg* that may act (:func:`_acts_in`).
+    Pure."""
+    pairs = {(str(m.get("account")), str(m.get("space"))) for m in reg.get("memberships") or ()
+             if isinstance(m, dict)}
+    return {(account, space) for account, space in pairs if _acts_in(reg, account, space)}
+
+
+def _enabled_account(reg: dict[str, Any], account_id: str) -> bool:
+    account = (reg.get("accounts") or {}).get(account_id)
+    return isinstance(account, dict) and account.get("enabled") is not False
+
+
+def _live_space(reg: dict[str, Any], space_id: str) -> bool:
+    space = (reg.get("spaces") or {}).get(space_id)
+    return isinstance(space, dict) and not space.get("erasing_at")
+
+
+def _acts_in(reg: dict[str, Any], account_id: str, space_id: str) -> bool:
+    """The one rule of who may act in a space (2026-12): the account exists
+    and is enabled, it is a member of the space, and the space is not being
+    erased. Pure."""
+    if not _enabled_account(reg, account_id) or not _live_space(reg, space_id):
+        return False
+    return any(isinstance(m, dict) and m.get("account") == account_id and m.get("space") == space_id
+               for m in reg.get("memberships") or ())
+
+
+def may_act_here(account_id: str | None, space_id: str | None) -> bool:
+    """Whether *account_id* may act in *space_id* now (:func:`_acts_in`):
+    asked before work runs there for them, and before anything of that work
+    is sent or pushed to them. An unreadable store raises
+    :class:`IdentityUnavailable`: never guessed. Blocking."""
+    return _acts_in(read_registry(), str(account_id or ""), str(space_id or ""))
+
+
+def left_here(reg: dict[str, Any], space_id: str | None, asker: str | None) -> bool:
+    """Whether work bound to *asker* in *space_id* is a person's who may no
+    longer act there (:func:`_acts_in`): a person of this install -- an
+    account now, or one the record names (a deleted account) -- taken out,
+    gone, disabled, or whose space is being erased. False for work no
+    person asked for and for a principal that never was a person (work from
+    before Spaces), as :func:`work_scope` treats them. Pure."""
+    who = str(asker or "")
+    return bool(who) and _was_a_person(reg, who) and not _acts_in(reg, who, str(space_id or ""))
 
 
 def _key_new_spaces(new: set[str]) -> None:
@@ -430,6 +487,11 @@ def _check(reg: dict[str, Any]) -> None:
                 f"the personal space {space_id!r} has one member: {personal_of!r}",
             )
     _check_links(reg)
+    from kazma_core.spaces.account_language import check_languages
+    from kazma_core.spaces.colours import check_colours
+
+    check_colours(reg)
+    check_languages(reg)
 
 
 #: The chat apps a link names (``spaces.chat_links.PLATFORMS``).
@@ -499,6 +561,15 @@ def list_accounts() -> list[dict[str, Any]]:
     )
 
 
+def accounts_besides_owner() -> list[dict[str, Any]]:
+    """Every account but the owner's, by name: the one answer to "has
+    anyone besides the owner an account here" (the second lock, the
+    preconditions, the switch, the boot guard, sign-in, the backup's plain
+    copy). Raises :class:`IdentityUnavailable` when the store cannot answer:
+    each caller says what unknown means for it, never "nobody". Blocking."""
+    return [account_ for account_ in list_accounts() if account_.get("id") != OWNER_ACCOUNT_ID]
+
+
 def spaces_of(account_id: str) -> list[dict[str, Any]]:
     """The spaces an account is a member of, its personal space first; each
     carries ``role``, the account's role in it."""
@@ -518,7 +589,11 @@ def spaces_of(account_id: str) -> list[dict[str, Any]]:
 def is_member(account_id: str, space_id: str) -> bool:
     """True when the account is a member of the space. An unreadable store
     raises: "not a member" is never guessed. Nobody is a member of a space
-    being erased (``erasing_at``, S1-27): no request or job binds it."""
+    being erased (``erasing_at``, S1-27): no request or job binds it.
+
+    Membership only: a disabled member is still one. Whether a person may
+    act in a space, or be sent or pushed anything of it, is
+    :func:`may_act_here` (2026-12)."""
     reg = read_registry()
     if (reg["spaces"].get(space_id) or {}).get("erasing_at"):
         return False
@@ -588,11 +663,52 @@ def acting_account(space_id: str) -> str:
 
 
 class AskerLeft(Exception):  # noqa: N818 -- named for what happened
-    """Work a person asked for in a space they are no longer a member of: it
+    """Work a person asked for in a space where they may no longer act: it
     is refused, never run as the space's acting account (the S2-12 review,
-    finding 6)."""
+    finding 6). ``why`` says which departure (2026-12): ``gone`` (taken out,
+    left, deleted), ``erasing`` (the space is being erased) or ``disabled``
+    (:class:`AskerDisabled`). ``str()`` says it in words, for the work's
+    record and the log."""
 
     code = "asker_left"
+
+    def __init__(self, message: str = "", *, why: str = "gone") -> None:
+        super().__init__(message or _DEPARTURE_WORDS.get(why, _DEPARTURE_WORDS["gone"]))
+        self.why = why
+
+
+class AskerDisabled(AskerLeft):
+    """Work of a person the admin disabled (S2-07): it runs nothing for them.
+    Booked work -- a scheduled job, a booked X post, a memory task's model
+    call, a crawl -- waits until they are enabled again; every other job
+    refuses it as any :class:`AskerLeft`. A caller that knows nothing of
+    waiting catches :class:`AskerLeft` and is right."""
+
+    code = "creator_disabled"
+
+    def __init__(self, message: str = "") -> None:
+        super().__init__(message, why="disabled")
+
+
+#: What each departure's refusal says (:class:`AskerLeft`).
+_DEPARTURE_WORDS = {
+    "gone": "the person who asked for this work is no longer in its space, so it does not run",
+    "disabled": "the person who asked for this work is disabled, so it does not run",
+    "erasing": "the space this work is in is being erased, so it does not run",
+}
+
+
+def _departure(registry: dict[str, Any], who: str, space: str) -> AskerLeft:
+    """Why *who*, a person of this install who may not act in *space*
+    (:func:`_acts_in` false), does not: the space being erased first, then
+    no longer a member (or no account now), then disabled. Pure."""
+    if not _live_space(registry, space):
+        return AskerLeft(why="erasing")
+    member = any(isinstance(m, dict) and m.get("account") == who and m.get("space") == space
+                 for m in registry.get("memberships") or ())
+    if not member or who not in (registry.get("accounts") or {}):
+        return AskerLeft(why="gone")
+    return AskerDisabled()
 
 
 def disabled_accounts() -> frozenset[str]:
@@ -610,23 +726,28 @@ def work_scope(space_id: str, asker: str | None) -> tuple[str, str] | None:
     """The scope work queued for *space_id* by *asker* runs as, or None when
     *space_id* is no space of this install (such work does not run).
 
-    The asker, while they are still a member of the space; with no asker
-    (work no person asked for), the account Kazma's own work for that space
-    acts for (:func:`acting_account`). Raises :class:`AskerLeft` when the
-    asker is a person who is no longer a member: their work does not run as
-    anyone else (the S2-12 review, finding 6). The one answer for every job that runs later
-    -- a scheduled fire (S1-14), a swarm task's worker (S1-15), a booked X
-    post, a resumed crawl. Blocking (the settings store)."""
+    The asker, while they may act in the space (:func:`_acts_in`: an enabled
+    account, a member, the space not being erased); with no asker (work no
+    person asked for), the account Kazma's own work for that space acts for
+    (:func:`acting_account`). Raises :class:`AskerLeft` when the asker is a
+    person who may no longer act there -- taken out, left, deleted, the space
+    being erased -- and :class:`AskerDisabled` when they are disabled: their
+    work does not run, as them or as anyone else (the S2-12 review, finding
+    6; 2026-12: membership alone was asked, so a disabled person's queued
+    work and work in a space being erased ran as them, every tool refused
+    and every model call made). The one answer for every job that runs later
+    -- a scheduled fire (S1-14), a swarm task's worker and its lessons
+    (S1-15), a booked X post, a resumed crawl, a queued memory task.
+    Blocking (the settings store)."""
     space = str(space_id or "")
     registry = read_registry()
     if space not in (registry.get("spaces") or {}):
         return None
     who = str(asker or "")
-    if who and any(m.get("account") == who and m.get("space") == space
-                   for m in registry.get("memberships") or ()):
+    if who and _acts_in(registry, who, space):
         return space, who
     if who and _was_a_person(registry, who):
-        raise AskerLeft("the person who asked for this work is no longer in its space, so it does not run")
+        raise _departure(registry, who, space)
     # No asker, or a principal that never was a person (work from before
     # Spaces: "operator", "agent"): Kazma's own work for the space.
     return space, acting_account(space)
@@ -642,19 +763,27 @@ def _was_a_person(registry: dict[str, Any], who: str) -> bool:
 
 
 def asker_left(space_id: str, asker: str | None) -> bool:
-    """Whether work *asker* asked for in *space_id* is refused because they
-    are no longer a member of it (:class:`AskerLeft`): once Spaces is
-    enforced, in a space of the install other than the owner's (whose work
-    from before Spaces names principals that are no accounts). Blocking."""
-    from kazma_core.spaces.scope import OWNER_SPACE_ID, spaces_enforced
+    """Whether work *asker* asked for in *space_id* may no longer go on as
+    theirs: once Spaces is enforced, they are a person who may no longer act
+    there (:func:`left_here`, the one rule the tool refusal and the chat
+    apps' reply drop ask too: taken out, gone, disabled, deleted, or the
+    space being erased), or the space is no space of this install. Work no
+    person asked for, and a principal that never was a person (work from
+    before Spaces), goes on -- in the owner's space as in any other.
 
-    space = str(space_id or "")
-    if not spaces_enforced() or not asker or space == OWNER_SPACE_ID:
+    What a turn cut by a restart, a long task found running at a start, and
+    a card whose approval expired ask before they go on as their asker
+    (2026-12: membership alone was asked, so a disabled person's cut turn
+    and running task went on at a start, their tools refused and their
+    model calls run). Blocking; an unreadable store raises
+    :class:`IdentityUnavailable`."""
+    from kazma_core.spaces.scope import spaces_enforced
+
+    if not spaces_enforced() or not asker:
         return False
-    try:
-        return work_scope(space, asker) is None
-    except AskerLeft:
-        return True
+    registry = read_registry()
+    space = str(space_id or "")
+    return space not in (registry.get("spaces") or {}) or left_here(registry, space, asker)
 
 
 def admin_accounts(reg: dict[str, Any]) -> frozenset[str]:
@@ -724,6 +853,50 @@ def set_called_names(account_id: str, names: list[str] | tuple[str, ...]) -> lis
         if account_ is None:
             raise IdentityError("no_such_account", f"no account {account_id!r}")
         account_["called"] = list(kept)
+
+    update_registry(_change)
+    return kept
+
+
+#: How an account records the person's gender: "f" or "m", or nothing (not
+#: said). Arabic writes "she says" and "you say" alike ("تقول"): memory reads
+#: such a verb after a member's name as hers only when she is recorded so
+#: (``question_shape.asks_what_someone_said``; the stage 2 sixth review --
+#: spelling said "خليفة" is a woman's name).
+GENDERS = ("f", "m")
+
+
+def gender_value(gender: object) -> str:
+    """*gender* as an account keeps it: one of :data:`GENDERS`, or "" (not
+    said). Refused (``IdentityError``): any other value."""
+    kept = str(gender or "").strip().lower()
+    if kept and kept not in GENDERS:
+        raise IdentityError("bad_gender", f"not a gender: {kept[:8]!r}")
+    return kept
+
+
+def record_gender(account_: dict[str, Any], gender: object) -> str:
+    """Keep *gender* (:func:`gender_value`) on the account record *account_*
+    inside a registry change; "" takes it away. Returns what was kept."""
+    kept = gender_value(gender)
+    if kept:
+        account_["gender"] = kept
+    else:
+        account_.pop("gender", None)
+    return kept
+
+
+def set_gender(account_id: str, gender: str) -> str:
+    """Record *account_id*'s gender (:func:`record_gender`). Refused
+    (``IdentityError``): a value not of :data:`GENDERS`, an account that
+    does not exist. Returns what was kept."""
+    kept = gender_value(gender)
+
+    def _change(reg: dict[str, Any]) -> None:
+        account_ = reg["accounts"].get(account_id)
+        if account_ is None:
+            raise IdentityError("no_such_account", f"no account {account_id!r}")
+        record_gender(account_, kept)
 
     update_registry(_change)
     return kept
@@ -917,7 +1090,12 @@ def prime_enforcement() -> bool:
     from kazma_core.spaces import scope
 
     try:
-        set_enforced(enforcement_enabled())
+        if set_enforced(enforcement_enabled()) and not scope.enforced_by_switch():
+            # Switched off while this process runs: Spaces' second lock, armed
+            # only with Spaces on, is disarmed with it (S4-01 step 6).
+            from kazma_core.db import second_lock
+
+            second_lock.spaces_switched_off()
     except IdentityUnavailable:
         logger.warning(
             "[identity] the Spaces switch could not be read; this process keeps "

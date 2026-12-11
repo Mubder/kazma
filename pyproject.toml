@@ -1,6 +1,6 @@
 [project]
 name = "kazma"
-version = "0.21.2"
+version = "0.22.0"
 description = "Kazma — Autonomous AI agent framework with LangGraph, ChromaDB RAG, and Arabic RTL dashboard"
 readme = "README.md"
 license = { text = "MIT" }
@@ -73,6 +73,9 @@ dependencies = [
     "langgraph-sdk>=0.4.14",
     "multidict>=7.2.1",
     "werkzeug>=3.1.9",
+    # 2026-12-04: GHSA-5gvf-7wqf-r4cv and GHSA-vfhw-gfwp-vxfj. The HTML
+    # cleaner for outside pages (trafilatura -> justext -> lxml[html-clean]).
+    "lxml-html-clean>=0.4.7",
 ]
 
 [project.optional-dependencies]
@@ -95,7 +98,7 @@ dev = [
     # in: OSV advisories fixed in these releases (tests/test_dependency_floors.py).
     "brotli>=1.2.1",
     "msgpack>=1.2.3",
-    "filelock>=4.2.10",
+    "filelock>=4.3.0",
 ]
 test = [
     "sqlglot==30.30.0",
@@ -131,7 +134,7 @@ rag = [
     "oauthlib>=4.0.1",
     "aiohttp>=3.14.5",
     "setuptools>=84.2.1",
-    "filelock>=4.2.10",
+    "filelock>=4.3.0",
 ]
 observability = [
     "prometheus-client>=0.26.0",
@@ -196,7 +199,7 @@ docling = [
     "torch>=2.13.0",
     "transformers>=5.22.2",
     "setuptools>=84.2.1",
-    "filelock>=4.2.10",
+    "filelock>=4.3.0",
     # Through beautifulsoup4: GHSA-mmhr-3c5m-f64f, GHSA-4j63-6c4x-wfg4 and
     # the three of 2026-11 (an exponential ReDoS in selector compilation and
     # unbounded recursion, fixed 3.0.2; a polynomial descendant combinator,
@@ -284,6 +287,13 @@ packages = ["kazma-core/kazma_core", "kazma-skills/kazma_skills", "kazma-ui/kazm
 # The versions a release was tested with (uv.lock as constraints), written by
 # the release workflow before it builds and read by `kazma update` from the
 # verified wheel. Git ignores it; an artifact is included all the same.
+artifacts = ["kazma-cli/kazma_cli/locked_versions.txt"]
+
+# `uv build` makes the source archive first and the wheel from that archive,
+# so a git-ignored file the wheel must carry has to be in the archive too:
+# without this the 0.22.0 release's wheel had no locked versions and the
+# release refused it (2026-12-04). Gate: tests/test_release_artifacts_reach_the_wheel.py.
+[tool.hatch.build.targets.sdist]
 artifacts = ["kazma-cli/kazma_cli/locked_versions.txt"]
 
 # Kazma Watch's Worker, for `kazma observer setup` on an install made from a

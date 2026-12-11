@@ -333,10 +333,10 @@ def _cmd_help() -> str:
         "• `/runs` — Running work: what is stalled, failed or waiting for you "
         "(`/runs all`, `/runs show <id>`, `/runs act <incident> <action>`)\n\n"
         "⚡ *Capacity & YOLO*\n"
-        "• `/long on` · `/long mission` (`/mission`) — raise tool-round budget (HITL stays on)\n"
-        "• `/yolo` — skip danger-tool approvals (does **not** raise the budget)\n"
-        "• `/long yolo` — research budget **and** YOLO\n"
-        "• `/unrestricted` — mission + YOLO (full power this chat)\n"
+        "• `/long` · `/long on` · `/long mission` (`/mission`) — Long budget for the next task (approvals stay on)\n"
+        "• `/yolo` — skip danger-tool approvals (does **not** change the task preset)\n"
+        "• `/long yolo` — Long budget **and** YOLO\n"
+        "• `/unrestricted` — Unrestricted budget and YOLO\n"
         "• `/long off` · `/yolo off` · `/unrestricted off`\n\n"
         "📋 *Plan mode*\n"
         "• `/plan on` · `/plan <task>` — inspect and propose (write/exec blocked)\n"
@@ -393,7 +393,9 @@ def _cmd_context(text: str, ctx: dict[str, Any]) -> str:
 
     parts = (text or "").strip().lower().split()
     detailed = len(parts) > 1 and parts[1] in ("details", "detail", "detailed")
-    return context_report(history, detailed=detailed)
+    # The model this chat runs on (its own /model, else the default), never
+    # the install's alone (kazma_core.runtime.running_model).
+    return context_report(history, detailed=detailed, chat_ref=ctx.get("chat_model") or None)
 
 
 def _cmd_status(ctx: dict[str, Any]) -> str:
@@ -453,11 +455,12 @@ def _cmd_memory(text: str, ctx: dict[str, Any]) -> str:
                 # Forgetting cannot be undone: asked first (Memory audit M36 --
                 # one "/memory off" from any member forgot the whole chat).
                 return ("🔕 This forgets what Kazma remembers from this chat, for good, and stops "
-                        "remembering it. Send `/memory off confirm` to do it.")
+                        "remembering it or using its memory in it. Send `/memory off confirm` to do it.")
             set_chat_remembered(thread, False, tenant_id=tenant)
             n = int(forget_chat(thread, tenant_id=tenant).get("forgotten") or 0)
             forgot = f" Forgot {n} memor{'y' if n == 1 else 'ies'} from it." if n else ""
-            return f"🔕 Kazma won't remember this chat.{forgot} `/memory on` lets new messages back in."
+            return (f"🔕 Kazma won't remember this chat or use its memory in it.{forgot} "
+                    "`/memory on` lets new messages back in.")
         set_chat_remembered(thread, True, tenant_id=tenant)
         return "💾 Kazma remembers this chat again. What it forgot stays forgotten."
     count = ctx.get("memory_count", "?")
@@ -566,8 +569,8 @@ def _cmd_cost(ctx: dict[str, Any]) -> str:
     )
     if unpriced:
         text += (
-            f" — {count_noun(unpriced, 'call')} had no known price; add it in "
-            "Settings → Providers & Connectors → Model prices"
+            f" — {count_noun(unpriced, 'call')} had no known price; set it in "
+            "Settings → Providers & Connectors → Models → Model details"
         )
     return text
 
@@ -770,6 +773,8 @@ def _config_show(ctx: dict[str, Any]) -> str:
         f"{'Setting':<20} {'Value':<30}",
         f"{'───────':<20} {'─────':<30}",
         f"{'Model':<20} {model:<30}",
+        # The install's default, when this chat runs on another (its /model).
+        *([f"{'Install default':<20} {ctx['default_model']:<30}"] if ctx.get("default_model") else []),
         f"{'Personality':<20} {personality:<30}",
         f"{'Memory':<20} {'enabled' if memory_enabled else 'disabled':<30}",
         f"{'MCP servers':<20} {', '.join(tools) if tools else '(none)':<30}",
@@ -782,7 +787,8 @@ def _config_model(parts: list, ctx: dict[str, Any]) -> str:
     """Show or switch the active model (``switch_model_from_chat``)."""
     if len(parts) < 3:
         current = _resolve_current_model(_load_config(), ctx)
-        return f"🧠 Current model: **{current}**\n\nUsage: `/config model <name>`"
+        default = f"\nInstall default: **{ctx['default_model']}**" if ctx.get("default_model") else ""
+        return f"🧠 Current model: **{current}**{default}\n\nUsage: `/config model <name>`"
     return switch_model_from_chat(parts[2])  # model names are case-sensitive
 
 
@@ -961,8 +967,14 @@ def _config_usage() -> str:
 
 
 def _resolve_current_model(config: dict[str, Any], ctx: dict[str, Any]) -> str:
-    """Resolve the current model from ctx or config."""
-    return ctx.get("model") or config.get("llm", {}).get("model") or config.get("models", {}).get("default", "unknown")
+    """The model this chat runs on, as the gateway read it (``ctx["model"]``:
+    ``runtime.running_model``, the chat's own ``/model`` else the default).
+
+    It fell back to the YAML's ``llm.model`` / ``models.default``: the
+    install's model, shown in a chat set to another. A model that could not
+    be read is said so (§46). *config* keeps the callers' shape."""
+    del config
+    return str(ctx.get("model") or "") or "(could not be read)"
 
 
 def _resolve_personality(config: dict[str, Any]) -> str:

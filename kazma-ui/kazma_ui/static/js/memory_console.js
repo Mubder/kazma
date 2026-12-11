@@ -68,6 +68,8 @@
     not_yours: ['memory.err.not_yours', "This is another member's; only they or the space's owner can forget it"],
     not_theirs: ['memory.err.not_theirs', "This is another member's fact; only they or the space's owner decides on it"],
     identity_unavailable: ['memory.err.identity_unavailable', 'Who may decide this could not be read right now. Nothing changed; try again'],
+    no_member: ['memory.err.no_member', 'Sign in as a member of this space to write to its memory. Nothing was saved'],
+    member_entry: ['memory.err.member_entry', "A member's entry holds only what they say; no other entity is merged into it"],
     about_too_long: ['memory.err.about_too_long', 'About me would pass its limit: shorten it in Settings first'],
     no_account: ['memory.err.no_account', 'Sign in to add to your own About me'],
   };
@@ -469,6 +471,7 @@
       // null while the server restarts (a proxy's HTML error page): keep what
       // is shown and let the next tick try again -- but never leave the first
       // "Checking..." standing as if all were well.
+      if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
       const data = await window.kazmaGetJson('/api/system/status');
       if (!data) {
         if (!_memStatusRead) {
@@ -553,6 +556,7 @@
       installBtn.textContent = I18N.installing;
       try {
         // Prefer full [rag] extra (chromadb + sentence-transformers + sqlite-vec)
+        if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
         await window.kazmaSave('/api/system/install', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -574,6 +578,7 @@
   async function loadBackups() {
     const tbody = document.getElementById('backups-tbody');
     try {
+      if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
       const resp = await fetch('/api/system/memory/backups');
       const data = await resp.json();
       // A refused read lands in the catch's "failed", never in "no backups"
@@ -635,6 +640,7 @@
             this.disabled = true;
             this.textContent = I18N.restoring;
             try {
+              if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
               const r = await fetch('/api/system/memory/restore', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -686,6 +692,7 @@
     backupBtn.disabled = true;
     backupSpinner.style.display = 'inline-block';
     try {
+      if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
       const resp = await fetch('/api/system/memory/backup', { method: 'POST' });
       const res = await resp.json().catch(() => ({}));
       if (resp.ok && res.status === 'success') {
@@ -715,6 +722,7 @@
     optimizeBtn.disabled = true;
     optimizeSpinner.style.display = 'inline-block';
     try {
+      if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
       const resp = await fetch('/api/system/memory/maintenance', { method: 'POST' });
       const res = await resp.json().catch(() => ({}));
       if (resp.ok && res.status === 'success') {
@@ -751,6 +759,7 @@
       snapshotsBtn.disabled = true;
       snapshotsSpinner.style.display = 'inline-block';
       try {
+        if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
         const resp = await fetch('/api/system/snapshots/maintain', { method: 'POST' });
         const res = await resp.json();
         if (res.status === 'success') {
@@ -1184,6 +1193,7 @@
     const el = document.getElementById('v2-queue-table');
     if (!el) return;
     try {
+      if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
       const resp = await fetch('/api/memory/v2/queue?limit=20');
       if (resp.status === 403) { el.textContent = _mt('memory.console.queue_admins', "The task queue is the install's: admins only."); return; }
       const data = await resp.json();
@@ -1214,6 +1224,7 @@
         btn.addEventListener('click', async function() {
           const id = btn.getAttribute('data-retry');
           try {
+            if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
             await window.kazmaSave('/api/memory/v2/queue/' + encodeURIComponent(id) + '/retry', { method: 'POST' });
           } catch (e) {
             window.kazmaAlert({ title: _mt('memory.console.retry_failed', 'Retry failed'), message: (e && e.body) ? _errText('memory.console.failed', 'Failed', e.body) : e.message, variant: 'btn-danger' });
@@ -1232,6 +1243,7 @@
       : await window.confirm(_mt('memory.console.clear_failed_native', 'Clear all failed queue tasks?'));
     if (!ok) return;
     try {
+      if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
       const r = await fetch('/api/memory/v2/queue/clear-failed', { method: 'POST' });
       const d = await r.json();
       if (window.showToast) window.showToast(d.ok ? window.kazmaCount('memory.console.cleared_failed', d.deleted || 0) : (d.error || d.detail || _mt('memory.console.failed', 'Failed')), d.ok ? 'success' : 'error');
@@ -1375,6 +1387,7 @@
     const out = document.getElementById('v2-probe-results');
     if (out) out.textContent = _mt('memory.console.running_eval', 'Running the quick recall check…');
     try {
+      if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
       const resp = await fetch('/api/memory/v2/eval/golden', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1437,6 +1450,7 @@
     });
     if (!ok) return;
     try {
+      if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
       const r = await fetch('/api/memory/v2/reconsolidate', { method: 'POST' });
       const d = await r.json().catch(() => ({}));
       if (window.showToast) window.showToast(d.ok ? _mt('memory.console.reconsol_enqueued', 'Reconsolidation enqueued') : (d.error || d.detail || _mt('memory.console.failed', 'Failed')), d.ok ? 'success' : 'error');

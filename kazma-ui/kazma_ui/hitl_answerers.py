@@ -390,6 +390,17 @@ def _account_name(account_id: str) -> str:
     return str(account.get("name") or "").strip() or "?"
 
 
+def task_refusal(asker: str, action: str) -> tuple[str, str]:
+    """The refusal of a person's message (*action* ``message``) or steer
+    (``steer``) that reached a chat whose task is *asker*'s
+    (``task_ledger.TaskOfAnotherPerson``, 2026-12), as ``(code, name)`` for
+    :func:`turn_lines`: the chat is answering them, or only they steer it.
+    Blocking (the identity store)."""
+    if action not in ("message", "steer"):
+        raise ValueError(f"not a message or a steer: {action!r}")
+    return ("answering_someone_else" if action == "message" else "not_your_turn"), _account_name(asker)
+
+
 def turn_control_refusal(thread_id: str, action: str, *, active: bool,
                          caller: str | None = None) -> tuple[str, str] | None:
     """Why the caller (the account bound now when None) may not do *action*
