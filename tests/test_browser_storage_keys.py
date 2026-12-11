@@ -60,6 +60,15 @@ KEYS: dict[tuple[str, str], tuple[str, str | None, str]] = {
         "per_chat", "function _chatModelKey(sid) { return 'kazma.chatModel.' + String(sid", "a chat's model"),
     ("static/js/chat.js", "_chatModelKey(chatSessionId)"): (
         "per_chat", "function _chatModelKey(sid) { return 'kazma.chatModel.' + String(sid", "a chat's model"),
+    ("static/js/chat.js", "_chatEffortKey(chatSessionId)"): (
+        "per_chat", "function _chatEffortKey(sid) { return 'kazma.chatEffort.' + String(sid",
+        "a chat's thinking level"),
+    ("static/js/chat.js", "_chatEffortKey(oldId)"): (
+        "per_chat", "function _chatEffortKey(sid) { return 'kazma.chatEffort.' + String(sid",
+        "a moved chat's thinking level"),
+    ("static/js/chat.js", "_chatEffortKey(newId)"): (
+        "per_chat", "function _chatEffortKey(sid) { return 'kazma.chatEffort.' + String(sid",
+        "a moved chat's thinking level"),
     ("static/js/chat.js", "_chatModelKey(oldId)"): (
         "per_chat", "function _chatModelKey(sid) { return 'kazma.chatModel.' + String(sid", "a moved chat's model"),
     ("static/js/chat.js", "_chatModelKey(newId)"): (

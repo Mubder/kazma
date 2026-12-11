@@ -294,6 +294,7 @@
     if (modelSelectorEl) {
       modelSelectorEl.addEventListener('change', onModelChange);
     }
+    _wireModelPicker();
 
     // The default changed (the sidebar's picker, Settings): a chat with no
     // pick of its own and no model of its own follows it (stage 3).
@@ -2776,6 +2777,141 @@
   function _applyChatModel() {
     selectedModel = _chatModelFor(chatSessionId);
     if (modelSelectorEl && selectedModel) modelSelectorEl.value = selectedModel;
+    _paintModelPicker();
+  }
+
+  // ── The model picker and this chat's effort (owner's UI note 3) ──────
+  // A button naming the provider and the model, a menu grouped by
+  // provider, and beside it how much the model thinks in THIS chat, for
+  // the models whose levels Kazma knows (`efforts` on /api/models/options:
+  // DeepSeek all five, Qwen Default and Off). The select #model-selector
+  // stays the one place the choice is kept.
+  function _chatEffortKey(sid) { return 'kazma.chatEffort.' + String(sid || ''); }
+
+  function _optionOf(ref) {
+    for (var i = 0; i < _modelOptions.options.length; i++) {
+      if (_modelOptions.options[i].ref === ref) return _modelOptions.options[i];
+    }
+    return null;
+  }
+
+  function _effortLevels() {
+    var opt = _optionOf(selectedModel || _modelOptions.default);
+    return (opt && Array.isArray(opt.efforts)) ? opt.efforts : [];
+  }
+
+  // The level this chat sends: its own pick when the model takes it, else
+  // nothing (the install's setting).
+  function _chatEffort() {
+    var levels = _effortLevels();
+    var picked = '';
+    try { picked = localStorage.getItem(_chatEffortKey(chatSessionId)) || ''; } catch (e) { picked = ''; }
+    return (picked && levels.indexOf(picked) >= 0) ? picked : '';
+  }
+
+  function _paintModelPicker() {
+    var btn = document.getElementById('model-picker-btn');
+    if (btn && modelSelectorEl) {
+      var opt = _optionOf(modelSelectorEl.value);
+      var provEl = btn.querySelector('.model-picker-provider');
+      var modelEl = btn.querySelector('.model-picker-model');
+      var chosen = modelSelectorEl.options[modelSelectorEl.selectedIndex];
+      var prov = opt ? String(opt.provider_label || opt.provider || '') : '';
+      var name = opt ? String(opt.model || '') : (chosen ? chosen.textContent : '');
+      if (provEl) { provEl.textContent = prov; provEl.hidden = !prov; }
+      if (modelEl) modelEl.textContent = name;
+    }
+    var eff = document.getElementById('chat-effort');
+    if (!eff) return;
+    var levels = _effortLevels();
+    eff.hidden = !levels.length;
+    var html = levels.map(function (lv) {
+      return '<option value="' + escapeHtml(lv) + '">' + escapeHtml(eff.getAttribute('data-word-' + lv) || lv) + '</option>';
+    }).join('');
+    if (eff._kzHtml !== html) { eff._kzHtml = html; eff.innerHTML = html; }
+    if (levels.length) eff.value = _chatEffort() || 'default';
+  }
+
+  function _closeModelMenu() {
+    var menu = document.getElementById('model-picker-menu');
+    var btn = document.getElementById('model-picker-btn');
+    if (menu) menu.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+
+  function _buildModelMenu() {
+    var menu = document.getElementById('model-picker-menu');
+    if (!menu || !modelSelectorEl) return;
+    var html = '';
+    Array.prototype.forEach.call(modelSelectorEl.querySelectorAll('optgroup'), function (g) {
+      html += '<div class="model-picker-group" role="group" aria-label="' + escapeHtml(g.label) + '">' +
+        '<div class="model-picker-group-name" translate="no" aria-hidden="true">' + escapeHtml(g.label) + '</div>';
+      Array.prototype.forEach.call(g.querySelectorAll('option'), function (o) {
+        var on = o.value === modelSelectorEl.value;
+        html += '<button type="button" class="model-picker-item' + (on ? ' is-on' : '') + '" role="option"' +
+          ' aria-selected="' + (on ? 'true' : 'false') + '" data-ref="' + escapeHtml(o.value) + '">' +
+          '<bdi translate="no">' + escapeHtml(o.textContent) + '</bdi></button>';
+      });
+      html += '</div>';
+    });
+    menu.innerHTML = html;
+  }
+
+  function _wireModelPicker() {
+    var btn = document.getElementById('model-picker-btn');
+    var menu = document.getElementById('model-picker-menu');
+    if (btn && menu && !btn.__kazmaWired) {
+      btn.__kazmaWired = true;
+      btn.addEventListener('click', function () {
+        var open = menu.hidden;
+        if (open) {
+          _buildModelMenu();
+          // Fixed, above the button: the composer scrolls inside itself and
+          // would clip a menu placed in it.
+          var r = btn.getBoundingClientRect();
+          var rtl = getComputedStyle(btn).direction === 'rtl';
+          menu.style.bottom = Math.max(8, window.innerHeight - r.top + 6) + 'px';
+          menu.style.left = rtl ? 'auto' : Math.max(8, r.left) + 'px';
+          menu.style.right = rtl ? Math.max(8, window.innerWidth - r.right) + 'px' : 'auto';
+        }
+        menu.hidden = !open;
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (open) {
+          var on = menu.querySelector('.model-picker-item.is-on') || menu.querySelector('.model-picker-item');
+          if (on) on.focus();
+        }
+      });
+      menu.addEventListener('click', function (e) {
+        var item = e.target.closest && e.target.closest('.model-picker-item');
+        if (!item || !modelSelectorEl) return;
+        modelSelectorEl.value = item.getAttribute('data-ref') || '';
+        _closeModelMenu();
+        onModelChange();
+        btn.focus();
+      });
+      menu.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') { _closeModelMenu(); btn.focus(); return; }
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        e.preventDefault();
+        var items = Array.prototype.slice.call(menu.querySelectorAll('.model-picker-item'));
+        var at = items.indexOf(document.activeElement);
+        var next = items[(at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length];
+        if (next) next.focus();
+      });
+      document.addEventListener('click', function (e) {
+        if (!menu.hidden && !e.target.closest('.model-picker')) _closeModelMenu();
+      }, _onPage);
+    }
+    var eff = document.getElementById('chat-effort');
+    if (eff && !eff.__kazmaWired) {
+      eff.__kazmaWired = true;
+      eff.addEventListener('change', function () {
+        try {
+          if (eff.value && eff.value !== 'default') localStorage.setItem(_chatEffortKey(chatSessionId), eff.value);
+          else localStorage.removeItem(_chatEffortKey(chatSessionId));
+        } catch (e) { /* the menu still says it */ }
+      });
+    }
   }
 
   // A reply's ``run_model`` (history rows): what this chat ran with.
@@ -2893,12 +3029,14 @@
     });
     modelSelectorEl.innerHTML = html;
     _applyChatModel();
+    _buildModelMenu();
   }
 
   function onModelChange() {
     if (!modelSelectorEl) return;
     var picked = modelSelectorEl.value || '';
     selectedModel = picked;
+    _paintModelPicker();
     // This chat's model only: the default stays what Settings says.
     try {
       if (picked && picked !== _modelOptions.default) localStorage.setItem(_chatModelKey(chatSessionId), picked);
@@ -3258,6 +3396,8 @@
         message: content,
         session_id: chatSessionId,
         model: selectedModel || '',
+        // This chat's thinking level, when it chose one (UI note 3).
+        reasoning: _chatEffort(),
         workspace_id: _activeWorkspaceId || '',
         attachments: attachmentsPayload,
         text_attachment: textAttachment,
@@ -7614,6 +7754,9 @@
       var model = localStorage.getItem(_chatModelKey(oldId));
       if (model) localStorage.setItem(_chatModelKey(newId), model);
       localStorage.removeItem(_chatModelKey(oldId));
+      var effort = localStorage.getItem(_chatEffortKey(oldId));
+      if (effort) localStorage.setItem(_chatEffortKey(newId), effort);
+      localStorage.removeItem(_chatEffortKey(oldId));
       if (localStorage.getItem(_sessionLsKey()) === oldId) localStorage.removeItem(_sessionLsKey());
       localStorage.removeItem('kazma_outbox_' + oldId);
     } catch (e) { /* private mode: nothing was kept */ }

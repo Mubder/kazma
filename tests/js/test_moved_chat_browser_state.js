@@ -42,7 +42,7 @@ function browser(stored) {
 
 function moved(stored, code) {
   const { store, context } = browser(stored);
-  vm.runInContext(declared("_chatModelKey") + declared("_sessionLsKey") + (code || declared("_moveBrowserState")) +
+  vm.runInContext(declared("_chatModelKey") + declared("_chatEffortKey") + declared("_sessionLsKey") + (code || declared("_moveBrowserState")) +
                   '\n_moveBrowserState("old", "new");', context);
   return store;
 }
@@ -50,6 +50,7 @@ function moved(stored, code) {
 const KEPT = {
   "kazma.chatSessionId": "old",
   "kazma.chatModel.old": "openai:gpt-5-mini",
+  "kazma.chatEffort.old": "off",
   "kazma_outbox_old": '{"text":"unsent"}',
   "kazma.deliveryCursor.old": "41",
   "kazma.chatModel.other": "groq:llama",
@@ -57,6 +58,8 @@ const KEPT = {
 };
 const AFTER = {
   "kazma.chatModel.new": "openai:gpt-5-mini",
+  // The chat's thinking level (UI note 3) moves with it.
+  "kazma.chatEffort.new": "off",
   "kazma.chatModel.other": "groq:llama",
   "kazma.deliveryCursor.other": "7",
 };

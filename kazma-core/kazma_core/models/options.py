@@ -53,7 +53,8 @@ def _active_not_served(registry: Any, row: dict[str, Any], offered: list[str]) -
 
 def model_options(registry: Any, *, details: bool = True) -> dict[str, Any]:
     """``{"default": ref, "options": [...]}``. Each option: ``ref``,
-    ``provider``, ``provider_label``, ``model``, ``local``, ``served``, and
+    ``provider``, ``provider_label``, ``model``, ``local``, ``served``,
+    ``efforts`` (the thinking levels a chat can choose on it), and
     (with *details*) ``context_window``, ``vision``, ``tools``, ``priced``.
     Only providers that can answer a chat are offered: switched on, not a
     speech service, with what their sign-in needs.
@@ -63,6 +64,7 @@ def model_options(registry: Any, *, details: bool = True) -> dict[str, Any]:
     so the picker shows the default, and marked by every page that words
     it ("not served at this location"). Blocking (settings and the vault):
     off the event loop."""
+    from kazma_core.agent.chat_reasoning import chat_levels
     from kazma_core.model_details import details_for
     from kazma_core.model_refs import format_ref
     from kazma_core.models.modality import row_is_speech
@@ -88,6 +90,8 @@ def model_options(registry: Any, *, details: bool = True) -> dict[str, Any]:
                 "ref": format_ref(name, model), "provider": name,
                 "provider_label": str(row.get("display_name") or name), "model": model, "local": local,
                 "served": model != unserved,
+                # The thinking levels a chat can choose on it (UI note 3).
+                "efforts": chat_levels(str(row.get("base_url") or "")),
             }
             if details:
                 known = details_for(name, model, preset=preset, store=getattr(registry, "_config_store", None))

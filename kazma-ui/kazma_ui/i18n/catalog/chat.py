@@ -1917,6 +1917,34 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "الافتراضي",
         "en": "default",
     },
+    "chat.model_picker": {
+        "ar": "اختر نموذج هذه المحادثة",
+        "en": "Choose this chat's model",
+    },
+    "chat.effort_label": {
+        "ar": "مقدار تفكير النموذج في هذه المحادثة",
+        "en": "How much the model thinks in this chat",
+    },
+    "chat.effort_default": {
+        "ar": "التفكير: الافتراضي",
+        "en": "Thinking: default",
+    },
+    "chat.effort_off": {
+        "ar": "التفكير: إيقاف",
+        "en": "Thinking: off",
+    },
+    "chat.effort_low": {
+        "ar": "التفكير: منخفض",
+        "en": "Thinking: low",
+    },
+    "chat.effort_high": {
+        "ar": "التفكير: مرتفع",
+        "en": "Thinking: high",
+    },
+    "chat.effort_max": {
+        "ar": "التفكير: أقصى",
+        "en": "Thinking: max",
+    },
     "chat.model_this_chat": {
         "ar": "تستخدم هذه الدردشة الآن {model}. وتحتفظ الدردشات الأخرى بنماذجها.",
         "en": "This chat now uses {model}. Other chats keep theirs.",

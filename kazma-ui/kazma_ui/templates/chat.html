@@ -111,10 +111,30 @@
                   <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
               </svg>
           </button>
-          <label for="model-selector" class="composer-model-label">{{ t('chat.model') }}</label>
-          <select id="model-selector" class="form-select composer-model-select">
+          {# The model picker (owner's UI note 3, 10 Dec): a button naming the
+             provider and the model, with a menu grouped by provider. The
+             select stays as the one place the choice is kept (chat.js reads
+             and writes it); it is out of sight and out of the tab order. #}
+          <span class="composer-model-label" aria-hidden="true">{{ t('chat.model') }}</span>
+          <select id="model-selector" class="form-select composer-model-select is-backing" aria-hidden="true" tabindex="-1">
             <option value="">{{ t('chat.loading_models') }}</option>
           </select>
+          <div class="model-picker">
+            <button type="button" id="model-picker-btn" class="model-picker-btn" aria-haspopup="listbox"
+                    aria-expanded="false" aria-controls="model-picker-menu" title="{{ t('chat.model_picker') }}">
+              <span class="model-picker-provider" translate="no"></span>
+              <bdi class="model-picker-model" translate="no">{{ t('chat.loading_models') }}</bdi>
+              <span class="model-picker-chev" aria-hidden="true">&#9662;</span>
+            </button>
+            <div id="model-picker-menu" class="model-picker-menu" role="listbox" aria-label="{{ t('chat.model_picker') }}" hidden></div>
+          </div>
+          {# How much the model thinks in this chat (this chat only), shown only
+             for the models whose levels Kazma knows: DeepSeek and Qwen. #}
+          <select id="chat-effort" class="form-select chat-effort-select" hidden
+                  aria-label="{{ t('chat.effort_label') }}" title="{{ t('chat.effort_label') }}"
+                  data-word-default="{{ t('chat.effort_default') }}" data-word-off="{{ t('chat.effort_off') }}"
+                  data-word-low="{{ t('chat.effort_low') }}" data-word-high="{{ t('chat.effort_high') }}"
+                  data-word-max="{{ t('chat.effort_max') }}"></select>
           <div class="composer-ws-status" x-cloak>
             <template x-if="$store.agent && $store.agent.activeNode">
               <span class="badge badge-subtle composer-node-badge"

@@ -700,6 +700,11 @@ def create_sse_chat_router(
         workspace_id = str(body.get("workspace_id") or "").strip()
         _ws_token = None
         _model_token = None
+        # This chat's thinking level for this turn (the effort menu, UI note
+        # 3): wins over the install's ``agent.chat_reasoning`` for the turn.
+        from kazma_core.agent.chat_reasoning import pin_chat_reasoning
+
+        _reasoning_token = pin_chat_reasoning(body.get("reasoning"))
         if workspace_id:
             try:
                 from kazma_core.ide.workspace_scope import pin_workspace
@@ -1823,6 +1828,10 @@ def create_sse_chat_router(
                         reset_turn_model(_model_token)
                     except Exception:
                         pass
+                if _reasoning_token is not None:
+                    from kazma_core.agent.chat_reasoning import reset_chat_reasoning
+
+                    reset_chat_reasoning(_reasoning_token)
 
         return StreamingResponse(
             _guarded_events(),

@@ -485,6 +485,82 @@ html[data-theme="light"] { color-scheme: only light; }
   max-width: 280px;
   min-width: 0;
 }
+/* The select behind the picker button: kept, out of sight. */
+.composer-model-select.is-backing {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.model-picker { position: relative; min-width: 0; }
+.model-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 320px;
+  min-width: 0;
+  block-size: 30px;
+  padding: 0 10px;
+  font-size: 0.8rem;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.model-picker-btn:hover { border-color: var(--accent); }
+.model-picker-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.model-picker-provider {
+  flex: none;
+  padding: 0 6px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--accent-light);
+  background: var(--accent-subtle);
+  border-radius: 999px;
+}
+.model-picker-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-picker-chev { flex: none; color: var(--text-muted); font-size: 0.7rem; }
+.model-picker-menu {
+  /* Placed by chat.js above the button (the composer scrolls and clips). */
+  position: fixed;
+  z-index: 60;
+  min-inline-size: 240px;
+  max-inline-size: min(360px, 90vw);
+  max-block-size: 50vh;
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-lg);
+}
+.model-picker-group + .model-picker-group { margin-block-start: 6px; }
+.model-picker-group-name {
+  padding: 4px 8px 2px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.model-picker-item {
+  display: block;
+  inline-size: 100%;
+  padding: 5px 8px;
+  font-size: 0.8rem;
+  text-align: start;
+  color: var(--text-primary);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.model-picker-item:hover, .model-picker-item:focus-visible { background: var(--bg-hover); outline: none; }
+.model-picker-item.is-on { color: var(--accent-light); background: var(--accent-subtle); font-weight: 600; }
+.chat-effort-select { font-size: 0.8rem; padding: 0 8px; block-size: 30px; min-height: 0; max-width: 170px; min-width: 0; }
+.chat-effort-select[hidden] { display: none; }
 .composer-ws-status {
   display: flex;
   align-items: center;

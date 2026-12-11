@@ -53,7 +53,8 @@ function page(sessionId, stored) {
     ti: (key, fallback) => fallback,
     tiFmt: (key, fallback, vars) => fallback.replace("{model}", vars.model),
     KS: { toast: () => {} },
-    document: { dispatchEvent: () => {} },
+    // The picker button and effort menu (UI note 3) are not in this page.
+    document: { dispatchEvent: () => {}, getElementById: () => null },
     CustomEvent: function CustomEvent(name, init) { this.name = name; this.detail = init && init.detail; },
     fetch: (url, init) => { fetched.push([url, init]); return new Promise(() => {}); },
   };
