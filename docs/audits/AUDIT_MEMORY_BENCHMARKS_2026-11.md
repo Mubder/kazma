@@ -769,6 +769,16 @@ framework audit's section 6.2, decisions 3 to 6).
   - Not reported: the "in the block, still wrong" count on MemoryAgentBench
     (a paid answer run; left for the budget plan of steps 4 to 8).
   - Spent: $7.81 of the $15 cap.
+  - Step 4, kept: a question about two events (which came first, how many
+    days between) counts each event's words on its own, shows up to eight
+    memories and every occasion, oldest first. Product measures
+    byte-identical; parallel set, time questions: English 76.9 -> 78.8 %,
+    Gulf 69.2 -> 73.1 %, MSA 71.2 % unchanged (not up: its misses are lost
+    by meaning; no MSA question lost); dev, 15 questions read so:
+    gemini-2.5-flash-lite 137 -> 138 and 138 (+2 -1 in both runs, no flip
+    between them); gemini-3.8-flash 152/154 -> 154/153, touched +0 -0
+    (untouched +2 -1: its noise). Kazma's benchmark unchanged.
+  - Spent: $9.30 of the $15 cap.
 
 ---
 

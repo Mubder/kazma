@@ -35,7 +35,7 @@ from typing import Any, NamedTuple
 
 from kazma_core.memory.limits import FOLLOW_UP_EARLIER_CHARS
 
-__all__ = ["asks_about_time", "asks_for_all", "asks_how_many", "asks_what_someone_said", "asks_what_was_said", "earlier_user_texts",
+__all__ = ["asks_about_time", "asks_order_or_span", "order_parts", "asks_for_all", "asks_how_many", "asks_what_someone_said", "asks_what_was_said", "earlier_user_texts",
            "is_follow_up", "standalone_query", "turns_in_context"]
 
 #: A message that opens on one of these goes on from the one before it.
@@ -616,6 +616,84 @@ def asks_about_time(question: str | None) -> bool:
 
     folded = closed_words_apart(_kam_spelled(fold_for_search(said).lower()), _TIME_WORDS_AR)
     return bool(_TIME_AR.search(folded))
+
+
+#: A question about two events' order or the time between them (2026-12, a
+#: model consult's step 4): which came first, before or after, in what
+#: order, how many days between. "Between you and me" asks neither.
+_ORDER_EN = re.compile(
+    r"\b(?:which\s+(?:\w+\s+){0,2}(?:came|happened|was|did\s+i\s+\w+)\s+first|"
+    r"before\s+or\s+after|after\s+or\s+before|in\s+what\s+order|what\s+order|"
+    r"first\s*,?\s+(?:the\s+)?\w+(?:\s+\w+){0,4}\s+or\s+|"
+    r"how\s+(?:many\s+(?:days|weeks|months|years)|long|much\s+time)\s+(?:\w+\s+){0,4}between)\b",
+    re.IGNORECASE,
+)
+_BETWEEN_YOU_EN = re.compile(r"\bbetween\s+(?:you\s+and\s+me|us)\b", re.IGNORECASE)
+#: The same in Arabic (MSA and Gulf), folded, each word read behind its
+#: prefixes: "قبل ولا بعد", "قبل الحجز أم بعده", "أيهما كان أولاً", "وش صار أول", "بأي ترتيب",
+#: "كم يوم بين". "بيني وبينك" asks neither, nor "من أول" (from the first).
+_ORDER_WORDS_AR = frozenset({"قبل", "بعد", "اول", "اولا", "ترتيب", "بين", "كم"})
+_ORDER_AR = re.compile(
+    r"(?:^|\s)(?:قبل\s+(?:\S+\s+){0,4}(?:ولا|او|ام)\s+بعد\S*|بعد\s+(?:\S+\s+){0,4}(?:ولا|او|ام)\s+قبل\S*|"
+    r"(?:ايهما|اي|اييهم|وش|شنو|ايش|مين|ماذا)\s+(?:\S+\s+){0,5}(?<!من\s)(?:اول|اولا)|"
+    r"من\s+(?:\S+\s+){1,5}(?<!من\s)(?:اول|اولا)|(?:ب?اي|ال)\s*ترتيب|"
+    r"كم\s+(?:\S+\s+){0,5}بين)(?=\s|$|[؟?.,،!])"
+)
+_BETWEEN_YOU_AR = re.compile(r"(?:^|\s)بيني\s+و\s*بينك")
+
+
+def asks_order_or_span(question: str | None) -> bool:
+    """Whether *question* asks which of two events came first, or the time
+    between them: "Did I renew the passport before or after booking the
+    flight?", "Which came first, the dentist or the trip?", "How many days
+    between my dentist visit and the Dubai trip?", "جددت الجواز قبل ولا
+    بعد ما حجزت الطيارة؟", "كم يوم بين موعد الأسنان وسفرة دبي؟". Every dated
+    occasion of each event is shown, up to eight memories, oldest first, and
+    each event's words are counted on their own (``recall``). Not "between
+    you and me" / "بيني وبينك", nor "first of all"."""
+    from kazma_core.documents.arabic import fold_for_search
+
+    said = " ".join(str(question or "").split())
+    if not said:
+        return False
+    if _ORDER_EN.search(_BETWEEN_YOU_EN.sub(" ", said)):
+        return True
+    from kazma_core.memory.query_terms import closed_words_apart
+
+    folded = closed_words_apart(_kam_spelled(fold_for_search(said).lower()), _ORDER_WORDS_AR)
+    return bool(_ORDER_AR.search(_BETWEEN_YOU_AR.sub(" ", folded)))
+
+
+#: Where a question about two events divides them.
+_PARTS_EN = re.compile(r"\b(?:before\s+or\s+after|after\s+or\s+before|between|and|or|then)\b|[,;]",
+                       re.IGNORECASE)
+_PARTS_AR = re.compile(r"(?:^|\s)(?:قبل\s+(?:ولا|او|ام)\s+بعد|بين|ولا|او|ام|ثم|بعدين)(?=\s|$)|[,،;؛]")
+
+
+def order_parts(question: str | None) -> list[str]:
+    """The parts of a question about two events, each naming one: "the
+    passport" and "booking the flight" of "Did I renew the passport before
+    or after booking the flight?", "موعد الأسنان" and "سفرة دبي" of "كم يوم
+    بين موعد الأسنان وسفرة دبي؟". Split at "before or after", "between",
+    "and", "or" and a comma (Arabic: "ولا", "أو", "أم", "بين" and the "و"
+    joined to a word after "بين"). Fewer than two parts: []."""
+    from kazma_core.documents.arabic import fold_for_search, is_rtl_dominant
+
+    said = " ".join(str(question or "").split())
+    if not said:
+        return []
+    if is_rtl_dominant(said):
+        folded = fold_for_search(said).lower()
+        # "بين X وY": the "و" joined to Y's first word.
+        between = re.search(r"بين\s+(\S+(?:\s+\S+){0,5}?)\s+و(\S+.*)$", folded)
+        if between:
+            parts = [between.group(1), between.group(2)]
+        else:
+            parts = _PARTS_AR.split(folded)
+    else:
+        parts = _PARTS_EN.split(said)
+    parts = [" ".join(p.split()).strip(" ?؟.!") for p in parts if p and p.strip(" ?؟.!،,")]
+    return parts if len(parts) >= 2 else []
 
 
 def asks_for_all(question: str | None) -> bool:

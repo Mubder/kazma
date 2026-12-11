@@ -56,6 +56,7 @@ from kazma_core.memory.episode_text import (
 from kazma_core.memory.limits import (
     KEYWORD_HIT_CHARS,
     LIST_LIMIT,
+    ORDER_LIMIT,
     RECALL_LIMIT_MAX,
     LIST_SHOW_ANSWER,
     LIST_SHOW_ONE,
@@ -376,7 +377,9 @@ def recall(
         asks_about_time,
         asks_for_all,
         asks_how_many,
+        asks_order_or_span,
         asks_what_someone_said,
+        order_parts,
     )
     from kazma_core.spaces.identity import IdentityUnavailable
 
@@ -399,7 +402,9 @@ def recall(
     limit = max(1, min(int(limit or 1), RECALL_LIMIT_MAX))
     listing = asks_for_all(query)
     gathering = asks_how_many(query)
-    shown = max(limit, LIST_LIMIT) if listing else limit
+    # Which came first, or how long between (step 4): both events' memories.
+    paired = asks_order_or_span(query)
+    shown = max(limit, LIST_LIMIT) if listing else max(limit, ORDER_LIMIT) if paired else limit
     token = _QUERY_MEMO.set(memo)
     names = _ENTRY_NAMES.set(people.ranking_names() if people.shared else None)
     # Another member's turn is shown under their name wherever a line is
@@ -416,6 +421,7 @@ def recall(
     asked = _ASK.set(ask)
     lists = _LISTING.set(listing)
     gathers = _GATHERING.set(gathering)
+    parts = _PARTS.set(tuple(order_parts(query)) if paired else None)
     seen = _IN_CONTEXT.set((session_id, in_context) if session_id and in_context else None)
     try:
         result = _recall(query, conn=conn, vector_engine=vector_engine, tenant_id=tenant_id, limit=shown,
@@ -424,6 +430,7 @@ def recall(
             result = _for_asker(result, people, asker, query, shown)
     finally:
         _IN_CONTEXT.reset(seen)
+        _PARTS.reset(parts)
         _GATHERING.reset(gathers)
         _LISTING.reset(lists)
         _ASK.reset(asked)
@@ -441,7 +448,8 @@ def recall(
     result.beside_unread = bool(memo.get("beside_unread"))
     result.gathering = gathering
     result.time_named = ask.named if ask is not None else ""
-    result.time_question = bool(ask is not None and (ask.period or ask.history)) or asks_about_time(query)
+    result.time_question = (bool(ask is not None and (ask.period or ask.history)) or paired
+                            or asks_about_time(query))
     if not result.failed and not result.empty:
         _keep_sides(result, query, conn=conn, tenant_id=tenant_id, names=memo["names"])
         _date_hits(result, conn=conn, tenant_id=tenant_id, now=now)
@@ -678,6 +686,9 @@ _ASK: contextvars.ContextVar[Any] = contextvars.ContextVar("kazma_recall_time_as
 _LISTING: contextvars.ContextVar[bool] = contextvars.ContextVar("kazma_recall_listing", default=False)
 #: Whether it asks how many there are, or their total (C5 22b).
 _GATHERING: contextvars.ContextVar[bool] = contextvars.ContextVar("kazma_recall_gathering", default=False)
+#: The events a question about their order or the time between them names
+#: (``question_shape.order_parts``, step 4), or None for any other question.
+_PARTS: contextvars.ContextVar[tuple[str, ...] | None] = contextvars.ContextVar("kazma_recall_parts", default=None)
 _IN_CONTEXT: contextvars.ContextVar[Any] = contextvars.ContextVar("kazma_recall_in_context", default=None)
 #: A question asking for every memory keeps candidates this many times
 #: further behind the best (its answers are many, not one).
@@ -2729,7 +2740,9 @@ def _by_event(ranked: list[RecallHit], rows: dict[str, Any], conn: sqlite3.Conne
     from kazma_core.memory.fact_days import event_day, metadata_of
 
     ask = _ASK.get()
-    every = _LISTING.get() or (ask is not None and ask.period)
+    # Every dated occasion of an event: for a list, a period, and a question
+    # about two events' order or the time between them (step 4).
+    every = _LISTING.get() or (ask is not None and ask.period) or _PARTS.get() is not None
     out: list[RecallHit] = []
     others: list[list[RecallHit]] = []
     for hit in ranked:
@@ -3512,10 +3525,18 @@ def _rank_by_evidence(
     # the fact kinds' told set, Gulf 18 -> 19 of 70).
     asked = "" if kind == "belief" else query
     people = _asked_names()
+    # A question about two events (step 4): a memory holding one event's
+    # words whole holds that part of the question whole -- each part's words
+    # counted on their own, the better of the whole and its parts. The floor
+    # and the gap are unchanged; a fact keeps its own reading of the words.
+    parts = [] if kind == "belief" else [
+        held for part in (_PARTS.get() or ()) if (held := _without_time_words(content_terms(part, digits=True)))]
     scored: list[tuple[_Candidate, float, float, float]] = []
     for cand in candidates:
         lift = (cand.similarity - background) if cand.similarity is not None else 0.0
         cov = coverage(terms, cand.text, digits=True, asked=asked, names=people)
+        for part in parts:
+            cov = max(cov, coverage(part, cand.text, digits=True, asked=asked, names=people))
         scored.append((cand, lift + cov_weight * cov, lift, cov))
     passing = [row for row in scored if row[1] >= floor]
     best = max((row[1] for row in passing), default=None)

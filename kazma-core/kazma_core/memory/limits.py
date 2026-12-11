@@ -50,6 +50,7 @@ __all__ = [
     "LEGACY_SUMMARY_CUT",
     "LEGACY_TEXT_CUT",
     "LIST_LIMIT",
+    "ORDER_LIMIT",
     "LIST_PAGE",
     "LIST_SHOW_ANSWER",
     "LIST_SHOW_ONE",
@@ -173,6 +174,10 @@ RECALL_KEEP_OPENING = 120
 #: facts and turns, each in a shorter line, and says that ``memory_list``
 #: lists the rest.
 LIST_LIMIT = 12
+#: A question about two events' order or the time between them
+#: (``question_shape.asks_order_or_span``, 2026-12): recall shows up to this
+#: many of each kind, so every occasion of both events can be there.
+ORDER_LIMIT = 8
 LIST_SHOW_QUESTION = 120
 LIST_SHOW_ANSWER = 160
 LIST_SHOW_ONE = 240

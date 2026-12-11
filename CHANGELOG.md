@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Memory recall: "which came first" and "how many days between" find both events (2026-12-11)
+
+- A question about two events' order or the time between them, in English, Gulf or MSA ("Did I renew the passport before or after booking the flight?", "كم يوم بين موعد الأسنان وسفرة دبي؟"), counts each event's words on its own, so the memory of each event is found even when it holds only half the question's words; it shows up to eight memories, every dated time an event happened, oldest first. "Between you and me" and "first of all" read as before.
+- Measured: no ordinary block changed; the dev set's 15 such questions 137 -> 138 on the cheap reader in two runs, the strong reader unchanged within its noise; the Arabic parallel set's time questions in Gulf 69 -> 73 %, English 77 -> 79 %, MSA unchanged.
+
 ## Memory recall: a question about time reads its memories oldest first (2026-12-11)
 
 - A question that asks when, how long ago, how many days, before or after, first or last time, in English, Gulf or MSA, now shows the conversations recall kept oldest first; which ones are kept and how much of each is shown stay as before, so no block grows. Every other question keeps the best match first.

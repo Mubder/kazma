@@ -53,3 +53,26 @@
   loss on the questions it touches is past the noise measured on the
   questions it does not (about 1 in 118). The switch is for measurement
   noise, not price.
+- **A question about two events finds both** (2026-12, the consult's step
+  4). "How many days between my dentist visit and the Dubai trip?" scored
+  each memory by the share of the WHOLE question's words: the dentist's turn
+  held half, the trip's the other half, and one under the floor was left
+  out. `question_shape.asks_order_or_span` reads which came first, before or
+  after, in what order and how many days / months between -- English, Gulf
+  and MSA as twins; "between you and me" / "بيني وبينك", "first of all" and
+  "من أول" (from the first) ask neither -- and `order_parts` the events it
+  names ("بين X وY" with the "و" joined to Y). Such a question: each
+  event's words are counted on their own, a memory taking the better of the
+  whole and its parts (turns and summaries; a fact keeps its own reading;
+  the floor and the gap unchanged); up to `limits.ORDER_LIMIT` (8) of each
+  kind; every dated occasion of an event (`_by_event`); oldest first (it is
+  a time question). Measured: product measures byte-identical; the parallel
+  set's time questions English 76.9 -> 78.8 %, Gulf 69.2 -> 73.1 %, MSA
+  71.2 % unchanged (its misses are lost by meaning, step 6's); dev (15
+  questions read so) gemini-2.5-flash-lite 137 -> 138 in two runs with no
+  flip (+2 -1), gemini-3.8-flash 152/154 -> 154/153, nothing moved the same
+  way in both. Left: "what is the order of ..." / "ما هو ترتيب" is not read
+  (two dev questions; measured with the step, so added only with a run of
+  its own). Gate: `tests/test_recall_two_events.py` (twins true and false in
+  all three ways; the parts; both events found through real recall in
+  English and Arabic, the shape unread as the control).
