@@ -1052,6 +1052,31 @@
     return false;
   }
 
+  /** The plan step running now: the key (`id`, else `n`) of the latest plan
+   *  part's running step, or ''. A tool records it when it starts, so the
+   *  plan outline can fold each tool under the step that called it (the
+   *  owner's long-task steps, option B, 10 Dec). Mirrors
+   *  turn_document.py:running_plan_step. */
+  function runningPlanStep(parts) {
+    parts = parts || [];
+    for (var i = parts.length - 1; i >= 0; i--) {
+      var p = parts[i];
+      if (!p || p.type !== 'plan' || !Array.isArray(p.steps)) continue;
+      for (var j = 0; j < p.steps.length; j++) {
+        var s = p.steps[j] || {};
+        if (s.status === 'running') return planStepKey(s);
+      }
+      return '';
+    }
+    return '';
+  }
+
+  /** A plan step's key: its id, else its number. */
+  function planStepKey(step) {
+    if (!step) return '';
+    return String(step.id || '') || (step.n != null ? String(step.n) : '');
+  }
+
   function eventToParts(ev) {
     var type = String((ev && ev.type) || '');
     var step = (ev && ev.step) || {};
@@ -1624,6 +1649,10 @@
         next.narrationLive = '';
         next.liveAck = 0;
       }
+      if (toolish && !extra[0].step && !hasPart(next, extra[0])) {
+        var runningStep = runningPlanStep(next.parts);
+        if (runningStep) extra[0].step = runningStep;
+      }
       next.parts = toolish
         ? replaceToolPart(next.parts, extra[0])
         : mergeParts(next.parts, extra);
@@ -1723,9 +1752,44 @@
   /** The plan card. *words* supplies the catalog strings (title, count, status, waiting).
    *  *blockDir* is KazmaBidi.blockDir. Each step title sits in its own direction.
    *  The status word is the visible label at the row's end; the mark shares its colour. */
-  function planCardHtml(part, words, blockDir) {
+  function _planToolsHtml(tools, words, blockDir) {
+    var html = '<ul class="task-plan-tools">';
+    for (var t = 0; t < tools.length; t++) {
+      var tool = tools[t] || {};
+      var state = String(tool.state || 'done');
+      var mark = (state === 'running' || state === 'pending') ? 'run'
+        : ((state === 'failed' || state === 'error') ? 'bad' : 'ok');
+      var name = String(tool.name || 'tool');
+      var label = typeof words.toolName === 'function' ? String(words.toolName(name) || name) : name;
+      var summary = String(tool.summary || '').split('\n')[0].slice(0, 160);
+      var sdir = 'auto';
+      if (summary && typeof blockDir === 'function') {
+        var sd = String(blockDir(summary) || '');
+        if (sd === 'ltr' || sd === 'rtl') sdir = sd;
+      }
+      html += '<li class="task-plan-tool" data-state="' + _esc(mark) + '">'
+        + '<span class="task-plan-tool-mark" data-mark="' + _esc(mark) + '" aria-hidden="true">'
+        + (mark === 'run' ? '<span class="task-plan-spin"></span>' : (mark === 'bad' ? '\u2715' : '\u2713'))
+        + '</span><span class="task-plan-tool-name" translate="no">' + _esc(label) + '</span>'
+        + (summary ? '<bdi class="task-plan-tool-summary" dir="' + sdir + '" translate="no">' + _esc(summary) + '</bdi>' : '')
+        + '</li>';
+    }
+    return html + '</ul>';
+  }
+
+  /** The plan card. *words* supplies the catalog strings (title, count, status, waiting,
+   *  toolName, tools). *tools*: the turn's tool parts; each that recorded its step
+   *  (`step`) folds under that step -- the outline (option B, owner 10 Dec): the
+   *  running step is open, a finished step folds to one line with its tool count. */
+  function planCardHtml(part, words, blockDir, tools) {
     words = words || {};
     var steps = (part && part.steps) || [];
+    var byStep = {};
+    (tools || []).forEach(function (tp) {
+      if (!tp || tp.type !== 'tool' || !tp.step || String(tp.name || '') === 'task_plan') return;
+      var k = String(tp.step);
+      (byStep[k] = byStep[k] || []).push(tp);
+    });
     var heading = String(words.title || '');
     if (typeof words.count === 'function') {
       var counted = String(words.count(steps.length) || '');
@@ -1746,10 +1810,21 @@
       if (root.KazmaFormat && typeof root.KazmaFormat.number === 'function') {
         try { n = root.KazmaFormat.number(s.n); } catch (eN) { n = s.n; }
       }
-      html += '<li class="task-plan-step" data-status="' + _esc(status) + '">'
-        + _planMark(status)
+      var line = _planMark(status)
         + '<span class="task-plan-line"><bdi dir="' + dir + '">' + _esc(n) + '. ' + _esc(title) + '</bdi></span>'
-        + '<span class="task-plan-status ' + _planTone(status) + '" translate="yes">' + _esc(word) + '</span></li>';
+        + '<span class="task-plan-status ' + _planTone(status) + '" translate="yes">' + _esc(word) + '</span>';
+      var stepTools = byStep[planStepKey(s)] || [];
+      if (!stepTools.length) {
+        html += '<li class="task-plan-step" data-status="' + _esc(status) + '">' + line + '</li>';
+        continue;
+      }
+      var counted2 = typeof words.tools === 'function' ? String(words.tools(stepTools.length) || '') : '';
+      var openIt = status === 'running' || status === 'pending';
+      html += '<li class="task-plan-step has-tools" data-status="' + _esc(status) + '">'
+        + '<details class="task-plan-fold" data-step="' + _esc(planStepKey(s)) + '"' + (openIt ? ' open' : '') + '>'
+        + '<summary class="task-plan-fold-line">' + line
+        + (counted2 ? '<span class="task-plan-tool-count" translate="yes">' + _esc(counted2) + '</span>' : '')
+        + '</summary>' + _planToolsHtml(stepTools, words, blockDir) + '</details></li>';
     }
     html += '</ul>';
     if (part && part.waiting) {
@@ -1791,5 +1866,7 @@
     hydrateMessage: hydrateMessage,
     replaceToolPart: replaceToolPart,
     planCardHtml: planCardHtml,
+    runningPlanStep: runningPlanStep,
+    planStepKey: planStepKey,
   };
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

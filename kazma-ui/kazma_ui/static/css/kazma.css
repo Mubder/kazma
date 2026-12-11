@@ -3590,6 +3590,61 @@ textarea {
 }
 .task-plan-step[data-status="pending"] .task-plan-line { color: var(--text-muted); }
 .task-plan-line { min-width: 0; flex: 1 1 auto; }
+/* The outline (long-task steps, option B, owner 10 Dec): each tool folds
+   under the step that called it, in thin 22 px rows; a finished step folds
+   to one line with its tool count, the running one is open. */
+.task-plan-step.has-tools { display: block; }
+.task-plan-fold > summary { list-style: none; cursor: pointer; }
+.task-plan-fold > summary::-webkit-details-marker { display: none; }
+.task-plan-fold-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+}
+.task-plan-fold-line:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.task-plan-tool-count {
+  flex: none;
+  align-self: center;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.task-plan-tools {
+  list-style: none;
+  margin: 2px 0 4px;
+  padding: 0;
+  padding-inline-start: 22px;
+  border-inline-start: 1px solid var(--border-subtle);
+  margin-inline-start: 6px;
+}
+.task-plan-tool {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  min-width: 0;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+.task-plan-tool-mark {
+  flex: none;
+  width: 12px;
+  display: inline-flex;
+  justify-content: center;
+  font-size: 0.72rem;
+}
+.task-plan-tool-mark[data-mark="ok"] { color: var(--success); }
+.task-plan-tool-mark[data-mark="bad"] { color: var(--danger); }
+.task-plan-tool-mark[data-mark="run"] { color: var(--accent); }
+.task-plan-tool-mark .task-plan-spin { width: 9px; height: 9px; border-width: 1.5px; }
+.task-plan-tool-name { flex: none; font-weight: 600; }
+.task-plan-tool-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
 .task-plan-spin {
   display: inline-block;
   width: 12px;

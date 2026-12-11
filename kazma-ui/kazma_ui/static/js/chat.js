@@ -9491,6 +9491,10 @@
       },
       waiting: ti('plan_waiting', 'Waiting'),
       status: _planStatusWord,
+      toolName: _friendlyToolName,
+      tools: function (n) {
+        return tiCount('count_tools', n, '{n} tool', '{n} tools');
+      },
     };
   }
 
@@ -9509,7 +9513,17 @@
     if (!TD || typeof TD.planCardHtml !== 'function' || !part) return null;
     var el = document.createElement('section');
     el.className = 'task-plan-card';
-    el.innerHTML = TD.planCardHtml(part, _planWords(), _planDir);
+    el.innerHTML = TD.planCardHtml(part, _planWords(), _planDir, (doc && doc.parts) || []);
+    // A step the reader opened or folded keeps that state when the card is
+    // painted again (the turn is live: the card repaints with every tool).
+    // Only the reader's own click counts: a repaint's open is not a choice.
+    el.addEventListener('click', function (e) {
+      var sum = e.target && e.target.closest && e.target.closest('summary.task-plan-fold-line');
+      var d = sum && sum.parentElement;
+      if (!d) return;
+      el._kzFold = el._kzFold || {};
+      el._kzFold[d.getAttribute('data-step') || ''] = !d.open;
+    });
     return el;
   }
 
@@ -9517,8 +9531,15 @@
     var TD = window.KazmaTurnDocument;
     var part = _planOfDoc(doc);
     if (!el || !TD || typeof TD.planCardHtml !== 'function' || !part) return;
-    var html = TD.planCardHtml(part, _planWords(), _planDir);
-    if (el.innerHTML !== html) el.innerHTML = html;
+    var html = TD.planCardHtml(part, _planWords(), _planDir, (doc && doc.parts) || []);
+    if (el._kzPlanHtml === html) return;
+    el._kzPlanHtml = html;
+    el.innerHTML = html;
+    var chosen = el._kzFold || {};
+    Array.prototype.forEach.call(el.querySelectorAll('details.task-plan-fold'), function (d) {
+      var k = d.getAttribute('data-step') || '';
+      if (Object.prototype.hasOwnProperty.call(chosen, k)) d.open = chosen[k];
+    });
   }
 
   function _paintNarration(el, part) {

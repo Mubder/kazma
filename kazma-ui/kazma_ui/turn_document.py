@@ -84,6 +84,33 @@ def tool_rank(state: str | None) -> int:
     return 0 if s in ("running", "pending", "") else 1
 
 
+def plan_step_key(step: dict[str, Any] | None) -> str:
+    """A plan step's key: its id, else its number."""
+    if not isinstance(step, dict):
+        return ""
+    sid = str(step.get("id") or "")
+    if sid:
+        return sid
+    return "" if step.get("n") is None else str(step.get("n"))
+
+
+def running_plan_step(parts: list[dict[str, Any]] | None) -> str:
+    """The key of the latest plan part's running step, or ''.
+
+    A tool records it when it starts, so the plan outline folds each tool
+    under the step that called it (the owner's long-task steps, option B,
+    10 Dec). Mirrors ``turn_document.js:runningPlanStep``.
+    """
+    for part in reversed(parts or []):
+        if not isinstance(part, dict) or part.get("type") != "plan":
+            continue
+        for step in part.get("steps") or []:
+            if isinstance(step, dict) and step.get("status") == "running":
+                return plan_step_key(step)
+        return ""
+    return ""
+
+
 def tool_call_id_of(part: dict[str, Any] | None) -> str:
     """The tool call this part belongs to, as the graph named it."""
     if not isinstance(part, dict):

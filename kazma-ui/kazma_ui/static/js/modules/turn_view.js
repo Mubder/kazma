@@ -226,6 +226,16 @@
     // replace its part, so the slot stays put.
     var planShown = !!(has.plan && planPart(parts));
     if (planShown) plan.push({ key: 'plan', kind: 'plan', part: planPart(parts) });
+    // Option B (owner, 10 Dec): a tool that recorded its plan step folds
+    // under that step in the plan outline, not in the flow.
+    var foldedSteps = {};
+    if (planShown) {
+      var shownSteps = planPart(parts).steps || [];
+      for (var si = 0; si < shownSteps.length; si++) {
+        var sk = (TD && typeof TD.planStepKey === 'function') ? TD.planStepKey(shownSteps[si]) : '';
+        if (sk) foldedSteps[sk] = 1;
+      }
+    }
     // ── The flow, in event order ───────────────────────────────────────
     //
     // Text stays where it streamed. A tool is a row at the moment it ran.
@@ -266,6 +276,7 @@
         // The plan card is the view of a task_plan call; a row for it
         // would say the same thing twice. Without a card the row stays.
         if (planShown && String(fp.name || '') === 'task_plan') continue;
+        if (fp.step && foldedSteps[String(fp.step)]) continue;
         flow.push({ key: flowKey(fp), kind: 'tool', part: fp });
         continue;
       }

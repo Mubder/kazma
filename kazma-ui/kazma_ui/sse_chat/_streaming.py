@@ -382,7 +382,7 @@ class DurablePresentation:
 
     def _place(self, flow: list[dict[str, Any]], part: dict[str, Any]) -> None:
         """Put *part* in *flow*: a tool call updates its own row."""
-        from kazma_ui.turn_document import merge_tool_part, tool_call_id_of
+        from kazma_ui.turn_document import merge_tool_part, running_plan_step, tool_call_id_of
 
         if part.get("type") == "tool":
             call_id = tool_call_id_of(part)
@@ -391,6 +391,11 @@ class DurablePresentation:
                     if old.get("type") == "tool" and tool_call_id_of(old) == call_id:
                         flow[i] = merge_tool_part(old, part)
                         return
+            # A new call records the plan step running now (option B).
+            step = part.get("step") or running_plan_step(flow)
+            if step:
+                flow.append({**part, "step": step})
+                return
         if part.get("type") == "thinking":
             segment = str(part.get("segment") or "")
             for i, old in enumerate(flow):
