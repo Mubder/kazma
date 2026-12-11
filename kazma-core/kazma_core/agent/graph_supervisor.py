@@ -1825,6 +1825,12 @@ async def supervisor_node(
             _active_task_ledger, _durable_steers = await asyncio.to_thread(_load_and_drain_task)
             for _st in _durable_steers:
                 messages.append({"role": "user", "content": soft_steer_note(_st)})
+            if _active_task_ledger is not None:
+                # The task is this turn's: its end is said in this turn's
+                # answer, and in no later one (agent/turn_tasks.py).
+                from kazma_core.agent.turn_tasks import KEY as _TURN_TASKS, with_live
+
+                breaker_reset = {**breaker_reset, _TURN_TASKS: with_live(state, _active_task_ledger.task_id)}
 
         # Soft steer: for non-task threads, drain the in-memory queue. Task
         # threads use the durable steer_inbox column drained above.

@@ -210,10 +210,14 @@ class _LoopingModel:
         self.most = most
         self.started = asyncio.Event()
         self.go_on = asyncio.Event()
+        #: Makes the turn's task, as its first step does (``task_plan``).
+        self.plan: Callable[[], Any] | None = None
 
     async def ainvoke(self, state: Any, cfg: dict[str, Any]) -> dict[str, Any]:
         from kazma_core.agent.tool_registry import get_tool_registry
 
+        if self.plan is not None:
+            await asyncio.to_thread(self.plan)
         while len(self.results) < self.most:
             result = await get_tool_registry().execute("file_read", {"path": "notes.txt"})
             self.results.append(result)
@@ -252,7 +256,10 @@ async def _turn_then(world: SimpleNamespace, change: Callable[[], Any], *, liste
     from kazma_ui.active_turns import register_turn, unregister_turn
 
     thread = f"t-dep-{uuid4().hex[:10]}"
-    await asyncio.to_thread(_runtime_task, world, thread)
+    # The task is made inside its turn: a record left running before a new
+    # turn opens is a task whose turn is gone, and the turn ends it
+    # (task_liveness).
+    model.plan = lambda: _runtime_task(world, thread)
     stop = None
     if listen:
         from kazma_core.spaces import departure_ends

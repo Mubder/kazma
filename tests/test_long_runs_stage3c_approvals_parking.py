@@ -257,11 +257,16 @@ async def test_drive_turn_parks_on_interrupt_stops_active_s_and_resumes_from_ano
     store = tl.reset_ledger_store(tmp_path / "task_ledgers.db")
 
     tid = "t-cross-mouth-1"
-    led = store.get_or_create(tid)
-    led.task_id = "task-cm-1"
-    led.task_state = "running"
-    led.origin = {"platform": "web", "chat": tid}
-    store.save(led)
+
+    def _task_starts() -> None:
+        # The task is made inside its turn (task_plan, in the real graph): a
+        # record left running before a new turn is a task whose turn is gone,
+        # and the new turn ends it (task_liveness).
+        led = store.get_or_create(tid)
+        led.task_id = "task-cm-1"
+        led.task_state = "running"
+        led.origin = {"platform": "web", "chat": tid}
+        store.save(led)
 
     class _InterruptThenFinishGraph:
         def __init__(self) -> None:
@@ -270,6 +275,7 @@ async def test_drive_turn_parks_on_interrupt_stops_active_s_and_resumes_from_ano
         async def ainvoke(self, inp: Any, cfg: dict[str, Any]) -> dict[str, Any]:
             self.calls += 1
             if self.calls == 1:
+                _task_starts()
                 return {"__interrupt__": [{"interrupt_id": "gate-cm-1", "tool": "shell_exec"}]}
             return {"messages": [{"role": "assistant", "content": "Resumed and finished."}]}
 

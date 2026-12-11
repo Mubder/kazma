@@ -75,6 +75,13 @@ def frame_for(thread_id: str, *, since: float | None = None) -> dict[str, Any] |
     task that finished in the turn is no longer active, so its last change
     (the final step done) never reached the card, which kept showing that
     step running (live burn-in, 2026-12-09). A turn passes its start.
+
+    A task that ended -- done, stopped, failed -- is shown only when it
+    changed at or after *since*: a stopped task's record stays the chat's
+    active one, and its card came back at the end of every later turn
+    (2026-12). With no *since*, only a task still running or waiting. A task
+    ended because no turn drove it any more is never shown
+    (``task_liveness.TURN_GONE``).
     """
     from kazma_core.agent.task_runtime_config import task_runtime_enabled
 
@@ -84,11 +91,19 @@ def frame_for(thread_id: str, *, since: float | None = None) -> dict[str, Any] |
 
     store = get_ledger_store()
     led = store.active_for(thread_id)
+    if led is not None and led.task_state not in ("running", "waiting"):
+        led = None                        # ended: only as the history below allows
     if led is None and since is not None:
         latest = next(iter(store.history(thread_id, limit=1)), None)
         if latest is not None and float(latest.updated_at or 0.0) >= float(since):
             led = latest
     if led is None or not led.task_id:
+        return None
+    from kazma_core.agent.task_liveness import TURN_GONE
+
+    if led.task_state == "stopped" and led.stop_reason == TURN_GONE:
+        # Ended because its turn was gone: no turn of its own is left to
+        # show its card, and the answer of the turn that ended it says so.
         return None
     steps = _steps_of(led)
     if not steps:

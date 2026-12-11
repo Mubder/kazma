@@ -663,9 +663,14 @@ async def test_stopped_replaces_done_unpriced_on_done_and_synthesis_strictness(t
         led_stop.steps = [LedgerStep(text="Step 1", status="running", id="s1", kind="read")]
         store.save(led_stop)
 
+        # The task ran in this turn (turn_tasks): its summary is this turn's
+        # to say. A later turn keeps its own answer
+        # (tests/test_stopped_task_said_once.py).
         out_stop = await respond_node(
             {
                 "thread_id": "t-m10-stop",
+                "turn_uid": "turn-m10-stop",
+                "turn_tasks": {"turn": "turn-m10-stop", "live": ["task-stop"], "ended": []},
                 "messages": [
                     {"role": "user", "content": "Finish the audit"},
                     {"role": "assistant", "content": "All done! Everything is complete."},
@@ -690,6 +695,8 @@ async def test_stopped_replaces_done_unpriced_on_done_and_synthesis_strictness(t
         out_done = await respond_node(
             {
                 "thread_id": "t-m10-done",
+                "turn_uid": "turn-m10-done",
+                "turn_tasks": {"turn": "turn-m10-done", "live": ["task-done"], "ended": []},
                 "messages": [
                     {"role": "user", "content": "Summarize"},
                     {"role": "assistant", "content": "Here is the final report."},
