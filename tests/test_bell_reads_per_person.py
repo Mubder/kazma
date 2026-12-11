@@ -47,6 +47,8 @@ OWN_STATE: dict[tuple[str, str], str] = {
     ("POST", "/api/alerts/read"): "notification_reads: the owner's under READ_KEY, every other "
     "account's under READ_BY_KEY[account]",
     ("POST", "/api/account/notices/seen"): "people.notices_for: each account's own notices in the identity store",
+    ("POST", "/api/account/photo"): "spaces.photos: one file per account, named by a hash of its id",
+    ("DELETE", "/api/account/photo"): "spaces.photos: the caller's own file only",
     ("PUT", "/api/nav-menu"): "nav_menu: each account's own arrangement",
     ("PUT", "/api/settings/account/password"): "the signed-in local user's own password",
     ("POST", "/api/push/subscribe"): "push: each subscription records the account that made it",

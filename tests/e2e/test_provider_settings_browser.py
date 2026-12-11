@@ -338,7 +338,9 @@ def test_stage_two_to_four_in_a_browser(kazma) -> None:
             picker.locator("option[value='fakeserver:fake-two']").wait_for(state="attached", timeout=30000)
             pg.wait_for_function(
                 f"document.querySelector('#model-selector').value === 'fakeserver:{MODEL}'", timeout=15000)
-            picker.select_option("fakeserver:fake-two")
+            # The picker's menu (UI note 3): the button, then the model.
+            pg.locator("#model-picker-btn").click()
+            pg.locator(".model-picker-item[data-ref='fakeserver:fake-two']").click()
             active = httpx.get(f"{base}/api/provider/active", timeout=10).json()
             assert active["model"] == MODEL, "the chat's picker changed the install's default"
             pg.locator(".header-new-chat").click()  # the one New Chat (owner, 10 Dec)

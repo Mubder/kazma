@@ -485,16 +485,8 @@ html[data-theme="light"] { color-scheme: only light; }
   max-width: 280px;
   min-width: 0;
 }
-/* The select behind the picker button: kept, out of sight. */
-.composer-model-select.is-backing {
-  position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
-  padding: 0;
-  border: 0;
-  opacity: 0;
-  pointer-events: none;
-}
+/* The select behind the picker button: kept, never drawn. */
+.composer-model-select.is-backing { display: none; }
 .model-picker { position: relative; min-width: 0; }
 .model-picker-btn {
   display: inline-flex;

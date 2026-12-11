@@ -31,6 +31,10 @@ from tests.test_person_colours import SARA, _add_account, _as, _sara_is_local, _
 GPS_TAG = 0x8825
 
 
+def _has_photo(account_id: str) -> bool:
+    return photos.photo_path(account_id).is_file()
+
+
 def _picture(fmt: str = "JPEG", size: tuple[int, int] = (640, 400), gps: bool = True) -> bytes:
     image = Image.new("RGB", size, (200, 40, 40))
     out = io.BytesIO()
@@ -66,10 +70,10 @@ def test_a_photo_is_kept_as_a_small_square_without_its_details(fmt: str) -> None
         with Image.open(photos.photo_path(who)) as kept:
             assert kept.format == "WEBP" and kept.size == (photos.SIZE, photos.SIZE)
             assert not kept.getexif() and "exif" not in kept.info and "icc_profile" not in kept.info
-        assert photos.has_photo(who) and photos.photo_version(who)
+        assert _has_photo(who) and photos.photo_version(who)
     finally:
         photos.remove_photo(who)
-    assert not photos.has_photo(who) and photos.photo_version(who) == ""
+    assert not _has_photo(who) and photos.photo_version(who) == ""
     assert photos.remove_photo(who) is False
 
 
@@ -82,7 +86,7 @@ def test_what_is_not_a_photo_is_refused(raw: bytes, code: str) -> None:
     with pytest.raises(photos.PhotoRefused) as refused:
         photos.save_photo("pphoto-x", raw)
     assert refused.value.code == code
-    assert not photos.has_photo("pphoto-x")
+    assert not _has_photo("pphoto-x")
 
 
 def test_a_gif_a_big_file_and_a_huge_picture_are_refused(monkeypatch) -> None:
@@ -98,7 +102,7 @@ def test_a_gif_a_big_file_and_a_huge_picture_are_refused(monkeypatch) -> None:
     with pytest.raises(photos.PhotoRefused) as huge:
         photos.save_photo("pphoto-x", _picture("PNG", (20, 20)))
     assert huge.value.code == "photo_too_large"
-    assert not photos.has_photo("pphoto-x")
+    assert not _has_photo("pphoto-x")
 
 
 def test_an_account_id_never_becomes_a_path() -> None:
@@ -179,7 +183,7 @@ def test_upload_serve_and_remove_through_the_routes(client, fresh, monkeypatch) 
         assert client.get("/api/account/photos/pnobody").status_code == 404
         # Omar cannot remove Sara's photo: his DELETE is his own.
         client.delete("/api/account/photo")
-        assert photos.has_photo("psara")
+        assert _has_photo("psara")
 
         _as(monkeypatch, SARA)
         assert client.delete("/api/account/photo").json() == {"ok": True, "photo": False, "version": ""}
@@ -210,6 +214,6 @@ def test_a_deleted_person_s_photo_goes_and_their_space_s_export_carries_it(fresh
             assert "photo.webp" in zipped.namelist()
         assert manifest["files"] >= 1
         people.delete_person(person["id"], by=OWNER_ACCOUNT_ID)
-        assert not photos.has_photo(person["id"])
+        assert not _has_photo(person["id"])
     finally:
         photos.remove_photo(person["id"])

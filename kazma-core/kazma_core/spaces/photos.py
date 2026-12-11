@@ -33,7 +33,6 @@ __all__ = [
     "PHOTO_DIR_NAME",
     "PhotoRefused",
     "SIZE",
-    "has_photo",
     "may_see",
     "photo_path",
     "photo_version",
@@ -72,10 +71,6 @@ def photo_path(account_id: str) -> Path:
     """Where *account_id*'s photo is kept (it may not exist)."""
     digest = hashlib.sha256(str(account_id).encode("utf-8")).hexdigest()[:32]
     return _dir() / f"{digest}.webp"
-
-
-def has_photo(account_id: str) -> bool:
-    return bool(account_id) and photo_path(account_id).is_file()
 
 
 def photo_version(account_id: str) -> str:
