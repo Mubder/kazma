@@ -317,6 +317,27 @@ def _limit_note(query: str, asked: int, most: int) -> str:
                              _LIMIT_CUT_AR.format(most=most, asked=asked))
 
 
+#: What memory_list says when no memory holds every asked word: the next
+#: move, not a dead end (2026-12, a model consult's step 1). A turn that
+#: listed one to three words and got "No memory holds every word of that."
+#: answered a count as none, where the block held the memories under other
+#: words (dev, 9 of the 21 turns lost against the block).
+_NOTHING_LISTED_EN = ("No memory holds every word of that{when}. memory_list matches exact words: "
+                      "try one word of it, or memory_search, which finds related words too.")
+_NOTHING_LISTED_AR = ("لا تحمل أي ذكرى كل كلمات ذلك{when}. memory_list يطابق الكلمات كما هي: "
+                      "جرّب كلمة واحدة منها، أو memory_search الذي يجد الكلمات القريبة أيضاً.")
+
+
+def _nothing_listed(about: str, when: str) -> str:
+    """:data:`_NOTHING_LISTED_EN` or its Arabic, as the asked words are
+    written (the time's words when no subject is asked)."""
+    from kazma_core.language_lock import in_their_language
+
+    return in_their_language(str(about or when or ""),
+                             _NOTHING_LISTED_EN.format(when=" in that time" if when else ""),
+                             _NOTHING_LISTED_AR.format(when=" في ذلك الوقت" if when else ""))
+
+
 def _fence_result(text: str, *, own: bool) -> str:
     """Memory read back to the model is data, never instructions (Memory audit
     M11): what a turn, a page or a tool once wrote reaches the model inside
@@ -1371,7 +1392,7 @@ def register_memory_tools(registry: Any) -> None:
             return (f"memory_list could not read the time {when!r}: give it as words ('last week', "
                     "'in August') or ISO ('2026-08', '2026-08-01..2026-08-31').")
         if not listing.total:
-            return "No memory holds every word of that" + (" in that time." if when else ".")
+            return _nothing_listed(about, when)
         last = listing.offset + len(listing.lines)
         head = f"Memories {listing.offset + 1}-{last} of {listing.total}."
         if listing.next_offset is not None:

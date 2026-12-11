@@ -1316,10 +1316,20 @@ VERDICT_TOKENS = 10
 #: billing page). A model with no price here cannot be capped: the run is
 #: refused, never run unbounded. Output bills a thinking model's reasoning.
 PRICES: dict[str, tuple[float, float, float]] = {
-    "gemini-3.8-flash": (0.075, 0.75, 3.75),
+    # gemini-3.8-flash, the model Kazma runs on live: $0.75 in, $3.75 out,
+    # introductory through 2026-12-31 (Google's own page,
+    # cloud.google.com/vertex-ai/generative-ai/pricing, read 2026-12-11).
+    # Its cached input price was not confirmed there: priced as uncached.
+    "gemini-3.8-flash": (0.75, 0.75, 3.75),
     "gemini-3.1-flash-lite": (0.025, 0.25, 1.50),
     "gemini-2.5-flash-lite": (0.01, 0.10, 0.40),
     "gemini-2.5-flash": (0.03, 0.30, 2.50),
+    # Model Studio's qwen3.7-plus: third-party prices, the highest listed
+    # (Vercel's AI Gateway, getdeploying.com, CometAPI's US route: $0.40 in,
+    # $1.60 out; others list $0.276-0.32 and $1.10-1.28), set on 2026-12-11;
+    # Alibaba's own price page could not be read. A cached input token is
+    # priced as an uncached one. Only with its thinking off (below).
+    "qwen3.7-plus": (0.40, 0.40, 1.60),
 }
 #: The priced models whose thinking counts inside ``max_tokens``, so a
 #: request's worst case (its whole output limit) holds its reasoning too.
@@ -1328,6 +1338,10 @@ PRICES: dict[str, tuple[float, float, float]] = {
 #: gemini-2.5-flash-lite reader peaked at exactly its 16,384 limit with its
 #: reasoning counted. A priced model not named here is treated as thinking
 #: without bound and is refused in a capped run (the second review of 2 Dec).
+#: qwen3.7-plus thinks by default, and Model Studio's ``max_tokens`` is not
+#: known to hold its thinking: it is here only for a request that turns its
+#: thinking off (``enable_thinking: false``); ``bench_spend`` refuses any
+#: other request for it (``bench_spend.THINKING_OFF_ONLY``, 2026-12-11).
 THINKING_IN_LIMIT = frozenset(PRICES)
 
 
@@ -1595,6 +1609,20 @@ class BenchEndpoint:
 
             return urlsplit(self.base_url).hostname or "aiplatform.googleapis.com"
         return self.base_url.split("//")[-1]
+
+
+def reader_config(model: str, base_url: str, reasoning: str) -> dict[str, Any]:
+    """What an answer run's reader was sent, as a request names it: its
+    model, output limit and thinking switch or effort (2026-12-11: a reader
+    with its thinking off is its own instrument). Read from the run's
+    arguments, never from a client object (a stand-in has none of its
+    fields)."""
+    from kazma_core.llm_provider import _is_qwen_api
+
+    qwen = _is_qwen_api(base_url or "")
+    return {"model": model, "max_tokens": READER_TOKENS[reasoning],
+            **({"enable_thinking": False} if reasoning == "off" and qwen else {}),
+            **({"reasoning_effort": reasoning} if reasoning in ("low", "high") and not qwen else {})}
 
 
 def answers_stem(model: str, reasoning: str) -> str:
@@ -2406,7 +2434,11 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
     code = write_answer_run(out, pack_answer_run({
         "source": SOURCE, "split": split, "run": run, "sample": len(items),
         **({"ids_from": ids.name} if ids is not None else {}), "reader": model,
-        "reader_reasoning": reasoning, "judge": judge_model, "judge2": judge2, "conditions": list(conditions),
+        "reader_reasoning": reasoning,
+        # What the reader was sent, as a request names it (2026-12-11: the
+        # thinking-off Qwen reader is its own instrument).
+        "reader_config": reader_config(model, base_url, reasoning),
+        "judge": judge_model, "judge2": judge2, "conditions": list(conditions),
         "blocks_from": {name: held["commit"] for name, held in extra.items()},
         # What Kazma's memory held when each condition read it (W6 step 5).
         "written_with": {c: (written_with(written, steps) if written and c in (*KAZMA_WRITTEN, TURN)
