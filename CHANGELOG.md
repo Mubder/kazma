@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Memory recall: the block says only the rules it needs (2026-12-11)
+
+- The recall block's rules about a cut line ("not shown: memory_read(...)") and about a conversation's id are printed only when a kept line carries that note or a conversation is shown: an ordinary block with no cut line is 35-36 tokens smaller, one of facts alone 77-80. The lines are still chosen against every rule, so no block grows.
+- `memory_list` with nothing holding every asked word names the next move, in the asked words' language: try one word, or `memory_search`, which finds related words too.
+- Measured on the dev set: the block 135 of 200 before and after, the same answers. Rewording the list rule to name both tools was tried and reverted: Kazma's own turn lost 27 answers against the block (21 and 26 in two runs of the old rule). Cutting a "possibly related" line around the question's words raised MemoryAgentBench's answers in the block from 323 to 429 of 1,400, but on dev it gained 2 answers and lost 2, and was reverted.
+
 ## Chat page: the owner's UI notes of 9-10 December (2026-12-11)
 
 - "Show more" under "Memory used" did nothing (all six on one live page). One delegated listener on the chat messages now answers every "Show more"; a gate holds that each sits under it.
