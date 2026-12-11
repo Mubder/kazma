@@ -126,7 +126,10 @@ def test_the_admin_adds_resets_and_deletes_a_person(lang):
             panel.wait_for(state="visible", timeout=20000)
             export = theirs.locator("#space-data-export")
             export.wait_for(state="visible", timeout=20000)
-            assert panel.inner_text().count(NAME) == 1
+            # Their own space is called by the page's word, never by the name
+            # it was made with (2026-12, tests/test_own_space_reads_my_space.py).
+            assert panel.inner_text().count(NAME) == 0
+            assert _t("spaces.personal", lang) in panel.inner_text()
             assert not theirs.locator("#space-data-delete").is_visible()  # never shown
             # Sealed with a password they choose, typed twice into password fields.
             export.click()

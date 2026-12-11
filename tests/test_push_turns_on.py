@@ -144,9 +144,9 @@ def test_settings_says_each_state_in_both_languages() -> None:
 
 
 def test_control_the_route_of_before_never_turned_on(no_key) -> None:
-    from kazma_ui.push import get_vapid_public_key, push_available
+    from kazma_ui.push import _vapid_public_key, push_available
 
     # What the route answered before: no key, so not available, so no
     # browser subscribed, so no push was sent, so no key was ever made.
-    before = {"available": push_available(), "public_key": get_vapid_public_key()}
+    before = {"available": push_available(), "public_key": _vapid_public_key()}
     assert before == {"available": False, "public_key": ""}

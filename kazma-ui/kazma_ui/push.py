@@ -58,7 +58,6 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "push_available",
-    "get_vapid_public_key",
     "ensure_vapid_keys",
     "push_state",
     "subscribe",
@@ -101,10 +100,10 @@ def push_available() -> bool:
         import pywebpush  # noqa: F401
     except Exception:
         return False
-    return bool(get_vapid_public_key())
+    return bool(_vapid_public_key())
 
 
-def get_vapid_public_key() -> str:
+def _vapid_public_key() -> str:
     try:
         from kazma_core.config_store import get_config_store
 
@@ -133,7 +132,7 @@ def push_state() -> tuple[str, str]:
         import pywebpush  # noqa: F401
     except ImportError:
         return "not_installed", ""
-    key = get_vapid_public_key()
+    key = _vapid_public_key()
     if not key:
         made = ensure_vapid_keys()
         key = made[0] if made else ""
