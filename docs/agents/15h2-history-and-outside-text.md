@@ -22,7 +22,8 @@ episode is written: `remember_turn` asks `memory/outside_source.py`
 message on, never the conversation before it (the re-review's M-new1): a
 fenced tool result or user message, an image, a fetch call, and the turn's
 own recall note or Knowledge block (`OutsideText.noted`) -- and the episode
-keeps the kinds in `metadata_json["outside"]`. A steer note
+keeps the kinds in `metadata_json["outside"]`. A steer row (the note, or
+the web's stored "/steer" row: `steer.is_steer_row`, §15 I) or a steer note
 (`agent/steer.is_steer_note`) is part of the turn it steers: the turn starts
 at its last user message that is not one, and the stored question is the
 original with the steer's own words after it (`consolidator.extract_turn_texts`)

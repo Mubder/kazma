@@ -579,6 +579,30 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   turn's memory hands it the turn's id, every other episode insert is
   declared; the writers as they were before ids, and a planted insert, as
   the negative controls).
+- **A steer is part of the turn it steers, in every reader of stored rows**
+  (2026-12; `agent/steer.py` `is_steer_row`, `opens_turn`, `turn_forms`). A
+  chat app stores the graph's note ("[KAZMA STEER] ..."), the web its
+  "/steer ..." row (marked `steer`). Turn reconcile opened a turn on any user
+  row, so a chat app's steer was written as a turn of its own -- its words and
+  the turn's final answer, with NO turn id -- and a forget of the steered turn
+  by its id did not reach it; the past chats' excerpt showed a forgotten
+  steered turn's final answer under the steer's number. Now a steer row
+  neither opens nor closes a turn (`turn_reconcile._read_turns`,
+  `transcript_recall._without_turns` and `_chat_turns`,
+  `chat_history.said_since`, `outside_source._this_turn`,
+  `consolidator.extract_turn_texts`, `scripts/scan_old_sessions.py`); it is
+  still counted in the stored numbering (later turns keep their numbers), and
+  the steered turn keeps its own question. A turn from before ids is held and
+  hidden under every form a copy or a forget may name it by
+  (`steer.turn_forms`: the question, the question with the steers' words --
+  the live writer's since 2026-12-01 --, and each steer's note -- its
+  question before that), and the excerpt hides the turn whole when its row or
+  any steer of it matches. Gate: `tests/test_steer_rows_join_their_turn.py`
+  (each probe EN/AR, failing on the old readers: reconcile with ids and
+  before them, soft and hard, chat app and web; the excerpt; a moved chat;
+  the stamp; the old-session scan; every reader in the memory package and the
+  scripts that read stored chats that compares a row's role to "user" asks
+  the rule or is declared, the old splitter as the negative control).
 - **What the forgets by number left is found, counted and, on proof,
   repaired** (2026-12; `memory/old_turn_damage.py`, the maintenance entry
   "memory old turn damage", after "memory old file copies"). Before ids the

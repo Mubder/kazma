@@ -258,12 +258,11 @@ def _chat_turns(messages: list[dict[str, Any]],
     and what follows it, steer notes included. A turn's number is the one its
     episode is kept under -- *counts* (:func:`_user_counts`) at its last
     message, its steer notes counted -- or None when *counts* is not known."""
-    from kazma_core.agent.steer import is_steer_note
+    from kazma_core.agent.steer import opens_turn
 
     groups: list[list[int]] = []
     for i, message in enumerate(messages):
-        content = message.get("content")
-        if message.get("role") == "user" and not is_steer_note(str(content or "")) or not groups:
+        if opens_turn(message) or not groups:
             groups.append([])
         groups[-1].append(i)
     return [(counts[group[-1]] if counts else None, [messages[i] for i in group]) for group in groups]
@@ -622,9 +621,16 @@ def _without_turns(messages: str, forgotten: set[tuple[int, str]], uids: set[str
     differently, and hiding one turn too many is the side to err on.
     Messages that cannot be read are all left out -- which of them were
     forgotten cannot be told.
+
+    A steer is part of the turn it steers (``steer.opens_turn``, 2026-12):
+    the turn is left out, steers, final answer and all, when its own row or
+    any of its steers matches -- by number, by any form of its question
+    (``steer.turn_forms``), or by its id. A steer read as a turn of its own
+    showed a forgotten turn's final answer under the steer's number.
     """
     import json
 
+    from kazma_core.agent.steer import is_steer_row, opens_turn, turn_forms
     from kazma_core.agent.turn_identity import uid_of
     from kazma_core.memory.chat_history import normalize_message
     from kazma_core.memory.consolidator import message_text
@@ -637,17 +643,29 @@ def _without_turns(messages: str, forgotten: set[tuple[int, str]], uids: set[str
     if not isinstance(items, list):
         return ""
     numbers = {turn for turn, _sha in forgotten}
+    # The chat's turns: each opening row with its steers and replies.
+    groups: list[list[Any]] = []
+    for item in items:
+        if opens_turn(normalize_message(item)) or not groups:
+            groups.append([])
+        groups[-1].append(item)
     kept: list[Any] = []
     turn = 0
-    skipping = False
-    for item in items:
-        msg = normalize_message(item)
-        if msg.get("role") == "user":
-            turn += 1
-            skipping = (turn in numbers or held_question(forgotten, message_text(msg.get("content")))
-                        or (uid_of(item) or uid_of(msg)) in uids)
-        if not skipping:
-            kept.append(item)
+    for group in groups:
+        rows = [normalize_message(item) for item in group]
+        said = [i for i, msg in enumerate(rows) if msg.get("role") == "user"]
+        numbered = list(range(turn + 1, turn + 1 + len(said)))
+        turn += len(said)
+        if not said:
+            kept.extend(group)  # what came before any question
+            continue
+        opening = rows[said[0]]
+        forms = turn_forms(message_text(opening.get("content")),
+                           [rows[i] for i in said[1:] if is_steer_row(rows[i])])
+        hidden = (bool(numbers.intersection(numbered)) or any(held_question(forgotten, form) for form in forms)
+                  or (uid_of(group[said[0]]) or uid_of(opening)) in uids)
+        if not hidden:
+            kept.extend(group)
     return json.dumps(kept, ensure_ascii=False)
 
 

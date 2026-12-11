@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Memory: a steer is part of the turn it steers (2026-12-11)
+
+- A steer sent while a turn runs is stored as a message of its own: a chat app keeps Kazma's steer note, the web chat its "/steer ..." line. Turn reconcile treated it as a turn of its own, so in chat apps it wrote the steer's words and the turn's final answer to memory with no turn id, and forgetting the steered turn left that copy behind. The past chats search could also show a forgotten steered turn's final answer, and a turn forgotten before turns had ids could be written back from the chat's history.
+- Every reader that splits a stored chat into turns now asks one rule: a steer belongs to the turn it steers. Reconcile writes no copy of it, the past chats search hides a forgotten steered turn whole, and a turn from before ids is recognised under each way its memory may have named it (the question, the question with the steer's words, the steer note itself).
+- A gate holds that every function in the memory code and the maintenance scripts that splits stored messages into turns asks that rule or says why it need not, with the old splitter as its negative control.
+
 ## Security: a vault pointer names a secret only where Kazma wrote it, beside the settings store too (2026-12-11)
 
 - MCP servers: a server whose key, header or token was typed as a `vault://` pointer to another secret (the install's provider key, a mail sign-in) was given that secret: saving copied it into the server's own key, and starting or testing the server (the Add Server modal's Test too) sent it, as an environment variable or a header to the server's address. The server list is kept as one text, so the settings store's rule never saw a pointer inside it. Now only an MCP server's own secret is copied or read: any other pointer is refused when the server is saved, is dropped (with a warning) from a list kept before, and stops the server at start, saying which field, in the reader's language. Copying another MCP server's key still works.

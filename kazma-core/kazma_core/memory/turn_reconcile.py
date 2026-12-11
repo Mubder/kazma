@@ -99,6 +99,13 @@ def _iso(epoch: float) -> str:
 
 def _turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str | None, list[str], str]]:
     """``(turn index, question, answer, when, author, outside, turn id)`` of
+    every turn of a stored chat (:func:`_read_turns`, without its forms)."""
+    return [turn[:7] for turn in _read_turns(messages)]
+
+
+def _read_turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str | None, list[str], str,
+                                                    tuple[str, ...]]]:
+    """``(turn index, question, answer, when, author, outside, turn id, forms)`` of
     every turn with a question: the answer AFTER it
     (``consolidator.extract_turn_texts``), the index as
     ``consolidator.user_turn_index`` counts it, the account that asked as the
@@ -107,7 +114,22 @@ def _turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str |
     what the conversation up to the turn's end had read from outside
     (``outside_source.turn_sources``), stamped on its episode as a live
     turn's is. The turn id is its user row's (``agent/turn_identity.py``;
-    ``""`` for a row from before ids)."""
+    ``""`` for a row from before ids).
+
+    **A steer is part of the turn it steers** (2026-12,
+    ``agent.steer.opens_turn``): a chat app's note ("[KAZMA STEER] ...") and
+    the web's stored "/steer ..." row neither open a turn nor close the one
+    they steer. A chat app's was read as a turn of its own -- the steer's
+    words and the turn's final answer, with no turn id -- and written to
+    memory, where a forget of the steered turn by its id did not reach it. A
+    steer row is still counted in the index (every later turn keeps the
+    number memory holds it under), and the steered turn keeps its own
+    question: a live copy from before 2026-12-01 holds the steer note's text,
+    so the question with the steer's words would read as missing and be
+    written again. *forms*: every question a memory of the turn may hold
+    (``steer.turn_forms``: with its steers' words, a steer's note itself), so
+    a copy or a forget under any of them names this turn."""
+    from kazma_core.agent.steer import is_steer_row, opens_turn, turn_forms
     from kazma_core.agent.turn_identity import uid_of
     from kazma_core.memory.chat_history import normalize_message
     from kazma_core.memory.consolidator import extract_turn_texts, message_text
@@ -115,29 +137,39 @@ def _turns(messages: list[Any]) -> list[tuple[int, str, str, float | None, str |
 
     rows = list(messages or [])
     msgs = [normalize_message(m) for m in rows]
-    out: list[tuple[int, str, str, float | None, str | None, list[str], str]] = []
+    out: list[tuple[int, str, str, float | None, str | None, list[str], str, tuple[str, ...]]] = []
     index = 0
     last_question = ""
     when: float | None = None
     author: str | None = None
     uid = ""
     start = 0
+    number = 0  # the open turn's own index: a steer after it is counted, never its number
+    steers: list[Any] = []
     for end in range(1, len(msgs) + 1):
         msg = msgs[end - 1]
-        if msg.get("role") == "user":
+        if is_steer_row(msg):
+            index += 1  # counted as the stored chat numbers rows; part of the turn it steers
+            steers.append(msg)
+        elif opens_turn(msg):
             start = end - 1
             index += 1
+            number = index
+            steers = []
             last_question = message_text(msg.get("content"))
             when = epoch_of(msg.get("ts"))
             author = str(msg.get("author") or "") or None
             uid = uid_of(rows[end - 1]) or uid_of(msg)
-        closes = end == len(msgs) or msgs[end].get("role") == "user"
-        if not (index and closes and last_question):
+        closes = end == len(msgs) or opens_turn(msgs[end])
+        if not (number and closes and last_question):
             continue  # no question yet, mid-turn, or an attachment-only message
-        question, answer = extract_turn_texts(msgs[start:end])  # the turn alone: linear
+        # The turn alone, its steers with it (linear); its question is its own row's.
+        _asked, answer = extract_turn_texts(msgs[start:end])
+        question = last_question
         if question and not question.startswith("/"):
             # Only this turn's messages (its user message on): its own stamp.
-            out.append((index, question, answer, when, author, turn_sources(msgs[start:end]), uid))
+            out.append((number, question, answer, when, author, turn_sources(msgs[start:end]), uid,
+                        turn_forms(question, steers)))
     return out
 
 
@@ -214,7 +246,7 @@ def _reconcile_session(
 
     thread = row["thread_id"] or row["session_id"]
     keys = list(dict.fromkeys(k for k in (thread, row["session_id"]) if k))
-    turns = _turns(row["messages"])
+    turns = _read_turns(row["messages"])
     # A stored turn with an id is in memory when memory or the ledger holds
     # its id (2026-12), whatever number or text each copy has; the count by
     # question below is for the turns stored before ids.
@@ -230,10 +262,13 @@ def _reconcile_session(
     # How many times the chat asked each question: the writer refuses one the
     # ledger holds while memory holds that many of it (forget.refuses_write).
     asked = Counter(question_shas(t[1])[0] for t in turns if not t[6])
-    for index, question, answer, when, author, outside, uid in turns:
+    for index, question, answer, when, author, outside, uid, forms in turns:
         if copied_at is not None and (when is None or when < copied_at):
             continue  # said in the space it was copied from
-        shas = question_shas(question)
+        # A steered turn is held under any of its forms: its live copy holds
+        # its question with the steers' words, or before 2026-12-01 a steer's
+        # note, and a forget of that copy named the form it held.
+        shas = tuple(dict.fromkeys(sha for form in forms for sha in question_shas(form)))
         if uid:
             if uid in uids:
                 continue

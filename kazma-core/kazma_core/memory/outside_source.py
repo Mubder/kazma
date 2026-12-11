@@ -483,7 +483,7 @@ NOTE_WRITERS: dict[str, tuple[str, str]] = {
     "kazma-core/kazma_core/memory/consolidator.py:_mirror_turn_to_v2":
         ("stamped", "kazma-core/kazma_core/memory/consolidator.py:remember_turn"),
     "kazma-core/kazma_core/memory/turn_reconcile.py:_reconcile_session":
-        ("stamped", "kazma-core/kazma_core/memory/turn_reconcile.py:_turns"),
+        ("stamped", "kazma-core/kazma_core/memory/turn_reconcile.py:_read_turns"),
     "kazma-core/kazma_core/memory/swarm_bridge.py:store_swarm_result":
         ("stamped", "kazma-core/kazma_core/memory/swarm_bridge.py:_insert_episode"),
     "kazma-core/kazma_core/memory/swarm_bridge.py:log_evolution_v2":
@@ -646,11 +646,10 @@ def _this_turn(messages: list) -> list:
     that is not a steer note, and what follows it (the turns before were
     stamped as their own; a steer added mid-turn is part of the turn it
     steers, and a read before it is still the turn's)."""
-    from kazma_core.agent.steer import is_steer_note
+    from kazma_core.agent.steer import opens_turn
 
     for at in range(len(messages) - 1, -1, -1):
-        role, text = _role_and_text(messages[at])
-        if role == "user" and not is_steer_note(text):
+        if opens_turn(messages[at]):  # a chat app's steer note, the web's "/steer" row: the turn's own
             return messages[at:]
     return messages
 

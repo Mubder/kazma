@@ -213,6 +213,71 @@ def steer_words(note: str) -> str:
     return rest.strip() if sep and is_steer_note(head) else str(note or "").strip()
 
 
+#: How the web chat stores a steer in its transcript (``sse_chat``'s
+#: ``/steer`` route): its command and the user's words, the row marked
+#: ``steer``.
+WEB_STEER_LABELS = ("/steer! ", "/steer ")
+
+
+def _row_role_and_text(message: object) -> tuple[str, str, bool]:
+    """``(role, text, marked a steer)`` of a chat row: a dict as the chat
+    store keeps it, or a graph message."""
+    if isinstance(message, dict):
+        role, content, marked = message.get("role"), message.get("content"), bool(message.get("steer"))
+    else:
+        kind = str(getattr(message, "type", "") or "")
+        role = {"human": "user", "ai": "assistant"}.get(kind) or {"HumanMessage": "user", "AIMessage": "assistant"}.get(
+            type(message).__name__, getattr(message, "role", None))
+        content, marked = getattr(message, "content", ""), False
+    if isinstance(content, list):
+        content = " ".join(str(p.get("text") or "") for p in content
+                           if isinstance(p, dict) and p.get("type") in (None, "text"))
+    return str(role or ""), str(content or "").strip(), marked
+
+
+def is_steer_row(message: object) -> bool:
+    """Whether a chat row is a steer added mid-turn: the note the graph adds
+    (:func:`is_steer_note`), or the web chat's stored row (``/steer ...``,
+    marked ``steer``). It never opens a turn: it belongs to the turn it
+    steers (2026-12; turn reconcile wrote a chat app's steer as a turn of its
+    own with no turn id, so forgetting the steered turn left it)."""
+    role, text, marked = _row_role_and_text(message)
+    return role == "user" and (marked or is_steer_note(text) or text.startswith(WEB_STEER_LABELS))
+
+
+def steer_row_words(message: object) -> str:
+    """The user's own words of a steer row, without its framing or command."""
+    _role, text, _marked = _row_role_and_text(message)
+    for label in WEB_STEER_LABELS:
+        if text.startswith(label):
+            return text[len(label):].strip()
+    return steer_words(text)
+
+
+def turn_forms(question: str, steers: list[object]) -> tuple[str, ...]:
+    """Every question a memory of a steered turn may hold: the question
+    alone (turn reconcile's), the question with each steer's words after it
+    (the live writer's since 2026-12-01, ``consolidator.extract_turn_texts``),
+    and each steer's note itself (the live writer's question before that: the
+    turn's last user message). A turn with no steer has its question alone."""
+    words = [steer_row_words(row) for row in steers]
+    forms = [question]
+    if words:
+        forms.append(_PARAGRAPH.join(part for part in (question, *words) if part))
+    for row, said in zip(steers, words, strict=True):
+        _role, text, _marked = _row_role_and_text(row)
+        forms += [text] if is_steer_note(text) else [soft_steer_note(said), hard_steer_note(said)]
+    return tuple(dict.fromkeys(f for f in forms if f))
+
+
+def opens_turn(message: object) -> bool:
+    """Whether a chat row opens a turn: a user row that is no steer row
+    (:func:`is_steer_row`). Every reader that splits a chat into turns asks
+    this (``tests/test_steer_rows_join_their_turn.py``)."""
+    role, _text, _marked = _row_role_and_text(message)
+    return role == "user" and not is_steer_row(message)
+
+
 def _abort_marker(ts: str | None = None) -> str:
     """System marker written to the checkpoint on /abort (suppresses resume)."""
     return (
