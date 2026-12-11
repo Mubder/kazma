@@ -794,6 +794,11 @@ framework audit's section 6.2, decisions 3 to 6).
     contraction bug: the scale run's precision 0.4384 -> 0.4378 and the
     question-bounds gate (a locked row). N2, an Arabic question's lift
     scale, by the sweep's rule on the tuning half (0.8-1.6): 1.0, no move.
+  - The sealed set's first look (2026-12-12, after step 6, as agreed; not
+    deciding): 96 questions, hit rate 0.8229, MRR 0.6748, precision 0.4101
+    (Arabic hit rate 1.0, MRR 0.7188). Logged in the lock's `sealed`
+    section with the file's hash; its question vectors recorded
+    (`sealed_vectors.npz`) and replayed from now on.
 
 ---
 
