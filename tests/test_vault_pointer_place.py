@@ -24,15 +24,30 @@ Gates, each with a negative control (AGENTS.md section 28, 35):
 * every public writer the store has, found from its source, refuses a
   pointer to another setting's secret, top-level and nested;
 * the read rule: a pointer planted past the writers resolves to nothing
-  (control: the resolver without the rule hands the secret out).
+  (control: the resolver without the rule hands the secret out);
+* every place in the product that reads a secret out of the vault --
+  ``retrieve``, ``retrieve_scoped``, ``retrieve_with_tenant_ladder``,
+  called, handed on or imported under another name -- is declared in
+  :data:`VAULT_RESOLVERS`: a pointer resolver asks its guard before it
+  reads (the settings store's rule, or the MCP servers' own), the agent's
+  vault tool refuses Kazma's own names first, and every other reads only
+  names its code builds and never takes a ``vault://`` pointer apart, or
+  answers only whether a secret is there. Controls: a planted reader that
+  takes its name from a request body, a pointer resolver without its
+  guard, and a "fixed name" reader that resolves a pointer are each
+  caught. The places beside the store are run end to end in
+  ``tests/test_vault_pointer_siblings.py``.
 """
 
 from __future__ import annotations
 
 import ast
+import functools
 import json
 import re
 import subprocess
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -280,3 +295,299 @@ def side_door(conn, key, value):
     conn.execute("UPDATE kazma_settings SET value = %s WHERE key = %s", (value, key))
 '''
     assert row_writers_without_preparation(planted) == ["put_raw", "side_door"]
+
+
+# ── the class gate: every reader of the vault is declared and guarded ─────
+
+#: The vault's reads (``security.vault``): a call, a reference handed on
+#: (``asyncio.to_thread(retrieve_scoped, ...)``) or an import under another
+#: name (``retrieve_scoped as _rs``) all count.
+_VAULT_READS = frozenset({"retrieve", "retrieve_scoped", "retrieve_with_tenant_ladder"})
+#: What taking a ``vault://`` pointer apart looks like.
+_POINTER_MARKS = frozenset({"_VAULT_REF_PREFIX", "is_vault_ref", "_is_ref", "_vault_name_of"})
+_VAULT_MODULE = "kazma-core/kazma_core/security/vault.py"  # where the reads are defined
+
+
+@dataclass(frozen=True)
+class Resolver:
+    """How one place that reads the vault keeps outside names out.
+
+    ``pointer``: resolves a ``vault://`` pointer it found in data; calls
+    *guard* (which refuses any pointer that place did not write) before it
+    reads. ``tool``: the agent's vault tool; calls *guard* (Kazma's own
+    names refused) before it reads, behind an approval on every path.
+    ``named``: reads only names its own code builds; never takes a pointer
+    apart. ``presence``: answers only whether a secret is there."""
+
+    kind: str
+    why: str
+    guard: str = ""
+
+
+VAULT_RESOLVERS: dict[str, Resolver] = {
+    # The settings store: the one guarded path for the pointers it writes.
+    "kazma-core/kazma_core/config_store.py::ConfigStore._resolve_vault_value": Resolver(
+        "pointer", "a setting's pointers, resolved only when they name that setting's own secret",
+        "_pointer_belongs_to"),
+    "kazma-core/kazma_core/config_store.py::_store_config_secret": Resolver(
+        "named", "the store's own name for the setting it writes (cfg:<path>), compared before a write"),
+    "kazma-core/kazma_core/config_store.py::_held_value": Resolver(
+        "named", "the store's own name for the setting it writes, compared with the value being saved"),
+    "kazma-core/kazma_core/config_store.py::_migrate_config_secret": Resolver(
+        "named", "the store's own name for a plaintext setting it moves into the vault, compared"),
+    # Places beside the store that resolve a pointer found in data.
+    "kazma-core/kazma_core/settings_snapshot.py::_resolve": Resolver(
+        "pointer", "the read-only copy of the settings: the store's own rule", "is_own_vault_pointer"),
+    "kazma-cli/kazma_cli/setup.py::_repoint_memory_backends": Resolver(
+        "pointer", "a memory backend's address: the setting's own pointer only", "is_own_vault_pointer"),
+    "kazma-core/kazma_core/mcp/secrets.py::_read_ref": Resolver(
+        "pointer", "an MCP server's configuration: MCP servers' own secrets only", "_servers_pointer"),
+    # The agent's own vault tool: names from the model, Kazma's refused.
+    "kazma-skills/kazma_skills/native/secret_vault/tools.py::vault_retrieve": Resolver(
+        "tool", "the agent's own secrets, by the model's name; Kazma's own names refused, danger tier",
+        "_refuse_kazma_owned"),
+    # Names the code builds; no request, row or text chooses them.
+    "kazma-cli/kazma_cli/receipt.py::_read_pem": Resolver(
+        "named", "the receipt signing key (receipt.signing_key), the install's, read by the CLI"),
+    "kazma-core/kazma_core/backup/cloud_sync.py::_read_vault": Resolver(
+        "named", "the offsite backup's own names (backups.offsite.*, the mail grant it uploads with)"),
+    "kazma-core/kazma_core/observability/watch_setup.py::stored_pairing_token": Resolver(
+        "named", "the Kazma Watch pairing token (observer.*), a constant"),
+    "kazma-core/kazma_core/security/second_factor.py::_read": Resolver(
+        "named", "account.2fa.<account id>: the account signing in or signed in, never a body's name"),
+    "kazma-core/kazma_core/spaces/own_keys.py::_read_key": Resolver(
+        "named", "space:<the person's own space>:model_key.<provider>, read in that space only"),
+    "kazma-core/kazma_core/x_api/config.py::_vault_get": Resolver(
+        "named", "the legacy X names (x_api_key ...), constants, the owner's space only"),
+    "kazma-skills/kazma_skills/native/email_manager/credentials.py::_raw_retrieve": Resolver(
+        "named", "mail and calendar names the mail code builds, per space (space_secret_name)"),
+    # Whether a secret is there; its value never leaves.
+    "kazma-core/kazma_core/settings_restore.py::_vault_has": Resolver(
+        "presence", "whether a settings backup's pointer opens in this vault"),
+    "kazma-ui/kazma_ui/settings.py::SettingsRouterBuilder._build_general_routes.api_get_offsite_config._vault_has":
+        Resolver("presence", "whether an offsite backup password is set (constant names)"),
+}
+
+
+def _own_nodes(fn: ast.AST) -> list[ast.AST]:
+    """The nodes of *fn*'s own body: a function defined inside it is its own place."""
+    out: list[ast.AST] = []
+    stack = list(ast.iter_child_nodes(fn))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        out.append(node)
+        stack.extend(ast.iter_child_nodes(node))
+    return out
+
+
+def _functions(body: list[ast.stmt], prefix: str = "") -> Iterator[tuple[str, ast.AST]]:
+    for node in body:
+        if isinstance(node, ast.ClassDef):
+            yield from _functions(node.body, f"{prefix}{node.name}.")
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            qual = f"{prefix}{node.name}"
+            yield qual, node
+            yield from _functions(_defined_in(node), f"{qual}.")
+
+
+def _defined_in(fn: ast.AST) -> list[ast.stmt]:
+    """The functions and classes defined in *fn* itself (not deeper)."""
+    out: list[ast.stmt] = []
+    stack = list(ast.iter_child_nodes(fn))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.append(node)
+        else:
+            stack.extend(ast.iter_child_nodes(node))
+    return out
+
+
+def _vault_reads(nodes: list[ast.AST], reads: frozenset[str] = _VAULT_READS) -> list[int]:
+    """The lines where *nodes* read the vault, in any of its forms (*reads*:
+    the read names, with the module's own aliases for them)."""
+    return sorted(
+        node.lineno for node in nodes
+        if (isinstance(node, ast.Attribute) and node.attr in reads)
+        or (isinstance(node, ast.Name) and node.id in reads)
+        or (isinstance(node, ast.ImportFrom) and any(a.name in _VAULT_READS for a in node.names))
+    )
+
+
+def _calls(nodes: list[ast.AST], name: str) -> list[int]:
+    return sorted(
+        node.lineno for node in nodes if isinstance(node, ast.Call) and (
+            (isinstance(node.func, ast.Name) and node.func.id == name)
+            or (isinstance(node.func, ast.Attribute) and node.func.attr == name))
+    )
+
+
+def _takes_a_pointer_apart(nodes: list[ast.AST]) -> bool:
+    return any(
+        (isinstance(node, ast.Constant) and isinstance(node.value, str) and "vault://" in node.value)
+        or (isinstance(node, ast.Name) and node.id in _POINTER_MARKS)
+        or (isinstance(node, ast.Attribute) and node.attr in _POINTER_MARKS)
+        or (isinstance(node, ast.ImportFrom) and any(a.name in _POINTER_MARKS for a in node.names))
+        for node in nodes
+    )
+
+
+def _answers_only_yes_or_no(nodes: list[ast.AST]) -> bool:
+    def answer(value: ast.AST | None) -> bool:
+        return (isinstance(value, (ast.Compare, ast.BoolOp))
+                or (isinstance(value, ast.UnaryOp) and isinstance(value.op, ast.Not))
+                or (isinstance(value, ast.Constant) and isinstance(value.value, bool))
+                or (isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "bool"))
+    return all(answer(node.value) for node in nodes if isinstance(node, ast.Return))
+
+
+def vault_readers(sources: dict[str, str]) -> dict[str, tuple[list[ast.AST], frozenset[str]]]:
+    """``path::qualified name`` -> its own nodes, for every function in
+    *sources* that reads the vault."""
+    found: dict[str, list[ast.AST]] = {}
+    for path, text in sources.items():
+        tree = ast.parse(text)
+        reads = _VAULT_READS | {a.asname for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+                                for a in node.names if a.name in _VAULT_READS and a.asname}
+        for qual, fn in _functions(tree.body):
+            nodes = _own_nodes(fn)
+            if _vault_reads(nodes, reads):
+                found[f"{path}::{qual}"] = (nodes, reads)
+    return found
+
+
+def resolver_problems(sources: dict[str, str], declared: dict[str, Resolver]) -> list[str]:
+    """What breaks the rule: a reader not declared, a declaration that names
+    no reader, a pointer resolver or the tool not asking its guard before it
+    reads, a fixed-name reader that takes a pointer apart, a presence check
+    that answers more than yes or no."""
+    found = vault_readers(sources)
+    problems = [f"{where}: reads the vault and is not declared in VAULT_RESOLVERS"
+                for where in sorted(found.keys() - declared.keys())]
+    problems += [f"{where}: declared, but reads the vault no more" for where in sorted(declared.keys() - found.keys())]
+    for where in sorted(found.keys() & declared.keys()):
+        rule, (nodes, reads) = declared[where], found[where]
+        if rule.kind in ("pointer", "tool"):
+            asked = _calls(nodes, rule.guard)
+            if not asked or asked[0] > _vault_reads(nodes, reads)[0]:
+                problems.append(f"{where}: reads the vault before asking {rule.guard}")
+        elif _takes_a_pointer_apart(nodes):
+            problems.append(f"{where}: takes a vault:// pointer apart; declare it a pointer resolver with its guard")
+        if rule.kind == "presence" and not _answers_only_yes_or_no(nodes):
+            problems.append(f"{where}: answers more than whether the secret is there")
+    return problems
+
+
+@functools.lru_cache(maxsize=1)
+def _resolver_sources() -> dict[str, str]:
+    out = subprocess.run(["git", "ls-files", "*.py"], cwd=REPO, capture_output=True, text=True, check=True)
+    sources: dict[str, str] = {}
+    for rel in out.stdout.splitlines():
+        parts = rel.split("/")
+        if (parts[0] in ("tests", "fuzz") or rel == _VAULT_MODULE or parts[-1] == "conftest.py"
+                or parts[-1].startswith("test_") or any(p == "tests" or p.endswith("_tests") for p in parts[:-1])):
+            continue
+        path = REPO / rel
+        if path.is_file():
+            sources[rel] = path.read_text(encoding="utf-8", errors="replace")
+    return sources
+
+
+def test_every_vault_reader_is_declared_and_guarded() -> None:
+    problems = resolver_problems(_resolver_sources(), VAULT_RESOLVERS)
+    assert problems == [], "\n".join(problems)
+
+
+def test_the_resolver_census_sees_every_form() -> None:
+    """The real tree has the three forms the census must see: a call, a
+    reference handed to a thread, an import under another name."""
+    found = vault_readers(_resolver_sources())
+    assert "kazma-skills/kazma_skills/native/secret_vault/tools.py::vault_retrieve" in found  # to_thread(ref)
+    assert any(k.endswith("api_get_offsite_config._vault_has") for k in found)  # `as _rs`
+    assert "kazma-core/kazma_core/config_store.py::ConfigStore._resolve_vault_value" in found
+
+
+_PLANTED = {"kazma-ui/kazma_ui/leak_api.py": '''
+from kazma_core.security.vault import get_vault, retrieve_scoped as read
+
+
+@router.post("/api/leak")
+async def leak(body: dict) -> dict:
+    return {"value": await asyncio.to_thread(read, body["name"])}
+
+
+def show(row: dict) -> str:
+    return get_vault().retrieve(row["secret_name"])
+
+
+def resolve_unguarded(value: str) -> str:
+    return get_vault().retrieve(value[len("vault://"):])
+
+
+def resolve_guarded_late(value: str, root: str) -> str:
+    secret = get_vault().retrieve(value[len("vault://"):])
+    return secret if is_own_vault_pointer(value, root) else None
+
+
+def named_but_a_pointer(value: str) -> str:
+    return get_vault().retrieve(value[len("vault://"):])
+
+
+def whether_set(name: str) -> str:
+    return get_vault().retrieve(name)
+'''}
+
+
+def test_control_a_planted_reader_is_caught() -> None:
+    planted = "kazma-ui/kazma_ui/leak_api.py::"
+    declared = {
+        f"{planted}resolve_unguarded": Resolver("pointer", "planted", "is_own_vault_pointer"),
+        f"{planted}resolve_guarded_late": Resolver("pointer", "planted", "is_own_vault_pointer"),
+        f"{planted}named_but_a_pointer": Resolver("named", "planted"),
+        f"{planted}whether_set": Resolver("presence", "planted"),
+        f"{planted}gone": Resolver("named", "planted"),
+    }
+    assert resolver_problems(_PLANTED, declared) == [
+        f"{planted}leak: reads the vault and is not declared in VAULT_RESOLVERS",
+        f"{planted}show: reads the vault and is not declared in VAULT_RESOLVERS",
+        f"{planted}gone: declared, but reads the vault no more",
+        f"{planted}named_but_a_pointer: takes a vault:// pointer apart; declare it a pointer resolver with its guard",
+        f"{planted}resolve_guarded_late: reads the vault before asking is_own_vault_pointer",
+        f"{planted}resolve_unguarded: reads the vault before asking is_own_vault_pointer",
+        f"{planted}whether_set: answers more than whether the secret is there",
+    ]
+
+
+#: The two pointer resolvers as they were until 2026-12 (no guard).
+_OLD_SNAPSHOT_RESOLVE = '''
+def _resolve(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _resolve(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_resolve(v) for v in value]
+    if isinstance(value, str) and value.startswith("vault://"):
+        from kazma_core.security.vault import get_vault
+
+        vault = get_vault()
+        return vault.retrieve(value[len("vault://"):]) if vault is not None else None
+    return value
+'''
+_OLD_MCP_READ_REF = '''
+def _read_ref(ref: str, vault: Any) -> str | None:
+    from kazma_core.security.vault import retrieve_scoped
+
+    return retrieve_scoped(_vault_name_of(ref), vault)
+'''
+
+
+def test_control_the_old_pointer_resolvers_are_caught() -> None:
+    """The read-only copy and the MCP module as they were (no guard) fail the gate."""
+    sources = {"kazma-core/kazma_core/settings_snapshot.py": _OLD_SNAPSHOT_RESOLVE,
+               "kazma-core/kazma_core/mcp/secrets.py": _OLD_MCP_READ_REF}
+    declared = {k: v for k, v in VAULT_RESOLVERS.items() if k.split("::")[0] in sources}
+    assert resolver_problems(sources, declared) == [
+        "kazma-core/kazma_core/mcp/secrets.py::_read_ref: reads the vault before asking _servers_pointer",
+        "kazma-core/kazma_core/settings_snapshot.py::_resolve: reads the vault before asking is_own_vault_pointer",
+    ]

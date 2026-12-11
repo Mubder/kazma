@@ -16,7 +16,10 @@ started the server.
   (``****``) or an empty one keeps what is stored.
 * :func:`resolve` -- both MCP clients run it right before they start or
   connect a server. A pointer the vault cannot answer stops that server with
-  an error naming the field; a pointer is never handed on as the value.
+  an error naming the field; a pointer is never handed on as the value. Only
+  an MCP server's own pointer (``cfg:mcp.servers.``) is ever read: one naming
+  any other secret is refused on save and never resolved (2026-12: a pointer
+  to the install's provider key, typed as a server's key, went to the server).
 * :func:`masked` -- what an API or a page shows.
 * :func:`forget` -- a deleted server's secrets leave the vault.
 * :func:`redacted_argv` / :func:`redacted_url` -- as a log line may print them.
@@ -177,9 +180,15 @@ def _set(root: dict[str, Any], path: FieldPath, value: Any) -> None:
     node[path[-1]] = value
 
 
+#: The settings name every MCP server's secrets are kept under; the vault
+#: names them ``cfg:`` + this, which the agent's vault tools refuse as
+#: Kazma's own (:func:`kazma_core.security.vault.is_kazma_owned_secret`).
+_SERVERS_KEY = "mcp.servers."
+
+
 def _setting_key(server_name: str, path: FieldPath) -> str:
     """The settings name a server's secret is kept under (``cfg:`` + this in the vault)."""
-    return "mcp.servers." + server_name + "." + ".".join(str(p) for p in path if p != _FLAG_VALUE)
+    return _SERVERS_KEY + server_name + "." + ".".join(str(p) for p in path if p != _FLAG_VALUE)
 
 
 def _own_ref(server_name: str, path: FieldPath) -> str:
@@ -194,7 +203,27 @@ def _vault_name_of(ref: str) -> str:
     return ref[len(_VAULT_REF_PREFIX):]
 
 
+def _servers_pointer(ref: Any) -> bool:
+    """True when *ref* is a pointer to an MCP server's secret
+    (``vault://cfg:mcp.servers.<server>.<field>``, what :func:`externalize`
+    writes): the only pointers a server's configuration may hold.
+
+    Anything else -- ``vault://cfg:llm.api_key``, a mail token, another
+    space's secret -- was never written by this module, and resolving it
+    would hand that secret to the server as its key: to a remote server's
+    address, or to a command's environment (2026-12)."""
+    from kazma_core.config_store import _vault_entry_name
+
+    return _is_ref(ref) and _vault_name_of(ref).startswith(_vault_entry_name(_SERVERS_KEY))
+
+
 def _read_ref(ref: str, vault: Any) -> str | None:
+    """The secret an MCP server's pointer names; None for a pointer that is
+    not an MCP server's (:func:`_servers_pointer`), with a WARNING."""
+    if not _servers_pointer(ref):
+        logger.warning("[MCP] a server's configuration holds a vault pointer that is not an "
+                       "MCP server's own secret; it is not read")
+        return None
     from kazma_core.security.vault import retrieve_scoped
 
     return retrieve_scoped(_vault_name_of(ref), vault)
@@ -213,8 +242,18 @@ def externalize(server: dict[str, Any], previous: dict[str, Any] | None = None) 
     unresolved): a masked (``****``) or empty secret keeps it. Without a vault
     a secret stays as it is, with one warning; a pointer to another server's
     secret (a copied configuration) is copied to this server's own name.
+
+    A pointer to any other secret (:func:`_servers_pointer`) is refused,
+    ``ForeignVaultPointer`` (a ``ValueError``: the routes answer it as a
+    refusal); one already stored (*previous* holds it) is dropped, with a
+    WARNING. Copied, it would have made an install secret this server's key.
     """
-    from kazma_core.config_store import _store_config_secret, _vault_entry_name, is_masked_secret_placeholder
+    from kazma_core.config_store import (
+        ForeignVaultPointer,
+        _store_config_secret,
+        _vault_entry_name,
+        is_masked_secret_placeholder,
+    )
 
     global _warned_no_vault
     out = copy.deepcopy(server)
@@ -236,6 +275,15 @@ def externalize(server: dict[str, Any], previous: dict[str, Any] | None = None) 
             if value == own:
                 _set(out, path, own)
                 continue
+        if _is_ref(value) and not _servers_pointer(value):
+            if previous is None or value != _get(previous, path):
+                logger.warning("[MCP] refused a vault pointer in server %r that is not an MCP "
+                               "server's own secret", name)
+                raise ForeignVaultPointer()
+            logger.warning("[MCP] server %r held a vault pointer that is not an MCP server's own "
+                           "secret; it is dropped, never read", name)
+            _set(out, path, "")
+            continue
         vault = vault if vault is not None else _vault()
         if vault is None:
             _set(out, path, value)
@@ -273,7 +321,10 @@ def resolve(server: dict[str, Any]) -> dict[str, Any]:
     """*server* with every vault pointer replaced by its secret.
 
     Raises :class:`MCPSecretUnavailable`, naming the server and the field,
-    when the vault cannot answer. A server with no pointer comes back as it is.
+    when the vault cannot answer, and for a pointer that is not an MCP
+    server's own secret (:func:`_servers_pointer`): that one is never read,
+    so no other secret ever reaches a server. A server with no pointer comes
+    back as it is.
     """
     refs = [path for path in _secret_paths(server) if _is_ref(_get(server, path))]
     if not refs:
@@ -282,9 +333,20 @@ def resolve(server: dict[str, Any]) -> dict[str, Any]:
     vault = _vault()
     name = str(out.get("name") or "unnamed")
     for path in refs:
+        field = ".".join(str(p) for p in path if p != _FLAG_VALUE)
+        if not _servers_pointer(_get(out, path)):
+            logger.warning("[MCP] server %r: its %s names a vault secret that is not an MCP "
+                           "server's own; the server is not started with it", name, field)
+            from kazma_core.config_store import _said
+
+            raise MCPSecretUnavailable(_said(
+                "settings.mcp_foreign_pointer",
+                "MCP server '{server}': its field '{field}' names a secret in Kazma's vault that is "
+                "not one of the MCP servers' own, so it is not sent. Enter the key itself.",
+                server=name, field=field,
+            ))
         secret = _read_ref(_get(out, path), vault) if vault is not None else None
         if secret is None:
-            field = ".".join(str(p) for p in path if p != _FLAG_VALUE)
             raise MCPSecretUnavailable(
                 f"MCP server '{name}': its {field} is kept in Kazma's vault, which "
                 "could not answer (is KAZMA_VAULT_KEY set for this server?)"

@@ -55,7 +55,7 @@ from kazma_core.security.url_credentials import (
 from kazma_core.settings_validation import SettingRejected, base_key
 from kazma_core.spaces.row_work import install_statements
 
-__all__ = ["CONFIG_STORE_MIGRATIONS", "ChangeListener", "ConfigStore", "ConfigStoreProtocol", "ForeignVaultPointer", "MigrationRunner", "SettingsSnapshot", "apply_sqlite_pragmas", "apply_sqlite_pragmas_async", "carrying_stored_pointers", "get_config_store", "get_kazma_secret", "get_or_create_disclosure_key", "get_validated_config", "is_masked_secret_placeholder", "is_sensitive_config_key", "is_vault_ref", "reset_config_store", "run_config_store_migrations", "set_config_store"]
+__all__ = ["CONFIG_STORE_MIGRATIONS", "ChangeListener", "ConfigStore", "ConfigStoreProtocol", "ForeignVaultPointer", "MigrationRunner", "SettingsSnapshot", "apply_sqlite_pragmas", "apply_sqlite_pragmas_async", "carrying_stored_pointers", "get_config_store", "get_kazma_secret", "get_or_create_disclosure_key", "get_validated_config", "is_masked_secret_placeholder", "is_own_vault_pointer", "is_sensitive_config_key", "is_vault_ref", "reset_config_store", "run_config_store_migrations", "set_config_store"]
 
 logger = logging.getLogger(__name__)
 
@@ -338,11 +338,22 @@ class ForeignVaultPointer(SettingRejected):
     """A ``vault://`` pointer written where the settings store did not put it.
 
     ``message`` is the sentence a page is answered with
-    (``errors.refusal_message``)."""
+    (``errors.refusal_message``), in the reader's language."""
 
     def __init__(self) -> None:
-        self.message = "A value here cannot start with vault://."
+        self.message = _said("settings.vault_pointer_refused", "A value here cannot start with vault://.")
         super().__init__(self.message)
+
+
+def _said(key: str, english: str, **values: Any) -> str:
+    """*key*'s sentence in the reader's language (the UI's catalog), else
+    *english* where the catalog is not loaded (a CLI, a worker)."""
+    try:
+        from kazma_ui.i18n import current_language, t
+    except ImportError:
+        return english.format(**values) if values else english
+    said = t(key, current_language(), **values)
+    return english.format(**values) if said == key else said
 
 
 #: Set while restore or a space's move writes the pointers a bundle carries
@@ -412,6 +423,17 @@ def _pointer_belongs_to(name: str, root: str) -> bool:
     from kazma_core.security.vault import is_install_scoped_secret
 
     return not is_install_scoped_secret(name)
+
+
+def is_own_vault_pointer(value: Any, root: str) -> bool:
+    """True when *value* is a ``vault://`` pointer naming one of the setting
+    *root*'s own secrets (:func:`_pointer_belongs_to`): the one rule for
+    every reader that resolves a pointer it found in a setting -- this
+    store's resolver, the read-only copy of the settings, ``kazma setup``.
+    Any other pointer is read as nothing: resolved, it would hand another
+    setting's secret (an install's provider key) to whatever shows the value.
+    """
+    return is_vault_ref(value) and _pointer_belongs_to(str(value)[len(_VAULT_REF_PREFIX):], root)
 
 
 def _store_config_secret(vault: Any, vname: str, value: str) -> bool:
