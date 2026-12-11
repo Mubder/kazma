@@ -14,7 +14,7 @@ review:
   ``nt.replace('x', T)``, a lambda, a comprehension, ``+=``,
   ``'{}/x.py'.format(...)``, ``_io.FileIO(T, 'w')``, ``np.memmap(T,
   mode='w+')``, a junction made to the install (review of the install block's
-  follow-ups, 2026-12-02, H1 and H2).
+  follow-ups, 2026-12-02).
 
 **Default deny.** Every string the snippet spells -- a literal, or one made
 from literals by ``+``, ``/``, ``%``, f-strings, ``.format``, ``.join``,

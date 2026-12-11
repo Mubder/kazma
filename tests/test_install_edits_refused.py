@@ -529,7 +529,7 @@ async def test_npm_still_installs_into_the_owners_own_package(install, ran, monk
 
 
 async def test_npm_never_runs_a_packages_own_scripts(install, ran, monkeypatch):
-    """H4: ``npm install`` ran each package's install scripts (a ``file:./x``
+    """``npm install`` ran each package's install scripts (a ``file:./x``
     package's postinstall is node running code the model wrote, which no check
     reads). Every install passes --ignore-scripts before the packages, and a
     call may not name an option that turns them back on."""
@@ -776,7 +776,7 @@ async def test_python_exec_refuses_a_library_writer_into_the_install(install, on
     assert on_the_host == []
 
 
-#: L-2: a file object's name carries the path it opened; an opener makes the
+#: A file object's name carries the path it opened; an opener makes the
 #: open whatever it likes; mmap_mode="r+" maps the file for writing.
 _HELD_WRITERS = [
     "f = open(T)\nopen(f.name, 'w').write('x')",
@@ -806,7 +806,7 @@ def _use(snippet: str):
 
 @pytest.mark.parametrize("snippet", _HELD_WRITERS)
 def test_the_text_check_follows_a_files_name_an_opener_and_a_memory_map(snippet):
-    """L-2: each of these writes the install through a path the text check
+    """Each of these writes the install through a path the text check
     let pass: ``f.name`` of a file opened to read, an ``opener=`` that opens
     for writing, numpy's ``mmap_mode`` that maps it writable."""
     assert _use(snippet) is not None, snippet
@@ -848,7 +848,7 @@ def _names():
 
 
 def test_every_spelling_of_this_machine_maps_to_its_drive():
-    """H3: a volume or GLOBALROOT path was read as relative to the workspace,
+    """A volume or GLOBALROOT path was read as relative to the workspace,
     and a share by the machine's domain name, a LAN address or the IPv6
     literal form as another machine's."""
     from kazma_core.safety.local_paths import local_form
@@ -934,7 +934,7 @@ def _volume_spellings(target: Path) -> dict[str, str]:
 @pytest.mark.skipif(os.name != "nt", reason="volume and device paths are Windows paths")
 async def test_python_exec_refuses_a_volume_or_device_spelling_of_the_install(
         install, on_the_host):
-    """H3, end to end: each spelling of the install's file is refused, and the
+    """End to end: each spelling of the install's file is refused, and the
     machine's own address and domain name (planted) too."""
     from kazma_core.tools.code_exec import python_exec
 
@@ -979,7 +979,7 @@ async def test_python_exec_reading_the_install_and_writing_elsewhere_runs(instal
 
 
 #: What the review of the follow-ups wrote past the check that matched each
-#: writer to the path it names (H1, H2), and its siblings: a path in the
+#: writer to the path it names, and its siblings: a path in the
 #: install reaching a writer through a name, a loop, an alias, a function, a
 #: container, a member, a format, a module's own copy of os, a link. ``{p}``
 #: is a literal path in the install.
@@ -1040,7 +1040,7 @@ def _install_spellings(install: Path) -> dict[str, str]:
 
 @pytest.mark.parametrize("shape", sorted(_PAST_THE_WRITER_MATCH))
 def test_a_path_in_the_install_may_only_be_read(install, shape):
-    """H1, H2: each shape the review wrote past the writer match, with the
+    """Each shape the review wrote past the writer match, with the
     path spelled each way, is refused (it fails on ea739fc93's check)."""
     from kazma_core.safety.install_edits import _code_names_install_path
 
@@ -1081,10 +1081,10 @@ _ONLY_READS = {
     "its characters": "for c in {p}:\n    print(c)",
 }
 
-#: L1 and its kin, in a workspace that is the install's folder: a word that is
+#: A word that names a code folder, in a workspace that is the install's folder, and is
 #: also a code folder's name, used as data.
 _WORDS_AS_DATA = {
-    "a list's remove (L1)": "names = ['a', 'tests']\nnames.remove('tests')\nprint(names)",
+    "a list's remove": "names = ['a', 'tests']\nnames.remove('tests')\nprint(names)",
     "a column renamed": "import pandas as pd\ndf = pd.read_csv('a.csv')\ndf.rename(columns={'tests': 't'})",
     "a label": "import matplotlib.pyplot as plt\nplt.bar(['docs'], [1], label='docs')",
     "a date's slashes": "d = '2024/01/01'\nprint(d.replace('/', '-'))",
@@ -1095,7 +1095,7 @@ _WORDS_AS_DATA = {
 
 def test_reading_the_install_and_words_that_name_it_are_not_refused(install):
     """Negative control of the default deny: what only reads a path in the
-    install, and a code folder's name used as data (L1: names.remove('tests')
+    install, and a code folder's name used as data (names.remove('tests')
     was refused when the workspace is the install's folder)."""
     from kazma_core.safety.install_edits import _code_names_install_path
 
@@ -1183,7 +1183,7 @@ async def test_python_exec_may_read_the_install_and_the_jail_is_its_own_boundary
     assert "jail" in str(said) and jailed == ["ran"], said
 
 
-# ── the install guard: what code does at run time (H4) ──────────────────
+# ── the install guard: what code does at run time ──────────────────
 
 
 def _built_at_runtime(path: Path) -> str:
@@ -1193,11 +1193,11 @@ def _built_at_runtime(path: Path) -> str:
 
 
 async def test_the_test_runner_refuses_what_a_test_does_at_runtime(install):
-    """H4, a real run: a test the model wrote writes into the install by a
+    """A real run: a test the model wrote writes into the install by a
     path it builds at run time, starts a program that is not this install's
     Python, or starts a Python that skips its site (-I); inside pytest's
     process the guard refuses each. A Python child of this install runs, under
-    the same guard (M-1: a CLI project's tests and pytest-xdist start one):
+    the same guard (a CLI project's tests and pytest-xdist start one):
     its own write into the install is refused. The file is as it was."""
     tests = install / "research" / "tests"
     tests.mkdir(parents=True)
@@ -1237,7 +1237,7 @@ def host_runs(monkeypatch):
 
 
 async def test_python_exec_on_the_host_refuses_what_its_text_cannot_show(install, host_runs):
-    """H4, a real run: the runner installs the guard first (strict). A path
+    """A real run: the runner installs the guard first (strict). A path
     built at run time, a process through a module's own copy of os, and
     tracing are refused as they happen; json works and a file beside the
     install is written."""
@@ -1257,7 +1257,7 @@ async def test_python_exec_on_the_host_refuses_what_its_text_cannot_show(install
 
 
 async def test_shell_exec_runs_pytest_and_mypy_with_the_guard(install, ran, monkeypatch, tmp_path):
-    """H4: pytest through shell_exec imports the model's tests, mypy its
+    """pytest through shell_exec imports the model's tests, mypy its
     plugins. Their interpreter gets a sitecustomize that installs the guard
     (run here for real: a write into the install is refused); git does not."""
     from kazma_core.security import process_budget
@@ -1424,7 +1424,7 @@ def _unjudged(events: set[str], guard) -> set[str]:
 
 
 def test_every_audit_event_the_interpreter_raises_is_judged_by_the_guard():
-    """Gate (M1): every audit event of this interpreter -- read from the
+    """Gate: every audit event of this interpreter -- read from the
     standard library's source and its binaries, never from the guard's own
     tables -- is a change, a process, native code, strict, or declared no
     change with why. It found _winapi.CopyFile2 (shutil.copyfile's Windows
@@ -1489,7 +1489,7 @@ _MODES = pytest.mark.parametrize("strict", [True, False], ids=["python_exec", "a
 
 @_MODES
 def test_the_guard_does_not_read_what_the_code_can_patch(install, tmp_path, strict):
-    """H-A (1): the guard read os from its module's globals at call time, and
+    """The guard read os from its module's globals at call time, and
     its module stayed in sys.modules. Patching every path helper the code can
     reach (os.path, ntpath, posixpath, nt's own functions) changes nothing: the
     guard holds the C functions it was installed with."""
@@ -1514,7 +1514,7 @@ def test_the_guard_does_not_read_what_the_code_can_patch(install, tmp_path, stri
 
 @_MODES
 def test_the_guards_frames_hold_nothing_the_code_can_change(install, tmp_path, strict):
-    """H-A (2): a refusal's traceback reaches the guard's frames. Every value
+    """A refusal's traceback reaches the guard's frames. Every value
     there is immutable; the code that may be changed (a function's defaults or
     code) is refused, and the next write is refused as before."""
     body = (
@@ -1550,7 +1550,7 @@ def test_the_guards_frames_hold_nothing_the_code_can_change(install, tmp_path, s
 
 @_MODES
 def test_a_second_thread_does_not_open_a_window(install, tmp_path, strict):
-    """H-A (3): the guard's re-entry flag was shared by every thread, so a
+    """The guard's re-entry flag was shared by every thread, so a
     thread busy writing elsewhere let a write into the install through. The
     guard keeps no flag: 2000 tries beside a busy thread are all refused."""
     body = (
@@ -1569,7 +1569,7 @@ def test_a_second_thread_does_not_open_a_window(install, tmp_path, strict):
 
 @_MODES
 def test_the_guard_reads_a_path_as_the_system_does_not_as_it_says(install, tmp_path, strict):
-    """H-B: the guard called the judged object's own methods. A str subclass
+    """The guard called the judged object's own methods. A str subclass
     that lies through its methods, a path object whose __fspath__ answers
     differently each time, bytes, and a path object once its type's
     __fspath__ is replaced (which raises no event) are each refused; a plain
@@ -1636,7 +1636,7 @@ def test_a_trace_function_never_sees_the_guards_frames(install, tmp_path, strict
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows folds a trailing dot and has a registry")
 def test_the_guard_folds_a_name_as_windows_does_and_keeps_the_registry(install, tmp_path):
-    """L-1: package.json. is package.json (a code entry) once Windows folds the
+    """``package.json.`` is package.json (a code entry) once Windows folds the
     dot. And a registry write (an environment variable, AutoRun) runs code no
     guard watches: refused, through winreg or mimetypes' copy of it."""
     import uuid
@@ -2162,7 +2162,7 @@ def _global_names(functions) -> list[tuple[str, str]]:
 
 
 def test_the_guard_runs_on_nothing_it_was_not_handed():
-    """Gate (H-A): the functions the guard runs on each event read no global
+    """Gate: the functions the guard runs on each event read no global
     or builtin name and close over nothing: what they use is handed to them at
     install time, so nothing the watched code can reach changes them."""
     from kazma_core.safety import install_guard
@@ -2302,7 +2302,7 @@ def _shell_launches_without_safe_path(sources: dict[str, str]) -> list[str]:
 
 
 def test_every_interpreter_the_repository_starts_keeps_its_folder_off_the_path():
-    """Gate (H-C, widened in the review of f1f9e6017): an interpreter started
+    """Gate (widened after f1f9e6017): an interpreter started
     in a folder puts it first on sys.path, so a module a tool wrote there
     would be imported. Every interpreter command in the repository's code,
     its scripts and its setup and shell scripts (tests aside) passes -P, or
@@ -2349,7 +2349,7 @@ def test_the_safe_path_gate_sees_the_launches_it_missed():
 
 
 def test_shell_exec_children_run_no_hook_and_build_nothing(tmp_path):
-    """M-3: git run from shell_exec is not Python the guard watches, and it
+    """git run from shell_exec is not Python the guard watches, and it
     runs code a repository brings: a hook file, and (git 2.54+) a hook its
     configuration names. A shell child's environment turns both off: a
     commit in a repository with each leaves both unrun (control: the same
@@ -2404,7 +2404,7 @@ def _in_tree_backend(folder: Path, marker: Path) -> Path:
 
 
 async def test_shell_exec_builds_no_project_it_installs(install, monkeypatch, tmp_path):
-    """M-3: ``uv pip install <project>`` from shell_exec ran the project's own
+    """``uv pip install <project>`` from shell_exec ran the project's own
     build backend: uv's pip commands do not read UV_NO_BUILD (uv 0.13), so
     the shell child's environment did not stop it. Run here for real, through
     shell_exec's own words and environment: the backend does not run;
@@ -2451,7 +2451,7 @@ async def test_shell_exec_builds_no_project_it_installs(install, monkeypatch, tm
     assert "uv build" in said and "build code" in said, said
 
 
-# ── a change no check stopped: said, never undone (H4) ───────────────────
+# ── a change no check stopped: said, never undone ───────────────────
 
 
 def _git(folder: Path, *args: str) -> None:
@@ -2501,7 +2501,7 @@ def said(monkeypatch, tmp_path):
 
 def test_the_drift_check_is_not_blinded_by_gits_own_settings(tracked_install, said, tmp_path,
                                                             monkeypatch):
-    """M-2: git status read a global excludesFile, .git/info/exclude,
+    """git status read a global excludesFile, .git/info/exclude,
     skip-worktree flags, and ran a clean filter's command in the server.
     With each of those set, a changed file and an added one are still
     named, and the filter's command never runs."""
@@ -2542,7 +2542,7 @@ def test_the_drift_check_is_not_blinded_by_gits_own_settings(tracked_install, sa
 
 def test_a_module_at_the_top_and_the_interpreters_files_are_watched(tracked_install, said,
                                                                     tmp_path):
-    """H-C: a module or package git does not track at the install's top (an
+    """A module or package git does not track at the install's top (an
     interpreter started there imports it), and a file of the base
     interpreter's tree changed after the first look, are named; the
     interpreter file put back as it was is not."""
@@ -2787,7 +2787,7 @@ def _banner() -> list[str]:
 
 def test_a_change_to_the_install_is_said_once_never_undone_and_its_end_said(
         tracked_install, said):
-    """H4: what no check stopped (here: written behind Kazma's back) is one
+    """What no check stopped (here: written behind Kazma's back) is one
     alert and a Dashboard problem naming the files, said again only when the
     files change; nothing is reverted; a clean tree closes it. The owner's
     notes and the data dir are no change to the install."""
@@ -2965,7 +2965,7 @@ print(json.dumps(found))
 '''
 
 #: Each call is also tried with these: a second argument, and the keywords
-#: that turn a reader into a writer (L-3: one or two positional arguments
+#: that turn a reader into a writer (one or two positional arguments
 #: alone never set mmap_mode or an opener).
 _VARIANTS: tuple[tuple[tuple[str, ...], dict[str, str]], ...] = (
     (("PROBE",), {}), (("PROBE", "OTHER"), {}), (("PROBE",), {"mode": "w"}),
@@ -3043,7 +3043,7 @@ def _trusted_that_write(trusted: set[str], folder: Path,
 
 
 def test_no_name_the_text_check_trusts_writes(tmp_path):
-    """Gate (M1, L-3): the text check is default deny, so a writer it misses
+    """Gate: the text check is default deny, so a writer it misses
     is a call it trusts. Every trusted name found in the modules a snippet
     hands paths to is called on a probe file, with a second argument and
     with each keyword that can turn a reader into a writer (mode, mmap_mode,
@@ -3071,7 +3071,7 @@ def test_the_trusted_name_gate_sees_a_writer_trusted(tmp_path):
 # ── python_exec's import blocklist ────────────────────────────────────────
 
 #: Modules the review found a snippet could import to reach what the
-#: blocklist stops (H2): os's own functions (nt, posix), a program
+#: blocklist stops: os's own functions (nt, posix), a program
 #: (_winapi.CreateProcess, _posixsubprocess), a write (_io.FileIO), os itself
 #: (posixpath.os, glob.os), the registry, native code, a fresh importer.
 _UNDER_THE_BLOCKLIST = ["nt", "posix", "_winapi", "_io", "_posixsubprocess", "posixpath",
@@ -3081,7 +3081,7 @@ _UNDER_THE_BLOCKLIST = ["nt", "posix", "_winapi", "_io", "_posixsubprocess", "po
 
 @pytest.mark.parametrize("module", _UNDER_THE_BLOCKLIST)
 def test_the_sandbox_refuses_what_its_blocklist_is_built_on(module):
-    """H2: ``import nt`` and ``import _winapi`` passed the check before the
+    """``import nt`` and ``import _winapi`` passed the check before the
     card; each is refused there now."""
     from kazma_core.tools.code_exec import _CONTAINER_IMPORT_ROOTS, sandbox_refusal
 
@@ -3160,7 +3160,7 @@ def _unclassified_foundations(blocked: frozenset[str], harmless: dict[str, str])
 
 
 def test_every_module_a_blocked_module_is_built_on_is_blocked_or_harmless():
-    """Gate (H2): the blocklist held ``os`` but not ``nt``, ``subprocess`` but
+    """Gate: the blocklist held ``os`` but not ``nt``, ``subprocess`` but
     not ``_winapi``, ``io`` but not ``_io``. Every private or system module a
     blocked module imports is blocked too, or declared harmless with why
     (code_exec._BUILT_ON_BUT_HARMLESS)."""
@@ -3524,7 +3524,7 @@ def _visit_functions(rel: str, node: ast.AST, isolated: bool, found: list[str]) 
 
 
 def test_every_pytest_run_kazma_starts_reads_none_of_the_installs_configuration():
-    """Gate (follow-up 3; the skill certifier was a sibling; H4): every place
+    """Gate (the skill certifier was a sibling): every place
     the product starts pytest uses install_guard_boot.guarded_pytest_command:
     the guard in its process, none of the install's configuration."""
     listed = subprocess.run(["git", "ls-files", "-z", "--", "kazma-*/*.py", "kazma-*/**/*.py"],
