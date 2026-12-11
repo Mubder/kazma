@@ -20,7 +20,7 @@ Neither copy, nor the stored chat's row, carries a turn id: a forget of one
 copy takes by its own number and question (``forget._forget_turn``), and
 the other -- another number, and before the one key another hash -- stayed
 in memory, recallable, after the user forgot the turn. Forgetting is final
-(AGENTS.md section 15 I), so this maintenance pass ("memory old file
+(AGENTS.md section 15 I2), so this maintenance pass ("memory old file
 copies") does once what forget could not:
 
 * **Tie.** Each copy is tied to its stored turn by its text alone: the

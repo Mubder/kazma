@@ -1,5 +1,5 @@
 """Old file-attached turns: every copy memory holds of one is one turn to
-forget (section 15 I, 2026-12).
+forget (section 15 I2, 2026-12).
 
 A turn with a file, said before turns had ids, was written twice: the live
 copy held the file's text in a fence and the graph's number; turn reconcile's

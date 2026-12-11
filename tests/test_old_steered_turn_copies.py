@@ -1,5 +1,5 @@
 """Old steered turns: every copy memory holds of one is one turn to forget
-(section 15 I, 2026-12).
+(section 15 I2, 2026-12).
 
 A turn steered mid-way, said before turns had ids, was written more than
 once: the live copy (the question with the steer's words, or before 1

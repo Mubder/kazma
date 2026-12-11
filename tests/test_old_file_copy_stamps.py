@@ -1,5 +1,5 @@
 """Old reconcile copies of a turn with a file: stamped as one, and their facts
-from the file are not the user's statements (section 15 I and H2, 2026-12).
+from the file are not the user's statements (section 15 I2 and H2, 2026-12).
 
 Until 9 December turn reconcile wrote a stored message that carried a file
 ("[Attached file: cv.txt]", an upload's or a chat app's attachment line)
