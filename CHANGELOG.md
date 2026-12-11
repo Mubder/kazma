@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## Chat page: the owner's UI notes of 9-10 December (2026-12-11)
+
+- "Show more" under "Memory used" did nothing (all six on one live page). One delegated listener on the chat messages now answers every "Show more"; a gate holds that each sits under it.
+- "Memory used": each line keeps the page's direction and starts with a kind tag; the memory text keeps its own direction, so an English memory stays left-to-right in the Arabic page.
+- One search and one New Chat: the Sessions panel's own search and New Chat button are gone. On the Chat page, what the header search (Ctrl K) is asked also narrows the Sessions list, with a chip whose "x" clears it.
+- A person's bubble, layout A: the avatar sits at the bubble's foot with a small time under it; Edit, Copy and Regenerate show on hover (always on a phone); the full date shows on the time; a name shows only in a shared space.
+- Long tasks: each tool folds under the plan step that was running when it was called (the turn now records the step); a finished step folds to one line with its tool count, the running one is open, and the tool rows are thin.
+- The model picker is a button naming the provider and the model, with a menu grouped by provider. Beside it, how much the model thinks in this chat only, for DeepSeek (Default, Off, Low, High, Max) and Qwen (Default, Off); it wins over the install-wide setting for that chat's turns.
+- Smaller message buttons (24 x 22 px, 13 px icons; phones keep the finger-sized area), "Arrange menu" in the accent colour at rest, and "Don't remember this chat" as a violet pill that turns amber once memory is off.
+
 ## Memory and approvals: the agent's own notes ask only when they carry outside text (2026-12-11)
 
 - Once a recalled memory quoted a page, a file or a forwarded message, every action of the turn asked, and that stays. But it also fired on the agent's own clean notes, so long tasks stopped on cards: a turn that only read its own memory (`memory_search`, `memory_read`, `memory_list`) or its saved drafts was remembered as if it had read a web page, and so was a note it saved; every later turn that recalled it asked before every action. Kazma's own memory and drafts, read back, now count by what they say they came from: a clean one taints nothing, one that quotes a page still makes every action ask.
