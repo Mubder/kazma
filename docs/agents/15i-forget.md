@@ -607,7 +607,15 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   facts, the past-chats search skips the chat -- and reads other chats
   without their forgotten turns. Web: the chat's menu (Memory...); chat
   apps: `/memory off` / `/memory on`. Turning it off also forgets what the
-  chat left (`forget_past`).
+  chat left (`forget_past`). **A chat kept out recalls nothing** (2026-12;
+  live, such a chat still recalled, and a recalled page made its every
+  action ask): no recall note and no past chats' excerpt
+  (`graph_supervisor._chat_kept_out_of_memory`, off the loop; a keep-out
+  that cannot be read is taken as one), and `memory_search`,
+  `memory_read` and `memory_list` answer that memory is not read there
+  (`tool_builtins.memory._recall_kept_out`). The task record and the
+  Knowledge Library are the chat's own working state and stay. Gate:
+  `tests/test_outside_notes.py` (EN/AR, through the real supervisor node).
 - **What the agent stores with its memory tools belongs to the chat**
   (2026-09-27). `memory_store` and `memory_link_entities` name the chat and
   turn they run in (`tool_builtins/memory._chat_of_call`: the bound thread

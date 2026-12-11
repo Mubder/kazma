@@ -208,8 +208,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Don't remember this chat?",
     },
     "chat.memory_off_body": {
-        "ar": "يتوقف Kazma عن تذكر الرسائل الجديدة في هذه المحادثة، وينسى ما يتذكره منها الآن. المحادثة نفسها تبقى كما هي.",
-        "en": "Kazma stops remembering new messages in this chat, and forgets what it already remembers from it. The chat itself stays as it is.",
+        "ar": "يتوقف Kazma عن تذكر الرسائل الجديدة في هذه المحادثة ولا يستعمل ذاكرته فيها، وينسى ما يتذكره منها الآن. المحادثة نفسها تبقى كما هي.",
+        "en": "Kazma stops remembering new messages in this chat and does not use its memory in it, and forgets what it already remembers from it. The chat itself stays as it is.",
     },
     "chat.memory_off_confirm": {
         "ar": "لا تتذكر",

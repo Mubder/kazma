@@ -96,7 +96,19 @@ before (a stamped turn keeps its own rule above). The worker
 and the benchmark's turn pass the reply and the turn before. Gate:
 `tests/test_model_pass_files_the_users_own_words.py` (EN/AR through the real
 deep pass; the filing without the check as the negative control; every
-path that files the model pass names the reply and the turn before). Facts filed before the fix:
+path that files the model pass names the reply and the turn before). **Kazma's own records are
+not outside text by their fence** (2026-12): `turn_sources` (and every
+writer that asks it: the turn's episode, a `memory_store` note, reconcile,
+the past chats' excerpt) reads a whole fence of the record a tool of
+`outside_source.PROVENANCE_CARRIED` reads back -- memory through
+`memory_search`/`memory_read`/`memory_list`, the drafts through
+`list_proposals` -- by the tags it carries (`_outside_parts`); a turn that
+only read its own clean memory is stamped `[]`, one whose memory tool
+showed a page, file or forward `memory`. The agent's notes for a later turn
+carry their turn's stamp (`note_stamp`, `note_tag`; §7, §29), and a note
+of the read level shown to a later turn reads as a page in its history: it
+does not stamp that turn. Every writer is declared in `NOTE_WRITERS`
+(`tests/test_outside_notes.py`). Facts filed before the fix:
 `scripts/memory_relabel_provenance.py --outside` (`memory/outside_relabel.py`;
 the live run is the owner's). The deep pass's prompt and message are
 unchanged (the benchmark's recordings stay valid). A new fact writer is

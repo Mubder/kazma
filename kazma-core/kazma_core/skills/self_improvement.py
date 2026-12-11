@@ -1489,7 +1489,9 @@ def learn_from_finished_turn(values: dict[str, Any] | None, *, thread_id: str = 
     * only the turn ``respond_node`` finalized (``_post_turn_memory`` naming
       this turn, as ``consolidator.remember_turn`` reads it);
     * not a turn the forget ledger keeps out, nor a chat kept out of memory
-      (asked off the loop, before the refiner is called).
+      (asked off the loop, before the refiner is called);
+    * not a turn that read outside text itself (its episode's stamp,
+      ``memory.outside_source.turn_sources``; 2026-12).
 
     The web stream and the gateway each scheduled it themselves from the
     reply's text (a "⚠️" prefix, an empty answer) and never asked the
@@ -1515,6 +1517,16 @@ def learn_from_finished_turn(values: dict[str, Any] | None, *, thread_id: str = 
     session = str(post.get("session_id") or thread_id or "")
     question, answer = extract_turn_texts(messages)
     if not session or not question.strip() or not answer.strip():
+        return False
+    from kazma_core.memory.outside_source import turn_sources
+
+    if turn_sources(messages, values.get("outside_text")):
+        # A lesson joins every later prompt, where a tag would make every
+        # turn ask: a turn whose own reads were outside text (its episode's
+        # stamp; a page, a file, recalled outside memory) teaches nothing
+        # (memory.outside_source, 2026-12). A clean turn still teaches.
+        logger.info("[SelfImprovement] %s turn %d: no lesson from a turn that read outside text", session[:12],
+                    turn)
         return False
     from kazma_core.skills.lesson_signal import read_signal
 

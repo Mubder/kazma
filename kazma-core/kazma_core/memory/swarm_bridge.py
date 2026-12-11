@@ -133,6 +133,16 @@ def _insert_episode(
     # win over any caller-supplied metadata["source"] (e.g. the legacy
     # "swarm_worker" source) so V2 read filters by source stay reliable.
     meta = {**metadata, "source": source}
+    # A worker's result or lesson is the model's words: stamped with what the
+    # work that wrote it had read from outside, ``other`` when no work is
+    # bound to read it by (memory.outside_source.note_stamp, 2026-12).
+    # Recalled, a stamped row is tagged as every stamped turn is.
+    from kazma_core.memory.outside_source import STAMP_KEY, note_stamp
+
+    if STAMP_KEY not in meta:
+        kinds = note_stamp(None)
+        if kinds:
+            meta[STAMP_KEY] = kinds
     try:
         from kazma_core.memory.embedder import get_embedding_model_name
 

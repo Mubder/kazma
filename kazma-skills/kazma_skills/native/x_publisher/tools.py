@@ -785,8 +785,13 @@ async def x_draft_posts(brief: str, count: int = 1) -> str:
     thread, turn = get_current_thread_id() or "", current_turn()
     reviews = [{**review, "models": list(result.models)} for review in result.reviews]
     store = await asyncio.to_thread(get_artifact_store)
+    from kazma_core.memory.outside_source import note_stamp
+
+    # The brief is the chat model's words: the drafts are stamped with what
+    # its turn had read from outside (memory.outside_source, 2026-12).
+    stamp = await asyncio.to_thread(note_stamp, "x_draft_posts")
     payload = await asyncio.to_thread(store.save_proposal, tenant, thread, "x_posts", list(result.drafts),
-                                      reviews=reviews, saved_turn=turn)
+                                      reviews=reviews, saved_turn=turn, outside=stamp)
     limit = int((await asyncio.to_thread(get_x_config)).max_chars or 280)
     sources = ", ".join(ref["name"] for ref in result.references)
     lines = [f"Saved to X Studio's drafts as {payload['proposal_id']}: {len(payload['items'])} written by the X "

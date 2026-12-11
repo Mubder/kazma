@@ -50,7 +50,13 @@ What counts as read (2026-11-15):
 * in a chat of a shared space, a message another member said
   (``agent/message_authors.py``, 2026-12): it is not the asker's own words,
   so it counts as read and names no host. A host only that member named
-  asks in the asker's turn.
+  asks in the asker's turn;
+* Kazma's own records read back -- memory through its tools, the drafts
+  (``memory.outside_source.PROVENANCE_CARRIED``, 2026-12) -- count by the
+  tags they carry, never by their fence: a recalled page, file or forward is
+  outside-sourced memory, a note written after outside text
+  (``outside_source.note_tag``: the scratchpad, the task record, a draft)
+  is outside text read, and a clean memory or note is neither.
 
 A task a turn starts carries the turn's state (:func:`delegation_state`): a
 sub-agent's goal, a swarm task's prompt, a handoff's task, a scheduled task's
@@ -242,12 +248,16 @@ def _covered(host: str, allowed: set[str]) -> bool:
     return any(host == a or host.endswith("." + a) for a in allowed if a)
 
 
-def _result_is_outside_text(content: Any) -> bool:
-    """Whether a tool's result carried outside text: a data fence, which only
-    the fence helpers write (a fetched page, a mail, an MCP resource...)."""
-    from kazma_core.safety.prompt_fence import holds_fence
+def _result_is_outside_text(content: Any, tool: str = "") -> bool:
+    """Whether a message, or *tool*'s result, carried outside text: a data
+    fence, which only the fence helpers write (a fetched page, a mail, an MCP
+    resource...). A whole fence of Kazma's own record that *tool* reads back
+    (memory, the drafts: ``outside_source.PROVENANCE_CARRIED``) counts by the
+    tags it carries instead (2026-12): a turn that read its own clean memory
+    had read no outside text."""
+    from kazma_core.memory.outside_source import holds_outside_text
 
-    return holds_fence(str(content or ""))
+    return holds_outside_text(str(content or ""), tool=tool)
 
 
 def _search_result_hosts(content: Any) -> set[str]:
@@ -317,15 +327,19 @@ class OutsideText:
 
     def record(self, tool: str, content: Any, *, is_error: bool = False, args: Any = None) -> None:
         """Take one finished call's result into account: any data fence is
-        outside text read (an error page quoted whole too); a call that ran
+        outside text read (an error page quoted whole too), except Kazma's own
+        record the tool reads back, which says by its tags; a call that ran
         and fetched an outside address, or a tool of :data:`READS_OUTSIDE`,
         read outside text whatever it returned (a receipt); only a search that
         answered names its hosts."""
-        if _result_is_outside_text(content):
+        if _result_is_outside_text(content, tool):
             self.read = True
         if _shows_outside_memory(content):
             # A memory tool's result quoting a page, a file or a forward.
             self.read = self.memory = True
+        if _shows_outside_note(content):
+            # A note (a draft) written by a turn that had read outside text.
+            self.read = True
         if is_error:
             return
         if tool in READS_OUTSIDE or _fetch_hosts(tool, args):
@@ -342,6 +356,15 @@ def _shows_outside_memory(content: Any) -> bool:
     from kazma_core.memory.outside_source import holds_outside_memory
 
     return holds_outside_memory(str(content or ""))
+
+
+def _shows_outside_note(content: Any) -> bool:
+    """Whether a note the agent wrote for a later turn (the scratchpad, a
+    draft, a task's plan) shows it was written after outside text
+    (``memory.outside_source.note_tag``, the read level)."""
+    from kazma_core.memory.outside_source import holds_outside_note
+
+    return holds_outside_note(str(content or ""))
 
 
 #: What asks after outside-sourced memory: every call with an effect
@@ -580,11 +603,25 @@ def _messages_hold_outside_text(messages: Any) -> bool:
     block where it injects it."""
     from kazma_core.agent.message_authors import said_by_another
 
+    names: dict[str, str] = {}
     for message in messages or ():
         role, text = _role_and_text(message)
-        if role in ("tool", "user", "human") and (_result_is_outside_text(text) or said_by_another(message)):
+        if role == "assistant":
+            names.update(_call_names(message))
+            continue
+        tool = _message_tool(message, names) if role == "tool" else ""
+        if role in ("tool", "user", "human") and (_result_is_outside_text(text, tool) or said_by_another(message)):
             return True
     return False
+
+
+def _message_tool(message: Any, names: dict[str, str]) -> str:
+    """The tool a tool message answers: its own name, else its call's."""
+    if isinstance(message, dict):
+        name, call_id = message.get("name"), message.get("tool_call_id")
+    else:
+        name, call_id = getattr(message, "name", None), getattr(message, "tool_call_id", None)
+    return str(name or names.get(str(call_id or ""), "") or "")
 
 
 def _notes_show_outside_memory(messages: Any) -> bool:
@@ -597,10 +634,25 @@ def _notes_show_outside_memory(messages: Any) -> bool:
     return False
 
 
+def _notes_show_outside_note(messages: Any) -> bool:
+    """Whether a system note or tool result of the messages kept for a call
+    shows a note the agent wrote after outside text (the scratchpad, the task
+    record, a draft read back: ``outside_source.note_tag``'s read level)."""
+    for message in messages or ():
+        role, text = _role_and_text(message)
+        if role in ("system", "tool") and _shows_outside_note(text):
+            return True
+    return False
+
+
 def _own_notes_show_outside_memory(messages: Any) -> bool:
     """Whether a system note of this call (this turn's recall note, the past
-    chats' excerpt) shows outside-sourced memory: the turn's own, never a
-    tool result an earlier turn left in the history."""
+    chats' excerpt, a task record written unasked after recalled outside
+    memory) shows outside-sourced memory: the turn's own, never a tool
+    result an earlier turn left in the history. What the turn's episode is
+    stamped with (``noted``). A note at the read level (a scratchpad finding
+    written after a page) stamps nothing, as a page the history still holds
+    does not: the turn that read it was stamped."""
     return any(_role_and_text(m)[0] == "system" and _shows_outside_memory(_role_and_text(m)[1])
                for m in messages or ())
 
@@ -664,6 +716,11 @@ def outside_text_from_history(state: Any, messages: Any, *, knowledge_block: boo
         # The recall note (or the past chats' excerpt) quotes a page, a file
         # or a forward: outside text is in the turn, from memory.
         seen.read = seen.memory = True
+    if _notes_show_outside_note(messages):
+        # A note the agent wrote after outside text (the scratchpad, the task
+        # record, a draft): the turn has read it, as when the page itself is
+        # still in the history (2026-12).
+        seen.read = True
     seen.hosts |= _history_named_hosts(messages, users=not seen.delegated)
     if len(seen.hosts) > _MAX_HOSTS:
         seen.hosts = set(sorted(seen.hosts)[:_MAX_HOSTS])

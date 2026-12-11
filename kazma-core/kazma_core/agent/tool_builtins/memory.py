@@ -391,6 +391,34 @@ def _chat_kept_out(thread: str, tenant_id: str) -> bool:
     return not chat_remembered(thread, tenant_id=tenant_id)
 
 
+#: What a memory read answers in a chat the user keeps out of memory: such a
+#: chat neither remembers nor recalls (2026-12; live, a chat kept out still
+#: recalled, and a recalled page made its every action ask).
+_KEPT_OUT_READ = (
+    "Memory is not read in this chat: the user keeps it out of memory, so Kazma neither remembers it "
+    "nor recalls other chats here. Answer from this conversation alone. They can let it back in from "
+    "the chat's Memory menu, or with /memory on."
+)
+
+
+def _recall_kept_out() -> bool:
+    """Whether the chat a memory read runs in is kept out of memory, where
+    nothing is recalled (``graph_supervisor`` skips the recall note there
+    too). A keep-out that cannot be read is taken as one: the read is
+    refused, said at WARNING. Outside a chat (a swarm worker), False."""
+    from kazma_core.safety.hitl import get_current_tenant_id
+
+    thread = _chat_of_call()[0]
+    if not thread:
+        return False
+    try:
+        return _chat_kept_out(thread, get_current_tenant_id())
+    except (sqlite3.Error, OSError):
+        logger.warning("[memory] whether this chat is kept out of memory could not be read: memory is not "
+                       "read in it", exc_info=True)
+        return True
+
+
 def register_memory_tools(registry: Any) -> None:
     """Register the memory tools onto *registry*."""
     from kazma_core.memory import word_search
@@ -1185,6 +1213,8 @@ def register_memory_tools(registry: Any) -> None:
 
             from kazma_core.memory.limits import RECALL_LIMIT_MAX
 
+            if _recall_kept_out():
+                return _KEPT_OUT_READ, True
             # The asker reads a shared space as theirs (Spaces S1-11). The
             # model's limit is bounded (the C4 review: recall's id lists fail
             # past SQLite's 32,766 variables), and a cut is said.
@@ -1275,6 +1305,8 @@ def register_memory_tools(registry: Any) -> None:
         from kazma_core.safety.hitl import get_current_tenant_id
         from kazma_core.spaces.scope import bound_asker
 
+        if _recall_kept_out():
+            return _KEPT_OUT_READ
         mid = str(memory_id or "").strip()
         if not mid:
             return "Error: memory_read needs the memory's id (e_..., from memory_search)."
@@ -1323,6 +1355,8 @@ def register_memory_tools(registry: Any) -> None:
         from kazma_core.safety.hitl import get_current_tenant_id
         from kazma_core.spaces.scope import bound_asker
 
+        if _recall_kept_out():
+            return _KEPT_OUT_READ
         try:
             start = max(0, int(offset or 0))
         except (TypeError, ValueError):

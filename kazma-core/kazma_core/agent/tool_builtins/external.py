@@ -314,10 +314,16 @@ def register_external_tools(registry: Any) -> None:
             from kazma_core.safety.commitment.proposals import current_turn as _turn
             from kazma_core.spaces.scope import require_space_id as _space
 
+            from kazma_core.memory.outside_source import note_stamp
+
             tenant, thread, turn = _space(), _thread() or "", _turn()
             try:
+                # Stamped with what this turn had read from outside: read back
+                # later, a draft of a turn that read none taints nothing
+                # (memory.outside_source.note_stamp, 2026-12).
                 payload = await asyncio.to_thread(
-                    lambda: _gas().save_proposal(tenant, thread, kind, items, saved_turn=turn)
+                    lambda: _gas().save_proposal(tenant, thread, kind, items, saved_turn=turn,
+                                                 outside=note_stamp("save_proposal"))
                 )
             except ValueError as ve:
                 return f"Error: {ve}"

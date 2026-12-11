@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Memory and approvals: the agent's own notes ask only when they carry outside text (2026-12-11)
+
+- Once a recalled memory quoted a page, a file or a forwarded message, every action of the turn asked, and that stays. But it also fired on the agent's own clean notes, so long tasks stopped on cards: a turn that only read its own memory (`memory_search`, `memory_read`, `memory_list`) or its saved drafts was remembered as if it had read a web page, and so was a note it saved; every later turn that recalled it asked before every action. Kazma's own memory and drafts, read back, now count by what they say they came from: a clean one taints nothing, one that quotes a page still makes every action ask.
+- The notes the agent writes for a later turn carried no record of where their words came from. A scratchpad finding, a saved draft and a long task's plan now keep what their turn had read, and show it when they are read again. A plan written after recalled outside text (planning never asks) makes every later turn of the task ask, as the memory did; a finding or draft written after a page makes a fetch of an address nobody named ask, as the page itself does. Drafts saved before this read as written after outside text. A lesson is no longer learnt from a turn that read outside text, since a lesson joins every later prompt.
+- A chat kept out of memory ("Don't remember this chat", `/memory off`) still recalled memories and past chats, and a recalled page then made its every action ask. Such a chat now recalls nothing: no memory note, no past chats, and the memory tools say memory is not read there.
+
 ## Approvals: an answer decides the card it answered, and a card shows what it hides (2026-12-10)
 
 - A Deny or an expiry did not hold when a standing approval arrived while the card waited (`/yolo` in that chat, an "allow this tool" answer, a grant for a call the answer left out): the resumed step classified its calls again, never read the answer, and ran the call while the record said "denied". Every resume now names the card's calls, and the step reads the answer before anything else: those calls are decided by it, and a call that was not on the card is never approved unseen.

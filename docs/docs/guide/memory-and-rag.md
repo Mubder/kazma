@@ -611,9 +611,11 @@ You decide what Kazma keeps:
   value in the fact history.
 - **Don't remember a chat.** In the chat list, a chat's menu has
   **Memory...**: turn it off and Kazma remembers nothing new from that chat
-  and forgets what it already remembered from it. In Telegram, Discord or
-  Slack, send `/memory off` (and `/memory on` to start again). `/memory`
-  says whether the chat is remembered.
+  and forgets what it already remembered from it. It does not use its
+  memory there either: no memories or past chats are recalled into that
+  chat. In Telegram, Discord or Slack, send `/memory off` (and
+  `/memory on` to start again). `/memory` says whether the chat is
+  remembered.
 - **Deleting a chat keeps what Kazma learned from it**, unless you tick
   **Also forget what Kazma learned from this chat** in the delete dialog:
   then the chat's memories and facts are forgotten before it is deleted.

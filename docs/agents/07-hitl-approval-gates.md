@@ -403,3 +403,33 @@ chokes ask it: the chat graph's split (`_tainted`, `_always_asks`) and
 `LocalToolRegistry.execute` (`registry_memory_taint`,
 `SafetyMiddleware.check(always_ask=True)`). Gates:
 `tests/test_memory_outside_source.py`, `tests/test_memory_outside_route.py`.
+
+**The taint follows the stamp, never "it came from memory"** (2026-12, the
+owner's decision of 11 Dec; live 6 Dec: long tasks stopped on cards over the
+agent's own clean notes). The stamp read the data fence around Kazma's own
+records as outside text: a turn that only read its own memory
+(`memory_search` read as a web search, `memory_read`/`memory_list` as
+"other") or its drafts (`list_proposals`) was stamped as if it had read a
+page, and so were its episode, a `memory_store` note and the past chats'
+excerpt of it; every later turn that recalled one asked before every
+action. A whole fence of the record a tool of
+`outside_source.PROVENANCE_CARRIED` reads back, in that tool's own result,
+now counts by the tags it carries (`_outside_parts`, `holds_outside_text`;
+the same fence in another tool's result, or cut off, still counts). Every
+other fence -- a page, a mail, a sub-agent's or worker's answer, a run's
+record, a person's chats -- stays outside text (unknown provenance fails
+closed). The other way: a note the agent writes for a later turn is
+stamped with what its turn had read (`outside_source.note_stamp`) and shown
+with its tag (`note_tag`). Written unasked after recalled outside memory (a
+task's plan: `task_plan` stays exempt from asking) it carries
+`NOTE_MEMORY_TAG_*`, and every later turn that shows it asks as after the
+memory; any other stamped note (a scratchpad finding or a draft written
+after a page, or approved on a card after outside memory) carries
+`NOTE_TAG_*`: the turn reading it has read outside text (a fetch of an
+unnamed address asks), as with a page still in its history, and is not
+stamped by it. A draft saved before the stamp reads as stamped. A chat kept
+out of memory recalls nothing (§15 I). Every writer of the agent's notes is
+declared in `outside_source.NOTE_WRITERS`. Gate:
+`tests/test_outside_notes.py` (EN/AR through the real tools and stores;
+the writers and the carried fences enumerated from the source, planted
+controls).
