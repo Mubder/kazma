@@ -676,6 +676,7 @@ class _Own:
     session: str
     turn: int
     at: float
+    question: str
     facts: list[str] = field(default_factory=list)
 
 
@@ -721,11 +722,13 @@ def _emptied_facts(conn: sqlite3.Connection, records: _Records) -> dict[str, _Ow
         mine = set(question_shas(own["user_text"]))
         if any(sha not in mine and when <= at + _SAME_TIME for sha, when in ledger_cache[lkey]):
             out.setdefault(str(own["id"]), _Own(str(own["id"]), tenant, str(session), int(turn),
-                                                float(own["created_at"]))).facts.append(str(fid))
+                                                float(own["created_at"]), str(own["user_text"] or ""))
+                           ).facts.append(str(fid))
     return out
 
 
 def _count_emptied(conn: sqlite3.Connection, records: _Records, report: dict[str, Any]) -> None:
+    from kazma_core.memory.belief_extractor import is_filler_turn
     from kazma_core.memory.task_queue import enqueue_task
 
     found = _emptied_facts(conn, records)
@@ -735,7 +738,9 @@ def _count_emptied(conn: sqlite3.Connection, records: _Records, report: dict[str
     queued = 0
     for eid, own in found.items():
         facts = own.facts
-        again = relearn and queued < RELEARN_PER_PASS and _may_relearn(conn, own, records)
+        # Small talk queues no deep pass (consolidator._run_turn_memory's rule).
+        again = (relearn and queued < RELEARN_PER_PASS and not is_filler_turn(own.question)
+                 and _may_relearn(conn, own, records))
         stamp = json.dumps({"version": SWEEP_VERSION, "facts": len(facts), "ids": facts[:20],
                             "relearn": "queued" if again else ("off" if not relearn else "not_now"),
                             "at": round(time.time(), 3)})
