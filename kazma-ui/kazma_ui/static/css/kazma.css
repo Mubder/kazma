@@ -847,7 +847,24 @@ html.col-resizing .main-content { transition: none; }
   padding: 6px;
   justify-content: center;
 }
+/* A person's photo fills their round avatar (UI note 7). */
+.avatar-photo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+.person-photo-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.person-photo-frame {
+  display: flex;
+  align-items: center;
+  min-width: 72px;
+  min-height: 72px;
+}
+.person-photo-frame .avatar-photo { width: 72px; height: 72px; }
 .user-avatar {
+  overflow: hidden;
   width: 36px;
   height: 36px;
   border-radius: 50%;

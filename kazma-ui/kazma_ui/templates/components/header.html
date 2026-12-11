@@ -75,15 +75,23 @@
 
         {# User Menu — shows principal from /api/auth/me; the account is a
            filled accent circle. #}
-        <div class="user-menu" x-data="{ open: false, me: null }" x-init="
+        {# The avatar shows the person's photo when they have one (UI note 7). #}
+        <div class="user-menu" x-data="{ open: false, me: null, photo: '' }" x-init="
             fetch('/api/auth/me', { credentials: 'same-origin' })
               .then(r => r.ok ? r.json() : null)
               .then(d => { me = d; })
+              .catch(() => {});
+            fetch('/api/account/photo', { credentials: 'same-origin' })
+              .then(r => r.ok ? r.json() : null)
+              .then(d => { photo = (d && d.version) ? '/api/account/photos/' + encodeURIComponent(d.account) + '?v=' + encodeURIComponent(d.version) : ''; })
               .catch(() => {})
-          " @click.outside="open = false">
+          " @kazma:photo-changed.window="photo = ($event.detail && $event.detail.version) ? '/api/account/photos/' + encodeURIComponent($event.detail.account) + '?v=' + encodeURIComponent($event.detail.version) : ''"
+          @click.outside="open = false">
             <button class="user-menu-btn" @click="open = !open" :aria-expanded="open ? 'true' : 'false'" :title="(me && me.username) ? (me.username + ' · ' + (me.role ? tOr('common.role_' + me.role, me.role) : '')) : t('common.account')">
-                <div translate="no" class="user-avatar"
-                     x-text="(me && me.username) ? me.username.slice(0,1).toUpperCase() : 'K'"></div>
+                <div translate="no" class="user-avatar">
+                    <img x-show="!!photo" x-cloak :src="photo" alt="" class="avatar-photo" data-header-photo>
+                    <span x-show="!photo" x-cloak x-text="(me && me.username) ? me.username.slice(0,1).toUpperCase() : 'K'"></span>
+                </div>
                 <span class="user-menu-name sidebar-collapsed-hide"
                       translate="no" x-text="me && me.username ? me.username : ''"></span>
                 <span class="badge badge-accent sidebar-collapsed-hide"

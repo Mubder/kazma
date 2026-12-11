@@ -84,7 +84,7 @@ def tool_rank(state: str | None) -> int:
     return 0 if s in ("running", "pending", "") else 1
 
 
-def plan_step_key(step: dict[str, Any] | None) -> str:
+def _plan_step_key(step: dict[str, Any] | None) -> str:
     """A plan step's key: its id, else its number."""
     if not isinstance(step, dict):
         return ""
@@ -106,7 +106,7 @@ def running_plan_step(parts: list[dict[str, Any]] | None) -> str:
             continue
         for step in part.get("steps") or []:
             if isinstance(step, dict) and step.get("status") == "running":
-                return plan_step_key(step)
+                return _plan_step_key(step)
         return ""
     return ""
 

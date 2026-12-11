@@ -1029,6 +1029,14 @@ def delete_person(account_id: str, *, by: str) -> None:
     except (SecondFactorUnavailable, sqlite3.Error, OSError, RuntimeError):
         logger.warning("[people] the second factor of deleted account %s was not removed",
                        account_id, exc_info=True)
+    # Their profile photo goes too (UI note 7).
+    from kazma_core.spaces import photos
+
+    try:
+        photos.remove_photo(account_id)
+    except OSError:
+        logger.warning("[people] the photo of deleted account %s was not removed",
+                       account_id, exc_info=True)
     # Their browsers' push subscriptions go too (2026-12: they stayed listed).
     from kazma_ui.push import forget_account_devices
 

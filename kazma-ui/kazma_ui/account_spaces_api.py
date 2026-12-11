@@ -47,8 +47,14 @@ def create_account_spaces_router() -> APIRouter:
             if account and enforced:
                 reg = identity.read_registry()
                 colour = colours.colours_of(reg).get(account, "")
+                from kazma_core.spaces import photos
+
                 for space in spaces:
                     space["members"] = colours.members_of(reg, space["id"], account)
+                    # Each co-member's photo version, '' for none (UI note 7):
+                    # the caller shares this space with them.
+                    for member in space["members"]:
+                        member["photo"] = photos.photo_version(str(member.get("account") or ""))
         except IdentityUnavailable:
             logger.warning("[spaces] the caller's spaces could not be read", exc_info=True)
             return JSONResponse(

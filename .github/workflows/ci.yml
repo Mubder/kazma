@@ -1120,7 +1120,9 @@ jobs:
             # Long-task steps, option B: each tool folds under its plan step.
             tests/e2e/test_plan_outline_browser.py \
             # The model picker grouped by provider, and this chat's effort.
-            tests/e2e/test_model_picker_browser.py
+            tests/e2e/test_model_picker_browser.py \
+            # A person's profile photo: My account, the header, their messages.
+            tests/e2e/test_person_photo_browser.py
           )
           python scripts/ci_shards.py e2e --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
             --durations-json "$RUNNER_TEMP/test-durations.json" "${files[@]}"

@@ -59,6 +59,32 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     # The chat's name tag on a message of the person looking.
     "colours.you": {"en": "You", "ar": "أنت"},
+    # My account -> Your photo (UI note 7, spaces.photos).
+    "photo.title": {"en": "Your photo", "ar": "صورتك"},
+    "photo.intro": {
+        "en": "It shows in the header and beside your messages; people who share a space with you see it "
+              "beside yours. JPEG, PNG or WebP, up to 5 MB. Kazma keeps a small square copy, without the "
+              "location or camera details.",
+        "ar": "تظهر في الشريط العلوي وبجانب رسائلك، ويراها من يشاركك مساحة بجانب رسائلك. JPEG أو PNG أو WebP "
+              "حتى 5 ميغابايت. يحتفظ Kazma بنسخة مربعة صغيرة دون الموقع أو تفاصيل الكاميرا.",
+    },
+    "photo.upload": {"en": "Upload a photo", "ar": "ارفع صورة"},
+    "photo.replace": {"en": "Change photo", "ar": "غيّر الصورة"},
+    "photo.remove": {"en": "Remove photo", "ar": "أزل الصورة"},
+    "photo.none": {"en": "No photo: your initial shows.", "ar": "لا صورة: يظهر الحرف الأول من اسمك."},
+    "photo.saved": {"en": "Your photo is saved.", "ar": "حُفظت صورتك."},
+    "photo.removed": {"en": "Your photo is removed.", "ar": "أُزيلت صورتك."},
+    "photo.failed": {"en": "The photo could not be saved.", "ar": "تعذّر حفظ الصورة."},
+    "photo.load_failed": {"en": "Your photo could not be read.", "ar": "تعذّرت قراءة صورتك."},
+    "photo.photo_format": {"en": "Choose a JPEG, PNG or WebP picture.", "ar": "اختر صورة JPEG أو PNG أو WebP."},
+    "photo.photo_too_large": {"en": "The picture is larger than 5 MB.", "ar": "الصورة أكبر من 5 ميغابايت."},
+    "photo.photo_unreadable": {"en": "This picture could not be read.", "ar": "تعذّرت قراءة هذه الصورة."},
+    "photo.photo_empty": {"en": "Choose a picture first.", "ar": "اختر صورة أولًا."},
+    "photo.photo_unavailable": {
+        "en": "This install cannot read pictures (its image library is not installed).",
+        "ar": "لا يستطيع هذا التثبيت قراءة الصور (مكتبة الصور غير مثبّتة).",
+    },
+    "photo.alt": {"en": "Your photo", "ar": "صورتك"},
     # How many people a shared space has, after its kind in the header's
     # space chip ("Shared · 2 people").
     "spaces.people_count.zero": {"en": "No people", "ar": "لا أحد"},

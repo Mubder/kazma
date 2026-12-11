@@ -1053,6 +1053,18 @@ def _folder_places(space: str) -> list[Path]:
     return out
 
 
+def _personal_photo(space: str) -> Path | None:
+    """The profile photo of the person whose personal space *space* is, when
+    there is one (``spaces.photos``)."""
+    from kazma_core.spaces import identity, photos
+
+    person = str((identity.read_registry()["spaces"].get(space) or {}).get("personal_of") or "")
+    if not person:
+        return None
+    path = photos.photo_path(person)
+    return path if path.is_file() else None
+
+
 def _folders(space: str) -> list[Path]:
     return [p for p in _folder_places(space) if p.exists()]
 
@@ -1183,6 +1195,11 @@ def export_space(space: str, target: Path, *, password: str | None = None) -> di
             for path in own_files(folder):
                 zipped.write(path, f"files/{folder.name}/{path.relative_to(folder).as_posix()}")
                 manifest["files"] += 1
+        # A personal space carries its person's profile photo (UI note 7).
+        photo = _personal_photo(space)
+        if photo is not None:
+            zipped.write(photo, "photo.webp")
+            manifest["files"] += 1
         zipped.writestr("manifest.json", json.dumps(manifest, indent=1))
     partial.replace(target)
     logger.info("[spaces] space exported space=%s tables=%d files=%d", space,
@@ -1424,6 +1441,15 @@ def erase_space(space: str, *, by: str, chats_gone: Callable[[], None] = lambda:
                 raise SpaceDataRefused("files_remain", 503, _FILES_REMAIN) from exc
     if any(os.path.lexists(place) for place in places):
         raise SpaceDataRefused("files_remain", 503, _FILES_REMAIN)
+    # The deleted person's photo, if their account's delete left it (UI note 7).
+    photo = _personal_photo(space)
+    if photo is not None:
+        try:
+            photo.unlink()
+        except OSError as exc:
+            logger.warning("[spaces] the photo of space %s could not be removed", space, exc_info=True)
+            raise SpaceDataRefused("files_remain", 503, _FILES_REMAIN) from exc
+        erased["files"] += 1
     chats_gone()
     people.forget_space(space, by=by)
     logger.warning("[spaces] space erased space=%s by=%s rows=%d files=%d", space, by,

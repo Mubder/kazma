@@ -385,7 +385,7 @@ def test_a_member_chooses_a_free_colour_and_is_refused_a_taken_one(client, fresh
     assert client.put("/api/account/colour", json={"colour": "mint"}).json() == {"ok": True, "colour": "mint"}
     spaces = client.get("/api/account/spaces").json()
     assert spaces["colour"] == "mint"
-    assert spaces["spaces"][0]["members"] == [{"account": "psara", "name": "Sara", "colour": "mint"}]
+    assert spaces["spaces"][0]["members"] == [{"account": "psara", "name": "Sara", "colour": "mint", "photo": ""}]
 
 
 def test_the_spaces_answer_lists_a_shared_space_s_members_with_their_colours(client, fresh, monkeypatch) -> None:

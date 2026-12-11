@@ -473,6 +473,12 @@ DATA_DIR_ENTRIES: dict[str, DataDirEntry] = {
         "your own Kazma Watch's code and configuration (kazma observer setup; no secret)", "machine",
         reason="made again by the next kazma observer setup from this build's code"),
     "images": DataDirEntry("generated images and browser screenshots", "bundle"),
+    # One small square per account (spaces.photos, UI note 7). Kept while the
+    # account lives; it goes with the account (people.delete_person) and its
+    # personal space's erase, and into that space's export.
+    "photos": DataDirEntry(
+        "each person's profile photo, re-encoded to a small square (spaces.photos); kept while "
+        "the account lives, removed with it", "bundle"),
     "workspace": DataDirEntry("the default workspace: the files the agent works on", "bundle"),
     # One folder per space other than the owner's (Spaces S1-19,
     # kazma_core.spaces.files): its working folder, uploads, images,
@@ -946,6 +952,10 @@ SPACE_RULES: dict[str, SpaceRule] = {
     "history_import": SpaceRule("folder", today="refuses"),
     "kazma-watch": _install("the install's own Kazma Watch code and configuration"),
     "images": SpaceRule("folder", today="apart"),
+    "photos": _install(
+        "a person's photo is their account's, not a space's: shown only to them, the admin and "
+        "the people who share a space with them (photos.may_see); erased with the account and "
+        "exported with its personal space", today="apart"),
     "workspace": SpaceRule("folder", today="apart"),
     # Each space's document files under its own folder once Spaces is
     # enforced: the root for the owner's space, spaces/<id> for the others

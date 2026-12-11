@@ -76,6 +76,7 @@ def _route_body_limits() -> dict[tuple[str, str], int]:
     from kazma_ui.a2a_api import MAX_BODY_BYTES as A2A_BODY_BYTES
     from kazma_ui.history_import_api import MAX_UPLOAD_BYTES as HISTORY_EXPORT_BYTES
     from kazma_ui.nav_menu import MAX_BODY_BYTES as NAV_MENU_BYTES
+    from kazma_core.spaces.photos import MAX_BYTES as PHOTO_BYTES
 
     ide_file = _IDE_FILE_BODY * MAX_EDITOR_FILE_BYTES
     limits: dict[tuple[str, str], int] = {
@@ -102,6 +103,8 @@ def _route_body_limits() -> dict[tuple[str, str], int]:
         # A side menu's layout (kazma_ui.nav_menu): the smallest limit a route
         # may declare; the route holds the body to 4 KiB itself.
         ("PUT", "/api/nav-menu"): NAV_MENU_BYTES,
+        # A profile photo (spaces.photos, UI note 7): 5 MB and its form.
+        ("POST", "/api/account/photo"): PHOTO_BYTES + upload_limits.MULTIPART_ALLOWANCE,
     })
     return limits
 

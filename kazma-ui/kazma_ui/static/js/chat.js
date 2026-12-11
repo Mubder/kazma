@@ -253,6 +253,12 @@
 
     if (!messagesEl) return; // not on chat page
     _wireShowMore(messagesEl);
+    _readMyPhoto();
+    window.addEventListener('kazma:photo-changed', function (e) {
+      var d = (e && e.detail) || {};
+      _myPhotoSrc = d.version ? _photoSrc(d.account, d.version) : '';
+      _paintMyPhoto(messagesEl.querySelectorAll('.message.message-user'));
+    }, _onPage);
 
     _watchMemoryChoice();
 
@@ -3862,9 +3868,9 @@
   function fullMsgDate(iso) {
     var d = iso ? new Date(iso) : null;
     if (!d || isNaN(d.getTime())) return '';
-    var opts = { dateStyle: 'full', timeStyle: 'short' };
-    if (window.KazmaFormat && window.KazmaFormat.dateTime) return window.KazmaFormat.dateTime(d, opts);
-    try { return new Intl.DateTimeFormat(window.KAZMA_LANG || 'en', opts).format(d); } catch (e) { return d.toString(); }
+    // The page's one date formatter (locale_format.js); without it, no title.
+    if (!window.KazmaFormat || !window.KazmaFormat.dateTime) return '';
+    return window.KazmaFormat.dateTime(d, { dateStyle: 'full', timeStyle: 'short' });
   }
 
   function formatMsgTime(isoOrDate) {
@@ -5485,6 +5491,42 @@
       '<img src="/static/img/kazma-icon.png" alt="Kazma" class="' + cls + ' brand-on-light"' + more + '>';
   }
 
+  // The person's own photo beside their messages (UI note 7). Where Spaces
+  // draws person colours, person_colours.js paints every member's photo,
+  // this one included; elsewhere the install has one person, and every
+  // message of theirs gets it.
+  var _myPhotoSrc = '';
+
+  function _photoSrc(account, version) {
+    return '/api/account/photos/' + encodeURIComponent(String(account || '')) +
+      '?v=' + encodeURIComponent(String(version || ''));
+  }
+
+  function _readMyPhoto() {
+    fetch('/api/account/photo', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        _myPhotoSrc = (d && d.version) ? _photoSrc(d.account, d.version) : '';
+        if (messagesEl) _paintMyPhoto(messagesEl.querySelectorAll('.message.message-user'));
+      })
+      .catch(function (e) { diag('photo-read-failed', String(e && e.message || e)); });
+  }
+
+  function _paintMyPhoto(rows) {
+    if (document.documentElement.getAttribute('data-person-colours') === 'on') return;
+    Array.prototype.forEach.call(rows || [], function (row) {
+      var avatar = row.querySelector('.message-avatar.message-avatar-user:not(.message-avatar-member)');
+      if (!avatar) return;
+      var img = avatar.querySelector('img.avatar-photo');
+      if (!_myPhotoSrc) {
+        if (img) avatar.textContent = ti('you_avatar', 'You');
+        return;
+      }
+      if (img && img.getAttribute('src') === _myPhotoSrc) return;
+      avatar.innerHTML = '<img class="avatar-photo" alt="" src="' + escapeHtml(_myPhotoSrc) + '">';
+    });
+  }
+
   function _memberAvatarHtml(name) {
     return '<div class="message-avatar message-avatar-user message-avatar-member" translate="no" title="' +
       escapeHtml(name) + '">' + escapeHtml(String(name).trim().charAt(0).toUpperCase()) + '</div>';
@@ -5681,6 +5723,7 @@
     });
     // Each person's colour, where Spaces is enforced (person_colours.js).
     if (role === 'user' && window.KazmaPersonColours) window.KazmaPersonColours.mark(wrapper);
+    if (role === 'user') _paintMyPhoto([wrapper]);
 
     // Bidi for user + assistant bubbles: English UI must still render Arabic
     // RTL (dir=auto alone is not enough for mixed/dominant Arabic blocks).

@@ -146,7 +146,19 @@
             metaEl.insertBefore(tag, sep);
         }
         var avatar = wrapper.querySelector('.message-avatar');
-        if (own && avatar && member && member.name && member.name !== member.account) {
+        // A person's photo, inside their colour's ring (UI note 7).
+        if (avatar && member && member.photo && doc) {
+            var src = '/api/account/photos/' + encodeURIComponent(author) + '?v=' + encodeURIComponent(member.photo);
+            var img = avatar.querySelector('img.avatar-photo');
+            if (!img || img.getAttribute('src') !== src) {
+                while (avatar.firstChild) avatar.removeChild(avatar.firstChild);
+                img = doc.createElement('img');
+                img.className = 'avatar-photo';
+                img.setAttribute('alt', '');
+                img.setAttribute('src', src);
+                avatar.appendChild(img);
+            }
+        } else if (own && avatar && member && member.name && member.name !== member.account) {
             avatar.textContent = firstLetter(member.name);
             avatar.setAttribute('translate', 'no');
         } else if (!author && avatar && avatar.classList.contains('message-avatar-user')

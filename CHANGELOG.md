@@ -8,6 +8,7 @@
 - A person's bubble, layout A: the avatar sits at the bubble's foot with a small time under it; Edit, Copy and Regenerate show on hover (always on a phone); the full date shows on the time; a name shows only in a shared space.
 - Long tasks: each tool folds under the plan step that was running when it was called (the turn now records the step); a finished step folds to one line with its tool count, the running one is open, and the tool rows are thin.
 - The model picker is a button naming the provider and the model, with a menu grouped by provider. Beside it, how much the model thinks in this chat only, for DeepSeek (Default, Off, Low, High, Max) and Qwen (Default, Off); it wins over the install-wide setting for that chat's turns.
+- A profile photo: upload or remove it in My account (JPEG, PNG or WebP, up to 5 MB). Kazma keeps a small square copy without the location or camera details; it shows in the header and beside the person's messages, and only to them, the admin and the people who share a space with them. It goes with the account when it is deleted, and with the personal space's export.
 - Smaller message buttons (24 x 22 px, 13 px icons; phones keep the finger-sized area), "Arrange menu" in the accent colour at rest, and "Don't remember this chat" as a violet pill that turns amber once memory is off.
 
 ## Memory and approvals: the agent's own notes ask only when they carry outside text (2026-12-11)

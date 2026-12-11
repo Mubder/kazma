@@ -2363,6 +2363,25 @@
             <div x-show="problem" x-cloak class="notice tone-warning" style="margin-top:12px" data-second-factor-problem x-text="problem"></div>
         </div>
 
+        <!-- Your photo (UI note 7): person_photo_settings.js, spaces.photos. -->
+        <div class="settings-group mb-6" id="person-photo" x-data="personPhotoPanel()">
+            <h3>{{ t('photo.title') }}</h3>
+            <p class="form-hint">{{ t('photo.intro') }}</p>
+            <div x-show="failed" x-cloak class="notice tone-danger">{{ t('photo.load_failed') }}</div>
+            <div class="person-photo-row" x-show="loaded" x-cloak>
+                <div class="person-photo-frame">
+                    <img x-show="!!version" x-cloak :src="url" alt="{{ t('photo.alt') }}" class="avatar-photo" data-person-photo>
+                    <span x-show="!version" x-cloak class="form-hint">{{ t('photo.none') }}</span>
+                </div>
+                <input type="file" x-ref="file" accept="image/jpeg,image/png,image/webp" hidden
+                       data-person-photo-input @change="upload($event)">
+                <button type="button" class="btn btn-primary" id="person-photo-upload" :disabled="busy" @click="choose()"
+                        x-text="version ? '{{ t('photo.replace') }}' : '{{ t('photo.upload') }}'"></button>
+                <button type="button" class="btn btn-secondary" id="person-photo-remove" x-show="!!version" x-cloak
+                        :disabled="busy" @click="remove()">{{ t('photo.remove') }}</button>
+            </div>
+        </div>
+
         {% if spaces_enforced is defined and spaces_enforced() %}
         <!-- Your colour (Spaces, person colours): it marks this person's
              messages and the line at the top. person_colour_settings.js. -->
@@ -6103,6 +6122,7 @@
 <script src="/static/js/settings_alerts.js?v={{ js_version() }}"></script>
 <script src="/static/js/chat_links.js?v={{ js_version() }}"></script>
 <script src="/static/js/person_colour_settings.js?v={{ js_version() }}"></script>
+<script src="/static/js/person_photo_settings.js?v={{ js_version() }}"></script>
 <script src="/static/js/sign_in_settings.js?v={{ js_version() }}"></script>
 <script src="/static/js/settings.js?v={{ js_version() }}"></script>
 {% endblock %}
