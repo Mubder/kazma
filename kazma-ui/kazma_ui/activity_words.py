@@ -21,7 +21,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["OTHER", "RULES", "slug_for", "words_for"]
+__all__ = ["OTHER", "RULES", "words_for"]
 
 #: A route no rule names (the gate keeps this to none).
 OTHER = "other"
@@ -138,7 +138,7 @@ def _matches(pattern: str, route: str) -> bool:
     return route == pattern or route.startswith(pattern.rstrip("/") + "/")
 
 
-def slug_for(action: str) -> str:
+def _slug_for(action: str) -> str:
     """The words' slug for a logged action (``"<METHOD> <route template>"``):
     the first rule that matches, else :data:`OTHER`."""
     method, _, route = str(action or "").partition(" ")
@@ -152,4 +152,4 @@ def words_for(action: str, lang: str) -> str:
     """The plain words for *action* in *lang*, from the catalog."""
     from kazma_ui.i18n import t
 
-    return t(f"activity.action.{slug_for(action)}", lang)
+    return t(f"activity.action.{_slug_for(action)}", lang)
