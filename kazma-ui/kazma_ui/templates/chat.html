@@ -116,7 +116,8 @@
              select stays as the one place the choice is kept (chat.js reads
              and writes it); it is out of sight and out of the tab order. #}
           <span class="composer-model-label" aria-hidden="true">{{ t('chat.model') }}</span>
-          <select id="model-selector" class="form-select composer-model-select is-backing" aria-hidden="true" tabindex="-1">
+          <select id="model-selector" class="form-select composer-model-select is-backing" aria-hidden="true" tabindex="-1"
+                  aria-label="{{ t('chat.model') }}">
             <option value="">{{ t('chat.loading_models') }}</option>
           </select>
           <div class="model-picker">
