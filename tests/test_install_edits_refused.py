@@ -1214,8 +1214,7 @@ async def test_the_test_runner_refuses_what_a_test_does_at_runtime(install):
         "text=True)\n    assert done.stdout.strip() == '42', done.stderr\n\n"
         "def test_a_python_childs_write_is_refused():\n"
         f"    done = subprocess.run([sys.executable, '-c', {child_write!r}], capture_output=True, "
-        "encoding='utf-8', errors='replace', env={**__import__('os').environ, "
-        "'PYTHONIOENCODING': 'utf-8'})\n"
+        "encoding='utf-8', errors='replace')\n"
         "    assert 'install guard refused open' in done.stderr, done.stderr\n\n"
         "def test_mine(tmp_path):\n    (tmp_path / 'a.txt').write_text('ok')\n",
         encoding="utf-8")
