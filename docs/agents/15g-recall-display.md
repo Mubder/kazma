@@ -97,3 +97,23 @@
   `tests/test_recall_lists_step5.py` (frequency twins and lists in all
   three ways; even room against the best line's room as the control; a
   listed line at the words and one whose start holds them as before).
+- **Arabic: "و/ف" before a memory's word, and a question's "-ات"**
+  (2026-12, the consult's step 6, one rule a commit). Word coverage reads a
+  memory's word behind "and"/"so" as the word, by the one rule for a
+  one-letter prefix (`query_terms.coverage`, `_AND_SO`: "ودبي" holds "دبي";
+  "وجه" is no "جه"), as the keyword search and the cut already did; a
+  question's sound feminine plural meets its one (`_asked_forms`,
+  `_one_of`: "اشتراكات" asks "اشتراك"; four letters left, so "بنات" is no
+  "بن"). Measured with no model: the parallel set, Gulf evidence 82.3 ->
+  82.9 % (one answer session fewer), MSA 77.9 -> 78.5 %, English as before;
+  Kazma's benchmark and every lock as before. Measured and not adopted: an
+  apostrophe inside a word ("I've" one word, so its stopword matches) --
+  the scale run's precision fell 0.4384 -> 0.4378 and the question bounds
+  broke (a locked row). An Arabic question's meaning lift, scaled
+  (`recall._ARABIC_LIFT_SCALE`), chosen by the threshold sweep's own rule
+  (`memory_threshold_sweep.py sweep --arabic`, 0.8 to 1.6): 1.0, today's --
+  higher scales gained no answer and lowered precision and MRR, lower ones
+  lost answers (`docs/audits/evidence/memory_thresholds_v8/
+  arabic_lift_sweep_2026-12-11.json`). Gate:
+  `tests/test_memory_arabic_and_plural.py` (EN/AR twins; each reading
+  removed as its control), with `tests/test_memory_prefix_rule.py`.

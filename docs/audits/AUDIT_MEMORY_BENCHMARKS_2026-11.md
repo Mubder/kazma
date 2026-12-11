@@ -787,6 +787,13 @@ framework audit's section 6.2, decisions 3 to 6).
     multi-session +2 -2 (block), +5 -5 (turn). List rows: every lock passes.
     Lists at 2,200 tokens: 140 -> 138 (multi-session -2), not adopted.
   - Spent: $10.53 of the $15 cap.
+  - Step 6 (free; no dev run). 6a kept, "و/ف" before a memory's word:
+    parallel set Gulf evidence 82.3 -> 82.9 % (one answer session fewer, not
+    a locked row), MSA and English as before; every lock passes. 6b kept,
+    a question's "-ات": MSA 77.9 -> 78.5 %, nothing lost. 6c reverted, the
+    contraction bug: the scale run's precision 0.4384 -> 0.4378 and the
+    question-bounds gate (a locked row). N2, an Arabic question's lift
+    scale, by the sweep's rule on the tuning half (0.8-1.6): 1.0, no move.
 
 ---
 

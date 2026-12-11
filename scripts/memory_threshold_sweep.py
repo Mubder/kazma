@@ -98,6 +98,8 @@ PARAMS = {
     "summary_floor": "_SUMMARY_FLOOR",
     "summary_gap": "_SUMMARY_GAP",
     "summary_coverage": "_SUMMARY_COVERAGE_WEIGHT",
+    # An Arabic question's meaning lift (2026-12, N2): 1.0 is today's.
+    "arabic_lift": "_ARABIC_LIFT_SCALE",
     # The reranker's (W3 + W2): calibrated probabilities, read only while it is on.
     "rerank_episode_floor": "_RERANK_EPISODE_FLOOR",
     "rerank_episode_gap": "_RERANK_EPISODE_GAP",
@@ -141,6 +143,13 @@ RERANK_STAGES: list[tuple[str, dict[str, list[float]]]] = [
                           "rerank_summary_gap": [0.3, 0.5, 0.7, 1.0]}),
     ("rerank turns again", {"rerank_episode_floor": _steps(0.03, 0.45, 0.03),
                             "rerank_episode_gap": [0.3, 0.5, 0.7, 1.0]}),
+]
+
+#: With ``--arabic`` (2026-12, a model consult's N2) only an Arabic
+#: question's lift scale moves, every other value today's: today's 1.0 inside
+#: the grid.
+ARABIC_STAGES: list[tuple[str, dict[str, list[float]]]] = [
+    ("arabic lift", {"arabic_lift": _steps(0.8, 1.6, 0.1)}),
 ]
 
 SPLIT_SALT = "kazma-threshold-sweep-v8"
@@ -383,7 +392,7 @@ def _short(m: dict[str, Any]) -> str:
 
 
 def _cmd_sweep(out: Path, by: str = "halves", with_passages: bool = False, with_rerank: bool = False,
-               reference: bool = False) -> int:
+               reference: bool = False, arabic: bool = False) -> int:
     """The sweep. *with_passages* (W5) asks every configuration with passages
     on, against today's product: no answer lost means none lost against
     today's thresholds with passages off. *with_rerank* (W3 + W2) does the
@@ -423,7 +432,7 @@ def _cmd_sweep(out: Path, by: str = "halves", with_passages: bool = False, with_
                 asked[key] = stores.ask(config, "tune")
             return asked[key]
 
-        for name, axes in (RERANK_STAGES if with_rerank else STAGES):
+        for name, axes in (RERANK_STAGES if with_rerank else ARABIC_STAGES if arabic else STAGES):
             started = time.perf_counter()
             rows = []
             configs = [{**point, **change} for change in _grid(axes)]
@@ -541,11 +550,13 @@ def main(argv: list[str] | None = None) -> int:
                        help="the reranker on (the memory plan's W3 + W2), judged against today's product without it")
         s.add_argument("--reference", action="store_true",
                        help="with --rerank: the quality reference's recorded scores (measured, not shipped)")
+    sweep.add_argument("--arabic", action="store_true",
+                       help="move only an Arabic question's lift scale (N2), every other value today's")
     args = parser.parse_args(argv)
     if args.cmd == "split":
         return _cmd_split(args.by)
     if args.cmd == "sweep":
-        return _cmd_sweep(args.out, args.by, args.passages, args.rerank, args.reference)
+        return _cmd_sweep(args.out, args.by, args.passages, args.rerank, args.reference, args.arabic)
     return _cmd_judge(args.chosen, args.out, args.by, args.record, args.passages, args.rerank, args.reference)
 
 

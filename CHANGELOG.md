@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Memory recall: Arabic "and" and plurals meet the plain word (2026-12-11)
+
+- A memory's word written behind "و" or "ف" ("ودبي", "and Dubai") now holds the question's word, as "and Dubai" holds "Dubai" in English; a question's plural in "-ات" ("اشتراكات") meets the memory's singular. On the Arabic parallel set, Gulf 82.3 -> 82.9 %, MSA 77.9 -> 78.5 %; every locked score as before.
+
 ## Memory recall: lists share their room, and a habit is no list (2026-12-11)
 
 - "What do I drink every morning?" and "شنو أسوي كل أسبوع؟" asked for every memory and got twelve short lines and an order to call `memory_list`; a frequency now reads as one question, as "how often" did. "Every time", "list every" and "كل الكتب" stay lists.

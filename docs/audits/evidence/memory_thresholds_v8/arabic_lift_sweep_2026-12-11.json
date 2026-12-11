@@ -1,0 +1,817 @@
+{
+ "dataset_version": 9,
+ "speakers_version": 2,
+ "split_by": "halves",
+ "split": {
+  "bench": {
+   "tune": [
+    "h032",
+    "q809",
+    "q804",
+    "h031",
+    "q801",
+    "q807",
+    "q808",
+    "q812",
+    "h034",
+    "q803",
+    "q816",
+    "q815",
+    "h035",
+    "q707",
+    "h030",
+    "q705",
+    "h028",
+    "q703",
+    "q708",
+    "q203",
+    "h010",
+    "q202",
+    "q206",
+    "q1014",
+    "q1011",
+    "q1015",
+    "q1016",
+    "h043",
+    "q1004",
+    "h041",
+    "q1001",
+    "q1007",
+    "q903",
+    "q901",
+    "h018",
+    "q904",
+    "q1102",
+    "q1107",
+    "q1101",
+    "h046",
+    "q1105",
+    "q1106",
+    "q501",
+    "q503",
+    "q1201",
+    "h048",
+    "q1202",
+    "q1205",
+    "h024",
+    "h027",
+    "h022",
+    "h023",
+    "q303",
+    "h020",
+    "q603",
+    "q955",
+    "q959",
+    "q960",
+    "q954",
+    "q953",
+    "h039",
+    "q105",
+    "h007",
+    "h006",
+    "q102",
+    "h004",
+    "q106",
+    "q104",
+    "q1401",
+    "q1402",
+    "q015",
+    "q013",
+    "q012",
+    "q003",
+    "q007",
+    "q009",
+    "q016",
+    "h002",
+    "h001",
+    "q010",
+    "q005",
+    "q1303",
+    "q1302",
+    "q1310",
+    "q1306",
+    "q1305",
+    "q402",
+    "h014",
+    "h015",
+    "q405",
+    "q404",
+    "q406"
+   ],
+   "held": [
+    "q802",
+    "q817",
+    "h033",
+    "q818",
+    "q810",
+    "q813",
+    "q806",
+    "q811",
+    "q805",
+    "h036",
+    "h037",
+    "h038",
+    "q814",
+    "q704",
+    "q702",
+    "q706",
+    "h029",
+    "q701",
+    "q204",
+    "h009",
+    "q201",
+    "q205",
+    "h011",
+    "h044",
+    "q1013",
+    "q1012",
+    "q1002",
+    "q1006",
+    "q1003",
+    "h042",
+    "q1008",
+    "q1005",
+    "h019",
+    "h017",
+    "q902",
+    "q1103",
+    "h045",
+    "q1104",
+    "q1108",
+    "q1109",
+    "h047",
+    "h016",
+    "q502",
+    "q504",
+    "q1206",
+    "q1204",
+    "q1203",
+    "h049",
+    "h025",
+    "h021",
+    "h026",
+    "q304",
+    "q301",
+    "q602",
+    "q601",
+    "q957",
+    "h040",
+    "q958",
+    "q952",
+    "q951",
+    "q956",
+    "h008",
+    "q108",
+    "q101",
+    "q107",
+    "q103",
+    "h005",
+    "q1403",
+    "h052",
+    "q1404",
+    "q004",
+    "q018",
+    "q002",
+    "q011",
+    "q017",
+    "q014",
+    "q008",
+    "q001",
+    "q006",
+    "h003",
+    "q1301",
+    "q1309",
+    "q1308",
+    "h050",
+    "h051",
+    "q1307",
+    "h012",
+    "q401",
+    "h013",
+    "q403",
+    "q302"
+   ]
+  },
+  "speakers": {
+   "tune": [
+    "q28",
+    "q39",
+    "q12",
+    "q13",
+    "q24",
+    "q22",
+    "q25",
+    "q26",
+    "q04",
+    "q08",
+    "q09",
+    "q05",
+    "q03",
+    "q31",
+    "q34",
+    "q32",
+    "q11",
+    "q15",
+    "q17"
+   ],
+   "held": [
+    "q29",
+    "q14",
+    "q38",
+    "q37",
+    "q20",
+    "q23",
+    "q21",
+    "q07",
+    "q01",
+    "q02",
+    "q10",
+    "q06",
+    "q35",
+    "q30",
+    "q33",
+    "q27",
+    "q36",
+    "q16"
+   ]
+  }
+ },
+ "today": {
+  "episode_floor": 0.04,
+  "episode_gap": 0.15,
+  "episode_coverage": 0.12,
+  "episode_recency": 0.05,
+  "belief_floor": 0.06,
+  "belief_gap": 0.08,
+  "belief_coverage": 0.06,
+  "belief_recency": 0.02,
+  "summary_floor": 0.21,
+  "summary_gap": 0.1,
+  "summary_coverage": 0.12,
+  "arabic_lift": 1.0,
+  "rerank_episode_floor": 0.12,
+  "rerank_episode_gap": 1.0,
+  "rerank_belief_floor": 0.12,
+  "rerank_belief_gap": 1.0,
+  "rerank_summary_floor": 0.12,
+  "rerank_summary_gap": 1.0
+ },
+ "stages": [
+  {
+   "stage": "arabic lift",
+   "axes": {
+    "arabic_lift": [
+     0.8,
+     0.9,
+     1.0,
+     1.1,
+     1.2,
+     1.3,
+     1.4,
+     1.5,
+     1.6
+    ]
+   },
+   "rows": [
+    {
+     "values": {
+      "arabic_lift": 0.8
+     },
+     "lost": 4,
+     "lost_ids": [
+      "main:h022",
+      "scale:h022",
+      "scale:q703",
+      "speakers:q28:fact"
+     ],
+     "stores": {
+      "main": {
+       "answerable": 79,
+       "answered": 74,
+       "unanswerable": 13,
+       "abstained": 1,
+       "mrr": 0.7461,
+       "precision": 0.4974,
+       "shown": 4.77
+      },
+      "scale": {
+       "answerable": 79,
+       "answered": 73,
+       "unanswerable": 13,
+       "abstained": 1,
+       "mrr": 0.7432,
+       "precision": 0.4665,
+       "shown": 4.91
+      },
+      "small": {
+       "answerable": 70,
+       "answered": 67,
+       "unanswerable": 13,
+       "abstained": 1,
+       "mrr": 0.8095,
+       "precision": 0.6948,
+       "shown": 2.64
+      },
+      "speakers": {
+       "answerable": 18,
+       "answered": 18,
+       "unanswerable": 1,
+       "abstained": 1,
+       "mrr": 0.9722,
+       "precision": 0.6556,
+       "shown": 0.0
+      }
+     },
+     "abstained": 3,
+     "quality": 1.3963
+    },
+    {
+     "values": {
+      "arabic_lift": 0.9
+     },
+     "lost": 2,
+     "lost_ids": [
+      "scale:q703",
+      "speakers:q28:fact"
+     ],
+     "stores": {
+      "main": {
+       "answerable": 79,
+       "answered": 75,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.7543,
+       "precision": 0.4897,
+       "shown": 4.84
+      },
+      "scale": {
+       "answerable": 79,
+       "answered": 74,
+       "unanswerable": 13,
+       "abstained": 1,
+       "mrr": 0.7474,
+       "precision": 0.4641,
+       "shown": 4.97
+      },
+      "small": {
+       "answerable": 70,
+       "answered": 67,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.8048,
+       "precision": 0.6893,
+       "shown": 2.69
+      },
+      "speakers": {
+       "answerable": 18,
+       "answered": 18,
+       "unanswerable": 1,
+       "abstained": 1,
+       "mrr": 0.9722,
+       "precision": 0.6556,
+       "shown": 0.0
+      }
+     },
+     "abstained": 1,
+     "quality": 1.3943
+    },
+    {
+     "values": {
+      "arabic_lift": 1.0
+     },
+     "lost": 0,
+     "lost_ids": [],
+     "stores": {
+      "main": {
+       "answerable": 79,
+       "answered": 75,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.7571,
+       "precision": 0.4903,
+       "shown": 4.87
+      },
+      "scale": {
+       "answerable": 79,
+       "answered": 75,
+       "unanswerable": 13,
+       "abstained": 1,
+       "mrr": 0.7537,
+       "precision": 0.4657,
+       "shown": 5.0
+      },
+      "small": {
+       "answerable": 70,
+       "answered": 67,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.8048,
+       "precision": 0.6901,
+       "shown": 2.69
+      },
+      "speakers": {
+       "answerable": 18,
+       "answered": 18,
+       "unanswerable": 1,
+       "abstained": 1,
+       "mrr": 0.9722,
+       "precision": 0.6556,
+       "shown": 0.0
+      }
+     },
+     "abstained": 1,
+     "quality": 1.3974
+    },
+    {
+     "values": {
+      "arabic_lift": 1.1
+     },
+     "lost": 0,
+     "lost_ids": [],
+     "stores": {
+      "main": {
+       "answerable": 79,
+       "answered": 75,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.755,
+       "precision": 0.4927,
+       "shown": 4.91
+      },
+      "scale": {
+       "answerable": 79,
+       "answered": 75,
+       "unanswerable": 13,
+       "abstained": 1,
+       "mrr": 0.751,
+       "precision": 0.4678,
+       "shown": 5.04
+      },
+      "small": {
+       "answerable": 70,
+       "answered": 67,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.7905,
+       "precision": 0.6806,
+       "shown": 2.73
+      },
+      "speakers": {
+       "answerable": 18,
+       "answered": 18,
+       "unanswerable": 1,
+       "abstained": 1,
+       "mrr": 0.9722,
+       "precision": 0.6556,
+       "shown": 0.0
+      }
+     },
+     "abstained": 1,
+     "quality": 1.3913
+    },
+    {
+     "values": {
+      "arabic_lift": 1.2
+     },
+     "lost": 0,
+     "lost_ids": [],
+     "stores": {
+      "main": {
+       "answerable": 79,
+       "answered": 75,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.7497,
+       "precision": 0.4854,
+       "shown": 4.98
+      },
+      "scale": {
+       "answerable": 79,
+       "answered": 75,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.7482,
+       "precision": 0.4547,
+       "shown": 5.17
+      },
+      "small": {
+       "answerable": 70,
+       "answered": 67,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.7833,
+       "precision": 0.6765,
+       "shown": 2.72
+      },
+      "speakers": {
+       "answerable": 18,
+       "answered": 18,
+       "unanswerable": 1,
+       "abstained": 1,
+       "mrr": 0.9722,
+       "precision": 0.6556,
+       "shown": 0.0
+      }
+     },
+     "abstained": 0,
+     "quality": 1.3814
+    },
+    {
+     "values": {
+      "arabic_lift": 1.3
+     },
+     "lost": 0,
+     "lost_ids": [],
+     "stores": {
+      "main": {
+       "answerable": 79,
+       "answered": 75,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.7482,
+       "precision": 0.4801,
+       "shown": 5.05
+      },
+      "scale": {
+       "answerable": 79,
+       "answered": 75,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.7472,
+       "precision": 0.4521,
+       "shown": 5.25
+      },
+      "small": {
+       "answerable": 70,
+       "answered": 67,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.7786,
+       "precision": 0.6763,
+       "shown": 2.72
+      },
+      "speakers": {
+       "answerable": 18,
+       "answered": 18,
+       "unanswerable": 1,
+       "abstained": 1,
+       "mrr": 0.9722,
+       "precision": 0.6556,
+       "shown": 0.0
+      }
+     },
+     "abstained": 0,
+     "quality": 1.3776
+    },
+    {
+     "values": {
+      "arabic_lift": 1.4
+     },
+     "lost": 0,
+     "lost_ids": [],
+     "stores": {
+      "main": {
+       "answerable": 79,
+       "answered": 75,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.744,
+       "precision": 0.4769,
+       "shown": 5.13
+      },
+      "scale": {
+       "answerable": 79,
+       "answered": 75,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.7423,
+       "precision": 0.4505,
+       "shown": 5.29
+      },
+      "small": {
+       "answerable": 70,
+       "answered": 67,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.7786,
+       "precision": 0.6799,
+       "shown": 2.71
+      },
+      "speakers": {
+       "answerable": 18,
+       "answered": 18,
+       "unanswerable": 1,
+       "abstained": 1,
+       "mrr": 0.9444,
+       "precision": 0.6278,
+       "shown": 0.0
+      }
+     },
+     "abstained": 0,
+     "quality": 1.3611
+    },
+    {
+     "values": {
+      "arabic_lift": 1.5
+     },
+     "lost": 0,
+     "lost_ids": [],
+     "stores": {
+      "main": {
+       "answerable": 79,
+       "answered": 75,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.737,
+       "precision": 0.4743,
+       "shown": 5.18
+      },
+      "scale": {
+       "answerable": 79,
+       "answered": 75,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.733,
+       "precision": 0.4465,
+       "shown": 5.39
+      },
+      "small": {
+       "answerable": 70,
+       "answered": 67,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.7779,
+       "precision": 0.6792,
+       "shown": 2.72
+      },
+      "speakers": {
+       "answerable": 18,
+       "answered": 18,
+       "unanswerable": 1,
+       "abstained": 1,
+       "mrr": 0.9444,
+       "precision": 0.6278,
+       "shown": 0.0
+      }
+     },
+     "abstained": 0,
+     "quality": 1.355
+    },
+    {
+     "values": {
+      "arabic_lift": 1.6
+     },
+     "lost": 0,
+     "lost_ids": [],
+     "stores": {
+      "main": {
+       "answerable": 79,
+       "answered": 75,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.7339,
+       "precision": 0.4818,
+       "shown": 5.18
+      },
+      "scale": {
+       "answerable": 79,
+       "answered": 75,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.7296,
+       "precision": 0.4526,
+       "shown": 5.42
+      },
+      "small": {
+       "answerable": 70,
+       "answered": 67,
+       "unanswerable": 13,
+       "abstained": 0,
+       "mrr": 0.7683,
+       "precision": 0.6697,
+       "shown": 2.76
+      },
+      "speakers": {
+       "answerable": 18,
+       "answered": 18,
+       "unanswerable": 1,
+       "abstained": 1,
+       "mrr": 0.9444,
+       "precision": 0.6278,
+       "shown": 0.0
+      }
+     },
+     "abstained": 0,
+     "quality": 1.352
+    }
+   ],
+   "chosen": {
+    "arabic_lift": 1.0
+   },
+   "measured": {
+    "stores": {
+     "main": {
+      "answerable": 79,
+      "answered": 75,
+      "unanswerable": 13,
+      "abstained": 0,
+      "mrr": 0.7571,
+      "precision": 0.4903,
+      "shown": 4.87
+     },
+     "scale": {
+      "answerable": 79,
+      "answered": 75,
+      "unanswerable": 13,
+      "abstained": 1,
+      "mrr": 0.7537,
+      "precision": 0.4657,
+      "shown": 5.0
+     },
+     "small": {
+      "answerable": 70,
+      "answered": 67,
+      "unanswerable": 13,
+      "abstained": 0,
+      "mrr": 0.8048,
+      "precision": 0.6901,
+      "shown": 2.69
+     },
+     "speakers": {
+      "answerable": 18,
+      "answered": 18,
+      "unanswerable": 1,
+      "abstained": 1,
+      "mrr": 0.9722,
+      "precision": 0.6556,
+      "shown": 0.0
+     }
+    },
+    "abstained": 1,
+    "quality": 1.3974
+   }
+  }
+ ],
+ "today_tune": {
+  "stores": {
+   "main": {
+    "answerable": 79,
+    "answered": 75,
+    "unanswerable": 13,
+    "abstained": 0,
+    "mrr": 0.7571,
+    "precision": 0.4903,
+    "shown": 4.87
+   },
+   "scale": {
+    "answerable": 79,
+    "answered": 75,
+    "unanswerable": 13,
+    "abstained": 1,
+    "mrr": 0.7537,
+    "precision": 0.4657,
+    "shown": 5.0
+   },
+   "small": {
+    "answerable": 70,
+    "answered": 67,
+    "unanswerable": 13,
+    "abstained": 0,
+    "mrr": 0.8048,
+    "precision": 0.6901,
+    "shown": 2.69
+   },
+   "speakers": {
+    "answerable": 18,
+    "answered": 18,
+    "unanswerable": 1,
+    "abstained": 1,
+    "mrr": 0.9722,
+    "precision": 0.6556,
+    "shown": 0.0
+   }
+  },
+  "abstained": 1,
+  "quality": 1.3974
+ },
+ "chosen": {
+  "episode_floor": 0.04,
+  "episode_gap": 0.15,
+  "episode_coverage": 0.12,
+  "episode_recency": 0.05,
+  "belief_floor": 0.06,
+  "belief_gap": 0.08,
+  "belief_coverage": 0.06,
+  "belief_recency": 0.02,
+  "summary_floor": 0.21,
+  "summary_gap": 0.1,
+  "summary_coverage": 0.12,
+  "arabic_lift": 1.0,
+  "rerank_episode_floor": 0.12,
+  "rerank_episode_gap": 1.0,
+  "rerank_belief_floor": 0.12,
+  "rerank_belief_gap": 1.0,
+  "rerank_summary_floor": 0.12,
+  "rerank_summary_gap": 1.0
+ }
+}

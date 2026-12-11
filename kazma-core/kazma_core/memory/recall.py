@@ -3302,6 +3302,12 @@ _EVIDENCE_FLOOR = 0.04  # less evidence than this: not about the question
 _EVIDENCE_STRONG = 0.10  # below it a match is shown to the model as weak
 _EVIDENCE_GAP = 0.15  # this far behind the best: not worth injecting
 _RECENCY_WEIGHT = 0.05  # among close candidates, the newer statement first
+#: An Arabic question's meaning lift, scaled (2026-12, a model consult's N2):
+#: bge-m3 lifts the answering turn of an Arabic question less (0.074 Gulf,
+#: 0.072 MSA, 0.094 English, the 2 Dec diagnosis) under one floor. Chosen
+#: only by the threshold sweep's rule (``scripts/memory_threshold_sweep.py``,
+#: logged in its ``choices.json``); 1.0 reads as before.
+_ARABIC_LIFT_SCALE = 1.0
 # With few memories the background has no sample: a fresh install with one
 # memory found it against itself (lift 0) and never recalled it. Below this
 # many samples the estimate is blended with a prior -- the level unrelated
@@ -3539,8 +3545,11 @@ def _rank_by_evidence(
     parts = [] if kind == "belief" else [
         held for part in (_PARTS.get() or ()) if (held := _without_time_words(content_terms(part, digits=True)))]
     scored: list[tuple[_Candidate, float, float, float]] = []
+    from kazma_core.documents.arabic import is_rtl_dominant
+
+    scale = _ARABIC_LIFT_SCALE if _ARABIC_LIFT_SCALE != 1.0 and is_rtl_dominant(query) else 1.0
     for cand in candidates:
-        lift = (cand.similarity - background) if cand.similarity is not None else 0.0
+        lift = scale * (cand.similarity - background) if cand.similarity is not None else 0.0
         cov = coverage(terms, cand.text, digits=True, asked=asked, names=people)
         for part in parts:
             cov = max(cov, coverage(part, cand.text, digits=True, asked=asked, names=people))
