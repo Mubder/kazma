@@ -577,6 +577,9 @@ def _kam_counts(folded: str) -> bool:
     return any(_kam_clause_counts(words) for words in _kam_clauses(folded))
 
 
+#: An Arabic letter: a question with none has no Arabic word for the prefix
+#: reader (``closed_words_apart``) to read, word by word.
+_ARABIC_LETTER = re.compile(r"[\u0600-\u06ff]")
 #: A question about when, how long ago, or in what order (2026-12, a model
 #: consult's step 3): the block shows its conversations in time order. Words
 #: of time and order only; "first of all" / "أول شي" are no question of time.
@@ -612,6 +615,8 @@ def asks_about_time(question: str | None) -> bool:
         return False
     if _TIME_EN.search(said):
         return True
+    if not _ARABIC_LETTER.search(said):
+        return False  # no Arabic word to read: the prefix reader reads every word
     from kazma_core.memory.query_terms import closed_words_apart
 
     folded = closed_words_apart(_kam_spelled(fold_for_search(said).lower()), _TIME_WORDS_AR)
@@ -658,6 +663,8 @@ def asks_order_or_span(question: str | None) -> bool:
         return False
     if _ORDER_EN.search(_BETWEEN_YOU_EN.sub(" ", said)):
         return True
+    if not _ARABIC_LETTER.search(said):
+        return False
     from kazma_core.memory.query_terms import closed_words_apart
 
     folded = closed_words_apart(_kam_spelled(fold_for_search(said).lower()), _ORDER_WORDS_AR)
