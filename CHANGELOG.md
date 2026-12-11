@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## A step whose outcome is unknown is answered plainly (2026-12-12)
+
+- When a step's effect is unknown -- it stopped after it started, timed out after sending, or its result could not be saved -- the turn ended on the record's English note ("This call must not be repeated"). The person is now told, in their own language, what was tried and on what, the tool's own reason when it gave one, that it may or may not have happened and was not run again, how to check, and that they may ask again; a step withheld before it started says nothing was done. The same answer ends a swarm task; the record keeps the note, and the step is never repeated.
+
 ## Memory recall: Arabic "and" and plurals meet the plain word (2026-12-11)
 
 - A memory's word written behind "و" or "ف" ("ودبي", "and Dubai") now holds the question's word, as "and Dubai" holds "Dubai" in English; a question's plural in "-ات" ("اشتراكات") meets the memory's singular. On the Arabic parallel set, Gulf 82.3 -> 82.9 %, MSA 77.9 -> 78.5 %; every locked score as before.
