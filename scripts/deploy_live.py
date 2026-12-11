@@ -34,6 +34,19 @@ back -- ``kazma update --reinstall -y``, else every package rewritten with
 uv while the guard holds Kazma (:func:`repair_packages`) -- instead of a
 reload: that day the failed update had removed Kazma itself, the revert's
 reload lifted the update's hold, and the server crash-looped for 18 minutes.
+
+What the deploy puts on disk is recorded at once (the live install's own
+``install_drift --record``): right after the pull, and again after the
+package update. Its progress is in the same record (:func:`progress`: before
+the pull, and as each later step begins), so a step that fails or a deploy
+that is killed leaves the install as recorded and the deploy named as not
+finished; the next run carries it on from the commit before its pull, and
+the drift check says "a deploy pulled X and stopped at <step>". Live
+2026-12-12, before this: a deploy pulled, its image build failed, the pull
+was never recorded, the drift check called it a change outside a deploy and
+every later deploy refused the tree. ``--resume-pulled <sha>`` is the way
+out of that state, once and only when nothing but the pull moved the install
+(:func:`resume_after_pull`).
 """
 
 from __future__ import annotations
@@ -42,6 +55,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -496,6 +510,89 @@ def reload_waits_for_windows(live: Path) -> dict | None:
 #: ``install_drift --check``'s exit codes (kazma_core.safety.install_drift).
 CHECK_CLEAN, CHECK_CHANGED = 0, 10
 
+#: The deploy's record in the live install (``store_registry.
+#: INSTALL_DEPLOY_RECORD``) and the key of the deploy's progress in it
+#: (``install_drift.PROGRESS_KEY``): this script imports nothing of Kazma's.
+DEPLOY_RECORD = ".kazma/install_deploy.json"
+PROGRESS_KEY = "deploy"
+
+#: The deploy's steps from its pull on, each written to the record's
+#: progress as it begins (``install_drift.DEPLOY_STEP_WORDS`` says each).
+STEPS = ("pull", "packages", "image", "reload", "checks", "revert")
+
+
+def _load_record(live: Path) -> dict | None:
+    """The live install's deploy record: {} when there is none, None when it
+    cannot be read (then it is never written over)."""
+    try:
+        data = json.loads((live / DEPLOY_RECORD).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _write_record(live: Path, data: bytes) -> None:
+    """The record replaced whole (a temporary file renamed over it, as
+    ``install_drift.record_deploy`` writes it): a reader never sees half."""
+    target = live / DEPLOY_RECORD
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(".tmp")
+    temporary.write_bytes(data)
+    os.replace(temporary, target)
+
+
+def progress(live: Path, run: dict, step: str, *, failed: bool = False, finished: bool = False) -> bool:
+    """Write where the deploy is into its record's progress: *run* holds
+    ``from`` (the commit before its pull), ``base`` (origin/main before it)
+    and ``to`` (the commit pulled, "" until the pull is recorded). The next
+    deploy carries an unfinished one on, and the drift check names it in its
+    own words. False when it could not be written (said)."""
+    if step not in STEPS:
+        raise ValueError(f"not a step of the deploy: {step}")
+    run.update(step=step, failed=failed, finished=finished, at=time.time())
+    record = _load_record(live)
+    if record is None:
+        say("   the deploy record cannot be read: the deploy's progress was not written")
+        return False
+    record[PROGRESS_KEY] = dict(run)
+    try:
+        _write_record(live, json.dumps(record).encode("utf-8"))
+    except OSError as exc:
+        say(f"   the deploy's progress could not be written: {type(exc).__name__}")
+        return False
+    return True
+
+
+def unfinished_deploy(live: Path) -> dict | None:
+    """The record's progress when a deploy began and did not finish, else None."""
+    found = (_load_record(live) or {}).get(PROGRESS_KEY)
+    return found if isinstance(found, dict) and found.get("finished") is False else None
+
+
+def is_ancestor(repo: Path, older: str, newer: str) -> bool:
+    done = subprocess.run(["git", "-C", str(repo), *GIT_PROGRAMS_OFF, "merge-base", "--is-ancestor", older,
+                           newer], capture_output=True, text=True, check=False)
+    return done.returncode == 0
+
+
+def _drift_check(live: Path) -> tuple[int, str]:
+    return run_live(live, "-m", "kazma_core.safety.install_drift", "--check", timeout=1800)
+
+
+def _resume_hint(live: Path, out: str) -> str:
+    """When the check's findings include a moved HEAD that is on origin/main:
+    the way out if a deploy pulled it and stopped before recording it."""
+    if not any(line.startswith("<HEAD is not the deployed commit") for line in out.splitlines()):
+        return ""
+    head = git(live, "rev-parse", "HEAD", check=False)
+    if not head or not is_ancestor(live, head, "origin/main"):
+        return ""
+    return (f"If a deploy pulled {head[:12]} and stopped before recording it, and nothing else changed: "
+            f"scripts/deploy_live.py --live {live} --resume-pulled {head[:12]} finishes it (it refuses "
+            "anything else).")
+
 
 def install_as_recorded(live: Path) -> bool:
     """Before a pull, the live install is held to its last deploy's record
@@ -504,35 +601,115 @@ def install_as_recorded(live: Path) -> bool:
     nothing is done; an install whose code cannot check yet (deployed before
     the check) goes on, said."""
     say("-> checking the install against its last deploy")
-    code, out = run_live(live, "-m", "kazma_core.safety.install_drift", "--check", timeout=1800)
+    code, out = _drift_check(live)
     if code == CHECK_CLEAN:
         return True
     if code == CHECK_CHANGED:
         say("   the install changed since its last deploy; nothing was done:")
         for line in out.splitlines()[:20]:
             say(f"     {line}")
+        hint = _resume_hint(live, out)
+        if hint:
+            say(f"   {hint}")
         page(live, "A deploy found the install changed since the last one",
              "Nothing was deployed. Look at what changed, restore it, then deploy: "
-             + "; ".join(out.splitlines()[:10]))
+             + "; ".join(out.splitlines()[:10]) + (f". {hint}" if hint else ""))
         return False
     say(f"   the install could not check itself (exit {code}): {essential(out)}; going on")
     return True
 
 
-def record_deploy(live: Path) -> bool:
-    """The deploy's record (``safety/install_drift``): the commit now
-    deployed and the server environment's files, written by the live
-    install's own code after each pull, so its drift check compares the
-    install with what was deployed, not with whatever HEAD says later."""
-    say("-> recording what is deployed")
+#: A commit id as ``--resume-pulled`` takes it.
+_COMMIT_ID = re.compile(r"[0-9a-f]{7,64}")
+
+
+def _refuse_resume(why: str) -> bool:
+    say(f"   --resume-pulled refused: {why}. Nothing was done.")
+    return False
+
+
+def resume_after_pull(live: Path, sha: str) -> bool:
+    """``--resume-pulled <sha>``: the way out, once, for an install a deploy
+    pulled into and never recorded (live 2026-12-12: the record then came
+    after the image build, which failed after the pull, and the drift check
+    called the deploy's own pull a change outside a deploy). It goes on only
+    when all of these hold; otherwise nothing is done:
+
+    - HEAD is *sha* exactly, and *sha* is on origin/main (fetched now) and
+      follows the recorded commit;
+    - git sees no change to a tracked file (the deploy's first check);
+    - with the record's commit set to *sha*, the install's own drift check
+      finds nothing: every file is *sha*'s, nothing is added, and the
+      environment and git's own programs are as the record holds them. So
+      the only finding was that HEAD moved; a hand edit, even to a file the
+      pull also changed, is still found and refused.
+
+    The record then names *sha* and holds an unfinished deploy from the
+    recorded commit, saying it was resumed (its ``resumed``: from, to, when,
+    kept until the next deploy begins), which this deploy carries on (the
+    package update and the image build judged from there). The deploy's log
+    says it too. A refusal after the record was set puts it back byte for
+    byte."""
+    sha = sha.strip().lower()
+    say(f"-> --resume-pulled {sha}: is the install only what a deploy pulled?")
+    loaded = _load_record(live)
+    recorded = str((loaded or {}).get("commit") or "")
+    if loaded is None or not recorded:
+        return _refuse_resume("no deploy record names a commit (deploy without --resume-pulled)")
+    if not _COMMIT_ID.fullmatch(sha):
+        return _refuse_resume(f"{sha!r} is not a commit id")
+    head = git(live, "rev-parse", "HEAD")
+    if git(live, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}", check=False) != head:
+        return _refuse_resume(f"HEAD is {head[:12]}, not {sha}")
+    if head == recorded:
+        return _refuse_resume(f"the record already names {head[:12]}: there is nothing to resume")
+    try:
+        git(live, "fetch", "origin")
+    except RuntimeError as exc:
+        return _refuse_resume(f"origin could not be fetched ({exc})")
+    if not is_ancestor(live, head, "origin/main"):
+        return _refuse_resume(f"{head[:12]} is not on origin/main")
+    if not is_ancestor(live, recorded, head):
+        return _refuse_resume(f"{head[:12]} does not follow the recorded commit {recorded[:12]}")
+    original = (live / DEPLOY_RECORD).read_bytes()
+    now = time.time()
+    resumed = dict(loaded, commit=head)
+    resumed[PROGRESS_KEY] = {"from": recorded, "base": recorded, "to": head, "step": "pull", "failed": False,
+                             "finished": False, "at": now,
+                             "resumed": {"from": recorded, "to": head, "at": now}}
+    _write_record(live, json.dumps(resumed).encode("utf-8"))
+    say("-> checking the install against the pulled commit")
+    code, out = _drift_check(live)
+    if code == CHECK_CLEAN:
+        _record(["--resume-pulled", sha], 0, f"the record's commit {recorded} -> {head}: only the pull had moved it")
+        say(f"   only the pull moved the install: the record names {head[:12]}, and this deploy carries on "
+            f"from {recorded[:12]}")
+        return True
+    _write_record(live, original)
+    if code == CHECK_CHANGED:
+        say("   more than the pull changed the install; the record is as it was:")
+        for line in out.splitlines()[:20]:
+            say(f"     {line}")
+        page(live, "A deploy's --resume-pulled found the install changed",
+             f"Beyond the pull of {head[:12]}, these differ: " + "; ".join(out.splitlines()[:10])
+             + ". Nothing was deployed; look at what changed and restore it.")
+        return False
+    return _refuse_resume(f"the install could not check itself (exit {code}): {essential(out)}")
+
+
+def record_deploy(live: Path) -> str:
+    """The deploy's record (``safety/install_drift``): the commit on disk and
+    the server environment's files, written by the live install's own code
+    right after each pull and after each step that writes the install, so
+    its drift check compares the install with what the deploy put there, not
+    with whatever HEAD says later. "" when written, else the problem."""
+    say("-> recording what the deploy put on disk")
     code, out = run_live(live, "-m", "kazma_core.safety.install_drift", "--record", timeout=600)
     if code != 0:
-        say(f"   the record could not be written: {essential(out)}")
-        page(live, "A deploy could not record what it deployed",
-             "The install's drift check compares with an older record until the next deploy: "
-             f"{essential(out)}")
-        return False
-    return True
+        problem = essential(out)
+        say(f"   the record could not be written: {problem}")
+        return problem
+    return ""
 
 
 def page(live: Path, title: str, detail: str) -> None:
@@ -541,7 +718,7 @@ def page(live: Path, title: str, detail: str) -> None:
 
 
 def deploy(live: Path, *, dev: Path = DEV, revert: bool = True, skip_turn: bool = False,
-           server: Server | None = None) -> int:
+           server: Server | None = None, resume_pulled: str = "") -> int:
     if git(live, "status", "--porcelain", "--untracked-files=no"):
         say("The live checkout has modified tracked files: a pull would refuse. Nothing was done.")
         return 2
@@ -550,38 +727,89 @@ def deploy(live: Path, *, dev: Path = DEV, revert: bool = True, skip_turn: bool 
         say("The live checkout holds modules git does not track at its top, which the server "
             f"would import: {', '.join(strays)}. Look at them and remove them. Nothing was done.")
         return 2
-    if not install_as_recorded(live):
+    if resume_pulled:
+        if not resume_after_pull(live, resume_pulled):
+            return 2
+    elif not install_as_recorded(live):
         return 2
     before = git(live, "rev-parse", "HEAD")
-    # The live checkout keeps a local commit (its kazma.yaml), so its pull is
-    # a merge: what was deployed is what origin/main gained.
-    shipped_from = git(live, "rev-parse", "origin/main")
     say(f"live is at {before[:12]}")
+    unfinished = unfinished_deploy(live)
+    if unfinished:
+        # A deploy that stopped after its pull: this one carries it on, so
+        # what it pulled is updated, built, reloaded and checked too.
+        start = str(unfinished.get("from") or before)
+        base = str(unfinished.get("base") or start)
+        say(f"   the deploy from {start[:12]} did not finish (it stopped at {unfinished.get('step')}): "
+            "this one carries it on")
+    else:
+        # The live checkout may keep a local commit (its kazma.yaml), so its
+        # pull is a merge: what was deployed is what origin/main gained.
+        start, base = before, git(live, "rev-parse", "origin/main")
+    run = {"from": start, "base": base, "to": ""}
+    if unfinished and isinstance(unfinished.get("resumed"), dict):
+        run["resumed"] = unfinished["resumed"]  # --resume-pulled's note stays with the deploy it began
+    # Named before the pull: stopped anywhere after it, the deploy is never
+    # taken for a change outside a deploy.
+    if not progress(live, run, "pull"):
+        say("Nothing was done.")
+        return 2
     say("-> pull")
-    # A merge, named: with no `pull.rebase` set (a fresh machine) git refuses
-    # to pick for a checkout with its own commit.
-    git(live, "pull", "--no-rebase", "--no-edit")
+    try:
+        # A merge, named: with no `pull.rebase` set (a fresh machine) git
+        # refuses to pick for a checkout with its own commit.
+        git(live, "pull", "--no-rebase", "--no-edit")
+    except RuntimeError as exc:
+        progress(live, run, "pull", failed=True)
+        say(f"FAILED: {exc}")
+        page(live, "A deploy's pull failed", f"{exc}. Nothing new was deployed; the next deploy pulls again.")
+        return 1
     after = git(live, "rev-parse", "HEAD")
-    shipped = (shipped_from, git(live, "rev-parse", "origin/main"))
-    if after == before:
+    shipped = (base, git(live, "rev-parse", "origin/main"))
+    if after == start:
+        progress(live, run, "pull", finished=True)
         say("Nothing new to deploy.")
         return 0
-    changed = git(live, "diff", "--name-only", before, after).splitlines()
-    say(f"-> deployed {before[:12]}..{after[:12]} ({len(changed)} files)")
+    # What the pull put on disk is recorded at once: a later step that
+    # fails (the image build, live 2026-12-12) leaves the install as
+    # recorded, and the progress says the deploy has not finished.
+    trouble = record_deploy(live)
+    if trouble:
+        progress(live, run, "pull", failed=True)
+        page(live, "A deploy pulled new code and could not record it",
+             f"{after[:12]} is pulled; Kazma keeps running the code it had. The drift check names the pulled files "
+             f"until they are recorded: {trouble}. Once the record can be written, finish the deploy: "
+             f"scripts/deploy_live.py --live {live} --resume-pulled {after[:12]}")
+        return 1
+    run["to"] = after
+    progress(live, run, "pull")
+    changed = git(live, "diff", "--name-only", start, after).splitlines()
+    say(f"-> deployed {start[:12]}..{after[:12]} ({len(changed)} files)")
     packages = "pyproject.toml" in changed
     if packages:
+        progress(live, run, "packages")
         say("-> pyproject.toml changed: kazma update --reinstall -y")
         code, out = run_live(live, "-m", "kazma_cli", "update", "--reinstall", "-y", timeout=3600)
+        # What the update wrote is the deploy's, whether or not it worked.
+        trouble = record_deploy(live)
         if code != 0:
             return fail(live, dev, shipped, after, f"the package update failed: {essential(out)}", revert,
-                        packages=True)
+                        packages=True, run=run)
+        if trouble:
+            progress(live, run, "packages", failed=True)
+            page(live, "A deploy updated Kazma's packages and could not record them",
+                 f"{after[:12]}: {trouble}. Kazma keeps running the code it had; nothing was reverted. Once the"
+                 " environment is right, record it (<live python> -P -m kazma_core.safety.install_drift --record)"
+                 " and deploy again: the next deploy carries this one on.")
+            return 1
     if any(path.startswith(DOCUMENT_PATHS) for path in changed):
+        progress(live, run, "image")
         say("-> Kazma's core changed: building the document worker image for it")
         code, out = run_live(live, "scripts/document_worker_image.py", "build", timeout=3600)
         if code != 0:
             return fail(live, dev, shipped, after, f"the worker image build failed: {essential(out)}", revert,
-                        packages=packages)
-    record_deploy(live)
+                        packages=packages, run=run)
+    progress(live, run, "reload")
     boot_from = time.time()
     say("-> reload when idle")
     code, out = run_live(live, "scripts/service/kazma_guard.py", "--reload", "--when-idle", timeout=1200)
@@ -599,24 +827,27 @@ def deploy(live: Path, *, dev: Path = DEV, revert: bool = True, skip_turn: bool 
              f"{after[:12]} is pulled; Kazma keeps running the version it had. Windows' file check did not allow"
              f" a file the new version needs ({step}). Nothing is wrong with the code or the PC; not reverted."
              " Until a signed update is in, a start that skips the guard's check (a crash restart,"
-             " `kazma update`, a reboot) would start the new version, which cannot load that file here.")
+             " `kazma update`, a reboot) would start the new version, which cannot load that file here."
+             " The next deploy carries this one on.")
         return RELOAD_WAITS_EXIT
     if code != 0:
         return fail(live, dev, shipped, after, f"the reload did not happen: {essential(out)}", revert,
-                    packages=packages)
+                    packages=packages, run=run)
+    progress(live, run, "checks")
     server = server or Server(live)
     for check in (lambda: wait_for_build(server, after), lambda: check_health(server),
                   (lambda: "") if skip_turn else (lambda: test_turn(server))):
         problem = check()
         if problem:
-            return fail(live, dev, shipped, after, problem, revert, packages=packages)
+            return fail(live, dev, shipped, after, problem, revert, packages=packages, run=run)
     errors = log_errors(live, new_boot(live, boot_from))
     if errors:
         say("   errors in the log since the boot:")
         for line in errors[:10]:
             say(f"     {line}")
         return fail(live, dev, shipped, after, f"{len(errors)} ERROR/CRITICAL line(s) in the log since the boot",
-                    revert, packages=packages)
+                    revert, packages=packages, run=run)
+    progress(live, run, "checks", finished=True)
     say(f"Deployed {after[:12]}: healthy, the test turn answered, the log is clean.")
     return 0
 
@@ -660,22 +891,32 @@ def put_packages_back(live: Path) -> str:
 
 
 def fail(live: Path, dev: Path, shipped: tuple[str, str], after: str, problem: str, revert: bool,
-         *, packages: bool = False) -> int:
+         *, packages: bool = False, run: dict | None = None) -> int:
+    """A step after the pull failed: the step is marked failed in the
+    deploy's progress, then the deploy is undone (unless ``--no-revert``)
+    and the owner paged. Only a revert that was pulled, recorded and running
+    finishes the deploy; anything less leaves it for the next one."""
     say(f"FAILED: {problem}")
+    if run is not None:
+        progress(live, run, str(run.get("step") or "pull"), failed=True)
     if not revert:
-        page(live, "A deploy failed its checks", f"{after[:12]}: {problem}. Not reverted (--no-revert).")
+        page(live, "A deploy failed its checks",
+             f"{after[:12]}: {problem}. Not reverted (--no-revert); the next deploy carries it on.")
         return 1
     first, last = shipped
     say(f"-> reverting {first[:12]}..{last[:12]} on main")
+    if run is not None:
+        progress(live, run, "revert")
+    unrecorded = ""
     try:
         revert_on_origin(dev, first, last)
         git(live, "pull", "--no-rebase", "--no-edit")
-        record_deploy(live)
+        unrecorded = record_deploy(live)
         if packages:
             # A reload cannot bring back packages a failed update removed,
             # and it lifts the update's hold on Kazma (2026-11-13).
             trouble = put_packages_back(live)
-            record_deploy(live)
+            unrecorded = record_deploy(live)
             if trouble:
                 say(f"   {trouble}")
             reverted = not trouble
@@ -685,8 +926,12 @@ def fail(live: Path, dev: Path, shipped: tuple[str, str], after: str, problem: s
     except RuntimeError as exc:
         say(f"   the revert did not complete: {exc}")
         reverted = False
+    if run is not None:
+        done = reverted and not unrecorded
+        progress(live, run, "revert", failed=not done, finished=done)
+    note = f" The revert could not be recorded: {unrecorded}." if unrecorded else ""
     page(live, "A deploy failed and was undone" if reverted else "A deploy failed; undoing it did not finish",
-         f"{after[:12]}: {problem}.")
+         f"{after[:12]}: {problem}.{note}")
     return 1
 
 
@@ -695,9 +940,13 @@ def main() -> int:
     ap.add_argument("--live", required=True, type=Path, help="the live install's folder")
     ap.add_argument("--no-revert", action="store_true", help="page on failure, but do not revert")
     ap.add_argument("--skip-turn", action="store_true", help="skip the test turn (no model calls)")
+    ap.add_argument("--resume-pulled", metavar="SHA", default="",
+                    help="once, for an install a deploy pulled SHA into and never recorded: go on only when "
+                         "HEAD is SHA, SHA is on origin/main, and nothing but the pull moved the install")
     options = ap.parse_args()
     say(f"(the whole output of each step: {_start_log(DEV)})")
-    return deploy(options.live.resolve(), revert=not options.no_revert, skip_turn=options.skip_turn)
+    return deploy(options.live.resolve(), revert=not options.no_revert, skip_turn=options.skip_turn,
+                  resume_pulled=options.resume_pulled)
 
 
 if __name__ == "__main__":

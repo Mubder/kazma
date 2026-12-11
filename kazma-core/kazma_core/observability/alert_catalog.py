@@ -203,6 +203,8 @@ CATALOG: tuple[_Entry, ...] = (
     # -- the install (safety/install_drift) ---------------------------------------------
     _ops("install.changed", "error", "Kazma's install was changed outside a deploy",
          "تغيّر تثبيت Kazma خارج النشر", page=_SYSTEM, closed_by="install.restored"),
+    _ops("install.deploy_unfinished", "warn", "A deploy of Kazma did not finish",
+         "لم يكتمل نشرٌ لـ Kazma", page=_SYSTEM, closed_by="install.restored"),
     _ops("install.restored", "success", "Kazma's install matches its deploy again",
          "عاد تثبيت Kazma مطابقًا لنشره", page=_SYSTEM),
     _ops("config_store.volatile", "critical", "Settings saves are not persisting",

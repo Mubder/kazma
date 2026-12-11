@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Deploys: a step that fails after the pull no longer looks like a change to the install (2026-12-12)
+
+- A deploy pulled new code, its document worker image build failed, and it had not yet recorded what it pulled. Kazma's install check then called the deploy's own pull "changed outside a deploy", and every later deploy refused the tree.
+- `scripts/deploy_live.py` now records what it puts on disk at once: right after the pull, and again after the package update. Its progress goes in the same record: before the pull and as each later step begins. Whichever step fails, or if the deploy is killed, the install is as recorded and the next deploy carries the unfinished one on. That includes the package update, the image build and the reload it never reached.
+- A deploy that did not finish gets an alert of its own, "A deploy of Kazma did not finish", naming what it pulled and the step it stopped at. It fires when files differ from the record, or two hours after the last step began, so a deploy killed mid-way is not silent.
+- `--resume-pulled <sha>` is the one way out of a pull that no record followed. It goes on only when HEAD is that commit, the commit is on origin/main, and the install's own check finds nothing but the pull. Anything else is refused and the record is left as it was.
+
 ## Memory recall: Arabic "and" and plurals meet the plain word (2026-12-11)
 
 - A memory's word written behind "و" or "ف" ("ودبي", "and Dubai") now holds the question's word, as "and Dubai" holds "Dubai" in English; a question's plural in "-ات" ("اشتراكات") meets the memory's singular. On the Arabic parallel set, Gulf 82.3 -> 82.9 %, MSA 77.9 -> 78.5 %; every locked score as before.

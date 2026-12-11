@@ -35,6 +35,16 @@ languages) and a problem on the Dashboard naming the files, said again when
 the set of files changes, until the tree is clean (``install.restored``).
 Nothing is reverted: what changed may be the owner's own work, and undoing
 it is the owner's call.
+
+The record also holds the deploy's own progress (:data:`PROGRESS_KEY`,
+written by ``scripts/deploy_live.py`` before its pull and as each later step
+begins). A deploy that has not finished is said in its own words
+(``install.deploy_unfinished``: "a deploy pulled X and stopped at <step>"),
+never as a change outside a deploy, when files differ from its record or
+once its last step began longer ago than any step runs (a deploy killed
+mid-way sends no page of its own). Live 2026-12-12: a deploy pulled, its
+image build failed, the pull was never recorded, and this check called the
+deploy's own pull a change outside a deploy.
 """
 
 from __future__ import annotations
@@ -55,13 +65,38 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "CHANGED_KEY",
     "DEPLOY_RECORD",
+    "DEPLOY_STEP_WORDS",
     "LEFT_BY_RUNS",
+    "PROGRESS_KEY",
     "maintenance_check",
     "note_host_change",
     "record_deploy",
 ]
 
 CHANGED_KEY = "install.changed"
+
+#: The deploy's progress in its record, written by ``scripts/deploy_live.py``
+#: (its ``progress``) and kept by :func:`record_deploy`: ``from`` the commit
+#: before its pull, ``base`` origin/main before it, ``to`` the commit it
+#: pulled ("" until the pull is in), ``step`` the step it began last (one of
+#: :data:`DEPLOY_STEP_WORDS`), ``failed`` whether that step failed,
+#: ``finished`` whether the deploy ended (deployed, or undone), ``at`` when
+#: the step began.
+PROGRESS_KEY = "deploy"
+
+#: Each step of a deploy (``deploy_live.STEPS``) in words.
+DEPLOY_STEP_WORDS: dict[str, str] = {
+    "pull": "its pull",
+    "packages": "the package update",
+    "image": "the document worker image build",
+    "reload": "the reload",
+    "checks": "the checks of the new code",
+    "revert": "undoing it",
+}
+
+#: An unfinished deploy whose last step began longer ago than this has
+#: stopped: no step of a deploy runs this long (the longest waits an hour).
+_DEPLOY_STOPPED_S = 2 * 3600.0
 
 #: Folders a test or lint run leaves at the install's top: git ignores them,
 #: so their presence is asked (the 2026-12-01 deploy break).
@@ -325,8 +360,10 @@ def _venv_changes(checkout: Path, baseline: object) -> set[str]:
 def record_deploy(checkout: Path | None = None) -> Path:
     """Write the deploy's record for *checkout* (this install's when None):
     the commit HEAD is now and the server environment's files with their
-    hashes. The deploy runs this with the live install's own Python after
-    each pull. Blocking."""
+    hashes. The deploy runs this with the live install's own Python at once
+    after each pull, and again after each step that writes the install (the
+    package update). The deploy's progress (:data:`PROGRESS_KEY`) is kept:
+    it is the deploy's to write. Blocking."""
     import json
     import os
 
@@ -348,6 +385,9 @@ def record_deploy(checkout: Path | None = None) -> Path:
         "venv": {rel: [size, mtime, _file_hash(venv / rel)]
                  for rel, (size, mtime) in sorted(files.items())},
     }
+    progress = (_deploy_record(checkout) or {}).get(PROGRESS_KEY)
+    if isinstance(progress, dict):
+        record[PROGRESS_KEY] = progress
     target = checkout / DEPLOY_RECORD
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(".tmp")
@@ -517,15 +557,22 @@ def _check_install_changes() -> list[str] | None:
     Blocking."""
     global _said, _since, _last_check
     found = _install_changes()
+    unfinished = _unfinished_deploy(found) if found is not None else None
     with _lock:
         _last_check = time.monotonic()
         if found is None:
             return None
         files = frozenset(found)
+        if unfinished is not None:
+            files |= {f"<deploy {unfinished.get('to')} {unfinished.get('step')} "
+                      f"{unfinished.get('failed')}>"}
         if files and files != _said:
             _since = _since or time.time()
             _said = files
-            _say_changed(sorted(files), _since)
+            if unfinished is not None:
+                _say_unfinished(unfinished, sorted(found), _since)
+            else:
+                _say_changed(sorted(found), _since)
         elif not files and _said:
             lasted = time.time() - _since if _since else 0.0
             _said, _since = frozenset(), 0.0
@@ -533,12 +580,84 @@ def _check_install_changes() -> list[str] | None:
     return found
 
 
+def _unfinished_deploy(found: list[str]) -> dict | None:
+    """The deploy's progress (:data:`PROGRESS_KEY`) when a deploy has not
+    finished and there is something to say: files differ from its record,
+    or its last step began longer ago than any step runs (it stopped, and a
+    deploy killed mid-way pages no one). None otherwise. Blocking."""
+    from kazma_core.store_registry import install_checkout_root
+
+    checkout = install_checkout_root()
+    record = _deploy_record(checkout) if checkout is not None else None
+    progress = record.get(PROGRESS_KEY) if record else None
+    if not isinstance(progress, dict) or progress.get("finished") is not False:
+        return None
+    try:
+        began = float(progress.get("at") or 0.0)
+    except (TypeError, ValueError):
+        began = 0.0
+    if found or time.time() - began >= _DEPLOY_STOPPED_S:
+        return progress
+    return None
+
+
+def _named(files: list[str]) -> str:
+    return ", ".join(files[:_NAMED]) + (f" and {len(files) - _NAMED} more" if len(files) > _NAMED
+                                        else "")
+
+
+def _unfinished_words(progress: dict, files: list[str]) -> str:
+    """What a deploy that did not finish left, in plain words: what it
+    pulled, the step it stopped at, what differs from its record, and the
+    way on."""
+    step = str(progress.get("step") or "")
+    doing = DEPLOY_STEP_WORDS.get(step, step or "a step")
+    try:
+        when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(float(progress.get("at") or 0.0)))
+    except (TypeError, ValueError, OverflowError, OSError):
+        when = "an unknown time"
+    start = str(progress.get("from") or "")[:12] or "the commit it had"
+    pulled = str(progress.get("to") or "")[:12]
+    if step == "pull" and files:
+        return (f"A deploy began pulling new code into Kazma's install at {when} (from {start}) "
+                "and stopped before it recorded what it pulled, so these differ from the record: "
+                f"{_named(files)}. If HEAD is the commit that deploy pulled and nothing else "
+                "changed, finish it: scripts/deploy_live.py --live <install> --resume-pulled "
+                "<that commit>. That refuses anything else.")
+    stopped = "failed at" if progress.get("failed") is True else "stopped during"
+    said = (f"A deploy of Kazma from {start}{f' to {pulled}' if pulled else ''} {stopped} {doing} "
+            f"({when}). Kazma may still be running the code it had, and a restart would start "
+            "what is on disk unchecked.")
+    if files:
+        way = ("the package update writes the server's environment: once it is right, record it "
+               "(python -P -m kazma_core.safety.install_drift --record in the install), then "
+               "deploy again" if step == "packages" else
+               "look at what changed and put it back, then deploy again")
+        return (f"{said} These files differ from what it recorded: {_named(files)}. The next "
+                f"deploy refuses them: {way}.")
+    return f"{said} Deploy again to finish it: the next deploy carries it on from {start}."
+
+
+def _say_unfinished(progress: dict, files: list[str], since: float) -> None:
+    from kazma_core.observability.alerts import AlertDispatcher
+    from kazma_core.observability.ops_alerts import alert
+
+    title = "A deploy of Kazma did not finish"
+    detail = _unfinished_words(progress, files)
+    logger.warning("[install_drift] a deploy did not finish (step %s, %d files differ)",
+                   str(progress.get("step") or "")[:20].encode("ascii", "replace").decode(),
+                   len(files))
+    alert("install.deploy_unfinished", title, detail, severity="warn", cooldown_s=0)
+    AlertDispatcher.post_banner(subsystem=CHANGED_KEY, title=title, reason=detail,
+                                severity="WARNING", status="DEGRADED", since=since,
+                                link="/settings?tab=system")
+
+
 def _say_changed(files: list[str], since: float) -> None:
     from kazma_core.observability.alerts import AlertDispatcher
     from kazma_core.observability.ops_alerts import alert
 
-    named = ", ".join(files[:_NAMED]) + (f" and {len(files) - _NAMED} more" if len(files) > _NAMED
-                                         else "")
+    named = _named(files)
     detail = (f"These files of Kazma's own install differ from its deploy: {named}. No check "
               "stopped this change, and Kazma has not undone it: look at what changed, then "
               "deploy again or restore the files. The next deploy refuses a changed tree.")
