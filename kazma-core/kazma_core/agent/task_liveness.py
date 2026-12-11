@@ -38,7 +38,6 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "TURN_GONE",
-    "driven_here",
     "driving",
     "end_task_without_a_turn",
     "task_is_driven",
@@ -73,7 +72,7 @@ def driving(thread_id: str) -> Iterator[None]:
                 _drives.pop(tid, None)
 
 
-def driven_here(thread_id: str) -> bool:
+def _driven_here(thread_id: str) -> bool:
     """Whether a drive of *thread_id* is in progress in this process. No I/O."""
     with _lock:
         return _drives.get(str(thread_id or "").strip(), 0) > 0
@@ -104,7 +103,7 @@ def task_is_driven(thread_id: str) -> bool:
     tid = str(thread_id or "").strip()
     if not tid:
         return False
-    if driven_here(tid) or _turn_registered(tid):
+    if _driven_here(tid) or _turn_registered(tid):
         return True
     try:
         return _approval_waits(tid)
@@ -136,7 +135,7 @@ def end_task_without_a_turn(thread_id: str) -> dict[str, Any] | None:
         return None
     store = get_ledger_store()
     led = store.active_for(tid)
-    if led is None or not led.task_id or led.task_state != "running" or driven_here(tid):
+    if led is None or not led.task_id or led.task_state != "running" or _driven_here(tid):
         return None
     try:
         if _approval_waits(tid):
