@@ -1335,16 +1335,46 @@ async def _not_recorded(recording: Any, lang: str = BOTH) -> tuple[str | None, s
     person's card (Spaces S2-05: it waits for whoever it asks), or decision
     storage unavailable (the graph stays paused) -- or ``(None, gate)`` with
     the gate the decision was recorded under, when it was."""
-    from kazma_ui.hitl_decision import GateNotYours
+    from kazma_ui.hitl_decision import GateAskerLeft, GateNotYours
 
     try:
         gate = await recording
+    except GateAskerLeft as departed:
+        # The card's person may no longer act in its space (2026-12):
+        # nothing recorded; the watchdog closes it as denied.
+        return await _asker_left_words(departed.whose, "asker_left", lang), ""
     except GateNotYours:
         return say_key("gateway.hitl.not_yours", lang), ""
     except Exception:
         logger.warning("[HITL] decision storage unavailable; graph remains paused", exc_info=True)
         return say_key("gateway.hitl.storage_unavailable", lang), ""
     return None, str(gate or "")
+
+
+async def _departed_refusal(whose: Any) -> str | None:
+    """Why no press may be carried out on this card (2026-12,
+    ``spaces.approvals.resume_refusal``): ``asker_left`` when its asker may no
+    longer act in its space, ``identity_unavailable`` when that cannot be
+    read, None when it may (always while Spaces is not enforced)."""
+    if whose is None:
+        return None
+    from kazma_core.spaces.approvals import resume_refusal
+
+    return await asyncio.to_thread(resume_refusal, whose.space_id, whose.asker)
+
+
+async def _asker_left_words(whose: Any, refusal: str, lang: str = BOTH) -> str:
+    """What a press on such a card is told, in *lang*: the card's person can
+    no longer act here and Kazma closes it as denied (the catalog's
+    ``gateway.hitl.asker_left``, naming them), or that it cannot be read."""
+    from kazma_core.spaces.approvals import IDENTITY_UNAVAILABLE
+
+    if refusal == IDENTITY_UNAVAILABLE:
+        return say_key("gateway.hitl.identity_unavailable", lang)
+    from kazma_ui.departed_cards import asker_name
+
+    name = await asyncio.to_thread(asker_name, str(getattr(whose, "asker", "") or ""))
+    return say_key("gateway.hitl.asker_left", lang, name=name)
 
 
 def _not_yours_text(card: dict[str, Any], refusal: str, lang: str = BOTH) -> str:
@@ -1785,6 +1815,24 @@ async def _handle_hitl_resume_here(
                     await manager.send(OutboundMessage(
                         target_id=_build_target_id(msg.platform, ctx),
                         text=_not_yours_text(_live, refused_by_rule, lang),
+                        context_metadata=ctx,
+                    ))
+                    return True
+                # Nobody's press resumes the turn of an asker who may no
+                # longer act in its space (2026-12): refused, and Kazma closes
+                # the card as denied now.
+                departed = await _departed_refusal(whose)
+                if departed:
+                    logger.warning("[HITL] %s's press on thread=%s refused: %s", platform,
+                                   target_thread[:12], departed)
+                    if departed == "asker_left":
+                        from kazma_ui.hitl_timeout import close_departed_card_now
+
+                        await close_departed_card_now(graph, target_thread, whose, _live,
+                                                      str(_live.get("interrupt_id") or ""))
+                    await manager.send(OutboundMessage(
+                        target_id=_build_target_id(msg.platform, ctx),
+                        text=await _asker_left_words(whose, departed, lang),
                         context_metadata=ctx,
                     ))
                     return True

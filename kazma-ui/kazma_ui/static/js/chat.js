@@ -6910,10 +6910,13 @@
         });
       }).then(function(res) {
         var acceptedView = _applyApproveView(res.body, ovIid);
-        if (res.status === 409 && res.body && res.body.reason === 'chat_gone') {
+        if (res.status === 409 && res.body
+            && (res.body.reason === 'chat_gone' || res.body.reason === 'asker_left')) {
           // The chat went away before the answer was carried out
-          // (chat_runs_end.begin_drive): nothing ran. Say so in the page's
-          // words, and the card is settled, not an error.
+          // (chat_runs_end.begin_drive), or the card's person can no longer
+          // act in this space (asker_left: Kazma closed it as denied):
+          // nothing ran. Say so in the server's words, and the card is
+          // settled, not an error.
           var goneText = String(res.body.error || window.kazmaT('chat.decision_chat_gone',
             'This chat is no longer available, so your answer was not carried out and nothing was run.'));
           try {

@@ -244,6 +244,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "This approval is not yours to answer; it waits for {names}.",
         "ar": "ليس لك أن تجيب عن طلب الموافقة هذا؛ فهو ينتظر ردّ {names}.",
     },
+    # A press on a card whose person can no longer act in its space (2026-12).
+    "gateway.hitl.asker_left": {
+        "en": ("This approval cannot be answered: the person it is for ({name}) can no longer act in this "
+               "space. Kazma closes it as denied, and nothing it asked for runs."),
+        "ar": ("لا يمكن الإجابة عن طلب الموافقة هذا: صاحبه ({name}) لم يعد قادرًا على العمل في هذه المساحة. "
+               "يغلقه Kazma مرفوضًا، ولا يُنفَّذ شيء مما طلبه."),
+    },
     "gateway.hitl.identity_unavailable": {
         "en": "Approval remains paused: who answers it cannot be read right now. Try again in a moment.",
         "ar": "ما زال طلب الموافقة معلّقًا: تعذّرت الآن قراءة من يجيب عنه. حاول مرة أخرى بعد قليل.",

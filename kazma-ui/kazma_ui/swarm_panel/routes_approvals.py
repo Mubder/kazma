@@ -106,6 +106,14 @@ def register_approval_routes(router: APIRouter) -> None:
                                     headers={"Retry-After": "5"})
             if not_theirs:
                 return JSONResponse({"ok": False, "error": "not_yours"}, status_code=403)
+            # The person whose task asked may no longer act here (2026-12):
+            # nobody's answer lets their worker go on; Kazma denies it.
+            departed = shared_approvals.departed_refusal(approval_id)
+            if departed == "asker_left":
+                return JSONResponse({"ok": False, "error": "asker_left"}, status_code=409)
+            if departed:
+                return JSONResponse({"ok": False, "error": departed}, status_code=503,
+                                    headers={"Retry-After": "5"})
         actor = _actor(request)
         decided = shared_approvals.decide_from_web(approval_id, decision == "approve", actor=actor)
         if decided is None:

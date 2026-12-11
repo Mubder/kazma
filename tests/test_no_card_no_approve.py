@@ -262,6 +262,7 @@ NEVER_APPROVES = {
     "its callers (the route, the chat apps) name the card first",
     "kazma-core/kazma_core/swarm/safety.py": "records the bus decision of the request id it minted",
     "kazma-core/kazma_core/swarm/checkpoint_manager.py": "a pipeline checkpoint, decided by its task id",
+    "kazma-ui/kazma_ui/departed_cards.py": "closes the card of a person who may no longer act: always a denial",
 }
 
 #: Calls that decide a gate.

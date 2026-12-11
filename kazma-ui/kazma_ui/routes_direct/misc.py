@@ -17,7 +17,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.responses import JSONResponse as _JSONResponse
 
 from kazma_ui.rate_limit import rate_limit
-from kazma_ui.hitl_decision import GateDecisionUnavailable, GateNotYours
+from kazma_ui.hitl_decision import GateAskerLeft, GateDecisionUnavailable, GateNotYours
 from kazma_core.safety.hitl_gates import TransitionConflict
 from kazma_ui.json_body import InvalidJsonBody, invalid_json_response, read_json
 
@@ -93,6 +93,36 @@ def _not_yours_response(thread_id: str, code: str, card: dict[str, Any] | None) 
         body["answered_by_names"] = names
     return _JSONResponse(body, status_code=503 if unavailable else 403,
                          headers={"Retry-After": "5"} if unavailable else None)
+
+
+async def _departed_card(whose: Any) -> str | None:
+    """Why no answer to this card may be carried out (2026-12,
+    ``spaces.approvals.resume_refusal``): ``asker_left`` when its asker may no
+    longer act in its space -- an answer would resume their turn as them --
+    or ``identity_unavailable``; None when it may, and always while Spaces is
+    not enforced (*whose* is None then)."""
+    if whose is None:
+        return None
+    from kazma_core.spaces.approvals import resume_refusal
+
+    return await asyncio.to_thread(resume_refusal, whose.space_id, whose.asker)
+
+
+async def _asker_left_response(thread_id: str, whose: Any, interrupt_id: str = "") -> _JSONResponse:
+    """The answer to someone who answered a card whose asker may no longer
+    act in its space: 409 ``asker_left``, nothing recorded or resumed, in the
+    reader's language (``chat.approve_asker_left``, EN/AR); the card is closed
+    as denied by Kazma (``hitl_timeout.close_departed_card_now``)."""
+    from kazma_ui.departed_cards import asker_name
+    from kazma_ui.i18n import current_language
+    from kazma_ui.i18n import t as _t
+
+    name = await asyncio.to_thread(asker_name, str(getattr(whose, "asker", "") or ""))
+    return _JSONResponse({
+        "ok": False, "status": "refused", "code": "asker_left", "reason": "asker_left",
+        "thread_id": thread_id, "interrupt_id": interrupt_id, "hitl_state": "settled", "running": False,
+        "error": _t("chat.approve_asker_left", current_language(), name=name),
+    }, status_code=409)
 
 
 def _current_tenant() -> str:
@@ -279,6 +309,20 @@ async def _decide_bridge_gate(
         refusal_for_card, thread_id, match.gate_id, match.payload(), row=match)
     if refusal:
         return _not_yours_response(thread_id, refusal, match.payload())
+    departed = await _departed_card(_whose)
+    if departed == "asker_left":
+        # The machine's question of a person who may no longer act here:
+        # nobody answers it; Kazma closes it as denied (2026-12).
+        from kazma_ui.departed_cards import close_other_card
+
+        try:
+            await close_other_card("bus_bridge", match.gate_id)
+        except Exception:  # noqa: BLE001 -- said; the watchdog closes it on its next pass
+            logger.warning("[HITL] the bridge question %s of a person who left could not be closed now",
+                           match.gate_id, exc_info=True)
+        return await _asker_left_response(thread_id, _whose, match.gate_id)
+    if departed:
+        return _not_yours_response(thread_id, departed, match.payload())
     if approved and not named:
         # No id, no approve (2026-12), as on the graph path below.
         from kazma_ui.i18n import current_language
@@ -896,10 +940,19 @@ def register_misc_routes(self: Any) -> None:
                 if _sampling_card is not None:
                     from kazma_ui.hitl_answerers import refusal_for_card
 
-                    _not_theirs, _ = await asyncio.to_thread(
+                    _not_theirs, _sampling_whose = await asyncio.to_thread(
                         refusal_for_card, thread_id, "", _sampling_card)
                     if _not_theirs:
                         return _not_yours_response(thread_id, _not_theirs, _sampling_card)
+                    _departed_sampling = await _departed_card(_sampling_whose)
+                    if _departed_sampling == "asker_left":
+                        # An MCP server's request made in the turn of a person
+                        # who may no longer act here: refused, never approved
+                        # (2026-12).
+                        resolve_sampling_hitl(thread_id, False, _body_interrupt_id(body))
+                        return await _asker_left_response(thread_id, _sampling_whose)
+                    if _departed_sampling:
+                        return _not_yours_response(thread_id, _departed_sampling, _sampling_card)
                 # The request the answer names, and no other (2026-12): no
                 # id, no approve -- a retry approved the thread's next request.
                 _named_request = _body_interrupt_id(body)
@@ -1042,6 +1095,18 @@ def register_misc_routes(self: Any) -> None:
                 refusal_for_card, thread_id, _live_iid, _live_payload)
             if _not_yours:
                 return _not_yours_response(thread_id, _not_yours, _live_payload)
+            # Nobody's answer resumes the turn of an asker who may no longer
+            # act in its space (2026-12: the admin's Approve ran it as them).
+            # Refused before anything is claimed; Kazma closes the card as
+            # denied, now.
+            _departed = await _departed_card(_whose)
+            if _departed == "asker_left":
+                from kazma_ui.hitl_timeout import close_departed_card_now
+
+                await close_departed_card_now(graph_ref, thread_id, _whose, _live_payload, _live_iid)
+                return await _asker_left_response(thread_id, _whose, _live_iid)
+            if _departed:
+                return _not_yours_response(thread_id, _departed, _live_payload)
 
             # A forget by text runs only from a surface that showed every form
             # it forgets: the receipt the pending list issued where it delivered
@@ -1509,6 +1574,15 @@ def register_misc_routes(self: Any) -> None:
                 {"error": "Approval remains paused: decision storage unavailable", "code": "gate_decision_unavailable"},
                 status_code=503, headers={"Retry-After": "5"},
             )
+        except GateAskerLeft as departed:
+            # The asker left between the route's own check and the record:
+            # nothing recorded; Kazma closes the card as denied (2026-12).
+            from kazma_ui.hitl_timeout import close_departed_card_now
+
+            graph_now = _resolve_hitl_graph() or self._graph_holder.get("graph")
+            if graph_now is not None:
+                await close_departed_card_now(graph_now, thread_id, departed.whose, None, "")
+            return await _asker_left_response(thread_id, departed.whose)
         except GateNotYours as not_yours:
             return _not_yours_response(thread_id, not_yours.code, None)
         except TransitionConflict as conflict:
