@@ -176,11 +176,14 @@ def extract_turns(messages: list[dict[str, Any]]) -> list[tuple[str, str, str, s
     Groups consecutive user→assistant turns. Skips slash commands and
     system/tool messages.
     """
+    from kazma_core.agent.steer import is_steer_row, opens_turn
     from kazma_core.agent.turn_identity import uid_of
 
     turns: list[tuple[str, str, str, str]] = []
     user_text = author = uid = ""
     for msg in messages:
+        if is_steer_row(msg):
+            continue  # part of the turn it steers, never a turn of its own (2026-12)
         role = msg.get("role", "")
         content = msg.get("content", "")
         if isinstance(content, list):
@@ -193,7 +196,7 @@ def extract_turns(messages: list[dict[str, Any]]) -> list[tuple[str, str, str, s
         if not content:
             continue
 
-        if role == "user":
+        if opens_turn(msg):
             # Skip slash commands
             if content.startswith("/"):
                 continue

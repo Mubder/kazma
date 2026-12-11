@@ -22,7 +22,8 @@ episode is written: `remember_turn` asks `memory/outside_source.py`
 message on, never the conversation before it (the re-review's M-new1): a
 fenced tool result or user message, an image, a fetch call, and the turn's
 own recall note or Knowledge block (`OutsideText.noted`) -- and the episode
-keeps the kinds in `metadata_json["outside"]`. A steer note
+keeps the kinds in `metadata_json["outside"]`. A steer row (the note, or
+the web's stored "/steer" row: `steer.is_steer_row`, §15 I) or a steer note
 (`agent/steer.is_steer_note`) is part of the turn it steers: the turn starts
 at its last user message that is not one, and the stored question is the
 original with the steer's own words after it (`consolidator.extract_turn_texts`)
@@ -110,6 +111,9 @@ of the read level shown to a later turn reads as a page in its history: it
 does not stamp that turn. Every writer is declared in `NOTE_WRITERS`
 (`tests/test_outside_notes.py`). Facts filed before the fix:
 `scripts/memory_relabel_provenance.py --outside` (`memory/outside_relabel.py`;
-the live run is the owner's). The deep pass's prompt and message are
+the live run is the owner's). Turn reconcile's copies of a stored file turn
+written before 2026-12-09 had no stamp at all; the "memory old file copies"
+sweep stamps them where the stored turn proves the file and relabels their
+facts through the same decision (`relabel_turn_facts`, §15 I). The deep pass's prompt and message are
 unchanged (the benchmark's recordings stay valid). A new fact writer is
 declared in `tests/test_memory_outside_source.py` `FACT_WRITERS`.

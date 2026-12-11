@@ -168,7 +168,7 @@ def extract_turn_texts(messages: list[dict[str, Any]]) -> tuple[str, str]:
     that way are still reproduced by ``memory.rehydrate`` (its own copy of
     the old rule). Messages may be dicts or LangChain messages.
     """
-    from kazma_core.agent.steer import is_steer_note, steer_words
+    from kazma_core.agent.steer import is_steer_row, steer_row_words
 
     user = ""
     assistant = ""
@@ -180,10 +180,11 @@ def extract_turn_texts(messages: list[dict[str, Any]]) -> tuple[str, str]:
         if not content:
             continue
         if role == "user":
-            if is_steer_note(content):
-                # Added mid-turn: the turn's question is the one it steers,
+            if is_steer_row(m):
+                # Added mid-turn (the graph's note, or the web's stored
+                # "/steer" row): the turn's question is the one it steers,
                 # and the steer's own words go with it (never its framing).
-                steers.insert(0, steer_words(content))
+                steers.insert(0, steer_row_words(m))
                 continue
             user = content
             break

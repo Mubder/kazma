@@ -1371,7 +1371,8 @@ def _key_old_file_copies() -> None:
             return
         report = run_file_copy_pass()
         cursor.idle = not (report["linked"] or report["purged"] or report["single"] or report["changed"]
-                           or report["waiting"] or any(report["left"].values()))
+                           or report["waiting"] or report["unrelated"] or report["stamped"] or report["stamp_left"]
+                           or any(report["left"].values()))
 
 
 def _repair_old_turn_damage() -> None:

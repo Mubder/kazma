@@ -96,6 +96,8 @@ def said_since(messages: Any, since: float | None) -> list[Any]:
     (Spaces S2-12, ``threads.copied_threads``). A turn whose question has no
     time is left out: it is not known to have been said here. *since* None:
     every message."""
+    from kazma_core.agent.steer import opens_turn
+
     items = list(messages or [])
     if since is None:
         return items
@@ -103,7 +105,7 @@ def said_since(messages: Any, since: float | None) -> list[Any]:
     here = False
     for item in items:
         msg = normalize_message(item)
-        if msg.get("role") == "user":
+        if opens_turn(msg):  # a steer is said where the turn it steers was
             at = epoch_of(msg.get("ts"))
             here = at is not None and at >= since
         if here:

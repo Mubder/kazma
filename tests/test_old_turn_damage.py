@@ -1,5 +1,5 @@
 """What the old forget bugs left in memory: found, counted and -- where the
-stores prove it -- repaired (section 15 I, 2026-12).
+stores prove it -- repaired (section 15 I2, 2026-12).
 
 Until chat turns had ids the forget ledger named a turn by its number, and
 the live writer and turn reconcile numbered one turn two ways. Three kinds
