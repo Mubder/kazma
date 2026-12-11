@@ -253,6 +253,7 @@
     modelSelectorEl = $('model-selector');
 
     if (!messagesEl) return; // not on chat page
+    _wireShowMore(messagesEl);
 
     _watchMemoryChoice();
 
@@ -4802,26 +4803,33 @@
   }
 
   /**
-   * Delegated "show more / less" toggles for one steps list (one listener
-   * per list, works for rows appended later).
+   * "Show more / less" under every step row: ONE delegated listener on the
+   * chat messages (owner, 10 Dec). It used to be one listener per
+   * `.agent-progress-steps` list, and the turn view paints the "Memory used"
+   * row on its own (`ul.turn-memory`), so its Show more reached nothing --
+   * all six on one live page were dead. Every `.step-show-more` sits under
+   * this one listener (gate: tests/test_step_show_more_gate.py); a second
+   * listener would toggle twice and cancel out.
    */
-  function _wireStepToggles(list) {
-    if (!list || list._kazmaStepToggles) return;
-    list._kazmaStepToggles = true;
-    list.addEventListener('click', function(e) {
-      var btn = e.target.closest('.step-show-more');
-      if (!btn || !list.contains(btn)) return;
-      var step = btn.closest('.agent-progress-step');
-      var det = step && step.querySelector('.step-detail');
-      if (!det) return;
-      var open = btn.getAttribute('data-open') === '1';
-      btn.setAttribute('data-open', open ? '0' : '1');
-      det.classList.toggle('is-clamped', open);
-      det.classList.toggle('is-expanded', !open);
-      btn.textContent = open
-        ? ti('show_more', 'Show more \u25BE')
-        : ti('show_less', 'Show less \u25B4');
-    });
+  function _onStepShowMore(e) {
+    var btn = e.target.closest && e.target.closest('.step-show-more');
+    if (!btn) return;
+    var step = btn.closest('.agent-progress-step');
+    var det = step && step.querySelector('.step-detail');
+    if (!det) return;
+    var open = btn.getAttribute('data-open') === '1';
+    btn.setAttribute('data-open', open ? '0' : '1');
+    det.classList.toggle('is-clamped', open);
+    det.classList.toggle('is-expanded', !open);
+    btn.textContent = open
+      ? ti('show_more', 'Show more \u25BE')
+      : ti('show_less', 'Show less \u25B4');
+  }
+
+  function _wireShowMore(root) {
+    if (!root || root._kazmaShowMore) return;
+    root._kazmaShowMore = true;
+    root.addEventListener('click', _onStepShowMore);
   }
 
   /**
@@ -5129,7 +5137,6 @@
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
       });
     }
-    _wireStepToggles(panel.querySelector('.agent-progress-steps'));
     return panel;
   }
 
@@ -9291,7 +9298,6 @@
     if (list._kzCotHTML === html) return;   // nothing changed — no churn
     list._kzCotHTML = html;
     list.innerHTML = html;
-    _wireStepToggles(list);
     var countEl = panel.querySelector('.agent-progress-count');
     if (countEl) {
       var bits = [];
@@ -9685,7 +9691,8 @@
   }
 
   function _buildMemoryRow() {
-    var el = document.createElement('div');
+    // A list, like every other holder of step rows: its one row is an <li>.
+    var el = document.createElement('ul');
     el.className = 'turn-memory';
     return el;
   }

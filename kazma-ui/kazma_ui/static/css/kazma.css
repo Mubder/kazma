@@ -8346,7 +8346,7 @@ html.kazma-soft-nav #main-content {
   unicode-bidi: plaintext;
   text-align: start;
 }
-.turn-memory { margin: 2px 0; font-size: 0.85rem; color: var(--text-muted); }
+.turn-memory { margin: 2px 0; padding: 0; list-style: none; font-size: 0.85rem; color: var(--text-muted); }
 
 /* ── Each person's colour (Spaces, the owner's design of 5 Dec 2026) ──
    person_colours.js sets html[data-person-colours="on"] only once Spaces is

@@ -1,0 +1,123 @@
+"""The "Memory used" row under a chat answer, in the real page.
+
+Owner, 10 Dec (reproduced on live: all six on one page dead): "Show more"
+under "Memory used" did nothing. The toggle was a per-list click listener
+(``_wireStepToggles``) on ``.agent-progress-steps`` lists only, and since the
+turn view the memory row is painted on its own (``div.turn-memory``), so no
+listener ever saw the click. Now one delegated listener on the chat messages
+answers every ``.step-show-more`` (gate: ``tests/test_step_show_more_gate.py``).
+
+Held, in English and Arabic, on a chat reached by the sidebar (soft
+navigation re-runs the page's scripts): Show more expands the memory lines,
+Show less folds them, and each click toggles once (two listeners would
+cancel out).
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("playwright")
+pytest.importorskip("uvicorn")
+
+from tests.e2e._unified_turn_harness import Harness, unified_turn_server  # noqa: E402
+
+pytestmark = [pytest.mark.e2e, pytest.mark.slow]
+
+_FIXTURE = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "unified_turn" / "messages" / "memory_used.json"
+)
+_SHOTS = Path(__file__).resolve().parents[2] / ".pytest-tmp" / "memory-row"
+_WORDS = {
+    "en": {"more": "Show more ▾", "less": "Show less ▴"},
+    "ar": {"more": "عرض المزيد ▾", "less": "عرض أقل ▴"},
+}
+
+
+@pytest.fixture(scope="module")
+def harness() -> Iterator[Harness]:
+    with unified_turn_server() as h:
+        yield h
+
+
+def _plant() -> str:
+    from kazma_ui.session_manager import get_session_manager
+
+    fixture = json.loads(_FIXTURE.read_text(encoding="utf-8"))
+    answer = copy.deepcopy(fixture["message"])
+    sid = "e2e-mem-" + uuid.uuid4().hex[:12]
+    answer["turn_id"] = "utb-" + sid
+    sm = get_session_manager()
+    sess = sm.get_or_create(sid)
+    sess.thread_id = sid
+    sess.title = "Memory row"
+    sess.messages = [
+        {"role": "user", "content": "Where do I live?", "ts": "2026-12-10T09:00:00+00:00"},
+        answer,
+    ]
+    sm.put(sess)
+    return sid
+
+
+def _open_by_sidebar(p, harness: Harness, lang: str, sid: str, viewport=None):
+    browser = p.chromium.launch(headless=True)
+    context = browser.new_context(viewport=viewport or {"width": 1280, "height": 900})
+    context.add_cookies([{"name": "kazma-lang", "value": lang, "url": harness.base}])
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
+    page.evaluate("(sid) => localStorage.setItem('kazma.chatSessionId', sid)", sid)
+    page.evaluate("() => { const w = document.getElementById('setup-wall'); if (w) w.remove(); }")
+    page.locator("a.nav-link[href='/chat']").first.click()
+    page.wait_for_function("location.pathname === '/chat'", timeout=15000)
+    page.locator(".turn-memory .step-show-more").first.wait_for(state="visible", timeout=20000)
+    page.evaluate("() => { const w = document.getElementById('setup-wall'); if (w) w.remove(); }")
+    return browser, page, errors
+
+
+def _state(page) -> dict:
+    return page.evaluate(
+        """() => {
+          const row = document.querySelector('.turn-memory');
+          const det = row.querySelector('.step-detail');
+          const btn = row.querySelector('.step-show-more');
+          return {open: det.classList.contains('is-expanded'),
+                  clamped: det.classList.contains('is-clamped'),
+                  label: btn.textContent, data: btn.getAttribute('data-open')};
+        }"""
+    )
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_show_more_under_memory_used_opens_and_folds(harness: Harness, lang: str) -> None:
+    from playwright.sync_api import sync_playwright
+
+    sid = _plant()
+    with sync_playwright() as p:
+        browser, page, errors = _open_by_sidebar(p, harness, lang, sid)
+        try:
+            before = _state(page)
+            stray = page.evaluate(
+                "() => [...document.querySelectorAll('.step-show-more')]"
+                ".filter((b) => !b.closest('#chat-messages')).length"
+            )
+            page.locator(".turn-memory .step-show-more").first.click()
+            opened = _state(page)
+            _SHOTS.mkdir(parents=True, exist_ok=True)
+            page.locator(".turn-memory").first.screenshot(path=str(_SHOTS / f"memory-open-{lang}.png"))
+            page.locator(".turn-memory .step-show-more").first.click()
+            folded = _state(page)
+        finally:
+            browser.close()
+    assert errors == []
+    assert stray == 0  # every Show more sits under the one delegated listener
+    assert before == {"open": False, "clamped": True, "label": _WORDS[lang]["more"], "data": "0"}
+    assert opened == {"open": True, "clamped": False, "label": _WORDS[lang]["less"], "data": "1"}
+    assert folded == before
