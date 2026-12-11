@@ -625,7 +625,7 @@ def _linked_copies(conn: sqlite3.Connection, eid: str, *, owner: str, keys: list
     space: the other copies of its turn. ``[]`` for a memory that holds none
     -- every memory but the copies of an old file-attached turn the one-time
     sweep found."""
-    row = conn.execute("SELECT metadata_json FROM episodes WHERE id = ?", (eid,)).fetchone()
+    row = conn.execute("SELECT metadata_json FROM episodes WHERE id = ? AND tenant_id = ?", (eid, owner)).fetchone()
     copy, chat = turn_copy_of(row[0] if row else None)
     scope = list(dict.fromkeys([*keys, *chat]))
     if not copy or not scope:
@@ -3248,7 +3248,7 @@ def _copies_of_forgotten(conn: sqlite3.Connection) -> list[tuple[str, str]]:
     """``(id, tenant)`` of each memory not forgotten whose :data:`TURN_COPY`
     turn a forgotten memory of its space and chat holds: the same turn, kept
     by one copy. Two reads of the few rows that hold a key at all."""
-    held = f"instr(COALESCE(metadata_json, ''), '\"{TURN_COPY}\"') > 0"
+    held = f"json_valid(metadata_json) AND json_extract(metadata_json, '$.{TURN_COPY}.turn') IS NOT NULL"
     gone: dict[tuple[str, str], set[str]] = {}
     for tenant, meta, session in conn.execute(
             f"SELECT tenant_id, metadata_json, session_id FROM episodes WHERE tier = ? AND {held}",

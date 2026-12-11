@@ -69,14 +69,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from kazma_core.memory.chat_history import STORE_ERRORS
-from kazma_core.memory.forget import FORGOTTEN_TIER, TURN_COPY, TURN_UID, turn_copy_of
+from kazma_core.memory.forget import FORGOTTEN_TIER, KNOWLEDGE_PROMOTION_SOURCES, TURN_COPY, TURN_UID, turn_copy_of
 from kazma_core.memory.limits import LEGACY_TEXT_CUT
 from kazma_core.spaces.row_work import install_statements
 from kazma_core.spaces.scope import space_of_record
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["CANDIDATE_SQL", "MARK_KEY", "SWEEP_VERSION", "copy_key", "file_copy_counts", "run_file_copy_pass"]
+__all__ = ["CANDIDATE_SQL", "MARK_KEY", "SWEEP_VERSION", "file_copy_counts", "run_file_copy_pass"]
 
 SWEEP_VERSION = 1
 #: The metadata key a copy this pass decided on is marked with:
@@ -95,7 +95,7 @@ _MODEL_ONLY = ("<kazma:data", "[Attached:", "[Full document at")
 #: history, a swarm result, a benchmark's or an evaluation's seed, a
 #: Knowledge Library excerpt.
 _NOT_A_TURN = ("memory_store_tool", "history_import", "swarm_result", "benchmark", "golden_eval",
-               "knowledge_library_promote", "kb_promote")
+               *KNOWLEDGE_PROMOTION_SOURCES)
 _RECONCILE = "turn_reconcile"
 #: A tombstone that records no forget of its turn: an undo (the turn left
 #: the stored chat), a retired duplicate, a retired Knowledge copy.
@@ -159,7 +159,7 @@ class _Forget:
     turn: int
 
 
-def copy_key(owner: str, keys: list[str], index: int, question: str) -> str:
+def _copy_key(owner: str, keys: list[str], index: int, question: str) -> str:
     """The key every copy of the stored turn *index* (its *question*) of the
     chat *keys* in the space *owner* is stamped with (``forget.TURN_COPY``).
     The same for the same turn whenever it is made: a restored older memory
@@ -395,8 +395,8 @@ def _mark(conn: sqlite3.Connection, memories: list[_Memory], state: str, reason:
         for m in memories:
             marked += conn.execute(
                 f"UPDATE episodes SET metadata_json = json_set({_META}, '$.{MARK_KEY}', json(?)) "
-                "WHERE id = ? AND tier != ? AND user_text = ?",
-                (_mark_json(state, reason), m.id, FORGOTTEN_TIER, m.raw)).rowcount
+                "WHERE id = ? AND tenant_id IS ? AND tier != ? AND user_text = ?",
+                (_mark_json(state, reason), m.id, m.tenant, FORGOTTEN_TIER, m.raw)).rowcount
         conn.commit()
     return marked
 
@@ -410,8 +410,9 @@ def _link(conn: sqlite3.Connection, memories: list[_Memory], key: str, keys: lis
         for m in memories:
             done = conn.execute(
                 f"UPDATE episodes SET metadata_json = json_set({_META}, '$.{TURN_COPY}', json(?), "
-                f"'$.{MARK_KEY}', json(?)) WHERE id = ? AND tier != ? AND user_text = ? AND {_NO_UID_SQL}",
-                (stamp, _mark_json("linked"), m.id, FORGOTTEN_TIER, m.raw)).rowcount
+                f"'$.{MARK_KEY}', json(?)) WHERE id = ? AND tenant_id IS ? AND tier != ? AND user_text = ? "
+                f"AND {_NO_UID_SQL}",
+                (stamp, _mark_json("linked"), m.id, m.tenant, FORGOTTEN_TIER, m.raw)).rowcount
             if done != 1:
                 return False  # rolled back by _write
         conn.commit()
@@ -482,7 +483,7 @@ def _sweep_chat(conn: sqlite3.Connection, first: _Memory, report: dict[str, Any]
         if chat.forgotten(turn, copies, unproven=unproven):
             report["purged"] += _purge(copies, owner)
         elif len(copies) > 1:
-            if _link(conn, copies, copy_key(owner, keys, turn.index, turn.question), keys):
+            if _link(conn, copies, _copy_key(owner, keys, turn.index, turn.question), keys):
                 report["linked"] += len(copies)
                 report["turns_linked"] += 1
                 from kazma_core.memory.state_backend import remirror_episodes
