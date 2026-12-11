@@ -24,16 +24,23 @@ transcribed never makes Meta wait, and so never makes it resend.
   the connector Test reads.
 
 Meta allows a free-form message only within 24 hours of the person's last
-one; outside it a send fails with Meta's error 131047, said in the log and
-by the chat outbox.
+one; outside it a send fails with Meta's error 131047 -- in Meta's answer, or
+later in the message's delivery status -- said in the log and by the chat
+outbox. The adapter keeps when each number last wrote and what WhatsApp said
+of each message it sent (:meth:`WhatsAppAdapter.window`,
+:meth:`WhatsAppAdapter.confirm`), so a send that is no reply -- a task's
+notice, a reminder (``whatsapp_send``) -- says whether it reached them
+(2026-12).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextvars import ContextVar
 from typing import Any
 
 import httpx
@@ -41,11 +48,13 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from kazma_core.security.secret_compare import same_secret
-from kazma_gateway.adapters.whatsapp_api import DEFAULT_API_VERSION, WhatsAppClient, WhatsAppError
+from kazma_gateway.adapters.whatsapp_api import DEFAULT_API_VERSION, WhatsAppClient, WhatsAppError, explain
 from kazma_gateway.adapters.whatsapp_format import md_to_whatsapp, split_for_whatsapp
 from kazma_gateway.adapters.whatsapp_parse import (
     WaInbound,
+    WaStatus,
     count_statuses,
+    delivery_statuses,
     inbound_messages,
     signature_ok,
     wa_digits,
@@ -74,6 +83,31 @@ _META_FAILURES = (WhatsAppError, httpx.HTTPError, OSError, ValueError)
 #: How often a connected adapter asks Meta about the number (its health).
 _HEALTH_EVERY_S = 600.0
 _BACKOFF_S = (30.0, 60.0, 120.0, 300.0, 900.0)
+#: WhatsApp lets a business write a person freely only this long after their
+#: last message; after that, approved templates only (Meta error 131047).
+WINDOW_S = 24 * 3600.0
+#: Meta's code for a message past that window.
+WINDOW_CLOSED_CODE = 131047
+#: How many numbers, and sent messages, the adapter remembers (oldest go first).
+_KEPT = 5000
+#: The ids of the messages one send made (``collecting_ids``), for the send
+#: backend that waits for their delivery status.
+_SENT_IDS: ContextVar[list[str] | None] = ContextVar("kazma_whatsapp_sent_ids", default=None)
+
+
+def _keep(table: dict[str, Any], key: str, value: Any) -> None:
+    """*table*[*key*] = *value*, newest last, the oldest dropped past :data:`_KEPT`."""
+    table.pop(key, None)
+    table[key] = value
+    while len(table) > _KEPT:
+        table.pop(next(iter(table)))
+
+
+def _sent(message_id: str) -> None:
+    """One message a send made: kept for the block collecting its ids."""
+    ids = _SENT_IDS.get()
+    if ids is not None and message_id:
+        ids.append(message_id)
 
 
 class WhatsAppAdapter(SenderGate, BaseAdapter):
@@ -108,6 +142,16 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
         self._seen: dict[str, float] = {}
         self._chains: dict[str, asyncio.Task[None]] = {}
         self._bg: set[asyncio.Task[Any]] = set()
+        # The 24-hour window and the fate of each message sent (2026-12):
+        # number -> when it last wrote to this number (wall clock);
+        self._heard: dict[str, float] = {}
+        # number -> why WhatsApp said its window is closed, since it last wrote;
+        self._closed: dict[str, str] = {}
+        # number -> the last send to it that failed, in the owner's words;
+        self._failures: dict[str, str] = {}
+        # message id -> ("delivered" | "failed", why), from its statuses.
+        self._outcomes: dict[str, tuple[str, str]] = {}
+        self._waiters: dict[str, asyncio.Event] = {}
 
     # ── settings and diagnostics ──────────────────────────────────────
 
@@ -201,10 +245,13 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
 
     def accept(self, payload: dict[str, Any]) -> int:
         """Take a signed webhook payload; returns how many messages it held.
-        Each is read in its sender's order, after this returns."""
+        Each is read in its sender's order, after this returns. Each delivery
+        status says what became of a message Kazma sent (:meth:`_note_status`)."""
         statuses = count_statuses(payload)
         for _ in range(statuses):
             self._receive.event("status")
+        for status in delivery_statuses(payload):
+            self._note_status(status)
         messages = inbound_messages(payload)
         for message in messages:
             self._receive.event(message.kind)
@@ -287,6 +334,9 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
         if self._phone_number_id and m.phone_number_id and m.phone_number_id != self._phone_number_id:
             self._note_drop("not_this_number", m)
             return
+        # Any message to this number opens its 24-hour window, whatever
+        # becomes of it here.
+        self.heard_from(m.from_id, m.timestamp)
         # A link code (Spaces S3-01) is answered by the link flow, before the
         # sender rule: its sender is not linked yet. Never a forwarded one.
         if not m.forwarded and self.link_attempted(
@@ -435,39 +485,144 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
             return False
         try:
             for part in split_for_whatsapp(md_to_whatsapp(outbound.text or "")):
-                await self._client.send_text(to, part)
+                _sent(await self._client.send_text(to, part))
                 part_delivered()
             for attachment in outbound.attachments:
-                await self._upload_and_send(to, attachment)
+                _sent(await self._upload_and_send(to, attachment))
                 part_delivered()
             buttons = ctx.get(BUTTONS_KEY)
             if isinstance(buttons, dict) and buttons.get("buttons"):
-                await self._send_buttons(to, buttons)
+                _sent(await self._send_buttons(to, buttons))
                 part_delivered()
         except _META_FAILURES as exc:  # reported and said; the outbox decides
             part_failed(exc)
+            self._note_send_failure(to, exc)
             logger.warning("[whatsapp] Sending to %s failed: %s", to, exc)
             return False
+        self._failures.pop(to, None)
         return True
 
-    async def _upload_and_send(self, to: str, attachment: Attachment) -> None:
-        """Upload one file and send it; a failure RAISES (``_META_FAILURES``), so the
-        send loop reports it -- there is no answer to drop."""
+    async def _upload_and_send(self, to: str, attachment: Attachment) -> str:
+        """Upload one file and send it; its message id. A failure RAISES
+        (``_META_FAILURES``), so the send loop reports it -- there is no answer
+        to drop."""
         if attachment.data is None:
             raise WhatsAppError(0, None, "an attachment with no bytes cannot be sent")
         mime = attachment.mime or "application/octet-stream"
         kind = "image" if mime.startswith("image/") and attachment.kind == "image" else (
             "audio" if mime.startswith("audio/") else "document")
         media_id = await self._client.upload_media(attachment.data, mime, attachment.filename or "file")
-        await self._client.send_media(to, kind, media_id, filename=attachment.filename or "")
+        return await self._client.send_media(to, kind, media_id, filename=attachment.filename or "")
 
-    async def _send_buttons(self, to: str, spec: dict[str, Any]) -> None:
+    async def _send_buttons(self, to: str, spec: dict[str, Any]) -> str:
         prompt = str(spec.get("prompt") or "Choose:")
         buttons = [(str(b[0]), str(b[1])) for b in spec.get("buttons") or [] if len(b) == 2]
         if len(buttons) <= 3:
-            await self._client.send_buttons(to, prompt, buttons)
+            return await self._client.send_buttons(to, prompt, buttons)
+        return await self._client.send_list(to, prompt, str(spec.get("list_button") or "Choose"), buttons)
+
+    # ── the 24-hour window, and what became of a message ──────────────
+
+    def heard_from(self, number: str, at: float = 0.0) -> None:
+        """*number* wrote to this number at *at* (Meta's timestamp; now when
+        it gives none or one ahead of the clock): its window is open again."""
+        number = wa_digits(number)
+        if not number:
+            return
+        now = time.time()
+        _keep(self._heard, number, at if 0 < at <= now else now)
+        self._closed.pop(number, None)
+
+    def window(self, number: str) -> str:
+        """Whether WhatsApp lets a free-form message reach *number* now:
+        ``open`` (it wrote in the last 24 hours, and WhatsApp has not said
+        otherwise since), ``closed`` (longer ago, or WhatsApp refused a
+        message to it for its window), or ``unknown`` (it has not written
+        since this adapter started)."""
+        number = wa_digits(number)
+        if number in self._closed:
+            return "closed"
+        heard = self._heard.get(number)
+        if heard is None:
+            return "unknown"
+        return "open" if time.time() - heard < WINDOW_S else "closed"
+
+    def closed_reason(self, number: str) -> str:
+        """WhatsApp's own words for *number*'s closed window, when it said
+        them (Meta error 131047), else ""."""
+        return self._closed.get(wa_digits(number), "")
+
+    def failure(self, number: str) -> str:
+        """Why the last send to *number* failed, in the owner's words, or ""."""
+        return self._failures.get(wa_digits(number), "")
+
+    @staticmethod
+    @contextlib.contextmanager
+    def collecting_ids() -> Iterator[list[str]]:
+        """The ids of the messages the sends inside the block make (this
+        task's), for :meth:`confirm`."""
+        ids: list[str] = []
+        token = _SENT_IDS.set(ids)
+        try:
+            yield ids
+        finally:
+            _SENT_IDS.reset(token)
+
+    def _note_send_failure(self, to: str, exc: BaseException) -> None:
+        why = str(exc) if isinstance(exc, WhatsAppError) else f"the call to Meta failed ({type(exc).__name__})"
+        _keep(self._failures, to, why)
+        if isinstance(exc, WhatsAppError) and exc.code == WINDOW_CLOSED_CODE:
+            _keep(self._closed, to, why)
+
+    def _note_status(self, status: WaStatus) -> None:
+        """What WhatsApp said of a message Kazma sent. A failure is said at
+        WARNING, and one for the 24-hour window closes that number's window
+        until it writes again."""
+        if status.status == "failed":
+            why = explain(status.code, status.message) if status.code else (
+                status.message or "WhatsApp did not deliver it")
+            if status.code == WINDOW_CLOSED_CODE and status.recipient:
+                _keep(self._closed, status.recipient, why)
+            logger.warning("[whatsapp] A message to %s was not delivered: %s", status.recipient or "?", why)
+            outcome = ("failed", why)
+        elif status.status in ("sent", "delivered", "read"):
+            outcome = ("delivered", "")
         else:
-            await self._client.send_list(to, prompt, str(spec.get("list_button") or "Choose"), buttons)
+            return
+        if not status.message_id:
+            return
+        if self._outcomes.get(status.message_id, ("", ""))[0] != "failed":  # a failure stands
+            _keep(self._outcomes, status.message_id, outcome)
+        waiter = self._waiters.get(status.message_id)
+        if waiter is not None:
+            waiter.set()
+
+    async def confirm(self, message_ids: list[str], timeout: float) -> tuple[str, str]:
+        """What WhatsApp said of *message_ids* (one send's messages), waiting
+        up to *timeout* seconds for its delivery statuses: ``("delivered",
+        "")`` once each was sent, delivered or read; ``("failed", why)`` when
+        one failed (Meta's words); ``("unconfirmed", "")`` when not every one
+        was said of in time."""
+        if not message_ids:
+            return "unconfirmed", ""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        for message_id in message_ids:
+            while message_id not in self._outcomes:
+                left = end - loop.time()
+                if left <= 0:
+                    return "unconfirmed", ""
+                waiter = self._waiters.setdefault(message_id, asyncio.Event())
+                try:
+                    await asyncio.wait_for(waiter.wait(), left)
+                except TimeoutError:
+                    return "unconfirmed", ""
+                finally:
+                    self._waiters.pop(message_id, None)
+            state, why = self._outcomes[message_id]
+            if state == "failed":
+                return "failed", why
+        return "delivered", ""
 
     # ── buttons Kazma sends ───────────────────────────────────────────
 

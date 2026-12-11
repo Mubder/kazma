@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Spaces: a person who may no longer act runs nothing more, and WhatsApp sends say whether they arrived (2026-12-11)
+
+- Work a disabled person had queued, and work in a space being erased, still ran as them: a finished swarm task's lessons called a model, and in a space being erased a swarm worker ran, a booked X post went out, a crawl resumed after a restart and a memory task called a model. The one answer for work that runs later now asks whether the person may still act there. A disabled person's booked work waits as before (a scheduled job, a booked post, a memory task's model call, a crawl); every other job stops, and its record says why (a swarm task said "Swarm is off", a removed person's booked post "no space holds this post").
+- A disabled or removed person's open approval cards waited for the approval timeout, and a long task's card was parked for up to a day. They are now closed at once as denied, with the reason on the card: when the person leaves, and on the approval watchdog's first pass after a restart. Their turn ends with a line saying why, and their long task stops.
+- The admin, who sees such a card, could Approve it, and the turn went on as the person who left: every tool refused, every model call made. No answer, Approve or Deny, is carried out on such a card now; the admin is told why in English or Arabic, on the web, in the chat apps and on the Swarm page.
+- WhatsApp had no send backend, so a long task started from WhatsApp could not send its notices there, nor could a reminder or the agent's own message. They now go to WhatsApp. WhatsApp lets a business write to a person only within 24 hours of their last message, so a send outside that window is not made and says so, and a send whose window Kazma cannot know (no message from the person since a restart) waits for WhatsApp's delivery status: it is never reported delivered on a guess.
+
 ## Approvals: an answer decides the card it answered, and a card shows what it hides (2026-12-10)
 
 - A Deny or an expiry did not hold when a standing approval arrived while the card waited (`/yolo` in that chat, an "allow this tool" answer, a grant for a call the answer left out): the resumed step classified its calls again, never read the answer, and ran the call while the record said "denied". Every resume now names the card's calls, and the step reads the answer before anything else: those calls are decided by it, and a call that was not on the card is never approved unseen.

@@ -725,8 +725,9 @@ def make_gateway_send_handler(manager: Any, store: Any):
     """send_message backend: parse platform: off target_id, GatewayManager.send.
 
     Used for telegram, discord, and slack so cron delivery_target fires
-    on every configured platform (audit H-2). SessionStore is keyed by
-    thread ids (gw-…), never by platform-prefixed target ids.
+    on every configured platform (audit H-2), and behind WhatsApp's own
+    backend (``adapters.whatsapp_send``: its 24-hour window). SessionStore is
+    keyed by thread ids (gw-…), never by platform-prefixed target ids.
 
     Answers ``sent:<target>`` when the platform took the message and an
     ``Error: ...`` when it did not (``send_message.send_failed`` reads it).
@@ -2930,6 +2931,12 @@ def create_graph_handler(
         send_backend = make_gateway_send_handler(manager, _store)
         for name in ("telegram", "discord", "slack"):
             register_message_backend(name, send_backend)
+        # WhatsApp's own: it says whether its 24-hour window let the message
+        # through, never "sent" on a guess (2026-12: there was none, so a
+        # WhatsApp task's notices answered "no backend").
+        from kazma_gateway.adapters.whatsapp_send import make_whatsapp_send_handler
+
+        register_message_backend("whatsapp", make_whatsapp_send_handler(manager, send_backend))
     except ImportError:
         logger.debug("[agent-handler] kazma_core not available — backend registration skipped")
 
