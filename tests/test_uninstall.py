@@ -129,7 +129,7 @@ def test_the_default_plan_removes_kazma_and_keeps_every_byte_of_data(tmp_path) -
     assert (machine.data / "memory_state.db").read_text(encoding="utf-8") == "memories"
     assert (machine.home / "install.log").is_file()
     ran = machine.run.ran
-    assert ran[0][1] == "-P"  # the install's folder kept off sys.path (H-C)
+    assert ran[0][1] == "-P"  # the install's folder kept off sys.path
     assert ran[0][2].endswith("kazma_guard.py") and ran[0][3:5] == ["--pause", "--stop"]
     assert ["schtasks", "/End", "/TN", "KazmaAgent"] in ran
     assert any(a[-1] == "--uninstall" and a[2].endswith("install_service.py") for a in ran)

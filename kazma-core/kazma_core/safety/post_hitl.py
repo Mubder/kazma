@@ -250,7 +250,7 @@ def restricted_child_env(*, cwd: str) -> dict[str, str]:
 
     env = with_git_ceiling(env)
     # Nothing a repository or a package brings runs unasked (review of the
-    # install block, M-3): git finds no hook file (core.hooksPath is the null
+    # install block): git finds no hook file (core.hooksPath is the null
     # device, which holds none and into which nothing can be written) and
     # fires no hook its configuration names (hook.<name>.command, git 2.54+:
     # every event switched off), and uv builds no source distribution (a

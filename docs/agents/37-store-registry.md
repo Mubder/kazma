@@ -121,7 +121,7 @@ location rule, migration exporter, importer) — the bundle silently left
   install's repository and `uv lock` wrote the install's `uv.lock`; from a
   workspace that is the install's folder npm made `node_modules` and
   `package.json` at its root (code entries now). `install_npm_packages`
-  always passes `--ignore-scripts` (H4: a `file:./x` package's postinstall
+  always passes `--ignore-scripts` (a `file:./x` package's postinstall
   is node running code the model wrote; a call may name no option). A
   project of the owner's that needs its scripts is a separate path, always
   asked, never in the install's folder: not built. Every allowlisted shell
@@ -147,7 +147,7 @@ location rule, migration exporter, importer) — the bundle silently left
   f-strings, `.format`, `.join`, `Path`, `os.path.join`, followed through
   names, containers, loops, comprehensions, the snippet's own functions and
   their returns; absolute, `~`, relative to the workspace, or a device or
-  network spelling of this machine's file (`safety/local_paths`, H3:
+  network spelling of this machine's file (`safety/local_paths`:
   `\\?\C:`, `\\.\C:`, a local volume by its GUID or
   `GLOBALROOT\Device\HarddiskVolumeN`, the `\\?\UNC\` form, and a share of
   this machine -- `C$`, `ADMIN$`, a share in the registry -- named by
@@ -159,13 +159,13 @@ location rule, migration exporter, importer) — the bundle silently left
   would sign in to it). Anything else is
   refused: a writer, either end of a link, a call the check does not know,
   `open` under another name, an attribute or class member, a name the
-  snippet defines itself (review of the follow-ups, H1: matching each known
+  snippet defines itself (review of the follow-ups: matching each known
   writer to its path missed `w = open`, a loop over a list, a lambda,
   `getattr(nt, 'remove')`). A file object carries its path: `f.name` (and
   `.filename`) of a file opened from the install is the install's path. A
   reader is a reader only in a reading mode: numpy's `mmap_mode` other than
   `r` or `c`, a `mode` or `flag` that writes, and any `opener=` (it opens the
-  file as it likes) are writers (L-2). A folder holding the install may not be
+  file as it likes) are writers. A folder holding the install may not be
   moved or deleted. Reading `tests/data.csv` and writing `out.txt`, and
   `names.remove('tests')`, run. Under default deny a missed writer is a
   trusted one, so the gate calls every name the check trusts (readers, pure
@@ -175,10 +175,10 @@ location rule, migration exporter, importer) — the bundle silently left
   with each keyword that can make a reader write (`mode`, `mmap_mode`,
   `flag`, `opener`), wherever the check's own verdict on that call is "reads",
   in a child with an audit hook: the interpreter's own events, not the
-  check's tables, say whether it wrote the probe or started a process (M1,
-  L-3; control: trusting `replace` and `remove`, and `numpy.load` with
+  check's tables, say whether it wrote the probe or started a process
+  (control: trusting `replace` and `remove`, and `numpy.load` with
   `mmap_mode='r+'`). The runner's import blocklist also holds what
-  the blocked modules are built on (H2: `nt`, `_winapi`, `_io`,
+  the blocked modules are built on (`nt`, `_winapi`, `_io`,
   `_posixsubprocess`, the path modules, `glob`; gate: every private or system
   module a blocked module imports is blocked or in
   `code_exec._BUILT_ON_BUT_HARMLESS`), and the shipped modules that write or
@@ -188,7 +188,7 @@ location rule, migration exporter, importer) — the bundle silently left
   check reads `dump(value, place)` as a copy: the place is written. Not seen by the text: a path built at
   runtime from parts it does not spell, code the snippet writes and then
   imports. Reads stay open. **The second line, at run time: the install
-  guard** (`safety/install_guard`, review H4: every runner of code the model
+  guard** (`safety/install_guard`: every runner of code the model
   wrote on the host went past the text checks). A PEP 578 audit hook, the
   first thing the process runs: `python_exec`'s runner on the host (strict),
   every pytest run Kazma starts (`install_guard_boot.guarded_pytest_command`:
@@ -275,8 +275,8 @@ location rule, migration exporter, importer) — the bundle silently left
   gets no roots. Not stopped by the guard: a native extension module the code
   loads, and an attack on the interpreter itself. The boundary for those is the
   operating system's (the owner's proposal: tool processes at Low
-  integrity). **Kazma's own interpreters keep their folder off `sys.path`**
-  (H-C): every interpreter command in the repository -- the product, its
+  integrity). **Kazma's own interpreters keep their folder off `sys.path`**:
+  every interpreter command in the repository -- the product, its
   scripts, its setup and shell scripts, a command printed for the person to
   run -- passes `-P` or `-I` (gate, which names an interpreter by what the
   code calls it, `self._python` and `live_python(live)` included; the
@@ -286,7 +286,7 @@ location rule, migration exporter, importer) — the bundle silently left
   (`store_registry.IMPORTABLE_SUFFIXES`, `_package_roots`), and the deploy
   refuses a live checkout holding a module git does not track at its top
   (`deploy_live.untracked_importables`). **The third: a change no check stopped is
-  said, never undone** (`safety/install_drift`, H4). After a tool of
+  said, never undone** (`safety/install_drift`). After a tool of
   `INSTALL_DOORS` finishes (`agent/effect_journal.execute_effect`, the one
   place every mutating tool of the chat graph and the swarm passes; a look a
   minute at most, in a process that runs the maintenance cadence) and on
@@ -295,7 +295,7 @@ location rule, migration exporter, importer) — the bundle silently left
   holds (`git ls-tree`; git asked with no global or system configuration, no
   index lock, no fsmonitor: an exclude, a skip-worktree flag or a clean
   filter hid a change from `git status`, and a filter ran its command in the
-  server; M-2). The deployed commit is the deploy's record
+  server). The deployed commit is the deploy's record
   (`store_registry.INSTALL_DEPLOY_RECORD`, `.kazma/install_deploy.json`,
   written by the live install's own code after each pull,
   `deploy_live.record_deploy`; held as install code): code that got past the
@@ -357,7 +357,7 @@ location rule, migration exporter, importer) — the bundle silently left
   no builds (`UV_NO_BUILD=1` for its project commands; its pip commands read
   only `--no-build`, put in their words by `shell_arguments.shell_uv_argv`;
   `uv build` is refused by its words): both run code a repository or a
-  package brings, and neither is Python the guard watches (M-3).
+  package brings, and neither is Python the guard watches.
   Not covered: what the guard does not stop (above); another program
   `shell_exec` runs that runs code it is handed and is not Python; a
   name that reaches this machine only through DNS or the hosts file (an

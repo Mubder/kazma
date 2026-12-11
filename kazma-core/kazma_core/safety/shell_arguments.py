@@ -149,7 +149,7 @@ _UV_PIP_BUILDERS = frozenset({"install", "sync", "compile"})
 def shell_uv_argv(args: list[str]) -> list[str]:
     """*args* (uv first) with ``--no-build`` after a pip command that may
     build (``uv pip install ./project`` runs the project's build backend,
-    code nothing here read; review of the install block, M-3). Other uv
+    code nothing here read; review of the install block). Other uv
     commands read ``UV_NO_BUILD`` from the shell's environment."""
     try:
         index, sub = split_subcommand("uv", args[1:])
@@ -399,7 +399,7 @@ def argument_refusal(binary: str, sub: str, words: list[str], sub_words: list[st
             "binary allowlist. Use python_exec, or `uv pip`/`uv sync`."
         )
     # A build runs the project's own build backend, code nothing here
-    # checked (review of the install block, M-3); an install that would
+    # checked (review of the install block); an install that would
     # build is stopped by UV_NO_BUILD in the shell's environment.
     if binary == "uv" and sub == "build":
         return (

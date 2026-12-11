@@ -88,7 +88,7 @@ _BLOCKED_IMPORT_ROOTS: frozenset[str] = frozenset({
     "importlib", "runpy", "code", "codeop", "builtins",
     "pickle", "marshal", "shelve", "sqlite3",
     # What those are built on: the same functions under another name
-    # (review of the install block, 2026-12-02, H2: ``import nt`` ran
+    # (review of the install block, 2026-12-02: ``import nt`` ran
     # nt.system and nt.replace, ``_winapi.CreateProcess`` a program,
     # ``_io.FileIO`` wrote). tests/test_install_edits_refused.py reads every
     # private or system module a blocked module imports and fails on one
@@ -1036,7 +1036,7 @@ async def _run_on_host(code: str, code_file: Path, tmp_dir: str, timeout: int) -
     read a path in Kazma's install, then run with the install guard in its
     process (``safety/install_guard``, strict: what the text cannot see -- a
     path built at runtime, a process, a native call -- is refused as it
-    happens; review of the install block's follow-ups, H4)."""
+    happens; review of the install block's follow-ups)."""
     from kazma_core.safety.install_guard_boot import guard_bootstrap, guard_spec
 
     await _refuse_host_install_write(code)
