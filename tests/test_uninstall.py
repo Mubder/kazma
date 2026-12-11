@@ -93,7 +93,7 @@ def test_another_installs_service_and_the_computers_shared_pieces_are_left_alone
     assert un._run_plan(plan, machine, say=lambda _s: None) == un.EXIT_DONE
     assert not any(a[:1] == ["schtasks"] for a in machine.run.ran)
     # This folder's own guard is still stopped (it is this install's).
-    assert machine.run.ran[0][2:4] == ["--pause", "--stop"]
+    assert machine.run.ran[0][1] == "-P" and machine.run.ran[0][3:5] == ["--pause", "--stop"]
 
 
 def test_the_folder_is_read_from_the_service_the_way_each_system_keeps_it(tmp_path) -> None:
@@ -129,9 +129,10 @@ def test_the_default_plan_removes_kazma_and_keeps_every_byte_of_data(tmp_path) -
     assert (machine.data / "memory_state.db").read_text(encoding="utf-8") == "memories"
     assert (machine.home / "install.log").is_file()
     ran = machine.run.ran
-    assert ran[0][1].endswith("kazma_guard.py") and ran[0][2:4] == ["--pause", "--stop"]
+    assert ran[0][1] == "-P"  # the install's folder kept off sys.path (H-C)
+    assert ran[0][2].endswith("kazma_guard.py") and ran[0][3:5] == ["--pause", "--stop"]
     assert ["schtasks", "/End", "/TN", "KazmaAgent"] in ran
-    assert any(a[-1] == "--uninstall" and a[1].endswith("install_service.py") for a in ran)
+    assert any(a[-1] == "--uninstall" and a[2].endswith("install_service.py") for a in ran)
     assert ["schtasks", "/Delete", "/TN", "KazmaFreshclam", "/F"] in ran
 
 

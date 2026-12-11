@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import shutil
 import subprocess
 import tempfile
@@ -115,36 +116,39 @@ async def run_unit_tests(test_path: str) -> str:
         raise RefusedBeforeEffect(f"Error: Test path not found: {test_path}")
 
     # Never Kazma's own install (live 2026-12-01: a test run there left
-    # folders that broke the deploy): neither the folder pytest runs in nor
-    # the tests it imports (safety/install_edits). What pytest would reach
-    # above the workspace is cut off below (pytest_isolation_args).
-    from kazma_core.safety.install_edits import pytest_isolation_args, refuse_install_path
+    # folders that broke the deploy): neither the folder pytest runs in, nor
+    # the tests it imports, nor a folder holding the install's code (its tests
+    # and conftest.py would run). What pytest would reach above the workspace
+    # is cut off below (pytest_isolation_args).
+    from kazma_core.safety.install_edits import collected_install_refusal, refuse_install_path
+    from kazma_core.safety.install_guard_boot import guarded_pytest_command
 
     workspace = await asyncio.to_thread(_get_workspace)
     for place in (workspace, p):
         await asyncio.to_thread(refuse_install_path, place, door="run_unit_tests", runs=True,
                                 tool="run_unit_tests")
-
-    pytest_path = shutil.which("pytest")
-    if not pytest_path:
-        # Fallback: run via python module if pytest is in sys.executable context
-        import sys
-        cmd = [sys.executable, "-m", "pytest", str(p), "-v"]
-    else:
-        cmd = [pytest_path, str(p), "-v"]
+    collected = await asyncio.to_thread(collected_install_refusal, p, door="run_unit_tests",
+                                        tool="run_unit_tests")
+    if collected:
+        raise RefusedBeforeEffect(collected)
 
     # A test run leaves nothing in the project: pytest's temporary folders
     # go to a fresh folder outside it, removed after, and no cache is
     # written. A run named ``kazma`` used to put ``.pytest_tmp_run_skills_tests``
     # in the folder it ran in; on live 2026-12-01 that folder, readable only
     # by the sandbox, broke the deploy's image build.
-    basetemp = await asyncio.to_thread(tempfile.mkdtemp, prefix="kazma_tests_")
-    # Held to the workspace: from the default one inside Kazma's checkout,
-    # pytest would take the install's pyproject.toml as its root, write its
-    # cache beside it and load the install's conftest.py.
-    cmd.extend(["--basetemp", basetemp, *pytest_isolation_args(workspace)])
+    scratch = await asyncio.to_thread(tempfile.mkdtemp, prefix="kazma_tests_")
+    basetemp = os.path.join(scratch, "basetemp")
 
     try:
+        # This interpreter's pytest, with the install guard in its process
+        # (the tests are code the model may have written: a write into the
+        # install, a process or a native call is refused as it happens), held
+        # to the workspace and out of the install's configuration and
+        # conftest.py (safety/install_guard_boot, install_edits).
+        guarded = await asyncio.to_thread(guarded_pytest_command, workspace, [p],
+                                          scratch=scratch, tool="run_unit_tests")
+        cmd = [*guarded, str(p), "-v", "--basetemp", basetemp]
         # Limit test suite execution to 60 seconds to prevent hanging
         # In the workspace, like shell_exec: the server's own working
         # directory is the Kazma install, and relative imports and fixtures
@@ -164,4 +168,6 @@ async def run_unit_tests(test_path: str) -> str:
         logger.error("Error running pytest on %s: %s", test_path, e)
         return f"Error running tests: {e}"
     finally:
-        await asyncio.to_thread(shutil.rmtree, basetemp, ignore_errors=True)
+        from kazma_core.safety.install_guard_boot import remove_guard_folder
+
+        await asyncio.to_thread(remove_guard_folder, scratch)

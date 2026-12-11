@@ -204,6 +204,11 @@ def test_the_cli_skips_the_folder_for_mcp_and_ask(argv, include_cwd, monkeypatch
 
 #: Entry points that must NOT load `.env`, and why.
 ENV_FREE_ENTRY_POINTS: dict[str, str] = {
+    "kazma-core/kazma_core/safety/install_drift.py": (
+        "the deploy's `--record`: writes the commit HEAD is and the hashes of the checkout's "
+        ".venv into the checkout's own .kazma; it reads no Kazma setting, and a data folder "
+        "an .env names does not change where the record goes"
+    ),
     "scripts/vault_key_judge.py": (
         "judges a vault file -- usually a copy of another install's -- with the key the operator "
         "puts in its environment for that run; an install's .env would judge it with the wrong key"

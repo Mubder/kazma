@@ -47,6 +47,14 @@ def _load(name: str):
 guard = _load("kazma_guard")
 
 
+@pytest.fixture(autouse=True)
+def _plants_are_importable(tmp_path, monkeypatch):
+    """The preflight starts with -P, so the install's folder is not on its
+    import path: what a test plants there is put on PYTHONPATH, where a
+    refused library would be."""
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+
+
 def _plant_refused_psycopg(folder: Path) -> None:
     """A psycopg whose import fails the way Windows' refusal does."""
     pkg = folder / "psycopg"

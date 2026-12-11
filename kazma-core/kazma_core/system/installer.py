@@ -164,7 +164,7 @@ async def _run_install_task(
                     "-e", f".[{extra}]",
                 ]
             else:
-                cmd = [sys.executable, "-m", "pip", "install", "-e", f".[{extra}]"]
+                cmd = [sys.executable, "-P", "-m", "pip", "install", "-e", f".[{extra}]"]
         else:
             packages = [package_name or ""]
             if package_name in ("sentence-transformers", "chromadb", "sentence_transformers"):
@@ -172,7 +172,7 @@ async def _run_install_task(
             if uv_path:
                 cmd = [uv_path, "pip", "install", "--python", sys.executable] + packages
             else:
-                cmd = [sys.executable, "-m", "pip", "install"] + packages
+                cmd = [sys.executable, "-P", "-m", "pip", "install"] + packages
 
         logger.info("[Installer] Executing command (cwd=%s): %s", cwd, " ".join(cmd))
 

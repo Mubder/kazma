@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parent.parent
 def main() -> int:
     cmd = [
         sys.executable,
-        "-m",
+        "-P", "-m",
         "pytest",
         str(REPO / "tests" / "test_eval_pack.py"),
         "-q",

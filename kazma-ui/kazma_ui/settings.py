@@ -1539,7 +1539,7 @@ class SettingsRouterBuilder:
                 except Exception:
                     args = []
                 if not args:
-                    args = [sys.executable, "-m", "uvicorn", "kazma_ui.app:create_app", "--factory"]
+                    args = [sys.executable, "-P", "-m", "uvicorn", "kazma_ui.app:create_app", "--factory"]
                 args[0] = sys.executable
 
                 try:

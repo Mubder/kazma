@@ -25,7 +25,7 @@ PY=".venv/bin/python"
 echo "--- import check ---"
 IMPORT_OK=1
 for mod in aiosqlite langgraph "langgraph.checkpoint.sqlite.aio" yaml httpx textual chromadb fastapi; do
-    if $PY -c "import $mod" 2>/dev/null; then
+    if $PY -P -c "import $mod" 2>/dev/null; then
         echo "  ok: $mod"
     else
         echo "  FAIL: $mod"
@@ -39,7 +39,7 @@ echo "--- pytest (with coverage gate) ---"
 # Measured at 74% on this branch; gate set conservatively at 70% to guard
 # against regressions without flakiness.
 COV_MIN=70
-$PY -m pytest tests/ -q -p no:cacheprovider -o addopts="" --tb=short \
+$PY -P -m pytest tests/ -q -p no:cacheprovider -o addopts="" --tb=short \
     --cov=kazma_core --cov=kazma_gateway --cov=kazma_ui \
     --cov=kazma_skills \
     --cov-report=term-missing --cov-fail-under=$COV_MIN \
@@ -80,7 +80,7 @@ AGENT_OK=$(grep -c "E2E_AGENT_LIFECYCLE_OK" "$ART/agent_e2e.txt" || true)
 #     (SUPERVISOR->TOOL_WORKER->SUPERVISOR->RESPOND) with a stub LLM, backed by
 #     a real on-disk AsyncSqliteSaver, and resume from the persisted checkpoint.
 echo "--- server + graph smoke ---"
-$PY scripts/repro_server_smoke.py 2>&1 | tee "$ART/server_graph_smoke.txt"
+$PY -P scripts/repro_server_smoke.py 2>&1 | tee "$ART/server_graph_smoke.txt"
 SERVER_OK=$(grep -c "SERVER_SMOKE_OK" "$ART/server_graph_smoke.txt" || true)
 GRAPH_OK=$(grep -c "GRAPH_FLOW_OK" "$ART/server_graph_smoke.txt" || true)
 

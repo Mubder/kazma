@@ -466,7 +466,7 @@ function Find-SignedPython {
         $env:PYTHON_MANAGER_AUTOMATIC_INSTALL = "false"
         try {
             foreach ($version in @("3.14", "3.13", "3.12", "3.11")) {
-                $exe = Invoke-Native -StdoutOnly { py "-$version" -c "import sys; print(sys.executable)" }
+                $exe = Invoke-Native -StdoutOnly { py "-$version" -I -c "import sys; print(sys.executable)" }
                 if ($LASTEXITCODE -eq 0 -and $exe) { $found.Add("$exe".Trim()) }
             }
         } finally {
@@ -592,7 +592,7 @@ if ($LASTEXITCODE -eq 0) {
 
     # pyproject.toml syntax
     try {
-        $null = Invoke-Native -StdoutOnly { & $PythonCmd -c "import tomllib; tomllib.load(open('pyproject.toml', 'rb'))" }
+        $null = Invoke-Native -StdoutOnly { & $PythonCmd -I -c "import tomllib; tomllib.load(open('pyproject.toml', 'rb'))" }
         if ($LASTEXITCODE -eq 0) {
             Log-Ok "pyproject.toml syntax valid"
         } else {
@@ -612,7 +612,7 @@ if ($LASTEXITCODE -eq 0) {
 
     Write-Host ""
     Log-Info "Fallback — install without uv:"
-    Log-Info "  $PythonCmd -m pip install -e `".[rag,dev,tui]`""
+    Log-Info "  $PythonCmd -P -m pip install -e `".[rag,dev,tui]`""
     exit 1
 }
 
@@ -634,7 +634,7 @@ if (-not (Test-Path $VenvPython)) {
 $IntroErrors = 0
 
 function Check-Import($module, $label) {
-    $null = Invoke-Native { & $VenvPython -c "import $module" }
+    $null = Invoke-Native { & $VenvPython -P -c "import $module" }
     if ($LASTEXITCODE -eq 0) {
         Log-Ok "$label loaded"
     } else {
@@ -693,9 +693,9 @@ elseif ($installExit -ne 0) {
     Log-Info "What happened is in .kazma\install.log"
 }
 
-$null = Invoke-Native { & $VenvPython -c "import pytest" }
+$null = Invoke-Native { & $VenvPython -P -c "import pytest" }
 if ($LASTEXITCODE -eq 0) {
-    $testOutput = @(Invoke-Native { & $VenvPython -m pytest tests/ --co -q })
+    $testOutput = @(Invoke-Native { & $VenvPython -P -m pytest tests/ --co -q })
     $testLine = ($testOutput | Where-Object { $_ -match '(\d+) tests? collected' } | Select-Object -Last 1)
     if ($testLine -match '(\d+) tests? collected') {
         $testCount = $matches[1]
@@ -725,13 +725,13 @@ $KazmaPort = "9090"
 $PortLine = Select-String -Path ".env" -Pattern '^\s*KAZMA_PORT\s*=\s*(\d+)' -ErrorAction SilentlyContinue | Select-Object -Last 1
 if ($PortLine) { $KazmaPort = $PortLine.Matches[0].Groups[1].Value }
 Log-Info "Kazma:          runs as a service when that part is installed (http://127.0.0.1:$KazmaPort)"
-Log-Info "Port:           $VenvPython -m kazma_cli setup port <N> changes it"
+Log-Info "Port:           $VenvPython -P -m kazma_cli setup port <N> changes it"
 # Python itself, never the venv's console-script launchers: pip makes those on
 # this PC and nothing signs them (Windows' file check, docs/plans/WINDOWS_TRUST_PLAN.md).
-Log-Info "Without it:     $VenvPython -m kazma_cli serve"
-Log-Info "Run TUI:        $VenvPython -m kazma_tui"
-Log-Info "Run tests:      $VenvPython scripts\fast_test.py"
-Log-Info "Parts:          $VenvPython -m kazma_cli setup install --list"
+Log-Info "Without it:     $VenvPython -P -m kazma_cli serve"
+Log-Info "Run TUI:        $VenvPython -P -m kazma_tui"
+Log-Info "Run tests:      $VenvPython -P scripts\fast_test.py"
+Log-Info "Parts:          $VenvPython -P -m kazma_cli setup install --list"
 Log-Info "Everything:     .\setup.cmd -Mode full"
 Log-Info "Docs:           https://kazma.ai/docs/"
 Write-Host ""

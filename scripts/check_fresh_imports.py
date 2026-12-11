@@ -99,10 +99,14 @@ def _child_env(scratch: Path) -> dict[str, str]:
 
 def _import_alone(module: str, *, cwd: Path, env: dict[str, str], python: str,
                   timeout: float) -> Failure | None:
+    # The modules checked live in *cwd*: it is named on the path, not taken
+    # as the working folder's implicit first entry (-P keeps that off).
+    named = {**env, "PYTHONPATH": os.pathsep.join(p for p in (str(cwd), env.get("PYTHONPATH", ""))
+                                                  if p)}
     try:
         proc = subprocess.run(
-            [python, "-c", f"import {module}"],
-            cwd=str(cwd), env=env, capture_output=True, text=True,
+            [python, "-P", "-c", f"import {module}"],
+            cwd=str(cwd), env=named, capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=timeout,
         )
     except subprocess.TimeoutExpired:

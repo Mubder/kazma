@@ -270,7 +270,7 @@ def _generate(out: Path) -> None:
     print(
         run_command(
             [
-                sys.executable, str(REPO_ROOT / "scripts" / "generate_metrics.py"),
+                sys.executable, "-P", str(REPO_ROOT / "scripts" / "generate_metrics.py"),
                 "--out-dir", str(out), "--require-collected",
             ],
             REPO_ROOT,

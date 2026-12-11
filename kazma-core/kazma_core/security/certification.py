@@ -303,12 +303,30 @@ class KazmaCertification:
             return False
         def _run_pytest() -> bool:
             # Up to 60s of blocking work — never on the event loop (audit F-06).
+            # A skill's tests are code nobody reviewed: they get the server's
+            # environment without its secrets (section 26 I), run with the
+            # install guard in their process (a write into the install, a
+            # process or a native call is refused as it happens), read none
+            # of Kazma's install's configuration or conftest.py and write no
+            # cache or temporary folder into any project (a skill under .kazma
+            # inside the install walked up to the install's pyproject.toml:
+            # safety/install_guard_boot, safety/install_edits).
+            import tempfile
+
+            from kazma_core.safety.install_guard_boot import guarded_pytest_command
+            from kazma_core.security.child_env import tool_child_env
+
+            cwd = skill_path.parent
             try:
-                result = subprocess.run(
-                    ["pytest", str(skill_path), "-q", "--tb=no"],
-                    capture_output=True, text=True, timeout=60,
-                    cwd=str(skill_path.parent),
-                )
+                with tempfile.TemporaryDirectory(prefix="kazma_cert_tests_") as scratch:
+                    guarded = guarded_pytest_command(cwd, [skill_path], scratch=scratch,
+                                                     tool=None)
+                    basetemp = str(Path(scratch) / "basetemp")
+                    result = subprocess.run(
+                        [*guarded, str(skill_path), "-q", "--tb=no", "--basetemp", basetemp],
+                        capture_output=True, text=True, timeout=60,
+                        cwd=str(cwd), env=tool_child_env(),
+                    )
                 return result.returncode == 0
             except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
                 return False

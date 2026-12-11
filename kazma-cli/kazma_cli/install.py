@@ -611,7 +611,7 @@ def _extras_step(missing: list[str], machine: Machine):
     for extra in missing:
         requirements += [r for r in _extra_requirements(extra) if r not in requirements]
     argv = ([uv, "pip", "install", "--python", machine.python, *requirements] if uv
-            else [machine.python, "-m", "pip", "install", *requirements])
+            else [machine.python, "-P", "-m", "pip", "install", *requirements])
     return Step(f"install Kazma's packages: {', '.join(missing)}", tuple(argv))
 
 
@@ -667,11 +667,11 @@ def build_plan(parts, found: dict[str, PartState], states, machine: Machine, pla
             plan.append(PlannedStep("meaning_search", download, attempts=_SYSTEM_ATTEMPTS))
     if "neural_ocr" in todo_ids and root is not None and (root / "scripts" / "ocr_models.py").is_file():
         plan.append(PlannedStep("neural_ocr", Step("install the neural OCR models (downloaded and checked)",
-                                                   (python, str(root / "scripts" / "ocr_models.py"), "install")),
+                                                   (python, "-P", str(root / "scripts" / "ocr_models.py"), "install")),
                                 attempts=_SYSTEM_ATTEMPTS))
     if "browser" in todo_ids:
         plan.append(PlannedStep("browser", Step("download Chromium for the browser tools",
-                                                (python, "-m", "playwright", "install", "chromium")),
+                                                (python, "-P", "-m", "playwright", "install", "chromium")),
                                 attempts=_SYSTEM_ATTEMPTS))
     if "postgres" in todo_ids:
         plan.append(PlannedStep("postgres", Step("set up PostgreSQL as a service", action="postgres",
@@ -679,7 +679,7 @@ def build_plan(parts, found: dict[str, PartState], states, machine: Machine, pla
     docker = "docker"
     if "document_container" in todo_ids and root is not None:
         plan.append(PlannedStep("document_container", Step(
-            "build the document worker image", (python, str(root / "scripts" / "document_worker_image.py"), "build")),
+            "build the document worker image", (python, "-P", str(root / "scripts" / "document_worker_image.py"), "build")),
             attempts=2, cwd=str(root)))
         plan.append(PlannedStep("document_container", Step(
             "documents use the container profile", action="container_profile",
@@ -709,7 +709,7 @@ def build_plan(parts, found: dict[str, PartState], states, machine: Machine, pla
         # it, once no chat turn runs, so it uses the services just set up.
         plan.append(PlannedStep(services[-1][0].id, Step(
             "reload Kazma so it uses them (when no chat is running)",
-            (python, str(root / "scripts" / "service" / "kazma_guard.py"), "--reload", "--when-idle"))))
+            (python, "-P", str(root / "scripts" / "service" / "kazma_guard.py"), "--reload", "--when-idle"))))
     if "service" in todo_ids and root is not None:
         plan.extend(_service_steps(machine, platform, root, python))
     return plan
@@ -728,7 +728,7 @@ def _service_steps(machine: Machine, platform, root: Path, python: str) -> list[
     if not (windows and _windows_task_registered(machine.run)):
         steps.append(PlannedStep("service", Step(
             "install Kazma as a service (its guard starts at boot)",
-            (python, str(root / "scripts" / "service" / "install_service.py"), "--install"), admin=windows)))
+            (python, "-P", str(root / "scripts" / "service" / "install_service.py"), "--install"), admin=windows)))
         if windows:
             steps.append(PlannedStep("service", Step("start it now", ("schtasks", "/Run", "/TN", SERVICE_TASK),
                                                      admin=True)))
@@ -1464,7 +1464,7 @@ def _memory_model_step(python: str, model: str | None, profiles=None) -> object 
     imports = "from kazma_core.memory.embedder import download_local_model; " \
               "from kazma_core.memory.embedding_profiles import install_model; "
     return Step(f"download the memory model ({size or model or 'the one the settings name'})",
-                (python, "-c", imports + call))
+                (python, "-P", "-c", imports + call))
 
 
 def _reload_step(machine: Machine) -> PlannedStep:
@@ -1473,7 +1473,7 @@ def _reload_step(machine: Machine) -> PlannedStep:
     root = machine.root or Path(".")
     return PlannedStep("service", Step(
         "reload Kazma on its new port (when no chat is running)",
-        (machine.python, str(root / "scripts" / "service" / "kazma_guard.py"), "--reload", "--when-idle")))
+        (machine.python, "-P", str(root / "scripts" / "service" / "kazma_guard.py"), "--reload", "--when-idle")))
 
 
 def _keep_port(choice: PortChoice, env_path: Path, found: dict[str, PartState], machine: Machine, say, *,

@@ -2042,6 +2042,10 @@ DECLARED: dict[str, str] = {
                                    "strings joined (a tool's answer does not know the person's "
                                    "language; the model answers in theirs); nothing is decided by "
                                    "Arabic text; tests/test_install_edits_refused.py",
+    M + "safety/install_guard.py": "the install guard's refusal inside a child process, two fixed "
+                                   "strings joined (the error reaches the model, which answers in "
+                                   "the person's language); nothing is decided by Arabic text; "
+                                   "tests/test_install_edits_refused.py",
     M + "spaces/daily_limits.py": "the daily-limit refusal as two fixed strings that "
                                   "language_lock.in_their_language chooses between; nothing is decided "
                                   "by Arabic text; tests/test_person_daily_limit.py",
