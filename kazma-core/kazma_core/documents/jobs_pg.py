@@ -351,6 +351,24 @@ class PostgresDocumentJobRepository:
             conn.commit()
         return [_row_to_record(row) for row in rows]
 
+    def dead_letter_jobs(self, *, tenant_id: str | None = None, limit: int = 50) -> list[DocumentJobRecord]:
+        """The dead-lettered jobs (of *tenant_id* when given), newest first, at
+        most *limit* (the SQLite store's twin)."""
+        tenant = _required(tenant_id, "tenant_id") if tenant_id is not None else None
+        clause = " AND tenant_id = %s" if tenant is not None else ""
+        params: list[Any] = [tenant] if tenant is not None else []
+        with (install_statements("every space's dead-lettered document jobs, listed") if tenant is None
+              else nullcontext()), self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"SELECT * FROM document_jobs WHERE state = 'dead_letter'{clause} "
+                    "ORDER BY updated_at DESC LIMIT %s",
+                    (*params, max(1, min(int(limit), 500))),
+                )
+                rows = cur.fetchall()
+            conn.commit()
+        return [_row_to_record(row) for row in rows]
+
     def get_by_idempotency_key(self, *, tenant_id: str, idempotency_key: str) -> DocumentJobRecord | None:
         tenant = _required(tenant_id, "tenant_id")
         key = _required(idempotency_key, "idempotency_key")

@@ -29,7 +29,12 @@ def _soft_nav(pg, href: str) -> None:
 
 def _newer_build(route) -> None:
     route.fulfill(status=200, content_type="application/json",
-                  body=json.dumps({"status": "alive", "build": {"commit": "f00dbabe", "started_at": 1}}))
+                  body=json.dumps({"commit": "f00dbabe", "started_at": 1}))
+
+
+def _access_gate(route) -> None:
+    """What the access gate in front of the public address answers."""
+    route.fulfill(status=403, content_type="text/html", body="Forbidden")
 
 
 @pytest.mark.parametrize("lang,message,button", [
@@ -47,6 +52,7 @@ def test_a_tab_hears_of_a_newer_build_and_refresh_loads_it(lang, message, button
             pg = ctx.new_page()
             errors: list[str] = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.route("**/health/live", _access_gate)
             pg.goto(f"{h.base}/chat", wait_until="domcontentloaded")
             pg.wait_for_function("() => !!window.KazmaBuildWatch && !!window.Alpine", timeout=30000)
 
@@ -61,7 +67,7 @@ def test_a_tab_hears_of_a_newer_build_and_refresh_loads_it(lang, message, button
             # A deploy: the server now reports another build. The watcher is
             # the shell's, so it still answers after a sidebar navigation.
             _soft_nav(pg, "/memory")
-            pg.route("**/health/live", _newer_build)
+            pg.route("**/api/build", _newer_build)
             assert pg.evaluate("() => window.KazmaBuildWatch.check()") is True
             toast = pg.locator(TOAST)
             toast.wait_for(state="visible", timeout=10000)

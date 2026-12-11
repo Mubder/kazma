@@ -162,13 +162,16 @@ def get_model_list_text(interface: str = "telegram", lang: str = "en") -> str:
     built from ``list_unified_options`` and saved profiles, with no mark
     (review of 2ebde9601). Blocking (settings and the vault)."""
     from kazma_core.model_registry import get_model_registry
-    from kazma_core.models.options import model_options, not_served_mark
+    from kazma_core.models.options import failing_mark, model_options, not_served_mark
 
     options = model_options(get_model_registry(), details=False)["options"]
     mark = not_served_mark(lang)
 
     def _marked(option: dict[str, Any]) -> str:
-        return f" ({mark})" if option.get("served") is False else ""
+        said = f" ({mark})" if option.get("served") is False else ""
+        # Its provider's last check failed (live, 6 Dec): said too.
+        failing = failing_mark(str(option.get("failing") or ""), lang)
+        return said + (f" ({failing})" if failing else "")
 
     if interface == "telegram":
         if not options:

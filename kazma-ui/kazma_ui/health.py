@@ -391,6 +391,20 @@ async def liveness():
         return {"status": "alive", "timestamp": time.time(), "build": get_build_info()}
 
 
+@router.get("/api/build")
+def signed_in_build() -> dict[str, Any]:
+    """The build the server runs, for a signed-in page.
+
+    The sidebar's build watch compares it with the build that drew the page
+    and offers a Refresh after a deploy. It read ``/health/live``, which the
+    access gate in front of the public address answers itself (403, live
+    11 Dec 2026), so the notice never came through the tunnel. A page reaches
+    this route with the same sign-in as every other; ``/health/live`` stays
+    the local probes'. No I/O: a plain ``def``."""
+    build = get_build_info()
+    return {"commit": str(build.get("commit") or ""), "started_at": build.get("started_at")}
+
+
 def _is_local_client(host: str) -> bool:
     import ipaddress
 

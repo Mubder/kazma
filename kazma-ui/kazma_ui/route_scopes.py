@@ -125,6 +125,8 @@ ROUTE_SCOPE_RULES: tuple[tuple[Pattern, str], ...] = (
 
     # ── The signed-in person ──────────────────────────────────────────────
     ("/api/auth/me$", ACCOUNT),
+    # The build the server runs, for the page's update notice (no one's data).
+    ("/api/build$", ACCOUNT),
     # Sign in with X's callback: behind sign-in (the browser coming back
     # from X carries the session), and it can name no space -- the attempt
     # it finishes does, and the handler binds that (Spaces S1-17 part b,

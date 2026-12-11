@@ -68,13 +68,27 @@
     return !!TERMINAL[String(phase || '')];
   }
 
-  function countParts(doc, TD) {
+  /**
+   * The turn's counts. A tool is counted only when it is on screen
+   * (`KazmaTurnDocument.toolShown`, the rule the view's rows read): the
+   * header said "5 tools" over 2 rows, counting the task_plan calls the
+   * plan card stands for (live, 11 Dec). *planShown* defaults to whether
+   * the turn has a plan part; a host that draws no plan card passes false.
+   */
+  function countParts(doc, TD, planShown) {
     var parts = (doc && doc.parts) || [];
+    TD = TD || root.KazmaTurnDocument || null;
+    if (planShown === undefined || planShown === null) {
+      planShown = !!(TD && typeof TD.planOf === 'function' && TD.planOf(parts));
+    }
     var out = { tools: 0, steps: 0, thoughts: 0, gates: 0, pending: 0 };
     for (var i = 0; i < parts.length; i++) {
       var p = parts[i];
       if (!p || typeof p !== 'object') continue;
-      if (p.type === 'tool') { out.tools++; out.steps++; }
+      if (p.type === 'tool') {
+        if (TD && typeof TD.toolShown === 'function' && !TD.toolShown(p, !!planShown)) continue;
+        out.tools++; out.steps++;
+      }
       else if (p.type === 'status') out.steps++;
       else if (p.type === 'reasoning') out.thoughts++;
       else if (p.type === 'hitl') {
@@ -258,7 +272,7 @@
   function header(doc, facts) {
     facts = facts || {};
     var phase = phaseOf(doc, facts);
-    var counts = countParts(doc, null);
+    var counts = countParts(doc, null, facts.planShown);
     // Gates are counted as the group renders them, not as the document
     // stamps them, so the header and the group can never disagree.
     var rows = gateRows(doc, facts);

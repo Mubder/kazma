@@ -161,6 +161,14 @@ CATALOG: dict[str, dict[str, dict[str, Any]]] = {
     "deepseek": {
         "deepseek-chat": _m(False),
         "deepseek-reasoner": _m(False),
+        # api-docs.deepseek.com/quick_start/pricing, read 2026-12-11: peak
+        # (standard) prices; off-peak is half. Input is the cache-miss price,
+        # $0.006 the cache-hit one: Model details on live read "input $0.006"
+        # for flash, the cached price in the input field (6 Dec).
+        "deepseek-flash": _m(False, price=(0.30, 1.2, 0.006)),
+        # The legacy name, still accepted and billed at the flash price.
+        "deepseek-v4-flash": _m(False, price=(0.30, 1.2, 0.006)),
+        "deepseek-v4-pro": _m(False, price=(1.32, 3.96, 0.044)),
     },
     "xai": {
         "grok-4": _m(True, price=(3.0, 15.0)),

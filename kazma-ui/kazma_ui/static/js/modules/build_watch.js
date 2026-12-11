@@ -7,7 +7,9 @@
 // reached the server but not a tab opened before the deploy.
 //
 // The page knows the build that rendered it (`<meta name="kazma-build">`,
-// base.html); /health/live says the build the server runs now. When they
+// base.html); GET /api/build says the build the server runs now (a signed-in
+// route: /health/live is answered by the access gate in front of the public
+// address, 403, so the notice never came through the tunnel -- 11 Dec). When they
 // differ, one toast per tab offers a Refresh. The build is the git commit:
 // templates and the translation catalog change with server code too, so a
 // refresh is the right answer after any deploy -- a restart of the same
@@ -38,8 +40,8 @@ export function startBuildWatch() {
         if (noticed || !pageBuild) return false;
         if (document.visibilityState && document.visibilityState !== 'visible') return false;
         if (typeof window.kazmaGetJson !== 'function' || typeof window.kazmaT !== 'function') return false;
-        const live = await window.kazmaGetJson('/health/live');
-        const serverBuild = live && live.build ? live.build.commit : '';
+        const live = await window.kazmaGetJson('/api/build');
+        const serverBuild = live ? live.commit : '';
         if (!buildNoticeDue(pageBuild, serverBuild)) return false;
         const store = window.Alpine && window.Alpine.store ? window.Alpine.store('toast') : null;
         if (!store || typeof store.add !== 'function') return false;
