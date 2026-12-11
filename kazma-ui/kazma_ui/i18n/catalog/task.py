@@ -37,13 +37,37 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "(إعادة تشغيل أو دور انقطع) قبل أن تكتمل."
         ),
     },
-    "task.ended_steps": {
-        "en": "{done} of {total} steps were done.",
-        "ar": "أُنجزت {done} من {total} خطوات.",
+    # Read through t_plural: {n} is the task's step count, {done} the steps done.
+    "task.ended_steps.zero": {"en": "It had no steps.", "ar": "لم تكن فيها خطوات."},
+    "task.ended_steps.one": {"en": "{done} of {n} step was done.", "ar": "أُنجزت {done} من خطوة واحدة."},
+    "task.ended_steps.two": {"en": "{done} of {n} steps were done.", "ar": "أُنجزت {done} من خطوتين."},
+    "task.ended_steps.few": {"en": "{done} of {n} steps were done.", "ar": "أُنجزت {done} من {n} خطوات."},
+    "task.ended_steps.many": {"en": "{done} of {n} steps were done.", "ar": "أُنجزت {done} من {n} خطوةً."},
+    "task.ended_steps.other": {"en": "{done} of {n} steps were done.", "ar": "أُنجزت {done} من {n} خطوة."},
+    # Read through t_plural: {n} is how many messages sent to the task went unread.
+    "task.ended_unread.zero": {
+        "en": "No message you sent to it went unread.",
+        "ar": "لم تبقَ رسالة أرسلتها إليها دون قراءة.",
     },
-    "task.ended_unread": {
-        "en": "{unread} message(s) you sent to it were never read; send them again if they still matter.",
-        "ar": "لم تُقرأ {unread} من الرسائل التي أرسلتها إليها؛ أعد إرسالها إن كانت ما زالت تهمّك.",
+    "task.ended_unread.one": {
+        "en": "{n} message you sent to it was never read; send it again if it still matters.",
+        "ar": "لم تُقرأ رسالة واحدة أرسلتها إليها؛ أعد إرسالها إن كانت ما زالت تهمّك.",
+    },
+    "task.ended_unread.two": {
+        "en": "{n} messages you sent to it were never read; send them again if they still matter.",
+        "ar": "لم تُقرأ رسالتان أرسلتهما إليها؛ أعد إرسالهما إن كانتا ما زالتا تهمّانك.",
+    },
+    "task.ended_unread.few": {
+        "en": "{n} messages you sent to it were never read; send them again if they still matter.",
+        "ar": "لم تُقرأ {n} رسائل أرسلتها إليها؛ أعد إرسالها إن كانت ما زالت تهمّك.",
+    },
+    "task.ended_unread.many": {
+        "en": "{n} messages you sent to it were never read; send them again if they still matter.",
+        "ar": "لم تُقرأ {n} رسالةً أرسلتها إليها؛ أعد إرسالها إن كانت ما زالت تهمّك.",
+    },
+    "task.ended_unread.other": {
+        "en": "{n} messages you sent to it were never read; send them again if they still matter.",
+        "ar": "لم تُقرأ {n} رسالة أرسلتها إليها؛ أعد إرسالها إن كانت ما زالت تهمّك.",
     },
     "task.ended_answer_below": {
         "en": "Your new message is answered below.",

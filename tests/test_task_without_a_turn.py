@@ -313,6 +313,27 @@ async def test_the_start_pass_holds_a_task_it_waits_to_continue(tmp_path, monkey
         cs_mod.reset_config_store()
 
 
+@pytest.mark.parametrize(
+    "question,total,unread,said",
+    [
+        ("What is 2 + 2?", 1, 1, ("0 of 1 step was done.", "1 message you sent to it was never read; send it again")),
+        ("What is 2 + 2?", 3, 2, ("0 of 3 steps were done.", "2 messages you sent to it were never read")),
+        ("كم يساوي ٢ + ٢؟", 1, 1, ("أُنجزت 0 من خطوة واحدة.", "لم تُقرأ رسالة واحدة أرسلتها إليها")),
+        ("كم يساوي ٢ + ٢؟", 2, 2, ("أُنجزت 0 من خطوتين.", "لم تُقرأ رسالتان أرسلتهما إليها")),
+        ("كم يساوي ٢ + ٢؟", 3, 3, ("أُنجزت 0 من 3 خطوات.", "لم تُقرأ 3 رسائل أرسلتها إليها")),
+        ("كم يساوي ٢ + ٢؟", 11, 11, ("أُنجزت 0 من 11 خطوةً.", "لم تُقرأ 11 رسالةً أرسلتها إليها")),
+    ],
+)
+def test_the_ended_notice_says_each_count_in_its_form(question, total, unread, said):
+    """"1 steps" and "3 خطوات" for every number were the one-form labels:
+    each count is said in its plural form, in the person's language."""
+    from kazma_core.agent.turn_tasks import ended_notice
+
+    notice = ended_notice({"id": "t", "done": 0, "total": total, "unread": unread}, question)
+    for part in said:
+        assert part in notice, notice
+
+
 # ── The class: every decision that a task record is live ─────────────────
 #
 # A record saying ``running`` (or not yet done / stopped) was read as "a turn
@@ -325,7 +346,7 @@ async def test_the_start_pass_holds_a_task_it_waits_to_continue(tmp_path, monkey
 REPO = Path(__file__).resolve().parents[1]
 
 #: The calls that ask whether a task has a turn behind it, or hold one.
-ASKS = frozenset({"task_is_driven", "end_task_without_a_turn", "driven_here", "driving"})
+ASKS = frozenset({"task_is_driven", "end_task_without_a_turn", "_driven_here", "driving"})
 
 #: Readers of a task record as live that need not ask, and why.
 LIVE_INSIDE_A_TURN: dict[tuple[str, str], str] = {
