@@ -222,11 +222,12 @@ def search_terms(text: str, *, asked: str = "", names: Collection[str] = ()) -> 
     return [spelling for spelling in dict.fromkeys((*spelled, *then_forms)) if len(spelling) >= 2]
 
 
-def any_word_match(text: str) -> str:
+def any_word_match(text: str, *, together: bool = True) -> str:
     """An FTS5 expression for a search box that lists what holds ANY word of
     *text*: its content words (:func:`search_terms`: the stopwords of both
-    languages dropped), each in its spellings, quoted, OR-joined; "" when it
-    holds none (the caller then reads what was typed as written).
+    languages dropped), each in its spellings, OR-joined (a word of letters
+    and digits bare, any other quoted); "" when it holds none (the caller
+    then reads what was typed as written).
 
     2026-12 (found on the live install): the Memory page's facts and things
     ORed every typed word, "by", "the", "في" and "من" too, so a search for
@@ -235,15 +236,18 @@ def any_word_match(text: str) -> str:
     them, no question's forms (``asked=""``). Words typed as one
     ("user_memory_system", an id) are one thing: a phrase of all of them, as
     ``word_search.Asked`` reads them, never each word alone ("user" is the
-    subject of every fact)."""
+    subject of every fact) -- the facts search. *together* False: each word
+    of an id is a word of its own, so a search for "kazma_ai_admin" lists
+    "grok_admin" too, the named id first (the things search, 2026-10-03)."""
     words: list[str] = []
     for piece in (text or "").split():
         joined = _TOKEN.findall(piece.lower())
-        if "_" in piece and len(joined) > 1:
+        if together and "_" in piece and len(joined) > 1:
             words.append(" ".join(joined))
         else:
             words += search_terms(piece, asked="")
-    return " OR ".join(f'"{w}"' for w in dict.fromkeys(w.replace('"', "") for w in words) if w)
+    return " OR ".join(w if w.isalnum() else f'"{w}"'
+                       for w in dict.fromkeys(w.replace('"', "") for w in words) if w)
 
 
 def _as_written(word: str, form: str) -> str:

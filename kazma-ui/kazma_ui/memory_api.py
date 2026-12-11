@@ -177,7 +177,7 @@ def _fts_match_expr(text: str) -> str:
     """
     from kazma_core.memory.query_terms import any_word_match
 
-    return any_word_match(text)
+    return any_word_match(text, together=False)  # an id's words each find a thing
 
 
 #: SQL for the outer ``entities e`` row's merge target ('' when it is none).
