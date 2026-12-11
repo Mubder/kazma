@@ -97,7 +97,7 @@ What memory adds to every turn, and what it gets right, in English and in Arabic
 | Tokens the recall block adds (median / 95th / largest) | 675 / 999 / 1,305 | 557 / 790 / 1,074 |
 | The same, the store four times as large | 706 / 1,175 / 1,325 | 562 / 880 / 1,067 |
 
-Recall took 62.4 ms (median; 74.4 ms at the 95th) on the store, 138.7 ms at four times its size; the embedding model 75.6 ms a question; Kazma's own share of the time to the first token 0.115 s (0.12 s at the 95th, `tests/e2e/test_first_token_latency.py`). Times are the development PC's. A new install's small store: 96.4 % answered, precision 67.7 %, 3.9 % of the questions with no answer show nothing.
+Recall took 48.4 ms (median; 51.7 ms at the 95th) on the store, 115.5 ms at four times its size; the embedding model 75.6 ms a question; Kazma's own share of the time to the first token 0.115 s (0.12 s at the 95th, `tests/e2e/test_first_token_latency.py`). Times are the development PC's. A new install's small store: 96.4 % answered, precision 67.7 %, 3.9 % of the questions with no answer show nothing.
 
 What differs from a live turn: a private store, a fixed "now", recorded vectors.
 

@@ -779,6 +779,14 @@ framework audit's section 6.2, decisions 3 to 6).
     between them); gemini-3.8-flash 152/154 -> 154/153, touched +0 -0
     (untouched +2 -1: its noise). Kazma's benchmark unchanged.
   - Spent: $9.30 of the $15 cap.
+  - Step 5, kept (my call, flagged: across-conversation answers did not
+    rise): a frequency is no list, a list's lines share the room, and
+    memory_list cuts around the asked words. Product measures: no ordinary
+    block larger. Dev lines kept 870 -> 881, questions with a line left out
+    25 -> 22; block 138 -> 140 (+5 -3), turn 127 -> 131 (noise 27 flips);
+    multi-session +2 -2 (block), +5 -5 (turn). List rows: every lock passes.
+    Lists at 2,200 tokens: 140 -> 138 (multi-session -2), not adopted.
+  - Spent: $10.53 of the $15 cap.
 
 ---
 

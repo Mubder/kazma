@@ -235,15 +235,28 @@ _COUNT_AR = re.compile(
     r"|(?:ال|بال)?(?:عدد|مجموع|مبلغ|حساب|وقت|وزن|سعر|مصروف|دخل|تكلفه|ثمن|طول|مسافه|عمر)\S{0,3}\s+الكلي(?:ه)?)"
     r"(?=\s|$|[؟?.,،!])"
 )
+#: A frequency after "every" asks how often, one fact, never a list
+#: ("What do I drink every morning?"; 2026-12, a model consult's N3): as
+#: "how often" is not one.
+_EVERY_SPAN_EN = (r"(?:morning|mornings|day|days|night|nights|evening|evenings|afternoon|week|weeks|weekend|"
+                  r"weekends|month|months|year|years|hour|hours|monday|tuesday|wednesday|thursday|friday|"
+                  r"saturday|sunday|other\s+day|other\s+week|now\s+and\s+then|so\s+often)\b")
 _ALL_EN = re.compile(
     r"\b(?:how many|list\b|lists\b|all (?:the|my|of|your|our|his|her|their|those|these)\b|"
-    r"every\s+(?:time|one|single|\w+)|everything|each (?:time|one|of)|all of them|all the times)",
+    r"every\s+(?!" + _EVERY_SPAN_EN + r")(?:time|one|single|\w+)|everything|each (?:time|one|of)|all of them|"
+    r"all the times)",
     re.IGNORECASE,
 )
 #: Folded, as the text is read ("قائمة" is "قايمه": ``tests/test_arabic_patterns_folded.py``).
 #: "كل خططي" is "all my plans": whose they are is in the word.
+#: The same frequencies after "كل" (folded): "كل أسبوع", "كل يوم", "كل صباح",
+#: "كل الصبح" ask how often, never for every memory.
+_EVERY_SPAN_AR = (r"(?:يوم|اليوم|ايام|اسبوع|الاسبوع|اسبوعين|شهر|الشهر|سنه|السنه|عام|صبح|الصبح|صباح|"
+                  r"ليله|الليل|مساء|العصر|ويكند|جمعه|سبت|احد|اثنين|ثلاثاء|اربعاء|خميس|ساعه|شوي|فتره|"
+                  r"الوقت)(?=\s|$|[؟?.,،!])")
 _ALL_AR = re.compile(
-    r"(?:^|\s)(?:كم مره|كل\s+(?:ال|ا)\S+|كل\s+\S{3,30}(?:ي|نا)|كلها|كلهم|جميع|اذكر لي|اذكرلي|عدد|قايمه|لسته|ليست|ليسته)"
+    r"(?:^|\s)(?:كم مره|كل\s+(?!" + _EVERY_SPAN_AR + r")(?:ال|ا)\S+|كل\s+(?!" + _EVERY_SPAN_AR
+    + r")\S{3,30}(?:ي|نا)|كلها|كلهم|جميع|اذكر لي|اذكرلي|عدد|قايمه|لسته|ليست|ليسته)"
     r"(?=\s|$|[؟?.,،!])"
 )
 #: "كم", the word after it and the one after that: Arabic asks "how many" as

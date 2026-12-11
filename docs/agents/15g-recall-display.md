@@ -76,3 +76,24 @@
   its own). Gate: `tests/test_recall_two_events.py` (twins true and false in
   all three ways; the parts; both events found through real recall in
   English and Arabic, the shape unread as the control).
+- **Lists: a frequency is no list, a list's lines share the room, and
+  `memory_list` shows what it found** (2026-12, the consult's step 5).
+  "every" before a frequency (morning, day, week, weekend, a weekday, ...)
+  and "كل" before one (يوم، أسبوع، صبح، ويكند، ...) no longer read as a request
+  for every memory (`question_shape._EVERY_SPAN_EN` / `_AR`): "What do I
+  drink every morning?" got twelve short lines and the list rule. A list's
+  lines share room by rank evenly (`_room_by_rank`: no 1,500-character lead
+  for a list). `memory_list` cuts each turn's line around the asked words
+  when its start holds fewer of them, at its list bounds
+  (`episode_text.display_parts`' `terms`). Measured: product measures no
+  ordinary block larger (three long-store list blocks smaller); dev lines
+  kept 870 -> 881 of 928 / 923, questions with a line left out 25 -> 22;
+  gemini-2.5-flash-lite block 138 -> 140 (+5 -3), Kazma's turn 127 -> 131
+  (its noise: 27 flips), across-conversation questions unchanged on both
+  (+2 -2, +5 -5). A list's block at 2,200 tokens was tried after even room
+  gained no across-conversation answer: 140 -> 138 (two of them lost), not
+  adopted. Left: "كل مرة" is no list where "every time" is one (a list
+  reading of locked rows; for a measured change). Gate:
+  `tests/test_recall_lists_step5.py` (frequency twins and lists in all
+  three ways; even room against the best line's room as the control; a
+  listed line at the words and one whose start holds them as before).

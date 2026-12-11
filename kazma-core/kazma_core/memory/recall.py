@@ -655,10 +655,17 @@ def _room_by_rank(result: RecallResult, kept: Any) -> tuple[dict[str, tuple[str,
                 for h in result.episodes if (h.metadata or {}).get("sides") is not None and _gathered(h, result)}
     if not roomy:
         return gathered, False
-    steps = [(RECALL_LEAD_SHOW, other)
-             for other in range(RECALL_OTHER_SHOW, RECALL_OTHER_LEAST - 1, -RECALL_OTHER_STEP)]
-    steps += [(lead, RECALL_OTHER_LEAST)
-              for lead in range(RECALL_LEAD_SHOW - RECALL_LEAD_STEP, RECALL_LEAD_LEAST - 1, -RECALL_LEAD_STEP)]
+    if result.listing:
+        # A list's lines share the room evenly (2026-12, a model consult's
+        # step 5): the first line took up to 1,500 characters, a quarter of
+        # the block, and a later answer was left out for it.
+        steps = [(other, other)
+                 for other in range(RECALL_OTHER_SHOW, RECALL_OTHER_LEAST - 1, -RECALL_OTHER_STEP)]
+    else:
+        steps = [(RECALL_LEAD_SHOW, other)
+                 for other in range(RECALL_OTHER_SHOW, RECALL_OTHER_LEAST - 1, -RECALL_OTHER_STEP)]
+        steps += [(lead, RECALL_OTHER_LEAST)
+                  for lead in range(RECALL_LEAD_SHOW - RECALL_LEAD_STEP, RECALL_LEAD_LEAST - 1, -RECALL_LEAD_STEP)]
 
     def at(lead: int, other: int) -> dict[str, tuple[str, int]]:
         return {**gathered,

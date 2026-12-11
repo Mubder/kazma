@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Memory recall: lists share their room, and a habit is no list (2026-12-11)
+
+- "What do I drink every morning?" and "شنو أسوي كل أسبوع؟" asked for every memory and got twelve short lines and an order to call `memory_list`; a frequency now reads as one question, as "how often" did. "Every time", "list every" and "كل الكتب" stay lists.
+- A list's lines share the room evenly: the first no longer takes up to 1,500 characters before the others are cut. `memory_list` shows each conversation around the words it was asked for, when its start does not hold them.
+- Measured on the dev set: answers in the block 138 -> 140, Kazma's own turn 127 -> 131; lines kept 870 -> 881. A bigger list block (2,200 tokens) was tried and not adopted.
+
 ## Security: a vault pointer names a secret only where Kazma wrote it, beside the settings store too (2026-12-11)
 
 - MCP servers: a server whose key, header or token was typed as a `vault://` pointer to another secret (the install's provider key, a mail sign-in) was given that secret: saving copied it into the server's own key, and starting or testing the server (the Add Server modal's Test too) sent it, as an environment variable or a header to the server's address. The server list is kept as one text, so the settings store's rule never saw a pointer inside it. Now only an MCP server's own secret is copied or read: any other pointer is refused when the server is saved, is dropped (with a warning) from a list kept before, and stops the server at start, saying which field, in the reader's language. Copying another MCP server's key still works.
