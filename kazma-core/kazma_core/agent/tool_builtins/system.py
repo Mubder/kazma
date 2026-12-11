@@ -92,6 +92,11 @@ def _reads_saved_page(
 #: A string literal in a snippet that may name a file (``open("x.md")``).
 _QUOTED = r"""['"]([^'"\n]{1,400})['"]"""
 
+#: Allowlisted programs that run Python code the model may have written
+#: (pytest the tests, mypy its plugins): their interpreter installs the
+#: install guard at its start (safety/install_guard_boot.guard_site_folder).
+_GUARDED_PROGRAMS = frozenset({"pytest", "mypy"})
+
 
 def _code_reads_saved_page(code: str, output: str) -> bool:
     """Whether a ``python_exec`` snippet read a page Kazma saved from the
@@ -721,7 +726,27 @@ def register_system_tools(registry: Any) -> None:
                 from kazma_core.safety.git_repo_programs import shell_git_argv
 
                 args = shell_git_argv(args)
+            elif binary == "uv":
+                # uv's pip commands do not read UV_NO_BUILD: --no-build there.
+                from kazma_core.safety.shell_arguments import shell_uv_argv
 
+                args = shell_uv_argv(args)
+
+            # pytest imports the workspace's tests and mypy its plugins: code
+            # the model may have written. Their interpreter installs the
+            # install guard at its start (a write into the install, a process
+            # or a native call is refused as it happens; review of the install
+            # block's follow-ups, H4): safety/install_guard_boot.
+            guard_folder = None
+            if binary in _GUARDED_PROGRAMS:
+                import tempfile
+
+                from kazma_core.safety.install_guard_boot import guard_site_folder
+
+                guard_folder = await asyncio.to_thread(tempfile.mkdtemp, prefix="kazma_guard_")
+                await asyncio.to_thread(guard_site_folder, guard_folder, tool="shell_exec")
+                child_env["PYTHONPATH"] = guard_folder
+                child_env["PYTHONNOUSERSITE"] = "1"  # no user .pth runs before the guard
             try:
                 result = await run_bounded_async(
                     args,
@@ -733,6 +758,11 @@ def register_system_tools(registry: Any) -> None:
                 return f"Error: Command timed out after {timeout}s"
             except OutputLimitExceeded:
                 return "Error: Command exceeded its output budget."
+            finally:
+                if guard_folder is not None:
+                    from kazma_core.safety.install_guard_boot import remove_guard_folder
+
+                    await asyncio.to_thread(remove_guard_folder, guard_folder)
 
             output = result.stdout.decode("utf-8", errors="replace")
             err_output = result.stderr.decode("utf-8", errors="replace")

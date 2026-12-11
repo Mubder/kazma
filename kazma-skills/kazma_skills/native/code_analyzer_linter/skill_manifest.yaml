@@ -19,7 +19,7 @@ tools:
       - "قم بتنسيق ملفات الكود البرمجي تلقائياً"
   run_unit_tests:
     arabic_name: "تشغيل الاختبارات البرمجية"
-    description: "Execute tests in the test path using pytest and return a structured summary of successes or traceback errors."
+    description: "Execute tests in the test path using pytest and return a structured summary of successes or traceback errors. The tests run under Kazma's install guard: they may not change Kazma's own install, start a program other than this install's Python, or call native code, and a Python they start runs under the same guard. تعمل الاختبارات تحت حارس تثبيت Kazma: لا يجوز لها تغيير تثبيت Kazma نفسه ولا تشغيل برنامج غير Python هذا التثبيت ولا استدعاء شيفرة أصلية، وأي Python تشغّله يعمل تحت الحارس نفسه."
     category: "code"
     prompt_chain:
       - "قم بتشغيل اختبارات الكود وتحقق من صحته"

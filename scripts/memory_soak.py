@@ -417,7 +417,7 @@ def _main(argv: list[str] | None = None) -> int:
         plan_file = work / f"plan-{cycle}.json"
         plan_file.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
         t0 = time.monotonic()
-        proc = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--child", str(plan_file)],
+        proc = subprocess.run([sys.executable, "-P", str(Path(__file__).resolve()), "--child", str(plan_file)],
                               env=_env(data_dir), capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=900 + _REBUILD_DEADLINE_S, check=False)
         plan_file.unlink(missing_ok=True)  # thousands of cycles in a multi-day run
@@ -462,7 +462,7 @@ def _main(argv: list[str] | None = None) -> int:
     plan_file = work / "plan-final.json"
     plan_file.write_text(json.dumps({"cycle": cycle + 1, "seed": 0, "chats": [], "forgets": 0, "ask": []}),
                          encoding="utf-8")
-    proc = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--child", str(plan_file)],
+    proc = subprocess.run([sys.executable, "-P", str(Path(__file__).resolve()), "--child", str(plan_file)],
                           env=_env(data_dir), capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=900, check=False)
     if proc.returncode != 0:

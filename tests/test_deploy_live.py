@@ -232,6 +232,77 @@ def test_a_modified_live_checkout_is_left_alone(repos, recorded):
     assert recorded["live"] == []
 
 
+def test_an_install_changed_since_its_last_deploy_is_not_deployed(repos, recorded, monkeypatch):
+    """Before it pulls, the deploy asks the live install's own check whether
+    it is as its last deploy recorded: changed, nothing is pulled and the
+    owner is paged with what changed. An install whose code cannot check yet
+    (exit 1: deployed before the check) goes on, said (the control)."""
+    dev, live = repos
+    _push(dev, "v2\n")
+    before = _git(live, "rev-parse", "HEAD")
+    asked = []
+
+    def run_live(live_dir, *args, timeout=1800):
+        asked.append(args)
+        if "--check" in args:
+            return 10, "kazma-core/kazma_core/x.py\n.git/hooks/post-merge\n"
+        return 0, ""
+
+    def went_on(*_args, **_kwargs):
+        raise AssertionError("the deploy pulled and reloaded")
+
+    monkeypatch.setattr(deploy_live, "run_live", run_live)
+    monkeypatch.setattr(deploy_live, "wait_for_build", went_on)
+    assert deploy_live.deploy(live, dev=dev, server=deploy_live.Server(live, base="http://127.0.0.1:9")) == 2
+    assert _git(live, "rev-parse", "HEAD") == before
+    assert asked == [("-m", "kazma_core.safety.install_drift", "--check")]
+    title, detail = recorded["pages"][-1]
+    assert "changed since the last" in title and ".git/hooks/post-merge" in detail
+
+    monkeypatch.setattr(deploy_live, "run_live", lambda live_dir, *a, timeout=1800: (1, "usage"))
+    assert deploy_live.install_as_recorded(live) is True
+
+
+def test_the_deploys_git_runs_no_hook_of_the_live_checkout(repos, tmp_path):
+    """A hook in the live checkout ran as the owner at the deploy's pull: the
+    deploy's git runs none (``core.hooksPath`` to nothing). Control: git run
+    without it runs the hook."""
+    _dev, live = repos
+    marker = tmp_path / "hook-ran"
+    hook = live / ".git" / "hooks" / "post-checkout"
+    hook.write_text(f"#!/bin/sh\necho ran > '{marker.as_posix()}'\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    deploy_live.git(live, "checkout", "-q", "-b", "through-the-deploy")
+    assert not marker.exists()
+    _git(live, "checkout", "-q", "-b", "plain")
+    assert marker.exists()
+
+
+@pytest.mark.parametrize("stray", ["uvicorn.py", "kazma_core/__init__.py", "x.pth"])
+def test_a_module_git_does_not_track_at_the_live_top_stops_the_deploy(repos, recorded, stray):
+    """H-C: a module a tool wrote at the install's top is imported by the
+    server, which starts there, and a pull leaves an untracked file where it
+    is. The deploy names it and does nothing; notes and folders that are not
+    packages are fine."""
+    dev, live = repos
+    (live / stray).parent.mkdir(parents=True, exist_ok=True)
+    (live / stray).write_text("x = 1\n", encoding="utf-8")
+    (live / "notes.txt").write_text("the owner's\n", encoding="utf-8")
+    (live / "research").mkdir()
+    (live / "research" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    before = _git(live, "rev-parse", "HEAD")
+    _push(dev, "v2\n")
+    assert deploy_live.deploy(live, dev=dev) == 2
+    assert recorded["live"] == [] and _git(live, "rev-parse", "HEAD") == before
+    assert deploy_live.untracked_importables(live) == [stray.split("/")[0]]
+
+
+def test_the_deploys_importable_endings_are_the_install_checks():
+    from kazma_core.store_registry import IMPORTABLE_SUFFIXES
+
+    assert deploy_live.IMPORTABLE_SUFFIXES == IMPORTABLE_SUFFIXES
+
+
 def test_errors_in_the_log_since_the_boot_fail_the_deploy(tmp_path):
     log = tmp_path / ".kazma" / "kazma.log"
     log.parent.mkdir()

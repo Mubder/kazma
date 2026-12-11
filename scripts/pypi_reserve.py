@@ -120,7 +120,7 @@ def build(name: str, out: Path) -> list[Path]:
         command = (
             [uv, "build", "--out-dir", str(target), str(project)]
             if uv
-            else [sys.executable, "-m", "build", "--outdir", str(target), str(project)]
+            else [sys.executable, "-P", "-m", "build", "--outdir", str(target), str(project)]
         )
         subprocess.run(command, check=True)
     # Only the distributions: uv also writes a .gitignore into its output,

@@ -37,7 +37,7 @@ def _capture(shots_dir: str, lang: str, theme: str) -> int:
         KAZMA_TEST_REAL_MODEL="1",
     )
     run = subprocess.run(
-        [sys.executable, "-m", "pytest", "tests/site/test_site_screenshots.py",
+        [sys.executable, "-P", "-m", "pytest", "tests/site/test_site_screenshots.py",
          "-q", "-p", "no:cacheprovider", "-W", "ignore"],
         cwd=REPO,
         env=env,

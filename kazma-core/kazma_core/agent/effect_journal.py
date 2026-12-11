@@ -326,6 +326,20 @@ async def execute_operation(
     return await execute_effect(Executor(), state, {"id": operation_id, "name": tool}, arguments)
 
 
+def _note_host_change(name: str) -> None:
+    """A tool that may have written on this machine finished: the install is
+    looked at soon (``safety/install_drift``). Never fails the tool: a look
+    that cannot be started is a WARNING, and the maintenance pass looks
+    anyway."""
+    try:
+        from kazma_core.safety.install_drift import note_host_change
+
+        note_host_change(name)
+    except (ImportError, RuntimeError, OSError):
+        logger.warning("[effects] could not start a look at the install after %s", name,
+                       exc_info=True)
+
+
 async def execute_effect(
     executor: Any, state: dict[str, Any], call: dict[str, Any], arguments: dict[str, Any],
 ) -> dict[str, Any]:
@@ -338,7 +352,9 @@ async def execute_effect(
         return await executor.execute(name, arguments)
     identity = _effect_identity(state, call)
     if not identity:
-        return await executor.execute(name, arguments)
+        result = await executor.execute(name, arguments)
+        _note_host_change(name)
+        return result
     try:
         from kazma_core.observability.correlation import current_turn_id
         from kazma_core.paths import tool_effects_db
@@ -376,6 +392,7 @@ async def execute_effect(
         # The tool raised after admission. The receipt stays 'started'. The
         # note does not carry the exception's text.
         raise EffectUncertain(unknown_effect_note("dispatch")) from None
+    _note_host_change(name)
     try:
         await asyncio.to_thread(journal.finish, identity, result)
     except (sqlite3.Error, OSError, TypeError, ValueError, OverflowError):
