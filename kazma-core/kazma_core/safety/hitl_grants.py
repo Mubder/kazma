@@ -48,29 +48,36 @@ def _is_tool_batch_label(name: Any) -> bool:
 
 
 def tools_to_grant(
-    pending_tools: Any, pending_tool_name: str = "", explicit: str = ""
+    pending_tools: Any, pending_tool_name: str = "", explicit: str = "",
+    approved_ids: Any = None,
 ) -> list[str]:
     """The tools an "allow for this chat" answer grants: the ones its
-    question asked about.
+    question asked about -- and approved, when the answer names the calls it
+    approves (*approved_ids*).
 
     *pending_tools* is the gate's list (``[{"name": ...}]``); a gate for one
     tool may carry only *pending_tool_name*. *explicit* is the tool the page
-    named. A gate for several tools is labelled "2 tools", and the page sent
-    that label as the tool to grant, so a live grant was written for a tool
-    called "2 tools" (2026-10-03). The label is never granted, and when the
-    question's tools are known a named tool must be one of them.
+    named; it is granted only as one of the tools the question asked about,
+    so it adds nothing. A gate for several tools is labelled "2 tools", and
+    the page sent that label as the tool to grant, so a live grant was
+    written for a tool called "2 tools" (2026-10-03): the label is never
+    granted. A card that asked about no tool -- a scheduling question names
+    none -- grants nothing: it granted whatever tool the request named, a way
+    around ``KAZMA_ALLOW_YOLO=0`` for the card's own answerer (2026-12). A
+    call the answer left out is not granted either (2026-12: its tool was
+    granted with the others, and the call the person had left out ran).
     """
+    del explicit  # granted only when asked about, and then it already is
+    chosen_ids = {str(i) for i in approved_ids} if isinstance(approved_ids, (list, tuple, set)) else None
     asked: list[str] = []
     for t in pending_tools or []:
         if isinstance(t, dict) and t.get("name"):
+            if chosen_ids is not None and str(t.get("id") or "") not in chosen_ids:
+                continue
             asked.append(str(t["name"]))
-    if not asked and pending_tool_name and not _is_tool_batch_label(pending_tool_name):
+    if not asked and chosen_ids is None and pending_tool_name and not _is_tool_batch_label(pending_tool_name):
         asked.append(str(pending_tool_name))
-    chosen = list(asked)
-    named = str(explicit or "").strip()
-    if named and not _is_tool_batch_label(named) and (not asked or named in asked):
-        chosen.append(named)
-    return list(dict.fromkeys(chosen))
+    return list(dict.fromkeys(asked))
 
 
 def one_time_only(pending_tools: Any, pending_tool_name: str = "") -> list[str]:

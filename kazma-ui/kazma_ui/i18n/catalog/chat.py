@@ -46,6 +46,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لم تعد هذه المحادثة متاحة، فلم يُنفَّذ ردك ولم يُشغَّل أي إجراء.",
         "en": "This chat is no longer available, so your answer was not carried out and nothing was run.",
     },
+    # An Approve that names no card (/api/approve's 409 ``names_no_card``):
+    # it answered whatever card was live, so a retry approved the next one.
+    "chat.approve_names_no_card": {
+        "ar": "لم تتم الموافقة على شيء: يجب أن تحدد الموافقة البطاقة التي تجيب عنها. وافق من البطاقة نفسها.",
+        "en": "Nothing was approved: an approval must name the card it answers. Approve on the card itself.",
+    },
+    # Arguments with characters that are not drawn or that change the order
+    # text is drawn in (bidi controls): each is shown as a mark on the card.
+    "chat.hitl_hidden_marks": {
+        "ar": "⚠️ في المعطيات محارف غير مرئية قد تغيّر قراءة النص، ويظهر كل منها بالشكل ⟨U+…⟩.",
+        "en": "⚠️ The arguments hold invisible characters that can change how the text reads; "
+              "each is shown as ⟨U+…⟩.",
+    },
     "chat.actions": {
         "ar": "إجراءات",
         "en": "Actions",

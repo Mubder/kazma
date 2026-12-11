@@ -198,8 +198,11 @@ def test_a_clipped_follow_card_has_no_approving_chat_button(platform):
     )
     assert "Do NOT approve this from chat" in other["text"]
     assert "command you cannot read" in other["text"]
-    assert "hitl approve t1" in other["text"]
-    assert _has_approve_button(other["markup"])
+    # A cut command is Deny only from chat (2026-12): the card said "Do NOT
+    # approve" while its button approved.
+    assert "hitl approve t1" not in other["text"]
+    assert "The command is cut" in other["text"]
+    assert not _has_approve_button(other["markup"])
 
     quiet = _build_approval_prompt(
         {"type": "hitl_approval", "tool": "http_request", "args": {"body": "y" * 9000}},
@@ -264,7 +267,9 @@ async def test_a_clipped_follow_approval_is_refused_and_another_tool_is_not(monk
             {"name": "file_write", "args": {"path": "a.txt", "content": "hi"}},
         ],
     }
-    handled = await _press("/hitl approve tid", clipped)
+    # Each press names its card: an approve that names none is refused
+    # before anything else (2026-12, tests/test_no_card_no_approve.py).
+    handled = await _press("/hitl approve tid~i1", clipped)
     assert handled is True
     sent = manager.send.await_args.args[0].text
     assert "Nothing was approved" in sent
@@ -272,18 +277,28 @@ async def test_a_clipped_follow_approval_is_refused_and_another_tool_is_not(monk
 
     manager.send.reset_mock()
     with pytest.raises(_ReachedDecision):
-        await _press("/hitl approve tid", {
+        await _press("/hitl approve tid~i1", {
             "tool": "github_follow",
             "interrupt_id": "i1",
             "args": {"users": ["octocat"]},
             "login_lines": approval_text("github_follow", {"users": ["octocat"]}),
         })
 
+    # A command the card cut is refused from chat too (2026-12; it reached
+    # the decision before), and one that fits still does.
+    manager.send.reset_mock()
+    assert await _press("/hitl approve tid~i1", {
+        "tool": "shell_exec",
+        "interrupt_id": "i1",
+        "args": {"command": "x" * 9000},
+    }) is True
+    refused = manager.send.await_args.args[0].text
+    assert "Nothing was approved" in refused and "Open the web UI" in refused
     with pytest.raises(_ReachedDecision):
-        await _press("/hitl approve tid", {
+        await _press("/hitl approve tid~i1", {
             "tool": "shell_exec",
             "interrupt_id": "i1",
-            "args": {"command": "x" * 9000},
+            "args": {"command": "ls -la"},
         })
 
 

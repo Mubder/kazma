@@ -22,6 +22,7 @@ from langgraph.types import Command
 __all__ = [
     "build_resume_command",
     "build_resume_value",
+    "card_calls",
     "is_semantic_kind",
     "pending_interrupt",
     "read_pending_interrupt",
@@ -164,7 +165,25 @@ def build_resume_command(
     carried = {call: fp for call, fp in forget_fingerprints(payload).items() if str(got.get(call) or "") == fp}
     if approved and carried:
         rv["forget_fp"] = carried
+    # The calls the card showed, from the card itself: the answer decides
+    # those calls and no other, whatever a standing approval made while it
+    # waited would say (graph_tool_worker._card_answer, 2026-12).
+    rv.pop("calls", None)
+    calls = card_calls(payload)
+    if calls:
+        rv["calls"] = calls
     return Command(resume=_keyed(rv, interrupt_id))
+
+
+def card_calls(payload: dict[str, Any] | None) -> list[str]:
+    """The ids of the calls a security card shows, in its order; ``[]`` when
+    any of them has none (a provider may send an empty id): the graph then
+    takes the calls its floor cards."""
+    tools = (payload or {}).get("tools")
+    if not isinstance(tools, list) or not tools:
+        return []
+    ids = [str(t.get("id") or "") if isinstance(t, dict) else "" for t in tools]
+    return ids if all(ids) else []
 
 
 def _is_interrupt_id(value: Any) -> bool:

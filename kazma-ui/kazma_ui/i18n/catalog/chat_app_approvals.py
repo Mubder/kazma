@@ -256,6 +256,31 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Nothing was approved: the login list is cut. Open the web UI to approve it.",
         "ar": "لم تتم الموافقة على شيء: قائمة الحسابات مقطوعة. افتح واجهة الويب للموافقة عليها.",
     },
+    # A command or code a chat card cut is approved where it is read whole.
+    "gateway.hitl.command_cut": {
+        "en": "The command is cut. Open the web UI, which shows all of it, to approve it.",
+        "ar": "الأمر مقطوع. افتح واجهة الويب، فهي تعرضه كاملًا، للموافقة عليه.",
+    },
+    "gateway.hitl.command_cut_refused": {
+        "en": "Nothing was approved: the command is cut on this card. "
+              "Open the web UI, which shows all of it, to approve it.",
+        "ar": "لم تتم الموافقة على شيء: الأمر مقطوع في هذه البطاقة. "
+              "افتح واجهة الويب، فهي تعرضه كاملًا، للموافقة عليه.",
+    },
+    # A typed approval that names no card: it answered whatever card was live.
+    "gateway.hitl.approve_names_no_card": {
+        "en": "Nothing was approved: name the card you approve. "
+              "Reply with the line the card shows (hitl approve <id>) or press its button.",
+        "ar": "لم تتم الموافقة على شيء: حدّد البطاقة التي توافق عليها. "
+              "ردّ بالسطر الذي تعرضه البطاقة (hitl approve <id>) أو اضغط زرّها.",
+    },
+    # "Approve for task" on a question that asks about no tool.
+    "gateway.hitl.no_tool_to_grant": {
+        "en": "Nothing was approved: this question asks about no tool, so it takes no "
+              "approval for the task. Use the card's own answers.",
+        "ar": "لم تتم الموافقة على شيء: هذا السؤال لا يخص أي أداة، فلا يقبل الموافقة للمهمة. "
+              "استخدم إجابات البطاقة نفسها.",
+    },
     "gateway.hitl.one_time_only": {
         "en": "Nothing was approved: {tool} takes a one-time approval only. "
               "Use the card's Post now / Approve or Deny.",

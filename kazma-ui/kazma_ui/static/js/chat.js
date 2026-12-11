@@ -6638,9 +6638,10 @@
       toolsHtml = '<ul class="hitl-tools-list" style="margin:6px 0;padding-left:18px;font-size:0.8rem;">' +
         tools.map(function(t) {
           var listed = (t && typeof t.login_lines === 'string' && t.login_lines) ? t.login_lines : '';
+          var marked = listed ? null : cardMarks(truncateStr(JSON.stringify((t && t.args) || {}), 120));
           var shown = listed
             ? '<pre>' + escapeHtml(listed) + '</pre>'
-            : '<span style="color:var(--text-muted);">' + escapeHtml(truncateStr(JSON.stringify((t && t.args) || {}), 120)) + '</span>';
+            : hiddenMarksNote(marked[1]) + '<span style="color:var(--text-muted);">' + escapeHtml(marked[0]) + '</span>';
           return '<li><code>' + escapeHtml((t && t.name) || '') + '</code> ' + shown + '</li>';
         }).join('') + '</ul>';
     }
@@ -8512,14 +8513,30 @@
     return loginLines;
   }
 
+  // An approval card's text with each character it would not draw, or
+  // would draw in another order (a right-to-left override), as a mark:
+  // "rm -rf ~/<RLO>txt.sh" read "rm -rf ~/hs.txt" (2026-12). [text, count].
+  function cardMarks(text) {
+    var kb = window.KazmaBidi;
+    return (kb && typeof kb.markHidden === 'function') ? kb.markHidden(text) : [String(text == null ? '' : text), 0];
+  }
+
+  function hiddenMarksNote(count) {
+    if (!count) return '';
+    return '<p class="hitl-hidden-marks" dir="auto">' + escapeHtml(window.kazmaT('chat.hitl_hidden_marks',
+      'The arguments hold invisible characters that can change how the text reads; each is shown as ⟨U+…⟩.')) + '</p>';
+  }
+
   function renderApprovalArgsHtml(tool, args, loginLines) {
     var listed = receivedLoginLines(loginLines);
     if (listed != null) return '<pre>' + escapeHtml(listed) + '</pre>';
     var preview = formatPatchPreview(tool, args);
     if (preview == null) {
-      return '<pre>' + escapeHtml(formatApprovalArgs(tool, args)) + '</pre>';
+      var shown = cardMarks(formatApprovalArgs(tool, args));
+      return hiddenMarksNote(shown[1]) + '<pre>' + escapeHtml(shown[0]) + '</pre>';
     }
-    var lines = preview.split('\n').map(function (ln) {
+    var marked = cardMarks(preview);
+    var lines = marked[0].split('\n').map(function (ln) {
       var cls = 'hitl-diff-ctx';
       if (/^\d+\.\s/.test(ln) || ln.indexOf(' file(s):') !== -1) cls = 'hitl-diff-file';
       else if (/^(\+\+\+|---|@@|diff )/.test(ln)) cls = 'hitl-diff-meta';
@@ -8527,7 +8544,8 @@
       else if (ln.charAt(0) === '+') cls = 'hitl-diff-add';
       return '<div class="' + cls + '">' + escapeHtml(ln || ' ') + '</div>';
     }).join('');
-    return '<div class="hitl-diff" role="region" aria-label="Patch preview">' + lines + '</div>';
+    return hiddenMarksNote(marked[1]) +
+      '<div class="hitl-diff" role="region" aria-label="Patch preview">' + lines + '</div>';
   }
 
   function formatApprovalArgs(tool, args) {
