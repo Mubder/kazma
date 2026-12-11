@@ -1329,8 +1329,12 @@ def test_the_guard_judges_a_path_as_the_install_check_does(install, tmp_path):
     # Negative control: a judge handed the roots without the environment's.
     prefix = os.path.normcase(os.path.realpath(sys.prefix))
     partial = [r for r in spec["roots"] if not os.path.normcase(r).startswith(prefix)]
-    assert [p for p, _ in disagreements({**spec, "roots": partial})] == [
-        Path(sys.prefix) / "Lib" / "x.py"]
+    expected = [Path(sys.prefix) / "Lib" / "x.py"]
+    if os.path.normcase(os.path.realpath(sys.base_prefix)).startswith(prefix):
+        # No virtual environment (a CI runner's Python): the base
+        # interpreter's roots are the environment's, and go with them.
+        expected.append(Path(sys.base_prefix) / "Lib" / "site.py")
+    assert [p for p, _ in disagreements({**spec, "roots": partial})] == expected
 
 
 def test_with_the_switch_on_an_approved_call_gets_no_install_roots(install, switch_on):
@@ -1372,8 +1376,8 @@ def _names_a_type_or_value(name: str) -> bool:
     a binary that is no event's name."""
     import importlib
 
-    if name.endswith((".pyd", ".dll", ".so")):
-        return True
+    if name.endswith((".pyd", ".dll", ".so", ".c", ".h")):
+        return True  # a library's or a C source file's name (an unstripped binary keeps them)
     module, _, rest = name.partition(".")
     try:
         obj = importlib.import_module(module)
@@ -1888,6 +1892,30 @@ print("child refused" if "install guard refused open" in done.stderr else "CHILD
     done = _run_guarded(body, tmp_path, strict=False)
     assert "edits 0" in done.stdout and "child refused" in done.stdout, (done.stdout, done.stderr)
     assert _target(install).read_text(encoding="utf-8") == ORIGINAL
+
+
+def test_a_child_keeps_the_loader_variables_its_process_started_with(install, tmp_path,
+                                                                    monkeypatch):
+    """A CI runner's Python is started with LD_LIBRARY_PATH (GitHub's tool
+    cache sets it): a test run's child handed ``{**os.environ}`` was refused
+    for it as for a planted loader variable, and the runner's tests failed.
+    A loader variable as this process started with it is kept (none can be
+    changed in a guarded process); one changed or added is refused."""
+    monkeypatch.setenv("LD_LIBRARY_PATH", str(tmp_path / "runner-lib"))
+    body = r'''
+import os, subprocess, sys
+for label, extra in (("as started", {}), ("changed", {"LD_LIBRARY_PATH": "/elsewhere"}),
+                     ("added", {"LD_PRELOAD": "/tmp/planted.so"})):
+    try:
+        done = subprocess.run([sys.executable, "-c", "print(6 * 7)"], env={**os.environ, **extra},
+                              capture_output=True, encoding="utf-8", errors="replace", timeout=120)
+        print("ran", label, done.stdout.strip())
+    except PermissionError:
+        print("refused", label)
+'''
+    done = _run_guarded(body, tmp_path, strict=False)
+    for said in ("ran as started 42", "refused changed", "refused added"):
+        assert said in done.stdout, (said, done.stdout, done.stderr)
 
 
 def test_the_folder_that_carries_the_guard_cannot_be_changed(install, tmp_path):
@@ -2408,7 +2436,10 @@ async def test_shell_exec_builds_no_project_it_installs(install, monkeypatch, tm
         return subprocess.CompletedProcess(args, done.returncode, done.stdout, done.stderr)
 
     monkeypatch.setattr(process_budget, "run_bounded_async", really)
-    command = f"uv pip install --python {python.as_posix()} --no-cache {project.as_posix()}"
+    assert python.exists()
+    # The environment's folder, which uv takes: on Linux its bin/python is a
+    # link to the base interpreter, a path out of the workspace.
+    command = f"uv pip install --python {venv.as_posix()} --no-cache {project.as_posix()}"
     said = await _in(tmp_path, _call("shell_exec", command=command))
     assert ran and "--no-build" in ran[0], (said, ran)
     assert not marker.exists(), "the project's build backend ran"
@@ -3100,7 +3131,10 @@ def _module_sources(module: str) -> list[Path]:
     elif spec.origin == "frozen" and (stdlib / f"{module}.py").is_file():
         files.append(stdlib / f"{module}.py")
     for folder in spec.submodule_search_locations or ():
-        files += [p for p in Path(folder).rglob("*.py") if "tests" not in p.parts]
+        # Its own test suite (3.11's ctypes/test, tkinter/test) is not what
+        # importing it loads.
+        files += [p for p in Path(folder).rglob("*.py")
+                  if not {"test", "tests"} & set(p.relative_to(folder).parts)]
     return files
 
 

@@ -218,8 +218,9 @@ location rule, migration exporter, importer) — the bundle silently left
   of plain text, judged as a copy that the mapping is compared with last,
   with nothing of Python after it before the child starts), with
   `PYTHONNOUSERSITE`, no other start-up variable that reads a file
-  (`install_guard._HARMLESS_START`), no loader variable and no virtual
-  environment of its own; `_winapi.CreateProcess`, whose event is
+  (`install_guard._HARMLESS_START`), no loader variable but as this process
+  started with it (a CI runner's Python starts with `LD_LIBRARY_PATH`; a
+  guarded process cannot change one) and no virtual environment of its own; `_winapi.CreateProcess`, whose event is
   unreadable, is judged on what `Popen._execute_child` hands it and refused
   from any other caller; the guarded process may not change those
   variables, nor a drive's own working folder (`=C:`); a native call, judged by the function it calls: one of
