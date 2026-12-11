@@ -60,9 +60,11 @@ def configured_repo(isolated_git):
     return repo
 
 
-def test_a_repository_with_a_hook_and_a_filter_shows_both(configured_repo):
+def test_a_repository_with_a_hook_and_a_filter_shows_the_filter(configured_repo):
+    """The card names what runs: the filter does, the hook does not (a
+    shell_exec git runs no hook, section 37)."""
     items = grp._repository_programs(["status"], str(configured_repo))
-    assert "hook pre-commit" in items
+    assert not any(i.startswith("hook ") for i in items), items
     assert "filter.secretfilter.clean = secret-clean %f" in items
     assert "filter.secretfilter.smudge = secret-smudge %f" in items
     assert "diff.pdf.textconv = pdftotext" in items
@@ -79,7 +81,7 @@ def test_a_plain_repository_shows_nothing(isolated_git):
 def test_dash_c_reads_the_repository_the_command_names(isolated_git, configured_repo):
     outer = _repo(isolated_git, "outer")
     items = grp._repository_programs(["-C", str(configured_repo), "log", "-1"], str(outer))
-    assert "hook pre-commit" in items
+    assert "core.sshcommand = ssh -i key" in items
 
 
 def test_a_shell_alias_is_named_only_when_it_is_the_command(isolated_git):
@@ -147,7 +149,7 @@ def test_the_card_names_what_the_repository_runs(monkeypatch, configured_repo, n
     cards = asyncio.run(_card_for(monkeypatch, "git status", configured_repo))
     assert len(cards) == 1
     notes = [n for n in cards[0]["card_notes"] if n["code"] == "git_programs"]
-    assert notes and "hook pre-commit" in notes[0]["items"]
+    assert notes and not any(i.startswith("hook ") for i in notes[0]["items"])
     assert "filter.secretfilter.clean = secret-clean %f" in notes[0]["items"]
 
 

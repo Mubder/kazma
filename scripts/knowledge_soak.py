@@ -1654,7 +1654,7 @@ def _run_child(plan: dict[str, Any], env: dict[str, str], work: Path, timeout: f
     tag = f"{plan['mode']}-{plan.get('cycle', plan.get('library'))}"
     plan_file = work / f"plan-{tag}.json"
     plan_file.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
-    proc = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--child", str(plan_file)],
+    proc = subprocess.run([sys.executable, "-P", str(Path(__file__).resolve()), "--child", str(plan_file)],
                           env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=timeout, check=False)
     if proc.returncode in (0, _KILLED):

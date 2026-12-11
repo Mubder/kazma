@@ -40,7 +40,7 @@ def _guard(*args: str, timeout: float = 1200) -> tuple[int, str]:
     from kazma_core.paths import get_project_root
 
     script = get_project_root() / "scripts" / "service" / "kazma_guard.py"
-    done = subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True,
+    done = subprocess.run([sys.executable, "-P", str(script), *args], capture_output=True, text=True,
                           timeout=timeout, check=False, encoding="utf-8", errors="replace")
     return done.returncode, ((done.stdout or "") + (done.stderr or "")).strip()
 

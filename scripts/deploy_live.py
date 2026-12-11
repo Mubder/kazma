@@ -41,6 +41,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -122,11 +123,39 @@ def essential(out: str, limit: int = 6) -> str:
     return text[-1200:] + where
 
 
+#: Every git command run on the live checkout runs none of its hooks and no
+#: fsmonitor: a hook or a command its configuration names would run as the
+#: owner at the deploy's pull.
+GIT_PROGRAMS_OFF = ("-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false")
+
+
 def git(repo: Path, *args: str, check: bool = True) -> str:
-    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
+    done = subprocess.run(["git", "-C", str(repo), *GIT_PROGRAMS_OFF, *args], capture_output=True,
+                          text=True, check=False)
     if check and done.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {(done.stderr or done.stdout).strip()[-400:]}")
     return done.stdout.strip()
+
+
+#: Endings that make a file at the live checkout's top importable by an
+#: interpreter that starts there (store_registry.IMPORTABLE_SUFFIXES).
+IMPORTABLE_SUFFIXES = (".py", ".pyc", ".pyd", ".pyw", ".so", ".pth")
+
+
+def untracked_importables(live: Path) -> list[str]:
+    """Entries at the live checkout's top that an interpreter started there
+    would import and git does not track: a module a tool wrote beside
+    serve.py (uvicorn.py) would be the server's own once it restarts, and a
+    pull leaves an untracked file where it is."""
+    tracked = set(git(live, "ls-tree", "--name-only", "HEAD").splitlines())
+    found = []
+    for entry in sorted(live.iterdir(), key=lambda p: p.name):
+        if entry.name in tracked:
+            continue
+        if (entry.is_file() and entry.name.lower().endswith(IMPORTABLE_SUFFIXES)) or (
+                entry.is_dir() and (entry / "__init__.py").is_file()):
+            found.append(entry.name)
+    return found
 
 
 def live_python(live: Path) -> str:
@@ -137,7 +166,7 @@ def live_python(live: Path) -> str:
 
 
 def run_live(live: Path, *args: str, timeout: float = 1800) -> tuple[int, str]:
-    argv = [live_python(live), *args]
+    argv = [live_python(live), "-P", *args]
     done = subprocess.run(argv, cwd=str(live), capture_output=True, text=True,
                           timeout=timeout, check=False, encoding="utf-8", errors="replace")
     out = ((done.stdout or "") + (done.stderr or "")).strip()
@@ -464,6 +493,48 @@ def reload_waits_for_windows(live: Path) -> dict | None:
     return record if isinstance(record, dict) and record.get("windows_check") is True else None
 
 
+#: ``install_drift --check``'s exit codes (kazma_core.safety.install_drift).
+CHECK_CLEAN, CHECK_CHANGED = 0, 10
+
+
+def install_as_recorded(live: Path) -> bool:
+    """Before a pull, the live install is held to its last deploy's record
+    (its own code, ``install_drift --check``): a change since then would be
+    taken into the next record and called restored. A change is named and
+    nothing is done; an install whose code cannot check yet (deployed before
+    the check) goes on, said."""
+    say("-> checking the install against its last deploy")
+    code, out = run_live(live, "-m", "kazma_core.safety.install_drift", "--check", timeout=1800)
+    if code == CHECK_CLEAN:
+        return True
+    if code == CHECK_CHANGED:
+        say("   the install changed since its last deploy; nothing was done:")
+        for line in out.splitlines()[:20]:
+            say(f"     {line}")
+        page(live, "A deploy found the install changed since the last one",
+             "Nothing was deployed. Look at what changed, restore it, then deploy: "
+             + "; ".join(out.splitlines()[:10]))
+        return False
+    say(f"   the install could not check itself (exit {code}): {essential(out)}; going on")
+    return True
+
+
+def record_deploy(live: Path) -> bool:
+    """The deploy's record (``safety/install_drift``): the commit now
+    deployed and the server environment's files, written by the live
+    install's own code after each pull, so its drift check compares the
+    install with what was deployed, not with whatever HEAD says later."""
+    say("-> recording what is deployed")
+    code, out = run_live(live, "-m", "kazma_core.safety.install_drift", "--record", timeout=600)
+    if code != 0:
+        say(f"   the record could not be written: {essential(out)}")
+        page(live, "A deploy could not record what it deployed",
+             "The install's drift check compares with an older record until the next deploy: "
+             f"{essential(out)}")
+        return False
+    return True
+
+
 def page(live: Path, title: str, detail: str) -> None:
     code, out = run_live(live, "scripts/service/kazma_guard.py", "--page", title, "--detail", detail, timeout=120)
     say(f"   paged the owner ({'sent' if code == 0 else 'NOT sent: ' + out[-200:]})")
@@ -473,6 +544,13 @@ def deploy(live: Path, *, dev: Path = DEV, revert: bool = True, skip_turn: bool 
            server: Server | None = None) -> int:
     if git(live, "status", "--porcelain", "--untracked-files=no"):
         say("The live checkout has modified tracked files: a pull would refuse. Nothing was done.")
+        return 2
+    strays = untracked_importables(live)
+    if strays:
+        say("The live checkout holds modules git does not track at its top, which the server "
+            f"would import: {', '.join(strays)}. Look at them and remove them. Nothing was done.")
+        return 2
+    if not install_as_recorded(live):
         return 2
     before = git(live, "rev-parse", "HEAD")
     # The live checkout keeps a local commit (its kazma.yaml), so its pull is
@@ -503,6 +581,7 @@ def deploy(live: Path, *, dev: Path = DEV, revert: bool = True, skip_turn: bool 
         if code != 0:
             return fail(live, dev, shipped, after, f"the worker image build failed: {essential(out)}", revert,
                         packages=packages)
+    record_deploy(live)
     boot_from = time.time()
     say("-> reload when idle")
     code, out = run_live(live, "scripts/service/kazma_guard.py", "--reload", "--when-idle", timeout=1200)
@@ -591,10 +670,12 @@ def fail(live: Path, dev: Path, shipped: tuple[str, str], after: str, problem: s
     try:
         revert_on_origin(dev, first, last)
         git(live, "pull", "--no-rebase", "--no-edit")
+        record_deploy(live)
         if packages:
             # A reload cannot bring back packages a failed update removed,
             # and it lifts the update's hold on Kazma (2026-11-13).
             trouble = put_packages_back(live)
+            record_deploy(live)
             if trouble:
                 say(f"   {trouble}")
             reverted = not trouble

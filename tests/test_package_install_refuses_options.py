@@ -95,7 +95,7 @@ def test_plain_package_specs_still_install(ran: list, monkeypatch: pytest.Monkey
     monkeypatch.setattr("kazma_core.uv_cli.find_uv", lambda *a, **k: None)  # no uv anywhere: pip
     asyncio.run(mod.install_python_packages(["pandas==2.2", "requests[socks]"]))
     assert ran[0][-2:] == ["pandas==2.2", "requests[socks]"]
-    assert ran[0][1:4] == ["-m", "pip", "install"]
+    assert ran[0][1:5] == ["-P", "-m", "pip", "install"]  # -P: no folder of its own on its path
 
 
 def _old_check(packages: list[str]) -> bool:

@@ -291,7 +291,7 @@ def _convert(weights: Path, target: Path, role: str) -> dict:
     for requirement in EXPORT_REQUIREMENTS:
         command += ["--with", requirement]
     report = target.with_suffix(".export.json")
-    command += ["python", str(Path(__file__).resolve()), "_export", str(weights), str(target), generation,
+    command += ["python", "-P", str(Path(__file__).resolve()), "_export", str(weights), str(target), generation,
                 str(channels), str(report)]
     print("converting in a throwaway environment: " + " ".join(command[:6]) + " ...", flush=True)
     subprocess.run(command, check=True)  # nosec B603 - fixed arguments, uv from PATH

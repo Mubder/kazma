@@ -1,12 +1,16 @@
 """What a repository makes git run, for ``shell_exec``'s git commands.
 
 ``shell_exec`` runs an approved git command, and git honours the
-repository's own configuration: a hook file, a filter or diff driver, an
-ssh command, a pager. The card is the gate (the owner's decision,
-2026-11-11), so the card names them; nothing the owner uses (LFS, the
-commit hooks they set up) is switched off. One thing is: every git command
-``shell_exec`` runs gets ``-c core.fsmonitor=false`` before its subcommand
-(:func:`shell_git_argv`), as the git read tools do (§10 E1b).
+repository's own configuration: a filter or diff driver, an ssh command, a
+pager. The card is the gate (the owner's decision, 2026-11-11), so the card
+names them. Two things are switched off: every git command ``shell_exec``
+runs gets ``-c core.fsmonitor=false`` before its subcommand
+(:func:`shell_git_argv`), as the git read tools do (§10 E1b), and no hook
+runs, neither a hook file nor one the configuration names
+(``post_hitl.restricted_child_env``; section 37, a hook is code the
+repository brings that nothing reads). So the card names no hook: none runs
+(an LFS repository's ``pre-push`` upload included; ``git lfs push`` does it
+by name).
 
 :func:`_repository_programs` reads the repository with ``git config`` and
 ``git rev-parse`` -- neither runs any of the programs -- with the tool child
@@ -44,7 +48,7 @@ _PROGRAM_KEYS = (
     r"|merge\..+\.driver"
     r"|core\.(sshcommand|pager|editor|askpass|gitproxy|hookspath)"
     r"|pager\..+|gpg\.(.+\.)?program|credential\.(.+\.)?helper"
-    r"|sequence\.editor|interactive\.difffilter|alias\..+)$"
+    r"|sequence\.editor|interactive\.difffilter|alias\..+|hook\..+\.command)$"
 )
 #: The repository's own configuration scopes.
 _REPO_SCOPES = ("local", "worktree")
@@ -109,8 +113,8 @@ def _repository_programs(git_args: list[str], cwd: str) -> list[str]:
     """What the repository a git command runs in makes git start.
 
     *git_args* are the command's words after ``git``. Each item is
-    ``hook <name>`` or ``<key> = <value>``. Blocking: a caller on the event
-    loop uses :func:`git_card_note`.
+    ``<key> = <value>``; a hook is not one (none runs from ``shell_exec``).
+    Blocking: a caller on the event loop uses :func:`git_card_note`.
     """
     location, sub = _location_args(git_args)
     base = ["git", *location, *FSMONITOR_OFF]
@@ -126,19 +130,6 @@ def _repository_programs(git_args: list[str], cwd: str) -> list[str]:
             if not (value.startswith("!") and sub and key == f"alias.{sub.lower()}"):
                 continue
         items.append(f"{key} = {_cut(value)}")
-    hooks_dir = _run([*base, "rev-parse", "--path-format=absolute", "--git-path", "hooks"], cwd).strip()
-    if hooks_dir:
-        path = Path(hooks_dir)
-        if not path.is_absolute():
-            path = Path(cwd) / path
-        try:
-            names = sorted(
-                p.name for p in path.iterdir()
-                if p.is_file() and not p.name.endswith(".sample")
-            )
-        except OSError:
-            names = []
-        items = [f"hook {name}" for name in names] + items
     return items[:_MAX_ITEMS] + ([f"+{len(items) - _MAX_ITEMS}"] if len(items) > _MAX_ITEMS else [])
 
 

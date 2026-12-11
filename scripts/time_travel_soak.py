@@ -1613,7 +1613,7 @@ def _run_child(plan: dict[str, Any], env: dict[str, str], soak_dir: Path, timeou
     killed_by_parent = timed_out = False
     with open(soak_dir / "child.out", "w", encoding="utf-8") as out, \
             open(soak_dir / "child.err", "w", encoding="utf-8") as err:
-        proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--child", str(plan_file)],
+        proc = subprocess.Popen([sys.executable, "-P", str(Path(__file__).resolve()), "--child", str(plan_file)],
                                 env=env, stdout=out, stderr=err)
         try:
             child = psutil.Process(proc.pid)

@@ -108,11 +108,11 @@ class _Runs:
         argv = list(argv)
         self.calls.append(argv)
         assert kwargs.get("stdin") is subprocess.DEVNULL, "every program the update starts gets no input"
-        if argv[1:3] == ["-c", argv[2]] and "chromium_was_installed" in argv[2]:
+        if argv[1:4] == ["-P", "-c", argv[3]] and "chromium_was_installed" in argv[3]:
             return subprocess.CompletedProcess(argv, 0, stdout=f"{self.probe}\n", stderr="")
-        if argv[1:3] == ["-c", argv[2]] and "refresh_images" in argv[2]:
+        if argv[1:4] == ["-P", "-c", argv[3]] and "refresh_images" in argv[3]:
             return subprocess.CompletedProcess(argv, 0, stdout=self.images, stderr="")
-        if argv[1:5] == ["-m", "playwright", "install", "chromium"]:
+        if argv[1:6] == ["-P", "-m", "playwright", "install", "chromium"]:
             return subprocess.CompletedProcess(argv, self.install_code, stdout="", stderr="download failed")
         raise AssertionError(f"unexpected program: {argv}")
 
@@ -128,7 +128,7 @@ def test_a_missing_build_is_downloaded_with_the_install_s_own_python(update, mon
     runs = _Runs("missing")
     monkeypatch.setattr(update.subprocess, "run", runs)
     assert update._bring_chromium_along() is True
-    assert runs.calls[-1] == [sys.executable, "-m", "playwright", "install", "chromium"]
+    assert runs.calls[-1] == [sys.executable, "-P", "-m", "playwright", "install", "chromium"]
 
 
 @pytest.mark.parametrize("probe", ["current", "absent"])

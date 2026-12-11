@@ -50,7 +50,7 @@ def _child_code(monkeypatch, cwd: Path) -> str:
 
     monkeypatch.setattr(update, "_run_cmd", fake_run)
     assert update._reinstall_via_subprocess(str(cwd)) is True
-    return seen[0][2]
+    return seen[0][seen[0].index("-c") + 1]
 
 
 def _run(code: str, cwd: Path) -> subprocess.CompletedProcess:

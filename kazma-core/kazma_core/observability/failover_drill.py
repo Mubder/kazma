@@ -195,7 +195,7 @@ def _run_process(timeout: float = DRILL_TIMEOUT_S) -> DrillResult:
     so the server's failover state and its chat are never touched."""
     try:
         done = subprocess.run(  # noqa: S603 -- Kazma's own interpreter and module
-            [sys.executable, "-m", "kazma_core.observability.failover_drill", "--json"],
+            [sys.executable, "-P", "-m", "kazma_core.observability.failover_drill", "--json"],
             capture_output=True, text=True, timeout=timeout, check=False, encoding="utf-8", errors="replace",
             env=dict(os.environ),
         )

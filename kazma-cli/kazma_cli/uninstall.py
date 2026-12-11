@@ -186,18 +186,18 @@ def _service_items(machine: Machine, owner: str | None) -> list[Item]:
     if root is not None:
         guard = str(root / "scripts" / "service" / "kazma_guard.py")
         items.append(Item("Stop Kazma (through its guard, once no chat is running)", "remove",
-                          argv=(machine.python, guard, "--pause", "--stop", "--reason", "uninstall"),
+                          argv=(machine.python, "-P", guard, "--pause", "--stop", "--reason", "uninstall"),
                           ok_codes=(0, 1, 2)))
         if machine.os_name == "windows" and not elsewhere:
             if owner is not None:
                 items.append(Item(f"Stop the guard ({SERVICE_TASK} task)", "remove",
                                   argv=("schtasks", "/End", "/TN", SERVICE_TASK), admin=True, ok_codes=(0, 1)))
                 items.append(Item("Kazma's service (starts it at boot)", "remove",
-                                  argv=(machine.python, str(root / "scripts" / "service" / "install_service.py"),
+                                  argv=(machine.python, "-P", str(root / "scripts" / "service" / "install_service.py"),
                                         "--uninstall"), admin=True))
         elif not elsewhere and owner is not None:
             items.append(Item("Kazma's service (starts it at boot)", "remove",
-                              argv=(machine.python, str(root / "scripts" / "service" / "install_service.py"),
+                              argv=(machine.python, "-P", str(root / "scripts" / "service" / "install_service.py"),
                                     "--uninstall"), ok_codes=(0, 1, 2)))
     if elsewhere:
         # The rest is the computer's, and the other Kazma uses it.
@@ -271,7 +271,7 @@ def _engine_items(machine: Machine, owner: str | None) -> list[Item]:
 
 def _environment_items(machine: Machine) -> list[Item]:
     if machine.root is None:
-        return [Item("Kazma's Python packages", "remove", argv=(machine.python, "-m", "pip", "uninstall", "-y", "kazma"))]
+        return [Item("Kazma's Python packages", "remove", argv=(machine.python, "-P", "-m", "pip", "uninstall", "-y", "kazma"))]
     venv = machine.root / ".venv"
     if not venv.is_dir():
         return []

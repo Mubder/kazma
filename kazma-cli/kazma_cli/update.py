@@ -245,7 +245,7 @@ def _run_pip(
 ) -> subprocess.CompletedProcess[str]:
     """Run ``python -m pip <pip_args>`` and capture output."""
     return subprocess.run(
-        [sys.executable, "-m", "pip", *pip_args],
+        [sys.executable, "-P", "-m", "pip", *pip_args],
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -1220,10 +1220,10 @@ _WHOLE_PROBE = "import kazma_core, kazma_cli, kazma_gateway, kazma_ui.app, doten
 def _environment_problem() -> str:
     """Why this environment cannot run Kazma (the import's last line), or ""."""
     try:
-        result = _run_cmd([sys.executable, "-c", _WHOLE_PROBE], cwd=str(Path.cwd()), timeout=600.0)
+        result = _run_cmd([sys.executable, "-P", "-c", _WHOLE_PROBE], cwd=str(Path.cwd()), timeout=600.0)
     except Exception as exc:
         return str(exc)
-    _log_update_step("import check", [sys.executable, "-c", _WHOLE_PROBE], result)
+    _log_update_step("import check", [sys.executable, "-P", "-c", _WHOLE_PROBE], result)
     if result.returncode == 0:
         return ""
     lines = [ln for ln in (result.stderr or result.stdout or "").splitlines() if ln.strip()]
@@ -1400,7 +1400,7 @@ def _install_editable(cwd: str, spec: str, extras: list[str], timeout: float, pi
     console.print(f"[cyan]Reinstalling via python -m pip install -e {spec}...[/cyan]")
     try:
         result = _run_cmd(
-            [sys.executable, "-m", "pip", "install", "-e", spec, *pins],
+            [sys.executable, "-P", "-m", "pip", "install", "-e", spec, *pins],
             cwd=cwd,
             timeout=timeout,
         )
@@ -1459,7 +1459,7 @@ def _reinstall_via_subprocess(cwd: str) -> bool:
     )
     try:
         result = _run_cmd(
-            [sys.executable, "-c", code],
+            [sys.executable, "-P", "-c", code],
             cwd=cwd,
             timeout=_INSTALL_TIMEOUT_HEAVY,
         )
@@ -1840,7 +1840,7 @@ def _fresh_version_report(cwd: str) -> tuple[str, str]:
         "print(ver)\n"
     )
     try:
-        result = _run_cmd([sys.executable, "-c", probe], cwd=cwd, timeout=30.0)
+        result = _run_cmd([sys.executable, "-P", "-c", probe], cwd=cwd, timeout=30.0)
         if result.returncode == 0 and (result.stdout or "").strip():
             return (result.stdout.strip(), head)
     except Exception:
@@ -2218,7 +2218,7 @@ def _bring_chromium_along() -> bool:
     was needed and could not be downloaded (said, with the command).
     """
     try:
-        probe = subprocess.run([sys.executable, "-c", _CHROMIUM_PROBE], capture_output=True, text=True,
+        probe = subprocess.run([sys.executable, "-P", "-c", _CHROMIUM_PROBE], capture_output=True, text=True,
                                timeout=180, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as exc:
         console.print(f"[yellow]Could not check Kazma's Chromium: {exc}[/yellow]")
@@ -2228,7 +2228,7 @@ def _bring_chromium_along() -> bool:
     command = f"{_install_python(_install_root())} -m playwright install chromium"
     console.print("Downloading the Chromium build the new Playwright launches…")
     try:
-        done = subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"], capture_output=True,
+        done = subprocess.run([sys.executable, "-P", "-m", "playwright", "install", "chromium"], capture_output=True,
                               text=True, timeout=1800, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as exc:
         console.print(f"[yellow]Chromium was not downloaded ({exc}). The browser tools need it:[/yellow]\n"
@@ -2253,7 +2253,7 @@ def _refresh_container_images() -> bool:
     updated (said).
     """
     try:
-        probe = subprocess.run([sys.executable, "-c", _IMAGES_PROBE], capture_output=True, text=True,
+        probe = subprocess.run([sys.executable, "-P", "-c", _IMAGES_PROBE], capture_output=True, text=True,
                                timeout=3600, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as exc:
         console.print(f"[yellow]Could not check Kazma's containers: {exc}[/yellow]")

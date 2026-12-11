@@ -57,7 +57,7 @@ class _Steps:
     def __call__(self, cmd, cwd=None, timeout=None):
         cmd = list(cmd)
         self.calls.append(cmd)
-        if cmd[:1] == [sys.executable] and cmd[1] == "-c":
+        if cmd[:1] == [sys.executable] and cmd[1:3] == ["-P", "-c"]:
             code, out = self.imports.pop(0)
         else:
             code, out = self.installs.pop(0)
@@ -109,7 +109,7 @@ def test_without_uv_the_update_installs_with_pip(update, monkeypatch, tmp_path):
 
     monkeypatch.setattr(update, "_run_cmd", run)
     assert update._reinstall_local(str(tmp_path)) is True
-    assert any(c[1:4] == ["-m", "pip", "install"] for c in calls)
+    assert any(c[1:5] == ["-P", "-m", "pip", "install"] for c in calls)
 
 
 def _broken_dotenv(tmp_path: Path, monkeypatch) -> None:

@@ -87,7 +87,38 @@ _BLOCKED_IMPORT_ROOTS: frozenset[str] = frozenset({
     "os", "sys", "pathlib", "shutil", "io", "tempfile",
     "importlib", "runpy", "code", "codeop", "builtins",
     "pickle", "marshal", "shelve", "sqlite3",
+    # What those are built on: the same functions under another name
+    # (review of the install block, 2026-12-02, H2: ``import nt`` ran
+    # nt.system and nt.replace, ``_winapi.CreateProcess`` a program,
+    # ``_io.FileIO`` wrote). tests/test_install_edits_refused.py reads every
+    # private or system module a blocked module imports and fails on one
+    # neither here nor in _BUILT_ON_BUT_HARMLESS.
+    "nt", "posix", "_io", "_winapi", "_posixsubprocess", "msvcrt", "winreg", "_ctypes",
+    "_cffi_backend", "_imp", "_frozen_importlib", "_frozen_importlib_external", "zipimport",
+    "_pickle", "_sqlite3", "_multiprocessing", "_posixshmem", "_socket", "_ssl",
+    "_xxsubinterpreters", "_xxinterpchannels", "_interpreters", "_testcapi",
+    "_testinternalcapi",
+    # Shipped modules that write files or start programs through C with no
+    # audit event (Tcl's open and exec, an MSI database), and the one that
+    # opens a file by a pipe's door (the guard holds its own copy).
+    "tkinter", "_tkinter", "_msi", "_overlapped",
+    # The path modules and glob hand out ``os`` itself (``glob.os.system``).
+    "posixpath", "ntpath", "genericpath", "glob",
 })
+
+#: Private or system modules a blocked module imports that are no escape, and
+#: why: the gate over the blocklist reads this register.
+_BUILT_ON_BUT_HARMLESS: dict[str, str] = {
+    "_collections_abc": "abstract container classes",
+    "_weakrefset": "a set of weak references",
+    "__future__": "compiler flags",
+    "_typeshed": "type hints, never imported at run time",
+    "_compat_pickle": "tables of old module names",
+    "_warnings": "the warnings machinery",
+    "_thread": "threads and locks: no file, process or native call",
+    "_dummy_thread": "a stand-in for _thread",
+    "_scproxy": "reads the proxy settings of macOS",
+}
 
 #: The network modules of the blocklist: importable by a snippet whose person
 #: the admin allowed the network (Spaces S4-05b), which only ever runs in a
@@ -97,11 +128,20 @@ _NETWORK_IMPORT_ROOTS: frozenset[str] = frozenset({
     "socket", "ssl", "select", "selectors",
     "http", "urllib", "urllib3", "requests", "httpx", "aiohttp",
     "ftplib", "smtplib", "poplib", "imaplib", "telnetlib", "xmlrpc",
+    "_socket", "_ssl",
 })
 
 
-def _blocked_roots(network: bool) -> frozenset[str]:
-    return _BLOCKED_IMPORT_ROOTS - _NETWORK_IMPORT_ROOTS if network else _BLOCKED_IMPORT_ROOTS
+#: What a snippet held to a container may import that the host's runner
+#: blocks: ``glob`` hands out ``os``, an escape on the host only; in a
+#: container the host's install is out of reach, and it is how a person's
+#: code lists its workspace.
+_CONTAINER_IMPORT_ROOTS: frozenset[str] = frozenset({"glob"})
+
+
+def _blocked_roots(network: bool, container: bool = False) -> frozenset[str]:
+    blocked = _BLOCKED_IMPORT_ROOTS - _NETWORK_IMPORT_ROOTS if network else _BLOCKED_IMPORT_ROOTS
+    return blocked - _CONTAINER_IMPORT_ROOTS if container else blocked
 
 
 #: Builtins the snippet may not call itself: the import blocklist is worthless
@@ -126,6 +166,18 @@ _BLOCKED_BUILTINS: tuple[str, ...] = ("exec", "eval", "compile", "breakpoint")
 # the snippet that writes `import os` or `exec(...)` itself, and that is
 # still refused.
 _SANDBOX_RUNNER = '''\
+{guard}
+# The output is read as UTF-8 (_format_output). Run with -I, the child
+# ignores PYTHONIOENCODING and wrote the console's code page: a refusal's
+# Arabic, and a snippet's own non-ASCII output, came back as escapes.
+import sys as _sys_io
+for _stream in (_sys_io.stdout, _sys_io.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    except (AttributeError, ValueError):
+        pass
+del _sys_io, _stream
+
 # Auto-injected by kazma code_exec: the snippet runs with its own builtins.
 import builtins as _b
 
@@ -162,21 +214,26 @@ exec(_snippet_code, _snippet_globals)
 '''
 
 
-def _build_sandbox_script(code: str, *, network: bool = False) -> str:
+def _build_sandbox_script(code: str, *, network: bool = False, guard: str = "",
+                          container: bool = False) -> str:
     """The file ``python_exec`` runs: the runner with *code* embedded.
     *network*: the person's code may use the network (Spaces S4-05b), so the
-    network modules are not blocked.
+    network modules are not blocked. *guard*: the install guard's boot
+    (``safety/install_guard_boot``), first thing, for a run on the host.
+    *container*: the run is held to a container (:data:`_CONTAINER_IMPORT_ROOTS`).
 
     Tracebacks name ``snippet.py`` with the snippet's own line numbers.
     """
     return _SANDBOX_RUNNER.format(
-        blocked=sorted(_blocked_roots(network)),
+        guard=guard,
+        blocked=sorted(_blocked_roots(network, container)),
         blocked_calls=_BLOCKED_BUILTINS,
         source=code,
     )
 
 
-def sandbox_refusal(code: str, *, network: bool | None = None) -> str | None:
+def sandbox_refusal(code: str, *, network: bool | None = None,
+                    container: bool | None = None) -> str | None:
     """Why the sandbox would refuse *code*, or None. *network*: whether the
     person's code may use the network (Spaces S4-05b; None reads it for the
     work running now -- the identity store, so off the loop).
@@ -194,11 +251,14 @@ def sandbox_refusal(code: str, *, network: bool | None = None) -> str | None:
         tree = ast.parse(code)
     except SyntaxError:
         return None  # the run reports the syntax error itself
-    if network is None:
+    if network is None or container is None:
         from kazma_core.spaces.member_code import code_rule
 
-        network = code_rule().network
-    blocked = _blocked_roots(network)
+        rule = code_rule()
+        network = rule.network if network is None else network
+        if container is None:
+            container = rule.container_only or use_docker_jail()
+    blocked = _blocked_roots(network, container)
     imports: list[str] = []
     calls: list[str] = []
     for node in ast.walk(tree):
@@ -652,6 +712,11 @@ async def _run_local_subprocess(code_file: Path, tmp_dir: str, timeout: int) -> 
         "LANG": os.environ.get("LANG", "C.UTF-8"),
         "PYTHONIOENCODING": "utf-8",
         "PYTHONDONTWRITEBYTECODE": "1",
+        # One thread for numpy's BLAS: under the 512 MB job limit OpenBLAS's
+        # per-thread buffers failed ("OpenBLAS error: Memory allocation").
+        "OPENBLAS_NUM_THREADS": "1",
+        "OMP_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
     }
     if sys.platform == "win32":
         # Windows' own variables: without them a program expands
@@ -953,16 +1018,33 @@ PYTHON_EXEC_DESCRIPTION = (
 
 
 async def _refuse_host_install_write(code: str) -> None:
-    """Refuse, before a snippet runs on this machine, one that writes a file
-    and names a path in Kazma's own install (``safety/install_edits``, live
-    2026-12-01). A container mounts the workspace read-only and E2B is
-    elsewhere: each is its own boundary, so only the host run asks."""
+    """Refuse, before a snippet runs on this machine, one that does more
+    than read a path in Kazma's own install (``safety/install_edits``, live
+    2026-12-01; ``safety/python_writes``). A container mounts the workspace
+    read-only and E2B is elsewhere: each is its own boundary, so only the
+    host run asks."""
     from kazma_core.agent.tool_refusal import RefusedBeforeEffect
     from kazma_core.safety.install_edits import python_exec_install_refusal
 
     refused = await asyncio.to_thread(python_exec_install_refusal, code)
     if refused:
         raise RefusedBeforeEffect(refused)
+
+
+async def _run_on_host(code: str, code_file: Path, tmp_dir: str, timeout: int) -> str:
+    """Run *code* on this machine: refused first when its text does more than
+    read a path in Kazma's install, then run with the install guard in its
+    process (``safety/install_guard``, strict: what the text cannot see -- a
+    path built at runtime, a process, a native call -- is refused as it
+    happens; review of the install block's follow-ups, H4)."""
+    from kazma_core.safety.install_guard_boot import guard_bootstrap, guard_spec
+
+    await _refuse_host_install_write(code)
+    spec = await asyncio.to_thread(guard_spec, tool="python_exec", strict=True)
+    boot = await asyncio.to_thread(guard_bootstrap, spec)
+    await asyncio.to_thread(code_file.write_text, _build_sandbox_script(code, guard=boot),
+                            encoding="utf-8")
+    return await _run_local_subprocess(code_file, tmp_dir, timeout)
 
 
 async def python_exec(code: str, timeout: int = DEFAULT_TIMEOUT) -> str:
@@ -1041,7 +1123,10 @@ async def python_exec(code: str, timeout: int = DEFAULT_TIMEOUT) -> str:
     try:
         # The runner with the snippet embedded (its blocklist applies inside
         # Docker too, where it is belt-and-braces).
-        await asyncio.to_thread(code_file.write_text, _build_sandbox_script(code, network=network),
+        # Built for the container; a fall-back to the host builds its own,
+        # with the host's list and the install guard.
+        await asyncio.to_thread(code_file.write_text,
+                                _build_sandbox_script(code, network=network, container=True),
                                 encoding="utf-8")
         no_local = await asyncio.to_thread(local_exec_forbidden)
 
@@ -1055,8 +1140,7 @@ async def python_exec(code: str, timeout: int = DEFAULT_TIMEOUT) -> str:
                 logger.warning(
                     "[code_exec] Docker jail unavailable (%s) — local fallback", exc
                 )
-                await _refuse_host_install_write(code)
-                local = await _run_local_subprocess(code_file, tmp_dir, timeout)
+                local = await _run_on_host(code, code_file, tmp_dir, timeout)
                 return f"[sandbox: local-fallback reason={exc}]\n{local}"
 
         if no_local:
@@ -1066,8 +1150,7 @@ async def python_exec(code: str, timeout: int = DEFAULT_TIMEOUT) -> str:
                 "but Docker is unavailable. Host-local python_exec is disabled."
             )
 
-        await _refuse_host_install_write(code)
-        return await _run_local_subprocess(code_file, tmp_dir, timeout)
+        return await _run_on_host(code, code_file, tmp_dir, timeout)
 
     finally:
         try:
