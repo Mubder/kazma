@@ -2965,6 +2965,39 @@ textarea {
 }
 .message-meta { font-size: 0.75rem; color: var(--text-tertiary); margin-top: var(--sp-1); }
 
+/* A person's bubble, layout A (owner, 10 Dec): the avatar sits at the
+   bubble's foot with a small time under it; Edit, Copy and Regenerate show
+   on hover (always on a touch screen) and the full date on hover over the
+   time (its title). The content box is "display: contents" so the bubble,
+   the time and the actions are cells of one grid with the avatar; the grid
+   mirrors itself in Arabic. Before, "You · time" sat above the bubble with
+   the avatar pinned to its top. */
+.message.message-user {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "avatar text" "meta actions";
+  column-gap: var(--sp-3);
+  row-gap: 2px;
+  align-items: end;
+}
+.message.message-user > .message-content { display: contents; }
+.message.message-user > .message-avatar { grid-area: avatar; align-self: end; justify-self: center; }
+.message.message-user .message-text { grid-area: text; min-width: 0; }
+.message.message-user .message-meta {
+  grid-area: meta;
+  justify-self: center;
+  align-self: start;
+  margin: 0;
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+.message.message-user .message-actions { grid-area: actions; align-self: start; margin-top: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .message.message-user .message-actions { opacity: 0; transition: opacity var(--transition-fast); }
+  .message.message-user:hover .message-actions,
+  .message.message-user:focus-within .message-actions { opacity: 1; }
+}
+
 /* ── Markdown content inside assistant messages (rendered by KS.markdown) ── */
 .message-text > :first-child { margin-top: 0; }
 .message-text > :last-child { margin-bottom: 0; }
@@ -8471,15 +8504,13 @@ html[data-person-colours="on"] .message { flex-direction: row; }
 html[data-person-colours="on"] .message.message-own { flex-direction: row-reverse; }
 /* The column aligns the bubble, so a bubble whose own text runs the other
    way still stands on its side; its tag line comes first. */
-html[data-person-colours="on"] .message-user .message-content {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
+html[data-person-colours="on"] .message-user .message-text { max-inline-size: 85%; justify-self: start; }
+html[data-person-colours="on"] .message.message-user.message-own {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "text avatar" "actions meta";
 }
-html[data-person-colours="on"] .message-user.message-own .message-content { align-items: flex-end; }
-html[data-person-colours="on"] .message-user .message-meta { order: -1; margin-block-start: 0; }
-html[data-person-colours="on"] .message-user .message-text { max-inline-size: 85%; }
+html[data-person-colours="on"] .message-user.message-own .message-text,
+html[data-person-colours="on"] .message-user.message-own .message-actions { justify-self: end; }
 
 /* (c) A person's message: an outline in their colour on the page's own
    ground, in the normal ink; the avatar is ringed in it, with its initial. */

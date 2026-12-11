@@ -3716,6 +3716,17 @@
   }
 
   // ── Timestamps ────────────────────────────────────────
+  // The whole date and time, shown when the pointer rests on a message's
+  // time (the owner's bubble layout A, 10 Dec): the line itself keeps only
+  // the short time.
+  function fullMsgDate(iso) {
+    var d = iso ? new Date(iso) : null;
+    if (!d || isNaN(d.getTime())) return '';
+    var opts = { dateStyle: 'full', timeStyle: 'short' };
+    if (window.KazmaFormat && window.KazmaFormat.dateTime) return window.KazmaFormat.dateTime(d, opts);
+    try { return new Intl.DateTimeFormat(window.KAZMA_LANG || 'en', opts).format(d); } catch (e) { return d.toString(); }
+  }
+
   function formatMsgTime(isoOrDate) {
     var d;
     try {
@@ -5519,7 +5530,8 @@
         '<div class="message-meta" data-ts="' + escapeHtml(iso) + '">' +
           _authorMetaHtml(authorName) +
           (attachmentName ? '\uD83D\uDCCE ' + escapeHtml(attachmentName) + ' \u00B7 ' : '') +
-          '<time datetime="' + escapeHtml(iso) + '">' + escapeHtml(when) + '</time>' +
+          '<time datetime="' + escapeHtml(iso) + '" title="' + escapeHtml(fullMsgDate(iso)) + '">' +
+            escapeHtml(when) + '</time>' +
         '</div>' +
       '</div>';
     _paintMetaTail(wrapper.querySelector('.message-meta'), {

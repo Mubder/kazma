@@ -126,7 +126,16 @@
         wrapper.classList.toggle('message-other', !own);
         var doc = wrapper.ownerDocument;
         var metaEl = wrapper.querySelector('.message-meta');
-        if (own && metaEl && !metaEl.querySelector('.message-author') && doc) {
+        // A name shows only in a shared space (the owner's bubble layout A,
+        // 10 Dec): alone in a space, "You" says nothing.
+        var shared = state.members.length > 1;
+        var youTag = metaEl ? metaEl.querySelector('.message-author-you') : null;
+        if (youTag && !shared) {
+            var youSep = youTag.nextSibling;
+            if (youSep && youSep.classList && youSep.classList.contains('message-author-sep')) youSep.remove();
+            youTag.remove();
+        }
+        if (own && shared && metaEl && !metaEl.querySelector('.message-author') && doc) {
             var tag = doc.createElement('span');
             tag.className = 'message-author message-author-you';
             tag.textContent = word('colours.you', 'You');

@@ -123,6 +123,9 @@ def _theme(page, theme: str) -> None:
 def _assert_buttons(page, root: str, lang: str, buttons) -> None:
     row = page.locator(f"{root} .message-actions")
     assert row.count() == 1
+    # A person's own buttons show on hover (bubble layout A, 10 Dec).
+    page.locator(f"{root} .message-text").first.hover()
+    page.wait_for_timeout(250)
     for kind, tone, icon, sel in buttons:
         btn = row.locator(sel)
         assert btn.count() == 1, kind

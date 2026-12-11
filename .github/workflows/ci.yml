@@ -1113,7 +1113,10 @@ jobs:
             # page's direction; one search and one New Chat.
             tests/e2e/test_memory_row_browser.py \
             tests/e2e/test_nav_arrange_accent_browser.py \
-            tests/e2e/test_one_search_browser.py
+            tests/e2e/test_one_search_browser.py \
+            # A person's bubble, layout A: the avatar at its foot, the time
+            # under it, the buttons on hover, the full date on the time.
+            tests/e2e/test_bubble_layout_browser.py
           )
           python scripts/ci_shards.py e2e --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
             --durations-json "$RUNNER_TEMP/test-durations.json" "${files[@]}"
