@@ -32,6 +32,7 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -206,10 +207,26 @@ def _vault_key(alias: str, field: str) -> str:
 
 
 def _vault_put(alias: str, field: str, value: str) -> None:
-    from kazma_skills.native.email_manager.credentials import vault_store
+    """Keep one secret of *alias*, noting what it replaced: written for the
+    account's row, it is put back as it was when the row is not kept
+    (``secret_with_row``; outside such a block the vault is the record)."""
+    from kazma_core.security.secret_with_row import note_secret_written
 
-    if value:
-        vault_store(_vault_key(alias, field), value, category="email")  # raises VaultWriteFailed
+    from kazma_skills.native.email_manager.credentials import vault_delete, vault_store
+
+    if not value:
+        return
+    name = _vault_key(alias, field)
+    before = account_secret(alias, field)
+    vault_store(name, value, category="email")  # raises VaultWriteFailed
+
+    def put_back() -> None:
+        if before:
+            vault_store(name, before, category="email")
+        else:
+            vault_delete(name)
+
+    note_secret_written(name, put_back)
 
 
 def account_secret(alias: str, field: str) -> str:
@@ -325,6 +342,22 @@ def _known_accounts_sentence() -> str:
 # ── adding and removing ──────────────────────────────────────────────────
 
 
+def _keep_with_the_row(row: dict[str, Any], keep_secrets: Callable[[], None]) -> None:
+    """Keep an account's secrets and its row together, or neither: the
+    secrets first (a row that shows the account always has them), then the
+    row; a row that is not saved -- refused (a server name typed as a
+    ``vault://`` pointer), the store away -- puts every secret back as it
+    was (``secret_with_row``, 2026-12). Before, the password of a refused
+    account stayed in the vault under a name no row listed: Settings could
+    neither show it nor remove it."""
+    from kazma_core.security.secret_with_row import secrets_follow_the_row
+
+    with secrets_follow_the_row() as kept:
+        keep_secrets()
+        _upsert(row)
+        kept.kept()
+
+
 def _refuse_duplicate(alias: str, address: str) -> None:
     owner = _address_owner(address)
     if owner and owner != f"account:{alias}":
@@ -347,7 +380,6 @@ def upsert_oauth_account(
     if address:
         _refuse_duplicate(alias, address)
     previous = stored_account(alias) or {}
-    _keep_tokens(alias, access, refresh, scopes)
     row = {
         "alias": alias,
         "type": kind,
@@ -357,7 +389,7 @@ def upsert_oauth_account(
         "added_at": previous.get("added_at") or int(time.time()),
         "updated_at": int(time.time()),
     }
-    _upsert(row)
+    _keep_with_the_row(row, lambda: _keep_tokens(alias, access, refresh, scopes))
     logger.info("[email.accounts] %s account %s signed in (%s)", kind, alias, address or "no address")
     return row
 
@@ -376,7 +408,6 @@ def add_password_account(alias: str, kind: str, address: str, password: str, **h
         raise ValueError("Enter the account's password (an app password for Gmail).")
     _refuse_duplicate(alias, address)
     previous = stored_account(alias) or {}
-    _vault_put(alias, "password", password.strip())
     row = {
         "alias": alias,
         "type": kind,
@@ -390,7 +421,7 @@ def add_password_account(alias: str, kind: str, address: str, password: str, **h
         value = hosts.get(field)
         if value not in (None, ""):
             row[field] = str(value).strip()
-    _upsert(row)
+    _keep_with_the_row(row, lambda: _vault_put(alias, "password", password.strip()))
     logger.info("[email.accounts] %s account %s added with a password (%s)", kind, alias, address)
     return row
 

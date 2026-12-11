@@ -44,7 +44,7 @@ from kazma_core.security.boot_guard import WEAK_SECRET_CHARS, env_flag
 from kazma_core.security.secret_compare import same_secret
 
 from kazma_ui.documentation import PUBLIC_GUIDE_PATHS
-from kazma_ui.request_path import ambiguous_path_response, judged_path, path_is_ambiguous
+from kazma_ui.request_path import ambiguous_path_response, judged_path, method_not_served, path_is_ambiguous
 
 logger = logging.getLogger(__name__)
 
@@ -1965,7 +1965,9 @@ def create_auth_middleware(
             # only an admin may do -- MCP servers (a command on the host),
             # settings, API tokens -- needs a real admin credential (security
             # audit 2026-11-10: demo mode left them open to every visitor).
-            if not await _demo_visitor_may(request, path, expected):
+            # A method no route takes here is the router's 405, as for any
+            # role (method_not_served, 2026-12).
+            if not method_not_served(request) and not await _demo_visitor_may(request, path, expected):
                 return Response(
                     content='{"detail":"Not available in the demo"}',
                     status_code=403,
@@ -2065,13 +2067,19 @@ def create_auth_middleware(
         _is_secret = bool(provided) and verify_secret(provided, expected)
         if _multi_user or not _is_secret:
             try:
-                principal = await asyncio.to_thread(get_request_principal, request)
-                # Shared-secret and admin still full access: principal_allows,
-                # the one role rule (the Spaces matrix's cases apply it too).
-                refused = _role_refusal(principal, path, request.method,
-                                        page=_answers_with_page(request))
-                if refused is not None:
-                    return refused
+                # A method no route takes at this path is the router's 405,
+                # the same for every role, and no handler runs: the role is
+                # not what refuses it (2026-12; a member's GET on an install
+                # route that takes POST was "Forbidden for your role" where an
+                # admin's was 405).
+                if not method_not_served(request):
+                    principal = await asyncio.to_thread(get_request_principal, request)
+                    # Shared-secret and admin still full access: principal_allows,
+                    # the one role rule (the Spaces matrix's cases apply it too).
+                    refused = _role_refusal(principal, path, request.method,
+                                            page=_answers_with_page(request))
+                    if refused is not None:
+                        return refused
             except Exception as exc:
                 logger.warning("[RBAC] check failed — denying: %s", exc)
                 return Response(
@@ -2379,7 +2387,10 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
         # Reset whatever a page's rules set below (Spaces, 2026-12-05).
         member_token = _PAGE_MEMBER_SPACES.set(())
         try:
-            if spaces_enforced():
+            # A method no route takes at this path is the router's 405 for
+            # every person, as in the sign-in gate (method_not_served,
+            # 2026-12): a space's rules are about the routes it has.
+            if spaces_enforced() and not method_not_served(request):
                 # Host pages and routes exist only where the space may have
                 # Development (Spaces S1-20), and a feature's pages and routes
                 # only for a person who has it (S2-11); a page drawn here
