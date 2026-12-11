@@ -782,7 +782,7 @@ def _python_child(program, argv, env, k, c, e, f):  # type: ignore[no-untyped-de
      registry_writes, strict_events, native_bridges, guarded_env, write_flags,
      directory_flags, write_access, write_dispositions, delete_on_close, strict, own_ids,
      write_names, link_events, own_name, guard_events, launch_frames, loader_ids,
-     loader_globals, x_options, native_reads, os_holds_writes) = e
+     loader_globals, x_options, native_reads, os_holds_writes, loader_start) = e
     text_of, resolve, command_words = f[0], f[1], f[7]
     if not site_folder:
         return False
@@ -815,7 +815,7 @@ def _options_refused(words, k, e):  # type: ignore[no-untyped-def]
      registry_writes, strict_events, native_bridges, guarded_env, write_flags,
      directory_flags, write_access, write_dispositions, delete_on_close, strict, own_ids,
      write_names, link_events, own_name, guard_events, launch_frames, loader_ids,
-     loader_globals, x_options, native_reads, os_holds_writes) = e
+     loader_globals, x_options, native_reads, os_holds_writes, loader_start) = e
     index = 1
     while index < length(words):
         word = words[index]
@@ -859,7 +859,8 @@ def _environment_allowed(env, k, c, e, f):  # type: ignore[no-untyped-def]
     """Whether a child's environment carries the guard: this process's
     (None), or one whose only PYTHONPATH entry is the guard's folder, with
     PYTHONNOUSERSITE, no other start-up variable that reads a file, no
-    loader variable and no virtual environment of its own."""
+    loader variable but as this process started with it, and no virtual
+    environment of its own."""
     (ty, issub, ident, t_str, t_bytes, t_int, str_str, every, int_int, os_error, perm_error,
      imp_error, length, attr_error, value_error, frame_type, thread_count) = k
     (windows, roots, checkout, entries, volumes, shares, system_root, hosts, fsenc, fserr,
@@ -869,7 +870,7 @@ def _environment_allowed(env, k, c, e, f):  # type: ignore[no-untyped-def]
      registry_writes, strict_events, native_bridges, guarded_env, write_flags,
      directory_flags, write_access, write_dispositions, delete_on_close, strict, own_ids,
      write_names, link_events, own_name, guard_events, launch_frames, loader_ids,
-     loader_globals, x_options, native_reads, os_holds_writes) = e
+     loader_globals, x_options, native_reads, os_holds_writes, loader_start) = e
     text_of, resolve = f[0], f[1]
     if env is None:
         return True
@@ -897,7 +898,10 @@ def _environment_allowed(env, k, c, e, f):  # type: ignore[no-untyped-def]
             if text == "" or resolve(text, k, c) not in interpreters:
                 return False
         elif upper.startswith("LD_") or upper.startswith("DYLD_"):
-            return False
+            # Only as this process started with it (a runner's Python sets
+            # LD_LIBRARY_PATH): one added or changed loads another library.
+            if (upper, text) not in loader_start:
+                return False
         elif upper == "PYTHONPATH":
             for part in text.split(";" if windows else ":"):
                 if part == "" or resolve(part, k, c) != site_folder:
@@ -925,7 +929,7 @@ def _change_refused(event, args, k, c, e, f):  # type: ignore[no-untyped-def]
      registry_writes, strict_events, native_bridges, guarded_env, write_flags,
      directory_flags, write_access, write_dispositions, delete_on_close, strict, own_ids,
      write_names, link_events, own_name, guard_events, launch_frames, loader_ids,
-     loader_globals, x_options, native_reads, os_holds_writes) = e
+     loader_globals, x_options, native_reads, os_holds_writes, loader_start) = e
     where, is_code, holds_code = f[2], f[3], f[4]
     if event == "open":
         flags = args[2] if length(args) > 2 and ty(args[2]) is t_int else 0
@@ -1088,7 +1092,7 @@ def _state_refused(event, args, k, c, e, f):  # type: ignore[no-untyped-def]
      registry_writes, strict_events, native_bridges, guarded_env, write_flags,
      directory_flags, write_access, write_dispositions, delete_on_close, strict, own_ids,
      write_names, link_events, own_name, guard_events, launch_frames, loader_ids,
-     loader_globals, x_options, native_reads, os_holds_writes) = e
+     loader_globals, x_options, native_reads, os_holds_writes, loader_start) = e
     if event == "os.chdir":
         if thread_count() > 0:
             if strict:
@@ -1123,7 +1127,7 @@ def _start_allowed(event, args, k, c, e, f):  # type: ignore[no-untyped-def]
      registry_writes, strict_events, native_bridges, guarded_env, write_flags,
      directory_flags, write_access, write_dispositions, delete_on_close, strict, own_ids,
      write_names, link_events, own_name, guard_events, launch_frames, loader_ids,
-     loader_globals, x_options, native_reads, os_holds_writes) = e
+     loader_globals, x_options, native_reads, os_holds_writes, loader_start) = e
     python_child = f[5]
     if event == "_winapi.CreateProcess":
         caller = getframe(2)  # this function, the hook, then the call's own frame
@@ -1165,7 +1169,7 @@ def _hook(event, args, k, c, e, f):  # type: ignore[no-untyped-def]
      registry_writes, strict_events, native_bridges, guarded_env, write_flags,
      directory_flags, write_access, write_dispositions, delete_on_close, strict, own_ids,
      write_names, link_events, own_name, guard_events, launch_frames, loader_ids,
-     loader_globals, x_options, native_reads, os_holds_writes) = e
+     loader_globals, x_options, native_reads, os_holds_writes, loader_start) = e
     change_refused = f[6]
     why = ""
     if event == "open" or event == "_winapi.CreateFile" or event in write_names:
@@ -1460,6 +1464,11 @@ def _build(spec: dict) -> tuple:
         frozenset(WRITE_EVENTS), LINK_EVENTS, _OWN_NAME, GUARD_EVENTS, launch_frames,
         frozenset(id(fn) for fn in loaders), id(scope), _X_OPTIONS, _native_reads(),
         _process_is_low(),
+        # The loader variables this process started with: a child handed the
+        # same values loads as this process does (none can be changed here:
+        # os.putenv refuses their names).
+        frozenset((name.upper(), value) for name, value in os.environ.items()
+                  if name.upper().startswith(("LD_", "DYLD_"))),
     )
     hook.__defaults__ = (k, c, e, f)
     return hook, k, c, e, f, loaders
