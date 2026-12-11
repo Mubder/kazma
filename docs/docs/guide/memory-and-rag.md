@@ -604,6 +604,28 @@ You decide what Kazma keeps:
   to one message for certain (the chat was deleted or edited, the same
   message and file were sent twice) is left as it is, and the sweep's log
   counts it with the reason; forget it from the Memory page like any other.
+- **What older forgets missed, before December 2026.** Until every turn had
+  its own id, a turn was named by its place in the chat, and the chat could
+  count one turn two ways (after a long chat was trimmed, a "continue", or a
+  message that was only a file). Three things followed, and a one-time
+  maintenance sweep ("memory old turn damage") goes through each:
+  - a turn you forgot could come back from the chat's history: it is
+    forgotten again wherever the records show you forgot it after you said
+    it -- a question you asked twice and forgot once keeps the other ask;
+  - what a chat said while "Don't remember this chat" was on came back when
+    you let the chat back in: it is forgotten again where the records show
+    the chat was kept out when it was said;
+  - forgetting one turn could empty the facts of another turn of the chat.
+    What they said is gone and is not made up; the sweep counts them and
+    lists them in its log. One setting lets Kazma read those turns again to
+    learn their facts anew: `relearn_emptied_facts: true` under `memory:` /
+    `v2:` in `kazma.yaml` (the stored setting
+    `memory.v2.relearn_emptied_facts`). It is off by default, and each turn
+    read again is one model call.
+  Whatever it cannot prove -- a keep-out from before Kazma kept records of
+  them, a forget that could have been either of two turns, or a turn whose
+  forget would also reach another turn's facts -- it leaves as it is and lists
+  in its log; forget it from the Memory page like any other.
 - **Ask in chat.** "Forget my codeword" ends the fact and forgets the part of
   the conversation it came from, as **Forget** on the Memory page does --
   otherwise recall would find that turn and the next turn would learn the

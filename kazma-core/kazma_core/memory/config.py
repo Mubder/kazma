@@ -16,6 +16,7 @@ from typing import Any
 
 __all__ = [
     "DEFAULT_MEMORY_CFG",
+    "RELEARN_EMPTIED_FACTS_KEY",
     "memory_auto_store_enabled",
     "memory_auto_store_mode",
     "memory_enabled",
@@ -125,6 +126,12 @@ DEFAULT_MEMORY_CFG: dict[str, Any] = {
         "summaries_max_per_week": 24,
         # Entity resolution (§5.2 micro-consolidation)
         "entity_vector_merge_threshold": 0.12,
+        # The "memory old turn damage" sweep counts facts another turn's
+        # forget emptied by number while their own turn is remembered
+        # (memory/old_turn_damage.py). On, it queues that turn's deep fact
+        # pass again, a few a pass: one model call each. Off unless the owner
+        # turns it on.
+        "relearn_emptied_facts": False,
     },
 }
 
@@ -215,6 +222,7 @@ def _read_store_overlay() -> dict[str, Any]:
             "extraction_every_n_turns",
             "skip_llm_if_heuristic_extracted",
             "entity_vector_merge_threshold",
+            "relearn_emptied_facts",
         ):
             val = store.get(f"memory.v2.{sub}")
             if val is not None:
@@ -281,6 +289,7 @@ def _coerce(cfg: dict[str, Any]) -> dict[str, Any]:
 _V2_BOOL_KEYS = (
     "use_new_stack",
     "skip_llm_if_heuristic_extracted",
+    "relearn_emptied_facts",
     "access_bump_enabled",
     "explain_recall",
     "merge_knowledge_into_chat",
@@ -422,6 +431,11 @@ def memory_auto_store_mode(cfg: dict[str, Any] | None = None) -> str:
 
 #: The setting that chooses the isolation mode (validated in settings_validation).
 TENANT_MODE_KEY = "memory.tenant_mode"
+
+#: The switch that lets the "memory old turn damage" sweep queue a turn's
+#: deep fact pass again when another turn's forget emptied its facts
+#: (``memory/old_turn_damage.py``; validated in settings_validation). Off.
+RELEARN_EMPTIED_FACTS_KEY = "memory.v2.relearn_emptied_facts"
 
 
 def memory_tenant_mode(cfg: dict[str, Any] | None = None) -> str:

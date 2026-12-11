@@ -83,7 +83,7 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     from kazma_core.cron.settings import FIRE_WITHOUT_HITL_KEY, SETTING_BOUNDS
     from kazma_core.documents.config import OCR_ENGINE_KEY
     from kazma_core.lifecycle_notifier import EVENTS_KEY
-    from kazma_core.memory.config import TENANT_MODE_KEY
+    from kazma_core.memory.config import RELEARN_EMPTIED_FACTS_KEY, TENANT_MODE_KEY
     from kazma_core.memory.embedder import API_KEY_ENV_KEY
     from kazma_core.model_details import OVERRIDES_KEY as MODEL_DETAILS_KEY
     from kazma_core.model_details import RETIRED_PRICES_KEY
@@ -144,6 +144,9 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
                              ENGINE_KEY,
                              "notifications.ops.channels", "guard.telegram.chat_id",
                              "agent.language", "agent.max_iterations",
+                             # The old turn damage sweep's re-learning switch,
+                             # 2026-12-11: anything but a yes or no.
+                             RELEARN_EMPTIED_FACTS_KEY,
                              # Where problem reports go and A2A's switch, 2026-11-14: an
                              # address that is not https, a switch that is not a yes or no.
                              "support.report_url", "a2a.enabled",

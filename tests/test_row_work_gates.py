@@ -120,6 +120,9 @@ INSTALL: dict[str, str] = {
         "each turn is written as its own",
     "kazma-core/kazma_core/memory/text_fill.py::run_text_fill_pass":
         "reads every space's chats that still hold a cut turn whole; each row is its own",
+    "kazma-core/kazma_core/memory/old_turn_damage.py::run_old_damage_pass":
+        "reads every space's memories, chats and forget records for what the old forget bugs left; each "
+        "memory is decided and forgotten in its own space",
     "kazma-core/kazma_core/memory/file_turn_copies.py::run_file_copy_pass":
         "reads every space's chats and memories for the copies of an old turn with a file; each copy is "
         "decided in its own space",

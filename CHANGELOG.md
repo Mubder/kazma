@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## Memory: what older forgets missed is found, counted and, where proven, forgotten (2026-12-11)
+
+- Until every chat turn had an id, a forgotten turn was named by its number in the chat, and the live writer and turn reconcile could number one turn two ways (after a trim, a continue message, a fork, or a chat app's message that was only a file). Three kinds of damage stayed in memory after the fixes: a forgotten turn written back from the stored chat under its other number; turns said while "Don't remember this chat" was on, written back once the chat was let in again; and facts emptied because forgetting one turn took every fact of its number, another remembered turn's included.
+- A one-time maintenance sweep, "memory old turn damage", goes through each. A copy written back is forgotten again, through the normal forget (journaled, with its vector, its facts and the Postgres mirror), only when the forget ledger or the forget journal proves the person took that turn back after saying it, or that the chat was kept out when it was said. A question asked twice and forgotten once keeps the other ask; a question asked again after its forget is remembered.
+- What it cannot prove is left as it is, marked with its reason and listed in the sweep's log line ("[memory] old turn damage: ..."): a keep-out that began before Kazma journaled keep-outs, a forget that could have been either of two turns, and a copy whose forget would also reach another remembered turn of the same number (its facts, notes and lessons go by number).
+- Emptied facts are counted on the remembered turn they came from and their ids logged; their data is gone and nothing makes it up. A new switch, `memory.v2.relearn_emptied_facts` (off by default), lets the sweep queue that turn's fact pass again, a few a pass, one model call each, and never for a turn a forget by text or by a fact's id touched.
+- `old_damage_counts` reads the totals back from the memory database. The gate that no memory code reads a turn by its number alone now covers the sweep too, with the old join on the number as its negative control.
+
 ## Memory: forgetting an old turn with a file takes both of its copies (2026-12-11)
 
 - A turn with a file, said before chat turns had ids (a web text file, a web upload, a chat app's file with a caption), was written to memory twice: the live copy with the file's text and the graph's turn number, and turn reconcile's copy with the message as the chat stores it, the stored chat's number and no outside stamp. Neither had an id, so forgetting one copy took its own number alone and left the other; a turn forgotten before the one turn key left the other copy under another question hash too, recallable.
