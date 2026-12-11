@@ -1165,7 +1165,7 @@ def _hook(event, args, k, c, e, f):  # type: ignore[no-untyped-def]
      directory_flags, write_access, write_dispositions, delete_on_close, strict, own_ids,
      write_names, link_events, own_name, guard_events, launch_frames, loader_ids,
      loader_globals, x_options, native_reads, os_holds_writes) = e
-    python_child, change_refused = f[5], f[6]
+    change_refused = f[6]
     why = ""
     if event == "open" or event == "_winapi.CreateFile" or event in write_names:
         why = change_refused(event, args, k, c, e, f)
