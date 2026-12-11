@@ -552,7 +552,9 @@ def test_a_departed_askers_card_closes_their_turn(team) -> None:
     assert resumed == [], "a departed person's turn is resumed as nobody"
     [end] = written
     text = end["messages"][-1]["content"]
-    assert "reem-s205" in text and "no longer a member" in text and end["turn_failed"], text
+    # The line names her and says why (2026-12: "can no longer act", which a
+    # disabled person and a space being erased are too).
+    assert "reem-s205" in text and "can no longer act in this space" in text and end["turn_failed"], text
     assert gate == "settled"
 
 

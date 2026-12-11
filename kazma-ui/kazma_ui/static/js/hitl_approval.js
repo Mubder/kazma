@@ -162,6 +162,13 @@
       'This chat is no longer available, so your answer was not carried out and nothing was run.'));
   }
 
+  // A decision nothing ran for and the card is settled: its chat went away
+  // (`chat_gone`), or its person can no longer act in this space
+  // (`asker_left`: Kazma closed it as denied). The server's words say which.
+  function settledRefusal(status, body) {
+    return status === 409 && !!body && (body.reason === 'chat_gone' || body.reason === 'asker_left');
+  }
+
   function sayChatGone(text) {
     try {
       if (typeof window.showToast === 'function') window.showToast(text, 'warning', 8000);
@@ -365,7 +372,7 @@
           // brings the card's options back.
           return r.json().catch(function () { return {}; }).then(function (body) {
             body = body || {};
-            if (r.status === 409 && body.reason === 'chat_gone') {
+            if (settledRefusal(r.status, body)) {
               var gone = chatGoneText(body);
               if (act) act.innerHTML = '<span class="text-warning">' + linesHtml(gone) + '</span>';
               sayChatGone(gone);
@@ -441,7 +448,7 @@
         buttons.forEach(function (b) { b.disabled = false; });
         return;
       }
-      if (resp.status === 409 && body.reason === 'chat_gone') {
+      if (settledRefusal(resp.status, body)) {
         // Nothing ran and the card is settled: said here and in a toast,
         // then the card leaves with the refresh.
         var goneText = chatGoneText(body);

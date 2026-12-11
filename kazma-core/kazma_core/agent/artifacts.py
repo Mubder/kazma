@@ -228,12 +228,19 @@ class ArtifactStore:
         *,
         reviews: list[dict[str, Any]] | None = None,
         saved_turn: str = "",
+        outside: list[str] | None = None,
     ) -> dict[str, Any]:
         """Persist an enumerated set of outbound drafts; returns stable IDs.
 
         *saved_turn* names the chat turn that wrote them
         (``safety.commitment.proposals.current_turn``): a draft is never
         published in the turn that wrote it, before the user has seen it.
+
+        *outside* is the set's stamp (``memory.outside_source.note_stamp``,
+        2026-12): what the turn that wrote it had read from outside, ``[]``
+        for none. Read back (:func:`describe_proposals`), a stamped set
+        carries its tag, and a set saved with none -- before the stamp -- is
+        read as written after outside text: its provenance is not known.
 
         The proposal is one artifact row whose value is JSON:
         ``{"kind": ..., "items": [{"id": ..., "text": ...}, ...]}``.
@@ -257,6 +264,7 @@ class ArtifactStore:
             "created_at": time.time(),
             "thread_id": thread_id or "",
             **({"saved_turn": str(saved_turn)} if saved_turn else {}),
+            **({"outside": sorted({str(k) for k in outside if str(k)})} if outside is not None else {}),
         }
         self._put(
             tenant_id,
@@ -490,6 +498,7 @@ class ArtifactStore:
                     "thread_id": thread_id,
                     "items": items,
                     "unused": unused,
+                    "outside": _stamp_of(payload),
                 }
             )
         sets.sort(key=lambda s: s["created_at"], reverse=True)
@@ -539,6 +548,7 @@ class ArtifactStore:
             "items": chosen,
             "unused": sum(1 for i in every if not i["used"]),
             "total": len(every),
+            "outside": _stamp_of(payload),
         }
 
     def proposal_posted(
@@ -841,12 +851,24 @@ def _item_state(item: dict[str, Any]) -> str:
     return f"used {at}" + (f" via {via}" if via else "")
 
 
+def _stamp_of(payload: dict[str, Any]) -> list[str] | None:
+    """A saved set's stamp (``save_proposal``'s *outside*), or None for a
+    set saved before the stamp."""
+    stamp = payload.get("outside")
+    return [str(k) for k in stamp] if isinstance(stamp, list) else None
+
+
 def describe_proposals(sets: list[dict[str, Any]], *, include_used: bool) -> str:
     """Render saved proposal sets for the model: ids, state, verbatim text.
 
     Returns the plain body; the tool wraps it in the untrusted-data fence
-    (drafts can quote fetched pages and other people's tweets).
+    (drafts can quote fetched pages and other people's tweets). A set the
+    turn that wrote it stamped as having read outside text opens with its
+    tag (``memory.outside_source.note_tag``, 2026-12): the turn reading it
+    back has read outside text too. A set saved before the stamp has no
+    known provenance and is tagged the same way; a clean one is not.
     """
+    from kazma_core.memory.outside_source import note_tag
     lines: list[str] = []
     used_chars = 0
     hidden = 0
@@ -870,6 +892,11 @@ def describe_proposals(sets: list[dict[str, Any]], *, include_used: bool) -> str
                 f"{s['proposal_id']} — {s['kind']}, saved {_when(s['created_at'])}, "
                 f"{s['unused']} of {s.get('total', len(s['items']))} unused"
             )
+            stamp = s.get("outside")
+            tag = note_tag(["other"] if stamp is None else stamp,
+                           " ".join(str(i.get("text") or "") for i in items))
+            if tag:
+                head = f"{tag}\n{head}"
             lines.append(head + "\n" + "\n".join(block))
     body = "\n\n".join(lines)
     if hidden:

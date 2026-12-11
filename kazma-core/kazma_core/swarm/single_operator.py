@@ -114,7 +114,8 @@ def _metadata(task: object) -> dict:
 
 def _acts_for(space: str, asker: str | None) -> str:
     """The account work of *space* asked by *asker* acts for: the asker while
-    still a member, else the account the space's own work acts for
+    they may act there, else -- taken out, deleted, disabled, the space being
+    erased -- the account the space's own work acts for
     (``identity.work_scope``); ``""`` for a space of no install. Blocking."""
     from kazma_core.spaces.identity import AskerLeft, acting_account, work_scope
 

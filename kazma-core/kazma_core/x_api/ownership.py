@@ -50,28 +50,36 @@ def x_work_scope(tenant: str, booker: str | None = None, *,
 
     While Spaces is not enforced, the tenant alone, as before. Once it is, the
     whole scope: the space and the person the work is for -- *booker*, who
-    booked the post, while still a member, else the account the space's own
-    work acts for (``identity.work_scope``); ``NoSpaceBound`` for a tenant
-    that is no space of the install -- its work does not run; ``FeatureOff``
-    when that person no longer has X Studio (Spaces S2-11) -- its work waits,
-    nothing failed, and goes on once the feature is on again; ``ToolOff``
-    when the work is *tool*'s (a booked post's publishing is
-    ``x_schedule_post``'s) and that tool is switched off for the person
-    (S2-01) -- it waits the same way. Blocking (the identity store): async
-    callers resolve it in a thread and enter it on the loop."""
+    booked the post, while they may act there, else the account the space's
+    own work acts for (``identity.work_scope``); ``NoSpaceBound`` for a
+    tenant that is no space of the install, or for a booker who may no
+    longer act there (taken out, deleted, the space being erased; its
+    ``__cause__`` is the ``identity.AskerLeft`` that says why) -- its work
+    does not run; ``FeatureOff`` when that person no longer has X Studio
+    (Spaces S2-11), or is disabled (S2-07; its ``__cause__`` is the
+    ``identity.AskerDisabled``) -- its work waits, nothing failed, and goes
+    on once they have it again; ``ToolOff`` when the work is *tool*'s (a
+    booked post's publishing is ``x_schedule_post``'s) and that tool is
+    switched off for the person (S2-01) -- it waits the same way. Blocking
+    (the identity store): async callers resolve it in a thread and enter it
+    on the loop."""
     from kazma_core.spaces.scope import NoSpaceBound, bind_scope, spaces_enforced
     from kazma_core.tenant_context import tenant_scope
 
     if not spaces_enforced():
         return functools.partial(tenant_scope, tenant)
     from kazma_core.spaces.features import FeatureOff, ToolOff, tool_work_refusal, work_refusal
-    from kazma_core.spaces.identity import AskerLeft, work_scope
+    from kazma_core.spaces.identity import AskerDisabled, AskerLeft, work_scope
 
     try:
         found = work_scope(str(tenant or ""), booker or None)
+    except AskerDisabled as exc:
+        # Booked by a person now disabled: it waits until they are enabled
+        # (S2-07), posted as nobody meanwhile.
+        raise FeatureOff("x_studio", str(exc)) from exc
     except AskerLeft as exc:
-        # The person who booked it left the space: never posted as anyone
-        # else (the S2-12 review, finding 6). As work of no space: refused.
+        # The person who booked it may no longer act in the space: never
+        # posted, as them or as anyone else (the S2-12 review, finding 6).
         raise NoSpaceBound(f"X work of {tenant!r}: {exc}") from exc
     if found is None:
         raise NoSpaceBound(f"X work of {tenant!r}: no space of this install holds it")

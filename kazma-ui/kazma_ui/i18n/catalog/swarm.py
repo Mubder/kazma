@@ -168,6 +168,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لا يجيب عن هذا الطلب إلا من طلب المهمة التي سألت.",
         "en": "Only the person whose task asked can answer this request.",
     },
+    # A request of a task whose person can no longer act in its space (2026-12).
+    "swarm.approval.asker_left": {
+        "ar": ("لا يمكن الإجابة عن هذا الطلب: صاحب المهمة لم يعد قادرًا على العمل في هذه المساحة، "
+               "فانتهت مهمته ولا يُنفَّذ شيء مما طلبته."),
+        "en": ("This request cannot be answered: the person whose task asked can no longer act in this "
+               "space, so their task has ended and nothing it asked for runs."),
+    },
     "swarm.approval.failed": {
         "ar": "تعذّر تسجيل الإجابة. حاول مرة أخرى.",
         "en": "The answer could not be recorded. Try again.",

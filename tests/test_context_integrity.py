@@ -532,9 +532,15 @@ class TestS12ArtifactStore:
             reset_scratchpad_thread,
         )
 
+        from kazma_core.safety.outside_text_fetch import OutsideText, turn_scope
+
         tok = bind_scratchpad_thread("wt-thread")
         try:
-            out = apply_scratchpad_write("drafts", "survives restart")
+            # In a turn that read no outside text, as the tool worker binds
+            # every call: the finding is stored as written (a write outside
+            # any turn carries the unknown-provenance tag, 2026-12).
+            with turn_scope(OutsideText(), "save the drafts"):
+                out = apply_scratchpad_write("drafts", "survives restart")
             assert "Scratchpad saved" in out
         finally:
             reset_scratchpad_thread(tok)

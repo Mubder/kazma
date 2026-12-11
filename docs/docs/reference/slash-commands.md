@@ -765,8 +765,8 @@ admin-only.
 
 Reports how many facts Kazma holds for you and whether it remembers this
 chat. `/memory off` keeps this chat out of memory from now on and forgets
-what it left there; `/memory on` lets new messages back in (what was
-forgotten stays forgotten).
+what it left there; Kazma recalls no memories in it either. `/memory on`
+lets new messages back in (what was forgotten stays forgotten).
 
 `/memory changes` lists the changes to facts you told Kazma, each with a
 short id: one Kazma made from your later words, which `/memory undo <id>`

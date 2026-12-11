@@ -234,14 +234,17 @@ async def _run_self_improvement(
     Once Spaces is enforced the lessons are the task's space's, learned as
     the person the task runs for (``identity.work_scope``, as its workers
     run): kept in that space's Soul, never in the worker's prompt every space
-    shares (S1-15). A task of no space teaches nothing.
+    shares (S1-15). A task of no space teaches nothing, and neither does a
+    task of a person who may no longer act in its space (2026-12: a disabled
+    person's task called the lesson model as them, and a removed person's
+    refusal escaped this hook).
     """
     from kazma_core.spaces.scope import bind_scope, spaces_enforced
 
     if not spaces_enforced():
         await _learn_from_workers(task, worker_results, status, space=None)
         return
-    from kazma_core.spaces.identity import IdentityUnavailable, work_scope
+    from kazma_core.spaces.identity import AskerLeft, IdentityUnavailable, work_scope
     from kazma_core.swarm.single_operator import space_of_task
 
     try:
@@ -249,6 +252,9 @@ async def _run_self_improvement(
     except IdentityUnavailable:
         logger.warning("[SwarmPatterns] the task's space cannot be read; no lessons from task %s", task.id,
                        exc_info=True)
+        return
+    except AskerLeft as left:
+        logger.info("[SwarmPatterns] no lessons from task %s: %s", task.id, left)
         return
     if found is None:
         logger.info("[SwarmPatterns] task %s belongs to no space: no lessons", task.id)

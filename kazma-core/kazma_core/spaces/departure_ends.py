@@ -10,6 +10,10 @@ says each departure (``spaces.departures``: a pair that may no longer act,
 (:func:`install`, at the web app's start) and ends, for that person in that
 space (:func:`_end_their_work`):
 
+* their open approval cards, first: closed at once as denied by nobody,
+  with the reason on the card (``kazma_ui.departed_cards.close_cards_of``,
+  2026-12: a card was left for the watchdog's timeout, a long task's parked
+  for up to a day, and the admin's Approve resumed it as them);
 * their chat turns -- running, open, cut, or waiting on an approval
   (``kazma_ui.chat_runs_end.end_person_runs``: each cancelled and waited for
   with a bound, its task stopped ``asker_left`` with its child runs, its
@@ -78,7 +82,8 @@ async def _end_their_work(account: str, space: str) -> dict[str, int]:
     ended: dict[str, int] = {}
     # Bound to the space the work is in: the stores keep each thread to it.
     with bind_scope(space, account):
-        for part, end in (("chats", _chats), ("tasks", _tasks), ("swarm", _swarm), ("research", _research)):
+        for part, end in (("cards", _cards), ("chats", _chats), ("tasks", _tasks), ("swarm", _swarm),
+                          ("research", _research)):
             ended[part] = await _part(part, account, space, end)
     if any(ended.values()):
         logger.info("[spaces] %s may no longer act in %s: ended %s", account, space,
@@ -107,6 +112,14 @@ def _erasing(space: str) -> bool:
     except identity.IdentityUnavailable:
         return False
     return not isinstance(held, dict) or bool(held.get("erasing_at"))
+
+
+async def _cards(account: str, space: str) -> int:
+    try:
+        from kazma_ui.departed_cards import close_cards_of
+    except ImportError:  # no web app in this process: no card is answered here
+        return 0
+    return await close_cards_of(account, space)
 
 
 async def _chats(account: str, space: str) -> int:

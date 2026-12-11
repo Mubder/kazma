@@ -29,8 +29,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["DECISIONS", "GateDecisionUnavailable", "GateNotYours", "record_gate_decision",
-           "resolve_decision_turn"]
+__all__ = ["DECISIONS", "GateAskerLeft", "GateDecisionUnavailable", "GateNotYours", "KAZMA_DECISIONS",
+           "record_gate_decision", "resolve_decision_turn"]
 
 
 class GateDecisionUnavailable(RuntimeError):
@@ -45,12 +45,30 @@ class GateNotYours(PermissionError):
         self.code = code
         super().__init__(f"this approval is not yours to answer ({code})")
 
+
+class GateAskerLeft(GateNotYours):
+    """A person answered a card whose asker may no longer act in its space
+    (2026-12, ``spaces.approvals.resume_refusal``): carried out, the answer
+    would resume the turn as them. Nothing was recorded; Kazma closes the
+    card as denied (``kazma_ui.departed_cards``). *whose* is the card's
+    ``hitl_answerers.GateWhose``."""
+
+    def __init__(self, whose: Any = None) -> None:
+        super().__init__("asker_left")
+        self.whose = whose
+
+
 #: decision -> (transcript/journal state, registry decision)
 DECISIONS: dict[str, tuple[str, str]] = {
     "approved": ("approved", "approve"),
     "denied": ("denied", "deny"),
     "timeout": ("timeout", "deny"),
+    # Kazma closing the card of a person who may no longer act in its space
+    # (2026-12): a denial nobody pressed, never approved.
+    "departed": ("denied", "deny"),
 }
+#: The decisions that are nobody's answer: no person's rule is asked.
+KAZMA_DECISIONS = frozenset({"timeout", "departed"})
 
 
 def _resolve_turn(thread_id: str, session_id: str, turn_id: str) -> tuple[str, str]:
@@ -167,10 +185,13 @@ async def record_gate_decision(
     if iid:
         body["interrupt_id"] = iid
     tool = str(tool or body.get("tool") or "")
-    if decision != "timeout":
+    if decision not in KAZMA_DECISIONS:
         # A person's answer, from any surface -- the web card, a chat app's
         # button or command: only the people the card goes to decide it
-        # (Spaces S2-05). The watchdog's timeout is nobody's answer.
+        # (Spaces S2-05), and nobody's answer resumes the turn of an asker
+        # who may no longer act in its space (2026-12). The watchdog's
+        # timeout and Kazma's close of a departed person's card are nobody's
+        # answer.
         from kazma_ui.hitl_answerers import refusal_for_card
 
         refused, _whose = await asyncio.to_thread(refusal_for_card, thread_id, iid, body)
@@ -178,6 +199,14 @@ async def record_gate_decision(
             logger.warning("[gate-decision] %s refused for thread=%s: %s", decision,
                            str(thread_id)[:12], refused)
             raise GateNotYours(refused)
+        if _whose is not None:
+            from kazma_core.spaces.approvals import ASKER_LEFT, resume_refusal
+
+            stopped = await asyncio.to_thread(resume_refusal, _whose.space_id, _whose.asker)
+            if stopped:
+                logger.warning("[gate-decision] %s refused for thread=%s: %s", decision,
+                               str(thread_id)[:12], stopped)
+                raise GateAskerLeft(_whose) if stopped == ASKER_LEFT else GateNotYours(stopped)
 
     session_id, turn_id = await asyncio.to_thread(_resolve_turn, thread_id, session_id, turn_id)
 

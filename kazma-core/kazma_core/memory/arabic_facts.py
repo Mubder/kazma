@@ -189,6 +189,39 @@ class _Word:
         return bool(_ARABIC_LETTER.search(self.text))
 
 
+#: The marks a letter may carry, taken off with it ("بِالكويت").
+_LEADING_LETTER = re.compile(r"^.[ً-ْٰ]*")
+
+
+def _written_on(word: _Word, letter: str) -> _Word | None:
+    """What *word* names after the preposition *letter* ("ب" in, "ل" to)
+    written onto it -- "ساكن بالكويت" is "ساكن في الكويت", "انتقلت لدبي"
+    "انتقلت إلى دبي" -- by the one rule for a one-letter prefix
+    (``query_terms.without_prefix``: four letters left or a short place;
+    "بكرة" is no "كرة"); None when it names nothing so. "للرياض" is left
+    alone: "to the Riyadh" and "to London" ("للندن") are written alike.
+    2026-12: "ساكن بالكويت" filed nothing where "I live in Kuwait" filed
+    Kuwait."""
+    from kazma_core.memory.query_terms import without_prefix
+
+    rest = without_prefix(word.folded, letter)
+    if not rest or (letter == "ل" and rest.startswith("ل")):
+        return None
+    return _Word(_LEADING_LETTER.sub("", word.text, count=1), rest)
+
+
+def _after(words: list[_Word], at: int, letter: str, separate: set[str]) -> list[_Word] | None:
+    """The words after a trigger at *at* - 1 from where its preposition's
+    object begins: after a word of *separate* ("في"), or from *at* itself
+    when the preposition *letter* is written onto it; None when neither."""
+    if at >= len(words):
+        return None
+    if words[at].folded in separate:
+        return words[at + 1:]
+    held = _written_on(words[at], letter)
+    return None if held is None else [held, *words[at + 1:]]
+
+
 def _words(text: str) -> list[_Word]:
     from kazma_core.documents.arabic import fold_for_search
 
@@ -308,6 +341,9 @@ def _employer(words: list[_Word], i: int) -> str:
     """Where the user works, from the word after the verb."""
     if i >= len(words):
         return ""
+    held = _written_on(words[i], "ب") if words[i].folded not in _IN | _EMPLOYER_PREPS else None
+    if held is not None:  # "أشتغل بشركة النفط" is "أشتغل في شركة النفط"
+        words, i = [_Word("في", "في"), held, *words[i + 1:]], 0
     prep = words[i]
     if prep.folded in _IN | _EMPLOYER_PREPS or prep.text.lower() in {"at", "for"}:
         latin, _ = _latin_run(words, i + 1)
@@ -396,18 +432,18 @@ def extract_arabic_facts(text: str) -> list[dict[str, Any]]:
         nxt = words[i + 1] if i + 1 < len(words) else None
         if _is(w, _NAME_TRIGGERS):
             keep(_fact("name_is", _name(words, i + 1), "functional", 0.9, 5))
-        elif _is(w, _HOME_TRIGGERS | _SETTLE_TRIGGERS) and nxt is not None and nxt.folded in _IN:
-            keep(_fact("lives_in", _place(words, i + 2), "functional", 0.85, 4))
+        elif _is(w, _HOME_TRIGGERS | _SETTLE_TRIGGERS) and (where := _after(words, i + 1, "ب", _IN)) is not None:
+            keep(_fact("lives_in", _place(where, 0), "functional", 0.85, 4))
         elif (_is(w, _MOVE_HOME_TRIGGERS) and nxt is not None and nxt.folded in _HOME_NOUNS
               and i + 2 < len(words) and words[i + 2].folded in _TO):
             place = _place(words, i + 3)
             if place and _ARABIC_LETTER.search(place):
                 keep(_fact("lives_in", place, "functional", 0.85, 4))
-        elif _is(w, _MOVE_TRIGGERS) and nxt is not None and nxt.folded in _TO:
-            place = _place(words, i + 2)
+        elif _is(w, _MOVE_TRIGGERS) and (where := _after(words, i + 1, "ل", _TO)) is not None:
+            place = _place(where, 0)
             if place and _ARABIC_LETTER.search(place):  # "انتقلنا إلى Slack" is a tool
                 fact = _fact("lives_in", place, "functional", 0.8, 4)
-                if words[i + 2].folded not in _PLACE_HEADS:
+                if where[0].folded not in _PLACE_HEADS:
                     fact["reading"] = True  # no word says it is a place: Kazma's reading
                 keep(fact)
         elif _is(w, _WORK_TRIGGERS):

@@ -29,10 +29,14 @@ Nobody who may no longer act is asked (2026-12: a disabled account still got
 the cards and their pushes): a disabled approver or owner is skipped, and the
 admin answers when none is left; an asker who was taken out of the space or
 disabled (``identity._acts_in``) does not answer their own card -- the admin
-does, to end it.
+sees it.
 
 Answering a card for someone never makes their turn yours: the resumed turn
-runs as its asker (``kazma_ui.routes_direct.misc``), whoever pressed.
+runs as its asker (``kazma_ui.routes_direct.misc``), whoever pressed. So a
+card whose asker may no longer act in its space is answered by nobody
+(:func:`resume_refusal`, ``asker_left``; 2026-12: the admin's Approve
+resumed the turn as the departed person, every tool refused and every model
+call made): Kazma closes it as denied, and nothing of it runs.
 
 Nothing here acts unless Spaces is enforced. Blocking (the identity store):
 async callers use ``asyncio.to_thread``.
@@ -49,6 +53,7 @@ from kazma_core.spaces.scope import OWNER_SPACE_ID, bound_asker, spaces_enforced
 __all__ = [
     "APPROVERS_DECIDE",
     "APPROVERS_POLICY",
+    "ASKER_LEFT",
     "IDENTITY_UNAVAILABLE",
     "NOT_YOURS",
     "Answerers",
@@ -56,6 +61,7 @@ __all__ = [
     "approvers_now",
     "card_fields",
     "own_click_refusal",
+    "resume_refusal",
     "standing_grant_refusal",
     "tool_names",
 ]
@@ -70,6 +76,9 @@ IDENTITY_UNAVAILABLE = "identity_unavailable"
 #: The refusal code for a person whose cards go to approvers asking to skip
 #: their own cards (N4).
 APPROVERS_DECIDE = "approvers_decide"
+#: The refusal code for an answer to a card whose asker may no longer act in
+#: its space (2026-12): nobody's answer resumes it; Kazma closes it as denied.
+ASKER_LEFT = "asker_left"
 
 
 @dataclass(frozen=True)
@@ -230,6 +239,28 @@ def answer_refusal(space_id: str, asker: str | None, tools: Iterable[str] = (), 
     except IdentityUnavailable:
         return IDENTITY_UNAVAILABLE
     return None if person in found.accounts else NOT_YOURS
+
+
+def resume_refusal(space_id: str, asker: str | None) -> str | None:
+    """Why no person's answer -- Approve or Deny, the admin's included -- may
+    be carried out on a card *asker* is asked in *space_id*, or None when it
+    may: ``asker_left`` when the asker may no longer act there (taken out,
+    left, disabled, deleted, or the space being erased:
+    ``identity.asker_left``, the one rule), so answering it would resume
+    their turn as them (2026-12: the admin's Approve did, its tools refused
+    and its model calls made); ``identity_unavailable`` when the identity
+    store cannot be read (never a resume on a guess). Such a card is closed
+    by Kazma as denied (``kazma_ui.departed_cards``). None always while the
+    install does not enforce Spaces, and for a card that names no person.
+    Blocking (the identity store)."""
+    if not spaces_enforced() or not asker:
+        return None
+    from kazma_core.spaces.identity import IdentityUnavailable, asker_left
+
+    try:
+        return ASKER_LEFT if asker_left(str(space_id or "") or OWNER_SPACE_ID, str(asker)) else None
+    except IdentityUnavailable:
+        return IDENTITY_UNAVAILABLE
 
 
 def card_fields(space_id: str, asker: str | None, tools: Iterable[str] = ()) -> dict[str, Any]:

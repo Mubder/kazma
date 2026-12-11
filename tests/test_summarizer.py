@@ -291,9 +291,14 @@ class TestDeterministicTrimAndWorkingMemory:
             reset_scratchpad_thread,
         )
 
+        from kazma_core.safety.outside_text_fetch import OutsideText, turn_scope
+
         tok = bind_scratchpad_thread("t-test-sp")
         try:
-            apply_scratchpad_write("root_cause", "missing w:bidi on body")
+            # A clean turn's write, as the tool worker binds every call (a
+            # write outside any turn carries the unknown-provenance tag).
+            with turn_scope(OutsideText(), "why is the body not right to left?"):
+                apply_scratchpad_write("root_cause", "missing w:bidi on body")
             d = drain_scratchpad_writes("t-test-sp")
             assert d["root_cause"] == "missing w:bidi on body"
             assert drain_scratchpad_writes("t-test-sp") == {}

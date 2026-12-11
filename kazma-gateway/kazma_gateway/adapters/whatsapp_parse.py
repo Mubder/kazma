@@ -7,8 +7,9 @@ Two jobs, both pure (no network, no state):
   that does not match: the webhook is reachable from the internet, and the
   signature is the only proof a call came from Meta.
 * :func:`inbound_messages` -- the messages in a webhook payload, flattened
-  into :class:`WaInbound`. Status updates (sent, delivered, read) are counted,
-  never answered.
+  into :class:`WaInbound`. Status updates (sent, delivered, read, failed) are
+  counted, never answered, and read for what became of Kazma's own sends
+  (:func:`delivery_statuses`).
 
 A WhatsApp user's id (``wa_id``) is their phone number in digits, with the
 country code and no ``+``: :func:`wa_digits` turns what a person types into
@@ -25,7 +26,8 @@ from typing import Any
 
 from kazma_core.security.secret_compare import same_secret
 
-__all__ = ["WaInbound", "count_statuses", "inbound_messages", "signature_ok", "wa_digits"]
+__all__ = ["WaInbound", "WaStatus", "count_statuses", "delivery_statuses", "inbound_messages", "signature_ok",
+           "wa_digits"]
 
 #: The kinds Kazma reads; anything else is recorded as ``unsupported_type``.
 READ_KINDS = frozenset({"text", "image", "document", "audio", "interactive", "button"})
@@ -162,3 +164,44 @@ def inbound_messages(payload: Any) -> list[WaInbound]:
 def count_statuses(payload: Any) -> int:
     """How many delivery statuses (sent, delivered, read, failed) the payload holds."""
     return sum(len(v.get("statuses") or []) for v in _value_blocks(payload))
+
+
+@dataclass(frozen=True)
+class WaStatus:
+    """What WhatsApp says became of one message Kazma sent: ``sent``,
+    ``delivered``, ``read`` or ``failed`` (with Meta's error code and words)."""
+
+    message_id: str
+    recipient: str
+    status: str
+    code: int | None = None
+    message: str = ""
+
+
+def _code(value: Any) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def delivery_statuses(payload: Any) -> list[WaStatus]:
+    """Every delivery status in a webhook *payload*: the outcome of a message
+    Kazma sent (2026-12: a send Meta took can still fail here, a message past
+    the 24-hour window with error 131047)."""
+    found: list[WaStatus] = []
+    for value in _value_blocks(payload):
+        for raw in value.get("statuses") or []:
+            if not isinstance(raw, dict):
+                continue
+            errors = raw.get("errors") or []
+            first = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else {}
+            details = (first.get("error_data") or {}).get("details") if isinstance(first.get("error_data"), dict) else ""
+            found.append(WaStatus(
+                message_id=str(raw.get("id") or ""),
+                recipient=wa_digits(raw.get("recipient_id")),
+                status=str(raw.get("status") or ""),
+                code=_code(first.get("code")),
+                message=str(first.get("title") or first.get("message") or details or "")[:300],
+            ))
+    return found

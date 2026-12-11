@@ -109,7 +109,8 @@ CREATE TABLE IF NOT EXISTS task_ledgers (
     stop_gen INTEGER NOT NULL DEFAULT 0,
     constraints TEXT NOT NULL DEFAULT '{}',
     steer_inbox TEXT NOT NULL DEFAULT '[]',
-    task_created_at REAL NOT NULL DEFAULT 0
+    task_created_at REAL NOT NULL DEFAULT 0,
+    outside TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_task_ledgers_tenant ON task_ledgers(tenant_id, status);
 """
@@ -132,6 +133,7 @@ _ADDED_COLUMNS = (
     ("constraints", "TEXT NOT NULL DEFAULT '{}'"),
     ("steer_inbox", "TEXT NOT NULL DEFAULT '[]'"),
     ("task_created_at", "REAL NOT NULL DEFAULT 0"),
+    ("outside", "TEXT NOT NULL DEFAULT '[]'"),
 )
 
 
@@ -235,6 +237,11 @@ class TaskLedger:
     constraints: dict[str, Any] = field(default_factory=_default_constraints)
     steer_inbox: list[str] = field(default_factory=list)
     task_created_at: float = 0.0
+    #: What the turns that wrote the plan had read from outside
+    #: (``memory.outside_source.note_stamp``, 2026-12), kinds kept for the
+    #: record's life: shown again, the plan carries its tag
+    #: (:func:`format_ledger_block`). ``[]``: none, or a record from before.
+    outside: list[str] = field(default_factory=list)
     #: The row as this copy read it (``None`` for a ledger made in code):
     #: :meth:`TaskLedgerStore.save` writes the copy back only while the row
     #: still has this ``stop_gen`` and was not stopped since.
@@ -366,6 +373,12 @@ class TaskLedger:
         self.child_runs.append(item)
         self.touch()
 
+    def stamp(self, kinds: list[str] | tuple[str, ...]) -> None:
+        """Keep what the turn writing the plan had read from outside
+        (``memory.outside_source.note_stamp``): added to what earlier
+        writers had, never taken away while the record lives."""
+        self.outside = sorted({*self.outside, *(str(k) for k in kinds or () if str(k))})
+
     def touch(self) -> None:
         self.updated_at = time.time()
 
@@ -398,6 +411,7 @@ class TaskLedger:
             "constraints": json.dumps(self.constraints or _default_constraints(), ensure_ascii=False),
             "steer_inbox": json.dumps(self.steer_inbox or [], ensure_ascii=False),
             "task_created_at": float(self.task_created_at or 0.0),
+            "outside": json.dumps(sorted(set(self.outside or [])), ensure_ascii=False),
         }
 
     @classmethod
@@ -467,6 +481,7 @@ class TaskLedger:
             constraints=constraints,
             steer_inbox=[str(x) for x in _loads_list(row.get("steer_inbox", "[]"))],
             task_created_at=float(row.get("task_created_at", 0) or 0),
+            outside=[str(x) for x in _loads_list(row.get("outside", "[]")) if str(x)],
             _read_stop_gen=int(row.get("stop_gen", 0) or 0),
             _read_task_state=str(row.get("task_state", "") or ""),
         )
@@ -687,13 +702,13 @@ class TaskLedgerStore:
                     " findings, open_questions, updated_at, superseded_by, "
                     " clarify_pending, task_id, task_state, waiting_on, stop_reason, "
                     " budget, spend, counters, asker, origin, child_runs, stop_gen, "
-                    " constraints, steer_inbox, task_created_at) "
+                    " constraints, steer_inbox, task_created_at, outside) "
                     "VALUES (:thread_id, :tenant_id, :status, :goal, :next_action, "
                     ":steps, :findings, :open_questions, :updated_at, "
                     ":superseded_by, :clarify_pending, :task_id, :task_state, "
                     ":waiting_on, :stop_reason, :budget, :spend, :counters, :asker, "
                     ":origin, :child_runs, :stop_gen, :constraints, :steer_inbox, "
-                    ":task_created_at)",
+                    ":task_created_at, :outside)",
                     row,
                 )
                 conn.commit()
@@ -1297,6 +1312,15 @@ def format_ledger_block(ledger: TaskLedger, *, binding: str = "") -> str:
     if ledger.status != _ACTIVE:
         return ""
     lines: list[str] = [_LEDGER_MARKER + "]"]
+    if ledger.outside:
+        # A plan written by a turn that had read outside text says so, in
+        # the plan's language (memory.outside_source.note_tag, 2026-12): the
+        # turn reading it again has read that text too.
+        from kazma_core.memory.outside_source import note_tag
+
+        tag = note_tag(ledger.outside, " ".join([ledger.goal, *(s.text for s in ledger.steps)]))
+        if tag:
+            lines.append(tag)
     if ledger.task_id:
         if ledger.goal:
             shown_goal = ledger.goal[:MAX_GOAL_PROMPT_CHARS]

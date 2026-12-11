@@ -166,3 +166,17 @@ output force RESPOND with "what's missing + one concrete question"
 that caused the trim.
 
 
+
+**J. A note for a later turn carries what its turn had read** (2026-12, the
+owner's decision of 11 Dec). A scratchpad finding (`apply_scratchpad_write`)
+and a draft (`save_proposal`, `x_draft_posts`: the set's `outside` in its
+payload) are stamped by `memory.outside_source.note_stamp` and shown with
+`note_tag`: a finding written after a page opens with `NOTE_TAG_*` in the
+working-memory block, a draft set read back with `list_proposals` likewise,
+so the turn reading it has read outside text; a note of a turn that read
+none carries nothing and taints nothing. A draft set saved before the stamp
+reads as stamped (its provenance is not known). The task record keeps the
+plan's stamp (`TaskLedger.outside`, written by `task_plan`'s `_persist`) and
+`format_ledger_block` shows it (§7). X Studio's Generate saves with an empty
+stamp: the person's brief and the operator's own documents. Gate:
+`tests/test_outside_notes.py`.

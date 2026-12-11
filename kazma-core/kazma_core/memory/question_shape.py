@@ -45,21 +45,56 @@ _OPENERS_EN = re.compile(
     r"go ahead|do it|please do)\b",
     re.IGNORECASE,
 )
-#: Arabic openers, folded: "و" written onto the first word ("ووين", "وشنو",
-#: "وأي", "ومتى", "وكم"), or a word that goes on from what was said.
+#: Arabic openers, folded: a word that goes on from what was said, as the
+#: English ones do ("but" لكن, "also" كمان, "or" او, "sure" اكيد). "وش"
+#: (what) opens one as it is written.
 _OPENERS_AR = re.compile(
-    r"^\W*(?:و(?:وين|شنو|ش|اي|متي|كم|منو|ليش|شلون|كيف|هل|بعدين|بعد)|طيب|زين|اوكي|اوك|خلاص|ايوه|"
-    r"اي نعم|نعم|لا|يعني|بعدين|عيل|اجل|تمام|ماشي|يلا)(?=\s|$|[؟?.,،!])"
+    r"^\W*(?:وش|طيب|زين|اوكي|اوك|خلاص|ايوه|اي نعم|نعم|لا|يعني|بعدين|عيل|اجل|تمام|ماشي|يلا|لكن|كمان|"
+    r"ايضا|ثم|او|اكيد|ممتاز)(?=\s|$|[؟?.,،!])"
 )
+#: The words "and" or "so" opens a follow-up with, written onto them
+#: ("ووين", "فوين", "ومتى", "فكم", "وبعدين", "فطيب"), as "And where ...?"
+#: and "So when ...?" open one: read by the one prefix reader
+#: (``query_terms.closed_word``; 2026-12: "فوين" and "فمتى" were none).
+#: Folded.
+_GOES_ON_FROM_AR = frozenset(("وين", "شنو", "اي", "متي", "كم", "منو", "ليش", "شلون", "كيف", "هل", "بعدين", "بعد",
+                              "ايش", "شو", "طيب", "زين", "خلاص", "لا", "يعني", "عيل", "تمام", "اوكي", "نعم"))
+_FIRST_WORD = re.compile(r"^\W*(\w+)")
 #: A word that points back at something said before.
 _ANAPHORS_EN = re.compile(
     r"\b(?:she|her|hers|he|him|his|it|its|they|them|their|that|those|this one|that one|"
     r"the first one|the second one|the other one|there)\b",
     re.IGNORECASE,
 )
+#: Arabic's, folded: the pronouns, "this" and "that", "the first one", and
+#: "her", "him", "them" after a preposition ("لها", "عنه", "معهم"), as
+#: English "for her", "about him". Read behind "and" or "so" ("وهي",
+#: "فهو", "والثاني") by the one prefix reader.
+_ANAPHOR_WORDS_AR = frozenset(("هو", "هي", "هم", "هذا", "هذي", "هذه", "ذاك", "ذيك", "هناك", "الاول", "الثاني",
+                               "الثانيه", "لها", "له", "لهم", "عنها", "عنه", "عنهم", "معها", "معه", "معهم"))
 _ANAPHORS_AR = re.compile(
-    r"(?:^|\s)(?:هو|هي|هم|هذا|هذي|هذه|ذاك|ذيك|هناك|الاول|الثاني|الثانيه)(?=\s|$|[؟?.,،!])"
+    r"(?:^|\s)(?:" + "|".join(sorted(_ANAPHOR_WORDS_AR, key=len, reverse=True)) + r")(?=\s|$|[؟?.,،!])"
 )
+
+
+def _opens_on_ar(folded: str) -> bool:
+    """Whether the folded message opens on a word that goes on from the one
+    before: :data:`_OPENERS_AR`, or a word of :data:`_GOES_ON_FROM_AR` with
+    "and" or "so" written onto it."""
+    if _OPENERS_AR.search(folded):
+        return True
+    from kazma_core.memory.query_terms import closed_word
+
+    first = _FIRST_WORD.match(folded)
+    return bool(first) and closed_word(first.group(1), _GOES_ON_FROM_AR)[0] in ("و", "ف")
+
+
+def _points_back_ar(folded: str) -> bool:
+    """Whether the folded message holds an Arabic word that points back
+    (:data:`_ANAPHOR_WORDS_AR`), behind "and" or "so" too."""
+    from kazma_core.memory.query_terms import closed_words_apart
+
+    return bool(_ANAPHORS_AR.search(closed_words_apart(folded, _ANAPHOR_WORDS_AR)))
 #: A follow-up is short: past this many content words a message says what
 #: it is about.
 _OPENER_MAX_TERMS = 5
@@ -81,9 +116,9 @@ def is_follow_up(text: str | None) -> bool:
         return False
     folded = fold_for_search(said).lower()
     terms = len(content_terms(said))
-    if (_OPENERS_EN.search(said) or _OPENERS_AR.search(folded)) and terms <= _OPENER_MAX_TERMS:
+    if (_OPENERS_EN.search(said) or _opens_on_ar(folded)) and terms <= _OPENER_MAX_TERMS:
         return True
-    return bool(_ANAPHORS_EN.search(said) or _ANAPHORS_AR.search(folded)) and terms <= _ANAPHOR_MAX_TERMS
+    return bool(_ANAPHORS_EN.search(said) or _points_back_ar(folded)) and terms <= _ANAPHOR_MAX_TERMS
 
 
 def _bounded(text: str) -> str:
@@ -222,6 +257,24 @@ _SENTENCE_BREAK = re.compile(r"[؟?.!؛;\n]+")
 _AR_WORD = re.compile(r"[^\s؟?.,،!؛;:\"'()\[\]«»]+")
 #: "كم" as a word: "and how many", "so how many" too (not "بكم", "for how much").
 _KAM_WORDS = frozenset(("كم", "وكم", "فكم"))
+#: Gulf spellings of "كم" (Kuwaiti "چم", and "جم" where the keyboard has no
+#: "چ"), read as "كم" behind "and" or "so" too ("وچم"): 2026-12, "چم كتاب
+#: قريت؟" was no count where "كم كتاب قريت؟" was. "شكثر" and "قد ايش" ask
+#: how much, as English "how much" does: no count by themselves either.
+_KAM_SPELLINGS = frozenset(("چم", "جم"))
+_WORD_RUN = re.compile(r"\w+")
+
+
+def _kam_spelled(folded: str) -> str:
+    """*folded* with each Gulf spelling of "كم" (:data:`_KAM_SPELLINGS`)
+    written "كم", its "and" or "so" kept on it ("وچم" is "وكم")."""
+    from kazma_core.memory.query_terms import closed_word
+
+    def one(m: re.Match[str]) -> str:
+        before, word = closed_word(m.group(0), _KAM_SPELLINGS)
+        return before + "كم" if word and before in ("", "و", "ف") else m.group(0)
+
+    return _WORD_RUN.sub(one, folded)
 #: Units "كم" + "بال" asks a rate in ("كم بالشهر؟", "كم بالساعة؟"). Another
 #: word starting with "بال" is a noun ("كم بالون اشتريت؟") or an adverb read
 #: through (the recheck of aa691b366: every "بال" word was a rate).
@@ -533,7 +586,11 @@ def asks_for_all(question: str | None) -> bool:
     said = " ".join(str(question or "").split())
     if not said:
         return False
-    return bool(_ALL_EN.search(said) or _ALL_AR.search(fold_for_search(said).lower()))
+    from kazma_core.memory.query_terms import closed_words_apart
+
+    # "وكم مرة" as "and how many times" (the one prefix reader).
+    folded = closed_words_apart(_kam_spelled(fold_for_search(said).lower()), ("كم",))
+    return bool(_ALL_EN.search(said) or _ALL_AR.search(folded))
 
 
 def asks_how_many(question: str | None) -> bool:
@@ -554,7 +611,7 @@ def asks_how_many(question: str | None) -> bool:
             or (_TOTAL_EN.search(said) and _AMOUNT_EN.search(said))
             or (_BARE_TOTAL_EN.search(said) and _AMOUNT_EN.search(said))):
         return True
-    folded = fold_for_search(said).lower()
+    folded = _kam_spelled(fold_for_search(said).lower())
     return bool(_COUNT_AR.search(folded) or _kam_counts(folded))
 
 

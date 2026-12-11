@@ -1233,6 +1233,15 @@ def apply_scratchpad_write(key: str, finding: str) -> str:
     if not key_s:
         return "Error: key must be non-empty"
     val = str(finding or "").strip()[:4000]
+    # Shown again every turn of the chat: a finding written by a turn that
+    # had read outside text carries its tag, so the turn that reads it has
+    # read outside text too; one of a turn that read none taints nothing
+    # (memory.outside_source.note_stamp, 2026-12).
+    from kazma_core.memory.outside_source import note_stamp, note_tag
+
+    tag = note_tag(note_stamp("update_scratchpad"), val)
+    if tag:
+        val = f"{tag} {val}"[:4000]
     while len(_scratchpad_buffers) > _MAX_SCRATCHPAD_THREADS:
         _scratchpad_buffers.pop(next(iter(_scratchpad_buffers)), None)
     buf = _scratchpad_buffers.setdefault(tid, {})
