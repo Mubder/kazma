@@ -123,7 +123,8 @@ def _install_changes() -> list[str] | None:
         logger.warning("[install_drift] git is not on PATH; changes to the install cannot be seen")
         return None
     env = _git_env()
-    if time.monotonic() - _full_at >= _FULL_EVERY_S:
+    full = time.monotonic() - _full_at >= _FULL_EVERY_S
+    if full:
         _hashes.clear()
         _venv_seen.clear()
         _full_at = time.monotonic()
@@ -161,7 +162,104 @@ def _install_changes() -> list[str] | None:
     found.update(_interpreter_changes())
     if record:
         found.update(_venv_changes(checkout, record.get("venv")))
+        if isinstance(record.get("git"), dict):
+            # git's own programs: a hook or a configured command runs as the
+            # owner at the next deploy's pull.
+            now = _git_state(checkout)
+            recorded = record["git"]
+            found.update(name for name in set(now) | set(recorded)
+                         if now.get(name) != recorded.get(name))
+    if full:
+        found.update(_bytecode_changes(checkout, folders))
     return sorted(found)
+
+
+def _git_state(checkout: Path) -> dict[str, str]:
+    """The checkout's own git programs: its configuration, its attributes
+    (which name the filters the configuration runs) and every hook, each with
+    its sha256."""
+    git_dir = checkout / ".git"
+    state = {}
+    for rel in (".git/config", ".git/info/attributes"):
+        if (checkout / rel).is_file():
+            state[rel] = _file_hash(checkout / rel)
+    hooks = git_dir / "hooks"
+    if hooks.is_dir():
+        for hook in sorted(hooks.iterdir()):
+            if hook.is_file() and not hook.name.endswith(".sample"):
+                state[f".git/hooks/{hook.name}"] = _file_hash(hook)
+    return state
+
+
+#: Loads a cached code file and compiles its source in a process of its own
+#: (a crafted cache could take down the process that loads it) and says
+#: whether the two are the same code: ``same`` or ``differ``.
+_SAME_CODE = """
+import marshal, sys
+cached, source, optimize = sys.argv[1], sys.argv[2], int(sys.argv[3])
+with open(cached, "rb") as f:
+    code = marshal.loads(f.read()[16:])
+with open(source, "rb") as f:
+    print("same" if code == compile(f.read(), source, "exec", dont_inherit=True,
+                                    optimize=optimize) else "differ")
+"""
+
+
+def _bytecode_changes(checkout: Path, folders: list[str]) -> set[str]:
+    """Cached code (``__pycache__``) of the install's code folders that this
+    interpreter would load in place of its source and that is not its
+    source's: a cache whose header matches the source's time and size (or
+    hash) is loaded without the source being read. Compared by bytes, and by
+    the code itself in a child when the bytes differ (marshal does not give
+    the same bytes twice). Read on the daily full pass."""
+    import importlib.util
+    import struct
+    import sys
+
+    tag = sys.implementation.cache_tag
+    changed: set[str] = set()
+    for name in folders:
+        for cached in (checkout / name).rglob(f"__pycache__/*.{tag}*.pyc"):
+            try:
+                source = Path(importlib.util.source_from_cache(str(cached)))
+                data = cached.read_bytes()
+                text = source.read_bytes()
+                st = source.stat()
+            except (OSError, ValueError):
+                continue
+            if len(data) < 16:
+                continue
+            flags = struct.unpack("<I", data[4:8])[0]
+            if flags == 0:
+                current = (struct.unpack("<I", data[8:12])[0] == (int(st.st_mtime) & 0xFFFFFFFF)
+                           and struct.unpack("<I", data[12:16])[0] == (st.st_size & 0xFFFFFFFF))
+            else:
+                current = data[8:16] == importlib.util.source_hash(text)
+            if not current:
+                continue  # stale: the interpreter compiles the source instead
+            optimize = 2 if ".opt-2." in cached.name else 1 if ".opt-1." in cached.name else 0
+            if _same_code(cached, source, data, text, optimize):
+                continue
+            changed.add(cached.relative_to(checkout).as_posix())
+    return changed
+
+
+def _same_code(cached: Path, source: Path, data: bytes, text: bytes, optimize: int) -> bool:
+    import marshal
+    import sys
+
+    code = compile(text, str(source), "exec", dont_inherit=True, optimize=optimize)
+    if marshal.dumps(code) == data[16:]:
+        return True
+    try:
+        done = subprocess.run(  # nosec B603 - this interpreter, a fixed script
+            [sys.executable, "-I", "-c", _SAME_CODE, str(cached), str(source), str(optimize)],
+            capture_output=True, text=True, timeout=60, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.stdout.strip() == "same"
 
 
 def _deploy_record(checkout: Path) -> dict | None:
@@ -246,6 +344,7 @@ def record_deploy(checkout: Path | None = None) -> Path:
     record = {
         "commit": head.decode("ascii", errors="replace").strip(),
         "written": time.time(),
+        "git": _git_state(checkout),
         "venv": {rel: [size, mtime, _file_hash(venv / rel)]
                  for rel, (size, mtime) in sorted(files.items())},
     }
@@ -500,9 +599,32 @@ async def _look_soon() -> None:
             _scheduled = False
 
 
-if __name__ == "__main__":  # the deploy: python -P -m kazma_core.safety.install_drift --record
+#: ``--check``'s exit codes: the install is as recorded; it is not; it cannot be told.
+CHECK_CLEAN, CHECK_CHANGED, CHECK_UNKNOWN = 0, 10, 11
+
+
+def _main(argv: list[str]) -> int:
+    """The deploy's two steps: ``--check`` before it pulls (a change since
+    the last deploy is named, so the next record does not take it in) and
+    ``--record`` after."""
+    global _full_at
+    if argv == ["--record"]:
+        print(f"recorded {record_deploy()}")
+        return 0
+    if argv == ["--check"]:
+        _full_at = time.monotonic() - _FULL_EVERY_S - 1  # every file read, cached code too
+        found = _install_changes()
+        if found is None:
+            print("the install cannot be compared with its deploy here")
+            return CHECK_UNKNOWN
+        for name in found:
+            print(name)
+        return CHECK_CHANGED if found else CHECK_CLEAN
+    print("usage: python -P -m kazma_core.safety.install_drift --check | --record")
+    return 2
+
+
+if __name__ == "__main__":  # the deploy: python -P -m kazma_core.safety.install_drift ...
     import sys
 
-    if sys.argv[1:] != ["--record"]:
-        raise SystemExit("usage: python -P -m kazma_core.safety.install_drift --record")
-    print(f"recorded {record_deploy()}")
+    raise SystemExit(_main(sys.argv[1:]))

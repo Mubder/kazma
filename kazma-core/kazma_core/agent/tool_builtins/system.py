@@ -746,6 +746,7 @@ def register_system_tools(registry: Any) -> None:
                 guard_folder = await asyncio.to_thread(tempfile.mkdtemp, prefix="kazma_guard_")
                 await asyncio.to_thread(guard_site_folder, guard_folder, tool="shell_exec")
                 child_env["PYTHONPATH"] = guard_folder
+                child_env["PYTHONNOUSERSITE"] = "1"  # no user .pth runs before the guard
             try:
                 result = await run_bounded_async(
                     args,

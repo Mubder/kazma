@@ -181,7 +181,11 @@ location rule, migration exporter, importer) — the bundle silently left
   the blocked modules are built on (H2: `nt`, `_winapi`, `_io`,
   `_posixsubprocess`, the path modules, `glob`; gate: every private or system
   module a blocked module imports is blocked or in
-  `code_exec._BUILT_ON_BUT_HARMLESS`). Not seen by the text: a path built at
+  `code_exec._BUILT_ON_BUT_HARMLESS`), and the shipped modules that write or
+  run through C with no event (`tkinter`, `_msi`, `_overlapped`). A snippet
+  held to a container may import `glob` (`code_exec._CONTAINER_IMPORT_ROOTS`:
+  its `os` reaches only the container), which lists its workspace. The text
+  check reads `dump(value, place)` as a copy: the place is written. Not seen by the text: a path built at
   runtime from parts it does not spell, code the snippet writes and then
   imports. Reads stay open. **The second line, at run time: the install
   guard** (`safety/install_guard`, review H4: every runner of code the model
@@ -192,37 +196,56 @@ location rule, migration exporter, importer) — the bundle silently left
   runs requires it), pytest and mypy through `shell_exec` (a
   `sitecustomize` on `PYTHONPATH`). It refuses as it happens: a change to the
   install's code (open to write, create, delete, rename, mode, times, a copy
-  or archive into it, `CreateFile` with write access), a device or share of
-  this machine it cannot map, an argument it cannot read as plain text, a
-  move or delete of a folder holding it; making any link or junction (one
+  or archive into it, `CreateFile` with any access but the reading ones,
+  `MAXIMUM_ALLOWED` among them), a write to a file with another name (a hard
+  link: uv builds environments of them), a device or share of this machine
+  it cannot map, an argument it cannot read as plain text, a move or delete
+  of a folder holding it; a Windows stream of a name (`name::$DATA`) is that
+  name, here and in `is_kazma_install_path`; while another thread runs, a
+  move of the working folder (`python_exec`'s runner: any; a test run: into
+  or above the install, so a timer thread like pytest-timeout's leaves the
+  rest alone) and a relative path that climbs (`..`): a path judged in one
+  folder was read in another; making any link or junction (one
   changed between the guard's look and the system's use pointed a judged
   path elsewhere), while a removal is judged by the name it removes (a link
   as itself); starting or signalling a process, except, in a test run, a
   Python of this install that carries the guard: its options read as Python
   reads them (an option's value, a quoted option; no `-I`, `-E`, `-S`, and
-  no `-X` but those that read no file), and its environment this process's
-  or one whose only `PYTHONPATH` entry is the guard's folder, with
+  no `-X` but those that read no file; on Windows the line as its C runtime
+  reads it: a leading blank ends the program's name, `os.spawnv`'s words are
+  joined with no quotes), and its environment this process's
+  or one whose only `PYTHONPATH` entry is the guard's folder (a plain dict
+  of plain text, judged as a copy that the mapping is compared with last,
+  with nothing of Python after it before the child starts), with
   `PYTHONNOUSERSITE`, no other start-up variable that reads a file
   (`install_guard._HARMLESS_START`), no loader variable and no virtual
   environment of its own; `_winapi.CreateProcess`, whose event is
   unreadable, is judged on what `Popen._execute_child` hands it and refused
   from any other caller; the guarded process may not change those
-  variables; a native call, judged by the function it calls: one of
+  variables, nor a drive's own working folder (`=C:`); a native call, judged by the function it calls: one of
   `install_guard.NATIVE_READS` (the console, the clock, this process's own
   state -- colorama asks the console its size at pytest's start, rich and
   click use the console) runs, any other `ctypes` call and a SQLite
   extension are refused; a module that bridges to native code or makes a
   second interpreter, or a C-API test module (`NATIVE_BRIDGES`, any part of
-  the name), refused at the import and at the module loader
+  the name: Tcl, which opens files and starts programs itself, and an MSI
+  database among them; `_sqlite3` in strict mode, `STRICT_BRIDGES`, while a
+  test run judges the database a connection names, a `file:` address by its
+  file; gate: every module the interpreter ships is refused or classified,
+  `install_guard.EXTENSION_MODULES`, with why), refused at the import and at
+  the module loader
   `importlib.util.module_from_spec` reaches with no import event
   (`_imp.create_builtin`/`create_dynamic` are the guard's: the originals are
-  constants of their code, whose reading is refused); a write to the
+  constants of their code, whose reading is refused; `_overlapped`'s
+  `ConnectPipe`, which opens any existing file to read and write with no
+  event, is the guard's too, opening a named pipe only, and a second copy of
+  that module is refused, `LOAD_ONCE`); a write to the
   registry (reading it, `ConnectRegistry` included, runs: dateutil reads the
   time zones as pandas imports); another audit hook and the garbage
   collector's walks; in strict mode tracing and other threads' frames.
   Loading a library is allowed (on Windows `import ctypes` loads kernel32,
-  and numpy adds its DLL folder). **At Windows' Low integrity** (the owner's
-  switch `security.tool_integrity` starts tools so, `security/low_integrity`)
+  and numpy adds its DLL folder). **At Windows' Low integrity** (a tool
+  process started at that level; no runner starts one yet)
   Windows refuses every write to the install, native code's and the
   registry's included: the guard reads Low from its own process's token
   (not from a setting, so a tool started another way keeps every refusal)
@@ -282,7 +305,18 @@ location rule, migration exporter, importer) — the bundle silently left
   git does not track at the top, the caches a run leaves there, the base
   interpreter's files changed since the first look, and the server's
   environment (`.venv`, bytecode caches aside) against the hashes the record
-  holds (a `.pth` there runs at the server's start). A file is re-read when
+  holds (a `.pth` there runs at the server's start), and git's own programs
+  (`.git/config`, `.git/info/attributes`, every hook but git's samples)
+  against the record's hashes. On the daily pass, each `__pycache__` file of
+  a code folder whose header says it is current (the interpreter then loads
+  it without reading the source) is compared with its source's code: by
+  bytes, then in a child that compiles the source (marshal does not give the
+  same bytes twice). Before it pulls, the deploy asks the live install's own
+  check (`python -P -m kazma_core.safety.install_drift --check`: 0 as
+  recorded; 10 changed, the changes printed, nothing is deployed and the
+  owner is paged; 11 cannot tell; an install deployed before the check goes
+  on, said), so the next record never takes a change in. The deploy's git
+  runs no hook and no fsmonitor (`deploy_live.GIT_PROGRAMS_OFF`). A file is re-read when
   its size or time changes and every file once a day whatever they say (a
   rewrite of the same size with its time set back), and line endings are
   folded only for a text file (git's test: no NUL in its first 8000 bytes).
@@ -316,7 +350,9 @@ location rule, migration exporter, importer) — the bundle silently left
   likewise). A `shell_exec` child runs git with no hooks (`core.hooksPath`
   at the null device, and every event of `post_hitl.GIT_HOOK_EVENTS` off with
   `hook.<event>.enabled`, which also stops a hook the repository's
-  configuration names; the card names `hook.<name>.command` too) and uv with
+  configuration names; the card names no hook file, since none runs -- an
+  LFS repository's `pre-push` upload included, which `git lfs push` does by
+  name -- and names `hook.<name>.command` too) and uv with
   no builds (`UV_NO_BUILD=1` for its project commands; its pip commands read
   only `--no-build`, put in their words by `shell_arguments.shell_uv_argv`;
   `uv build` is refused by its words): both run code a repository or a

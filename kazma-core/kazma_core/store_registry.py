@@ -2273,6 +2273,9 @@ def is_kazma_install_path(path: str | Path) -> bool:
         resolved = Path(os.path.abspath(Path(path).expanduser())).resolve()
     except (OSError, RuntimeError, ValueError):
         return False
+    if os.name == "nt" and ":" in str(resolved)[2:]:
+        # A stream of a name (``uvicorn.py::$DATA``) is written as the name is.
+        resolved = Path(resolved.anchor, *(part.split(":")[0] for part in resolved.parts[1:]))
     if _is_install_code_here(resolved):
         return True
     return _by_another_name(

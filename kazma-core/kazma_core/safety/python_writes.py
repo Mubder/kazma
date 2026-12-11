@@ -105,8 +105,10 @@ _LISTERS = frozenset({"glob", "iglob", "rglob", "iterdir", "walk", "listdir", "s
                       "readlink"})
 
 #: Copies: the first argument (``src=``) is only read; the second is written.
+#: ``dump`` has the same shape: its first argument is data (json's, pickle's),
+#: its second the place written (joblib's writes the path it is given).
 COPY_SOURCES: frozenset[str] = frozenset({
-    "copy", "copy2", "copyfile", "copytree", "copymode", "copystat",
+    "copy", "copy2", "copyfile", "copytree", "copymode", "copystat", "dump",
 })
 
 #: Calls that take their arguments as data and keep nothing of them.
@@ -115,7 +117,9 @@ PURE_CALLS: frozenset[str] = frozenset({
     "callable", "hasattr", "any", "all", "abs", "round", "ord",
     "debug", "info", "warning", "warn", "error", "exception", "critical", "fatal", "log",
     "search", "fullmatch", "findall", "finditer", "compile", "escape",
-    "dedent", "indent", "wrap", "fill", "shorten", "dump", "writerow", "writerows",
+    # Not ``dump``: json's takes an open file, but joblib's writes the path it
+    # is given (an unknown call with a path in the install is refused).
+    "dedent", "indent", "wrap", "fill", "shorten", "writerow", "writerows",
     "plot", "bar", "barh", "scatter", "hist", "pie", "boxplot", "violinplot", "xlabel",
     "ylabel", "title", "suptitle", "legend", "text", "annotate", "xticks", "yticks",
     "set_xlabel", "set_ylabel", "set_title", "set_xticks", "set_yticks", "set_xticklabels",

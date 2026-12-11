@@ -41,6 +41,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -122,8 +123,15 @@ def essential(out: str, limit: int = 6) -> str:
     return text[-1200:] + where
 
 
+#: Every git command run on the live checkout runs none of its hooks and no
+#: fsmonitor: a hook or a command its configuration names would run as the
+#: owner at the deploy's pull.
+GIT_PROGRAMS_OFF = ("-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false")
+
+
 def git(repo: Path, *args: str, check: bool = True) -> str:
-    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
+    done = subprocess.run(["git", "-C", str(repo), *GIT_PROGRAMS_OFF, *args], capture_output=True,
+                          text=True, check=False)
     if check and done.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {(done.stderr or done.stdout).strip()[-400:]}")
     return done.stdout.strip()
@@ -485,6 +493,32 @@ def reload_waits_for_windows(live: Path) -> dict | None:
     return record if isinstance(record, dict) and record.get("windows_check") is True else None
 
 
+#: ``install_drift --check``'s exit codes (kazma_core.safety.install_drift).
+CHECK_CLEAN, CHECK_CHANGED = 0, 10
+
+
+def install_as_recorded(live: Path) -> bool:
+    """Before a pull, the live install is held to its last deploy's record
+    (its own code, ``install_drift --check``): a change since then would be
+    taken into the next record and called restored. A change is named and
+    nothing is done; an install whose code cannot check yet (deployed before
+    the check) goes on, said."""
+    say("-> checking the install against its last deploy")
+    code, out = run_live(live, "-m", "kazma_core.safety.install_drift", "--check", timeout=1800)
+    if code == CHECK_CLEAN:
+        return True
+    if code == CHECK_CHANGED:
+        say("   the install changed since its last deploy; nothing was done:")
+        for line in out.splitlines()[:20]:
+            say(f"     {line}")
+        page(live, "A deploy found the install changed since the last one",
+             "Nothing was deployed. Look at what changed, restore it, then deploy: "
+             + "; ".join(out.splitlines()[:10]))
+        return False
+    say(f"   the install could not check itself (exit {code}): {essential(out)}; going on")
+    return True
+
+
 def record_deploy(live: Path) -> bool:
     """The deploy's record (``safety/install_drift``): the commit now
     deployed and the server environment's files, written by the live
@@ -515,6 +549,8 @@ def deploy(live: Path, *, dev: Path = DEV, revert: bool = True, skip_turn: bool 
     if strays:
         say("The live checkout holds modules git does not track at its top, which the server "
             f"would import: {', '.join(strays)}. Look at them and remove them. Nothing was done.")
+        return 2
+    if not install_as_recorded(live):
         return 2
     before = git(live, "rev-parse", "HEAD")
     # The live checkout keeps a local commit (its kazma.yaml), so its pull is
