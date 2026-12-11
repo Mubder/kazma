@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## Memory words: Arabic read behind its prefixes, and no search by common words (2026-12-11)
+
+- Recall's time, count, follow-up and small-talk words read nothing behind "and", "so", a preposition or the article in Arabic ("بالأمس", "بالأسبوع الماضي", "بأكتوبر", "فوين", "وهي", "وشكراً") where English, which writes those apart, read the word. One reader (`query_terms.closed_word`) now reads a closed list's word behind them, by the one prefix rule, and every word reader asks it; the time words are read from the patterns' own words, so a new word is read behind a prefix too.
+- New forms in both languages: "امبارح", "منذ ثلاثة أيام", "من اسبوعين", "عام 2025", "in the year 2025", Gulf "چم"/"جم" as "كم", blessings and good nights as small talk ("جزاك الله خير", "تصبح على خير", "God bless you", "Have a good day"). "The day before yesterday" and "أول أمس" read yesterday's window; they now read their own day.
+- The quick fact pass filed nothing for a place written onto "in" ("ساكن بالكويت", "عايش بلندن", "انتقلت لدبي", "أشتغل بشركة أرامكو"); it files them as "I live in Kuwait" is filed, and still refuses a denied, past, wished or another's statement.
+- The Memory page's facts and things searches found by every typed word, "by" and "the" too (found live on 6 Dec): they now search the content words only, in both languages, and the stopwords gained clause words ("while", "during", "خلال", "عشان", "لأن", "لما") so a long question's common words do not take the share of its rare name.
+- The paired-languages gate now fails on an English table with no Arabic twin or declared reason, sees a memory module that reads English only, and runs a table of statement shapes (said, denied, past, wished, another's; behind "and", with vowel marks, with Arabic digits) through the fact, remember, forget and asker paths in both languages. It found three English-only readers, now read in Arabic too: the quota-reset line, the V1 migration's fact reader and the assistant-prose filter.
+
 ## Approvals: an answer decides the card it answered, and a card shows what it hides (2026-12-10)
 
 - A Deny or an expiry did not hold when a standing approval arrived while the card waited (`/yolo` in that chat, an "allow this tool" answer, a grant for a call the answer left out): the resumed step classified its calls again, never read the answer, and ran the call while the record said "denied". Every resume now names the card's calls, and the step reads the answer before anything else: those calls are decided by it, and a call that was not on the card is never approved unseen.

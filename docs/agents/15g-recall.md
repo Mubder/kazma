@@ -729,3 +729,32 @@ four injected were noise.
   copies are the control), the pairs `msa_function_words`,
   `asked_my_meets_plain_word`, `asked_preposition_meets_plain_word`,
   `asked_forms_reach_the_keyword_words`, `asked_forms_focus_the_cut`.
+- **A closed list's Arabic word behind its prefixes: one reader** (2026-12).
+  The time, count, follow-up and small-talk words each held their own
+  literals, so "بالأمس", "بالأسبوع الماضي", "بأكتوبر", "وفي أكتوبر",
+  "فوين", "وهي", "وشكراً" read nothing where the word alone did and English
+  (which writes "and", "in", "the" apart) read it. `query_terms.closed_word`
+  reads a word of a closed list behind "and"/"so", the article with a
+  preposition, or a bare preposition by `without_prefix`'s rule ("لامس" is
+  no "امس", "باب" no "اب", a word the list holds as written stays itself:
+  "بكره"); `closed_words_apart` writes the prefixes apart so a pattern reads
+  the word alone. `time_words` reads its own words from its patterns and
+  tables (`ar_time_words`: a word added to a pattern is read behind a prefix
+  with no second list); `question_shape` (openers behind و/ف, the words that
+  point back, Gulf "چم"/"جم" as "كم"), `episode_text` (small talk behind
+  "and", both languages) ask it. New forms: "امبارح", "منذ", Gulf "من" +
+  a count ("من اسبوعين"), "عام/سنة 2025", "in the year 2025", and the day
+  before yesterday ("أول أمس", "قبل أمس", "the day before yesterday"),
+  which read yesterday's window. Gates: `tests/test_memory_closed_word_prefixes.py`
+  (every Arabic relative phrase of `_AR_RELATIVE`, every month, every
+  opener, pronoun and small-talk phrase read behind a prefix, from the
+  source; the readers without the prefix reader as the controls).
+- **A search box never finds by common words** (2026-12, found live 6 Dec):
+  the Memory page's facts and things searches ORed every typed word, "by"
+  and "the" too. Both ask `query_terms.any_word_match` (the content words);
+  a query of nothing but common words is read as written. The stopwords
+  gained clause words of both languages ("while", "during", "because",
+  "until"; "خلال", "أثناء", "عشان", "لأن", "لكن", "حتى", "يعني", "هذي",
+  "ولا", "لما"), so a long question's common words do not take the share
+  of its rare name. Gate: `tests/test_memory_search_common_words.py` (the
+  route in both languages; the old expression as the control).

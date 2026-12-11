@@ -445,7 +445,12 @@
   `_MOVED_HOME_EN` ("moved home / house / our flat to"), `_MOVED_PLACE_EN`
   ("to the city of"), `arabic_facts._SETTLE_TRIGGERS` ("سكنت في"),
   `_MOVE_HOME_TRIGGERS` + `_HOME_NOUNS` ("نقلنا بيتنا إلى"), a place head
-  (`_PLACE_HEADS`, "مدينة"). "I live in" / "أسكن في" stays an update. Gate:
+  (`_PLACE_HEADS`, "مدينة"). "I live in" / "أسكن في" stays an update. The
+  preposition may be written onto the place (2026-12: "ساكن بالكويت",
+  "عايش بلندن", "انتقلت لدبي", "أشتغل بشركة أرامكو" filed nothing):
+  `arabic_facts._written_on` by `query_terms.without_prefix`'s rule ("ساكن
+  بكرة" is no place; "للرياض" is left alone, written as "للندن" is;
+  `tests/test_memory_closed_word_prefixes.py`). Gate:
   `tests/test_memory_moved_to_asks.py` (through the quick pass into a
   private database, the change log read back; every move the user's own
   statement as the negative control), the write scenarios (v9).

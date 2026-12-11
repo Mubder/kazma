@@ -95,6 +95,8 @@ DECLARED = {
         "a kind's words: the fixed _KIND_WORDS table",
     ("kazma-core/kazma_core/memory/forget.py", "_scrub_legacy_copies", "searched"): "the columns searched: a fixed set",
     ("kazma-core/kazma_core/memory/forget_by_text.py", "_read", "columns"): "a table's columns: a fixed set",
+    ("kazma-core/kazma_core/memory/query_terms.py", "any_word_match", "words"):
+        "an FTS5 MATCH expression, not SQL (the Memory page's facts and things search boxes)",
     ("kazma-core/kazma_core/memory/recall.py", "_fts_match_words", "words"):
         "an FTS5 MATCH expression, not SQL: no depth limit (5,000 terms read on 3.53)",
     ("kazma-core/kazma_core/memory/recall.py", "_episode_word_fallback", "words"):
@@ -116,10 +118,8 @@ DECLARED = {
         "at most two tests: the space column and the threads, which go as one array",
     ("kazma-core/kazma_core/stores/knowledge.py", "fts_search", "dict.fromkeys(terms)"):
         "an FTS5 MATCH expression, not SQL",
-    ("kazma-ui/kazma_ui/memory_api.py", "_fts_match_expr", "toks"): "an FTS5 MATCH expression, not SQL",
     ("kazma-ui/kazma_ui/memory_api.py", "_list_entities_sync", "written.values()"): "the id, name and type columns",
     ("kazma-ui/kazma_ui/routes_direct/memory.py", "_every_word_match", "forms"): "an FTS5 MATCH expression, not SQL",
-    ("kazma-ui/kazma_ui/routes_direct/memory.py", "_match_expr", "toks"): "an FTS5 MATCH expression, not SQL",
     ("kazma-ui/kazma_ui/routes_direct/memory.py", "_memory_v2_beliefs", "either"):
         "at most four tests: the columns and the ids",
 }

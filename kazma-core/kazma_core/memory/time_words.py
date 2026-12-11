@@ -121,7 +121,8 @@ _PAST_EN = re.compile(
 )
 _PAST_AR = re.compile(
     r"(?:^|\s)(?:قلت|قلتلك|قلنا|كان|كانت|كنت|كنا|كانو|كانوا|سولفنا|تكلمنا|حكيت|ذكرت|سالت|طلبت|"
-    r"قررنا|قررت|غيرنا|غيرت|حجزنا|اشترينا|امس|البارحه|الماضي|اللي فات|اللي طاف|قبل)(?=\s|$|[؟?.,،])"
+    r"قررنا|قررت|غيرنا|غيرت|حجزنا|اشترينا|امس|امبارح|مبارح|البارحه|البارح|الماضي|اللي فات|اللي طاف|قبل|منذ)"
+    r"(?=\s|$|[؟?.,،])"
 )
 #: About what was said, not what was true: "what did I tell you".
 _SAID_EN = re.compile(r"\b(?:tell|told|say|said|ask|asked|talk|talked|mention|mentioned|discuss|discussed)\b",
@@ -138,7 +139,7 @@ _AGO_EN = re.compile(
     re.IGNORECASE,
 )
 _RELATIVE_EN = re.compile(
-    r"\b(yesterday|last\s+week|last\s+month|last\s+year|this\s+week|this\s+month|this\s+year|"
+    r"\b((?:the\s)?day\sbefore\syesterday|yesterday|last\s+week|last\s+month|last\s+year|this\s+week|this\s+month|this\s+year|"
     r"past\s+week|past\s+month)\b",
     re.IGNORECASE,
 )
@@ -175,7 +176,7 @@ _MONTH_EN = re.compile(
     rf"|({_MONTH_WORDS})\s+(\d{{1,2}})(?:st|nd|rd|th)?\b)",
     re.IGNORECASE,
 )
-_YEAR_EN = re.compile(r"\b(?:in|during|since)\s+((?:19|20)\d\d)\b", re.IGNORECASE)
+_YEAR_EN = re.compile(r"\b(?:in|during|since)\s(?:the\syear\s)?((?:19|20)\d\d)\b", re.IGNORECASE)
 #: "in August", "during 2025", "August 2024": when it was said. "from",
 #: "of" and "on" are not these: "from August" beside a stretch is the
 #: topic, and "of August" ties the stretch. One space, as the other ties:
@@ -189,9 +190,11 @@ _WHEN_MONTH_EN = re.compile(
 )
 #: "في أغسطس", "خلال شهر أغسطس", "ب أغسطس". "من" is "from" / the tie.
 _WHEN_SAID_IN_AR = ("خلال", "في", "ب")
-#: "في 2025", "في عام 2025", "في سنة 2025" (folded "سنه"), on folded text.
+#: "في 2025", "في عام 2025", "في سنة 2025" (folded "سنه"), "عام 2025", and
+#: "بـ2025" (the prefix reader writes it "ب 2025"), on folded text -- as
+#: English "in 2025", "during 2025", "in the year 2025" (2026-12).
 _YEAR_AR = re.compile(
-    r"(?:^|\s)في\s(?:عام\s|سنه\s)?((?:19|20)\d\d)(?=\s|$|[؟?.,،])"
+    r"(?:^|\s)(?:(?:في|ب|خلال)\s(?:عام\s|سنه\s)?|(?:عام|سنه)\s)((?:19|20)\d\d)(?=\s|$|[؟?.,،])"
 )
 _TOPIC_EN = re.compile(r"\babout\b", re.IGNORECASE)
 _TOPIC_AR = re.compile(r"(?:^|\s)عن(?=\s|$|[؟?.,،])")
@@ -256,9 +259,16 @@ _AR_UNIT = "|".join(sorted(
     key=len, reverse=True,
 ))
 _AR_AGO = re.compile(
-    r"(?:^|\s)قبل\s+(?:حوالي\s+)?"
+    r"(?:^|\s)(?:قبل|منذ)\s+(?:حوالي\s+)?"
     rf"(?:({_AR_NUMBER}|\d{{1,3}})\s+)?"
     rf"({_AR_UNIT})(?=\s|$|[؟?.,،])"
+)
+#: Gulf "من" (since) before a count: "من اسبوعين", "من ثلاث ايام" -- two
+#: weeks ago, three days ago, as "قبل" says them. A count or a dual is
+#: required: "من شهر" alone is as often "of a month".
+_AR_AGO_SINCE = re.compile(
+    r"(?:^|\s)من\s(?:حوالي\s)?"
+    rf"(?:({_AR_NUMBER}|\d{{1,3}})\s({_AR_UNIT})|(يومين|اسبوعين|شهرين|سنتين))(?=\s|$|[؟?.,،])"
 )
 _AR_UNITS = {"يوم": 1.0, "ايام": 1.0, "اسبوع": 7.0, "اسابيع": 7.0, "شهر": 30.0, "شهور": 30.0,
              "اشهر": 30.0, "سنه": 365.0, "سنين": 365.0, "سنوات": 365.0}
@@ -270,7 +280,8 @@ _THIS_YEAR = frozenset({
     "هذا العام", "العام هذا", "هالعام",
 })
 _AR_RELATIVE = re.compile(
-    r"(?:^|\s)(امس|البارحه|الاسبوع الماضي|الاسبوع اللي فات|الاسبوع اللي طاف|الاسبوع السابق|"
+    r"(?:^|\s)(اول امس|امس الاول|اول امبارح|قبل امس|قبل امبارح|اول البارحه|قبل البارحه|اول البارح|"
+    r"قبل البارح|امس|امبارح|مبارح|البارحه|البارح|الاسبوع الماضي|الاسبوع اللي فات|الاسبوع اللي طاف|الاسبوع السابق|"
     r"الشهر الماضي|الشهر اللي فات|الشهر اللي طاف|الشهر السابق|السنه الماضيه|السنه اللي فاتت|"
     r"العام الماضي|هالاسبوع|هذا الاسبوع|هالشهر|هذا الشهر|هالسنه|هذي السنه|هذه السنه|"
     r"السنه هذي|السنه هذه|هذا العام|العام هذا|هالعام)(?=\s|$|[؟?.,،])"
@@ -431,11 +442,22 @@ def _previous_month(today: datetime) -> tuple[int, int]:
     return today.month - 1, today.year
 
 
+#: The day before yesterday, both languages, folded, one space (2026-12:
+#: "the day before yesterday" and "أول أمس" read yesterday's window, by the
+#: "yesterday" inside them).
+_DAY_BEFORE_YESTERDAY = frozenset({
+    "day before yesterday", "the day before yesterday", "اول امس", "امس الاول", "اول امبارح", "قبل امس",
+    "قبل امبارح", "اول البارحه", "قبل البارحه", "اول البارح", "قبل البارح",
+})
+
+
 def _relative(phrase: str, today: datetime, now: float, zone: Any) -> tuple[float, float]:
     """A period named relative to today: "last week", "الشهر الماضي"."""
     p = " ".join(phrase.split())
     start_today = _day_start(today)
-    if p in ("yesterday", "امس", "البارحه"):
+    if p in _DAY_BEFORE_YESTERDAY:
+        return (start_today - timedelta(days=2)).timestamp(), (start_today - timedelta(days=1)).timestamp()
+    if p in ("yesterday", "امس", "امبارح", "مبارح", "البارحه", "البارح"):
         return (start_today - timedelta(days=1)).timestamp(), start_today.timestamp()
     if p in ("last week", "past week", "الاسبوع الماضي", "الاسبوع اللي فات", "الاسبوع اللي طاف",
              "الاسبوع السابق"):
@@ -796,6 +818,13 @@ def _take_when_said(
         else:
             count, unit_days = (float(raw) if raw else 1.0), _AR_UNITS[unit]
         took(*_ago(float(count), unit_days, now), m.group(0).strip())
+    for m in _AR_AGO_SINCE.finditer(folded):
+        raw, unit = m.group(1), m.group(2) or m.group(3)
+        if unit in _AR_DUALS:
+            count, unit_days = _AR_DUALS[unit]
+        else:
+            count, unit_days = (float(raw) if raw.isdigit() else float(_AGO_NUMBERS_AR[raw])), _AR_UNITS[unit]
+        took(*_ago(float(count), unit_days, now), m.group(0).strip())
 
 
 def _month_name_at(match: re.Match[str], groups: tuple[int, ...]) -> int:
@@ -851,7 +880,7 @@ def read_time(question: str, *, now: float, zone: Any, past: bool | None = None)
     text = " ".join(str(question or "").split())
     if not text:
         return None
-    folded = fold_for_search(text).lower()
+    folded = _apart(fold_for_search(text).lower())
     today = datetime.fromtimestamp(now, zone)
     if past is None:
         past = bool(_PAST_EN.search(text) or _PAST_AR.search(folded))
@@ -891,11 +920,18 @@ def read_time(question: str, *, now: float, zone: Any, past: bool | None = None)
                  if not set(folded[:m.start(1)].split()[-1:]) & _UNTIL_AR]
     if not spans and not history and not now_words:
         return None
-    from kazma_core.memory.query_terms import content_terms
+    from kazma_core.memory.query_terms import closed_word, content_terms
 
-    words = frozenset(w for span in (*spans, *now_words) for w in content_terms(span))
+    words = {w for span in (*spans, *now_words) for w in content_terms(span)}
+    # A time word as the question wrote it, behind its prefix ("باكتوبر"):
+    # the question's content word recall leaves out is that one.
+    vocabulary = ar_time_words()
+    for token in re.findall(r"\w+", fold_for_search(text).lower()):
+        read = closed_word(token, vocabulary)[1]
+        if read and read != token and set(content_terms(read)) & words:
+            words.update(content_terms(token))
     return TimeAsk(start=start, end=end, history=history, said=said and start is not None,
-                   words=words, named=", ".join(spans))
+                   words=frozenset(words), named=", ".join(spans))
 
 # ── The day a message says ───────────────────────────────────────────────
 
@@ -979,7 +1015,7 @@ def _said_words() -> type[_SaidWords]:
         names = "|".join(sorted(_SaidWords.months, key=len, reverse=True))
         _SaidWords.num_month = re.compile(rf"(\d{{1,2}})\s+(?:من\s+)?(?:شهر\s+)?({names})(?!\w)(?:\s+((?:19|20)\d\d))?")
         _SaidWords.month = re.compile(
-            rf"(?:^|\s)(?:في|خلال|شهر|من)\s+(?:شهر\s+)?({names})(?!\w)(?:\s+((?:19|20)\d\d))?"
+            rf"(?:^|\s)(?:في|خلال|شهر|من|ب)\s+(?:شهر\s+)?({names})(?!\w)(?:\s+((?:19|20)\d\d))?"
             rf"|(?:^|\s)[وف]?ب({names})(?!\w)(?:\s+((?:19|20)\d\d))?")
         weekdays: dict[str, int] = {}
         for word, n in _WEEKDAYS_AR_RAW.items():
@@ -1030,10 +1066,61 @@ def _days_counted(text: str) -> set[int]:
     return out
 
 
+_ARABIC_RUN = re.compile(r"[ء-ي]{2,}")
+_CHAR_CLASS = re.compile(r"\[[^\]]*\]")
+_AR_TIME_WORDS: list[frozenset[str]] = []
+
+
+def ar_time_words() -> frozenset[str]:
+    """Every Arabic word this module's readers look for, folded: each
+    pattern's and each table's own words, read from them (never a second
+    list to keep beside them). The prefix reader in front of them
+    (:func:`_apart`) reads one behind "and", "so", a preposition or the
+    article, so a word added to a pattern is read behind them too."""
+    if not _AR_TIME_WORDS:
+        from kazma_core.documents.arabic import fold_for_search
+
+        said = _said_words()
+        built = (_ar_month_re(), _when_month_ar(), _of_month_ar(), _present_ar()[1], said.month, said.num_month)
+        held: set[str] = set()
+
+        def read(value: object) -> None:
+            if isinstance(value, re.Pattern):
+                value = _CHAR_CLASS.sub(" ", value.pattern)  # "[بفو]" is no word
+            if isinstance(value, str):
+                held.update(_ARABIC_RUN.findall(fold_for_search(value)))
+            elif isinstance(value, dict):
+                for key in value:
+                    read(key)
+            elif isinstance(value, (tuple, list, frozenset, set)):
+                for item in value:
+                    read(item)
+
+        for name, value in list(globals().items()):
+            if name.isupper() or (name.startswith("_") and name[1:2].isupper()):
+                read(value)
+        read(built)
+        read((said.days, said.weekend, said.last, said.months, said.weekdays))
+        held.discard("ال")
+        _AR_TIME_WORDS.append(frozenset(held))
+    return _AR_TIME_WORDS[0]
+
+
+def _apart(folded: str) -> str:
+    """*folded* with each time word written behind a prefix written apart
+    from it ("بالأمس" is "ب امس", "وفي أكتوبر" "و في اكتوبر", "بـ2025" "ب
+    2025": ``query_terms.closed_words_apart``, the one prefix reader), so
+    the patterns read it as they read the word alone (2026-12: "بالأسبوع
+    الماضي", "بالأمس" and "بأكتوبر" read no time at all)."""
+    from kazma_core.memory.query_terms import closed_words_apart
+
+    return closed_words_apart(folded, ar_time_words())
+
+
 def _folded(text: str) -> str:
     from kazma_core.documents.arabic import fold_for_search
 
-    return fold_for_search(text or "").replace("’", "'")
+    return _apart(fold_for_search(text or "").replace("’", "'"))
 
 
 def says_today_or_yesterday(text: str, day: str, said_on: str | None) -> bool:

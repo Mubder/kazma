@@ -808,6 +808,37 @@ def _plan_status_in_its_language(text: str) -> bool:
     return t("chat.plan_running", lang) in line
 
 
+def _search_box_drops_common_words(text: str) -> bool:
+    """The Memory page's facts and things search (``query_terms
+    .any_word_match``) asks for the rare word and for no common word of
+    either language (2026-12: "by" and "the" listed every fact)."""
+    from kazma_core.memory.query_terms import any_word_match
+
+    asked = {w.strip('"') for w in any_word_match(text).split(" OR ")}
+    common = {"the", "by", "of", "a", "while", "اللي", "في", "من", "خلال", "عن", "الى"}
+    return not asked & common and bool(asked & {"tolkien", "تولكين"})
+
+
+def _reset_line(text: str) -> list[str]:
+    from kazma_core.memory.current_facts import parse_current_facts
+
+    return sorted(f["predicate"] for f in parse_current_facts(text))
+
+
+def _migrated_fact(text: str) -> str | None:
+    """What the V1 migration reads off an old memory's text."""
+    from kazma_core.memory.backfill_v2 import _extract_pred_from_text
+
+    found = _extract_pred_from_text(text)
+    return found[0] if found else None
+
+
+def _assistant_prose(text: str) -> bool:
+    from kazma_core.memory.hygiene import is_blocked_belief_triple
+
+    return is_blocked_belief_triple("user", "note", text)
+
+
 PAIRS: list[Pair] = [
     Pair("audit_only_review", (M + "agent/turn_input.py",),
          "review only, don't change anything", "مراجعة فقط، لا تغيّر أي شيء",
@@ -1644,6 +1675,45 @@ PAIRS: list[Pair] = [
          lambda text: _memory_model_answer(text), "light"),
     Pair("memory_model_standard", ("kazma-cli/kazma_cli/memory_model_setup.py",), "Standard", "القياسي",
          lambda text: _memory_model_answer(text), "standard"),
+    # A closed list's word behind its prefixes, one reader (2026-12):
+    # time, counts, follow-ups, small talk, the quick pass.
+    Pair("time_yesterday_behind_a_preposition", (M + "memory/time_words.py", M + "memory/query_terms.py"),
+         "What did I say yesterday?", "شنو قلت بالأمس؟", _time_asked),
+    Pair("time_day_before_yesterday", (M + "memory/time_words.py",),
+         "What did I say the day before yesterday?", "شنو قلت أول أمس؟", _time_asked,
+         ("2026-09-23", "2026-09-24", True, False)),
+    Pair("time_ago_since", (M + "memory/time_words.py",),
+         "What did I say two weeks ago?", "شنو قلت من اسبوعين؟", _time_asked),
+    Pair("time_bare_year", (M + "memory/time_words.py",),
+         "What did I say in the year 2025?", "شنو قلت عام ٢٠٢٥؟", _time_asked,
+         ("2025-01-01", "2026-01-01", True, False)),
+    Pair("time_month_written_onto_in", (M + "memory/time_words.py",),
+         "What did I say in August?", "شنو قلت بأغسطس؟", _time_asked),
+    Pair("count_gulf_spelling", (M + "memory/question_shape.py",),
+         "How many books did I read?", "چم كتاب قريت؟", _asks_how_many, True),
+    Pair("follow_up_so", (M + "memory/question_shape.py",),
+         "So where does he work?", "فوين يشتغل؟", _follow_up, True),
+    Pair("follow_up_and_her", (M + "memory/question_shape.py",), "And her?", "وهي؟", _follow_up, True),
+    Pair("small_talk_blessing", (M + "memory/episode_text.py",),
+         ("God bless you", "You too!"), ("جزاك الله خير", "وإياك!"), _small_talk, True),
+    Pair("small_talk_and_thanks", (M + "memory/episode_text.py",),
+         ("And thanks!", "Anytime."), ("وشكراً!", "العفو."), _small_talk, True),
+    Pair("facts_place_written_onto_in", (M + "memory/arabic_facts.py",),
+         "I live in Kuwait.", "ساكن بالكويت.", _facts, [("user", "lives_in")]),
+    Pair("lesson_polite_request", (M + "skills/lesson_signal.py",),
+         "Can you keep your answers short from now on?", "ممكن تختصر ردودك من الحين؟", _lesson_signal, "feedback"),
+    # The Memory page's search boxes (found live, 2026-12-06).
+    Pair("memory_search_common_words", (M + "memory/query_terms.py",),
+         "the book written by Tolkien during the war", "الكتاب اللي كتبه تولكين خلال الحرب",
+         _search_box_drops_common_words, True),
+    # English-only rules the gate below found (2026-12).
+    Pair("reset_line", (M + "memory/current_facts.py",),
+         "My Grok weekly next reset: August 10, 02:48", "موعد تجديد Grok الأسبوعي: 10 أغسطس 02:48",
+         _reset_line, ["grok_next_reset"]),
+    Pair("v1_migration_fact", (M + "memory/backfill_v2.py",), "My name is Omar", "اسمي عمر",
+         _migrated_fact, "name_is"),
+    Pair("assistant_prose_not_a_fact", (M + "memory/hygiene.py",),
+         "As an AI I cannot hold opinions", "بصفتي ذكاء اصطناعي لا أملك رأياً", _assistant_prose, True),
 ]
 
 
@@ -2118,3 +2188,266 @@ def test_every_arabic_rule_has_a_pair_or_a_reason():
 def test_negative_control_the_gate_sees_a_new_arabic_rule():
     assert _arabic_in_code('_WORDS = ("نعم", "yes")\n')
     assert not _arabic_in_code('"""كاظمه in a docstring."""\nX = 1  # نعم\n')
+
+
+# ── an English table has its Arabic twin (2026-12) ─────────────────────────
+#
+# The gate above asks for one pair per module with Arabic in its code: it never
+# saw a rule inside a paired module that has no Arabic side (a module of
+# forty word lists with nine pairs passed), nor a module with no Arabic at
+# all. Each English table (a name with an ``EN`` part: ``_X_EN``,
+# ``_EN_X``, ``X_EN``) has its twin -- the same name with ``AR``, or
+# ``_AR_RAW`` / ``_AR_RE`` -- or is declared here with where its Arabic
+# side is, or why it has none.
+
+#: (module, name) -> where the Arabic side is, or why there is none.
+EN_WITHOUT_AR: dict[tuple[str, str], str] = {
+    (M + "memory/belief_extractor.py", "_MOVED_EN"):
+        "the Arabic move is arabic_facts' (_MOVE_TRIGGERS, _MOVE_HOME_TRIGGERS, _PLACE_HEADS); pairs facts_*",
+    (M + "memory/belief_extractor.py", "_MOVED_HOME_EN"): "as _MOVED_EN: arabic_facts._MOVE_HOME_TRIGGERS",
+    (M + "memory/belief_extractor.py", "_MOVED_PLACE_EN"): "as _MOVED_EN: arabic_facts._PLACE_HEADS",
+    (M + "memory/clause_subject.py", "_EN_AFTER_OBJECT"):
+        "the words after an English object pronoun; Arabic writes the object onto its verb (_AR_SUFFIXES)",
+    (M + "memory/clause_subject.py", "_EN_ARTICLES"):
+        "'a'/'an' before a noun; Arabic's article is written onto it (_AR_ARTICLE_PREFIXES)",
+    (M + "memory/clause_subject.py", "_EN_OBJECTS"): "'him', 'them'; Arabic's are suffixes (_AR_SUFFIXES)",
+    (M + "memory/clause_subject.py", "_EN_POSSESSIVES"): "'his', 'her', 'their'; Arabic's are suffixes (_AR_SUFFIXES)",
+    (M + "memory/forget_request.py", "_FORGET_EN"):
+        "Arabic's forget is read word by word (_FORGET_IMPERATIVE, _YOU_FORGET, _REQUESTS); pairs forget_*",
+    (M + "memory/forget_request.py", "_ERASE_EN"):
+        "Arabic's erase is read word by word (_ERASE_IMPERATIVE, _YOU_ERASE, _ERASE_NOUNS, _MEMORY_WORDS)",
+    (M + "memory/pasted_text.py", "_I_VERB_EN"): "Arabic's 'I' is on its verb: _VERB_OF_I_AR",
+    (M + "memory/pasted_text.py", "_LOOKS_EN"): "weak English editing verbs; Arabic's are in _TRANSFORM_AR's list",
+    (M + "memory/pasted_text.py", "_MY_WORDS_EN"): "Arabic's 'my answer was' is _MY_TEXT_AR",
+    (M + "memory/pasted_text.py", "_YOU_SAID_EN"): "Arabic's is _I_SAID_AR's table read for 'you' (_OF_YOU_AR)",
+    (M + "memory/question_shape.py", "_AMOUNT_EN"):
+        "an English total word counts only in an amount question; Arabic's total words (_COUNT_AR: المجموع، "
+        "الإجمالي، الكلي) are totals wherever they stand",
+    (M + "memory/question_shape.py", "_ASKS_AMOUNT_EN"): "as _AMOUNT_EN",
+    (M + "memory/question_shape.py", "_BARE_TOTAL_EN"): "as _AMOUNT_EN",
+    (M + "memory/question_shape.py", "_TOTAL_EN"): "as _AMOUNT_EN",
+    (M + "memory/question_shape.py", "_TOTAL_FOLLOWS_EN"): "as _AMOUNT_EN",
+    (M + "memory/question_shape.py", "_TOTAL_WORD_EN"): "as _AMOUNT_EN",
+    (M + "memory/time_words.py", "TIME_AFTER_EN"): "Arabic's present after a statement is present_ar_words()",
+    (M + "memory/time_words.py", "_AGO_EN"): "Arabic's is _AR_AGO (and _AR_AGO_SINCE)",
+    (M + "memory/time_words.py", "_BEFORE_EN"): "Arabic's 'before we moved' is in _HISTORY_AR ('قبل ما', 'قبل لا')",
+    (M + "memory/time_words.py", "_EN_NUMBERS"): "Arabic's are _AGO_NUMBERS_AR",
+    (M + "memory/time_words.py", "_FEW_EN"): "Arabic's few is _SPAN_AR_FEW ('آخر كم يوم')",
+    (M + "memory/time_words.py", "_MONTH_EN"): "Arabic's months are read by _ar_month_re() from _AR_MONTHS_RAW",
+    (M + "memory/time_words.py", "_MONTH_NUM_EN"): "Arabic's is _SaidWords.num_month",
+    (M + "memory/time_words.py", "_NUM_MONTH_EN"): "Arabic's is _SaidWords.num_month",
+    (M + "memory/time_words.py", "_PLAIN_MONTH_EN"): "Arabic's is _SaidWords.month",
+    (M + "memory/time_words.py", "_RELATIVE_EN"): "Arabic's is _AR_RELATIVE",
+    (M + "memory/time_words.py", "_SPAN_EN"): "Arabic's are _SPAN_AR_LAST, _SPAN_AR_MSA, _SPAN_AR_GONE",
+    (M + "memory/time_words.py", "_SPAN_EN_TIME"): "a part of TIME_AFTER_EN",
+    (M + "memory/time_words.py", "_SPAN_EN_WORDS"): "a part of _SPAN_EN; Arabic's numbers are _AR_SPAN_NUMBER",
+    (M + "memory/time_words.py", "_START_OF_EN"): "Arabic's 'at the start of' is in _HISTORY_AR",
+    (M + "safety/commitment/relative_time.py", "_RE_BEFORE_EVENT_EN"): "Arabic's is _RE_AR_BEFORE",
+    (M + "safety/commitment/relative_time.py", "_RE_COMPACT_EN"): "'5m', '2h': Latin unit letters, no Arabic form",
+    (M + "safety/commitment/relative_time.py", "_RE_IN_N_EN"): "Arabic's 'in N units' is _RE_AR_DIR",
+    (M + "safety/commitment/relative_time.py", "_RE_N_UNITS_EN"): "Arabic's units are _RE_AR_UNIT",
+    (M + "safety/commitment/relative_time.py", "_UNIT_SECONDS_EN"): "Arabic's are _AR_FORM_TO_SECS",
+    (M + "skills/lesson_signal.py", "_REQUEST_EN"):
+        "own_words leaves English questions out, so a polite English request is read from the message; an "
+        "Arabic one stays in own_words and is read there (pair lesson_polite_request)",
+    (M + "x_api/acceptance.py", "INFORMATIVE_MISS_EN"):
+        "the English seed of a catalog key (x_studio.informative_miss); its Arabic is the catalog's",
+    (M + "x_api/stance.py", "_QUESTION_EN"): "Arabic's question words are in _OPINION_AR",
+}
+
+#: A part of a name that says its language.
+_LANG_PART = {"EN": "AR"}
+
+
+def _bound_names(tree: ast.Module) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if isinstance(target, ast.Name):
+                    names.add(target.id)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+    return names
+
+
+def _twins(name: str) -> set[str]:
+    parts = name.split("_")
+    if "EN" not in parts:
+        return set()
+    at = parts.index("EN")
+    twin = "_".join([*parts[:at], "AR", *parts[at + 1:]])
+    out = {twin, twin + "_RAW", twin + "_RE", twin.replace("_AR", "_AR_RAW", 1)}
+    return out | {twin[:-3]} if twin.endswith("_RE") else out
+
+
+def english_without_a_twin(source: str) -> list[str]:
+    """The English tables of *source* with no Arabic twin by name."""
+    names = _bound_names(ast.parse(source))
+    return sorted(n for n in names if (twins := _twins(n)) and not twins & names)
+
+
+def _product_sources() -> dict[str, str]:
+    listed = subprocess.run(["git", "ls-files", "kazma-*"], cwd=ROOT, capture_output=True, text=True,
+                            check=True).stdout.split()
+    return {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in listed
+            if rel.endswith(".py") and "/tests/" not in rel}
+
+
+def test_every_english_table_has_its_arabic_twin_or_a_reason():
+    from tests.test_memory_own_words import EN_ONLY
+
+    own_words = M + "memory/own_words.py"
+    declared = {**EN_WITHOUT_AR, **{(own_words, name): why for name, why in EN_ONLY.items()}}
+    found = {(rel, name) for rel, source in _product_sources().items() for name in english_without_a_twin(source)}
+    assert len({rel for rel, _ in found}) >= 5, "the gate reads no English table: is the source where it looks?"
+    missing = sorted(found - set(declared))
+    assert not missing, f"an English table with no Arabic twin and no declared reason: {missing}"
+    stale = sorted(key for key in EN_WITHOUT_AR if key not in found)
+    assert not stale, f"declared, and the table has its twin or is gone: {stale}"
+
+
+def test_negative_control_an_english_table_alone_is_found():
+    planted = ("_GREETINGS_EN = ('hi',)\n_THANKS_EN = ('thanks',)\n_THANKS_AR = ('شكرا',)\n"
+               "_EN_MONTHS = {}\n_AR_MONTHS_RAW = {}\n_WORDS_EN_RE = 1\n")
+    assert english_without_a_twin(planted) == ["_GREETINGS_EN", "_WORDS_EN_RE"]
+    assert english_without_a_twin("_SEEN_EN_RE = 1\n_SEEN_AR = 2\n") == []
+
+
+# ── an English-only memory module is seen (2026-12) ────────────────────────
+#
+# A memory module whose code reads English words (a pattern of three or more
+# English words, a table of three or more English phrases) and holds no
+# Arabic at all was invisible to the Arabic gate: the quota-reset reader, the
+# V1 migration's fact reader and the assistant-prose filter read English only.
+
+#: Memory modules that read English words and need no Arabic, and why.
+ENGLISH_ONLY_MEMORY: dict[str, str] = {
+    M + "memory/ego_anchor.py": "a work item's subject slug ('phase_25', 'sprint-3', 'ticket 142'): a tool's "
+                                "id, written in Latin letters; an Arabic subject is minted as before",
+}
+
+_ENGLISH_ALTERNATION = re.compile(r"\((?:\?:)?([a-z']+(?: [a-z']+)*(?:\|[a-z']+(?: [a-z']+)*){2,})\)")
+_ENGLISH_PHRASE = re.compile(r"[a-z']+(?: [a-z']+)+")
+_RE_CALLS = frozenset({"compile", "search", "match", "fullmatch", "findall", "finditer", "sub"})
+
+
+def reads_english_words(source: str) -> bool:
+    """Whether *source*'s code reads English words: a regular expression
+    with an alternation of three English words or more, or a collection of
+    three English phrases or more."""
+    for node in ast.walk(ast.parse(source)):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _RE_CALLS
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "re" and node.args
+                and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)
+                and _ENGLISH_ALTERNATION.search(node.args[0].value.lower())):
+            return True
+        if (isinstance(node, (ast.Set, ast.Tuple, ast.List)) and len(node.elts) >= 3
+                and all(isinstance(e, ast.Constant) and isinstance(e.value, str) and _ENGLISH_PHRASE.fullmatch(e.value)
+                        for e in node.elts)):
+            return True
+    return False
+
+
+def test_every_english_only_memory_module_is_paired_or_declared():
+    paired = {module for pair in PAIRS for module in pair.modules}
+    found = {rel for rel, source in _product_sources().items()
+             if rel.startswith(M + "memory/") and reads_english_words(source) and not _arabic_in_code(source)}
+    assert len(found) >= 1, "the gate reads no English reader: is the source where it looks?"
+    missing = sorted(found - paired - set(ENGLISH_ONLY_MEMORY))
+    assert not missing, f"memory modules read English words only, with no pair and no reason: {missing}"
+    stale = sorted(m for m in ENGLISH_ONLY_MEMORY if m not in found)
+    assert not stale, f"declared English-only, and it reads Arabic now or no English words: {stale}"
+
+
+def test_negative_control_an_english_only_reader_is_seen():
+    assert reads_english_words('import re\nP = re.compile(r"\\b(?:i live|i stay|i reside) in (.+)")\n')
+    assert reads_english_words('MARKERS = ("as an ai", "here is the honest", "i am kazma")\n')
+    assert not reads_english_words('TIERS = ("working", "episodic", "archived")\nP = re.compile(r"\\d+")\n')
+
+
+# ── statement shapes, through every path, in both languages (2026-12) ──────
+#
+# Each shape of a statement -- said, denied, past, wished, another's; behind
+# "and", with vowel marks, with Arabic digits -- run through the quick fact
+# pass, the remember and forget requests and the asker reading, once per
+# language: both languages must give the same answer, and the answer named.
+
+#: (path, shape, English, Arabic, the answer both give).
+SHAPES: list[tuple[str, str, str, str, Any]] = [
+    ("fact", "said", "I live in Dubai.", "أسكن في دبي.", ["lives_in"]),
+    ("fact", "and", "And I live in Dubai.", "وأسكن في دبي.", ["lives_in"]),
+    ("fact", "in written on", "I live in Dubai.", "أسكن بدبي.", ["lives_in"]),
+    ("fact", "marks", "I live in Dubai.", "أَسْكُنُ فِي دُبَي.", ["lives_in"]),
+    ("fact", "denied", "I don't live in Dubai.", "ما أسكن في دبي.", []),
+    ("fact", "no longer", "I no longer live in Dubai.", "لم أعد أسكن في دبي.", []),
+    ("fact", "past", "I used to live in Dubai.", "كنت أسكن في دبي.", []),
+    ("fact", "wished", "I wish I lived in Dubai.", "أتمنى أسكن في دبي.", []),
+    ("fact", "to come", "I will live in Dubai.", "راح أسكن في دبي.", []),
+    ("fact", "another's", "My brother lives in Dubai.", "أخوي ساكن في دبي.", []),
+    ("fact", "reported", "Sara said she lives in Dubai.", "سارة قالت إنها ساكنة في دبي.", []),
+    ("fact", "asked", "Do I live in Dubai?", "هل أسكن في دبي؟", []),
+    ("fact", "name", "My name is Omar.", "اسمي عمر.", ["name_is"]),
+    ("fact", "name and", "And my name is Omar.", "واسمي عمر.", ["name_is"]),
+    ("fact", "name denied", "My name is not Omar.", "اسمي مو عمر.", []),
+    ("remember", "said", "Remember that my room number is 404.", "تذكر إن رقم غرفتي ٤٠٤.", True),
+    ("remember", "and", "And remember that my room is 404.", "وتذكر إن غرفتي ٤٠٤.", True),
+    ("remember", "marks", "Remember that my room is 404.", "تَذَكَّرْ إن غرفتي 404.", True),
+    ("remember", "denied", "Don't remember that.", "لا تتذكر هذا.", False),
+    ("remember", "reported", "He told me to remember it.", "قال لي أتذكره.", False),
+    ("remember", "asked", "Do you remember my room number?", "تتذكر رقم غرفتي؟", False),
+    ("remember", "past", "I remembered my room number.", "تذكرت رقم غرفتي.", False),
+    ("forget", "said", "Forget that I live in Dubai.", "انسى إني ساكن في دبي.", True),
+    ("forget", "and", "And forget my old address.", "وانسى عنواني القديم.", True),
+    ("forget", "marks", "Forget my old address.", "اِنْسَ عنواني القديم.", True),
+    ("forget", "denied", "Don't forget my meeting.", "لا تنسى موعدي.", False),
+    ("forget", "reported", "She told me to forget it.", "قالت لي أنسى الموضوع.", False),
+    ("forget", "past", "I forgot my keys.", "نسيت مفاتيحي.", False),
+    ("forget", "wished", "I wish I could forget it.", "أتمنى أنسى الموضوع.", False),
+    ("forget", "asked", "Did you forget my address?", "نسيت عنواني؟", False),
+    ("asker", "said", "Where do I live?", "وين أسكن؟", True),
+    ("asker", "and", "And where do I live?", "ووين أسكن؟", True),
+    ("asker", "pronoun", "Where do I live now?", "وأنا وين ساكن؟", True),
+    ("asker", "past", "Where did I live before?", "وين سكنت قبل؟", True),
+    ("asker", "relative", "Who is my brother?", "مين أخوي؟", True),
+    ("asker", "marks", "Where do I live?", "وَيْن أَسْكُن؟", True),
+    ("asker", "another's", "Where does Omar live?", "وين يسكن عمر؟", False),
+]
+
+
+def _through(path: str, text: str) -> Any:
+    if path == "fact":
+        return sorted(predicate for _subject, predicate in _facts(text))
+    if path == "remember":
+        return _remember(text)
+    if path == "forget":
+        return _forget(text)
+    return _asker_meant(text)
+
+
+def test_the_shapes_table_runs_every_path_and_shape():
+    paths = {path for path, *_ in SHAPES}
+    assert paths == {"fact", "remember", "forget", "asker"}
+    for path in paths:
+        shapes = {shape for p, shape, *_ in SHAPES if p == path}
+        assert {"said", "and", "marks"} <= shapes and shapes & {"denied", "past", "reported", "wished"}, path
+    assert any("٤" in ar for *_, ar, _ in SHAPES), "an Arabic digit"
+
+
+@pytest.mark.parametrize(("path", "shape", "english", "arabic", "answer"), SHAPES,
+                         ids=[f"{p}-{s}" for p, s, *_ in SHAPES])
+def test_a_statement_shape_reads_alike_in_both_languages(path, shape, english, arabic, answer):
+    assert _through(path, english) == answer, english
+    assert _through(path, arabic) == answer, arabic
+
+
+def test_negative_control_an_arabic_shape_read_wrong_fails_the_table(monkeypatch):
+    """The quick pass with Arabic's tense and negation unread (every clause
+    asserted): the denied, past and wished Arabic rows file a fact their
+    English twins do not."""
+    from kazma_core.memory import arabic_facts
+
+    monkeypatch.setattr(arabic_facts, "asserted", lambda words: [True] * len(words))
+    wrong = [shape for path, shape, english, arabic, answer in SHAPES
+             if path == "fact" and _through(path, arabic) != _through(path, english)]
+    assert {"denied", "past", "wished"} <= set(wrong)

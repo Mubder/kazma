@@ -161,14 +161,16 @@ def is_two_sided(line: str) -> bool:
 #: "yes" or "تمام" is often the go-ahead for a report.
 _TAIL = r"(?:\W+(?:kazma|there|you|all|a lot|so much|very much|again|جزيلا))*\W*$"
 _GREETING_RE = re.compile(
-    r"^\W*(?:hi|hello|hey|hiya|yo|thanks|thank you|thx|bye|goodbye"
-    r"|good (?:morning|afternoon|evening|night)"
+    r"^\W*(?:and\s)?(?:hi|hello|hey|hiya|yo|thanks|thank you|thx|bye|goodbye"
+    r"|good (?:morning|afternoon|evening|night)|god bless(?: you)?|have a (?:good|nice|great) (?:day|night)"
+    r"|sleep well|sweet dreams|much appreciated|(?:i )?appreciate it|cheers|see you later"
     r"|مرحبا|اهلا|هلا|هلا والله|السلام عليكم|وعليكم السلام|صباح الخير|مساء الخير"
-    r"|شكرا|مشكور|يعطيك العافيه|مع السلامه)" + _TAIL,
+    r"|شكرا|مشكور|يعطيك العافيه|مع السلامه|جزاك الله خيرا?|جزاكم الله خيرا?|بارك الله فيك"
+    r"|تصبح(?:ين|ون)? علي خير|في امان الله|ما قصرت|الله يخليك|الله يحفظك)" + _TAIL,
     re.IGNORECASE,
 )
 _ACKNOWLEDGEMENT_RE = re.compile(
-    r"^\W*(?:ok|okay|got it|noted|sure|yes|yep|no|nope|cool|nice|great|perfect|lol|haha"
+    r"^\W*(?:and\s)?(?:ok|okay|got it|noted|sure|yes|yep|no|nope|cool|nice|great|perfect|lol|haha"
     r"|تمام|طيب|اوك|اوكي|ممتاز|حلو|زين)" + _TAIL,
     re.IGNORECASE,
 )
@@ -202,7 +204,20 @@ _SMALL_TALK_PHRASES = frozenset({
     "اوكي", "ممتاز", "حلو", "زين", "يسلمو", "تسلم", "تسلم ايدك", "نعم", "لا", "لا شكرا", "اي", "ايوه",
     "ايه", "كمل", "كملي", "يلا", "خلاص", "تم", "ماشي", "صح", "الحمدلله", "الحمد لله", "ان شاء الله",
     "حياك", "حياك الله", "ابشر", "انا زين", "انا بخير", "بخير", "اي والله", "والله",
+    # Blessings, good nights and thanks, both languages (2026-12: "جزاك
+    # الله خير", "بارك الله فيك", "تصبح على خير" and "God bless you",
+    # "Have a good day" were statements to remember).
+    "god bless", "god bless you", "bless you", "have a good day", "have a nice day", "have a great day",
+    "have a good night", "have a nice weekend", "sleep well", "sweet dreams", "much appreciated",
+    "appreciate it", "i appreciate it", "cheers", "see you later", "talk to you later", "talk later",
+    "good bye", "جزاك الله خير", "جزاك الله خيرا", "جزاكم الله خير", "جزاكم الله خيرا", "الله يجزاك خير",
+    "بارك الله فيك", "الله يبارك فيك", "تصبح علي خير", "تصبحين علي خير", "تصبحون علي خير", "وانت من اهله",
+    "الله يخليك", "الله يحفظك", "الله يسعدك", "الله يسلمك", "يسلمك", "في امان الله", "ما قصرت", "ما قصرتي",
+    "ما تقصر", "اشوفك علي خير", "نشوفك علي خير", "ليله سعيده", "نهارك سعيد", "يومك سعيد", "تحياتي",
 })
+#: Every word of the phrases, folded: what the one prefix reader reads behind
+#: "and" or "so" ("وشكرا" is "and thanks", as English writes it apart).
+_SMALL_TALK_WORDS = frozenset(word for phrase in _SMALL_TALK_PHRASES for word in phrase.split())
 #: Words that may follow a phrase, never stand alone: "thanks man", "thank
 #: you so much", "شكرا حبيبي". Alone, "man" or "you" says something.
 _SMALL_TALK_TAILS = frozenset({
@@ -214,6 +229,20 @@ _LAUGH_OR_PAUSE_RE = re.compile(r"(?:ha){2,}+|(?:he){2,}+|lo+l|hm+|uh+|um+|ه{2,
 _WORD_RE = re.compile(r"\w+")
 
 
+def _without_and(folded: str) -> str:
+    """*folded* with "and" or "so" taken off each small-talk word written
+    onto it ("وشكرا", "فمع السلامه"), by the one prefix reader
+    (``query_terms.closed_word``); a word the phrases hold as written
+    ("والله", "وعليكم") stays itself."""
+    from kazma_core.memory.query_terms import closed_word
+
+    def one(m: re.Match[str]) -> str:
+        before, word = closed_word(m.group(0), _SMALL_TALK_WORDS)
+        return word if word and before in ("و", "ف") else m.group(0)
+
+    return _WORD_RE.sub(one, folded)
+
+
 def is_small_talk_words(user_text: str | None) -> bool:
     """Whether *user_text* is nothing but small talk ("ok thanks", "thank you
     so much", "شكراً", "hmm"), or has no word at all ("👍"): such a message
@@ -222,11 +251,14 @@ def is_small_talk_words(user_text: str | None) -> bool:
     and are statements) and never word by word ("I am a man")."""
     from kazma_core.documents.arabic import fold_for_search
 
-    words = _WORD_RE.findall(fold_for_search(user_text or "").lower())
+    words = _WORD_RE.findall(_without_and(fold_for_search(user_text or "").lower()))
     i, after_phrase = 0, False
     while i < len(words):
         if _LAUGH_OR_PAUSE_RE.fullmatch(words[i]):
             i += 1
+            continue
+        if words[i] == "and" and i + 1 < len(words):
+            i += 1  # "and thanks", "thanks and good night", as "وشكرا", "شكرا وتصبح على خير"
             continue
         for size in range(min(_PHRASE_WORDS, len(words) - i), 0, -1):
             piece = " ".join(words[i:i + size])
@@ -247,7 +279,7 @@ def is_small_talk(user_text: str | None, assistant_text: str | None) -> bool:
     """
     from kazma_core.documents.arabic import fold_for_search
 
-    said = fold_for_search(user_text or "")
+    said = _without_and(fold_for_search(user_text or ""))
     reply = len(_flat(assistant_text))
     if _GREETING_RE.match(said):
         return reply < _GREETING_REPLY
