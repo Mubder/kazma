@@ -175,11 +175,11 @@ def test_gate_every_month_is_read_written_onto_in():
 
 
 def test_gate_the_time_words_come_from_the_readers_own_source():
-    """``ar_time_words`` reads every pattern and table of the module: a word
+    """``_ar_time_words`` reads every pattern and table of the module: a word
     added to one is read behind a prefix with no second list."""
-    from kazma_core.memory.time_words import ar_time_words
+    from kazma_core.memory.time_words import _ar_time_words
 
-    words = ar_time_words()
+    words = _ar_time_words()
     for word in ("امس", "امبارح", "الاسبوع", "الماضي", "اكتوبر", "منذ", "عام", "سنه", "في", "اول", "البارحه"):
         assert word in words, word
     assert "ال" not in words and "بفو" not in words  # an article alone, a character class

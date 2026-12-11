@@ -925,7 +925,7 @@ def read_time(question: str, *, now: float, zone: Any, past: bool | None = None)
     words = {w for span in (*spans, *now_words) for w in content_terms(span)}
     # A time word as the question wrote it, behind its prefix ("باكتوبر"):
     # the question's content word recall leaves out is that one.
-    vocabulary = ar_time_words()
+    vocabulary = _ar_time_words()
     for token in re.findall(r"\w+", fold_for_search(text).lower()):
         read = closed_word(token, vocabulary)[1]
         if read and read != token and set(content_terms(read)) & words:
@@ -1071,7 +1071,7 @@ _CHAR_CLASS = re.compile(r"\[[^\[\]]*\]")  # no "[" inside: linear over a run of
 _AR_TIME_WORDS: list[frozenset[str]] = []
 
 
-def ar_time_words() -> frozenset[str]:
+def _ar_time_words() -> frozenset[str]:
     """Every Arabic word this module's readers look for, folded: each
     pattern's and each table's own words, read from them (never a second
     list to keep beside them). The prefix reader in front of them
@@ -1114,7 +1114,7 @@ def _apart(folded: str) -> str:
     الماضي", "بالأمس" and "بأكتوبر" read no time at all)."""
     from kazma_core.memory.query_terms import closed_words_apart
 
-    return closed_words_apart(folded, ar_time_words())
+    return closed_words_apart(folded, _ar_time_words())
 
 
 def _folded(text: str) -> str:

@@ -739,7 +739,7 @@ four injected were noise.
   no "امس", "باب" no "اب", a word the list holds as written stays itself:
   "بكره"); `closed_words_apart` writes the prefixes apart so a pattern reads
   the word alone. `time_words` reads its own words from its patterns and
-  tables (`ar_time_words`: a word added to a pattern is read behind a prefix
+  tables (`_ar_time_words`: a word added to a pattern is read behind a prefix
   with no second list); `question_shape` (openers behind و/ف, the words that
   point back, Gulf "چم"/"جم" as "كم"), `episode_text` (small talk behind
   "and", both languages) ask it. New forms: "امبارح", "منذ", Gulf "من" +
