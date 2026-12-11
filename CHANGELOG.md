@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Docs site: css-what 8.1.0 (2026-12-11)
+
+- Three moderate Dependabot alerts on `css-what` (the selector parser the docs site's build uses, never shipped with Kazma): a deeply nested selector overflowed the stack when parsed or written back, and raw delimiters were re-emitted. Every parent (`css-select` 4 and 5, `cheerio-select`, `svgo` 3) still asks for 6.x, so `docs/package.json` holds it on 8.1.0 through `overrides`. 8 is ESM-only, which their `require()` reads on Node 20.19 or newer, so `engines` says so. The site builds, with the same pages in the search index; `tests/test_docs_site_packages.py` holds the floor.
+
 ## Chat page: the owner's UI notes of 9-10 December (2026-12-11)
 
 - "Show more" under "Memory used" did nothing (all six on one live page). One delegated listener on the chat messages now answers every "Show more"; a gate holds that each sits under it.

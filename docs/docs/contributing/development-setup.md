@@ -9,7 +9,7 @@ sidebar_position: 1
 ## Prerequisites
 
 - Python 3.11.5+ (soupsieve 4, which closes three 2026 advisories, needs it)
-- Node.js 18+ (for docs)
+- Node.js 20.19+ (for docs)
 - Git
 
 ## Clone and install
@@ -133,8 +133,12 @@ and Playwright's Chromium). It also holds `uuid` on 11.x for the dev server's
 `sockjs`, which asks for 8.x and whose advisory every Docusaurus package
 inherited, and `tinypool` on 2.x and `serialize-javascript` on
 7.x (2026-11-11): Docusaurus 3.10.2 (the newest) holds both a major version
-back, and their critical and high advisories are fixed only there. The site
-builds with both (`npm run build`), which needs Node 20, as Docusaurus does.
+back, and their critical and high advisories are fixed only there. It holds
+`css-what` on 8.x too (2026-12-11, three moderate advisories fixed only in
+8.1.0): the parents (`css-select`, `cheerio-select`, `svgo`) ask for 6.x and
+load it with `require()`, which works with 8's ESM-only build on Node 20.19
+or newer. The site builds with all of them (`npm run build`), which needs
+Node 20.19 or newer.
 Do not run `npm audit fix` without checking `npm ls @docusaurus/preset-classic`
 after it: on 2026-11-11 it moved the preset back to 3.7.0, a second, older
 Docusaurus beside 3.10.2. What the audit still reports is low and has no
