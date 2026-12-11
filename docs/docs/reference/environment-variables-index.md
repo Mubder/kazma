@@ -275,8 +275,8 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_TEST_FORCE_OUTPUT_ROUTING` | (none) | `kazma_gateway.agent_handler.swarm_output` | yes |
 | `KAZMA_TOOL_HOOKS` | (none) | `kazma_core.agent.tool_hooks` | yes |
 | `KAZMA_TOOL_RESULT_FILE_MAX_CHARS` | `"32000"` | `kazma_core.agent.graph_helpers` | yes |
-| `KAZMA_TOOL_RESULT_MAX_CHARS` | `"100000"` | `kazma_core.agent.graph_helpers` | yes |
-| `KAZMA_TOOL_RESULT_RESEARCH_MAX_CHARS` | `"200000"` | `kazma_core.agent.graph_helpers` | yes |
+| `KAZMA_TOOL_RESULT_MAX_CHARS` | `"32000"` | `kazma_core.agent.graph_helpers` | yes |
+| `KAZMA_TOOL_RESULT_RESEARCH_MAX_CHARS` | `"64000"` | `kazma_core.agent.graph_helpers` | yes |
 | `KAZMA_TOOL_TIMEOUT_SECONDS` | (none) | `kazma_core.agent.graph_helpers` | yes |
 | `KAZMA_TRANSCRIPT_RECALL` | (none) | `kazma_core.memory.transcript_recall` | yes |
 | `KAZMA_TRANSLATION_REMOTE` | `""` | `kazma_skills.native.arabic_bilingual_nlp.tools` | yes |

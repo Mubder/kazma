@@ -83,6 +83,33 @@ function documentsPage() {
       await this.loadFiles();
       await this.loadHealth();
       await this.loadOps();
+      await this.openJobFromAddress();
+    },
+
+    /** `/documents?job=<id>` opens that job's document, its Jobs list
+     *  showing the job (and its Retry, when it was dead-lettered): the
+     *  Dashboard's open problem and a run incident link here. */
+    async openJobFromAddress() {
+      // From the page (data-job, from the request): a soft navigation runs
+      // this before it pushes the new address.
+      const root = document.getElementById("documents-root");
+      let jobId = root ? root.getAttribute("data-job") || "" : "";
+      if (!jobId) {
+        try {
+          jobId = new URLSearchParams(window.location.search).get("job") || "";
+        } catch (e) {
+          jobId = "";
+        }
+      }
+      if (!/^[0-9a-f-]{8,64}$/i.test(jobId)) return false;
+      const j = await window.kazmaGetJson(`/api/documents/jobs/${encodeURIComponent(jobId)}`);
+      const documentId = j && j.ok && j.job ? String(j.job.document_id || "") : "";
+      if (!documentId) {
+        this.toast(kazmaT("documents.js.job_not_found", "That document job was not found."), "warning");
+        return false;
+      }
+      await this.openDocument(documentId);
+      return true;
     },
 
     /** A page of this space's own files (Spaces S2-12). */

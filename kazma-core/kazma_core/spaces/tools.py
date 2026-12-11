@@ -185,7 +185,7 @@ SPACE = frozenset({
     "run_research_pipeline", "run_status", "save_proposal", "schedule_task", "send_file",
     "spawn_agent", "spawn_agents", "sqlite_query", "start_deep_research",
     "summarize_research_file", "synthesize_from_digests", "task_plan",
-    "update_event", "update_scratchpad", "wait_for_child_run",
+    "update_event", "update_scratchpad", "use_tools", "wait_for_child_run",
     "x_account", "x_api_act", "x_api_operations", "x_api_read", "x_cancel_scheduled_post",
     "x_delete_post", "x_download_media", "x_draft_posts", "x_list_scheduled", "x_post",
     "x_schedule_post", "x_schedule_repost", "x_status", "x_upload_media",

@@ -226,14 +226,20 @@ class ChatPanel(Vertical):
         """Load available model names for autocomplete."""
         try:
             from kazma_core.model_registry import get_model_registry
-            from kazma_core.models.options import model_options, not_served_mark
+            from kazma_core.models.options import failing_mark, model_options, not_served_mark
 
             # provider:model, from the list every picker reads (stage 3).
             options = model_options(get_model_registry(), details=False)["options"]
             self._model_cache = [o["ref"] for o in options]
-            mark = not_served_mark(self._interface_language())
-            # The active model a location does not serve is kept, marked.
+            lang = self._interface_language()
+            mark = not_served_mark(lang)
+            # The active model a location does not serve is kept, marked; so
+            # is a model whose provider's last check failed (live, 6 Dec).
             self._model_marks = {o["ref"]: mark for o in options if o.get("served") is False}
+            for o in options:
+                failing = failing_mark(str(o.get("failing") or ""), lang)
+                if failing:
+                    self._model_marks[o["ref"]] = "; ".join(m for m in (self._model_marks.get(o["ref"]), failing) if m)
         except Exception:
             self._model_cache = []
             self._model_marks = {}

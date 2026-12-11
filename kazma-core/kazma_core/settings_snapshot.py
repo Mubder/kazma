@@ -68,13 +68,33 @@ def _flatten(node: Any, prefix: str, out: dict[str, Any]) -> None:
         out[prefix] = node
 
 
-def _resolve(value: Any) -> Any:
-    """A ``vault://`` pointer's secret, from the local vault (install scope)."""
+#: The settings whose copy held a pointer that is not theirs (said once each).
+_foreign_pointers_said: set[str] = set()
+
+
+def _resolve(value: Any, key: str) -> Any:
+    """*value*, read as the setting *key*, with each ``vault://`` pointer at
+    any depth replaced by its secret from the local vault -- only a pointer
+    that names one of *key*'s own secrets (``config_store.is_own_vault_pointer``,
+    the rule the settings store reads by: *key* or a path under it). Any other
+    pointer reads as nothing, with a WARNING: resolved, a pointer written into
+    a side-menu name would put the install's provider key on the page (as it
+    did in the store, until 2026-12-09)."""
     if isinstance(value, dict):
-        return {k: _resolve(v) for k, v in value.items()}
+        return {k: _resolve(v, key) for k, v in value.items()}
     if isinstance(value, list):
-        return [_resolve(v) for v in value]
+        return [_resolve(v, key) for v in value]
     if isinstance(value, str) and value.startswith("vault://"):
+        from kazma_core.config_store import is_own_vault_pointer
+
+        if not is_own_vault_pointer(value, key):
+            if key not in _foreign_pointers_said:
+                _foreign_pointers_said.add(key)
+                logger.warning(
+                    "[settings-snapshot] %s holds a vault pointer that is not one of its own "
+                    "secrets; it is read as nothing", key,
+                )
+            return None
         from kazma_core.security.vault import get_vault
 
         vault = get_vault()
@@ -93,7 +113,7 @@ class SnapshotSettings:
 
     def get(self, key: str, default: Any = None) -> Any:
         if key in self._flat:
-            return _resolve(self._flat[key])
+            return _resolve(self._flat[key], key)
         prefix = key + "."
         children = {k[len(prefix):]: v for k, v in self._flat.items() if k.startswith(prefix)}
         if not children:
@@ -105,7 +125,7 @@ class SnapshotSettings:
             for part in parts[:-1]:
                 node = node.setdefault(part, {}) if isinstance(node.get(part, {}), dict) else node
             node[parts[-1]] = value
-        return _resolve(nested)
+        return _resolve(nested, key)
 
     def get_category(self, category: str) -> dict[str, Any]:
         value = self.get(category, {})

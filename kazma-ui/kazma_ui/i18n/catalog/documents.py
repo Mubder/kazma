@@ -507,6 +507,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "أُضيفت إعادة المحاولة إلى الطابور",
         "en": "Retry enqueued",
     },
+    "documents.js.job_not_found": {
+        "ar": "لم يُعثر على مهمة المستند هذه.",
+        "en": "That document job was not found.",
+    },
     "documents.js.retry_failed": {
         "ar": "فشلت إعادة المحاولة",
         "en": "Retry failed",

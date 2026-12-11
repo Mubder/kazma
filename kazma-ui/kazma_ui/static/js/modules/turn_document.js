@@ -1749,6 +1749,25 @@
     return '<span class="' + cls + '" data-mark="pending" aria-hidden="true"></span>';
   }
 
+  /** The turn's plan part (the last `plan` with steps), or null. */
+  function planOf(parts) {
+    parts = parts || [];
+    for (var i = parts.length - 1; i >= 0; i--) {
+      var p = parts[i];
+      if (p && p.type === 'plan' && Array.isArray(p.steps) && p.steps.length) return p;
+    }
+    return null;
+  }
+
+  /** Whether a tool part is on screen: a row in the flow, or folded under
+   *  its plan step. The one rule the view's rows and the header's count
+   *  both read: a `task_plan` call is drawn as the plan card, never as a
+   *  tool, while the card is shown ("5 tools" over 2 rows, live 11 Dec). */
+  function toolShown(part, planShown) {
+    if (!part || part.type !== 'tool') return false;
+    return !(planShown && String(part.name || '') === 'task_plan');
+  }
+
   /** The plan card. *words* supplies the catalog strings (title, count, status, waiting).
    *  *blockDir* is KazmaBidi.blockDir. Each step title sits in its own direction.
    *  The status word is the visible label at the row's end; the mark shares its colour. */
@@ -1868,5 +1887,7 @@
     planCardHtml: planCardHtml,
     runningPlanStep: runningPlanStep,
     planStepKey: planStepKey,
+    planOf: planOf,
+    toolShown: toolShown,
   };
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

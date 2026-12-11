@@ -291,6 +291,12 @@ Out-of-band signals to a **running** turn. These intercept *before* the
 in-flight turn's lock, so they take effect immediately rather than queuing
 behind it. Available on every platform (Web, Telegram, Discord, Slack).
 
+A plain message you send while a task runs is added to it too ("Added to the
+running task."). That needs a turn still working on the task. If the turn
+running it has stopped -- Kazma restarted, or the turn was cut off -- your
+message is answered as a new one, and the answer starts with a line saying the
+earlier task was ended and how many of its steps were done.
+
 ### `/steer` (soft)
 
 Adds extra context to the running task. The text is folded into the agent's

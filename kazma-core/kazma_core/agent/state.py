@@ -392,6 +392,15 @@ class SupervisorState(TypedDict, total=False):
     approval's resume, and carried on every memory row the turn produces.
     ``""`` in a checkpoint from before 2026-12."""
 
+    turn_tasks: dict[str, Any]
+    """The long tasks that are this turn's (``agent/turn_tasks.py``):
+    ``{"turn": <turn_uid>, "live": [task ids seen running or waiting],
+    "ended": [{"id", "done", "total", "unread"}]}`` -- the ended ones by its
+    opening, because no turn drove them. Read only under this turn's id, so
+    an earlier turn's value is never this one's: a stopped task's summary
+    replaced the answer of every later turn (2026-12). Codes and counts
+    only. Must be declared: LangGraph drops undeclared keys."""
+
     _post_turn_memory: dict[str, Any]
     """Signal that post-turn memory work is pending for this thread.
 
@@ -535,5 +544,6 @@ def initial_supervisor_state(
         mission_hard_rounds=0,
         recovery_probes=0,
         context_compacted={},
+        turn_tasks={},
         _gateway={},
     )

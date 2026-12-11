@@ -46,6 +46,7 @@ __all__ = [
     "apply_pending",
     "chat_entries",
     "chat_forget_pending",
+    "entries_of",
     "entry_keys",
     "health",
     "keys_detail",
@@ -55,6 +56,7 @@ __all__ = [
     "pending",
     "queue_remote_delete",
     "recent_chat_forgets",
+    "recorded_keys",
     "retry_remote_deletes",
     "state",
 ]
@@ -186,27 +188,47 @@ def _entry_turns(e: Entry) -> list[tuple[int, str, str]]:
             if isinstance(t, list) and len(t) == 3]
 
 
+def _detail_keys(e: Entry) -> list[str]:
+    """The keys an entry of :data:`_KEYED_KINDS` recorded (:func:`keys_detail`)."""
+    if e.kind not in _KEYED_KINDS or not e.detail:
+        return []
+    try:
+        data = json.loads(e.detail)
+    except (TypeError, ValueError):
+        return []
+    if isinstance(data, dict) and isinstance(data.get("keys"), list):
+        return [str(k) for k in data["keys"] if k]
+    return []
+
+
+def recorded_keys(e: Entry) -> list[str]:
+    """The keys the entry's chat was stored under when it was forgotten and
+    the entry's own, without asking the chat store (a pass reading many
+    chats' records). [] for an entry that names no chat."""
+    if not e.session_key:
+        return []
+    return list(dict.fromkeys([*_detail_keys(e), e.session_key]))
+
+
 def entry_keys(e: Entry) -> list[str]:
     """Every key the entry's chat is stored under: those recorded when it was
     forgotten (:func:`keys_detail`), those the chat store knows now, and the
     entry's own. [] for an entry that names no chat."""
     if not e.session_key:
         return []
-    recorded: list[str] = []
-    if e.kind in _KEYED_KINDS and e.detail:
-        try:
-            data = json.loads(e.detail)
-        except (TypeError, ValueError):
-            data = None
-        if isinstance(data, dict) and isinstance(data.get("keys"), list):
-            recorded = [str(k) for k in data["keys"] if k]
     from kazma_core.memory.forget import chat_keys
     from kazma_core.spaces.scope import space_of_record
 
     # The entry's own space's copies (2026-12): another space's chat under
     # the same id is not this forget's.
-    return list(dict.fromkeys([*recorded, *chat_keys(e.session_key, tenant_id=space_of_record(e.tenant_id)),
+    return list(dict.fromkeys([*_detail_keys(e), *chat_keys(e.session_key, tenant_id=space_of_record(e.tenant_id)),
                                e.session_key]))
+
+
+def entries_of(*kinds: str) -> list[Entry]:
+    """Every entry of *kinds* (all kinds when none), in order: a pass that
+    reads many chats' records reads the journal once. Blocking."""
+    return _entries(kinds=tuple(kinds) or KINDS)
 
 
 def _entries(*, kinds: tuple[str, ...] = KINDS, since: float = 0.0) -> list[Entry]:

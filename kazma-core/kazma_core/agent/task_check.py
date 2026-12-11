@@ -609,6 +609,25 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     if ledger is None or not ledger.task_id or ledger.task_state in ("done", "stopped", "failed"):
         return await _route_without_task(ledger, state, messages, exit_cause, user_text, assistant_text)
 
+    # The task is this turn's: its end is said in this turn's answer, and in
+    # no later one (agent/turn_tasks.py).
+    from kazma_core.agent.turn_tasks import KEY as _TURN_TASKS, with_live
+
+    seen = {_TURN_TASKS: with_live(state, ledger.task_id)}
+    return {**(await _check_live_task(ledger, state, thread_id, messages, exit_cause)), **seen}
+
+
+async def _check_live_task(
+    ledger: TaskLedger,
+    state: SupervisorState,
+    thread_id: str,
+    messages: list[dict[str, Any]],
+    exit_cause: str,
+) -> dict[str, Any]:
+    """The check of a running or waiting task: claims, budgets, the
+    read-only question, progress, the nudge."""
+    user_text = _latest_user_message(messages)
+    assistant_text = _latest_assistant_message(messages)
     # Settings' iteration count is not this task's stop while steps remain.
     # A real answer is still model_done, so the summary step can close.
     if (

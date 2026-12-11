@@ -790,6 +790,24 @@ def _parking_effect_answer(text: str) -> str:
     return _apply_effect_uncertain_answer(led, text) or "none"
 
 
+def _names_mail(text: str) -> bool:
+    from kazma_core.agent.tool_offer import families_named
+
+    return "mail" in families_named(text)
+
+
+def _names_reminders(text: str) -> bool:
+    from kazma_core.agent.tool_offer import families_named
+
+    return "scheduled" in families_named(text)
+
+
+def _names_their_documents(text: str) -> bool:
+    from kazma_core.documents.chat_reach import names_my_documents
+
+    return names_my_documents(text)
+
+
 def _locks_read_only(text: str) -> bool:
     from kazma_core.agent.turn_input import parse_hard_constraints
 
@@ -1714,6 +1732,19 @@ PAIRS: list[Pair] = [
          _migrated_fact, "name_is"),
     Pair("assistant_prose_not_a_fact", (M + "memory/hygiene.py",),
          "As an AI I cannot hold opinions", "بصفتي ذكاء اصطناعي لا أملك رأياً", _assistant_prose, True),
+    # Which tool families a call is offered (2026-12-11; tests/test_tool_offer.py
+    # holds every family in both languages).
+    Pair("tool_family_mail", (M + "agent/tool_offer.py",),
+         "Check my inbox for new email", "شيك على بريدي الإلكتروني", _names_mail, True),
+    Pair("tool_family_reminder", (M + "agent/tool_offer.py",),
+         "Remind me to call mum tomorrow", "ذكرني أتصل على أمي بكرة", _names_reminders, True),
+    Pair("tool_family_none", (M + "agent/tool_offer.py",),
+         "Thanks, what is a budget?", "شكراً، شنو هي الميزانية؟", _names_mail, False),
+    # A person's uploaded documents reach chat (the live test of 2026-12-06).
+    Pair("my_uploaded_document", (M + "documents/chat_reach.py",),
+         "What does the file I uploaded say?", "شنو يقول الملف اللي رفعته؟", _names_their_documents, True),
+    Pair("not_my_document", (M + "documents/chat_reach.py",),
+         "Write me a poem about the sea", "اكتب لي قصيدة عن البحر", _names_their_documents, False),
 ]
 
 

@@ -67,6 +67,8 @@ INSTALL: dict[str, str] = {
         "the job tables are made once, for every space",
     "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.claim_next":
         "the fair claim reads every space's queue; the job's stages then run in its own",
+    "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.dead_letter_jobs":
+        "with no space named, every space's dead letters: the install's own health; a page names its space",
     "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.interrupted_intake_jobs":
         "lists every space's jobs; each is then recovered in its own",
     "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.queue_stats":
@@ -120,6 +122,9 @@ INSTALL: dict[str, str] = {
         "each turn is written as its own",
     "kazma-core/kazma_core/memory/text_fill.py::run_text_fill_pass":
         "reads every space's chats that still hold a cut turn whole; each row is its own",
+    "kazma-core/kazma_core/memory/old_turn_damage.py::run_old_damage_pass":
+        "reads every space's memories, chats and forget records for what the old forget bugs left; each "
+        "memory is decided and forgotten in its own space",
     "kazma-core/kazma_core/memory/file_turn_copies.py::run_file_copy_pass":
         "reads every space's chats and memories for the copies of an old turn with a file; each copy is "
         "decided in its own space",

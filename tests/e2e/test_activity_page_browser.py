@@ -60,9 +60,17 @@ def test_the_activity_page_lists_what_was_done_here(lang):
             assert done == 200
             _soft_nav(pg, "/activity")
             pg.locator("#activity-root").wait_for(state="attached", timeout=20000)
-            row = pg.locator("[data-activity-who='%s']" % OWNER_ACCOUNT_ID).first
+            # The row of the change made here, by its route: the page's own
+            # requests (a chat the chat page made, POST /api/chat/sessions)
+            # may be newer, and the first row was one of them on CI (11 Dec).
+            row = pg.locator(f"[data-activity-who='{OWNER_ACCOUNT_ID}']").filter(
+                has=pg.locator(".activity-route code", has_text="PUT /api/people/space-limits")).first
             row.wait_for(state="visible", timeout=20000)
             text = row.inner_text()
+            # Plain words first, in the page's language; the route kept as a detail.
+            words = row.locator(".activity-words").inner_text().strip()
+            assert words == _t("activity.action.managed_people", lang), words
+            assert row.locator(".activity-route code").inner_text().strip() == "PUT /api/people/space-limits"
             assert "PUT /api/people/space-limits" in text, text
             assert _t("activity.done", lang) in text, text
             assert "/api/elsewhere" not in pg.locator("#activity-list").inner_text()

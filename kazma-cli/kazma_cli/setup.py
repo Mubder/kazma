@@ -1212,7 +1212,8 @@ def _names_container(address: str | None, port: int, database: str) -> bool:
 def _repoint_memory_backends(container: str, new_url: str, *, run=subprocess.run) -> tuple[list[str], list[str]]:
     """Each memory backend address that names the container's database,
     pointed at the new server. ``(changed, by_hand)``: the keys changed in the
-    vault, and those stored in plain text that must be set in Settings.
+    vault, and those stored in plain text (or as a pointer to another
+    setting's secret, never read here) that must be set in Settings.
 
     The memory mirror keeps its own address (FA-218): left on the container,
     it would write to a database nothing else reads, or fail once the
@@ -1222,6 +1223,7 @@ def _repoint_memory_backends(container: str, new_url: str, *, run=subprocess.run
     from urllib.parse import urlsplit
 
     import psycopg
+    from kazma_core.config_store import is_own_vault_pointer
     from kazma_core.security.vault import get_vault
 
     port = _container_port(container, run=run)
@@ -1243,6 +1245,11 @@ def _repoint_memory_backends(container: str, new_url: str, *, run=subprocess.run
             if not isinstance(stored, str):
                 continue
             if stored.startswith("vault://") and vault is not None:
+                if not is_own_vault_pointer(stored, key):
+                    # A pointer to another setting's secret is never read
+                    # (or overwritten) here: the address is set in Settings.
+                    by_hand.append(key)
+                    continue
                 name = stored[len("vault://"):]
                 if _names_container(vault.retrieve(name), port, database):
                     vault.store(name, new_url)

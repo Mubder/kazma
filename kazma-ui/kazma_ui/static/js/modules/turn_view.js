@@ -275,7 +275,8 @@
       if (ftype === 'tool') {
         // The plan card is the view of a task_plan call; a row for it
         // would say the same thing twice. Without a card the row stays.
-        if (planShown && String(fp.name || '') === 'task_plan') continue;
+        if (TD && typeof TD.toolShown === 'function' ? !TD.toolShown(fp, planShown)
+            : (planShown && String(fp.name || '') === 'task_plan')) continue;
         if (fp.step && foldedSteps[String(fp.step)]) continue;
         flow.push({ key: flowKey(fp), kind: 'tool', part: fp });
         continue;

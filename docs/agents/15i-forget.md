@@ -579,6 +579,58 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   turn's memory hands it the turn's id, every other episode insert is
   declared; the writers as they were before ids, and a planted insert, as
   the negative controls).
+- **What the forgets by number left is found, counted and, on proof,
+  repaired** (2026-12; `memory/old_turn_damage.py`, the maintenance entry
+  "memory old turn damage", after "memory old file copies"). Before ids the
+  ledger named a turn by number, and the live writer and reconcile numbered
+  one turn two ways, so three kinds stayed on installs: a forgotten turn
+  reconcile wrote back under the stored chat's number; a turn said while the
+  chat was kept out, written back after "remember"; facts a forget of
+  another turn of their number emptied while their own turn is remembered.
+  The pass, once per memory:
+  - **candidates from the memory database alone**: reconcile's copies with
+    no id, no file (the old file copies' turns), no `copy_of_turn` and no
+    mark; each tied to its stored turn by the stored chat's number and the
+    user message's own time (reconcile stamps both) and its question;
+  - **forgets on proof alone** (`forget_episode`, journaled, by
+    `old_written_back` / `old_kept_out`): a journal `chat` entry after the
+    copy's time; a forget of its question tied to that stored turn (a
+    reconcile tombstone at its number and time, a live one written inside
+    the turn, a row with no memory at the stored number), said before the
+    forget; or forgets with no tombstone that every turn of the question said
+    before them must account for (a question asked twice and forgotten once
+    is `forget_unverified`, left); a `keep_out` .. `remember` span of the
+    journal, or the ledger's whole-chat row, around the stored time;
+  - **never another turn's**: a forget of a turn from before ids takes its
+    facts, notes, changes and lessons by number, so a copy whose chat still
+    holds another memory, note or fact of its number is left
+    (`number_shared`);
+  - **left, marked and counted** (`old_damage` in the memory's metadata:
+    `forget_unverified`, `keep_out_unproven` -- a "remember" with no
+    journaled keep-out before it --, `no_stored_turn`, `chat_not_stored`,
+    `number_shared`), or `kept` when no record names it;
+  - **emptied facts counted on their turn** (`facts_emptied_by_number`: the
+    fact's own memory by session, number and the time it was stated at,
+    remembered; a ledger row of that number names another question, made by
+    the time it was emptied; never a fact a forget by text or by its id
+    named, nor one a member's entry forget near its time). Nothing invents
+    their data. `memory.v2.relearn_emptied_facts` (off; a strict switch)
+    queues the deep pass again, `RELEARN_PER_PASS` a pass, one model call
+    each -- only where no fact of the turn was forgotten by id or text, no
+    keep-out names its number, its chat is remembered and no forget by text
+    came after it (before 2026-12-03 none left a keep-out);
+  - one log line a pass (`[memory] old turn damage:` -- WARNING when it forgot
+    or queued, INFO otherwise, the ids left listed) and the totals from the
+    database (`old_damage_counts`; memory health's findability
+    `old_turn_damage`). A second pass changes nothing; a restored
+    older memory holds no marks and is swept again.
+  Gates: `tests/test_old_turn_damage.py` (each kind EN/AR on the old shapes,
+  the gap as the negative control; asked twice and forgotten once; asked
+  again after its forget; the shared number; the keep-out from before the
+  journal; a fact forgotten by its id; the switch; the restore; the chat
+  store away), `tests/test_forget_turn_uid_gates.py` (the sweep among the
+  modules whose reads by number name the id; the old join on the number as
+  the control).
 - **A forget touches what is kept by chat only for its own space's chats**
   (2026-12). The Time Travel steps, the task record and the memory queue
   keep a chat by its id, and they acted on any id a caller handed them: a

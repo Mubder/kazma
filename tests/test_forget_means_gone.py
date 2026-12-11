@@ -910,6 +910,10 @@ LEDGER_READERS = {
     ("kazma-core/kazma_core/memory/recall.py", "_facts_forgotten_here"):
         "the forgotten turns of the shared store's facts, read before recall shows them",
     ("kazma-ui/kazma_ui/memory_api.py", "<module>"): "the export's 'forgotten' section",
+    ("kazma-core/kazma_core/memory/old_turn_damage.py", "_records"):
+        "the old turn damage pass: the forgets and keep-outs of turns from before ids, to prove a write-back",
+    ("kazma-core/kazma_core/memory/old_turn_damage.py", "_emptied_facts"):
+        "the old turn damage pass: whether another turn's forget of its number emptied a remembered turn's fact",
 }
 KEEPOUT_READERS = {
     ("kazma-core/kazma_core/memory/forget.py", "fact_kept_out"): "the writer's question: is this fact kept out",
@@ -917,6 +921,8 @@ KEEPOUT_READERS = {
     ("kazma-core/kazma_core/memory/forget.py", "_inherit_fact_keepouts"): "a fork's share",
     ("kazma-core/kazma_core/memory/schema_v2.py", "_keepouts_keyed_by_turn_uid"):
         "rebuilds the keep-outs with their turn ids",
+    ("kazma-core/kazma_core/memory/old_turn_damage.py", "_may_relearn"):
+        "the old turn damage pass: no turn a keep-out names is read again for its facts",
 }
 
 

@@ -14,7 +14,12 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["model_options", "not_offered_mark", "not_served_mark"]
+__all__ = ["FAILING_HEALTH", "failing_mark", "model_options", "not_offered_mark", "not_served_mark"]
+
+#: A provider's last check that failed (``ModelRegistry.set_provider_health``):
+#: its models are listed as unavailable, with why. Live, 6 Dec 2026: Qwen's
+#: provider read "Chat failing" and its two models were offered as usual.
+FAILING_HEALTH = frozenset({"chat_failing", "down"})
 
 
 def _offered(registry: Any, row: dict[str, Any]) -> list[str]:
@@ -59,6 +64,11 @@ def model_options(registry: Any, *, details: bool = True) -> dict[str, Any]:
     Only providers that can answer a chat are offered: switched on, not a
     speech service, with what their sign-in needs.
 
+    ``failing`` is the provider's last check when it failed
+    (:data:`FAILING_HEALTH`: ``"chat_failing"``, ``"down"``), else "": the
+    pickers show those models as unavailable, with why, and keep the
+    default selectable.
+
     ``served`` is False for one option only: the active model of a row
     whose location does not serve it (:func:`_active_not_served`), listed
     so the picker shows the default, and marked by every page that words
@@ -85,11 +95,14 @@ def model_options(registry: Any, *, details: bool = True) -> dict[str, Any]:
         local = is_local_preset(preset or name) or url_is_local(str(row.get("base_url") or ""))
         offered = _offered(registry, row)
         unserved = _active_not_served(registry, row, offered)
+        health = str(row.get("health") or "").strip().lower()
+        failing = health if health in FAILING_HEALTH else ""
         for model in [*offered, *([unserved] if unserved else [])]:
             option: dict[str, Any] = {
                 "ref": format_ref(name, model), "provider": name,
                 "provider_label": str(row.get("display_name") or name), "model": model, "local": local,
                 "served": model != unserved,
+                "failing": failing,
                 # The thinking levels a chat can choose on it (UI note 3).
                 "efforts": chat_levels(str(row.get("base_url") or "")),
             }
@@ -149,3 +162,34 @@ def not_offered_mark(lang: str | None = None) -> str:
     except ImportError:  # the web UI's package is not installed
         return _NOT_OFFERED_FALLBACK.get(str(lang or "en"), _NOT_OFFERED_FALLBACK["en"])
     return t("common.ui.model_not_offered", lang or current_language())
+
+
+#: ``common.ui.model_provider_<failing>`` for an install without the web
+#: UI's package (a test holds them equal). Arabic escaped, as above.
+_FAILING_FALLBACK = {
+    "chat_failing": {
+        "en": "unavailable: its provider's last check failed to chat",
+        "ar": "\u063a\u064a\u0631 \u0645\u062a\u0627\u062d: \u0622\u062e\u0631 \u0641\u062d\u0635 \u0644\u0644\u0645\u0632\u0648\u0651\u062f "
+              "\u0641\u0634\u0644 \u0641\u064a \u0627\u0644\u0645\u062d\u0627\u062f\u062b\u0629",
+    },
+    "down": {
+        "en": "unavailable: its provider could not be reached at the last check",
+        "ar": "\u063a\u064a\u0631 \u0645\u062a\u0627\u062d: \u062a\u0639\u0630\u0651\u0631 \u0627\u0644\u0648\u0635\u0648\u0644 \u0625\u0644\u0649 "
+              "\u0627\u0644\u0645\u0632\u0648\u0651\u062f \u0641\u064a \u0622\u062e\u0631 \u0641\u062d\u0635",
+    },
+}
+
+
+def failing_mark(failing: str, lang: str | None = None) -> str:
+    """The words every picker puts by an option whose provider's last check
+    failed (its ``failing``: ``"chat_failing"``, ``"down"``), in *lang*:
+    the UI catalog's ``common.ui.model_provider_<failing>``. "" when it did
+    not fail."""
+    if failing not in FAILING_HEALTH:
+        return ""
+    try:
+        from kazma_ui.i18n import current_language, t
+    except ImportError:  # the web UI's package is not installed
+        words = _FAILING_FALLBACK[failing]
+        return words.get(str(lang or "en"), words["en"])
+    return t(f"common.ui.model_provider_{failing}", lang or current_language())

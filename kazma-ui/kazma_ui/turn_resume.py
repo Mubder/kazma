@@ -382,9 +382,14 @@ async def _reattach_and_continue(
     The waits and the ledger read run as the turn's asker in the asker's
     space (Spaces S2-05, the 3a-3f takeover review): at a start nothing is
     bound, and with Spaces enforced an unbound read sees nothing. A turn
-    whose asker left its space is not re-attached."""
+    whose asker left its space is not re-attached.
+
+    The task is held as driven while this waits (``task_liveness.driving``):
+    a message that comes meanwhile steers it, and is read when the turn goes
+    on, instead of a new turn ending a task about to continue."""
     from kazma_core.agent.child_run_tool import wait_for_child_run_impl
     from kazma_core.agent.task_ledger import get_ledger_store
+    from kazma_core.agent.task_liveness import driving
     from kazma_core.safety.hitl import _current_thread_id
 
     from kazma_ui.hitl_answerers import as_the_asker
@@ -397,40 +402,41 @@ async def _reattach_and_continue(
 
     tok = _current_thread_id.set(turn.thread_id)
     try:
-        with as_the_asker(whose):
-            store = get_ledger_store()
-            opened = await asyncio.to_thread(store.active_for, turn.thread_id)
-            recorded_sg = None if opened is None else int(opened.stop_gen or 0)
-            for child in children:
-                kind = str(child.get("kind") or "").strip().lower()
-                cid = str(child.get("id") or "").strip()
-                if not kind or not cid:
-                    continue
-                # Each wait is bounded (600 s). A still-running result is not
-                # the end: keep waiting until the child is terminal or stop_gen
-                # moves. One timeout used to fall through into the graph while
-                # the child kept running (the 3a-3f review).
-                while True:
-                    try:
-                        result = await wait_for_child_run_impl(kind, cid, timeout_s=600.0)
-                    except (RuntimeError, ValueError, OSError, LookupError):
-                        logger.warning(
-                            "[turn_resume] re-attach wait failed for %s:%s on thread=%s",
-                            kind,
-                            cid,
-                            turn.thread_id[:12],
-                            exc_info=True,
-                        )
-                        return
-                    if not (isinstance(result, str) and result.startswith(STILL_RUNNING_PREFIX)):
-                        break
-                    led = await asyncio.to_thread(store.active_for, turn.thread_id)
-                    if led is None or int(led.stop_gen or 0) != recorded_sg:
-                        return
-            led = await asyncio.to_thread(store.active_for, turn.thread_id)
-        if led is None or led.task_state != "running" or int(led.stop_gen or 0) != recorded_sg:
-            return
-        await continue_turn(graph, turn, drive=drive)
+        with driving(turn.thread_id):
+            with as_the_asker(whose):
+                store = get_ledger_store()
+                opened = await asyncio.to_thread(store.active_for, turn.thread_id)
+                recorded_sg = None if opened is None else int(opened.stop_gen or 0)
+                for child in children:
+                    kind = str(child.get("kind") or "").strip().lower()
+                    cid = str(child.get("id") or "").strip()
+                    if not kind or not cid:
+                        continue
+                    # Each wait is bounded (600 s). A still-running result is not
+                    # the end: keep waiting until the child is terminal or stop_gen
+                    # moves. One timeout used to fall through into the graph while
+                    # the child kept running (the 3a-3f review).
+                    while True:
+                        try:
+                            result = await wait_for_child_run_impl(kind, cid, timeout_s=600.0)
+                        except (RuntimeError, ValueError, OSError, LookupError):
+                            logger.warning(
+                                "[turn_resume] re-attach wait failed for %s:%s on thread=%s",
+                                kind,
+                                cid,
+                                turn.thread_id[:12],
+                                exc_info=True,
+                            )
+                            return
+                        if not (isinstance(result, str) and result.startswith(STILL_RUNNING_PREFIX)):
+                            break
+                        led = await asyncio.to_thread(store.active_for, turn.thread_id)
+                        if led is None or int(led.stop_gen or 0) != recorded_sg:
+                            return
+                led = await asyncio.to_thread(store.active_for, turn.thread_id)
+            if led is None or led.task_state != "running" or int(led.stop_gen or 0) != recorded_sg:
+                return
+            await continue_turn(graph, turn, drive=drive)
     finally:
         _current_thread_id.reset(tok)
 

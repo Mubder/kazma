@@ -17,7 +17,10 @@ resolved leaves by itself:
 * the document malware scanner: uploads refused because a required scan
   cannot run, its daily signature refresh failing, its signatures out of date
   (``documents.malware.open_problems``, 5 Dec 2026: uploads were refused for
-  16 days and nobody was told).
+  16 days and nobody was told);
+* the document jobs that were dead-lettered (``documents.dead_letters``, the
+  job queue the Documents page's Operations counts: it read "degraded,
+  dead_letter_present" while this list said nothing was wrong, 6 Dec 2026).
 
 Once Spaces is enforced the list is the person's (S1-32): the problems of
 the space bound to the page (its incidents, its research and crawls), and
@@ -52,7 +55,7 @@ _KEEP_SEEN = 500
 @dataclass
 class Problem:
     id: str
-    source: str  # alert | incident | acquisition | requirements | advisory | observer
+    source: str  # alert | incident | acquisition | requirements | advisory | observer | documents
     title: str
     detail: str
     since: float | None
@@ -69,6 +72,9 @@ class Problem:
     #: What it names (a table, a view, a role), when its source gives them:
     #: data, shown beside the page's own sentence for :attr:`reason`.
     names: list[str] = field(default_factory=list)
+    #: How many things it is about, when its source counts them (dead-lettered
+    #: document jobs): the page's title says the number.
+    count: int = 0
 
 
 def _pid(*parts: Any) -> str:
@@ -190,8 +196,38 @@ def _malware_scanner(language: str) -> list[Problem]:
     return out
 
 
+def _document_dead_letters(language: str) -> list[Problem]:
+    """The dead-lettered document jobs of the space bound to the page (every
+    space's on an install that does not enforce Spaces), as one problem
+    while any is left. A job whose run incident is still live is that
+    incident's (shown above, with its Retry): never said twice. Its id
+    changes with the jobs it names, so a new dead letter shows again after
+    an acknowledgement. The title and the sentences are the page's
+    (``problems_api``, source ``documents``); the detail names the jobs."""
+    from kazma_core.documents.dead_letters import open_dead_letters, problem_tenant
+    from kazma_core.runs.incidents import get_incident_store
+
+    shown, tenant = problem_tenant()
+    if not shown:
+        return []
+    letters = open_dead_letters(tenant_id=tenant)
+    if not letters:
+        return []
+    live = {str(row.get("run_id") or "") for row in get_incident_store().live(space=tenant)}
+    letters = [row for row in letters if f"document_job:{row['job_id']}" not in live]
+    if not letters:
+        return []
+    ids = sorted(row["job_id"] for row in letters)
+    since = min((row["at"] for row in letters if row["at"]), default=None)
+    detail = "; ".join(f"job {row['job_id'][:8]}: {row['error_code'] or 'failed'}" for row in letters[:5])
+    newest = letters[0]["job_id"]
+    return [Problem(_pid("documents", *ids), "documents",
+                    f"{len(letters)} document job(s) failed after every retry", detail, since,
+                    f"/documents?job={newest}", "warn", reason="dead_letter", count=len(letters))]
+
+
 _SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer, _second_lock,
-            _malware_scanner)
+            _malware_scanner, _document_dead_letters)
 #: The install's own problems: the admin's only once Spaces is enforced
 #: (S1-32). The incidents and acquisition alerts keep to their space.
 _INSTALL_SOURCES = (_alerts, _requirements, _advisories, _observer, _second_lock, _malware_scanner)

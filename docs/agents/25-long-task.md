@@ -37,4 +37,28 @@ not lift a turn's wall clock or token budget (§31).
   is the stop. Gate: `tests/test_long_task.py`
   (`test_long_on_never_lowers_the_installs_baseline`),
   `tests/test_task_turn_caps.py`.
-
+- **A task's end is said in its own turn** (2026-12). The stopped summary
+  replaces the answer, and the unpriced-calls note is added, only in a turn
+  the task was live in: running or waiting when the supervisor or the task
+  check read it (`agent/turn_tasks.py`, kept under the turn's `turn_uid`). The
+  chat's record outlives its turn, and the respond step read it at every
+  turn's end: "what is 2 + 2" was answered with the stopped summary, turn
+  after turn. The plan card draws a done or stopped task only in the turn it
+  changed in (`plan_card.frame_for`). Gate:
+  `tests/test_stopped_task_said_once.py` -- every place that words a task's
+  end or draws its card, found from the source and tried on a later turn;
+  the old readings as controls.
+- **A task with no turn behind it takes no steer** (2026-12).
+  `steer_running_task` steers only a task something drives
+  (`agent/task_liveness.py`): a drive in this process (`drive_turn` holds the
+  thread for the whole run, the start pass while it waits on a task's child
+  runs), a registered turn, or an approval waiting on the thread. A record
+  left `running` by a turn that died took every later message into an inbox
+  nothing read. Such a message gets its own turn; the driver ends the task as
+  a new turn opens on it (`stopped`, `turn_gone`, its child runs asked to
+  stop, never waited for), and the answer starts with a plain line saying so
+  (catalog `task.ended_*`, EN and AR). A resume opens no turn and ends
+  nothing. Gate: `tests/test_task_without_a_turn.py` -- every comparison that
+  reads a task record as live, found from the source, asks or is declared
+  with why; every caller of the steer decision tried on a dead task; the old
+  rule as control.

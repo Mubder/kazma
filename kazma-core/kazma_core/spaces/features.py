@@ -567,7 +567,7 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
                 "/api/replay", "/api/sessions", "/api/commitment", "/api/runs", "/api/a2a$",
                 "/dashboard$", "/ws/dashboard$", "/agents$", "/api/agents"),
         tools=frozenset({
-            "current_datetime", "context_info", "read_my_chats", "export_session", "hijri_convert", "insert_diacritics",
+            "current_datetime", "use_tools", "context_info", "read_my_chats", "export_session", "hijri_convert", "insert_diacritics",
             "arabic_translate", "task_plan", "wait_for_child_run", "update_scratchpad", "list_runs", "run_status",
             "send_file",
             "file_append", "file_apply_patch", "file_apply_patch_set", "file_delete", "file_list",
@@ -625,7 +625,9 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
         "and alerts.",
         routes=("/api/auth/me$", "/api/account", "/api/settings/account", "/api/settings/appearance$",
                 "/api/settings/shortcuts", "/api/nav-menu$", "/api/push",
-                "/api/notifications/turn-complete$", "/api/alerts", "/api/problems"),
+                "/api/notifications/turn-complete$", "/api/alerts", "/api/problems",
+                # The build the install runs, for the page's update notice.
+                "/api/build$"),
     ),
 }
 

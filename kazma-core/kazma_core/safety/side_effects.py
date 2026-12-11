@@ -279,6 +279,7 @@ _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] =
     # misc
     "sqlite_query": (EffectKind.READ, SemanticTier.NONE, None, ()),
     "current_datetime": (EffectKind.READ, SemanticTier.NONE, None, ()),
+    "use_tools": (EffectKind.READ, SemanticTier.NONE, None, ()),
     # Chat-app messages (FA-117). Each names its recipient (``target_id`` /
     # ``recipient_id``: any chat the bot can reach, not only the operator's),
     # so each is send_outbound and the outbound allowlist checks that field

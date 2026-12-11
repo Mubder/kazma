@@ -1470,6 +1470,7 @@ TOKEN_MAY_ASK: dict[tuple[str, str], str] = {
     ("GET", "/api/auth/me"): "describes the credential that asks: its own role and id",
     ("GET", "/api/push/vapid-public-key"): "the install's public Web Push key, the same for everyone",
     ("GET", "/api/notifications/turn-complete"): "the install's switch, the same for everyone",
+    ("GET", "/api/build"): "the build the install runs, the same for everyone",
 }
 
 

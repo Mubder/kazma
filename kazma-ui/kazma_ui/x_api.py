@@ -14,6 +14,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from kazma_core.errors import described_error, validation_error
+from kazma_core.settings_validation import SettingRejected
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -594,6 +595,12 @@ def x_save_credentials(body: XCredentialsBody) -> JSONResponse:
         payload = _status_payload()
         payload["saved"] = True
         return JSONResponse(payload)
+    except SettingRejected as exc:
+        # A value the settings store refuses (a ``vault://`` pointer it did
+        # not write there): a refusal, said in the reader's language, never
+        # "something went wrong". Nothing was saved (one batch).
+        return JSONResponse({"ok": False, "error": "refused", "detail": validation_error(exc)},
+                            status_code=400)
     except Exception as exc:
         return _safe_error(exc)
 

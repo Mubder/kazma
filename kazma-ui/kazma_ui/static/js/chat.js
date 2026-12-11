@@ -225,10 +225,24 @@
     return s;
   }
 
+  // The chat this page minted and has not written in yet. The server holds
+  // nothing for it, and once Spaces is enforced it answers its /status and
+  // /messages as a chat that does not exist (404), so every focus and
+  // reconcile tick on a brand-new chat logged errors (live, 11 Dec). The
+  // page asks nothing about it until its first message is sent.
+  var _unwrittenChatId = null;
+
   function generateSessionId() {
     // kazmaRandomId (auth-guard.js) also works over plain http on the network,
     // where crypto.randomUUID does not exist.
-    return window.kazmaRandomId ? window.kazmaRandomId() : crypto.randomUUID();
+    var id = window.kazmaRandomId ? window.kazmaRandomId() : crypto.randomUUID();
+    _unwrittenChatId = id;
+    return id;
+  }
+
+  /** Whether *sid* is the chat this page minted and never wrote in. */
+  function _chatUnwritten(sid) {
+    return !!sid && sid === _unwrittenChatId;
   }
 
   function persistSessionId() {
@@ -1098,6 +1112,8 @@
 
   function _resyncDelivery(reason) {
     if (!chatSessionId) return;
+    // A chat never written in has nothing to deliver and nothing to ask.
+    if (_chatUnwritten(chatSessionId)) return;
     var sid = chatSessionId;
     // Race guard (audit P1-7): if the user sends a NEW message while this
     // resync's fetches are in flight, the stale "idle + durable assistant"
@@ -2845,6 +2861,22 @@
     if (btn) btn.setAttribute('aria-expanded', 'false');
   }
 
+  /** Why a model is unavailable, in the page's language: its provider's
+   *  last check failed to chat, or could not reach it (live, 6 Dec: Qwen
+   *  read "Chat failing" while its models were offered as usual). */
+  function _modelFailingWords(failing) {
+    return failing === 'down'
+      ? ti('model_provider_down', 'unavailable: its provider could not be reached at the last check')
+      : ti('model_provider_chat_failing', "unavailable: its provider's last check failed to chat");
+  }
+
+  function _modelUnavailable(o) {
+    if (!o || !o.failing) return false;
+    var mine = '';
+    try { mine = localStorage.getItem(_chatModelKey(chatSessionId)) || ''; } catch (e) { mine = ''; }
+    return o.ref !== _modelOptions.default && o.ref !== mine;
+  }
+
   function _buildModelMenu() {
     var menu = document.getElementById('model-picker-menu');
     if (!menu || !modelSelectorEl) return;
@@ -2854,8 +2886,10 @@
         '<div class="model-picker-group-name" translate="no" aria-hidden="true">' + escapeHtml(g.label) + '</div>';
       Array.prototype.forEach.call(g.querySelectorAll('option'), function (o) {
         var on = o.value === modelSelectorEl.value;
-        html += '<button type="button" class="model-picker-item' + (on ? ' is-on' : '') + '" role="option"' +
-          ' aria-selected="' + (on ? 'true' : 'false') + '" data-ref="' + escapeHtml(o.value) + '">' +
+        var off = !!o.disabled;
+        html += '<button type="button" class="model-picker-item' + (on ? ' is-on' : '') + (off ? ' is-unavailable' : '') + '" role="option"' +
+          ' aria-selected="' + (on ? 'true' : 'false') + '"' + (off ? ' aria-disabled="true" disabled' : '') +
+          ' data-ref="' + escapeHtml(o.value) + '">' +
           '<bdi translate="no">' + escapeHtml(o.textContent) + '</bdi></button>';
       });
       html += '</div>';
@@ -3029,7 +3063,12 @@
         // it (models/options.py `served`): listed, so the picker is not
         // blank, and said.
         if (o.served === false) label += ' · ' + ti('model_not_served_mark', "not served at this provider's location");
-        html += '<option value="' + escapeHtml(o.ref) + '">' + escapeHtml(label) + '</option>';
+        // Its provider's last check failed (models/options.py `failing`):
+        // unavailable, and why. The default and this chat's own choice stay
+        // choosable, so the picker never loses what the chat runs on.
+        var off = _modelUnavailable(o);
+        if (o.failing) label += ' · ' + _modelFailingWords(o.failing);
+        html += '<option value="' + escapeHtml(o.ref) + '"' + (off ? ' disabled' : '') + '>' + escapeHtml(label) + '</option>';
       });
       html += '</optgroup>';
     });
@@ -3372,6 +3411,8 @@
       chatSessionId = generateSessionId();
       persistSessionId();
     }
+    // From its first message on the server holds the chat: ask about it.
+    if (_chatUnwritten(chatSessionId)) _unwrittenChatId = null;
 
     // Sidebar: show this season immediately (before the server list round-trip).
     // Critical for WS path which used to skip loadSessions entirely.
@@ -4564,6 +4605,29 @@
    *  safety/card_notes.py): why a fetch asks, what a repository makes git
    *  run. The sentence in the reader's language; the host and the
    *  repository's settings are content, shown as they are. */
+  /**
+   * One approval button. Its accessible name is the words it shows
+   * (aria-label = label); the longer hint is its title, read as a
+   * description and shown on hover. The card's "Approve once" was read out
+   * as "This call only", its title (live, 6 Dec). Every button of the
+   * approval card is drawn here (tests/js/test_hitl_button_names.js).
+   */
+  var _HITL_BUTTON_CLASS = {
+    once: 'btn-success hitl-approve',
+    tool: 'btn-primary hitl-approve-tool',
+    yolo: 'btn-warning hitl-approve-yolo',
+    deny: 'btn-danger hitl-deny',
+  };
+
+  function _hitlButtonHtml(kind, label, hint) {
+    var text = escapeHtml(String(label || ''));
+    // Deny answers once, as Approve once does (submitApproval('deny', 'once')).
+    var scope = kind === 'deny' ? 'once' : kind;
+    return '<button class="btn btn-sm ' + _HITL_BUTTON_CLASS[kind] + '" data-scope="' + escapeHtml(scope) + '"' +
+      ' aria-label="' + text + '"' +
+      (hint ? ' title="' + escapeHtml(String(hint)) + '"' : '') + '>' + text + '</button>';
+  }
+
   function _hitlCardNoteHtml(note) {
     if (!note || typeof note !== 'object') return '';
     // A note as the chat keeps it (card_notes.card_for_storage): its code
@@ -6948,28 +7012,30 @@
         '</p>' +
       '</div>' +
       '<div class="hitl-approval-actions" style="flex-wrap:wrap;gap:6px;">' +
-        '<button class="btn btn-sm btn-success hitl-approve" data-scope="once" title="' + escapeHtml(ti('hitl_approve_once_title', 'This call only')) + '">' +
-          escapeHtml(publicAction ? publicAction.button : ti('hitl_approve_once', 'Approve once')) + '</button>' +
+        _hitlButtonHtml('once',
+          publicAction ? publicAction.button : ti('hitl_approve_once', 'Approve once'),
+          ti('hitl_approve_once_title', 'This call only')) +
         // "Allow tool" is singular, but on a GROUPED card this grants every
         // tool in the batch — `_extract_pending_tools_from_snapshot` returns
         // all of their names and each gets `grant_tool()`. A button that says
         // "tool" and grants four is the same class of defect as a card that
         // hides which tools one approval covers (2026-09-21). Say the number.
         (alwaysAsk ? '' : (tools.length > 1
-          ? '<button class="btn btn-sm btn-primary hitl-approve-tool" data-scope="tool" title="' +
-            escapeHtml(tiCount('hitl_allow_n_title', tools.length,
-              'Allow this tool for ~30m in this session: {names}',
-              'Allow these {n} tools for ~30m in this session: {names}', {
-                names: tools.map(function (t) { return t.name || ''; }).join(', '),
-              })) +
-            '">' + escapeHtml(tiCount('hitl_allow_n', tools.length, 'Allow this tool (session)', 'Allow these {n} tools (session)')) + '</button>'
-          : '<button class="btn btn-sm btn-primary hitl-approve-tool" data-scope="tool" title="' + escapeHtml(ti('hitl_allow_tool_title', 'Allow this tool for ~30m in this session')) + '">' +
-            escapeHtml(ti('hitl_allow_tool', 'Allow tool (session)')) + '</button>')) +
+          ? _hitlButtonHtml('tool',
+              tiCount('hitl_allow_n', tools.length, 'Allow this tool (session)', 'Allow these {n} tools (session)'),
+              tiCount('hitl_allow_n_title', tools.length,
+                'Allow this tool for ~30m in this session: {names}',
+                'Allow these {n} tools for ~30m in this session: {names}', {
+                  names: tools.map(function (t) { return t.name || ''; }).join(', '),
+                }))
+          : _hitlButtonHtml('tool',
+              ti('hitl_allow_tool', 'Allow tool (session)'),
+              ti('hitl_allow_tool_title', 'Allow this tool for ~30m in this session')))) +
         (yoloOk
-          ? '<button class="btn btn-sm btn-warning hitl-approve-yolo" data-scope="yolo" title="' + escapeHtml(ti('hitl_yolo_title', 'Skip all danger tools for this session')) + '">' +
-            escapeHtml(ti('hitl_yolo', 'YOLO session')) + '</button>'
+          ? _hitlButtonHtml('yolo',
+              ti('hitl_yolo', 'YOLO session'), ti('hitl_yolo_title', 'Skip all danger tools for this session'))
           : '') +
-        '<button class="btn btn-sm btn-danger hitl-deny" data-scope="once">' + escapeHtml(ti('hitl_deny', 'Deny')) + '</button>' +
+        _hitlButtonHtml('deny', ti('hitl_deny', 'Deny'), '') +
       '</div>';
     _markHitlWaiting(card, _hitlWaitingFor(data, _pageAccount()));
     // Attach only — TurnView's next pass moves it to its declared slot.

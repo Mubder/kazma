@@ -2,7 +2,8 @@
 
 The TUI is a *view* onto the same durable document platform used by the Web
 UI, native tools, and chat: it lists documents, shows their processing state,
-and previews paged fenced content by opaque ID. Ingestion (upload) happens
+and previews paged content by opaque ID (the document's own words: the
+data fence is for what reaches a model). Ingestion (upload) happens
 from the Web UI / chat / tools; the TUI never parses bytes itself.
 """
 

@@ -216,6 +216,18 @@ def register_system_tools(registry: Any) -> None:
 
         now = datetime.now(UTC)
         return now.isoformat()
+
+    # A model call is offered the core tools and the families the turn needs
+    # (agent.tool_offer, 2026-12-11): this brings in a held-back family for
+    # the next step. It runs nothing; the supervisor reads the call itself.
+    from kazma_core.agent.tool_offer import loader_description
+
+    @registry.register(description=loader_description(), category="utility")
+    async def use_tools(family: str) -> str:
+        from kazma_core.agent.tool_offer import use_tools_answer
+
+        # The switches are a settings read: off the loop.
+        return await asyncio.to_thread(use_tools_answer, family)
     # ── MCP server diagnostics (agent-facing) ─────────────────────
     # Exposed because an agent asked to "test the MCP server" otherwise
     # has no valid path: python_exec blocks network imports, shell_exec

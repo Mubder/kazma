@@ -74,6 +74,8 @@ function page({ permission, answer }) {
     },
     kazmaSave: (url, opts) => { subscribes.push({ url, opts }); return Promise.resolve({ ok: true }); },
   };
+  // The page's one registration (base.html's window.kazmaServiceWorker).
+  ctx.kazmaServiceWorker = () => ctx.navigator.serviceWorker.register("/sw.js");
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(pushSrc, ctx);

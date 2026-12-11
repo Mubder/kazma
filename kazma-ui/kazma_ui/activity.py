@@ -110,9 +110,12 @@ class ActivityRecorder:
                                      name="activity-record")
 
 
-def _rows_here(space: str, before: int | None) -> dict[str, Any]:
+def _rows_here(space: str, before: int | None, lang: str = "en") -> dict[str, Any]:
+    """The space's rows, each with what it did in plain words in *lang*
+    (``activity_words``; the route stays as ``action``, the page's detail)."""
     from kazma_core.spaces import identity
     from kazma_core.spaces.activity import recent
+    from kazma_ui.activity_words import words_for
 
     rows = recent(space, limit=_PAGE, before=before)
     accounts = identity.read_registry().get("accounts") or {}
@@ -120,7 +123,8 @@ def _rows_here(space: str, before: int | None) -> dict[str, Any]:
     return {
         "ok": True,
         "actions": [{"id": r.id, "at": r.at, "who": r.account, "name": names.get(r.account, ""),
-                     "action": r.action, "ids": list(r.ids), "status": r.status} for r in rows],
+                     "action": r.action, "words": words_for(r.action, lang), "ids": list(r.ids),
+                     "status": r.status} for r in rows],
         "more": len(rows) == _PAGE,
     }
 
@@ -143,7 +147,9 @@ def create_activity_router(templates: Any) -> APIRouter:
             return JSONResponse({"ok": False, "code": "spaces_off"}, status_code=409)
         try:
             space = require_space_id()
-            return JSONResponse(_rows_here(space, before))
+            from kazma_ui.i18n import current_language
+
+            return JSONResponse(_rows_here(space, before, current_language()))
         except NoSpaceBound:
             return JSONResponse({"ok": False, "code": "no_space"}, status_code=409)
         except IdentityUnavailable:

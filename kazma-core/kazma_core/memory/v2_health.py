@@ -448,6 +448,7 @@ def _findability(primary_conn: sqlite3.Connection) -> dict[str, Any] | None:
     from kazma_core.config_store import get_config_store
     from kazma_core.db.pg_helpers import store_errors
     from kazma_core.memory.file_turn_copies import file_copy_counts
+    from kazma_core.memory.old_turn_damage import old_damage_counts
     from kazma_core.memory.legacy_tables import legacy_archive_counts
     from kazma_core.memory.reembed import vector_repair_counts
     from kazma_core.memory.rehydrate import STATE_KEY, erased_counts
@@ -466,6 +467,10 @@ def _findability(primary_conn: sqlite3.Connection) -> dict[str, Any] | None:
             # takes them all, the only copy of their turn, left with a reason
             # ("left:<reason>"), or still to be looked at.
             "old_file_copies": file_copy_counts(primary_conn),
+            # What the forgets by number left (2026-12): turns written back
+            # forgotten again, left with a reason ("left:<reason>"), kept,
+            # facts emptied on remembered turns, or still to be looked at.
+            "old_turn_damage": old_damage_counts(primary_conn),
         }
         state = get_config_store().get(STATE_KEY)
         if isinstance(state, dict) and isinstance(state.get("last"), dict):

@@ -78,6 +78,9 @@ TURN_NOTE_KINDS: dict[str, tuple[str, ...]] = {
     "memory_changes": ("MEMORY CHANGES (",),
     # Knowledge Library auto-inject (transports and supervisor).
     "knowledge": ('<kazma:data source="knowledge"',),
+    # documents.chat_reach.documents_note: the person's uploaded documents
+    # by name and id, when the message speaks of them (2026-12-11).
+    "documents": ('<kazma:data source="documents"',),
     # Self-improvement Soul, re-read every turn (§11).
     "self_improvement": ('<kazma:data source="self_improvement"',),
     # The file the IDE chat has open (sse_chat).

@@ -52,6 +52,7 @@
     requirements: ['problems.source.requirements', 'Install requirements not met'],
     advisory: ['problems.source.advisory', 'Security advisory'],
     observer: ['problems.source.observer', 'Outside watch'],
+    documents: ['problems.source.documents', 'Documents'],
   };
 
   function sourceLabel(source) {

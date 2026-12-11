@@ -151,6 +151,8 @@ TOOL_TIERS: dict[str, str] = {
     "memory_list": "read",
     "sqlite_query": "read",
     "current_datetime": "read",
+    # Offers a held-back tool family for the next step (agent.tool_offer).
+    "use_tools": "read",
     # The reader of save_proposal's drafts. Read-tier on purpose: reading
     # back what the agent itself saved must never cost an approval (the
     # 2026-09-25 dump needed an approved python_exec to do it).

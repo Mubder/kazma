@@ -304,7 +304,21 @@ class DocumentCapacityGuard:
                 degraded.append("queue_backpressure")
             elif stats.non_terminal >= cfg.capacity_max_queued_jobs * 0.9:
                 degraded.append("queue_near_capacity")
-            if stats.dead_letter > 0:
+            # Dead letters are counted where the Dashboard's open problem
+            # counts them (``documents.dead_letters.problem_tenant``): the
+            # page said "degraded, dead_letter_present" while the Dashboard
+            # said nothing was wrong (live, 6 Dec 2026).
+            from .dead_letters import problem_tenant
+
+            # With no space bound (the install's own health, a sweep) the
+            # install's count stands.
+            _shown, dead_tenant = problem_tenant()
+            if dead_tenant is None:
+                dead = stats.dead_letter
+            else:
+                dead = self._jobs.queue_stats(tenant_id=dead_tenant).dead_letter
+            data["queue"]["dead_letter"] = dead
+            if dead > 0:
                 degraded.append("dead_letter_present")
         except store_errors():  # noqa: BLE001
             data["queue"] = {"error": "unavailable"}

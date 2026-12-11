@@ -95,10 +95,6 @@ NOT_CALLED_BY_A_PAGE: dict[str, str] = {
     # The page archives with POST .../delete; the REST spelling of the same
     # call (one implementation) is part of the documented API.
     "DELETE /api/documents/{document_id}": _DOCS_API,
-    "/api/documents/jobs/{job_id}": (
-        "job status for a client that polls; the page streams "
-        "/jobs/{job_id}/events"
-    ),
     # ── mail and calendar ────────────────────────────────────────────────
     "/api/email/presets": (
         "provider server presets for API clients (guide/email-integration.md)"
