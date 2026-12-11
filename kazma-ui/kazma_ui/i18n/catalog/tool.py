@@ -489,6 +489,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تحديث حدث في التقويم.",
         "en": "Update a calendar event.",
     },
+    "tool.desc.use_tools": {
+        "ar": "إتاحة مجموعة أدوات غير معروضة في هذه الخطوة، لتكون متاحة من الخطوة التالية.",
+        "en": "Offer a family of tools that is not in this step's list, from the next step on.",
+    },
     "tool.desc.vault_delete": {
         "ar": "حذف سر من الخزنة.",
         "en": "Delete a secret from the vault.",

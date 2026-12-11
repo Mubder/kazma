@@ -16,7 +16,7 @@ A tool belongs to the core (offered on every call) or to exactly one
   after a turn about mail still has mail);
 * the turn's intent engine found that act (:data:`ACT_FAMILIES`);
 * the chat already used one of its tools, or loaded it with ``use_tools``
-  (:func:`families_used`: an earlier turn's tool calls are in the history, so
+  (:func:`_families_used`: an earlier turn's tool calls are in the history, so
   a follow-up keeps what the work needed);
 * an activated Agent Skill names one of its tools;
 * the turn carries attachments (the document and picture families).
@@ -52,9 +52,7 @@ __all__ = [
     "FAMILIES",
     "LOADER",
     "ToolFamily",
-    "families_for_turn",
     "families_named",
-    "families_used",
     "family_of",
     "loader_description",
     "narrow_for_turn",
@@ -350,7 +348,7 @@ def _families_in_text(text: str) -> set[str]:
     return {fam for name, fam in _FAMILY_OF.items() if name in text}
 
 
-def families_used(messages: Iterable[Any]) -> set[str]:
+def _families_used(messages: Iterable[Any]) -> set[str]:
     """Families the chat already used, loaded with ``use_tools``, or that an
     activated Agent Skill names."""
     found: set[str] = set()
@@ -388,7 +386,7 @@ def _attachment_families(attachments: Iterable[Any]) -> set[str]:
     return found
 
 
-def families_for_turn(*, user_text: str, messages: Iterable[Any] = (), acts: Iterable[str] = (),
+def _families_for_turn(*, user_text: str, messages: Iterable[Any] = (), acts: Iterable[str] = (),
                       attachments: Iterable[Any] = ()) -> set[str]:
     """Every family this call is offered (see the module docstring)."""
     msgs = [m for m in (messages or []) if isinstance(m, dict)]
@@ -396,7 +394,7 @@ def families_for_turn(*, user_text: str, messages: Iterable[Any] = (), acts: Ite
     wanted = families_named(user_text)
     for text in recent:
         wanted |= families_named(text)
-    wanted |= families_used(msgs)
+    wanted |= _families_used(msgs)
     for act in acts or ():
         wanted.update(ACT_FAMILIES.get(str(act), ()))
     wanted |= _attachment_families(attachments)
@@ -419,7 +417,7 @@ def narrow_for_turn(definitions: list[dict[str, Any]], *, user_text: str, messag
                     acts: Iterable[str] = (), attachments: Iterable[Any] = ()) -> list[dict[str, Any]]:
     """*definitions* as this call offers them: the core, the families the turn
     needs, and the loader while any family is held back (never without it)."""
-    wanted = families_for_turn(user_text=user_text, messages=messages, acts=acts, attachments=attachments)
+    wanted = _families_for_turn(user_text=user_text, messages=messages, acts=acts, attachments=attachments)
     kept: list[dict[str, Any]] = []
     held: set[str] = set()
     loader: dict[str, Any] | None = None
