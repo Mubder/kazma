@@ -20,7 +20,7 @@ review:
 from literals by ``+``, ``/``, ``%``, f-strings, ``.format``, ``.join``,
 ``Path(...)``, ``os.path.join`` and the names they are given -- that names the
 install's code may only be read: handed to a known reader (``open`` and its
-kin in a reading mode, ``read_csv``, ``Path(...).read_text()``,
+kin in a reading mode, ``read_csv``, ``Path.read_text``,
 ``os.path.exists``, the source of a copy), compared, printed or logged, or
 carried -- into a name, a container, a string or path made from it, a
 function of the snippet's own -- to a place held to the same rule. Anything

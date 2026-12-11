@@ -285,6 +285,7 @@ _IMPORTABLE = (".py", ".pyc", ".pyd", ".pyw", ".so", ".pth")
 #: binaries that look like events but are a type's or a module's name are
 #: here too, so the gate's reading of the binaries is complete.
 NOT_A_CHANGE: dict[str, str] = {
+    "signal.itimer_error": "the C name of the exception signal.ItimerError, not an event",
     "open": "read by its mode (a write is a change)",
     "_winapi.CreateFile": "read by its access and disposition (a write is a change)",
     "import": "read for NATIVE_BRIDGES (every part of the name); importing code changes no "

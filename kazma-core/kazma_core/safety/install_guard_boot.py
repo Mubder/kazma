@@ -181,6 +181,8 @@ def remove_guard_folder(folder: str | Path) -> None:
         shutil.rmtree(folder, onexc=clear_and_retry)
     else:  # pragma: no cover - 3.11
         shutil.rmtree(folder, onerror=clear_and_retry)
+    if os.path.lexists(folder):
+        logger.warning("[install_guard] a scratch folder was left: %s", folder)
 
 
 def guarded_pytest_command(

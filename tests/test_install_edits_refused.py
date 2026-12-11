@@ -1214,7 +1214,9 @@ async def test_the_test_runner_refuses_what_a_test_does_at_runtime(install):
         "text=True)\n    assert done.stdout.strip() == '42', done.stderr\n\n"
         "def test_a_python_childs_write_is_refused():\n"
         f"    done = subprocess.run([sys.executable, '-c', {child_write!r}], capture_output=True, "
-        "text=True)\n    assert 'install guard refused open' in done.stderr, done.stderr\n\n"
+        "encoding='utf-8', errors='replace', env={**__import__('os').environ, "
+        "'PYTHONIOENCODING': 'utf-8'})\n"
+        "    assert 'install guard refused open' in done.stderr, done.stderr\n\n"
         "def test_mine(tmp_path):\n    (tmp_path / 'a.txt').write_text('ok')\n",
         encoding="utf-8")
     said = str(await _in(install, _call("run_unit_tests", test_path="research/tests")))
@@ -1288,8 +1290,10 @@ async def test_shell_exec_runs_pytest_and_mypy_with_the_guard(install, ran, monk
     folder.mkdir()
     (folder / "sitecustomize.py").write_text(guarded["pytest"], encoding="utf-8")
     write = f"open({str(_target(install))!r}, 'w').write('changed')"
-    done = subprocess.run([sys.executable, "-c", write], capture_output=True, text=True,
-                          env={**os.environ, "PYTHONPATH": str(folder)}, timeout=120)
+    # The refusal is in English and Arabic: read as the UTF-8 it is written in.
+    done = subprocess.run([sys.executable, "-c", write], capture_output=True, encoding="utf-8",
+                          errors="replace", timeout=120,
+                          env={**os.environ, "PYTHONPATH": str(folder), "PYTHONIOENCODING": "utf-8"})
     assert "install guard refused open" in done.stderr, done.stderr
     assert _target(install).read_text(encoding="utf-8") == ORIGINAL
 
@@ -1994,8 +1998,8 @@ _ORDINARY = {
                    "plt.savefig('plot.png')\nprint('saved')\n"),
     "numpy": ("numpy", "import numpy as np\nnp.save('a.npy', np.arange(3))\n"
               "print(int(np.load('a.npy').sum()))\n"),
-    "rich and tqdm": ("rich", "from rich.console import Console\nConsole().print('[b]hi[/b]')\n"
-                      "from tqdm import tqdm\nprint(sum(tqdm(range(3), disable=False)))\n"),
+    "rich": ("rich", "from rich.console import Console\nConsole().print('[b]hi[/b]')\n"),
+    "tqdm": ("tqdm", "from tqdm import tqdm\nprint(sum(tqdm(range(3), disable=False)))\n"),
 }
 
 
