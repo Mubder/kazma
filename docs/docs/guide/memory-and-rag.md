@@ -595,6 +595,15 @@ You decide what Kazma keeps:
   value, their vector and their edit history, wherever a copy was kept: the
   fact archive, the record of changes to facts, a turn still waiting to be
   processed, the search index. The chat itself stays as it is.
+- **A turn with a file, from before December 2026.** Such a turn was
+  remembered twice: once with the file's text, once as the chat shows it
+  ("[Attached file: cv.txt]"), and forgetting one left the other. A
+  one-time maintenance sweep ("memory old file copies") ties each copy to
+  its message in the chat: **Forget** on either now removes both, and a copy
+  of a turn you had already forgotten is forgotten now. A copy it cannot tie
+  to one message for certain (the chat was deleted or edited, the same
+  message and file were sent twice) is left as it is, and the sweep's log
+  counts it with the reason; forget it from the Memory page like any other.
 - **Ask in chat.** "Forget my codeword" ends the fact and forgets the part of
   the conversation it came from, as **Forget** on the Memory page does --
   otherwise recall would find that turn and the next turn would learn the

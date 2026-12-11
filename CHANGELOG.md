@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Memory: forgetting an old turn with a file takes both of its copies (2026-12-11)
+
+- A turn with a file, said before chat turns had ids (a web text file, a web upload, a chat app's file with a caption), was written to memory twice: the live copy with the file's text and the graph's turn number, and turn reconcile's copy with the message as the chat stores it, the stored chat's number and no outside stamp. Neither had an id, so forgetting one copy took its own number alone and left the other; a turn forgotten before the one turn key left the other copy under another question hash too, recallable.
+- A one-time maintenance sweep, "memory old file copies", ties each such copy to its message in the stored chat by its text alone. The copies of a turn not forgotten get one key of that turn (`copy_of_turn`), and forgetting either copy now forgets every copy holding it, each journaled, so a restored older memory loses them too; the forget convergence pass finishes a forget that stopped after one copy. A copy whose turn the forget ledger or journal shows forgotten is forgotten now, everywhere forget reaches (the row, its vector and the remote index, the full-text index, its facts, the Postgres mirror).
+- Nothing else is changed: a copy it cannot tie with certainty (the chat deleted or edited, the same message and file sent twice, or the other copy forgotten under the file's text, which no stored message holds) is left as it is, marked with its reason, and the sweep's log counts what it re-keyed, forgot and left. Each copy is decided once, so a second run changes nothing.
+- A gate holds that every writer of a turn's memory hands it the turn's id, and that any other statement inserting an episode is declared.
+
 ## Docs site: css-what 8.1.0 (2026-12-11)
 
 - Three moderate Dependabot alerts on `css-what` (the selector parser the docs site's build uses, never shipped with Kazma): a deeply nested selector overflowed the stack when parsed or written back, and raw delimiters were re-emitted. Every parent (`css-select` 4 and 5, `cheerio-select`, `svgo` 3) still asks for 6.x, so `docs/package.json` holds it on 8.1.0 through `overrides`. 8 is ESM-only, which their `require()` reads on Node 20.19 or newer, so `engines` says so. The site builds, with the same pages in the search index; `tests/test_docs_site_packages.py` holds the floor.
