@@ -51,14 +51,15 @@ import asyncio
 import hashlib
 import json
 import logging
+import threading
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "push_available",
-    "get_vapid_public_key",
     "ensure_vapid_keys",
+    "push_state",
     "subscribe",
     "unsubscribe",
     "list_subscriptions",
@@ -99,10 +100,10 @@ def push_available() -> bool:
         import pywebpush  # noqa: F401
     except Exception:
         return False
-    return bool(get_vapid_public_key())
+    return bool(_vapid_public_key())
 
 
-def get_vapid_public_key() -> str:
+def _vapid_public_key() -> str:
     try:
         from kazma_core.config_store import get_config_store
 
@@ -112,8 +113,39 @@ def get_vapid_public_key() -> str:
         return ""
 
 
+#: One keypair is made at a time: two first askers each made one, and the
+#: second overwrote the key the first had handed a browser.
+_KEY_LOCK = threading.Lock()
+
+
+def push_state() -> tuple[str, str]:
+    """Whether Web Push works on this install, and its public key:
+    ``("on", key)``, ``("not_installed", "")`` (the ``push`` part is not
+    installed) or ``("no_key", "")`` (the key could not be made).
+
+    The install's key is made here the first time it is asked for. It was
+    made only when a push was sent, and a push went only to a browser that
+    had subscribed with that key: push never turned on (live, 2026-12).
+    Blocking (the settings store, the key's making)."""
+    try:
+        import py_vapid  # noqa: F401
+        import pywebpush  # noqa: F401
+    except ImportError:
+        return "not_installed", ""
+    key = _vapid_public_key()
+    if not key:
+        made = ensure_vapid_keys()
+        key = made[0] if made else ""
+    return ("on", key) if key else ("no_key", "")
+
+
 def ensure_vapid_keys() -> tuple[str, str] | None:
     """Generate + persist a VAPID keypair once. Returns (public, private)."""
+    with _KEY_LOCK:
+        return _ensure_vapid_keys()
+
+
+def _ensure_vapid_keys() -> tuple[str, str] | None:
     try:
         from kazma_core.config_store import get_config_store
 
@@ -124,25 +156,37 @@ def ensure_vapid_keys() -> tuple[str, str] | None:
             return pub, priv
         from py_vapid import Vapid
 
-        v = Vapid()
-        # py_vapid 2.x: generate() populates key material in-memory.
-        try:
-            v.generate_keys()
-        except Exception:
-            pass
-        priv_pem = v.private_pem()
-        pub_b64 = v.application_server_key
-        if not priv_pem or not pub_b64:
-            return None
-        store.set("notifications.push.vapid_public_key", pub_b64.decode() if isinstance(pub_b64, bytes) else pub_b64)
-        store.set("notifications.push.vapid_private_key", priv_pem)
-        return (
-            pub_b64.decode() if isinstance(pub_b64, bytes) else pub_b64,
-            priv_pem,
-        )
+        made = Vapid()
+        made.generate_keys()
+        pub, priv = _key_strings(made)
+        store.set("notifications.push.vapid_public_key", pub)
+        store.set("notifications.push.vapid_private_key", priv)
+        return pub, priv
     except Exception:
-        logger.debug("[Push] VAPID generation failed", exc_info=True)
+        # Said: with no key, push is off on this install (Settings says so).
+        logger.warning("[Push] the push key could not be made; push stays off", exc_info=True)
         return None
+
+
+def _key_strings(made: Any) -> tuple[str, str]:
+    """The browsers' half of a new keypair (the ``applicationServerKey``: the
+    uncompressed point, base64url) and the signing half as pywebpush reads it
+    (the raw 32-byte scalar, base64url; ``Vapid.from_string``). It read
+    ``Vapid.application_server_key``, which py_vapid does not have, and kept
+    the private key as PEM, which pywebpush cannot read: no key was ever made
+    (2026-12)."""
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+
+    point = made.public_key.public_bytes(serialization.Encoding.X962,
+                                         serialization.PublicFormat.UncompressedPoint)
+    scalar = made.private_key.private_numbers().private_value.to_bytes(32, "big")
+
+    def b64url(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    return b64url(point), b64url(scalar)
 
 
 def _load_subs() -> list[dict[str, Any]]:

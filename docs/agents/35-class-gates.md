@@ -65,7 +65,12 @@ the gate to pass. Full list with evidence: `docs/KNOWN_GAPS.md`.
   or `session_to_change`, a sign-in session `web_sessions.end_one_session`.
   Another space's or person's id answers 404 as one that does not exist,
   words in the reader's language (`thread_ownership.not_callers_chat`), and
-  names nothing of theirs (`tests/test_chat_route_owners.py`).
+  names nothing of theirs (`tests/test_chat_route_owners.py`). The chat's
+  reads ask it too (2026-12): its messages, its status and the delete; and once enforced a chat with nothing in it (the empty
+  shell the page binds for the id it opens, `sse_chat._no_chat_yet`) reads
+  as one that does not exist, so another space's id never reads as an empty
+  chat; the chat page then opens a new chat and says so only when the
+  address asked for that chat (`tests/test_chat_reads_not_mine.py`).
 - **Closures scheduled from a loop bind the loop's names** as defaults or
   method arguments (`test_no_deferred_closure_reads_loop_rebound_names`).
 - **`asyncio.to_thread`, never `run_in_executor`** — only `to_thread` carries

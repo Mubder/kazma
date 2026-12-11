@@ -297,12 +297,10 @@ class SettingsRouterBuilder:
         @router.get("/api/push/vapid-public-key")
         def api_push_vapid_key() -> dict[str, Any]:
             """VAPID application server key for Web Push subscription (P5)."""
-            from kazma_ui.push import get_vapid_public_key, push_available
+            from kazma_ui.push import push_state
 
-            return {
-                "available": push_available(),
-                "public_key": get_vapid_public_key(),
-            }
+            state, key = push_state()
+            return {"available": state == "on", "public_key": key, "state": state}
 
         @router.post("/api/push/subscribe")
         async def api_push_subscribe(request: Request) -> dict[str, Any]:

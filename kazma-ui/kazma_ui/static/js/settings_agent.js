@@ -936,6 +936,10 @@
             } catch (e) {
                 console.error('[Settings] Failed to load turn notification setting:', e);
             }
+            // Push to closed tabs and phones: said as it is, with how to turn
+            // it on (2026-12). Unread, nothing is said.
+            const push = await this._fetch('/api/push/vapid-public-key');
+            this.pushState = push && typeof push.state === 'string' ? push.state : '';
         },
 
         async saveTurnNotify() {

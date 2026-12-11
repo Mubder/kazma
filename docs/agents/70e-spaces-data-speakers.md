@@ -95,7 +95,10 @@
     the owner's account, and an operator token moved the owner's shared
     space out, secrets included. The export is sealed with a
     password the person chooses (decision N10, `security/sealed_zip.py`:
-    WinZip AES-256, at least 12 characters).
+    WinZip AES-256, at least 12 characters). A member owns their personal
+    space and exports it from This space's data: the export is a POST that
+    carries the password (a GET of the address is no route, and is refused;
+    `tests/e2e/test_member_rehearsal_browser.py`, 2026-12).
   - Pages: Settings -> This space -> This space's data; People lists the
     closed spaces with Erase.
   - **A space's files are its own (2026-11-25).** Every walk of them (count,
@@ -308,6 +311,14 @@
     from `people.delete_person`, 2026-12). Gate:
     `tests/test_deleted_person_leaves_no_devices.py` (after a delete no
     setting names the person but those declared in `KEPT_AFTER_DELETE`).
+    **The install's push key is made when first asked** (`push.push_state`,
+    `GET /api/push/vapid-public-key`, one keypair at a time, 2026-12): it
+    was made only when a push was sent, which needed a device subscribed
+    with it, and py_vapid has no `application_server_key`: push never turned
+    on. The private half is kept as pywebpush reads it (raw, base64url).
+    Settings -> Task notifications says `on`, `not_installed` (add Push
+    notifications in Packages) or `no_key`, in both languages
+    (`tests/test_push_turns_on.py`).
   - **An echo of every setting** (`settings_scope.echo_view`,
     `shown_in_echo`): Settings' `GET /api/settings`, `/config show` and
     `/config export` (`slash_commands._load_config`) and `config_read` show

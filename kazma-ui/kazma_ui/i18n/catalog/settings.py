@@ -4274,6 +4274,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "إشعارات المهام",
         "en": "Task notifications",
     },
+    "settings.push_state_on": {
+        "ar": "الإشعارات المدفوعة (Web Push) تعمل: كل متصفح سمح بالإشعارات يُبلَّغ عند انتهاء مهمة، حتى إذا أُغلق تبويب كازما أو كان على الهاتف.",
+        "en": "Web Push is on: each browser that allows notifications is told when a task finishes, even with Kazma's tab closed or on a phone.",
+    },
+    "settings.push_state_not_installed": {
+        "ar": "الإشعارات المدفوعة (Web Push) متوقفة: هذا التثبيت ليس فيه جزء الإشعارات المدفوعة. لتشغيلها أضف «الإشعارات المدفوعة» من الإعدادات ← الحزم، ثم أعد تحميل الخادم. حتى ذلك الحين يُقال انتهاء المهمة في تبويب كازما المفتوح فقط.",
+        "en": "Web Push is off: this install does not have the push notifications part. To turn it on, add “Push notifications” in Settings → Packages, then reload the server. Until then a finished task is said only in an open Kazma tab.",
+    },
+    "settings.push_state_no_key": {
+        "ar": "الإشعارات المدفوعة (Web Push) متوقفة: تعذّر على كازما إنشاء مفتاح الإشعارات. السبب في السجل (الإعدادات ← النظام)؛ افتح هذه الصفحة مرة أخرى بعد إصلاحه. حتى ذلك الحين يُقال انتهاء المهمة في تبويب كازما المفتوح فقط.",
+        "en": "Web Push is off: Kazma could not make its push key. The reason is in the log (Settings → System); open this page again once it is fixed. Until then a finished task is said only in an open Kazma tab.",
+    },
     "settings.turn_spending_saved": {
         "ar": "تم حفظ حدود الإنفاق",
         "en": "Spending limits saved",

@@ -634,10 +634,37 @@ export function registerStores() {
                         if (!document.hidden) this.refresh();
                     });
                 } catch (e) { /* no document in some tests */ }
+                try {
+                    // An approval card answered here, or in another tab of
+                    // this browser: its "Approval waiting for you" leaves the
+                    // bell at once and the list is read again. It stayed up
+                    // to the next poll, 15 s (live, 2026-12-11).
+                    window.addEventListener('kazma:hitl-resolved', (e) => this.cardAnswered(e && e.detail));
+                    window.addEventListener('storage', (e) => {
+                        if (e && e.key === 'kazma:hitl-resolved') this.cardAnswered(null);
+                    });
+                } catch (e) { /* no window in some tests */ }
+            },
+
+            // A card was answered (*detail*: the gate or interrupt id it
+            // names, when known): its bell row goes now, whatever the next
+            // answer says, and the bell is read again.
+            cardAnswered(detail) {
+                const ids = [detail && detail.gate_id, detail && detail.interrupt_id]
+                    .filter((id) => typeof id === 'string' && id)
+                    .map((id) => 'approval-' + id);
+                if (ids.length) {
+                    this.items = (this.items || []).filter((item) => !(item && ids.indexOf(item.id) >= 0));
+                    this.count = this.unreadItems().length;
+                }
+                this.refresh();
             },
 
             async refresh() {
                 let alerts;
+                // Only the newest read is applied: one sent before a card was
+                // answered, landing after it, would bring its row back.
+                const epoch = this._epoch = (this._epoch || 0) + 1;
                 try {
                     const res = await fetch('/api/alerts/recent', {
                         headers: { 'Accept': 'application/json' },
@@ -646,9 +673,11 @@ export function registerStores() {
                     if (!res.ok) throw new Error('HTTP ' + res.status);
                     alerts = await res.json();
                 } catch (e) {
+                    if (epoch !== this._epoch) return;
                     this._failed();
                     return;
                 }
+                if (epoch !== this._epoch) return;
                 this.items = Array.isArray(alerts) ? alerts : [];
                 this.count = this.unreadItems().length;
                 this._toastSuccesses();

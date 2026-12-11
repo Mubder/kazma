@@ -2009,6 +2009,13 @@
                 </label>
                 <div class="form-hint">{{ t('settings.turn_notify_hint2') }}</div>
             </div>
+            {# Whether Web Push works here, and how to turn it on (2026-12):
+               the switch above works in an open tab whatever this says. #}
+            <div id="push-state" :data-push-state="pushState" style="margin-bottom:12px">
+                <div class="notice tone-success" x-show="pushState === 'on'" x-cloak>{{ t('settings.push_state_on') }}</div>
+                <div class="notice tone-warning" x-show="pushState === 'not_installed'" x-cloak>{{ t('settings.push_state_not_installed') }}</div>
+                <div class="notice tone-warning" x-show="pushState === 'no_key'" x-cloak>{{ t('settings.push_state_no_key') }}</div>
+            </div>
             <button class="btn btn-primary" @click="saveTurnNotify()" :disabled="turnNotifySaving" x-text="turnNotifySaving ? '…' : t('settings.turn_notify_save')"></button>
         </div>
 
@@ -3144,7 +3151,7 @@
             <p class="form-hint">{{ t('settings.space_data_help') }}</p>
             <div class="notice tone-danger" x-show="spaceDataError" x-cloak x-text="spaceDataError" translate="no"></div>
             <div class="account-list-table" x-show="spaceDataLoaded" x-cloak>
-              <div class="account-list-row"><span class="account-list-name">{{ t('settings.space_data_name') }}</span><span class="account-list-meta"><bdi translate="no" x-text="spaceData.name"></bdi></span></div>
+              <div class="account-list-row"><span class="account-list-name">{{ t('settings.space_data_name') }}</span><span class="account-list-meta"><bdi x-show="spaceData.personal" x-cloak>{{ t('spaces.personal') }}</bdi><bdi translate="no" x-show="!spaceData.personal" x-cloak x-text="spaceData.name"></bdi></span></div>
               <div class="account-list-row"><span class="account-list-name">{{ t('settings.space_data_rows') }}</span><span class="account-list-meta" x-text="KazmaFormat.number(spaceData.rows || 0)"></span></div>
               <div class="account-list-row"><span class="account-list-name">{{ t('settings.space_data_chats') }}</span><span class="account-list-meta" x-text="KazmaFormat.number(spaceData.chats || 0)"></span></div>
               <div class="account-list-row"><span class="account-list-name">{{ t('settings.space_data_files') }}</span><span class="account-list-meta" x-text="KazmaFormat.number(spaceData.files || 0)"></span></div>

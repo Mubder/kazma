@@ -259,6 +259,18 @@
             sessionsFailed: false,
             busy: false,
 
+            // People read again (settings_ops.js watchPeople): an open
+            // list of sessions is read with it, so a sign-in or an end shows
+            // without a reload (2026-12).
+            init() {
+                this._onPeople = () => { if (this.open) this.loadSessions(); };
+                window.addEventListener('kazma:people-signins', this._onPeople);
+            },
+
+            destroy() {
+                if (this._onPeople) window.removeEventListener('kazma:people-signins', this._onPeople);
+            },
+
             async toggle() {
                 this.open = !this.open;
                 if (this.open) await this.loadSessions();

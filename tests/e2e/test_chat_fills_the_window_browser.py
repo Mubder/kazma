@@ -317,7 +317,11 @@ def test_negative_control_the_old_layout_is_caught_with_approval_bars(approvals_
         finally:
             browser.close()
     assert bars >= 1, "the approval bar never showed"
-    assert any("a shell box is scrolled" in x or "the session list ends at" in x for x in old), old[:10]
+    # Since 2026-12 an answered card leaves the bar at once (the bell hears
+    # the answer), so the old layout shows its fault as the composer pushed
+    # below the window's foot as often as a scrolled box or session list.
+    assert any("a shell box is scrolled" in x or "the session list ends at" in x
+               or "the composer ends at" in x for x in old), old[:10]
 
 
 @pytest.mark.parametrize("channel", ["chromium", "msedge"])

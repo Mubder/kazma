@@ -387,6 +387,7 @@
                 '</span> <span translate="no">' + linesHtml(why) + '</span>';
               return;
             }
+            announceAnswered(tid, gid, iid);
             refreshPending();
           });
         })
@@ -501,6 +502,9 @@
         buttons.forEach(function (b) { b.disabled = false; });
         return;
       }
+      // Answered: every other surface showing this card waiting (the bell,
+      // the chat, another tab) hears it now, not at its next poll (2026-12).
+      announceAnswered(threadId, gateId, interruptId);
       if (statusEl) {
         statusEl.textContent = approve
           ? t('dashboard.hitl_approved', 'Approved — running')
@@ -539,9 +543,25 @@
   // every resolved gate still fetched /api/pending-approvals from whatever
   // page was open (audit 2026-10-26 AUD-030).
   var _pageListeners = new AbortController();
+  // A card answered on this panel, said to the rest of the page and to the
+  // other tabs of this browser (the event chat.js sends for its own cards).
+  // The panel itself keeps the answered card a moment, saying what was done.
+  function announceAnswered(threadId, gateId, interruptId) {
+    try {
+      window.dispatchEvent(new CustomEvent('kazma:hitl-resolved', { detail: {
+        thread_id: threadId || '', gate_id: gateId || '', interrupt_id: interruptId || '',
+        source: 'approvals-panel',
+      } }));
+    } catch (eEv) { /* no CustomEvent: the other surfaces catch up at their poll */ }
+    try {
+      localStorage.setItem('kazma:hitl-resolved', String(Date.now()));
+    } catch (eLs) { /* blocked storage: this tab only */ }
+  }
+
   function _bindHitlResolvedRefresh() {
     var opts = { signal: _pageListeners.signal };
-    window.addEventListener('kazma:hitl-resolved', function () {
+    window.addEventListener('kazma:hitl-resolved', function (ev) {
+      if (ev && ev.detail && ev.detail.source === 'approvals-panel') return;
       refreshPending();
     }, opts);
     window.addEventListener('storage', function (ev) {
