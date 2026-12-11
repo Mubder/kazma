@@ -1611,6 +1611,20 @@ class BenchEndpoint:
         return self.base_url.split("//")[-1]
 
 
+def reader_config(model: str, base_url: str, reasoning: str) -> dict[str, Any]:
+    """What an answer run's reader was sent, as a request names it: its
+    model, output limit and thinking switch or effort (2026-12-11: a reader
+    with its thinking off is its own instrument). Read from the run's
+    arguments, never from a client object (a stand-in has none of its
+    fields)."""
+    from kazma_core.llm_provider import _is_qwen_api
+
+    qwen = _is_qwen_api(base_url or "")
+    return {"model": model, "max_tokens": READER_TOKENS[reasoning],
+            **({"enable_thinking": False} if reasoning == "off" and qwen else {}),
+            **({"reasoning_effort": reasoning} if reasoning in ("low", "high") and not qwen else {})}
+
+
 def answers_stem(model: str, reasoning: str) -> str:
     """The answer cache's name before its labels: one file a reader and
     reasoning level. Reasoning off keeps the first runs' file (21 Nov)."""
@@ -2423,10 +2437,7 @@ def _cmd_answer(data: Path, limit: int | None, model: str, base_url: str, worker
         "reader_reasoning": reasoning,
         # What the reader was sent, as a request names it (2026-12-11: the
         # thinking-off Qwen reader is its own instrument).
-        "reader_config": {"model": model, "max_tokens": READER_TOKENS[reasoning],
-                          **({"enable_thinking": False} if reasoning == "off" and reader.qwen else {}),
-                          **({"reasoning_effort": reasoning} if reasoning in ("low", "high") and not reader.qwen
-                             else {})},
+        "reader_config": reader_config(model, base_url, reasoning),
         "judge": judge_model, "judge2": judge2, "conditions": list(conditions),
         "blocks_from": {name: held["commit"] for name, held in extra.items()},
         # What Kazma's memory held when each condition read it (W6 step 5).

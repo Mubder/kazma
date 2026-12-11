@@ -70,7 +70,7 @@ def test_facts_alone_have_neither_rule(lang):
     assert block and IDS_RULE not in rules and "not shown" not in rules
 
 
-def test_no_block_grows_for_a_rule_left_out():
+def test_no_block_grows_for_a_rule_left_out(monkeypatch):
     """The lines are chosen against the rules at their largest: a tight
     budget keeps the same lines with or without the rules it leaves out."""
     episodes = [_episode(i, SHORT["en"] + f" {i}" * 30) for i in range(12)]
@@ -81,17 +81,15 @@ def test_no_block_grows_for_a_rule_left_out():
         with_rules = format_recall_block(result, max_tokens=budget + 200)
         assert kept <= with_rules.count("(memory e_")
         # The same lines as a block that printed every rule.
-        full = _block_with_every_rule(result, budget)
+        full = _block_with_every_rule(result, budget, monkeypatch)
         assert block.split("<kazma:data")[1] == full.split("<kazma:data")[1]
 
 
-def _block_with_every_rule(result: RecallResult, budget: int) -> str:
+def _block_with_every_rule(result: RecallResult, budget: int, monkeypatch) -> str:
     original = recall_mod._rules
-    recall_mod._rules = lambda r, c, *, cut=True, ids=True: original(r, c)
-    try:
+    with monkeypatch.context() as patched:
+        patched.setattr(recall_mod, "_rules", lambda r, c, *, cut=True, ids=True: original(r, c))
         return format_recall_block(result, max_tokens=budget)
-    finally:
-        recall_mod._rules = original
 
 
 # ── The gate: every conditional rule, read from the source ───────────────
@@ -120,22 +118,19 @@ def _bare_block() -> str:
     return format_recall_block(RecallResult(beliefs=[_fact(0, FACT["en"])], episodes=[], focus_terms=frozenset()))
 
 
-def _unprinted(rules_fn) -> list[str]:
-    original = recall_mod._rules
-    recall_mod._rules = rules_fn
-    try:
+def _unprinted(rules_fn, monkeypatch) -> list[str]:
+    with monkeypatch.context() as patched:
+        patched.setattr(recall_mod, "_rules", rules_fn)
         head = _bare_block().split("<kazma:data")[0]
-    finally:
-        recall_mod._rules = original
     return [rule for rule in _conditional_rules() if rule.strip() and rule in head]
 
 
-def test_every_conditional_rule_is_left_out_without_its_part():
+def test_every_conditional_rule_is_left_out_without_its_part(monkeypatch):
     rules = _conditional_rules()
     assert len(rules) >= 4, rules  # not shown, ids, waiting, list
-    assert _unprinted(recall_mod._rules) == []
+    assert _unprinted(recall_mod._rules, monkeypatch) == []
 
 
-def test_negative_control_rules_printed_always_are_caught():
+def test_negative_control_rules_printed_always_are_caught(monkeypatch):
     original = recall_mod._rules
-    assert _unprinted(lambda r, c, *, cut=True, ids=True: original(r, c)) != []
+    assert _unprinted(lambda r, c, *, cut=True, ids=True: original(r, c), monkeypatch) != []

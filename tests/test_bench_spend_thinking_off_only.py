@@ -1,4 +1,4 @@
-﻿"""A model priced only with its thinking off is never sent with it on
+"""A model priced only with its thinking off is never sent with it on
 (2026-12-11, the Qwen reader of the recall steps).
 
 qwen3.7-plus thinks by default, and Model Studio's ``max_tokens`` is not
