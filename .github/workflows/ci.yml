@@ -1050,6 +1050,9 @@ jobs:
             tests/e2e/test_attached_text_browser.py \
             tests/e2e/test_return_to_running_turn.py \
             tests/e2e/test_update_notice.py \
+            tests/e2e/test_chat_small_truths_browser.py \
+            tests/e2e/test_dead_letter_problem_reaches_the_document_browser.py \
+            tests/e2e/test_service_worker_registers_browser.py \
             tests/e2e/test_always_ask_one_time_approval.py \
             tests/e2e/test_runs_panel.py \
             tests/e2e/test_header_menus_on_top.py \

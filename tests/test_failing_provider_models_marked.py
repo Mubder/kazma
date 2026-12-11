@@ -144,4 +144,4 @@ def test_the_chat_picker_disables_them_but_never_the_default_or_this_chats():
     menu = chat[chat.index("function _buildModelMenu("):chat.index("function _wireModelPicker(")]
     assert "aria-disabled" in menu
     side = (ROOT / "kazma-ui/kazma_ui/templates/components/sidebar.html").read_text(encoding="utf-8")
-    assert ':disabled="m.off"' in side
+    assert ':disabled="!!m.off"' in side

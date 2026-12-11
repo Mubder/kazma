@@ -162,7 +162,7 @@
                 <template x-for="group in modelOptions" :key="group.label">
                     <optgroup :label="group.label">
                         <template x-for="m in group.models" :key="m.ref">
-                            <option :value="m.ref" x-text="m.label || m.model" :disabled="m.off"></option>
+                            <option :value="m.ref" x-text="m.label || m.model" :disabled="!!m.off"></option>
                         </template>
                     </optgroup>
                 </template>

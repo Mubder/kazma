@@ -123,7 +123,8 @@ CHECKOUTS: dict[str, tuple[str, ...]] = {
     ),
     "kazma-core/kazma_core/documents/jobs_pg.py": (
         "PostgresDocumentJobRepository._ensure_schema", "PostgresDocumentJobRepository.cancel_claimed",
-        "PostgresDocumentJobRepository.claim_next", "PostgresDocumentJobRepository.document_job_ids",
+        "PostgresDocumentJobRepository.claim_next", "PostgresDocumentJobRepository.dead_letter_jobs",
+        "PostgresDocumentJobRepository.document_job_ids",
         "PostgresDocumentJobRepository.enqueue", "PostgresDocumentJobRepository.events",
         "PostgresDocumentJobRepository.get", "PostgresDocumentJobRepository.get_by_idempotency_key",
         "PostgresDocumentJobRepository.hand_back", "PostgresDocumentJobRepository.interrupted_intake_jobs",
