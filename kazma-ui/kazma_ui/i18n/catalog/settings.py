@@ -8728,7 +8728,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "A value here cannot start with vault://.",
     },
     "settings.mcp_foreign_pointer": {
-        "ar": "خادم MCP «{server}»: الحقل {field} يشير إلى سرّ في خزنة Kazma ليس من أسرار خوادم MCP نفسها، فلا يُرسَل. أدخل المفتاح نفسه.",
-        "en": "MCP server '{server}': its {field} names a secret in Kazma's vault that is not one of the MCP servers' own, so it is not sent. Enter the key itself.",
+        "ar": "خادم MCP «{server}»: الحقل «{field}» يشير إلى سرّ في خزنة Kazma ليس من أسرار خوادم MCP نفسها، فلا يُرسَل. أدخل المفتاح نفسه.",
+        "en": "MCP server '{server}': its field '{field}' names a secret in Kazma's vault that is not one of the MCP servers' own, so it is not sent. Enter the key itself.",
     },
 }

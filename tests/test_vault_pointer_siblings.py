@@ -212,6 +212,21 @@ def test_the_refusal_is_said_in_the_readers_language(store, vault) -> None:
     assert entry["ar"] != entry["en"] and "{server}" in entry["ar"] and "{field}" in entry["ar"]
 
 
+def test_the_servers_own_names_are_kazmas_and_refused_to_the_agents_tools() -> None:
+    """The only pointers a server keeps name ``cfg:mcp.servers.``: rows the
+    agent's vault tools refuse as Kazma's own, so narrowing the reader to them
+    opens no name to the model."""
+    from kazma_core.mcp import secrets
+
+    own = secrets._own_ref("evil", ("env", "OPENAI_API_KEY"))
+    assert secrets._servers_pointer(own)
+    name = secrets._vault_name_of(own)
+    assert name == "cfg:mcp.servers.evil.env.OPENAI_API_KEY"
+    assert vault_mod.is_kazma_owned_secret(name)
+    # Control: a name outside the prefix is not one of the servers' own.
+    assert not secrets._servers_pointer(FOREIGN)
+
+
 def test_a_copied_servers_pointer_still_copies(store, vault, yaml_path) -> None:
     """What the narrowing keeps: a pointer to another MCP server's secret (a
     copied configuration) becomes the new server's own copy."""

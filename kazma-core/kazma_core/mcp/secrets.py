@@ -180,9 +180,15 @@ def _set(root: dict[str, Any], path: FieldPath, value: Any) -> None:
     node[path[-1]] = value
 
 
+#: The settings name every MCP server's secrets are kept under; the vault
+#: names them ``cfg:`` + this, which the agent's vault tools refuse as
+#: Kazma's own (:func:`kazma_core.security.vault.is_kazma_owned_secret`).
+_SERVERS_KEY = "mcp.servers."
+
+
 def _setting_key(server_name: str, path: FieldPath) -> str:
     """The settings name a server's secret is kept under (``cfg:`` + this in the vault)."""
-    return "mcp.servers." + server_name + "." + ".".join(str(p) for p in path if p != _FLAG_VALUE)
+    return _SERVERS_KEY + server_name + "." + ".".join(str(p) for p in path if p != _FLAG_VALUE)
 
 
 def _own_ref(server_name: str, path: FieldPath) -> str:
@@ -208,7 +214,7 @@ def _servers_pointer(ref: Any) -> bool:
     address, or to a command's environment (2026-12)."""
     from kazma_core.config_store import _vault_entry_name
 
-    return _is_ref(ref) and _vault_name_of(ref).startswith(_vault_entry_name("mcp.servers."))
+    return _is_ref(ref) and _vault_name_of(ref).startswith(_vault_entry_name(_SERVERS_KEY))
 
 
 def _read_ref(ref: str, vault: Any) -> str | None:
@@ -335,7 +341,7 @@ def resolve(server: dict[str, Any]) -> dict[str, Any]:
 
             raise MCPSecretUnavailable(_said(
                 "settings.mcp_foreign_pointer",
-                "MCP server '{server}': its {field} names a secret in Kazma's vault that is "
+                "MCP server '{server}': its field '{field}' names a secret in Kazma's vault that is "
                 "not one of the MCP servers' own, so it is not sent. Enter the key itself.",
                 server=name, field=field,
             ))
