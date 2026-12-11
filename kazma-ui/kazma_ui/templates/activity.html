@@ -37,7 +37,10 @@
           <tr :data-activity-id="a.id" :data-activity-who="a.who">
             <td><time :datetime="isoOf(a.at)" x-text="whenOf(a.at)"></time></td>
             <td><bdi translate="no" x-text="a.name || a.who"></bdi></td>
-            <td><code dir="ltr" translate="no" x-text="a.action"></code></td>
+            <td>
+              <span class="activity-words" x-text="a.words || a.action"></span>
+              <div class="form-hint activity-route"><span class="sr-only">{{ t('activity.route') }}: </span><code dir="ltr" translate="no" x-text="a.action"></code></div>
+            </td>
             <td><span class="badge" :class="badgeOf(a.status)" x-text="answerOf(a.status)"></span></td>
           </tr>
         </template>

@@ -22,6 +22,7 @@ description: Primary HTTP/SSE/WebSocket routes exposed by kazma-ui and gateway c
 | Method | Path | Auth scope | Description |
 |--------|------|------------|-------------|
 | GET/POST | `/login` | Public page | Multi-mode login (user / secret / OIDC) |
+| GET | `/api/build` | Session | The build the server runs (`commit`, `started_at`): the page's "Kazma was updated" notice reads it. `/health/live` carries the same for local probes; an access gate in front of a public address may answer that one itself |
 | POST | `/api/auth/*` | Varies | Login, logout, session (see `auth.py`, `saas_api.py`) |
 | GET | `/api/saas/*` | Admin / operator | Tenants, platform users (RBAC) |
 
@@ -152,7 +153,7 @@ Security: [Document security](../security/document-security).
 | POST | `/api/documents/merge` | Session | Merge the PDFs of `document_ids` (at least two) into a new artifact |
 | GET | `/api/documents/{document_id}` | Session | Detail (versions + jobs + artifacts) |
 | GET | `/api/documents/{document_id}/versions` | Session | Version list |
-| GET | `/api/documents/{document_id}/content` | Session | Normalized content, fenced as untrusted data: `?page=` or `?page_start=&page_end=`, `offset`, `max_chars` (default 20,000, at most 200,000), with a continuation. 409 `not_ready` before processing finishes |
+| GET | `/api/documents/{document_id}/content` | Session | Normalized content as the document says it (no data fence; `?fence=1` fences it as untrusted data, for text handed to a model): `?page=` or `?page_start=&page_end=`, `offset`, `max_chars` (default 20,000, at most 200,000), with a continuation. 409 `not_ready` before processing finishes |
 | GET | `/api/documents/{document_id}/artifacts` | Session | Derived artifacts for a document |
 | GET | `/api/documents/artifacts/{artifact_id}/download` | Session | Download an artifact by opaque ID (404 when the caller cannot read it) |
 | POST | `/api/documents/{document_id}/convert` | Session | Convert the current version: `target_format`, optional `output_name` → a new artifact |

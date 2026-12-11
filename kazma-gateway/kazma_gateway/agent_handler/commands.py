@@ -417,11 +417,14 @@ def _model_menu() -> tuple[list[dict[str, Any]], str]:
         for o in menu["options"]:
             g = groups.setdefault(o["provider"], {
                 "name": o["provider"], "display_name": o["provider_label"], "models": [], "refs": [],
-                "unserved": []})
+                "unserved": [], "failing": {}})
             g["models"].append(o["model"])
             g["refs"].append(o["ref"])
             if o.get("served") is False:
                 g["unserved"].append(o["ref"])
+            if o.get("failing"):
+                # Its provider's last check failed (live, 6 Dec): said.
+                g["failing"][o["ref"]] = str(o["failing"])
         return list(groups.values()), str(menu.get("default") or "")
     except Exception as exc:
         logger.warning("[agent-handler] Failed to get providers: %s", exc)
@@ -1740,6 +1743,14 @@ async def _try_model_command(
     # /model reply is in the catalog (an Arabic install got one Arabic
     # phrase inside English lines).
     not_served = f" ({not_served_mark('en')})" if unserved else ""
+    from kazma_core.models.options import failing_mark
+
+    failing = {ref_key(ref): failing_mark(why, "en") for g in groups for ref, why in (g.get("failing") or {}).items()}
+
+    def marked(ref: str) -> str:
+        """The marks a listed reference carries, English as this reply."""
+        key = ref_key(ref)
+        return (not_served if key in unserved else "") + (f" ({failing[key]})" if key in failing else "")
 
     async def reply(body: str) -> None:
         await _send_model_reply(msg, store, manager, thread_id, body)
@@ -1788,8 +1799,7 @@ async def _try_model_command(
 
                 keyboard = TelegramAdapter.build_model_keyboard(
                     provider_name, group["models"],
-                    marked={m: not_served.strip() for r, m in zip(group["refs"], group["models"])
-                            if ref_key(r) in unserved})
+                    marked={m: marked(r).strip() for r, m in zip(group["refs"], group["models"]) if marked(r)})
                 reply_ctx = dict(ctx)
                 reply_ctx["reply_markup"] = keyboard
                 await manager.send(OutboundMessage(
@@ -1801,7 +1811,7 @@ async def _try_model_command(
             except Exception as exc:
                 logger.debug("Interactive model selection failed: %s", exc)
         await reply("\n".join([f"Models for {group['display_name']}:",
-                                *[f"  {r}{not_served if ref_key(r) in unserved else ''}" for r in group["refs"]]]))
+                                *[f"  {r}{marked(r)}" for r in group["refs"]]]))
         return True
 
     # ── /model ... ────────────────────────────────────────────────

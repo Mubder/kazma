@@ -49,12 +49,28 @@
     <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
     {# The installed app's offline page (kazma_ui/web_app.py): the service
        worker answers a navigation the server cannot with it. #}
+    {# The one registration (Web Push reads it too: push_client.js). Once per
+       page, only where a service worker can run (a secure context); a
+       browser that refuses it (a pane with service workers off, an access
+       gate answering the script itself) is noted quietly, never an error
+       on every page: live, 11 Dec. #}
     <script>
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', function () {
-          navigator.serviceWorker.register('/sw.js').catch(function () {});
-        });
-      }
+      window.kazmaServiceWorker = (function () {
+        var held = null;
+        return function () {
+          if (held) return held;
+          if (!('serviceWorker' in navigator) || !window.isSecureContext) {
+            held = Promise.resolve(null);
+            return held;
+          }
+          held = navigator.serviceWorker.register('/sw.js').catch(function (e) {
+            console.debug('[Kazma] the offline page and Web Push are off here:', e && e.message);
+            return null;
+          });
+          return held;
+        };
+      })();
+      window.addEventListener('load', function () { window.kazmaServiceWorker(); });
     </script>
     {# Web fonts — IBM Plex Sans Arabic (RTL) served LOCALLY from
        /static/fonts (OFL, same files generated documents use); Latin and

@@ -2238,6 +2238,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لا يُقدَّم في موقع هذا المزوّد",
         "en": "not served at this provider's location",
     },
+    # A model whose provider's last check failed (models/options.py `failing`).
+    "common.ui.model_provider_chat_failing": {
+        "ar": "غير متاح: آخر فحص للمزوّد فشل في المحادثة",
+        "en": "unavailable: its provider's last check failed to chat",
+    },
+    "common.ui.model_provider_down": {
+        "ar": "غير متاح: تعذّر الوصول إلى المزوّد في آخر فحص",
+        "en": "unavailable: its provider could not be reached at the last check",
+    },
     "common.ui.model_not_offered": {
         "ar": "لا يقدّمه أي مزوّد عامل: تفشل الطلبات عليه",
         "en": "offered by no working provider: calls on it fail",

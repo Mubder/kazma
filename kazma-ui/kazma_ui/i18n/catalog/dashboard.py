@@ -1151,6 +1151,39 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "problems.source.requirements": {"en": "Install requirements not met", "ar": "متطلبات تثبيت غير مستوفاة"},
     "problems.source.advisory": {"en": "Security advisory", "ar": "تنبيه أمني"},
     "problems.source.observer": {"en": "Outside watch", "ar": "المراقبة من الخارج"},
+    "problems.source.documents": {"en": "Documents", "ar": "المستندات"},
+    "problems.todo.documents": {
+        "en": "Open it to see why the job failed; once the cause is fixed, press Retry on its document's Jobs list.",
+        "ar": "افتحه لترى سبب فشل المهمة؛ بعد إصلاح السبب اضغط «إعادة المحاولة» في قائمة مهام المستند.",
+    },
+    "problems.resolved.documents": {
+        "en": "It closes when the job is retried, or when its keeping time ends and it is cleared.",
+        "ar": "تُغلق عند إعادة محاولة المهمة، أو عند انتهاء مدة حفظها ومسحها.",
+    },
+    "problems.documents.dead_letter.zero": {
+        "en": "No document failed after every retry",
+        "ar": "لم يتعذّر عمل أي مستند بعد كل المحاولات",
+    },
+    "problems.documents.dead_letter.one": {
+        "en": "A document could not be processed after every retry",
+        "ar": "تعذّرت معالجة مستند بعد كل المحاولات",
+    },
+    "problems.documents.dead_letter.two": {
+        "en": "{n} documents could not be processed after every retry",
+        "ar": "تعذّرت معالجة مستندين بعد كل المحاولات",
+    },
+    "problems.documents.dead_letter.few": {
+        "en": "{n} documents could not be processed after every retry",
+        "ar": "تعذّرت معالجة {n} مستندات بعد كل المحاولات",
+    },
+    "problems.documents.dead_letter.many": {
+        "en": "{n} documents could not be processed after every retry",
+        "ar": "تعذّرت معالجة {n} مستندًا بعد كل المحاولات",
+    },
+    "problems.documents.dead_letter.other": {
+        "en": "{n} documents could not be processed after every retry",
+        "ar": "تعذّرت معالجة {n} مستند بعد كل المحاولات",
+    },
     "problems.resolved.alert": {"en": "It closes when the service recovers.", "ar": "تُغلق عندما تتعافى الخدمة."},
     "problems.todo.alert": {
         "en": "Open it: the page it names is where it is fixed.",

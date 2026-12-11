@@ -100,6 +100,7 @@ class ModelPicker(ModalScreen[str | None]):
         # References whose provider's location does not serve them (the
         # active model kept so the picker is never blank), and their words.
         self._unserved: set[str] = set()
+        self._failing: dict[str, str] = {}
         self._mark = ""
 
     def compose(self) -> ComposeResult:
@@ -121,7 +122,7 @@ class ModelPicker(ModalScreen[str | None]):
         time it saw it, so a model two providers offer showed under one."""
         try:
             from kazma_core.model_registry import get_model_registry
-            from kazma_core.models.options import model_options, not_served_mark
+            from kazma_core.models.options import failing_mark, model_options, not_served_mark
 
             by_provider: dict[str, list[str]] = {}
             labels: dict[str, str] = {}
@@ -130,6 +131,9 @@ class ModelPicker(ModalScreen[str | None]):
                 labels[o["provider"]] = o["provider_label"]
                 if o.get("served") is False:
                     self._unserved.add(o["ref"])
+                if o.get("failing"):
+                    # Its provider's last check failed (live, 6 Dec): said.
+                    self._failing[o["ref"]] = failing_mark(str(o["failing"]), self._language())
             self._mark = not_served_mark(self._language())
             # Build items: provider headers + model entries
             for provider in sorted(by_provider, key=lambda p: labels[p].lower()):
@@ -150,6 +154,8 @@ class ModelPicker(ModalScreen[str | None]):
         """A model's line: the active one starred, an unserved one marked."""
         marker = " * " if name == self._active_model else "   "
         mark = f"  ({self._mark})" if name in self._unserved and self._mark else ""
+        if self._failing.get(name):
+            mark += f"  ({self._failing[name]})"
         return f"{marker}{name}{mark}"
 
     def _filter(self, query: str) -> None:

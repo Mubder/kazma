@@ -40,6 +40,17 @@ def _word_reason(problem: dict, lang: str) -> None:
         problem["fix"] = ""
 
 
+def _word_title(problem: dict, lang: str) -> None:
+    """A problem whose source counts what it is about (dead-lettered document
+    jobs) is titled in the page's language with its number, from the
+    catalog (``problems.<source>.<reason>``); the detail stays its data."""
+    from kazma_ui.i18n import TRANSLATIONS, t_plural
+
+    key = f"problems.{problem.get('source')}.{problem.get('reason')}"
+    if f"{key}.other" in TRANSLATIONS and problem.get("count"):
+        problem["title"] = t_plural(key, int(problem["count"]), lang)
+
+
 def create_problems_router() -> APIRouter:
     router = APIRouter()
 
@@ -52,6 +63,7 @@ def create_problems_router() -> APIRouter:
         data = await asyncio.to_thread(open_problems, lang, include_hidden=bool(hidden))
         for problem in data.get("problems") or []:
             _word_reason(problem, lang)
+            _word_title(problem, lang)
         return JSONResponse({"ok": True, **data})
 
     async def _decide(request: Request, problem_id: str, how: str) -> JSONResponse:

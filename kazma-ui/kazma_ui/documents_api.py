@@ -804,7 +804,15 @@ def create_documents_router() -> APIRouter:
         page_end: int | None = Query(None),
         offset: int = Query(0, ge=0),
         max_chars: int = Query(20_000, ge=1, le=200_000),
+        fence: bool = Query(False),
     ) -> Any:
+        """A document's text for the person reading it (the Documents page's
+        preview, the TUI): the document's own words, no data fence. The fence
+        tells a model the text is data, not instructions; shown to a person
+        it read as part of the document ("The text below is historical
+        observation data...", live 6 Dec 2026). A caller that hands the text
+        to a model asks ``?fence=1``; the agent's own tools read through the
+        service, fenced."""
         import asyncio
 
         svc = _svc(request)
@@ -822,6 +830,7 @@ def create_documents_router() -> APIRouter:
                 page_end=page_end,
                 offset=offset,
                 max_chars=max_chars,
+                fence=fence,
             )
             return {"ok": True, "content": data}
         except Exception as exc:  # noqa: BLE001

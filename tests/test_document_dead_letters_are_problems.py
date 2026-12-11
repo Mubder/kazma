@@ -1,0 +1,166 @@
+"""A dead-lettered document job is an open problem while the page says so.
+
+Live, 6 Dec 2026: Documents' Operations read "status: degraded,
+dead_letter_present, Dead letters: 1" while the Dashboard's Open problems
+said "Nothing is wrong right now": the job's run incident had expired after
+a week, and the job stayed dead-lettered. Now both read one store by one
+rule (``documents.dead_letters``): for every state below, the Operations
+card's ``dead_letter_present`` and the Dashboard's problem agree.
+
+Negative control: the problem list without the new source (as it was)
+says nothing while the page says degraded.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from kazma_core import config_store
+from kazma_core.documents import ingestion
+from kazma_core.documents.capacity import DocumentCapacityGuard
+from kazma_core.documents.config import get_document_config
+from kazma_core.documents.jobs import DocumentJobRepository
+from kazma_core.documents.models import DocumentJobState
+from kazma_core.documents.repository import DocumentRepository
+from kazma_core.observability import open_problems as op
+from kazma_core.runs import incidents
+from kazma_core.spaces import scope
+
+
+class _Incidents:
+    def __init__(self) -> None:
+        self.rows: list[dict] = []
+
+    def live(self, *, space=None):
+        return [r for r in self.rows if space is None or r.get("space") == space]
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch):
+    settings = config_store.ConfigStore(str(tmp_path / "settings.db"))
+    monkeypatch.setattr(config_store, "get_config_store", lambda: settings)
+    root = tmp_path / "store"
+    cfg = replace(get_document_config(), storage_root=root)
+    repo = DocumentRepository(str(root / "documents.db"), tenant_quota_bytes=10_000_000)
+    jobs = DocumentJobRepository(repo, jitter=lambda _b: 0)
+    monkeypatch.setattr(ingestion, "peek_ingestion_service", lambda: SimpleNamespace(jobs=jobs))
+    found = _Incidents()
+    monkeypatch.setattr(incidents, "get_incident_store", lambda: found)
+    monkeypatch.setattr(scope, "spaces_enforced", lambda: False)
+    guard = DocumentCapacityGuard(config=cfg, jobs=jobs, storage_root=cfg.storage_root)
+    yield SimpleNamespace(repo=repo, jobs=jobs, guard=guard, incidents=found)
+    settings.close()
+    repo.close() if hasattr(repo, "close") else None
+
+
+def _job(world, tenant: str, key: str):
+    doc = world.repo.create_document(tenant_id=tenant, owner_id="o", title=f"Doc {key}")
+    sha = hashlib.sha256(f"{tenant}{key}".encode()).hexdigest()
+    blob = world.repo.register_blob(tenant_id=tenant, sha256=sha, byte_size=1, storage_kind="quarantine")
+    ver = world.repo.create_version(tenant_id=tenant, document_id=doc.id, actor_id="o", source_blob_id=blob.id,
+                                    source_sha256=sha, original_filename="f", mime_type="text/plain")
+    return world.jobs.enqueue(tenant_id=tenant, workspace_id="w", document_id=doc.id, version_id=ver.id,
+                              idempotency_key=key)
+
+
+def _dead_letter(world, job):
+    """received -> quarantined -> validating -> dead_letter, as the worker moves it."""
+    for state in (DocumentJobState.QUARANTINED, DocumentJobState.VALIDATING):
+        job = world.jobs.transition(tenant_id=job.tenant_id, job_id=job.id, expected_state=job.state,
+                                    expected_version=job.version, new_state=state)
+    return world.jobs.transition(tenant_id=job.tenant_id, job_id=job.id, expected_state=job.state,
+                                 expected_version=job.version, new_state=DocumentJobState.DEAD_LETTER,
+                                 error_code="parse_failed", error_message="the parser gave up")
+
+
+def _says(world, tenant: str | None = None) -> tuple[bool, list[dict]]:
+    """What the page says (``dead_letter_present``) and what the Dashboard lists."""
+    snap = world.guard.snapshot(tenant_id=tenant or "t1")
+    problems = op.open_problems(sources=(op._document_dead_letters,))["problems"]
+    return "dead_letter_present" in snap["degraded_reasons"], problems
+
+
+def test_nothing_dead_lettered_nothing_said_on_either(world):
+    _job(world, "t1", "k1")
+    page, problems = _says(world)
+    assert page is False and problems == []
+
+
+def test_a_dead_letter_is_said_on_both_with_its_time_and_a_way_to_it(world):
+    _job(world, "t1", "k1")
+    dead = _dead_letter(world, _job(world, "t1", "k2"))
+    page, problems = _says(world)
+    assert page is True
+    assert len(problems) == 1, problems
+    problem = problems[0]
+    assert problem["source"] == "documents" and problem["count"] == 1
+    assert problem["link"] == f"/documents?job={dead.id}"
+    # When the condition began: when the job was dead-lettered.
+    assert problem["since"] == pytest.approx(datetime.fromisoformat(dead.updated_at).timestamp(), abs=1)
+    assert "parse_failed" in problem["detail"]
+
+
+def test_a_new_dead_letter_shows_again_after_an_acknowledgement(world):
+    _dead_letter(world, _job(world, "t1", "k1"))
+    first = _says(world)[1][0]
+    op.acknowledge(first["id"], "owner")
+    assert _says(world)[1] == []
+    _dead_letter(world, _job(world, "t1", "k2"))
+    again = _says(world)[1]
+    assert len(again) == 1 and again[0]["count"] == 2 and again[0]["id"] != first["id"]
+
+
+def test_a_live_incident_is_not_said_twice(world):
+    dead = _dead_letter(world, _job(world, "t1", "k1"))
+    world.incidents.rows.append({"run_id": f"document_job:{dead.id}", "space": "t1"})
+    assert _says(world)[1] == []
+
+
+def test_with_spaces_each_space_sees_its_own_on_both(world, monkeypatch):
+    _dead_letter(world, _job(world, "t1", "k1"))
+    _job(world, "t2", "k2")
+    monkeypatch.setattr(scope, "spaces_enforced", lambda: True)
+    with scope.bind_scope("t1", "acc-1"):
+        page, problems = _says(world, "t1")
+        assert page is True and len(problems) == 1
+    with scope.bind_scope("t2", "acc-2"):
+        page, problems = _says(world, "t2")
+        assert page is False and problems == []
+    # No space bound: the list shows nothing; the install's health keeps its count.
+    assert op.open_problems(sources=(op._document_dead_letters,))["problems"] == []
+    assert world.guard.snapshot()["queue"]["dead_letter"] == 1
+
+
+def test_the_dashboard_reads_the_source():
+    assert op._document_dead_letters in op._SOURCES
+    assert op._document_dead_letters not in op._INSTALL_SOURCES  # a space's, like its incidents
+
+
+def test_control_without_the_source_the_two_disagreed(world):
+    _dead_letter(world, _job(world, "t1", "k1"))
+    snap = world.guard.snapshot(tenant_id="t1")
+    old_sources = tuple(s for s in op._SOURCES if s is not op._document_dead_letters)
+    assert "dead_letter_present" in snap["degraded_reasons"]
+    assert op._document_dead_letters not in old_sources
+
+
+@pytest.mark.parametrize("lang,one,three", [
+    ("en", "A document could not be processed after every retry",
+     "3 documents could not be processed after every retry"),
+    ("ar", "تعذّرت معالجة مستند بعد كل المحاولات", "تعذّرت معالجة 3 مستندات بعد كل المحاولات"),
+])
+def test_the_page_titles_it_in_its_language(lang, one, three):
+    from kazma_ui.i18n import TRANSLATIONS
+    from kazma_ui.problems_api import _word_title
+
+    for count, words in ((1, one), (3, three)):
+        problem = {"source": "documents", "reason": "dead_letter", "count": count, "title": "x"}
+        _word_title(problem, lang)
+        assert problem["title"] == words
+    for key in ("problems.source.documents", "problems.todo.documents", "problems.resolved.documents"):
+        assert TRANSLATIONS[key]["en"] and TRANSLATIONS[key]["ar"]
