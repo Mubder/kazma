@@ -468,10 +468,13 @@ def departed_refusal(approval_id: str) -> str | None:
     2026-12): ``asker_left`` when the person whose task asked may no longer
     act in its space -- an answer would let their worker go on as them;
     ``identity_unavailable`` when that cannot be read. None when it may, and
-    always while Spaces is not enforced. Kazma decides such a request
-    ``denied`` itself (``kazma_ui.departed_cards``). Blocking."""
+    always while Spaces is not enforced (nothing is read then). Kazma decides
+    such a request ``denied`` itself (``kazma_ui.departed_cards``). Blocking."""
     from kazma_core.spaces.approvals import resume_refusal
+    from kazma_core.spaces.scope import spaces_enforced
 
+    if not spaces_enforced():
+        return None
     space, asker = whose(approval_id)
     return resume_refusal(space, asker or None)
 

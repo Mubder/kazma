@@ -451,6 +451,43 @@ def test_a_swarm_request_of_hers_is_decided_by_no_press_and_denied_by_kazma(team
         shared_approvals.close(request)
 
 
+def test_a_swarm_gate_whose_request_is_gone_is_closed_too(team) -> None:
+    """A restart ended her worker: no request waits on the gate row any more.
+    The watchdog takes her card out of its orphan sweep, so it is closed here
+    -- left pending, nothing would ever close it."""
+    from kazma_core.safety import hitl_gates
+    from kazma_core.safety.hitl_gates import GateRow
+    from kazma_ui.departed_cards import close_other_card
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        hitl_gates.set_db_path_for_tests(str(Path(tmp) / "hitl_gates.db"))
+        try:
+            gate = f"swarm-{secrets.token_hex(6)}"
+            hitl_gates.register_gate(GateRow(gate_id=gate, thread_id="task-1", tool="file_write",
+                                             mechanism="swarm_bus", tenant_id=team.space,
+                                             asker=team.accounts["reem"]))
+            _depart(team, "disabled")
+            assert asyncio.run(close_other_card("swarm_bus", gate)) is True
+            assert _closed_as_denied(hitl_gates, gate), hitl_gates.gate_for(gate)
+            # Answered meanwhile (a request still there, decided): it stands.
+            other = f"swarm-{secrets.token_hex(6)}"
+            hitl_gates.register_gate(GateRow(gate_id=other, thread_id="task-2", tool="file_write",
+                                             mechanism="swarm_bus", tenant_id=team.space,
+                                             asker=team.accounts["reem"]))
+            from kazma_core.swarm import shared_approvals
+
+            shared_approvals.open_request(other, tool="file_write", args="{}", deadline=time.time() + 60,
+                                          space=team.space, asker=team.accounts["reem"])
+            shared_approvals.resolve(other, True, actor="owner", platform="web")
+            try:
+                assert asyncio.run(close_other_card("swarm_bus", other)) is False
+                assert hitl_gates.gate_for(other).state == "pending", "the worker records what was decided"
+            finally:
+                shared_approvals.close(other)
+        finally:
+            hitl_gates.set_db_path_for_tests(None)
+
+
 # ── the gates ───────────────────────────────────────────────────────────
 
 #: A person's answer reaches a card through these: each caller asks the one

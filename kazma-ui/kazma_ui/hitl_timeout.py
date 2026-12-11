@@ -691,16 +691,28 @@ async def _close_departed_cards(graph: Any, pending: list[dict[str, Any]]) -> li
         _first_seen.pop(tid, None)
         mechanism = str(item.get("mechanism") or "graph")
         config = {"configurable": {"thread_id": tid, "checkpoint_ns": ""}}
+        card = str(item.get("gate_id") or item.get("interrupt_id") or tid)
         try:
             payload, live_id = (await pending_interrupt(graph, config)
                                 if mechanism in CHAT_MECHANISMS and tid else (None, ""))
             await _close_turn_of_departed(
                 graph, config, tid, whose, payload,
                 live_id or str(item.get("gate_id") or item.get("interrupt_id") or ""), mechanism=mechanism)
-        except Exception:  # noqa: BLE001 -- said; the next pass closes what is left
-            logger.warning("[HITL-WD] the card of a person who may no longer act on thread=%s could not be "
-                           "closed; the next pass tries again", tid[:12], exc_info=True)
+            _close_failed.discard(card)
+        except Exception:  # noqa: BLE001 -- said once a card; the next pass closes what is left
+            first = card not in _close_failed
+            if first:
+                if len(_close_failed) >= _READ_FAILURES_KEPT:
+                    _close_failed.clear()
+                _close_failed.add(card)
+            logger.log(logging.WARNING if first else logging.DEBUG,
+                       "[HITL-WD] the card of a person who may no longer act on thread=%s could not be closed; "
+                       "the next pass tries again", tid[:12], exc_info=True)
     return [item for item in pending if id(item) not in taken]
+
+
+#: The departed people's cards that could not be closed: said once each.
+_close_failed: set[str] = set()
 
 
 async def _watchdog_loop(

@@ -151,9 +151,11 @@ async def close_chat_card(thread_id: str, *, gate_id: str, payload: dict[str, An
     return await asyncio.to_thread(end_thread_gates, thread_id, reason=REASON)
 
 
-def _deny_bridge_gate(gate_id: str) -> None:
-    """A ``kazma mcp`` bridge question: claimed ``deny`` by nobody, then
-    ended with the reason (the bridge reads the row's decision). Blocking."""
+def _deny_gate_row(gate_id: str) -> None:
+    """A gate row no chat turn waits on -- a ``kazma mcp`` bridge question, a
+    swarm request whose worker is gone: claimed ``deny`` by nobody, then
+    ended with the reason (the bridge reads the row's decision). Raises
+    ``TransitionConflict`` when it was answered meanwhile. Blocking."""
     from kazma_core.safety.hitl_gates import claim_gate, end_gate
 
     from kazma_ui.chat_runs_end import fate_words
@@ -164,10 +166,20 @@ def _deny_bridge_gate(gate_id: str) -> None:
 
 def _deny_swarm_request(gate_id: str) -> bool:
     """A swarm request: decided ``denied`` (its worker reads it and records
-    the gate). Blocking."""
+    the gate). One whose request is gone -- its worker ended with a restart --
+    leaves only its gate row, which is closed here the same way (left
+    pending, it would never be closed: the watchdog takes a departed
+    person's card out of its orphan sweep). Blocking."""
+    from kazma_core.safety.hitl_gates import gate_for
     from kazma_core.swarm import shared_approvals
 
-    return shared_approvals.resolve(gate_id, False, actor=DEPARTED_ACTOR, platform="kazma")
+    if shared_approvals.resolve(gate_id, False, actor=DEPARTED_ACTOR, platform="kazma"):
+        return True
+    row = gate_for(gate_id)
+    if shared_approvals.get(gate_id) is not None or row is None or row.state != "pending":
+        return False  # decided meanwhile: what was decided stands
+    _deny_gate_row(gate_id)
+    return True
 
 
 async def close_other_card(mechanism: str, gate_id: str) -> bool:
@@ -177,7 +189,7 @@ async def close_other_card(mechanism: str, gate_id: str) -> bool:
     ended with its task) or a request decided meanwhile. Raises
     ``TransitionConflict`` when the bridge question was answered meanwhile."""
     if mechanism == "bus_bridge":
-        await asyncio.to_thread(_deny_bridge_gate, gate_id)
+        await asyncio.to_thread(_deny_gate_row, gate_id)
         return True
     if mechanism == "swarm_bus":
         return await asyncio.to_thread(_deny_swarm_request, gate_id)
