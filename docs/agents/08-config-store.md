@@ -78,6 +78,17 @@
   `tests/test_vault_pointer_place.py` (every row writer runs the
   preparation, from the source; every public writer refuses a foreign
   pointer; the resolver without the rule as the control).
+  A reader outside the store that resolves a pointer it found in a setting
+  asks the same rule, `is_own_vault_pointer(value, key)` (the read-only
+  copy of the settings, `kazma setup`'s repoint). **Every place that reads
+  the vault** (`retrieve`, `retrieve_scoped`, `retrieve_with_tenant_ladder`:
+  called, handed on, or imported under another name) is declared in
+  `VAULT_RESOLVERS` in the same gate file: a pointer resolver calls its
+  guard before it reads, the agent's vault tool refuses Kazma's own names
+  first, any other reads only names its code builds and never takes a
+  pointer apart, or answers only whether a secret is there (2026-12; the
+  places beside the store run end to end in
+  `tests/test_vault_pointer_siblings.py`).
 - **A changed shipped default declares whether installs follow**
   (`kazma_core/config_defaults.py`, 2026-09-29). The first boot copies every
   merged shipped/local YAML value into the database (`reconcile_from_yaml`, through

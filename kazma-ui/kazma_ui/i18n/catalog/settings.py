@@ -8720,4 +8720,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.sessions_show_more.few": {"en": "Show {n} more sessions", "ar": "عرض {n} جلسات أخرى"},
     "settings.sessions_show_more.many": {"en": "Show {n} more sessions", "ar": "عرض {n} جلسةً أخرى"},
     "settings.sessions_show_more.other": {"en": "Show {n} more sessions", "ar": "عرض {n} جلسة أخرى"},
+    # A vault pointer written where the settings store did not put it
+    # (config_store.ForeignVaultPointer), and one in an MCP server's
+    # configuration that is not an MCP server's own (mcp.secrets.resolve).
+    "settings.vault_pointer_refused": {
+        "ar": "لا يمكن أن تبدأ قيمة هنا بـ vault://.",
+        "en": "A value here cannot start with vault://.",
+    },
+    "settings.mcp_foreign_pointer": {
+        "ar": "خادم MCP «{server}»: الحقل {field} يشير إلى سرّ في خزنة Kazma ليس من أسرار خوادم MCP نفسها، فلا يُرسَل. أدخل المفتاح نفسه.",
+        "en": "MCP server '{server}': its {field} names a secret in Kazma's vault that is not one of the MCP servers' own, so it is not sent. Enter the key itself.",
+    },
 }
