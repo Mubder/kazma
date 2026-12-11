@@ -364,6 +364,24 @@
     off, as controls), `tests/test_task_resume_gates.py` (every caller of
     the rule driven, the rule over every kind of departure with membership
     alone as the control, every notice sender asks, the departed first).
+  - **Queued work asks the rule too (2026-12).** `identity.work_scope`, the
+    one answer for every job that runs later, asked membership alone: a
+    finished swarm task's lessons called a model as a disabled person, and
+    in a space being erased a swarm worker ran, a booked post went out, a
+    crawl resumed at start and a memory task's model call ran; a second
+    check that caught a disabled person said the wrong thing ("Swarm is
+    off"). `work_scope` asks `_acts_in` now and raises `AskerLeft` saying
+    why (`why`: `gone`, `erasing`) or `AskerDisabled` (an `AskerLeft`) for a
+    disabled person. Booked work of a disabled person waits (S2-07: a
+    scheduled job pauses `creator_disabled`, a booked post waits, a memory
+    task's model call waits, a crawl waits for Resume); every other job
+    stops with the reason in its record (a swarm worker's result, a held
+    post's reason, a crawl's code, a dropped memory task). Every caller
+    catches the refusal. Gate: `tests/test_departed_queued_work_stops.py`
+    (each caller over each departure; the rule over a registry of every
+    kind with membership alone as the control; every use of `work_scope`
+    inside a `try` that catches it, read from the source, a planted caller
+    as the control).
   - **Development per person (piece 3).** In a shared space with a project
     folder `spaces.tools.host_allowance` gives Development to each person
     who holds it (`identity.holds_development`, turned on per person on

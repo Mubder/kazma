@@ -274,12 +274,18 @@ def test_the_rule_gate_sees_membership_alone(people_of_every_kind) -> None:
     from kazma_core.spaces.scope import OWNER_SPACE_ID
 
     def _membership_alone(space_id: str, asker: str) -> bool:
+        # ``identity.work_scope``'s rule as it was until 2026-12 (the
+        # registry's memberships alone: a disabled member, and a member of a
+        # space being erased, still counted). Written out here since
+        # ``work_scope`` itself asks the one rule now.
         if not asker or space_id == OWNER_SPACE_ID:
             return False
-        try:
-            return identity.work_scope(space_id, asker) is None
-        except identity.AskerLeft:
+        registry = identity.read_registry()
+        if space_id not in (registry.get("spaces") or {}):
             return True
+        member = any(m.get("account") == asker and m.get("space") == space_id
+                     for m in registry.get("memberships") or ())
+        return not member and identity._was_a_person(registry, asker)
 
     found = disagreements(_membership_alone, people_of_every_kind)
     assert "a disabled member" in found and "a member of a space being erased" in found

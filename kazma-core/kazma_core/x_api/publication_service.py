@@ -860,6 +860,8 @@ _SAID_NOT_RUN_MAX = 256
 _WAIT = object()
 
 _NO_SPACE = "No space of this install holds this post; it was not sent."
+_BOOKER_LEFT = ("The person who booked this post can no longer act in its space (taken out, deleted, "
+                "or the space is being erased); it was not sent.")
 _UNREADABLE = "Whose post this is cannot be read; it was not sent."
 
 
@@ -879,28 +881,30 @@ async def _work_scope(tenant: str, booker: str = "", *, tool: str = "") -> Any:
     part b, S2-11), resolved off the loop (the identity store): a scope to
     call and enter; ``_WAIT`` when whose it is cannot be read for now (the
     database away, a locked file: ``identity_failure_passes``) or the person
-    it is for no longer has X Studio -- it waits for a later pass, nothing
-    held or failed, and goes once the feature is on again; else the reason it
-    does not run (a tenant no space of the install holds, an identity store
-    that cannot be read), said once."""
+    it is for no longer has X Studio, or is disabled -- it waits for a later
+    pass, nothing held or failed, and goes once they have it again; else the
+    reason it does not run (a tenant no space of the install holds, a booker
+    who may no longer act in the space, an identity store that cannot be
+    read), said once and kept as the held post's reason."""
     from kazma_core.spaces.features import FeatureOff, ToolOff
-    from kazma_core.spaces.identity import IdentityUnavailable
+    from kazma_core.spaces.identity import AskerDisabled, AskerLeft, IdentityUnavailable
     from kazma_core.spaces.scope import NoSpaceBound
     from kazma_core.x_api.ownership import identity_failure_passes, x_work_scope
 
     try:
         scope = await asyncio.to_thread(functools.partial(x_work_scope, tenant, booker or None, tool=tool))
-    except (FeatureOff, ToolOff):
+    except (FeatureOff, ToolOff) as off:
         said = f"{tenant} for {booker}"
         if said not in _SAID_NOT_RUN:
             if len(_SAID_NOT_RUN) >= _SAID_NOT_RUN_MAX:
                 _SAID_NOT_RUN.clear()
             _SAID_NOT_RUN.add(said)
-            logger.info("[x-publication] X work of %r waits: X Studio or its tool is off for the person "
-                        "it is for", tenant)
+            logger.info("[x-publication] X work of %r waits: %s", tenant,
+                        "the person who booked it is disabled" if isinstance(off.__cause__, AskerDisabled)
+                        else "X Studio or its tool is off for the person it is for")
         return _WAIT
-    except NoSpaceBound:
-        why = _NO_SPACE
+    except NoSpaceBound as refused:
+        why = _BOOKER_LEFT if isinstance(refused.__cause__, AskerLeft) else _NO_SPACE
     except IdentityUnavailable as exc:
         if identity_failure_passes(exc):
             logger.info("[x-publication] X work of %r waits: whose it is cannot be read (%s)",

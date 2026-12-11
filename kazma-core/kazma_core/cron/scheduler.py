@@ -1617,8 +1617,8 @@ _FIRE_REFUSALS = {
                              "acts for is unknown and it does not fire."),
     "feature_off": ("Error: Scheduled is off for the person this job acts for (Settings → "
                     "People), so it does not fire."),
-    "asker_left": ("Error: the person who booked this job is no longer in its space, so it "
-                   "does not fire."),
+    "asker_left": ("Error: the person who booked this job can no longer act in its space (taken out, "
+                   "deleted, or the space is being erased), so it does not fire."),
     "creator_disabled": ("Paused: the person who booked this job is disabled, so it does not run "
                          "until the admin enables them (Settings → People)."),
 }
@@ -1632,7 +1632,8 @@ _PAUSES = frozenset({"creator_disabled"})
 _FIRE_REFUSALS_AR = {
     "feature_off": ("خطأ: ميزة المجدولة غير مفعّلة للشخص الذي تعمل له هذه المهمة (الإعدادات ← "
                     "الأشخاص)، فلا تعمل."),
-    "asker_left": "خطأ: الشخص الذي حجز هذه المهمة لم يعد في مساحتها، فلا تعمل.",
+    "asker_left": ("خطأ: لم يعد الشخص الذي حجز هذه المهمة قادرًا على العمل في مساحتها (أُخرج منها أو حُذف "
+                   "حسابه أو تُمحى المساحة)، فلا تعمل."),
     "creator_disabled": ("متوقفة مؤقتًا: حساب الشخص الذي حجز هذه المهمة معطّل، فلا تعمل حتى يفعّله "
                          "المسؤول (الإعدادات ← الأشخاص)."),
 }
@@ -1712,8 +1713,13 @@ def _fire_binding(job: ScheduledJob) -> _FireBinding | None:
         return None
     try:
         found = identity.work_scope(str(job.tenant_id or ""), job.creator)
+    except identity.AskerDisabled:
+        # Their job waits until they are enabled (S2-07): a pause.
+        return _FireBinding(space=str(job.tenant_id or ""), asker=str(job.creator or ""),
+                            refusal="creator_disabled")
     except identity.AskerLeft:
-        # Never fired as someone else (the S2-12 review, finding 6).
+        # Never fired, as them or as someone else (the S2-12 review, finding
+        # 6; 2026-12: a space being erased too).
         return _FireBinding(space=str(job.tenant_id or ""), asker="", refusal="asker_left")
     if found is None:
         return _FireBinding(space="", asker="", refusal="no_space")
