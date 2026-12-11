@@ -35,7 +35,7 @@ from typing import Any, NamedTuple
 
 from kazma_core.memory.limits import FOLLOW_UP_EARLIER_CHARS
 
-__all__ = ["asks_for_all", "asks_how_many", "asks_what_someone_said", "asks_what_was_said", "earlier_user_texts",
+__all__ = ["asks_about_time", "asks_order_or_span", "order_parts", "asks_for_all", "asks_how_many", "asks_what_someone_said", "asks_what_was_said", "earlier_user_texts",
            "is_follow_up", "standalone_query", "turns_in_context"]
 
 #: A message that opens on one of these goes on from the one before it.
@@ -235,15 +235,28 @@ _COUNT_AR = re.compile(
     r"|(?:ال|بال)?(?:عدد|مجموع|مبلغ|حساب|وقت|وزن|سعر|مصروف|دخل|تكلفه|ثمن|طول|مسافه|عمر)\S{0,3}\s+الكلي(?:ه)?)"
     r"(?=\s|$|[؟?.,،!])"
 )
+#: A frequency after "every" asks how often, one fact, never a list
+#: ("What do I drink every morning?"; 2026-12, a model consult's N3): as
+#: "how often" is not one.
+_EVERY_SPAN_EN = (r"(?:morning|mornings|day|days|night|nights|evening|evenings|afternoon|week|weeks|weekend|"
+                  r"weekends|month|months|year|years|hour|hours|monday|tuesday|wednesday|thursday|friday|"
+                  r"saturday|sunday|other\s+day|other\s+week|now\s+and\s+then|so\s+often)\b")
 _ALL_EN = re.compile(
     r"\b(?:how many|list\b|lists\b|all (?:the|my|of|your|our|his|her|their|those|these)\b|"
-    r"every\s+(?:time|one|single|\w+)|everything|each (?:time|one|of)|all of them|all the times)",
+    r"every\s+(?!" + _EVERY_SPAN_EN + r")(?:time|one|single|\w+)|everything|each (?:time|one|of)|all of them|"
+    r"all the times)",
     re.IGNORECASE,
 )
 #: Folded, as the text is read ("قائمة" is "قايمه": ``tests/test_arabic_patterns_folded.py``).
 #: "كل خططي" is "all my plans": whose they are is in the word.
+#: The same frequencies after "كل" (folded): "كل أسبوع", "كل يوم", "كل صباح",
+#: "كل الصبح" ask how often, never for every memory.
+_EVERY_SPAN_AR = (r"(?:يوم|اليوم|ايام|اسبوع|الاسبوع|اسبوعين|شهر|الشهر|سنه|السنه|عام|صبح|الصبح|صباح|"
+                  r"ليله|الليل|مساء|العصر|ويكند|جمعه|سبت|احد|اثنين|ثلاثاء|اربعاء|خميس|ساعه|شوي|فتره|"
+                  r"الوقت)(?=\s|$|[؟?.,،!])")
 _ALL_AR = re.compile(
-    r"(?:^|\s)(?:كم مره|كل\s+(?:ال|ا)\S+|كل\s+\S{3,30}(?:ي|نا)|كلها|كلهم|جميع|اذكر لي|اذكرلي|عدد|قايمه|لسته|ليست|ليسته)"
+    r"(?:^|\s)(?:كم مره|كل\s+(?!" + _EVERY_SPAN_AR + r")(?:ال|ا)\S+|كل\s+(?!" + _EVERY_SPAN_AR
+    + r")\S{3,30}(?:ي|نا)|كلها|كلهم|جميع|اذكر لي|اذكرلي|عدد|قايمه|لسته|ليست|ليسته)"
     r"(?=\s|$|[؟?.,،!])"
 )
 #: "كم", the word after it and the one after that: Arabic asks "how many" as
@@ -575,6 +588,132 @@ def _kam_counts(folded: str) -> bool:
     """Whether the folded question asks "كم" of a noun in any of its
     clauses: how many."""
     return any(_kam_clause_counts(words) for words in _kam_clauses(folded))
+
+
+#: An Arabic letter: a question with none has no Arabic word for the prefix
+#: reader (``closed_words_apart``) to read, word by word.
+_ARABIC_LETTER = re.compile(r"[\u0600-\u06ff]")
+#: A question about when, how long ago, or in what order (2026-12, a model
+#: consult's step 3): the block shows its conversations in time order. Words
+#: of time and order only; "first of all" / "أول شي" are no question of time.
+_TIME_EN = re.compile(
+    r"\b(?:when|how\s+long|how\s+many\s+(?:days|weeks|months|years|hours|minutes)|ago|first(?!\s+of\s+all)|"
+    r"earliest|latest|last\s+time|most\s+recently|before|after|earlier|later|since|until|"
+    r"in\s+what\s+order|which\s+came\s+first)\b",
+    re.IGNORECASE,
+)
+#: The same in Arabic, MSA and Gulf, folded (``fold_for_search``), each word
+#: read behind "و"/"ف" and a preposition by the one prefix reader. "بعد" at
+#: a question's end is Gulf's "yet" ("خلصت بعد؟"), never "after"; MSA's
+#: "أولاً" at its start is "firstly".
+_TIME_WORDS_AR = frozenset({"متي", "قبل", "بعد", "اول", "اولا", "اخر", "ترتيب", "منذ", "كم", "صار", "لين"})
+_TIME_AR = re.compile(
+    r"(?:^|\s)(?:متي|منذ|قبل|بعد(?=\s+\S)|اول(?!\s+(?:شي|شيء))|(?<=\S\s)اولا|اخر\s+مره|(?:ب?اي|ال)\s*ترتيب|لين|"
+    r"كم\s+(?:صار|مر|يوم|يوما|ايام|اسبوع|اسبوعا|اسابيع|شهر|شهرا|اشهر|شهور|سنه|سنين|سنوات|عام|عاما|اعوام|"
+    r"ساعه|ساعات))(?=\s|$|[؟?.,،!])"
+)
+
+
+def asks_about_time(question: str | None) -> bool:
+    """Whether *question* asks when, how long ago, or in what order: "When
+    did I renew my passport?", "How many days ago ...?", "Did I book the
+    flight before or after ...?", "متى جددت الجواز؟", "كم يوم صار ...؟",
+    "حجزت قبل ولا بعد ...؟". Its conversations are shown oldest first
+    (``recall.format_recall_block``); every other question keeps score
+    order. Not "first of all" / "أول شي", nor Gulf's closing "بعد" (yet)."""
+    from kazma_core.documents.arabic import fold_for_search
+
+    said = " ".join(str(question or "").split())
+    if not said:
+        return False
+    if _TIME_EN.search(said):
+        return True
+    if not _ARABIC_LETTER.search(said):
+        return False  # no Arabic word to read: the prefix reader reads every word
+    from kazma_core.memory.query_terms import closed_words_apart
+
+    folded = closed_words_apart(_kam_spelled(fold_for_search(said).lower()), _TIME_WORDS_AR)
+    return bool(_TIME_AR.search(folded))
+
+
+#: A question about two events' order or the time between them (2026-12, a
+#: model consult's step 4): which came first, before or after, in what
+#: order, how many days between. "Between you and me" asks neither.
+_ORDER_EN = re.compile(
+    r"\b(?:which\s+(?:\w+\s+){0,2}(?:came|happened|was|did\s+i\s+\w+)\s+first|"
+    r"before\s+or\s+after|after\s+or\s+before|in\s+what\s+order|what\s+order|"
+    r"first\s*,?\s+(?:the\s+)?\w+(?:\s+\w+){0,4}\s+or\s+|"
+    r"how\s+(?:many\s+(?:days|weeks|months|years)|long|much\s+time)\s+(?:\w+\s+){0,4}between)\b",
+    re.IGNORECASE,
+)
+_BETWEEN_YOU_EN = re.compile(r"\bbetween\s+(?:you\s+and\s+me|us)\b", re.IGNORECASE)
+#: The same in Arabic (MSA and Gulf), folded, each word read behind its
+#: prefixes: "قبل ولا بعد", "قبل الحجز أم بعده", "أيهما كان أولاً", "وش صار أول", "بأي ترتيب",
+#: "كم يوم بين". "بيني وبينك" asks neither, nor "من أول" (from the first).
+_ORDER_WORDS_AR = frozenset({"قبل", "بعد", "اول", "اولا", "ترتيب", "بين", "كم"})
+_ORDER_AR = re.compile(
+    r"(?:^|\s)(?:قبل\s+(?:\S+\s+){0,4}(?:ولا|او|ام)\s+بعد\S*|بعد\s+(?:\S+\s+){0,4}(?:ولا|او|ام)\s+قبل\S*|"
+    r"(?:ايهما|اي|اييهم|وش|شنو|ايش|مين|ماذا)\s+(?:\S+\s+){0,5}(?<!من\s)(?:اول|اولا)|"
+    r"من\s+(?:\S+\s+){1,5}(?<!من\s)(?:اول|اولا)|(?:ب?اي|ال)\s*ترتيب|"
+    r"كم\s+(?:\S+\s+){0,5}بين)(?=\s|$|[؟?.,،!])"
+)
+_BETWEEN_YOU_AR = re.compile(r"(?:^|\s)بيني\s+و\s*بينك")
+
+
+def asks_order_or_span(question: str | None) -> bool:
+    """Whether *question* asks which of two events came first, or the time
+    between them: "Did I renew the passport before or after booking the
+    flight?", "Which came first, the dentist or the trip?", "How many days
+    between my dentist visit and the Dubai trip?", "جددت الجواز قبل ولا
+    بعد ما حجزت الطيارة؟", "كم يوم بين موعد الأسنان وسفرة دبي؟". Every dated
+    occasion of each event is shown, up to eight memories, oldest first, and
+    each event's words are counted on their own (``recall``). Not "between
+    you and me" / "بيني وبينك", nor "first of all"."""
+    from kazma_core.documents.arabic import fold_for_search
+
+    said = " ".join(str(question or "").split())
+    if not said:
+        return False
+    if _ORDER_EN.search(_BETWEEN_YOU_EN.sub(" ", said)):
+        return True
+    if not _ARABIC_LETTER.search(said):
+        return False
+    from kazma_core.memory.query_terms import closed_words_apart
+
+    folded = closed_words_apart(_kam_spelled(fold_for_search(said).lower()), _ORDER_WORDS_AR)
+    return bool(_ORDER_AR.search(_BETWEEN_YOU_AR.sub(" ", folded)))
+
+
+#: Where a question about two events divides them.
+_PARTS_EN = re.compile(r"\b(?:before\s+or\s+after|after\s+or\s+before|between|and|or|then)\b|[,;]",
+                       re.IGNORECASE)
+_PARTS_AR = re.compile(r"(?:^|\s)(?:قبل\s+(?:ولا|او|ام)\s+بعد|بين|ولا|او|ام|ثم|بعدين)(?=\s|$)|[,،;؛]")
+
+
+def order_parts(question: str | None) -> list[str]:
+    """The parts of a question about two events, each naming one: "the
+    passport" and "booking the flight" of "Did I renew the passport before
+    or after booking the flight?", "موعد الأسنان" and "سفرة دبي" of "كم يوم
+    بين موعد الأسنان وسفرة دبي؟". Split at "before or after", "between",
+    "and", "or" and a comma (Arabic: "ولا", "أو", "أم", "بين" and the "و"
+    joined to a word after "بين"). Fewer than two parts: []."""
+    from kazma_core.documents.arabic import fold_for_search, is_rtl_dominant
+
+    said = " ".join(str(question or "").split())
+    if not said:
+        return []
+    if is_rtl_dominant(said):
+        folded = fold_for_search(said).lower()
+        # "بين X وY": the "و" joined to Y's first word.
+        between = re.search(r"بين\s+(\S+(?:\s+\S+){0,5}?)\s+و(\S+.*)$", folded)
+        if between:
+            parts = [between.group(1), between.group(2)]
+        else:
+            parts = _PARTS_AR.split(folded)
+    else:
+        parts = _PARTS_EN.split(said)
+    parts = [" ".join(p.split()).strip(" ?؟.!") for p in parts if p and p.strip(" ?؟.!،,")]
+    return parts if len(parts) >= 2 else []
 
 
 def asks_for_all(question: str | None) -> bool:

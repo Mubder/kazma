@@ -49,6 +49,8 @@ Questions it has no memory for are answered with nothing in 0.0 % of cases (0.0 
 
 The second set was written after the settings were chosen, and no setting is chosen by sweeping it. It is not an unseen test: two decisions were taken by looking at it, and a change that lowers it fails the build like any other score, so it is a second check on the same memories. A set nobody has looked at would be a sealed one, scored only on request.
 
+**The sealed set**: 96 questions written by a session that does not build recall, never in the per-commit gate and scored only on request: 82.3 % hit rate, 0.67 MRR and 41.0 % precision at its last look (2026-12-12; 1 look so far, each logged with its reason).
+
 **In a small store** (a new install's size): each of 164 questions asked of a store holding only its own conversations and facts, five unrelated conversations and ten other facts. Every answer shown in 96.4 % of answerable questions, precision 67.7 %, and questions it has no memory for answered with nothing in 3.9 % of cases (it still shows unrelated facts there).
 
 **As memory grows**: the same questions on a store whose unrelated chat is 4 times as large (4,774 memories, every conversation different): hit rate 89.7 % (against 90.0 %), MRR 0.74 (0.75), precision 43.8 % (48.8 %); questions it has no memory for answered with nothing in 5.6 % of cases (0.0 %).
@@ -97,7 +99,7 @@ What memory adds to every turn, and what it gets right, in English and in Arabic
 | Tokens the recall block adds (median / 95th / largest) | 675 / 999 / 1,305 | 557 / 790 / 1,074 |
 | The same, the store four times as large | 706 / 1,175 / 1,325 | 562 / 880 / 1,067 |
 
-Recall took 62.4 ms (median; 74.4 ms at the 95th) on the store, 138.7 ms at four times its size; the embedding model 75.6 ms a question; Kazma's own share of the time to the first token 0.115 s (0.12 s at the 95th, `tests/e2e/test_first_token_latency.py`). Times are the development PC's. A new install's small store: 96.4 % answered, precision 67.7 %, 3.9 % of the questions with no answer show nothing.
+Recall took 48.4 ms (median; 51.7 ms at the 95th) on the store, 115.5 ms at four times its size; the embedding model 75.6 ms a question; Kazma's own share of the time to the first token 0.115 s (0.12 s at the 95th, `tests/e2e/test_first_token_latency.py`). Times are the development PC's. A new install's small store: 96.4 % answered, precision 67.7 %, 3.9 % of the questions with no answer show nothing.
 
 What differs from a live turn: a private store, a fixed "now", recorded vectors.
 

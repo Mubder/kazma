@@ -1839,5 +1839,68 @@
    "update.order": 1.0,
    "update.precision": 0.4922
   }
+ },
+ "sealed": {
+  "file": "sealed_questions.json",
+  "looks": [
+   {
+    "date": "2026-12-12",
+    "reason": "recall display steps 1-6 done (2026-12): the one look the build order allows; a report, it decides nothing",
+    "decided": false,
+    "commit": "413ca634b",
+    "file_sha256": "299f32d72dd98ec53491ea4af5e7ad8978722978e87aa1c7cbb55b384955de58",
+    "questions": 96,
+    "written_by": "sealed-set writer agent (main session)",
+    "scores": {
+     "sealed.abstain.hit_rate": 0.0,
+     "sealed.arabic.hit_rate": 1.0,
+     "sealed.arabic.mrr": 0.7188,
+     "sealed.arabic.order": 0.0,
+     "sealed.arabic.precision": 0.4607,
+     "sealed.assistant.hit_rate": 0.875,
+     "sealed.assistant.mrr": 0.4271,
+     "sealed.assistant.order": 1.0,
+     "sealed.assistant.precision": 0.2126,
+     "sealed.fact.hit_rate": 1.0,
+     "sealed.fact.mrr": 1.0,
+     "sealed.fact.order": 1.0,
+     "sealed.fact.precision": 0.4595,
+     "sealed.keyword.hit_rate": 1.0,
+     "sealed.keyword.mrr": 0.8542,
+     "sealed.keyword.order": 1.0,
+     "sealed.keyword.precision": 0.5521,
+     "sealed.mixed.hit_rate": 1.0,
+     "sealed.mixed.mrr": 0.8125,
+     "sealed.mixed.order": 0.8333,
+     "sealed.mixed.precision": 0.4086,
+     "sealed.multi.hit_rate": 0.75,
+     "sealed.multi.mrr": 0.9167,
+     "sealed.multi.order": 1.0,
+     "sealed.multi.precision": 0.5017,
+     "sealed.noise.hit_rate": 0.875,
+     "sealed.noise.mrr": 0.4354,
+     "sealed.noise.order": 1.0,
+     "sealed.noise.precision": 0.2319,
+     "sealed.overall.hit_rate": 0.8229,
+     "sealed.overall.mrr": 0.6748,
+     "sealed.overall.precision": 0.4101,
+     "sealed.overview.hit_rate": 0.875,
+     "sealed.overview.mrr": 0.4521,
+     "sealed.overview.precision": 0.4583,
+     "sealed.paraphrase.hit_rate": 0.875,
+     "sealed.paraphrase.mrr": 0.6292,
+     "sealed.paraphrase.order": 0.5,
+     "sealed.paraphrase.precision": 0.2732,
+     "sealed.single.hit_rate": 1.0,
+     "sealed.single.mrr": 0.7812,
+     "sealed.single.order": 1.0,
+     "sealed.single.precision": 0.7361,
+     "sealed.update.hit_rate": 0.625,
+     "sealed.update.mrr": 0.3958,
+     "sealed.update.order": 0.5,
+     "sealed.update.precision": 0.2167
+    }
+   }
+  ]
  }
 }

@@ -745,6 +745,60 @@ framework audit's section 6.2, decisions 3 to 6).
     temporal, -1 preference, -1 temporal): a loss with no two gains beside
     it.
   - Spent: $1.82 of the $15 cap for all recall work (step 0 $1.11).
+  - The second reader (2026-12-11): the owner's gemini-3.8-flash
+    (reasoning low, Agent Platform's global location; judges as above)
+    changed 10 of 118 answers between two runs of identical blocks, and
+    gemini-2.5-flash with thinking off 14 of 200, so a time step is proven
+    on it twice an arm: a question counts as moved only when it moved the
+    same way in both runs against both baseline runs; a step is reverted on
+    it only when its loss on the questions it touches is past the noise
+    measured on the rest (about 1 in 118). The switch is for noise, not
+    price. Baseline on step 1: 151 and 154 of 200.
+  - Step 3a, reverted: a clock time on same-day lines. Ordinary blocks +3-4
+    tokens (11 of 549 product blocks); gemini-2.5-flash-lite 135 -> 136
+    (time and changed-fact +5 -1); gemini-3.8-flash 149 and 151, touched
+    175: +1 -2 in both runs (a time question among the losses).
+  - Step 3b, kept: zero cost, strong reader neutral within noise, cheap
+    reader +4 -2. Time questions read oldest first (82 dev questions read as
+    time: 49 of 53 time-reasoning and 33 others); no block grows;
+    gemini-2.5-flash-lite 135 -> 137; gemini-3.8-flash 152 and 154, touched
+    +0 -0 (noise band 1 in 118 untouched).
+  - Step 3c, reverted: "N days ago" on time questions. 40 time blocks +3-17
+    tokens; gemini-2.5-flash-lite 137 -> 136 (time +3 -3);
+    gemini-3.8-flash 153 and 154, touched +0 -0. A cost with no gain.
+  - Not reported: the "in the block, still wrong" count on MemoryAgentBench
+    (a paid answer run; left for the budget plan of steps 4 to 8).
+  - Spent: $7.81 of the $15 cap.
+  - Step 4, kept: a question about two events (which came first, how many
+    days between) counts each event's words on its own, shows up to eight
+    memories and every occasion, oldest first. Product measures
+    byte-identical; parallel set, time questions: English 76.9 -> 78.8 %,
+    Gulf 69.2 -> 73.1 %, MSA 71.2 % unchanged (not up: its misses are lost
+    by meaning; no MSA question lost); dev, 15 questions read so:
+    gemini-2.5-flash-lite 137 -> 138 and 138 (+2 -1 in both runs, no flip
+    between them); gemini-3.8-flash 152/154 -> 154/153, touched +0 -0
+    (untouched +2 -1: its noise). Kazma's benchmark unchanged.
+  - Spent: $9.30 of the $15 cap.
+  - Step 5, kept (my call, flagged: across-conversation answers did not
+    rise): a frequency is no list, a list's lines share the room, and
+    memory_list cuts around the asked words. Product measures: no ordinary
+    block larger. Dev lines kept 870 -> 881, questions with a line left out
+    25 -> 22; block 138 -> 140 (+5 -3), turn 127 -> 131 (noise 27 flips);
+    multi-session +2 -2 (block), +5 -5 (turn). List rows: every lock passes.
+    Lists at 2,200 tokens: 140 -> 138 (multi-session -2), not adopted.
+  - Spent: $10.53 of the $15 cap.
+  - Step 6 (free; no dev run). 6a kept, "و/ف" before a memory's word:
+    parallel set Gulf evidence 82.3 -> 82.9 % (one answer session fewer, not
+    a locked row), MSA and English as before; every lock passes. 6b kept,
+    a question's "-ات": MSA 77.9 -> 78.5 %, nothing lost. 6c reverted, the
+    contraction bug: the scale run's precision 0.4384 -> 0.4378 and the
+    question-bounds gate (a locked row). N2, an Arabic question's lift
+    scale, by the sweep's rule on the tuning half (0.8-1.6): 1.0, no move.
+  - The sealed set's first look (2026-12-12, after step 6, as agreed; not
+    deciding): 96 questions, hit rate 0.8229, MRR 0.6748, precision 0.4101
+    (Arabic hit rate 1.0, MRR 0.7188). Logged in the lock's `sealed`
+    section with the file's hash; its question vectors recorded
+    (`sealed_vectors.npz`) and replayed from now on.
 
 ---
 

@@ -476,7 +476,8 @@ def match_text(user_text: str | None, assistant_text: str | None,
 def display_parts(user_text: str | None, assistant_text: str | None,
                   summary_text: str | None = "", *, question_max: int = RECALL_SHOW_QUESTION,
                   answer_max: int = RECALL_SHOW_ANSWER, one_max: int = RECALL_SHOW_ONE,
-                  who: tuple[str, str] | None = None) -> tuple[str, int]:
+                  who: tuple[str, str] | None = None, terms: frozenset[str] = frozenset(),
+                  forms: _Forms = ()) -> tuple[str, int]:
     """What a list shows of an episode, and how many of its characters it
     leaves out: who said what, each side bounded (the recall block's bounds
     unless given; ``memory_search`` and the probe pass ``limits.MEMORY_SHOW_*``).
@@ -488,15 +489,37 @@ def display_parts(user_text: str | None, assistant_text: str | None,
     stand outside the bounds. What the question quotes from outside (a page,
     a file, a forward) is shown as a labelled quotation
     (``outside_source.quote_outside``).
+
+    *terms* (the asked words, ``query_terms.content_terms``; *forms* as
+    :func:`focused`'s): a side cut short today is cut around them instead,
+    in no more room than its start would have, when its start holds fewer of
+    them (2026-12, a model consult's step 5: ``memory_list`` found a memory
+    by a word past its first 160 characters and showed its opening). A side
+    whose start holds them reads as without *terms*.
     """
     question, answer = _flat(_quoted(user_text)), _flat(assistant_text)
+
+    def side(text: str, limit: int) -> tuple[str, int]:
+        shown, hidden = _clip_hidden(text, limit)
+        if not terms or not hidden:
+            return shown, hidden
+        cut = _focus(text, min(limit, len(shown)), frozenset(terms), forms=forms)
+        if len(cut[0]) <= len(shown) and _held(cut[0], terms, forms) > _held(shown, terms, forms):
+            return cut
+        return shown, hidden
+
     if question and answer:
-        (shown_q, hidden_q), (shown_a, hidden_a) = _clip_hidden(question, question_max), _clip_hidden(answer, answer_max)
+        (shown_q, hidden_q), (shown_a, hidden_a) = side(question, question_max), side(answer, answer_max)
         return labelled(shown_q, shown_a, who), hidden_q + hidden_a
     if question or answer:
-        shown, hidden = _clip_hidden(question or answer, one_max)
+        shown, hidden = side(question or answer, one_max)
         return labelled(shown if question else "", "" if question else shown, who), hidden
-    return _clip_hidden(_flat(summary_text), one_max)
+    return side(_flat(summary_text), one_max)
+
+
+def _held(shown: str, terms: frozenset[str] | set[str], forms: _Forms) -> int:
+    """How many distinct asked words *shown* holds."""
+    return len({span[2] for span in _spans_of(shown, frozenset(terms), forms)}) if terms else 0
 
 
 #: Each form a question's word was asked with and that word

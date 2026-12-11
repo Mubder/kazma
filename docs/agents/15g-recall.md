@@ -758,28 +758,3 @@ four injected were noise.
   "ولا", "لما"), so a long question's common words do not take the share
   of its rare name. Gate: `tests/test_memory_search_common_words.py` (the
   route in both languages; the old expression as the control).
-- **The block prints only the rules its lines need** (2026-12, a model
-  consult's step 1). The "not shown: memory_read(...)" rule is printed only
-  when a kept line ends with that note, the ids rule only when a
-  conversation line is shown (`recall._rules`' `cut` and `ids`): a block
-  with no cut line is 35-36 tokens smaller, one of facts alone 77-80. The
-  lines are chosen against the rules at their largest (`_assemble`'s
-  `measure`), so a rule left out never makes room for a wider line or one
-  more: no block grows. `memory_list` with nothing holding every asked word
-  names the next move, in the asked words' language (`_nothing_listed`). The
-  list rule keeps its wording: "shown are the N that matched best;
-  memory_list (exact words) or memory_search (related words) finds more"
-  was measured and reverted -- the dev block went 135 -> 137 but Kazma's own
-  turn lost 27 answers against it, against 21 and 26 in two runs of the old
-  rule, and its shorter estimate let room by rank widen list lines by up to
-  32 tokens. Gate: `tests/test_recall_rules_only_when_needed.py` (every
-  conditional rule of `_rules`, read from the source, is absent from a block
-  without its part; the rules printed always as the control).
-- **Measured and not adopted: a "possibly related" line cut around the
-  question's words** (2026-12, the consult's step 2). Each side kept today's
-  bound and the line moved only where today's start held fewer of the asked
-  words; the block chose its lines with today's line. MemoryAgentBench's
-  answers in the block 323 -> 429 of 1,400 (114 gained, 8 lost, no block
-  larger); dev's block 135 -> 135 (two time questions gained, a preference
-  and a time question lost, each on a block it changed), so the dev rule
-  ("a loss needs two gains beside it") reverted it.

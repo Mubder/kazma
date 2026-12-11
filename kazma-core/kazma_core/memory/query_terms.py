@@ -393,6 +393,11 @@ def coverage(
     if not terms:
         return 0.0
     present = set(content_terms(text, digits=digits))
+    # A memory's word written behind "and" / "so" ("ودبي", "فالمطعم" after
+    # the article) holds that word, by the one rule for a one-letter prefix
+    # (2026-12, a model consult's step 6): the keyword search and the cut
+    # already read it so, and the share of the question it holds did not.
+    present |= {bare for word in present if (bare := without_prefix(word, _AND_SO, frozenset(names)))}
 
     def weight(term: str) -> float:
         if not doc_freq or docs <= 0:
@@ -405,6 +410,8 @@ def coverage(
     return sum(weight(t) for t in held) / total if total else 0.0
 
 
+#: "and" and "so", written onto the word after them in Arabic.
+_AND_SO = frozenset("وف")
 #: The fewest letters a one-letter Arabic prefix must leave for it to be set
 #: aside -- one rule for every reader that compares what is left with another
 #: word (:func:`without_prefix`). Three were too few: "لطيف" (kind) is no
@@ -558,6 +565,12 @@ def asked_forms(question: str, names: Collection[str] = ()) -> Mapping[str, froz
     return _asked_forms(question or "", frozenset(names))
 
 
+def _one_of(word: str) -> str:
+    """*word* (folded) without the sound feminine plural "ات" when
+    :data:`PREFIX_LEAVES` letters or more are left, else ""."""
+    return word[:-2] if word.endswith("ات") and len(word) - 2 >= PREFIX_LEAVES else ""
+
+
 @functools.lru_cache(maxsize=256)
 def _asked_forms(question: str, names: frozenset[str] = frozenset()) -> Mapping[str, frozenset[str]]:
     """Each Arabic content word of *question* (as it was written) and what else
@@ -586,6 +599,15 @@ def _asked_forms(question: str, names: frozenset[str] = frozenset()) -> Mapping[
                     if term not in name_terms else "")
             if rest and content_terms(term[1:]):
                 forms.update(without_my(written[1:], term[1:]))
+            # A sound feminine plural meets its one (2026-12, a model
+            # consult's step 6): "اشتراكات" is "اشتراك" and "اشتراكه"
+            # (folded "اشتراكة"), as "subscriptions" meets "subscription".
+            # The question's side only, and :data:`PREFIX_LEAVES` letters
+            # left, so a word whose "ات" is its own keeps it ("بنات" is no
+            # "بن", "صلات" no "صل"); never a name.
+            if term not in name_terms:
+                forms.update(_one_of(form) for form in {term, *forms} if _one_of(form))
+                forms.update(_one_of(form) + "ه" for form in {term, *forms} if _one_of(form))
             forms.discard(term)
             if forms:
                 out[term] = frozenset(forms)

@@ -56,6 +56,7 @@ from kazma_core.memory.episode_text import (
 from kazma_core.memory.limits import (
     KEYWORD_HIT_CHARS,
     LIST_LIMIT,
+    ORDER_LIMIT,
     RECALL_LIMIT_MAX,
     LIST_SHOW_ANSWER,
     LIST_SHOW_ONE,
@@ -127,6 +128,10 @@ class RecallResult:
     gathering: bool = False
     #: The time words the question named ("in August", "before"), as read.
     time_named: str = ""
+    #: It asks about time: a period, what was true before, or when / how
+    #: long ago / in what order (``question_shape.asks_about_time``): the
+    #: block shows its conversations oldest first (2026-12, step 3).
+    time_question: bool = False
     #: The question's content words (``query_terms.content_terms``, its time
     #: words left out): what the block cuts each long memory around (W1a);
     #: with each form an Arabic word of it was asked with
@@ -368,7 +373,14 @@ def recall(
     from the space of the work bound now (``scope.space_named_or_bound``:
     the owner's while Spaces is not enforced, as before)."""
     from kazma_core.memory import speakers
-    from kazma_core.memory.question_shape import asks_for_all, asks_how_many, asks_what_someone_said
+    from kazma_core.memory.question_shape import (
+        asks_about_time,
+        asks_for_all,
+        asks_how_many,
+        asks_order_or_span,
+        asks_what_someone_said,
+        order_parts,
+    )
     from kazma_core.spaces.identity import IdentityUnavailable
 
     tenant_id = space_named_or_bound(tenant_id)
@@ -390,7 +402,9 @@ def recall(
     limit = max(1, min(int(limit or 1), RECALL_LIMIT_MAX))
     listing = asks_for_all(query)
     gathering = asks_how_many(query)
-    shown = max(limit, LIST_LIMIT) if listing else limit
+    # Which came first, or how long between (step 4): both events' memories.
+    paired = asks_order_or_span(query)
+    shown = max(limit, LIST_LIMIT) if listing else max(limit, ORDER_LIMIT) if paired else limit
     token = _QUERY_MEMO.set(memo)
     names = _ENTRY_NAMES.set(people.ranking_names() if people.shared else None)
     # Another member's turn is shown under their name wherever a line is
@@ -407,6 +421,7 @@ def recall(
     asked = _ASK.set(ask)
     lists = _LISTING.set(listing)
     gathers = _GATHERING.set(gathering)
+    parts = _PARTS.set(tuple(order_parts(query)) if paired else None)
     seen = _IN_CONTEXT.set((session_id, in_context) if session_id and in_context else None)
     try:
         result = _recall(query, conn=conn, vector_engine=vector_engine, tenant_id=tenant_id, limit=shown,
@@ -415,6 +430,7 @@ def recall(
             result = _for_asker(result, people, asker, query, shown)
     finally:
         _IN_CONTEXT.reset(seen)
+        _PARTS.reset(parts)
         _GATHERING.reset(gathers)
         _LISTING.reset(lists)
         _ASK.reset(asked)
@@ -432,6 +448,8 @@ def recall(
     result.beside_unread = bool(memo.get("beside_unread"))
     result.gathering = gathering
     result.time_named = ask.named if ask is not None else ""
+    result.time_question = (bool(ask is not None and (ask.period or ask.history)) or paired
+                            or asks_about_time(query))
     if not result.failed and not result.empty:
         _keep_sides(result, query, conn=conn, tenant_id=tenant_id, names=memo["names"])
         _date_hits(result, conn=conn, tenant_id=tenant_id, now=now)
@@ -637,10 +655,17 @@ def _room_by_rank(result: RecallResult, kept: Any) -> tuple[dict[str, tuple[str,
                 for h in result.episodes if (h.metadata or {}).get("sides") is not None and _gathered(h, result)}
     if not roomy:
         return gathered, False
-    steps = [(RECALL_LEAD_SHOW, other)
-             for other in range(RECALL_OTHER_SHOW, RECALL_OTHER_LEAST - 1, -RECALL_OTHER_STEP)]
-    steps += [(lead, RECALL_OTHER_LEAST)
-              for lead in range(RECALL_LEAD_SHOW - RECALL_LEAD_STEP, RECALL_LEAD_LEAST - 1, -RECALL_LEAD_STEP)]
+    if result.listing:
+        # A list's lines share the room evenly (2026-12, a model consult's
+        # step 5): the first line took up to 1,500 characters, a quarter of
+        # the block, and a later answer was left out for it.
+        steps = [(other, other)
+                 for other in range(RECALL_OTHER_SHOW, RECALL_OTHER_LEAST - 1, -RECALL_OTHER_STEP)]
+    else:
+        steps = [(RECALL_LEAD_SHOW, other)
+                 for other in range(RECALL_OTHER_SHOW, RECALL_OTHER_LEAST - 1, -RECALL_OTHER_STEP)]
+        steps += [(lead, RECALL_OTHER_LEAST)
+                  for lead in range(RECALL_LEAD_SHOW - RECALL_LEAD_STEP, RECALL_LEAD_LEAST - 1, -RECALL_LEAD_STEP)]
 
     def at(lead: int, other: int) -> dict[str, tuple[str, int]]:
         return {**gathered,
@@ -668,6 +693,9 @@ _ASK: contextvars.ContextVar[Any] = contextvars.ContextVar("kazma_recall_time_as
 _LISTING: contextvars.ContextVar[bool] = contextvars.ContextVar("kazma_recall_listing", default=False)
 #: Whether it asks how many there are, or their total (C5 22b).
 _GATHERING: contextvars.ContextVar[bool] = contextvars.ContextVar("kazma_recall_gathering", default=False)
+#: The events a question about their order or the time between them names
+#: (``question_shape.order_parts``, step 4), or None for any other question.
+_PARTS: contextvars.ContextVar[tuple[str, ...] | None] = contextvars.ContextVar("kazma_recall_parts", default=None)
 _IN_CONTEXT: contextvars.ContextVar[Any] = contextvars.ContextVar("kazma_recall_in_context", default=None)
 #: A question asking for every memory keeps candidates this many times
 #: further behind the best (its answers are many, not one).
@@ -2719,7 +2747,9 @@ def _by_event(ranked: list[RecallHit], rows: dict[str, Any], conn: sqlite3.Conne
     from kazma_core.memory.fact_days import event_day, metadata_of
 
     ask = _ASK.get()
-    every = _LISTING.get() or (ask is not None and ask.period)
+    # Every dated occasion of an event: for a list, a period, and a question
+    # about two events' order or the time between them (step 4).
+    every = _LISTING.get() or (ask is not None and ask.period) or _PARTS.get() is not None
     out: list[RecallHit] = []
     others: list[list[RecallHit]] = []
     for hit in ranked:
@@ -3272,6 +3302,12 @@ _EVIDENCE_FLOOR = 0.04  # less evidence than this: not about the question
 _EVIDENCE_STRONG = 0.10  # below it a match is shown to the model as weak
 _EVIDENCE_GAP = 0.15  # this far behind the best: not worth injecting
 _RECENCY_WEIGHT = 0.05  # among close candidates, the newer statement first
+#: An Arabic question's meaning lift, scaled (2026-12, a model consult's N2):
+#: bge-m3 lifts the answering turn of an Arabic question less (0.074 Gulf,
+#: 0.072 MSA, 0.094 English, the 2 Dec diagnosis) under one floor. Chosen
+#: only by the threshold sweep's rule (``scripts/memory_threshold_sweep.py``,
+#: logged in its ``choices.json``); 1.0 reads as before.
+_ARABIC_LIFT_SCALE = 1.0
 # With few memories the background has no sample: a fresh install with one
 # memory found it against itself (lift 0) and never recalled it. Below this
 # many samples the estimate is blended with a prior -- the level unrelated
@@ -3502,10 +3538,21 @@ def _rank_by_evidence(
     # the fact kinds' told set, Gulf 18 -> 19 of 70).
     asked = "" if kind == "belief" else query
     people = _asked_names()
+    # A question about two events (step 4): a memory holding one event's
+    # words whole holds that part of the question whole -- each part's words
+    # counted on their own, the better of the whole and its parts. The floor
+    # and the gap are unchanged; a fact keeps its own reading of the words.
+    parts = [] if kind == "belief" else [
+        held for part in (_PARTS.get() or ()) if (held := _without_time_words(content_terms(part, digits=True)))]
     scored: list[tuple[_Candidate, float, float, float]] = []
+    from kazma_core.documents.arabic import is_rtl_dominant
+
+    scale = _ARABIC_LIFT_SCALE if _ARABIC_LIFT_SCALE != 1.0 and is_rtl_dominant(query) else 1.0
     for cand in candidates:
-        lift = (cand.similarity - background) if cand.similarity is not None else 0.0
+        lift = scale * (cand.similarity - background) if cand.similarity is not None else 0.0
         cov = coverage(terms, cand.text, digits=True, asked=asked, names=people)
+        for part in parts:
+            cov = max(cov, coverage(part, cand.text, digits=True, asked=asked, names=people))
         scored.append((cand, lift + cov_weight * cov, lift, cov))
     passing = [row for row in scored if row[1] >= floor]
     best = max((row[1] for row in passing), default=None)
@@ -5154,6 +5201,8 @@ def format_recall_block(
     # The lines that end with the "not shown" note: the rule that explains it
     # is printed only when a kept line carries it.
     cut_lines: set[str] = set()
+    # The hits behind the lines :func:`_select` chose, section by section.
+    chosen: list[list[RecallHit]] = []
 
     def _line(h: RecallHit) -> str:
         if h.id in room:
@@ -5229,6 +5278,7 @@ def format_recall_block(
         out)."""
         used = frame
         sections: list[tuple[str, str, list[str]]] = []
+        chosen.clear()
         for kind, header, hits in sources:
             if not hits or (used >= max_tokens and not exact):
                 continue
@@ -5246,10 +5296,13 @@ def format_recall_block(
                 lines.append(line)
             if lines:
                 sections.append((kind, header, lines))
+                chosen.append(hits[:len(lines)])
         while sections and estimate_text_tokens(_assemble(sections)) > max_tokens:
             sections[-1][2].pop()
+            chosen[-1] = chosen[-1][:len(sections[-1][2])]
             if not sections[-1][2]:
                 sections.pop()
+                chosen.pop()
         return sections
 
     def _kept(shown: dict[str, tuple[str, int]], exact: bool) -> tuple[tuple[int, ...], bool]:
@@ -5266,7 +5319,26 @@ def format_recall_block(
     # counted against the block itself.
     shown, exact = _room_by_rank(result, _kept)
     room.update(shown)
-    return _assemble(_select(exact), measure=False)
+    sections = _select(exact)
+    if result.time_question:
+        # A question about time reads its conversations oldest first (step
+        # 3); the lines and their room stay as score order chose them.
+        sections = [(kind, header, [line for _at, line in sorted(
+            zip(_times(hits), lines, strict=True), key=lambda pair: pair[0])] if kind == "episodes" else lines)
+            for (kind, header, lines), hits in zip(sections, chosen, strict=True)]
+    return _assemble(sections, measure=False)
+
+
+def _times(hits: list[RecallHit]) -> list[float]:
+    """When each of *hits* was said (``metadata["at"]``); one with no time
+    reads as the newest, so it keeps its place at the end."""
+    out = []
+    for h in hits:
+        try:
+            out.append(float((h.metadata or {}).get("at")))
+        except (TypeError, ValueError):
+            out.append(float("inf"))
+    return out
 
 
 def _summaries_header(summaries: list[RecallHit]) -> str:

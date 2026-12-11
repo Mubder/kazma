@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## Memory recall: Arabic "and" and plurals meet the plain word (2026-12-11)
+
+- A memory's word written behind "و" or "ف" ("ودبي", "and Dubai") now holds the question's word, as "and Dubai" holds "Dubai" in English; a question's plural in "-ات" ("اشتراكات") meets the memory's singular. On the Arabic parallel set, Gulf 82.3 -> 82.9 %, MSA 77.9 -> 78.5 %; every locked score as before.
+
+## Memory recall: lists share their room, and a habit is no list (2026-12-11)
+
+- "What do I drink every morning?" and "شنو أسوي كل أسبوع؟" asked for every memory and got twelve short lines and an order to call `memory_list`; a frequency now reads as one question, as "how often" did. "Every time", "list every" and "كل الكتب" stay lists.
+- A list's lines share the room evenly: the first no longer takes up to 1,500 characters before the others are cut. `memory_list` shows each conversation around the words it was asked for, when its start does not hold them.
+- Measured on the dev set: answers in the block 138 -> 140, Kazma's own turn 127 -> 131; lines kept 870 -> 881. A bigger list block (2,200 tokens) was tried and not adopted.
+
 ## Memory: old memories of a turn with a file say it read a file (2026-12-11)
 
 - Before 9 December, when turn reconcile wrote a turn whose message carried a file ("[Attached file: cv.txt]", an upload's or a chat app's attachment line), it did not mark the memory as having read a file, so the facts read from that turn were filed as things the user said about themselves.
@@ -32,6 +42,16 @@
 - What it cannot prove is left as it is, marked with its reason and listed in the sweep's log line ("[memory] old turn damage: ..."): a keep-out that began before Kazma journaled keep-outs, a forget that could have been either of two turns, and a copy whose forget would also reach another remembered turn of the same number (its facts, notes and lessons go by number).
 - Emptied facts are counted on the remembered turn they came from and their ids logged; their data is gone and nothing makes it up. A new switch, `memory.v2.relearn_emptied_facts` (off by default), lets the sweep queue that turn's fact pass again, a few a pass, one model call each, and never for a turn a forget by text or by a fact's id touched.
 - `old_damage_counts` reads the totals back from the memory database. The gate that no memory code reads a turn by its number alone now covers the sweep too, with the old join on the number as its negative control.
+
+## Memory recall: "which came first" and "how many days between" find both events (2026-12-11)
+
+- A question about two events' order or the time between them, in English, Gulf or MSA ("Did I renew the passport before or after booking the flight?", "كم يوم بين موعد الأسنان وسفرة دبي؟"), counts each event's words on its own, so the memory of each event is found even when it holds only half the question's words; it shows up to eight memories, every dated time an event happened, oldest first. "Between you and me" and "first of all" read as before.
+- Measured: no ordinary block changed; the dev set's 15 such questions 137 -> 138 on the cheap reader in two runs, the strong reader unchanged within its noise; the Arabic parallel set's time questions in Gulf 69 -> 73 %, English 77 -> 79 %, MSA unchanged.
+
+## Memory recall: a question about time reads its memories oldest first (2026-12-11)
+
+- A question that asks when, how long ago, how many days, before or after, first or last time, in English, Gulf or MSA, now shows the conversations recall kept oldest first; which ones are kept and how much of each is shown stay as before, so no block grows. Every other question keeps the best match first.
+- Measured on the dev set with two readers: the cheap one 135 -> 137 of 200; the strong one (gemini-3.8-flash, two runs) unchanged within its noise. A clock time on same-day lines and "N days ago" on time questions were measured and not adopted: the first grew ordinary blocks and lost a time question on the strong reader, the second added tokens to time questions and moved nothing on either reader.
 
 ## Memory: forgetting an old turn with a file takes both of its copies (2026-12-11)
 
