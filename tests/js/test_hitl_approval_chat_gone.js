@@ -115,7 +115,7 @@ test("an approve whose chat went away says so on the card and in a toast", async
 
 test("negative control: the shipped panel said nothing and removed the card", async () => {
   const src = read("hitl_approval.js");
-  const start = src.indexOf("      if (resp.status === 409 && body.reason === 'chat_gone') {");
+  const start = src.indexOf("      if (settledRefusal(resp.status, body)) {");
   const end = src.indexOf("      if (resp.status === 409 || body.reason === 'not_pending') {", start);
   assert.ok(start > 0 && end > start, "the branch under test");
   const seen = await pressCard(src.slice(0, start) + src.slice(end), SECURITY, CHAT_GONE);
@@ -134,12 +134,39 @@ test("a clarifying question answered after its chat went away says so too", asyn
 
 test("negative control: the shipped option handler refreshed over it silently", async () => {
   const src = read("hitl_approval.js");
-  const start = src.indexOf("            if (r.status === 409 && body.reason === 'chat_gone') {");
+  const start = src.indexOf("            if (settledRefusal(r.status, body)) {");
   const end = src.indexOf("            if (r.status === 409 || body.reason === 'not_pending') { refreshPending(); return; }", start);
   assert.ok(start > 0 && end > start, "the branch under test");
   const seen = await pressCard(src.slice(0, start) + src.slice(end), SEMANTIC, CHAT_GONE, { semantic: true });
   assert.equal(seen.actions.innerHTML.indexOf("no longer available"), -1);
   assert.deepEqual(seen.fetched, ["/api/approve/t1", "/api/pending-approvals"]);
+});
+
+// A card whose person can no longer act in its space (/api/approve's 409
+// `asker_left`, 2026-12): nothing was approved, Kazma closed it as denied.
+const LEFT_EN = "This approval cannot be answered: the person it is for (Reem) can no longer act in this space. "
+  + "Kazma closed it as denied, and nothing it asked for ran.";
+const LEFT_AR = "لا يمكن الإجابة عن طلب الموافقة هذا: صاحبه (Reem) لم يعد قادرًا على العمل في هذه المساحة. "
+  + "أغلقه Kazma مرفوضًا، ولم يُنفَّذ شيء مما طلبه.";
+const asker = (text) => ({ ok: false, status: 409,
+  json: async () => ({ ok: false, reason: "asker_left", code: "asker_left", error: text }) });
+
+for (const [lang, text] of [["en", LEFT_EN], ["ar", LEFT_AR]]) {
+  test(`an answer to a departed person's card says so, settled, in ${lang}`, async () => {
+    const seen = await pressCard(read("hitl_approval.js"), SECURITY, asker(text));
+    assert.match(seen.status.innerHTML, lang === "en" ? /can no longer act in this space/ : /لم يعد قادرًا/);
+    assert.equal(seen.status.className, "hitl-approval-status hitl-status-denied");
+    assert.deepEqual(seen.toasts, [[text, "warning"]]);
+    assert.deepEqual(seen.fetched, ["/api/approve/t1"], "no refresh over the notice");
+  });
+}
+
+test("negative control: read as chat_gone alone, the departed card's words were never shown", async () => {
+  const old = revert(read("hitl_approval.js"),
+    "(body.reason === 'chat_gone' || body.reason === 'asker_left')", "body.reason === 'chat_gone'");
+  const seen = await pressCard(old, SECURITY, asker(LEFT_EN));
+  assert.equal(seen.status.innerHTML.indexOf("can no longer act"), -1);
+  assert.deepEqual(seen.toasts, []);
 });
 
 test("a card's message in two languages draws each line in its own direction", async () => {

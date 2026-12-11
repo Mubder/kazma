@@ -56,6 +56,24 @@ The three credentials are install-scoped in the vault
   buttons need a gateway admin (`is_gateway_admin`), as on every platform.
   `agent_handler/store.py` keeps `whatsapp_buttons` and `blocks` out of the
   stored session context.
+- **A send that is no reply says whether it reached them (2026-12).** The
+  send API had no `whatsapp` backend, so a WhatsApp task's notices (the
+  paused notice, the unknown-outcome question, a child run's end note), a
+  reminder booked there and the agent's `send_message` answered "no
+  backend". `adapters/whatsapp_send.make_whatsapp_send_handler` is
+  registered beside the other chat apps' (`agent_handler/graph.py`) and goes
+  through the gateway's one send. The adapter keeps when each number last
+  wrote (Meta's timestamp, any message to this number) and reads every
+  delivery status (`whatsapp_parse.delivery_statuses`): the window closed
+  (more than 24 hours, or a 131047 since) sends nothing and says why; open,
+  Meta's taking it is `sent:`, its refusal is said in its words and a 131047
+  closes the window; unknown (no message since the start), the message's
+  status decides within `CONFIRM_S` -- `failed` is the error, no status is
+  an error saying it was not confirmed. Never `sent:` on a guess (section
+  51). Gate: `tests/test_whatsapp_send_backend.py` (the real
+  `notify_origin`, manager, adapter and stand-in Meta, EN and AR notices;
+  every linkable chat app has a backend, the registration of before and a
+  backend trusting Meta's 200 alone as the controls).
 - **No swarm sender**: WhatsApp lets a business message a person only within
   24 hours of their last message (templates after that), so a swarm card or
   reminder could not reliably reach the owner there (`BUS_FIELDS["whatsapp"]`

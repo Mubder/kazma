@@ -107,10 +107,12 @@ def _worker_scope(tenant_id: str | None, asker: str | None) -> Callable[[], Any]
 
     Not enforced: the task's tenant, else ``default``, as before Spaces.
     Enforced: the task's space and the account that asked for it, while
-    still a member, else the account Kazma's work for that space acts for
-    (``identity.work_scope``); a task of no space raises
-    :class:`_TaskOfNoSpace` and runs nothing, and an identity store that
-    cannot answer raises ``IdentityUnavailable``.
+    they may act there, else the account Kazma's work for that space acts
+    for (``identity.work_scope``); a task of no space, or of a person who
+    may no longer act in its space (taken out, deleted, disabled, the space
+    being erased: 2026-12), raises :class:`_TaskOfNoSpace` saying why and
+    runs nothing -- no model call, no tool call -- and an identity store
+    that cannot answer raises ``IdentityUnavailable``.
     """
     from kazma_core.spaces.scope import bind_scope, space_of_record, spaces_enforced
     from kazma_core.tenant_context import tenant_scope
@@ -122,7 +124,8 @@ def _worker_scope(tenant_id: str | None, asker: str | None) -> Callable[[], Any]
     try:
         found = work_scope(str(tenant_id or ""), asker)
     except AskerLeft as exc:
-        # Never run as the space's acting account (the S2-12 review, finding 6).
+        # Never run as the space's acting account (the S2-12 review, finding
+        # 6), nor as a disabled person (2026-12); the task's result says why.
         raise _TaskOfNoSpace(str(exc)) from exc
     if found is None:
         raise _TaskOfNoSpace("this task belongs to no space of this install, so its worker does not run")

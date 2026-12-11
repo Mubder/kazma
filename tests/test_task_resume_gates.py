@@ -155,6 +155,9 @@ ASKER_LEFT_CALLERS = {
         "and ::test_a_running_task_of_one_who_may_no_longer_act_is_stopped_at_start",
     "kazma-ui/kazma_ui/hitl_timeout.py::_whose_and_departed":
         "test_departed_work_does_not_resume.py::test_the_approval_watchdog_does_not_go_on_as_a_disabled_person",
+    "kazma-core/kazma_core/spaces/approvals.py::resume_refusal":
+        "test_departed_cards_close.py::test_the_admins_answer_is_refused_and_the_card_closed "
+        "and ::test_the_one_decision_writer_refuses_every_surface",
 }
 #: Modules that resume, stop or tell of a person's task: none asks
 #: membership alone (``is_member``, ``work_scope``) whether it goes on.
@@ -274,12 +277,18 @@ def test_the_rule_gate_sees_membership_alone(people_of_every_kind) -> None:
     from kazma_core.spaces.scope import OWNER_SPACE_ID
 
     def _membership_alone(space_id: str, asker: str) -> bool:
+        # ``identity.work_scope``'s rule as it was until 2026-12 (the
+        # registry's memberships alone: a disabled member, and a member of a
+        # space being erased, still counted). Written out here since
+        # ``work_scope`` itself asks the one rule now.
         if not asker or space_id == OWNER_SPACE_ID:
             return False
-        try:
-            return identity.work_scope(space_id, asker) is None
-        except identity.AskerLeft:
+        registry = identity.read_registry()
+        if space_id not in (registry.get("spaces") or {}):
             return True
+        member = any(m.get("account") == asker and m.get("space") == space_id
+                     for m in registry.get("memberships") or ())
+        return not member and identity._was_a_person(registry, asker)
 
     found = disagreements(_membership_alone, people_of_every_kind)
     assert "a disabled member" in found and "a member of a space being erased" in found

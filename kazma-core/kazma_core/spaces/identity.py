@@ -81,6 +81,8 @@ __all__ = [
     "REGISTRY_KEY",
     "IdentityError",
     "IdentityUnavailable",
+    "AskerDisabled",
+    "AskerLeft",
     "acting_account",
     "disabled_accounts",
     "work_scope",
@@ -661,11 +663,52 @@ def acting_account(space_id: str) -> str:
 
 
 class AskerLeft(Exception):  # noqa: N818 -- named for what happened
-    """Work a person asked for in a space they are no longer a member of: it
+    """Work a person asked for in a space where they may no longer act: it
     is refused, never run as the space's acting account (the S2-12 review,
-    finding 6)."""
+    finding 6). ``why`` says which departure (2026-12): ``gone`` (taken out,
+    left, deleted), ``erasing`` (the space is being erased) or ``disabled``
+    (:class:`AskerDisabled`). ``str()`` says it in words, for the work's
+    record and the log."""
 
     code = "asker_left"
+
+    def __init__(self, message: str = "", *, why: str = "gone") -> None:
+        super().__init__(message or _DEPARTURE_WORDS.get(why, _DEPARTURE_WORDS["gone"]))
+        self.why = why
+
+
+class AskerDisabled(AskerLeft):
+    """Work of a person the admin disabled (S2-07): it runs nothing for them.
+    Booked work -- a scheduled job, a booked X post, a memory task's model
+    call, a crawl -- waits until they are enabled again; every other job
+    refuses it as any :class:`AskerLeft`. A caller that knows nothing of
+    waiting catches :class:`AskerLeft` and is right."""
+
+    code = "creator_disabled"
+
+    def __init__(self, message: str = "") -> None:
+        super().__init__(message, why="disabled")
+
+
+#: What each departure's refusal says (:class:`AskerLeft`).
+_DEPARTURE_WORDS = {
+    "gone": "the person who asked for this work is no longer in its space, so it does not run",
+    "disabled": "the person who asked for this work is disabled, so it does not run",
+    "erasing": "the space this work is in is being erased, so it does not run",
+}
+
+
+def _departure(registry: dict[str, Any], who: str, space: str) -> AskerLeft:
+    """Why *who*, a person of this install who may not act in *space*
+    (:func:`_acts_in` false), does not: the space being erased first, then
+    no longer a member (or no account now), then disabled. Pure."""
+    if not _live_space(registry, space):
+        return AskerLeft(why="erasing")
+    member = any(isinstance(m, dict) and m.get("account") == who and m.get("space") == space
+                 for m in registry.get("memberships") or ())
+    if not member or who not in (registry.get("accounts") or {}):
+        return AskerLeft(why="gone")
+    return AskerDisabled()
 
 
 def disabled_accounts() -> frozenset[str]:
@@ -683,23 +726,28 @@ def work_scope(space_id: str, asker: str | None) -> tuple[str, str] | None:
     """The scope work queued for *space_id* by *asker* runs as, or None when
     *space_id* is no space of this install (such work does not run).
 
-    The asker, while they are still a member of the space; with no asker
-    (work no person asked for), the account Kazma's own work for that space
-    acts for (:func:`acting_account`). Raises :class:`AskerLeft` when the
-    asker is a person who is no longer a member: their work does not run as
-    anyone else (the S2-12 review, finding 6). The one answer for every job that runs later
-    -- a scheduled fire (S1-14), a swarm task's worker (S1-15), a booked X
-    post, a resumed crawl. Blocking (the settings store)."""
+    The asker, while they may act in the space (:func:`_acts_in`: an enabled
+    account, a member, the space not being erased); with no asker (work no
+    person asked for), the account Kazma's own work for that space acts for
+    (:func:`acting_account`). Raises :class:`AskerLeft` when the asker is a
+    person who may no longer act there -- taken out, left, deleted, the space
+    being erased -- and :class:`AskerDisabled` when they are disabled: their
+    work does not run, as them or as anyone else (the S2-12 review, finding
+    6; 2026-12: membership alone was asked, so a disabled person's queued
+    work and work in a space being erased ran as them, every tool refused
+    and every model call made). The one answer for every job that runs later
+    -- a scheduled fire (S1-14), a swarm task's worker and its lessons
+    (S1-15), a booked X post, a resumed crawl, a queued memory task.
+    Blocking (the settings store)."""
     space = str(space_id or "")
     registry = read_registry()
     if space not in (registry.get("spaces") or {}):
         return None
     who = str(asker or "")
-    if who and any(m.get("account") == who and m.get("space") == space
-                   for m in registry.get("memberships") or ()):
+    if who and _acts_in(registry, who, space):
         return space, who
     if who and _was_a_person(registry, who):
-        raise AskerLeft("the person who asked for this work is no longer in its space, so it does not run")
+        raise _departure(registry, who, space)
     # No asker, or a principal that never was a person (work from before
     # Spaces: "operator", "agent"): Kazma's own work for the space.
     return space, acting_account(space)

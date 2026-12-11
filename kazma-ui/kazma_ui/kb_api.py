@@ -250,9 +250,12 @@ async def _in_the_crawls_space(row: dict[str, Any], route: Any) -> Any:
 
     Nothing is bound at start-up. Once Spaces is enforced the resume runs as
     the library's space and the person who started the crawl (the row's
-    ``asker``, while still a member; else the account Kazma's own work there
-    acts for, ``identity.work_scope``); a library that is gone is not
-    resumed. Not enforced: as before."""
+    ``asker``, while they may act there; else the account Kazma's own work
+    there acts for, ``identity.work_scope``); a library that is gone is not
+    resumed, nor a crawl of a person who may no longer act there
+    (``asker_left``: taken out, deleted, the space being erased) or is
+    disabled (``creator_disabled``: it waits for Resume once they are
+    enabled again, S2-07). Not enforced: as before."""
     from kazma_core.spaces.features import work_refusal
     from kazma_core.spaces.scope import bind_scope, spaces_enforced
 
@@ -266,12 +269,15 @@ async def _in_the_crawls_space(row: dict[str, Any], route: Any) -> Any:
         space = get_knowledge_store().library_space(row["library_id"])
         try:
             return None if space is None else work_scope(space, row.get("asker") or None)
-        except AskerLeft:
-            return "asker_left"  # never resumed as anyone else (the S2-12 review)
+        except AskerLeft as left:
+            # Never resumed, as them or as anyone else (the S2-12 review;
+            # 2026-12: a disabled person's, and in a space being erased).
+            logger.warning("[kb_api] crawl %s is not resumed: %s", row["job_id"], left)
+            return left.code
 
     found = await asyncio.to_thread(where)
-    if found == "asker_left":
-        return {"ok": False, "code": "asker_left"}
+    if found in ("asker_left", "creator_disabled"):
+        return {"ok": False, "code": found}
     if found is None:
         return {"ok": False, "code": "not_found"}
     # The person it is for no longer has Knowledge (Spaces S2-11): the crawl

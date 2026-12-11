@@ -344,6 +344,25 @@
     stub model calling `file_read` in a loop, taken out and disabled; every
     send or push recipient path asks the rule, read from the source, with
     planted paths and the rule of before as the controls).
+  - **Their open cards are closed at once, as denied (2026-12).** A
+    departure set the person's pending chat cards `not_needed`; the approval
+    watchdog did not ask whose a card was until its timeout, and parked a
+    long task's card for up to `approval_wait_hours`. Now the departure's
+    first part closes every open card of theirs in the space
+    (`kazma_ui.departed_cards.close_cards_of`): a chat card through the one
+    decision writer as a denial nobody pressed (decision `departed`, actor
+    `kazma:asker_left`: the registry row `deny`, the transcript `denied`,
+    the journal's frame), its gate ended keeping it with `ended_reason`
+    `asker_left` and the catalog's words; a bridge question claimed `deny`;
+    a swarm request decided `denied`. The watchdog closes any it finds on
+    its first pass, whatever its age and before any park or timeout (also
+    with the timeout off; `hitl_timeout._close_departed_cards`), ends the
+    turn with a line saying why and stops its long task `asker_left`.
+    Gate: `tests/test_departed_cards_close.py` (the departure and one real
+    watchdog pass over a parked long task's card, the departure and the
+    watchdog of before as controls; the watchdog's order and the
+    departure's parts read from the source, a planted order as the
+    control).
   - **A start and an expiry ask the rule too (2026-12).** A departure is
     heard in memory only, and the start pass and the approval watchdog
     asked membership alone (`identity.asker_left`), so a disabled person's
@@ -364,6 +383,24 @@
     off, as controls), `tests/test_task_resume_gates.py` (every caller of
     the rule driven, the rule over every kind of departure with membership
     alone as the control, every notice sender asks, the departed first).
+  - **Queued work asks the rule too (2026-12).** `identity.work_scope`, the
+    one answer for every job that runs later, asked membership alone: a
+    finished swarm task's lessons called a model as a disabled person, and
+    in a space being erased a swarm worker ran, a booked post went out, a
+    crawl resumed at start and a memory task's model call ran; a second
+    check that caught a disabled person said the wrong thing ("Swarm is
+    off"). `work_scope` asks `_acts_in` now and raises `AskerLeft` saying
+    why (`why`: `gone`, `erasing`) or `AskerDisabled` (an `AskerLeft`) for a
+    disabled person. Booked work of a disabled person waits (S2-07: a
+    scheduled job pauses `creator_disabled`, a booked post waits, a memory
+    task's model call waits, a crawl waits for Resume); every other job
+    stops with the reason in its record (a swarm worker's result, a held
+    post's reason, a crawl's code, a dropped memory task). Every caller
+    catches the refusal. Gate: `tests/test_departed_queued_work_stops.py`
+    (each caller over each departure; the rule over a registry of every
+    kind with membership alone as the control; every use of `work_scope`
+    inside a `try` that catches it, read from the source, a planted caller
+    as the control).
   - **Development per person (piece 3).** In a shared space with a project
     folder `spaces.tools.host_allowance` gives Development to each person
     who holds it (`identity.holds_development`, turned on per person on

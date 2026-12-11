@@ -265,7 +265,10 @@
         renderApproval(data && data.approval);
       })
       .catch(function (err) {
-        if (err && err.status === 409) {
+        if (err && err.status === 409 && err.body && err.body.error === 'asker_left') {
+          // The person whose task asked can no longer act in this space.
+          showError(t('swarm.approval.asker_left'));
+        } else if (err && err.status === 409) {
           showError(t('swarm.approval.not_pending'));
           if (err.body && err.body.approval) renderApproval(err.body.approval);
         } else if (err && err.status === 403 && err.body && err.body.error === 'not_yours') {
