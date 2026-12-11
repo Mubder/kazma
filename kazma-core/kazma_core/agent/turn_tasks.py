@@ -22,13 +22,13 @@ from typing import Any
 
 from kazma_core.agent.turn_identity import running_uid
 
-__all__ = ["KEY", "ended_notice", "ended_this_turn", "live_this_turn", "turn_of", "with_ended", "with_live"]
+__all__ = ["KEY", "ended_notice", "ended_this_turn", "live_this_turn", "with_ended", "with_live"]
 
 #: The state key (``SupervisorState.turn_tasks``).
 KEY = "turn_tasks"
 
 
-def turn_of(state: Any) -> str:
+def _turn_of(state: Any) -> str:
     """This turn's id: the state's ``turn_uid``, else the newest user
     message's (a state from before the field). ``""`` with neither."""
     if not isinstance(state, dict):
@@ -40,7 +40,7 @@ def _this_turns(state: Any) -> dict[str, Any]:
     """What this turn kept (:data:`KEY`), or ``{}`` when the state holds an
     earlier turn's (or nothing)."""
     held = state.get(KEY) if isinstance(state, dict) else None
-    if not isinstance(held, dict) or str(held.get("turn") or "") != turn_of(state):
+    if not isinstance(held, dict) or str(held.get("turn") or "") != _turn_of(state):
         return {}
     return held
 
@@ -61,7 +61,7 @@ def with_live(state: Any, task_id: str) -> dict[str, Any]:
     live = [str(t) for t in (held.get("live") or []) if str(t)]
     if task_id and str(task_id) not in live:
         live.append(str(task_id))
-    return {"turn": turn_of(state), "live": live, "ended": list(held.get("ended") or [])}
+    return {"turn": _turn_of(state), "live": live, "ended": list(held.get("ended") or [])}
 
 
 def with_ended(turn_uid: str, ended: dict[str, Any]) -> dict[str, Any]:
@@ -73,20 +73,24 @@ def with_ended(turn_uid: str, ended: dict[str, Any]) -> dict[str, Any]:
 def ended_notice(ended: dict[str, Any], user_text: str) -> str:
     """The plain line a turn's answer starts with when its opening ended the
     chat's earlier task, in the language of the person's message (catalog
-    ``task.ended_*``)."""
+    ``task.ended_*``). The counts are said in their plural forms
+    (``t_plural``): "1 step", "خطوتين", "11 رسالةً"."""
     from kazma_core.language_lock import in_their_language
 
-    from kazma_ui.i18n import t
+    from kazma_ui.i18n import t, t_plural
 
-    def _both(key: str, **kw: Any) -> str:
-        return in_their_language(user_text, t(key, "en", **kw), t(key, "ar", **kw))
+    def _both(key: str) -> str:
+        return in_their_language(user_text, t(key, "en"), t(key, "ar"))
+
+    def _counted(key: str, n: int, **kw: Any) -> str:
+        return in_their_language(user_text, t_plural(key, n, "en", **kw), t_plural(key, n, "ar", **kw))
 
     parts = [_both("task.ended_no_turn")]
     total = int(ended.get("total") or 0)
     if total > 0:
-        parts.append(_both("task.ended_steps", done=int(ended.get("done") or 0), total=total))
+        parts.append(_counted("task.ended_steps", total, done=int(ended.get("done") or 0)))
     unread = int(ended.get("unread") or 0)
     if unread > 0:
-        parts.append(_both("task.ended_unread", unread=unread))
+        parts.append(_counted("task.ended_unread", unread))
     parts.append(_both("task.ended_answer_below"))
     return " ".join(parts)

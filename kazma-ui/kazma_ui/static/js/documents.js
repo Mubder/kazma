@@ -90,11 +90,16 @@ function documentsPage() {
      *  showing the job (and its Retry, when it was dead-lettered): the
      *  Dashboard's open problem and a run incident link here. */
     async openJobFromAddress() {
-      let jobId = "";
-      try {
-        jobId = new URLSearchParams(window.location.search).get("job") || "";
-      } catch (e) {
-        jobId = "";
+      // From the page (data-job, from the request): a soft navigation runs
+      // this before it pushes the new address.
+      const root = document.getElementById("documents-root");
+      let jobId = root ? root.getAttribute("data-job") || "" : "";
+      if (!jobId) {
+        try {
+          jobId = new URLSearchParams(window.location.search).get("job") || "";
+        } catch (e) {
+          jobId = "";
+        }
       }
       if (!/^[0-9a-f-]{8,64}$/i.test(jobId)) return false;
       const j = await window.kazmaGetJson(`/api/documents/jobs/${encodeURIComponent(jobId)}`);

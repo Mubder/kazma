@@ -67,6 +67,8 @@ INSTALL: dict[str, str] = {
         "the job tables are made once, for every space",
     "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.claim_next":
         "the fair claim reads every space's queue; the job's stages then run in its own",
+    "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.dead_letter_jobs":
+        "with no space named, every space's dead letters: the install's own health; a page names its space",
     "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.interrupted_intake_jobs":
         "lists every space's jobs; each is then recovered in its own",
     "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.queue_stats":

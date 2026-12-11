@@ -33,7 +33,7 @@
 {% endblock %}
 
 {% block content %}
-<div class="docs-wrap" x-data="documentsPage()" role="main" aria-label="{{ t('nav.documents') }}">
+<div class="docs-wrap" id="documents-root" data-job="{{ request.query_params.get('job', '') | e }}" x-data="documentsPage()" role="main" aria-label="{{ t('nav.documents') }}">
 
   <div class="page-banner" style="margin-bottom:1rem;">
     <div>

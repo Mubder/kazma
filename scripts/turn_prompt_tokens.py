@@ -241,11 +241,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="print JSON")
     parser.add_argument("--no-skills", action="store_true", help="measure without the skills catalog")
     args = parser.parse_args(argv)
+    # The report prints Arabic questions: a cp1252 console would raise.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     _isolate(skills=not args.no_skills)
     for pkg in ("kazma-core", "kazma-skills", "kazma-gateway", "kazma-ui"):
         sys.path.insert(0, str(REPO / pkg))
     from _pytest.monkeypatch import MonkeyPatch
+    from kazma_core.agent.tool_offer import families_named
 
     turns = {f"ask_{i + 1}": q for i, q in enumerate(args.ask)} or STANDARD_TURNS
     results: dict[str, Any] = {}
@@ -257,13 +261,15 @@ def main(argv: list[str] | None = None) -> int:
             patch.undo()
         parts = breakdown(messages, tools)
         results[name] = {"question": question, "parts": parts, "totals": totals(parts),
-                         "tools_offered": len(tools or [])}
+                         "tools_offered": len(tools or []),
+                         "families_named": sorted(families_named(question))}
     if args.json:
-        print(json.dumps(results, ensure_ascii=False, indent=2))
+        print(json.dumps(results, indent=2))
     else:
         for name, r in results.items():
             print(_report(name, r["question"], r["parts"]))
-            print(f"   tools offered: {r['tools_offered']}")
+            print(f"   tools offered: {r['tools_offered']}; families the question names: "
+                  f"{', '.join(r['families_named']) or 'none'}")
     return 0
 
 

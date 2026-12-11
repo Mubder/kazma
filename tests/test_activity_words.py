@@ -17,7 +17,8 @@ import re
 
 import pytest
 from kazma_ui import activity_words
-from kazma_ui.activity_words import OTHER, RULES, slug_for, words_for
+from kazma_ui.activity_words import OTHER, RULES, words_for
+from kazma_ui.activity_words import _slug_for as slug_for
 
 from tests.test_api_route_callers import _all_routes
 

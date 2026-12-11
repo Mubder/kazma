@@ -37,7 +37,6 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "DOCUMENTS_NOTE_SOURCE",
     "documents_note",
-    "file_names_in",
     "names_my_documents",
 ]
 
@@ -85,7 +84,7 @@ def names_my_documents(text: str) -> bool:
     return bool(_MY_DOCUMENTS_EN.search(t)) or any(w in t for w in _MY_DOCUMENTS_AR)
 
 
-def file_names_in(text: str) -> list[str]:
+def _file_names_in(text: str) -> list[str]:
     """The document-like file names *text* gives ("report-q3.pdf"), lower-cased."""
     return [m.group(1).strip().lower() for m in _FILE_NAME.finditer(str(text or ""))][:10]
 
@@ -160,11 +159,12 @@ def documents_note(text: str) -> str | None:
     cannot be read (the document tools then answer with the refusal).
     """
     asked = names_my_documents(text)
-    names = file_names_in(text)
+    names = _file_names_in(text)
     if not asked and not names:
         return None
     if not _features_allow():
         return None
+    from kazma_core.db.pg_helpers import store_errors
     from kazma_core.documents.ingestion import peek_ingestion_service
     from kazma_core.documents.principal import DocumentsRefused, surface_scope
 
@@ -176,7 +176,7 @@ def documents_note(text: str) -> str | None:
         rows = list(service.list_documents(tenant_id=scope.tenant_id, actor_id=scope.actor_id) or [])
     except DocumentsRefused:
         return None
-    except Exception as exc:  # noqa: BLE001 - the note is help; the tools still answer
+    except store_errors() as exc:  # the note is help; the tools still answer
         logger.warning("[documents.chat_reach] listing for the turn note failed: %s", type(exc).__name__)
         return None
     if not asked and not any(_matches(str(r.get("title") or ""), names) for r in rows):

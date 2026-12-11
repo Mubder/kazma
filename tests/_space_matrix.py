@@ -257,6 +257,9 @@ NOT_IN_THE_MATRIX: dict[str, str] = {
     "tool:crawl_page": "fetches one public page through read_url and returns it; it keeps nothing of a space",
     "tool:current_datetime": "answers the clock and the install's time zone; it reads no stored data",
     "tool:hijri_convert": "converts the date it is given; it reads and writes nothing",
+    "tool:use_tools": ("names the tools of a family from Kazma's own list; the next step's offer is "
+                       "filtered by the bound space as every call's is (skills.switches.offered); "
+                       "it reads and writes no stored data"),
     "tool:arabic_translate": (
         "translates the text it is given with the configured model; it reads "
         "and writes no stored data"

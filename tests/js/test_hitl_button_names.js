@@ -35,7 +35,7 @@ function ok(name, cond, detail) {
 // ── 1. The helper itself ─────────────────────────────────────────────
 const escStart = chat.indexOf("  function escapeHtml(");
 const escEnd = chat.indexOf("  // Tools where a hidden suffix", escStart);
-const hStart = chat.indexOf("  function _hitlButtonHtml(");
+const hStart = chat.indexOf("  var _HITL_BUTTON_CLASS = {");
 const hEnd = chat.indexOf("  function _hitlCardNoteHtml(", hStart);
 ok("the helpers are extractable", escStart > 0 && escEnd > escStart && hStart > 0 && hEnd > hStart);
 // eslint-disable-next-line no-new-func
@@ -55,12 +55,13 @@ function text(html) {
   ["ar", "وافق مرة واحدة", "هذا الطلب فقط"],
   ["en, words to escape", "Allow \"x\" & <y>", "hint"],
 ].forEach(function (row) {
-  const html = helper("btn-success hitl-approve", "once", row[1], row[2]);
+  const html = helper("once", row[1], row[2]);
   ok(row[0] + ": the name is the shown words", attr(html, "aria-label") === text(html), html);
   ok(row[0] + ": the hint is only the title", attr(html, "title") !== null
      && attr(html, "title") !== attr(html, "aria-label"), html);
 });
-const noHint = helper("btn-danger hitl-deny", "once", "Deny", "");
+const noHint = helper("deny", "Deny", "");
+ok("deny answers once and keeps its class", /class="btn btn-sm btn-danger hitl-deny" data-scope="once"/.test(noHint), noHint);
 ok("a button with no hint has no title", attr(noHint, "title") === null, noHint);
 
 // ── 2. The gate ──────────────────────────────────────────────────────
@@ -75,7 +76,7 @@ function approvalButtons(src) {
     // Up to the first `>` that ends the tag as written: `">` or `'>`.
     const end = head.search(/["']>/);
     const opening = end < 0 ? head : head.slice(0, end + 2);
-    if (/class="[^"]*\bhitl-/.test(opening) || /class="btn btn-sm ' \+ classes/.test(opening)) {
+    if (/class="[^"]*\bhitl-/.test(opening) || /class="btn btn-sm ' \+ _HITL_BUTTON_CLASS/.test(opening)) {
       out.push(opening);
     }
   }
@@ -83,7 +84,7 @@ function approvalButtons(src) {
 }
 function offenders(src) {
   return approvalButtons(src).filter(function (b) {
-    if (b.indexOf("' + classes + '") !== -1) return false; // the helper itself
+    if (b.indexOf("' + _HITL_BUTTON_CLASS[kind] + '") !== -1) return false; // the helper itself
     return /\btitle=/.test(b) || /\baria-label=/.test(b);
   });
 }

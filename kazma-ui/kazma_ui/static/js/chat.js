@@ -4612,9 +4612,18 @@
    * as "This call only", its title (live, 6 Dec). Every button of the
    * approval card is drawn here (tests/js/test_hitl_button_names.js).
    */
-  function _hitlButtonHtml(classes, scope, label, hint) {
+  var _HITL_BUTTON_CLASS = {
+    once: 'btn-success hitl-approve',
+    tool: 'btn-primary hitl-approve-tool',
+    yolo: 'btn-warning hitl-approve-yolo',
+    deny: 'btn-danger hitl-deny',
+  };
+
+  function _hitlButtonHtml(kind, label, hint) {
     var text = escapeHtml(String(label || ''));
-    return '<button class="btn btn-sm ' + classes + '" data-scope="' + escapeHtml(scope) + '"' +
+    // Deny answers once, as Approve once does (submitApproval('deny', 'once')).
+    var scope = kind === 'deny' ? 'once' : kind;
+    return '<button class="btn btn-sm ' + _HITL_BUTTON_CLASS[kind] + '" data-scope="' + escapeHtml(scope) + '"' +
       ' aria-label="' + text + '"' +
       (hint ? ' title="' + escapeHtml(String(hint)) + '"' : '') + '>' + text + '</button>';
   }
@@ -7003,7 +7012,7 @@
         '</p>' +
       '</div>' +
       '<div class="hitl-approval-actions" style="flex-wrap:wrap;gap:6px;">' +
-        _hitlButtonHtml('btn-success hitl-approve', 'once',
+        _hitlButtonHtml('once',
           publicAction ? publicAction.button : ti('hitl_approve_once', 'Approve once'),
           ti('hitl_approve_once_title', 'This call only')) +
         // "Allow tool" is singular, but on a GROUPED card this grants every
@@ -7012,21 +7021,21 @@
         // "tool" and grants four is the same class of defect as a card that
         // hides which tools one approval covers (2026-09-21). Say the number.
         (alwaysAsk ? '' : (tools.length > 1
-          ? _hitlButtonHtml('btn-primary hitl-approve-tool', 'tool',
+          ? _hitlButtonHtml('tool',
               tiCount('hitl_allow_n', tools.length, 'Allow this tool (session)', 'Allow these {n} tools (session)'),
               tiCount('hitl_allow_n_title', tools.length,
                 'Allow this tool for ~30m in this session: {names}',
                 'Allow these {n} tools for ~30m in this session: {names}', {
                   names: tools.map(function (t) { return t.name || ''; }).join(', '),
                 }))
-          : _hitlButtonHtml('btn-primary hitl-approve-tool', 'tool',
+          : _hitlButtonHtml('tool',
               ti('hitl_allow_tool', 'Allow tool (session)'),
               ti('hitl_allow_tool_title', 'Allow this tool for ~30m in this session')))) +
         (yoloOk
-          ? _hitlButtonHtml('btn-warning hitl-approve-yolo', 'yolo',
+          ? _hitlButtonHtml('yolo',
               ti('hitl_yolo', 'YOLO session'), ti('hitl_yolo_title', 'Skip all danger tools for this session'))
           : '') +
-        _hitlButtonHtml('btn-danger hitl-deny', 'once', ti('hitl_deny', 'Deny'), '') +
+        _hitlButtonHtml('deny', ti('hitl_deny', 'Deny'), '') +
       '</div>';
     _markHitlWaiting(card, _hitlWaitingFor(data, _pageAccount()));
     // Attach only — TurnView's next pass moves it to its declared slot.
