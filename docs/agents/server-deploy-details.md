@@ -54,7 +54,12 @@ way on) once files differ from the record or its last step began over two
 hours ago; a deploy killed mid-way pages no one else. While a step that
 writes the install (the pull, the package update, a revert's pull) is under
 way and has not failed, what differs is the deploy's own work and waits
-until the step stopped. Only a revert that
+until the step stopped. The deploy, its record writer and the server's drift
+check read and replace the record through `atomic_files`
+(`read_shared_text`, `atomic_write_text`): on Windows a rename fails at once
+while a reader holds the file (gate:
+`tests/test_guard_files_read_through_replace.py`, which names the record
+among its files). Only a revert that
 was pulled, recorded and running finishes a failed deploy.
 `--resume-pulled <sha>` is the way out of a pull no record followed: it goes
 on only when HEAD is that sha exactly, the sha is on origin/main and follows

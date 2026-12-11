@@ -692,6 +692,32 @@ def _progress_steps_in_source() -> set[str]:
             and isinstance(node.args[2], ast.Constant)}
 
 
+def test_the_record_is_written_while_the_server_reads_it(installs, live_code, monkeypatch):
+    """The server's drift check reads the record while the deploy and its
+    record writer replace it: on Windows the rename meets the reader's
+    handle and fails at once (PermissionError). Both writers wait it out
+    (``atomic_files.replace_shared``; the gate is
+    ``tests/test_guard_files_read_through_replace.py``)."""
+    import os
+
+    _dev, live = installs
+    real = os.replace
+    held = [0]
+
+    def replace(src, dst, *args, **kwargs):
+        if held[0] % 3 < 2:  # two refusals before each rename goes through
+            held[0] += 1
+            raise PermissionError(13, "The process cannot access the file", str(dst))
+        held[0] += 1
+        return real(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace)
+    run = {"from": _git(live, "rev-parse", "HEAD"), "base": "", "to": ""}
+    assert deploy_live.progress(live, run, "pull") is True
+    assert _drift("--record")[0] == 0
+    assert held[0] == 6 and deploy_live.unfinished_deploy(live)["step"] == "pull"
+
+
 def test_the_deploys_steps_are_its_progress_and_the_drift_checks_words():
     """The gate below runs every step in ``STEPS``: they are the steps the
     deploy writes (read from its source), each one the drift check can say,

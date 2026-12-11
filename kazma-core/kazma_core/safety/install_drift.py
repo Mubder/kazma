@@ -307,11 +307,14 @@ def _same_code(cached: Path, source: Path, data: bytes, text: bytes, optimize: i
 def _deploy_record(checkout: Path) -> dict | None:
     """The deploy's record (:data:`DEPLOY_RECORD`), or None: an install no
     deploy recorded (a developer's checkout, one deployed before the record)
-    is compared with its HEAD, as before."""
+    is compared with its HEAD, as before. Read through a rename in flight:
+    the deploy replaces it while the server reads it (``atomic_files``)."""
     import json
 
+    from kazma_core.atomic_files import read_shared_text
+
     try:
-        data = json.loads((checkout / DEPLOY_RECORD).read_text(encoding="utf-8"))
+        data = json.loads(read_shared_text(checkout / DEPLOY_RECORD))
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
@@ -370,10 +373,11 @@ def record_deploy(checkout: Path | None = None) -> Path:
     hashes. The deploy runs this with the live install's own Python at once
     after each pull, and again after each step that writes the install (the
     package update). The deploy's progress (:data:`PROGRESS_KEY`) is kept:
-    it is the deploy's to write. Blocking."""
+    it is the deploy's to write. Written whole, its rename waiting out a
+    reader (``atomic_files``). Blocking."""
     import json
-    import os
 
+    from kazma_core.atomic_files import atomic_write_text
     from kazma_core.store_registry import install_checkout_root
 
     checkout = checkout or install_checkout_root()
@@ -397,9 +401,7 @@ def record_deploy(checkout: Path | None = None) -> Path:
         record[PROGRESS_KEY] = progress
     target = checkout / DEPLOY_RECORD
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(".tmp")
-    temporary.write_text(json.dumps(record), encoding="utf-8")
-    os.replace(temporary, target)
+    atomic_write_text(target, json.dumps(record))
     return target
 
 

@@ -69,11 +69,14 @@ DEV = Path(__file__).resolve().parents[1]
 DEFAULT_PORT = 9090  # kazma_core.server_port.DEFAULT_PORT; this script runs before the live install's code
 
 
-def _read_shared_text(path: Path) -> str:
-    """``kazma_core.atomic_files.read_shared_text``: a guard file read through
-    its rename (section 39). Loaded by its file path, a module of the standard
-    library only: this script imports nothing of Kazma's package, whose
-    ``__init__`` sets git and libpq variables a later ``git push`` would inherit."""
+def _atomic_files():
+    """``kazma_core.atomic_files``, loaded by its file path, a module of the
+    standard library only: this script imports nothing of Kazma's package,
+    whose ``__init__`` sets git and libpq variables a later ``git push``
+    would inherit."""
+    loaded = sys.modules.get("_kazma_atomic_files")
+    if loaded is not None:
+        return loaded
     source = DEV / "kazma-core" / "kazma_core" / "atomic_files.py"
     spec = importlib.util.spec_from_file_location("_kazma_atomic_files", source)
     if spec is None or spec.loader is None:
@@ -81,7 +84,13 @@ def _read_shared_text(path: Path) -> str:
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module  # a module run from a path is registered first
     spec.loader.exec_module(module)
-    return module.read_shared_text(path)
+    return module
+
+
+def _read_shared_text(path: Path) -> str:
+    """A file another process replaces (a guard file, the deploy record),
+    read through its rename (section 39)."""
+    return _atomic_files().read_shared_text(path)
 
 
 def live_base(live: Path) -> str:
@@ -525,7 +534,7 @@ def _load_record(live: Path) -> dict | None:
     """The live install's deploy record: {} when there is none, None when it
     cannot be read (then it is never written over)."""
     try:
-        data = json.loads((live / DEPLOY_RECORD).read_text(encoding="utf-8"))
+        data = json.loads(_read_shared_text(live / DEPLOY_RECORD))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):
@@ -533,14 +542,13 @@ def _load_record(live: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def _write_record(live: Path, data: bytes) -> None:
-    """The record replaced whole (a temporary file renamed over it, as
-    ``install_drift.record_deploy`` writes it): a reader never sees half."""
+def _write_record(live: Path, text: str) -> None:
+    """The record replaced whole, as ``install_drift.record_deploy`` writes
+    it (``atomic_files``: a reader never sees half, and the rename waits out
+    the server's drift check reading it)."""
     target = live / DEPLOY_RECORD
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(".tmp")
-    temporary.write_bytes(data)
-    os.replace(temporary, target)
+    _atomic_files().atomic_write_text(target, text)
 
 
 def progress(live: Path, run: dict, step: str, *, failed: bool = False, finished: bool = False) -> bool:
@@ -558,7 +566,7 @@ def progress(live: Path, run: dict, step: str, *, failed: bool = False, finished
         return False
     record[PROGRESS_KEY] = dict(run)
     try:
-        _write_record(live, json.dumps(record).encode("utf-8"))
+        _write_record(live, json.dumps(record))
     except OSError as exc:
         say(f"   the deploy's progress could not be written: {type(exc).__name__}")
         return False
@@ -671,13 +679,13 @@ def resume_after_pull(live: Path, sha: str) -> bool:
         return _refuse_resume(f"{head[:12]} is not on origin/main")
     if not is_ancestor(live, recorded, head):
         return _refuse_resume(f"{head[:12]} does not follow the recorded commit {recorded[:12]}")
-    original = (live / DEPLOY_RECORD).read_bytes()
+    original = _read_shared_text(live / DEPLOY_RECORD)
     now = time.time()
     resumed = dict(loaded, commit=head)
     resumed[PROGRESS_KEY] = {"from": recorded, "base": recorded, "to": head, "step": "pull", "failed": False,
                              "finished": False, "at": now,
                              "resumed": {"from": recorded, "to": head, "at": now}}
-    _write_record(live, json.dumps(resumed).encode("utf-8"))
+    _write_record(live, json.dumps(resumed))
     say("-> checking the install against the pulled commit")
     code, out = _drift_check(live)
     if code == CHECK_CLEAN:
