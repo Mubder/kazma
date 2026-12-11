@@ -1106,7 +1106,12 @@ jobs:
             # on both bubbles, English and Arabic, light and dark. The
             # reaction pair survives a reload. Copy shows a check. Read
             # aloud fills while it is speaking.
-            tests/e2e/test_message_actions_browser.py
+            tests/e2e/test_message_actions_browser.py \
+            # The owner's UI notes (2026-12-11), English and Arabic, reached
+            # by the sidebar: Show more under "Memory used" opens and folds;
+            # "Arrange menu" has the accent at rest.
+            tests/e2e/test_memory_row_browser.py \
+            tests/e2e/test_nav_arrange_accent_browser.py
           )
           python scripts/ci_shards.py e2e --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
             --durations-json "$RUNNER_TEMP/test-durations.json" "${files[@]}"

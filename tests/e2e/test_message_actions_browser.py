@@ -1,7 +1,9 @@
 """The action chips under a chat bubble.
 
 Each button is a coloured line icon with a catalog name, in English and
-Arabic, in the light theme and the dark one. Helpful and Not helpful are
+Arabic, in the light theme and the dark one. "Smaller" (owner, 10 Dec):
+24 x 22 px with a 13 px icon, 4 px apart, 6 px corners; a phone keeps the
+finger-sized area (``--tap``, 44 px). The chat is reached by the sidebar. Helpful and Not helpful are
 one pair and the choice is still there after a reload. Copy shows a check.
 Read aloud, while speaking, is filled and named Stop reading.
 """
@@ -83,15 +85,25 @@ def _plant() -> str:
     return sid
 
 
-def _open(p, harness: Harness, lang: str, sid: str):
+def _open(p, harness: Harness, lang: str, sid: str, phone: bool = False):
     browser = p.chromium.launch(headless=True)
-    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    if phone:
+        context = browser.new_context(
+            viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True
+        )
+    else:
+        context = browser.new_context(viewport={"width": 1280, "height": 900})
     context.grant_permissions(["clipboard-read", "clipboard-write"])
     context.add_cookies([{"name": "kazma-lang", "value": lang, "url": harness.base}])
     page = context.new_page()
-    page.goto(f"{harness.base}/chat", wait_until="domcontentloaded", timeout=30000)
+    page.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
     page.evaluate("(sid) => localStorage.setItem('kazma.chatSessionId', sid)", sid)
-    page.reload(wait_until="domcontentloaded")
+    if phone:
+        page.goto(f"{harness.base}/chat", wait_until="domcontentloaded", timeout=30000)
+    else:
+        _hide_wall(page)
+        page.locator("a.nav-link[href='/chat']").first.click()
+        page.wait_for_function("location.pathname === '/chat'", timeout=15000)
     page.locator(".message-user .message-actions button").first.wait_for(state="visible", timeout=20000)
     page.locator(".message-assistant .message-actions button").first.wait_for(state="visible", timeout=20000)
     _hide_wall(page)
@@ -127,13 +139,18 @@ def _assert_buttons(page, root: str, lang: str, buttons) -> None:
           const svg = btn.querySelector('svg');
           const b = btn.getBoundingClientRect();
           const s = svg.getBoundingClientRect();
-          const op = getComputedStyle(btn).opacity;
-          return { h: b.height, w: b.width, icon: s.height, opacity: op };
+          const st = getComputedStyle(btn);
+          const row = getComputedStyle(btn.parentElement);
+          return { h: b.height, w: b.width, icon: s.height, opacity: st.opacity,
+                   radius: st.borderTopLeftRadius, gap: row.columnGap };
         }""",
         root,
     )
-    assert 29 <= box["h"] <= 32, box
-    assert 16 <= box["icon"] <= 18, box
+    assert box["h"] == 22, box
+    assert box["w"] == 24, box
+    assert box["icon"] == 13, box
+    assert box["radius"] == "6px", box
+    assert box["gap"] == "4px", box
     assert box["opacity"] == "1", box
     ratios = page.evaluate(
         """(root) => {
@@ -344,3 +361,22 @@ def test_read_aloud_fills_while_speaking(harness: Harness, lang: str) -> None:
                 except Exception:
                     pass
             browser.close()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_phone_keeps_the_finger_sized_buttons(harness: Harness, lang: str) -> None:
+    from playwright.sync_api import sync_playwright
+
+    sid = _plant()
+    with sync_playwright() as p:
+        browser, page = _open(p, harness, lang, sid, phone=True)
+        try:
+            sizes = page.evaluate(
+                "() => [...document.querySelectorAll('.message-actions .msg-action')]"
+                ".map((b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; })"
+            )
+            page.locator(".message-assistant").first.screenshot(path=str(_SHOTS / f"{lang}-phone.png"))
+        finally:
+            browser.close()
+    assert sizes, "no message buttons on the phone"
+    assert all(w >= 44 and h >= 44 for w, h in sizes), sizes

@@ -773,13 +773,15 @@ html.col-resizing .main-content { transition: none; }
   min-height: 32px;
   padding: 0 var(--sp-3);
   font-size: 0.86rem;
-  color: var(--text-secondary);
-  background: transparent;
+  /* The accent at rest (owner, 9 Dec): easy to see at the foot of the
+     side menu, in both themes. Hover deepens the wash. */
+  color: var(--accent-light);
+  background: var(--accent-subtle);
   border: 0;
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
-.nav-arrange-start:hover { color: var(--accent-light); background: var(--accent-subtle); }
+.nav-arrange-start:hover { color: var(--accent-hover); background: var(--accent-glow); }
 .nav-arrange-hint {
   margin: 0 0 var(--sp-2);
   font-size: 0.86rem;
@@ -6466,7 +6468,7 @@ canvas { display: block; border-radius: 4px; }
 .message-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
   margin-top: 6px;
 }
 .message-actions .speak-action { opacity: 1; }
@@ -6475,11 +6477,13 @@ canvas { display: block; border-radius: 4px; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  /* "Smaller" (owner, 10 Dec): 24 x 22 with a 13 px icon, 4 px apart,
+     6 px corners. Phones keep the finger-sized area (--tap, below). */
   box-sizing: border-box;
-  height: 30px;
-  min-width: 30px;
-  padding: 0 8px;
-  border-radius: 9px;
+  height: 22px;
+  min-width: 24px;
+  padding: 0 4px;
+  border-radius: 6px;
   border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
   background: color-mix(in srgb, var(--c) 12%, transparent);
   color: var(--c);
@@ -6489,7 +6493,7 @@ canvas { display: block; border-radius: 4px; }
   transition: background 0.15s, transform 0.1s;
 }
 .msg-action .ki { line-height: 0; }
-.msg-action svg { width: 17px; height: 17px; display: block; }
+.msg-action svg { width: 13px; height: 13px; display: block; }
 .msg-act-copy { --c: var(--msg-copy); }
 .msg-act-up { --c: var(--msg-helpful); }
 .msg-act-down { --c: var(--msg-unhelpful); }
@@ -6523,9 +6527,9 @@ canvas { display: block; border-radius: 4px; }
 }
 @media (pointer: coarse) {
   .message-actions .msg-action {
-    min-width: 44px;
-    min-height: 44px;
-    height: 44px;
+    min-width: var(--tap);
+    min-height: var(--tap);
+    height: var(--tap);
   }
 }
 

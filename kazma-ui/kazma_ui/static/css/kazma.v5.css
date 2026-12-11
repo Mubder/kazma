@@ -646,18 +646,28 @@ html[data-theme="light"] { color-scheme: only light; }
 .connector-checks li [translate="no"] { flex-basis: 100%; color: var(--text-secondary); line-height: 1.45; }
 
 /* ── A new chat's memory choice (resilience plan I) ── */
+/* The capacity-pill style (owner, 9 Dec): a violet memory tone, amber once
+   the chat is kept out of memory. */
 .chat-memory-choice {
+  --tone: var(--person-violet);
   align-self: flex-start;
   margin: 0 0 6px;
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-  background: transparent;
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
-  padding: 3px 12px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+  white-space: nowrap;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tone) 38%, transparent);
+  border-radius: 8px;
+  padding: 5px 11px;
   cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
-.chat-memory-choice[aria-pressed="true"] { color: var(--warning); border-color: var(--warning); }
+.chat-memory-choice:hover { background: color-mix(in srgb, var(--tone) 22%, transparent); }
+.chat-memory-choice:focus-visible { outline: 2px solid var(--tone); outline-offset: 1px; }
+.chat-memory-choice[aria-pressed="true"] { --tone: var(--warning); }
 
 /* ── Open problems (Dashboard card, resilience plan G2) ── */
 .problems-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
