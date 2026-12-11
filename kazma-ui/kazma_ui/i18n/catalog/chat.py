@@ -369,10 +369,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "جديد",
         "en": "New",
     },
-    "chat.new_session": {
-        "ar": "+ جديد",
-        "en": "+ New",
-    },
     "chat.newline_shortcut": {
         "ar": "سطر جديد",
         "en": "newline",
@@ -545,9 +541,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "بحث",
         "en": "Search",
     },
-    "chat.search_sessions": {
-        "ar": "ابحث في الجلسات…",
-        "en": "Search sessions…",
+    "chat.session_filter_clear": {
+        "ar": "امسح البحث وأظهر كل الجلسات",
+        "en": "Clear the search and show every session",
     },
     "chat.send": {
         "ar": "إرسال",

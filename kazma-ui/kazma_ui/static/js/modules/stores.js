@@ -433,6 +433,11 @@ export function registerStores() {
 
             async doSearch() {
                 var epoch = this._searchEpoch = (this._searchEpoch || 0) + 1;
+                // One search (owner, 10 Dec): the Chat page narrows its
+                // Sessions list by the same words (chat.js listens).
+                document.dispatchEvent(new CustomEvent('kazma:search-query', {
+                    detail: { query: this.query || '' },
+                }));
                 var q = (this.query || '').trim().toLowerCase();
                 this.searched = true;
                 this.hovered = 0;

@@ -5682,10 +5682,6 @@ details.kazma-working > summary {
 [dir="rtl"] .chat-input-area .capacity-bar {
   flex-direction: row;
 }
-[dir="rtl"] .session-search-wrapper .form-input {
-  padding-right: var(--sp-3);
-  padding-left: var(--sp-10);
-}
 
 /* ── RTL: Chat sessions list ── */
 [dir="rtl"] .session-item {
@@ -6303,12 +6299,30 @@ canvas { display: block; border-radius: 4px; }
   border-top: 1px solid var(--border-subtle);
   text-align: center;
 }
-.session-search-wrapper {
-  margin-bottom: 8px;
-  /* Flex child of .chat-sidebar — without this an intrinsic-width input
-     can stretch the column (the RTL overflow seen 2026-08-27). */
+/* The header search's words narrowing the Sessions list, with its clear
+   "x" (owner, 10 Dec). min-width 0: a long query never stretches the
+   column (the RTL overflow of 2026-08-27). */
+.session-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  max-width: 100%;
   min-width: 0;
+  margin-bottom: 8px;
+  padding: 3px 8px;
+  font-size: 0.78rem;
+  color: var(--accent-light);
+  background: var(--accent-subtle);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-radius: 999px;
+  cursor: pointer;
 }
+.session-filter[hidden] { display: none; }
+.session-filter-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.session-filter-x { font-size: 0.95rem; line-height: 1; }
+.session-filter:hover { background: var(--accent-glow); }
+.session-filter:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .session-item {
   position: relative;
   display: flex;
@@ -8351,6 +8365,18 @@ html.kazma-soft-nav #main-content {
   text-align: start;
 }
 .turn-memory { margin: 2px 0; padding: 0; list-style: none; font-size: 0.85rem; color: var(--text-muted); }
+/* Each memory line starts with its kind tag, at the page's start edge.
+   The memory text keeps its own direction in a <bdi> (owner, 9 Dec). */
+.memory-kind-tag {
+  display: inline-block;
+  margin-inline-end: 4px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--person-violet);
+  background: color-mix(in srgb, var(--person-violet) 12%, transparent);
+}
 
 /* ── Each person's colour (Spaces, the owner's design of 5 Dec 2026) ──
    person_colours.js sets html[data-person-colours="on"] only once Spaces is

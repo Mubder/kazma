@@ -588,26 +588,6 @@ html[data-theme="light"] { color-scheme: only light; }
   font-weight: 500;
   color: var(--text-muted);
 }
-.sessions-new-btn {
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--text-primary);
-  font-weight: 500;
-}
-.sessions-new-btn:hover {
-  background: var(--bg-hover);
-  border-color: var(--accent);
-}
-.session-search-input {
-  font-size: 0.8rem;
-  padding: 6px 10px;
-  /* Containment (2026-08-27 RTL bug): .form-input sets no width, so the
-     input fell back to the browser's intrinsic size — direction/font
-     dependent, and in Arabic it overflowed the 240px sessions sidebar. */
-  width: 100%;
-  max-width: 100%;
-  box-sizing: border-box;
-}
 .sessions-archive-btn {
   width: 100%;
   margin-bottom: 6px;

@@ -30,9 +30,11 @@ _IDS = (
     # (docs/plans/UNIFIED_TURN_BLOCK.md §3) — the turn header is a
     # slot inside the assistant bubble, so it has no page-level id to
     # be unique about.
-    "new-session-btn",
+    # "new-session-btn" and "session-search" were here: one search and one
+    # New Chat, both in the header (owner, 10 Dec). The header's search
+    # narrows the list; this chip shows the words and clears them.
     "session-list",
-    "session-search",
+    "session-filter",
 )
 
 
@@ -76,14 +78,24 @@ def test_chat_keeps_page_header() -> None:
     assert ".app-layout.is-chat .page-header { display: none; }" not in v5
 
 
-def test_session_search_input_contained() -> None:
-    """RTL regression (2026-08-27): the sessions search input must be
-    width-constrained to its wrapper — the intrinsic browser default
-    overflowed the sidebar in Arabic."""
-    v5 = _V5.read_text(encoding="utf-8")
+def test_session_filter_contained() -> None:
+    """RTL regression (2026-08-27): the sessions search input overflowed the
+    sidebar in Arabic. The input is gone (owner, 10 Dec); the chip that
+    shows the header search's words keeps the same containment: it never
+    grows past the column, and a long query is cut with an ellipsis."""
     css = _V5.parent.joinpath("kazma.css").read_text(encoding="utf-8")
-    assert "width: 100%;" in v5.split(".session-search-input {")[1].split("}")[0]
-    assert "min-width: 0;" in css.split(".session-search-wrapper {")[1].split("}")[0]
+    chip = css.split(".session-filter {")[1].split("}")[0]
+    assert "min-width: 0;" in chip and "max-width: 100%;" in chip
+    text = css.split(".session-filter-text {")[1].split("}")[0]
+    assert "text-overflow: ellipsis;" in text
+
+
+def test_one_search_and_one_new_chat() -> None:
+    """Owner, 10 Dec: the Sessions panel's own search and New Chat are gone;
+    the header's are the only ones."""
+    html = _CHAT.read_text(encoding="utf-8")
+    assert 'id="session-search"' not in html
+    assert 'id="new-session-btn"' not in html
 
 
 def test_approval_card_never_eats_the_chat_pane() -> None:

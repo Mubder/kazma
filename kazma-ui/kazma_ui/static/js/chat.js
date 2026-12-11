@@ -84,7 +84,7 @@
   var _progressToolCount = 0;
 
   // DOM refs
-  var messagesEl, inputEl, sendBtn, sessionListEl, searchInputEl;
+  var messagesEl, inputEl, sendBtn, sessionListEl;
   var costBadge, tokensBadge, contextBadge, charBadge;
   var modelSelectorEl;
 
@@ -245,7 +245,6 @@
     inputEl = $('chat-input');
     sendBtn = $('send-btn');
     sessionListEl = $('session-list');
-    searchInputEl = $('session-search');
     costBadge = $('session-cost');
     tokensBadge = $('session-tokens');
     contextBadge = $('context-size');
@@ -312,17 +311,14 @@
       if (_sessionsLoaded) renderSessionList();
     }, _onPage);
 
-    // New session button
-    var newBtn = $('new-session-btn');
-    if (newBtn) newBtn.addEventListener('click', newSession);
-
-    // Session search
-    if (searchInputEl) {
-      searchInputEl.addEventListener('input', function() {
-        searchQuery = this.value.toLowerCase();
-        renderSessionList();
-      });
-    }
+    // One search (owner, 10 Dec): what the header's search is asked also
+    // narrows the Sessions list here; the chip's "x" clears it. New Chat
+    // is the header's alone (Ctrl N).
+    document.addEventListener('kazma:search-query', function(e) {
+      _setSessionFilter(e && e.detail && e.detail.query);
+    }, _onPage);
+    var filterChip = $('session-filter');
+    if (filterChip) filterChip.addEventListener('click', function() { _setSessionFilter(''); });
 
     // File upload (any type; multi-select + drag-drop)
     var fileInput = $('file-input');
@@ -3925,17 +3921,20 @@
       var src = (h.sources && h.sources.length) ? ' [' + h.sources.join(', ') + ']' : '';
       return _memoryKindLabel(h.kind) + ' · ' + String(h.text || '') + src;
     });
-    // One line per memory, laid out in the memory's language: the kind label
-    // (the page's) came first, so in the Arabic UI an English memory ran
-    // right-to-left behind it, as one paragraph with the rest.
+    // One line per memory (owner, 9 Dec): the line keeps the PAGE's
+    // direction and starts with a kind tag, so every tag lines up at the
+    // same edge; the memory text sits in its own <bdi> with its own
+    // direction. Before, the line's dir followed the memory, so in the
+    // Arabic UI an English memory's line (tag and all) flipped to the left.
     var html = (row.hits || []).map(function(h) {
       var text = String(h.text || '');
       var dir = (window.KazmaBidi && KazmaBidi.blockDir && KazmaBidi.blockDir(text)) || 'auto';
-      return '<div class="step-detail-line" dir="' + dir + '">' +
-        '<bdi>' + escapeHtml(_memoryKindLabel(h.kind)) + '</bdi> · ' +
-        '<bdi translate="no">' + escapeHtml(text) + '</bdi>' +
+      return '<div class="step-detail-line memory-line">' +
+        '<span class="memory-kind-tag" data-kind="' + escapeHtml(String(h.kind || '')) + '">' +
+          escapeHtml(_memoryKindLabel(h.kind)) + '</span> ' +
+        '<bdi class="memory-text" dir="' + dir + '" translate="no">' + escapeHtml(text) + '</bdi>' +
         ((h.sources && h.sources.length)
-          ? ' <bdi translate="no">[' + escapeHtml(h.sources.join(', ')) + ']</bdi>' : '') +
+          ? ' <bdi class="memory-sources" dir="ltr" translate="no">[' + escapeHtml(h.sources.join(', ')) + ']</bdi>' : '') +
         '</div>';
     }).join('');
     return '<li class="agent-progress-step step-memory state-info" data-kind="memory">' +
@@ -7866,12 +7865,25 @@
       });
   }
 
+  function _setSessionFilter(raw) {
+    var q = String(raw || '').trim();
+    var next = q.toLowerCase();
+    var chip = document.getElementById('session-filter');
+    if (chip) {
+      var text = chip.querySelector('.session-filter-text');
+      if (text) text.textContent = q;
+      chip.hidden = !q;
+    }
+    if (next === searchQuery) return;
+    searchQuery = next;
+    renderSessionList();
+  }
+
   function toggleArchivedView() {
     showArchived = !showArchived;
     // The title has its own element: setting the heading's textContent also
     // deleted the session count beside it, for good (2026-09-28).
     var headerTitle = document.getElementById('sessions-title');
-    var newBtn = document.getElementById('new-session-btn');
     _sessionsLoaded = false;  // the other list has not been read yet
     if (sessionListEl) {
       sessionListEl.innerHTML = '<div class="session-empty">' +
@@ -7879,11 +7891,9 @@
     }
     if (showArchived) {
       if (headerTitle) headerTitle.textContent = ti('archived', 'Archived');
-      if (newBtn) newBtn.style.display = 'none';
       return loadArchivedSessions();
     } else {
       if (headerTitle) headerTitle.textContent = ti('sessions', 'Sessions');
-      if (newBtn) newBtn.style.display = '';
       return loadSessions();
     }
   }
@@ -8625,15 +8635,6 @@
   // ── Keyboard shortcuts ────────────────────────────────
   // Navigation shortcuts (Ctrl+K/N/1-8) live ONLY in modules/nav.js — the
   // old chat-local Ctrl+K/N here raced the global registry (audit P1-1).
-  document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape' && document.activeElement === searchInputEl) {
-      searchInputEl.value = '';
-      searchQuery = '';
-      renderSessionList();
-      if (inputEl) inputEl.focus();
-    }
-  }, _onPage);
-
   // ── Boot ──────────────────────────────────────────────
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);

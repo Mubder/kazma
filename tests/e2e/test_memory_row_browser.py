@@ -11,6 +11,11 @@ Held, in English and Arabic, on a chat reached by the sidebar (soft
 navigation re-runs the page's scripts): Show more expands the memory lines,
 Show less folds them, and each click toggles once (two listeners would
 cancel out).
+
+Its lines (owner, 9 Dec): each keeps the PAGE's direction and starts with a
+kind tag, so the tags line up at the page's start edge; the memory text sits
+in its own ``<bdi>`` with its own direction (an English memory stays
+left-to-right in the Arabic page, an Arabic one right-to-left in the English).
 """
 
 from __future__ import annotations
@@ -121,3 +126,38 @@ def test_show_more_under_memory_used_opens_and_folds(harness: Harness, lang: str
     assert before == {"open": False, "clamped": True, "label": _WORDS[lang]["more"], "data": "0"}
     assert opened == {"open": True, "clamped": False, "label": _WORDS[lang]["less"], "data": "1"}
     assert folded == before
+
+
+_LINES = """() => [...document.querySelectorAll('.turn-memory .memory-line')].map((l) => {
+  const tag = l.querySelector('.memory-kind-tag').getBoundingClientRect();
+  const text = l.querySelector('.memory-text');
+  return {lineDir: getComputedStyle(l).direction, textDir: getComputedStyle(text).direction,
+          tagLeft: Math.round(tag.left), tagRight: Math.round(tag.right),
+          text: text.textContent.slice(0, 12)};
+})"""
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_memory_lines_keep_the_page_direction(harness: Harness, lang: str) -> None:
+    from playwright.sync_api import sync_playwright
+
+    sid = _plant()
+    with sync_playwright() as p:
+        browser, page, errors = _open_by_sidebar(p, harness, lang, sid)
+        try:
+            page.locator(".turn-memory .step-show-more").first.click()
+            lines = page.evaluate(_LINES)
+            _SHOTS.mkdir(parents=True, exist_ok=True)
+            page.locator(".turn-memory").first.screenshot(path=str(_SHOTS / f"memory-lines-{lang}.png"))
+        finally:
+            browser.close()
+    assert errors == []
+    page_dir = "rtl" if lang == "ar" else "ltr"
+    assert len(lines) == 4, lines
+    assert {line["lineDir"] for line in lines} == {page_dir}, lines
+    by_text = {line["text"]: line["textDir"] for line in lines}
+    assert by_text["user lives_i"] == "ltr", by_text
+    assert by_text["المستخدم يفض"] == "rtl", by_text
+    # Every kind tag starts at the same (the page's start) edge.
+    edge = "tagRight" if lang == "ar" else "tagLeft"
+    assert len({line[edge] for line in lines}) == 1, lines

@@ -40,11 +40,16 @@
       <h3 class="sessions-heading"><span id="sessions-title">{{ t('chat.sessions') }}</span>
         <span id="session-count" class="session-count"></span>
       </h3>
-      <button id="new-session-btn" class="btn btn-sm sessions-new-btn" title="{{ t('chat.new_session') }} (Ctrl+N)">{{ t('chat.new_session') }}</button>
     </div>
-    <div class="session-search-wrapper">
-      <input type="text" id="session-search" class="form-input session-search-input" aria-label="{{ t('chat.search_sessions') }}" placeholder="{{ t('chat.search_sessions') }}">
-    </div>
+    {# One search and one New Chat (owner, 10 Dec): both live in the header.
+       What the header search (Ctrl K) is asked also narrows this list; the
+       chip says so and its "x" clears it. chat.js fills and shows it. #}
+    <button type="button" id="session-filter" class="session-filter" hidden
+            title="{{ t('chat.session_filter_clear') }}" aria-label="{{ t('chat.session_filter_clear') }}">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <bdi class="session-filter-text" dir="auto"></bdi>
+      <span class="session-filter-x" aria-hidden="true">&times;</span>
+    </button>
     <div id="session-list" class="session-list">
       <div class="session-empty">{{ t('chat.loading_sessions') }}</div>
     </div>

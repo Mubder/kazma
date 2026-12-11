@@ -116,11 +116,21 @@ const arMemoryRowHtml = new Function(...Object.keys(arStubs), memoryFns + "\nret
 steps.length = 0;
 arMemoryRowHtml(row);
 const lineHtml = String((steps[0] || {}).detailHtml || "");
-const lineDirs = [...lineHtml.matchAll(/<div class="step-detail-line" dir="(\w+)">/g)].map((m) => m[1]);
-ok("each memory is its own line, in its own language",
-  JSON.stringify(lineDirs) === JSON.stringify(["ltr", "rtl", "ltr", "ltr"]), lineHtml);
-ok("the label and the memory are isolated from each other",
-  lineHtml.includes('<bdi>ذكرى</bdi> · <bdi translate="no">User: what phase is ShipX on?'), lineHtml);
+// Owner, 9 Dec: the line keeps the page's direction (no dir of its own) and
+// starts with a kind tag; the memory text has its own <bdi> and direction.
+const lineOwnDirs = [...lineHtml.matchAll(/<div class="step-detail-line[^"]*"( dir="\w+")?>/g)].map((m) => m[1] || "");
+ok("each memory is its own line, in the page's direction",
+  lineOwnDirs.length === 4 && lineOwnDirs.every((d) => d === ""), lineHtml);
+const textDirs = [...lineHtml.matchAll(/<bdi class="memory-text" dir="(\w+)"/g)].map((m) => m[1]);
+ok("each memory text keeps its own language's direction",
+  JSON.stringify(textDirs) === JSON.stringify(["ltr", "rtl", "ltr", "ltr"]), lineHtml);
+ok("the line starts with the kind tag, the memory isolated after it",
+  lineHtml.includes('<span class="memory-kind-tag" data-kind="turn">ذكرى</span> ' +
+    '<bdi class="memory-text" dir="ltr" translate="no">User: what phase is ShipX on?'), lineHtml);
+// Negative control: the line before 9 Dec took the memory's direction.
+const oldShape = '<div class="step-detail-line" dir="ltr"><bdi>ذكرى</bdi>';
+ok("a line that takes the memory's direction is caught",
+  [...oldShape.matchAll(/<div class="step-detail-line[^"]*"( dir="\w+")?>/g)].map((m) => m[1] || "")[0] !== "");
 // Negative control: the plain line drawn before -- its first letter, which
 // decides dir="auto", is the label's.
 const oldLine = String((steps[0] || {}).detail || "").split("\n")[2] || "";
