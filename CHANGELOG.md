@@ -5,6 +5,10 @@
 - "Memory used" lines, thoughts, statuses and errors in a turn's steps were drawn in the code font stack, and no font in it ships with Kazma, so they showed in a plain system font (and Arabic in whatever system font had the letters). They are prose and are now in Kazma's face; only a tool's output stays in the code font.
 - Code, a tool's output, a log and the IDE were in whatever monospace font the computer had. Every Kazma now ships IBM Plex Mono (IBM's release, OFL, about 100 KB) as its code face, and draws Arabic in code in its Arabic face (IBM Plex Sans Arabic, limited to the Arabic letters), so no text in the web UI is in a system font. A gate holds that the faces ship with every install, that every font stack reaches them first, that every page loads them, and that no page names a font of its own.
 
+## Docs site: css-what 8.1.0 (2026-12-11)
+
+- Three moderate Dependabot alerts on `css-what` (the selector parser the docs site's build uses, never shipped with Kazma): a deeply nested selector overflowed the stack when parsed or written back, and raw delimiters were re-emitted. Every parent (`css-select` 4 and 5, `cheerio-select`, `svgo` 3) still asks for 6.x, so `docs/package.json` holds it on 8.1.0 through `overrides`. 8 is ESM-only, which their `require()` reads on Node 20.19 or newer, so `engines` says so. The site builds, with the same pages in the search index; `tests/test_docs_site_packages.py` holds the floor.
+
 ## Chat page: the owner's UI notes of 9-10 December (2026-12-11)
 
 - "Show more" under "Memory used" did nothing (all six on one live page). One delegated listener on the chat messages now answers every "Show more"; a gate holds that each sits under it.

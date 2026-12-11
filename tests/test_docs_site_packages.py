@@ -86,6 +86,10 @@ FLOORS: dict[str, str | dict[str, str]] = {
     # 2026-12-02..05 (Dependabot: two critical, eight high): the dev server's
     # sockjs -> faye-websocket brings websocket-driver.
     "websocket-driver": "0.8.3",
+    # 2026-12-11 (Dependabot, three moderate): selector parsing overflowed the
+    # stack and re-emitted raw delimiters. Through overrides: every parent
+    # (css-select 4 and 5, cheerio-select, svgo 3) asks for 6.x.
+    "css-what": "8.1.0",
 }
 
 
@@ -123,8 +127,10 @@ def test_the_overrides_hold_the_majors_docusaurus_holds_back():
     assert package["overrides"]["serialize-javascript"].startswith("^7.")
     assert package["overrides"]["uuid"].startswith("^11.")
     assert package["overrides"]["websocket-driver"].startswith("^0.8.")
-    # Both need Node 20, as Docusaurus 3.10.2 does.
-    assert package["engines"]["node"] == ">=20.0"
+    assert package["overrides"]["css-what"].startswith("^8.")
+    # css-what 8 is ESM-only: the CommonJS parents load it with require(),
+    # which Node reads from 20.19 on. Docusaurus 3.10.2 itself needs only 20.
+    assert package["engines"]["node"] == ">=20.19.0"
 
 
 def test_negative_control_the_old_lock_is_refused():
@@ -140,6 +146,12 @@ def test_negative_control_the_old_lock_is_refused():
     assert below_floor(old) == ["dompurify@3.4.12 < 3.5.0", "postcss-selector-parser@7.1.4 < 7.1.6",
                                 "undici@7.28.0 < 7.30.1", "tinypool@1.1.1 < 2.1.2",
                                 "serialize-javascript@6.0.2 < 7.1.3"]
+
+
+def test_negative_control_the_lock_of_2026_12_11_is_refused():
+    """The css-what the lock held before the December fix (Dependabot 256-258)."""
+    old = {"packages": {"node_modules/css-what": {"version": "6.2.2"}}}
+    assert below_floor(old) == ["css-what@6.2.2 < 8.1.0"]
 
 
 def test_negative_control_the_lock_of_2026_12_05_is_refused():
