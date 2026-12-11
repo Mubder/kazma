@@ -25,6 +25,8 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
+from tests._no_models import background_memory_contained
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 httpx = pytest.importorskip("httpx")
@@ -105,7 +107,7 @@ def fresh_kazma(monkeypatch):
     threading.Thread(target=fake.serve_forever, daemon=True).start()
     monkeypatch.setitem(PROVIDER_PRESETS["ollama"], "base_url", f"http://127.0.0.1:{fake.server_port}/v1")
 
-    with TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp, background_memory_contained():
         store = ConfigStore(db_path=os.path.join(tmp, "settings.db"))
         set_config_store(store)
         port = _free_port()

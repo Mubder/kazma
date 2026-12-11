@@ -73,9 +73,9 @@ def _no_real_model_or_voice_service(monkeypatch):
     """
     import sys
 
-    from tests._no_models import finish_turn_memory, keep_models_out
+    from tests._no_models import drain_background_memory, keep_models_out
 
     keep_models_out(monkeypatch, llm=False)
     monkeypatch.setitem(sys.modules, "edge_tts", None)
     yield
-    finish_turn_memory()
+    drain_background_memory()

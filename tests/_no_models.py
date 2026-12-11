@@ -26,6 +26,8 @@ one.
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Iterator
 from typing import Any
 
 
@@ -63,19 +65,96 @@ def keep_models_out(monkeypatch: Any, *, embedder: Any = None, llm: bool = True)
         monkeypatch.setattr(ModelRegistry, "get_client", lambda self, *a, **k: NoModelClient())
 
 
-def finish_turn_memory(timeout: float = 15.0) -> None:
-    """Wait for the post-turn memory threads a test's turns started.
+#: The threads a turn's background memory work runs on: the post-turn write
+#: (``consolidator._schedule_post_turn_memory``: the turn's episode, its
+#: facts, their vectors) and recall's bounded embed (``recall.py``).
+BACKGROUND_MEMORY_THREADS = ("kazma-v2-extract", "kazma-recall-embed")
+
+#: How long no background memory thread must be seen before the drain is
+#: done: a turn the server is still closing starts its write a moment after
+#: the answer reached the page.
+_SETTLE_S = 0.5
+
+
+def _memory_threads() -> list[Any]:
+    import threading
+
+    me = threading.current_thread()
+    return [t for t in threading.enumerate()
+            if t.name in BACKGROUND_MEMORY_THREADS and t is not me and t.is_alive()]
+
+
+def finish_turn_memory(timeout: float = 15.0) -> list[str]:
+    """Wait for the background memory work the test's turns started.
 
     A finished turn hands its memory write to a daemon thread
     (``consolidator._schedule_post_turn_memory``, ``kazma-v2-extract``),
     which outlived the test that ran the turn: it embedded the turn after
     the test's stand-ins were undone, with the real embedder. A fixture
     that runs turns calls this before its own teardown ends.
+
+    It waits until no such thread has been seen for a short settle, not
+    only for the threads alive when it was called: a turn still closing
+    starts its write after the first look (12 Dec, CI: a module server's
+    turn wrote with bge-m3 during the next test). Answers the names of the
+    threads still running at ``timeout`` (none when drained).
     """
-    import threading
     import time
 
     deadline = time.monotonic() + timeout
-    for thread in list(threading.enumerate()):
-        if thread.name == "kazma-v2-extract" and thread is not threading.current_thread():
-            thread.join(max(0.0, deadline - time.monotonic()))
+    quiet_since = time.monotonic()
+    while True:
+        busy = _memory_threads()
+        now = time.monotonic()
+        if busy:
+            quiet_since = now
+            for thread in busy:
+                thread.join(max(0.0, min(0.2, deadline - time.monotonic())))
+        elif now - quiet_since >= _SETTLE_S:
+            return []
+        if time.monotonic() >= deadline:
+            return [t.name for t in _memory_threads()]
+        if not busy:
+            time.sleep(0.05)
+
+
+def drain_background_memory(timeout: float = 30.0) -> None:
+    """:func:`finish_turn_memory`, failing when the work does not end.
+
+    A write still running when the stand-ins come down reaches the real
+    embedder in whatever test runs next, where the egress guard blames that
+    test. Failing here names the test whose turn left it.
+    """
+    left = finish_turn_memory(timeout)
+    if left:
+        raise AssertionError(
+            f"background memory work still running after {timeout:.0f}s: {left}; "
+            "it would reach the real embedder after this test's stand-ins are gone"
+        )
+
+
+@contextlib.contextmanager
+def background_memory_contained(*, embedder: Any = None) -> Iterator[None]:
+    """No real model for as long as a test server lives, and its memory
+    work drained before that ends.
+
+    Every e2e fixture that serves the app enters this before the server
+    starts and leaves it after the server stopped
+    (``tests/test_e2e_background_memory_gate.py`` holds them to it). The
+    per-test stand-ins (``tests/e2e/conftest.py``) come down after each
+    test, but a module-scoped server outlives them: a turn of one test
+    wrote its memory during the next one, with the real embedder (12 Dec).
+    These stand-ins stay for the server's whole life, under the per-test
+    ones, and come down only once its background work is done.
+    """
+    import pytest
+
+    mp = pytest.MonkeyPatch()
+    keep_models_out(mp, embedder=embedder, llm=False)
+    try:
+        yield
+    finally:
+        try:
+            drain_background_memory()
+        finally:
+            mp.undo()

@@ -24,6 +24,8 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
+from tests._no_models import background_memory_contained
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 httpx = pytest.importorskip("httpx")
@@ -95,7 +97,7 @@ def kazma(monkeypatch):
     monkeypatch.setenv("KAZMA_DB_BACKEND", "sqlite")
     fake = ThreadingHTTPServer(("127.0.0.1", _free_port()), _FakeServer)
     threading.Thread(target=fake.serve_forever, daemon=True).start()
-    with TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp, background_memory_contained():
         store = ConfigStore(db_path=os.path.join(tmp, "settings.db"))
         set_config_store(store)
         port = _free_port()

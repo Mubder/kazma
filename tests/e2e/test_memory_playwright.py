@@ -15,6 +15,8 @@ import time
 
 import pytest
 
+from tests._no_models import background_memory_contained
+
 # Skip this entire module if playwright is not installed in the environment.
 pytest.importorskip("playwright")
 
@@ -88,16 +90,17 @@ def memory_server(tmp_path_factory):
     ensure_ops_schema(o)
     o.close()
 
-    port = _free_port()
-    app = create_app()
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
-    server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    _wait_live(f"http://127.0.0.1:{port}")
-    yield f"http://127.0.0.1:{port}"
-    server.should_exit = True
-    thread.join(timeout=3.0)
+    with background_memory_contained():
+        port = _free_port()
+        app = create_app()
+        config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+        server = uvicorn.Server(config)
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        _wait_live(f"http://127.0.0.1:{port}")
+        yield f"http://127.0.0.1:{port}"
+        server.should_exit = True
+        thread.join(timeout=3.0)
     os.environ.pop("KAZMA_DATA_DIR", None)
     # The app's lifespan shutdown fired signal_shutdown() — the GLOBAL
     # shutdown event stays set for the rest of the process, so every later
