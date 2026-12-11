@@ -40,7 +40,7 @@ npm run build      # production build
 npm run serve      # preview build
 ```
 
-Requirements: Node.js ≥ 18.
+Requirements: Node.js ≥ 20.19.
 
 ## Features
 
