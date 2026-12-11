@@ -6,7 +6,7 @@ not -- native code, a program started some other way, a person at the
 keyboard -- would leave the install changed until the next deploy refused the
 tree (live 2026-12-01: the deploy is how the change was found). So the
 install's code is compared with its commit (review of the install block's
-follow-ups, H4):
+follow-ups):
 
 - after a tool that writes or runs on this machine (``install_edits.
   INSTALL_DOORS``) finishes, at most once a minute (``agent/effect_journal``

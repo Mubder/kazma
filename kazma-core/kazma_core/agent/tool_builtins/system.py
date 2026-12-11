@@ -736,7 +736,7 @@ def register_system_tools(registry: Any) -> None:
             # the model may have written. Their interpreter installs the
             # install guard at its start (a write into the install, a process
             # or a native call is refused as it happens; review of the install
-            # block's follow-ups, H4): safety/install_guard_boot.
+            # block's follow-ups): safety/install_guard_boot.
             guard_folder = None
             if binary in _GUARDED_PROGRAMS:
                 import tempfile

@@ -280,7 +280,7 @@ def test_the_deploys_git_runs_no_hook_of_the_live_checkout(repos, tmp_path):
 
 @pytest.mark.parametrize("stray", ["uvicorn.py", "kazma_core/__init__.py", "x.pth"])
 def test_a_module_git_does_not_track_at_the_live_top_stops_the_deploy(repos, recorded, stray):
-    """H-C: a module a tool wrote at the install's top is imported by the
+    """A module a tool wrote at the install's top is imported by the
     server, which starts there, and a pull leaves an untracked file where it
     is. The deploy names it and does nothing; notes and folders that are not
     packages are fine."""

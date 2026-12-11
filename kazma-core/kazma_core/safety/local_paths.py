@@ -7,7 +7,7 @@ Windows reaches one file by many spellings: ``C:\\kazma\\x.py`` is also
 domain name, one of its addresses (``\\\\192.168.1.5\\C$``) or the IPv6 literal
 form (``\\\\0--1.ipv6-literal.net\\C$``), and a share the owner made. A check
 that reads only the first spelling misses the rest (review of the install
-block's follow-ups, 2026-12-02, H3: a volume or GLOBALROOT path was read as
+block's follow-ups, 2026-12-02: a volume or GLOBALROOT path was read as
 relative to the workspace, a local share by its domain name or address as
 another machine's).
 

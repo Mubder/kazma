@@ -452,7 +452,7 @@ def test_the_settings_lookup_runs_in_a_child_that_loads_the_install_env(monkeypa
     assert (n.token, n.chat) == ("t0k-secret", "42")
     assert n.describe() == "telegram via vault -> chat 42"
     (cmd, kwargs), = calls
-    # -P: the install's folder (its working folder here) kept off sys.path (H-C)
+    # -P: the install's folder (its working folder here) kept off sys.path
     assert cmd[0] == "srv-python" and cmd[1:3] == ["-P", "-c"]
     assert "load_env_files()" in cmd[3] and "read_only_diagnostic" in cmd[3]
     assert kwargs["cwd"] == str(tmp_path)
