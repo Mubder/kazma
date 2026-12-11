@@ -42,7 +42,10 @@ begins). A deploy that has not finished is said in its own words
 (``install.deploy_unfinished``: "a deploy pulled X and stopped at <step>"),
 never as a change outside a deploy, when files differ from its record or
 once its last step began longer ago than any step runs (a deploy killed
-mid-way sends no page of its own). Live 2026-12-12: a deploy pulled, its
+mid-way sends no page of its own). While a step that writes the install is
+under way (its pull, its package update, a revert's pull) and has not
+failed, what differs is the deploy's own work and is said only once the
+step stopped; the deploy records it when the step ends. Live 2026-12-12: a deploy pulled, its
 image build failed, the pull was never recorded, and this check called the
 deploy's own pull a change outside a deploy.
 """
@@ -97,6 +100,10 @@ DEPLOY_STEP_WORDS: dict[str, str] = {
 #: An unfinished deploy whose last step began longer ago than this has
 #: stopped: no step of a deploy runs this long (the longest waits an hour).
 _DEPLOY_STOPPED_S = 2 * 3600.0
+#: The deploy's steps that write the install before they record it (the
+#: pull, the package update, the revert's pull): while one is under way,
+#: what differs from the record is the deploy's own work.
+_WRITING_STEPS = frozenset({"pull", "packages", "revert"})
 
 #: Folders a test or lint run leaves at the install's top: git ignores them,
 #: so their presence is asked (the 2026-12-01 deploy break).
@@ -557,11 +564,13 @@ def _check_install_changes() -> list[str] | None:
     Blocking."""
     global _said, _since, _last_check
     found = _install_changes()
-    unfinished = _unfinished_deploy(found) if found is not None else None
+    at_work, unfinished = _unfinished_deploy(found) if found is not None else (False, None)
     with _lock:
         _last_check = time.monotonic()
-        if found is None:
-            return None
+        if found is None or at_work:
+            # A deploy writing the install that has not recorded it yet:
+            # said once it records it, or once the step stopped.
+            return found
         files = frozenset(found)
         if unfinished is not None:
             files |= {f"<deploy {unfinished.get('to')} {unfinished.get('step')} "
@@ -580,25 +589,31 @@ def _check_install_changes() -> list[str] | None:
     return found
 
 
-def _unfinished_deploy(found: list[str]) -> dict | None:
-    """The deploy's progress (:data:`PROGRESS_KEY`) when a deploy has not
-    finished and there is something to say: files differ from its record,
-    or its last step began longer ago than any step runs (it stopped, and a
-    deploy killed mid-way pages no one). None otherwise. Blocking."""
+def _unfinished_deploy(found: list[str]) -> tuple[bool, dict | None]:
+    """``(at work, progress)`` for a deploy that has not finished
+    (:data:`PROGRESS_KEY`). At work: one of :data:`_WRITING_STEPS` began
+    less than :data:`_DEPLOY_STOPPED_S` ago and has not failed, so what
+    differs is the deploy's own writing, not yet recorded; nothing is said.
+    Otherwise the progress is returned when there is something to say:
+    files differ from its record, or its last step began longer ago than
+    any step runs (it stopped, and a deploy killed mid-way pages no one).
+    ``(False, None)`` for nothing of a deploy's to say. Blocking."""
     from kazma_core.store_registry import install_checkout_root
 
     checkout = install_checkout_root()
     record = _deploy_record(checkout) if checkout is not None else None
     progress = record.get(PROGRESS_KEY) if record else None
     if not isinstance(progress, dict) or progress.get("finished") is not False:
-        return None
+        return False, None
     try:
         began = float(progress.get("at") or 0.0)
     except (TypeError, ValueError):
         began = 0.0
-    if found or time.time() - began >= _DEPLOY_STOPPED_S:
-        return progress
-    return None
+    stopped = time.time() - began >= _DEPLOY_STOPPED_S
+    if (found and not stopped and progress.get("step") in _WRITING_STEPS
+            and progress.get("failed") is not True):
+        return True, None
+    return False, (progress if found or stopped else None)
 
 
 def _named(files: list[str]) -> str:

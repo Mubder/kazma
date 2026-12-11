@@ -51,7 +51,10 @@ its `from` (the update and the image build judged from there, the revert
 range from its `base`). The drift check says it in its own alert
 (`install.deploy_unfinished`: what it pulled, the step it stopped at, the
 way on) once files differ from the record or its last step began over two
-hours ago; a deploy killed mid-way pages no one else. Only a revert that
+hours ago; a deploy killed mid-way pages no one else. While a step that
+writes the install (the pull, the package update, a revert's pull) is under
+way and has not failed, what differs is the deploy's own work and waits
+until the step stopped. Only a revert that
 was pulled, recorded and running finishes a failed deploy.
 `--resume-pulled <sha>` is the way out of a pull no record followed: it goes
 on only when HEAD is that sha exactly, the sha is on origin/main and follows

@@ -2793,9 +2793,9 @@ def test_a_deploy_that_did_not_finish_is_said_as_what_it_is(tracked_install, sai
 
 def test_a_pull_no_record_followed_is_said_with_the_way_out(tracked_install, said):
     """A deploy that pulled and stopped before its record: the moved HEAD and
-    the pulled files are said as that deploy's, with the way out. The
-    control: the same change with no deploy's progress is a change outside a
-    deploy."""
+    the pulled files are said as that deploy's, with the way out. While its
+    pull is under way they are its own work, not said yet. The control: the
+    same change with no deploy's progress is a change outside a deploy."""
     from kazma_core.safety import install_drift
     from kazma_core.safety.install_drift import _check_install_changes as check_install_changes
 
@@ -2805,8 +2805,12 @@ def test_a_pull_no_record_followed_is_said_with_the_way_out(tracked_install, sai
     found = check_install_changes()
     assert any(f.startswith("<HEAD is not the deployed commit") for f in found)
     assert [key for key, _ in said] == ["install.changed"]  # the control
-    _write_progress(tracked_install, **{"from": "b" * 40, "base": "b" * 40, "to": "", "step": "pull",
-                                        "failed": False, "finished": False, "at": time.time()})
+    pull = {"from": "b" * 40, "base": "b" * 40, "to": "", "step": "pull", "failed": False,
+            "finished": False, "at": time.time()}
+    _write_progress(tracked_install, **pull)
+    assert check_install_changes() == found
+    assert [key for key, _ in said] == ["install.changed"], "a pull under way was said"
+    _write_progress(tracked_install, **{**pull, "failed": True})  # its record could not be written
     check_install_changes()
     key, detail = said[-1]
     assert key == "install.deploy_unfinished"
