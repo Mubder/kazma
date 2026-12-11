@@ -35,7 +35,7 @@ from typing import Any, NamedTuple
 
 from kazma_core.memory.limits import FOLLOW_UP_EARLIER_CHARS
 
-__all__ = ["asks_for_all", "asks_how_many", "asks_what_someone_said", "asks_what_was_said", "earlier_user_texts",
+__all__ = ["asks_about_time", "asks_for_all", "asks_how_many", "asks_what_someone_said", "asks_what_was_said", "earlier_user_texts",
            "is_follow_up", "standalone_query", "turns_in_context"]
 
 #: A message that opens on one of these goes on from the one before it.
@@ -575,6 +575,47 @@ def _kam_counts(folded: str) -> bool:
     """Whether the folded question asks "كم" of a noun in any of its
     clauses: how many."""
     return any(_kam_clause_counts(words) for words in _kam_clauses(folded))
+
+
+#: A question about when, how long ago, or in what order (2026-12, a model
+#: consult's step 3): the block shows its conversations in time order. Words
+#: of time and order only; "first of all" / "أول شي" are no question of time.
+_TIME_EN = re.compile(
+    r"\b(?:when|how\s+long|how\s+many\s+(?:days|weeks|months|years|hours|minutes)|ago|first(?!\s+of\s+all)|"
+    r"earliest|latest|last\s+time|most\s+recently|before|after|earlier|later|since|until|"
+    r"in\s+what\s+order|which\s+came\s+first)\b",
+    re.IGNORECASE,
+)
+#: The same in Arabic, MSA and Gulf, folded (``fold_for_search``), each word
+#: read behind "و"/"ف" and a preposition by the one prefix reader. "بعد" at
+#: a question's end is Gulf's "yet" ("خلصت بعد؟"), never "after"; MSA's
+#: "أولاً" at its start is "firstly".
+_TIME_WORDS_AR = frozenset({"متي", "قبل", "بعد", "اول", "اولا", "اخر", "ترتيب", "منذ", "كم", "صار", "لين"})
+_TIME_AR = re.compile(
+    r"(?:^|\s)(?:متي|منذ|قبل|بعد(?=\s+\S)|اول(?!\s+(?:شي|شيء))|(?<=\S\s)اولا|اخر\s+مره|(?:ب?اي|ال)\s*ترتيب|لين|"
+    r"كم\s+(?:صار|مر|يوم|يوما|ايام|اسبوع|اسبوعا|اسابيع|شهر|شهرا|اشهر|شهور|سنه|سنين|سنوات|عام|عاما|اعوام|"
+    r"ساعه|ساعات))(?=\s|$|[؟?.,،!])"
+)
+
+
+def asks_about_time(question: str | None) -> bool:
+    """Whether *question* asks when, how long ago, or in what order: "When
+    did I renew my passport?", "How many days ago ...?", "Did I book the
+    flight before or after ...?", "متى جددت الجواز؟", "كم يوم صار ...؟",
+    "حجزت قبل ولا بعد ...؟". Its conversations are shown oldest first
+    (``recall.format_recall_block``); every other question keeps score
+    order. Not "first of all" / "أول شي", nor Gulf's closing "بعد" (yet)."""
+    from kazma_core.documents.arabic import fold_for_search
+
+    said = " ".join(str(question or "").split())
+    if not said:
+        return False
+    if _TIME_EN.search(said):
+        return True
+    from kazma_core.memory.query_terms import closed_words_apart
+
+    folded = closed_words_apart(_kam_spelled(fold_for_search(said).lower()), _TIME_WORDS_AR)
+    return bool(_TIME_AR.search(folded))
 
 
 def asks_for_all(question: str | None) -> bool:

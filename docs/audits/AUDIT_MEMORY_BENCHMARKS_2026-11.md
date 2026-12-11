@@ -745,6 +745,30 @@ framework audit's section 6.2, decisions 3 to 6).
     temporal, -1 preference, -1 temporal): a loss with no two gains beside
     it.
   - Spent: $1.82 of the $15 cap for all recall work (step 0 $1.11).
+  - The second reader (2026-12-11): the owner's gemini-3.8-flash
+    (reasoning low, Agent Platform's global location; judges as above)
+    changed 10 of 118 answers between two runs of identical blocks, and
+    gemini-2.5-flash with thinking off 14 of 200, so a time step is proven
+    on it twice an arm: a question counts as moved only when it moved the
+    same way in both runs against both baseline runs; a step is reverted on
+    it only when its loss on the questions it touches is past the noise
+    measured on the rest (about 1 in 118). The switch is for noise, not
+    price. Baseline on step 1: 151 and 154 of 200.
+  - Step 3a, reverted: a clock time on same-day lines. Ordinary blocks +3-4
+    tokens (11 of 549 product blocks); gemini-2.5-flash-lite 135 -> 136
+    (time and changed-fact +5 -1); gemini-3.8-flash 149 and 151, touched
+    175: +1 -2 in both runs (a time question among the losses).
+  - Step 3b, kept: zero cost, strong reader neutral within noise, cheap
+    reader +4 -2. Time questions read oldest first (82 dev questions read as
+    time: 49 of 53 time-reasoning and 33 others); no block grows;
+    gemini-2.5-flash-lite 135 -> 137; gemini-3.8-flash 152 and 154, touched
+    +0 -0 (noise band 1 in 118 untouched).
+  - Step 3c, reverted: "N days ago" on time questions. 40 time blocks +3-17
+    tokens; gemini-2.5-flash-lite 137 -> 136 (time +3 -3);
+    gemini-3.8-flash 153 and 154, touched +0 -0. A cost with no gain.
+  - Not reported: the "in the block, still wrong" count on MemoryAgentBench
+    (a paid answer run; left for the budget plan of steps 4 to 8).
+  - Spent: $7.81 of the $15 cap.
 
 ---
 

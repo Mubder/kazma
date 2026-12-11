@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Memory recall: a question about time reads its memories oldest first (2026-12-11)
+
+- A question that asks when, how long ago, how many days, before or after, first or last time, in English, Gulf or MSA, now shows the conversations recall kept oldest first; which ones are kept and how much of each is shown stay as before, so no block grows. Every other question keeps the best match first.
+- Measured on the dev set with two readers: the cheap one 135 -> 137 of 200; the strong one (gemini-3.8-flash, two runs) unchanged within its noise. A clock time on same-day lines and "N days ago" on time questions were measured and not adopted: the first grew ordinary blocks and lost a time question on the strong reader, the second added tokens to time questions and moved nothing on either reader.
+
 ## Memory: forgetting an old turn with a file takes both of its copies (2026-12-11)
 
 - A turn with a file, said before chat turns had ids (a web text file, a web upload, a chat app's file with a caption), was written to memory twice: the live copy with the file's text and the graph's turn number, and turn reconcile's copy with the message as the chat stores it, the stored chat's number and no outside stamp. Neither had an id, so forgetting one copy took its own number alone and left the other; a turn forgotten before the one turn key left the other copy under another question hash too, recallable.

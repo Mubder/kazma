@@ -127,6 +127,10 @@ class RecallResult:
     gathering: bool = False
     #: The time words the question named ("in August", "before"), as read.
     time_named: str = ""
+    #: It asks about time: a period, what was true before, or when / how
+    #: long ago / in what order (``question_shape.asks_about_time``): the
+    #: block shows its conversations oldest first (2026-12, step 3).
+    time_question: bool = False
     #: The question's content words (``query_terms.content_terms``, its time
     #: words left out): what the block cuts each long memory around (W1a);
     #: with each form an Arabic word of it was asked with
@@ -368,7 +372,12 @@ def recall(
     from the space of the work bound now (``scope.space_named_or_bound``:
     the owner's while Spaces is not enforced, as before)."""
     from kazma_core.memory import speakers
-    from kazma_core.memory.question_shape import asks_for_all, asks_how_many, asks_what_someone_said
+    from kazma_core.memory.question_shape import (
+        asks_about_time,
+        asks_for_all,
+        asks_how_many,
+        asks_what_someone_said,
+    )
     from kazma_core.spaces.identity import IdentityUnavailable
 
     tenant_id = space_named_or_bound(tenant_id)
@@ -432,6 +441,7 @@ def recall(
     result.beside_unread = bool(memo.get("beside_unread"))
     result.gathering = gathering
     result.time_named = ask.named if ask is not None else ""
+    result.time_question = bool(ask is not None and (ask.period or ask.history)) or asks_about_time(query)
     if not result.failed and not result.empty:
         _keep_sides(result, query, conn=conn, tenant_id=tenant_id, names=memo["names"])
         _date_hits(result, conn=conn, tenant_id=tenant_id, now=now)
@@ -5154,6 +5164,8 @@ def format_recall_block(
     # The lines that end with the "not shown" note: the rule that explains it
     # is printed only when a kept line carries it.
     cut_lines: set[str] = set()
+    # The hits behind the lines :func:`_select` chose, section by section.
+    chosen: list[list[RecallHit]] = []
 
     def _line(h: RecallHit) -> str:
         if h.id in room:
@@ -5229,6 +5241,7 @@ def format_recall_block(
         out)."""
         used = frame
         sections: list[tuple[str, str, list[str]]] = []
+        chosen.clear()
         for kind, header, hits in sources:
             if not hits or (used >= max_tokens and not exact):
                 continue
@@ -5246,10 +5259,13 @@ def format_recall_block(
                 lines.append(line)
             if lines:
                 sections.append((kind, header, lines))
+                chosen.append(hits[:len(lines)])
         while sections and estimate_text_tokens(_assemble(sections)) > max_tokens:
             sections[-1][2].pop()
+            chosen[-1] = chosen[-1][:len(sections[-1][2])]
             if not sections[-1][2]:
                 sections.pop()
+                chosen.pop()
         return sections
 
     def _kept(shown: dict[str, tuple[str, int]], exact: bool) -> tuple[tuple[int, ...], bool]:
@@ -5266,7 +5282,26 @@ def format_recall_block(
     # counted against the block itself.
     shown, exact = _room_by_rank(result, _kept)
     room.update(shown)
-    return _assemble(_select(exact), measure=False)
+    sections = _select(exact)
+    if result.time_question:
+        # A question about time reads its conversations oldest first (step
+        # 3); the lines and their room stay as score order chose them.
+        sections = [(kind, header, [line for _at, line in sorted(
+            zip(_times(hits), lines, strict=True), key=lambda pair: pair[0])] if kind == "episodes" else lines)
+            for (kind, header, lines), hits in zip(sections, chosen, strict=True)]
+    return _assemble(sections, measure=False)
+
+
+def _times(hits: list[RecallHit]) -> list[float]:
+    """When each of *hits* was said (``metadata["at"]``); one with no time
+    reads as the newest, so it keeps its place at the end."""
+    out = []
+    for h in hits:
+        try:
+            out.append(float((h.metadata or {}).get("at")))
+        except (TypeError, ValueError):
+            out.append(float("inf"))
+    return out
 
 
 def _summaries_header(summaries: list[RecallHit]) -> str:

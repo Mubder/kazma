@@ -1,0 +1,55 @@
+<!-- AGENTS.md, piece 15g-recall-display. The index is in AGENTS.md; scripts/agents_md.py joins the pieces. -->
+- **The block prints only the rules its lines need** (2026-12, a model
+  consult's step 1). The "not shown: memory_read(...)" rule is printed only
+  when a kept line ends with that note, the ids rule only when a
+  conversation line is shown (`recall._rules`' `cut` and `ids`): a block
+  with no cut line is 35-36 tokens smaller, one of facts alone 77-80. The
+  lines are chosen against the rules at their largest (`_assemble`'s
+  `measure`), so a rule left out never makes room for a wider line or one
+  more: no block grows. `memory_list` with nothing holding every asked word
+  names the next move, in the asked words' language (`_nothing_listed`). The
+  list rule keeps its wording: "shown are the N that matched best;
+  memory_list (exact words) or memory_search (related words) finds more"
+  was measured and reverted -- the dev block went 135 -> 137 but Kazma's own
+  turn lost 27 answers against it, against 21 and 26 in two runs of the old
+  rule, and its shorter estimate let room by rank widen list lines by up to
+  32 tokens. Gate: `tests/test_recall_rules_only_when_needed.py` (every
+  conditional rule of `_rules`, read from the source, is absent from a block
+  without its part; the rules printed always as the control).
+- **Measured and not adopted: a "possibly related" line cut around the
+  question's words** (2026-12, the consult's step 2). Each side kept today's
+  bound and the line moved only where today's start held fewer of the asked
+  words; the block chose its lines with today's line. MemoryAgentBench's
+  answers in the block 323 -> 429 of 1,400 (114 gained, 8 lost, no block
+  larger); dev's block 135 -> 135 (two time questions gained, a preference
+  and a time question lost, each on a block it changed), so the dev rule
+  ("a loss needs two gains beside it") reverted it.
+- **A question about time reads its conversations oldest first** (2026-12,
+  the consult's step 3). `question_shape.asks_about_time` reads when, how
+  long ago, how many days, before / after, first, last time, in what order
+  -- English, Gulf and MSA as twins, each Arabic word behind "و"/"ف" and a
+  preposition (`closed_words_apart`); "first of all", "أول شي", MSA's
+  opening "أولاً" (firstly) and Gulf's closing "بعد" (yet) ask nothing.
+  With a period or "what was true before" (`TimeAsk`) it sets
+  `RecallResult.time_question`, and `format_recall_block` prints the
+  episode lines it kept oldest first; which lines are kept and their room
+  stay as score order chose them, so no block grows. Measured (dev, both
+  readers, the strong one twice an arm): gemini-2.5-flash-lite 135 -> 137
+  (time and changed-fact questions +4 -2); gemini-3.8-flash 151 and 154 ->
+  152 and 154, nothing moved the same way in both runs on the 82 questions
+  it touches. Not adopted: a clock time on same-day lines, which grew
+  ordinary blocks by 3-4 tokens and lost a time question in both strong
+  runs; nor "212 days ago" on a time question's lines (40 time blocks
+  +3-17 tokens, nothing moved on either reader). Gate:
+  `tests/test_recall_time_order.py` (twins true and false in
+  all three ways; any other question keeps score order as the control).
+- **The strong reader is noisy: decide on two runs** (2026-12-11).
+  gemini-3.8-flash (the owner's reader of 1 Dec, reasoning low) changed 10
+  of 118 answers between two runs of identical blocks, and gemini-2.5-flash
+  with thinking off 14 of 200; gemini-2.5-flash-lite 0-3. A time step is
+  proven on the cheap reader once and on 3.8-flash twice an arm; a question
+  counts as moved only when it moved the same way in both runs against both
+  baseline runs, and a step is reverted on the strong reader only when its
+  loss on the questions it touches is past the noise measured on the
+  questions it does not (about 1 in 118). The switch is for measurement
+  noise, not price.
