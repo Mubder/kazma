@@ -146,6 +146,8 @@ def _say_lost(key: str, card: tuple[str, str, str] | None, result: bool | None) 
     delivered. Never raises: a receipt must not fail its alert."""
     if card is None or result is None:
         return
+    from kazma_core.db.pg_helpers import store_errors
+
     try:
         from kazma_core.observability.alerts import AlertDispatcher
 
@@ -161,7 +163,7 @@ def _say_lost(key: str, card: tuple[str, str, str] | None, result: bool | None) 
             subsystem=subsystem, title=f"Not sent to the chat apps: {title}"[:200],
             reason=detail[:MAX_DETAIL_CHARS], severity="ERROR" if severity in ("error", "critical") else "WARNING",
             link=(entry.page if entry is not None and entry.page else "/settings?tab=alerts"))
-    except Exception as exc:  # noqa: BLE001 -- the bell is best effort; the log line stands
+    except (*store_errors(), ImportError, KeyError) as exc:  # the bell is best effort; the log line stands
         logger.warning("[ops_alerts] the lost alert %s could not reach the bell: %s", key, type(exc).__name__)
 
 

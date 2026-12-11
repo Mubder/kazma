@@ -368,3 +368,18 @@ def test_control_the_old_senders_are_caught():
     assert unretried_requests(old_direct) == [3]
     (old_post,) = _bus_adapter_senders(old_bus)
     assert unretried_requests(old_post) == [6]
+
+
+def test_a_programming_error_is_not_taken_for_a_drop():
+    """Only what a send raises is classified; a bug goes through at once,
+    never tried again or logged as a network failure."""
+    once, calls = _script(KeyError("chat_id"))
+    with pytest.raises(KeyError):
+        send_sync(once, what="an alert", sleep=lambda _s: None)
+    assert len(calls) == 1
+
+    async def broken():
+        raise AttributeError("post")
+
+    with pytest.raises(AttributeError):
+        asyncio.run(send_async(broken, what="a message", sleep=lambda _s: asyncio.sleep(0)))

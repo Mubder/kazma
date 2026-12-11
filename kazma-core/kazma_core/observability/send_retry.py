@@ -54,6 +54,21 @@ _RETRY_STATUS = frozenset({429, 502, 503, 504})
 R = TypeVar("R")
 
 
+def _send_errors() -> tuple[type[BaseException], ...]:
+    """What a send can raise that :func:`failure_kind` names: urllib's
+    (``OSError``: ``URLError``, ``HTTPError``, socket and TLS errors), a
+    value the request would not take, and httpx's own (``HTTPError``). Any
+    other exception is a programming error and goes through."""
+    errs: list[type[BaseException]] = [OSError, ValueError]
+    try:
+        import httpx
+
+        errs.append(httpx.HTTPError)
+    except ImportError:
+        pass
+    return tuple(errs)
+
+
 @dataclass
 class SendFailed(Exception):
     """A send that ended without the platform taking it: its kind (fixed
@@ -169,7 +184,7 @@ def send_sync(once: Callable[[], R], *, what: str, sleep: Callable[[float], Any]
         attempt += 1
         try:
             result = once()
-        except Exception as exc:  # noqa: BLE001 -- classified, never re-raised raw (its text carries the URL)
+        except _send_errors() as exc:  # classified, never re-raised raw: its text carries the URL
             kind, hint = failure_kind(exc), None
             if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
                 hint = _retry_after_of_http_error(exc)
@@ -196,7 +211,7 @@ async def send_async(once: Callable[[], Awaitable[R]], *, what: str,
             result = await once()
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 -- classified, never re-raised raw (its text carries the URL)
+        except _send_errors() as exc:  # classified, never re-raised raw: its text carries the URL
             kind, hint = failure_kind(exc), None
         else:
             status = _status_of(result)
