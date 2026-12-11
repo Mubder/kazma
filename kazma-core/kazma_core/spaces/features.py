@@ -625,7 +625,9 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
         "and alerts.",
         routes=("/api/auth/me$", "/api/account", "/api/settings/account", "/api/settings/appearance$",
                 "/api/settings/shortcuts", "/api/nav-menu$", "/api/push",
-                "/api/notifications/turn-complete$", "/api/alerts", "/api/problems"),
+                "/api/notifications/turn-complete$", "/api/alerts", "/api/problems",
+                # The build the install runs, for the page's update notice.
+                "/api/build$"),
     ),
 }
 
