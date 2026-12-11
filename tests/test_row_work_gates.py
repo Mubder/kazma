@@ -120,6 +120,9 @@ INSTALL: dict[str, str] = {
         "each turn is written as its own",
     "kazma-core/kazma_core/memory/text_fill.py::run_text_fill_pass":
         "reads every space's chats that still hold a cut turn whole; each row is its own",
+    "kazma-core/kazma_core/memory/file_turn_copies.py::run_file_copy_pass":
+        "reads every space's chats and memories for the copies of an old turn with a file; each copy is "
+        "decided in its own space",
     "kazma-core/kazma_core/runs/adapters/documents.py::_DocumentAdapter._read":
         "the supervisor's list of every space's jobs, with nothing bound only",
     "kazma-core/kazma_core/security/service_exposure.py::_role_answer":

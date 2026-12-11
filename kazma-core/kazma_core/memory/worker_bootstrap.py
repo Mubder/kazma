@@ -1354,6 +1354,26 @@ def _fill_cut_memory_text() -> None:
         cursor.idle = not any(run_text_fill_pass().values())
 
 
+def _key_old_file_copies() -> None:
+    # A turn with a file said before turns had ids was written twice -- the
+    # live copy with the file's text, turn reconcile's with the stored
+    # message -- and a forget of one copy left the other (2026-12,
+    # memory/file_turn_copies.py). Once per copy: tied to its stored turn by
+    # its text, it gets the key forget follows to every copy, or is forgotten
+    # with them when the ledger shows its turn forgotten; one that cannot be
+    # tied with certainty is left and counted. After the text fill (rows
+    # whole), before the mirror sync, which pushes what changed.
+    from kazma_core.memory.file_turn_copies import run_file_copy_pass
+    from kazma_core.memory.sweep_cursors import idle_skip
+
+    with idle_skip("memory old file copies") as cursor:
+        if cursor.skip:
+            return
+        report = run_file_copy_pass()
+        cursor.idle = not (report["linked"] or report["purged"] or report["single"] or report["changed"]
+                           or report["waiting"] or any(report["left"].values()))
+
+
 def _sync_memory_mirror() -> None:
     # The Postgres mirror made whole again: every memory and fact it is
     # missing or holds stale is pushed, newest first (live on 2026-09-27: 116
@@ -1615,6 +1635,7 @@ _MAINTENANCE_SWEEPS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("retired knowledge promotions", _retire_knowledge_promotions),
     ("memory turn reconcile", _reconcile_memory_turns),
     ("memory text fill", _fill_cut_memory_text),
+    ("memory old file copies", _key_old_file_copies),
     ("memory mirror sync", _sync_memory_mirror),
     ("memory graph sync", _sync_memory_graph),
     ("memory topic summaries", _queue_topic_summaries),

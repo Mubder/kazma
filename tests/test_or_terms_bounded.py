@@ -94,6 +94,8 @@ DECLARED = {
     ("kazma-core/kazma_core/memory/fact_names.py", "name_to_file", "_KIND_WORDS[kind]"):
         "a kind's words: the fixed _KIND_WORDS table",
     ("kazma-core/kazma_core/memory/forget.py", "_scrub_legacy_copies", "searched"): "the columns searched: a fixed set",
+    ("kazma-core/kazma_core/memory/file_turn_copies.py", "<module>", "_FILE_MARKS"):
+        "the three marks of a message that carries a file: a fixed set",
     ("kazma-core/kazma_core/memory/forget_by_text.py", "_read", "columns"): "a table's columns: a fixed set",
     ("kazma-core/kazma_core/memory/query_terms.py", "any_word_match",
      "dict.fromkeys((w.replace('\"', '') for w in words))"):

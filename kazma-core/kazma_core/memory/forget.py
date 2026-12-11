@@ -67,7 +67,9 @@ __all__ = [
     "forgotten_in_chat",
     "forgotten_turns",
     "held_question",
+    "TURN_COPY",
     "TURN_SHA",
+    "turn_copy_of",
     "TURN_UID",
     "forgotten_turn_uids",
     "forgotten_uids_in_chat",
@@ -137,6 +139,20 @@ TURN_SHA = "turn_sha"
 #: never numbers. A row without one is from before ids, and is named by its
 #: number and question as above -- never by a forget of a turn that has one.
 TURN_UID = TURN_UID_KEY
+
+#: The metadata key the copies memory holds of one turn from before ids keep
+#: their stored turn under (2026-12, ``memory/file_turn_copies.py``):
+#: ``{"turn": <the stored turn's key>, "chat": [<the chat's ids>]}``. A turn
+#: with a file, said before ids, was written twice -- the live copy held the
+#: file's text in a fence, turn reconcile's the stored message -- under two
+#: numbers and, before the one turn key, two question hashes, so a forget of
+#: one copy left the other. The one-time sweep stamps every copy of such a
+#: turn with it, and a forget of one copy forgets every copy of the chat
+#: holding the same turn, each by its own number and question
+#: (:func:`forget_episode`). The chat's ids are kept with it: a chat deleted
+#: from the chat store, its memory kept, no longer names its thread id. A
+#: tombstone keeps it.
+TURN_COPY = "copy_of_turn"
 
 
 def turn_uid_of(metadata: Any) -> str:
@@ -533,6 +549,15 @@ def forget_episode(
                                         detail=forget_journal.keys_detail(keys or [session]))
         out = _forget_turn(conn, eid=eid, owner=owner, keys=keys, turn=turn, sha=sha, by=by,
                            purge_index=purge_index, seq=seq, uid=uid)
+        # The turn's other copies from before ids (TURN_COPY, 2026-12): each
+        # forgotten as its own memory, journaled as this one was, so a
+        # restored copy that predates their key still loses them.
+        linked = [forget_episode(other, tenant_id=owner, conn=conn, by=by, purge_index=purge_index,
+                                 journal=journal)
+                  for other in _linked_copies(conn, eid, owner=owner, keys=keys or [session])]
+        if linked:
+            out["linked_copies"] = len(linked)
+            out["ok"] = bool(out.get("ok")) and all(one.get("ok") for one in linked)
         if already:
             out["already"] = True
         if by == "user" and journal:
@@ -573,6 +598,43 @@ def _ledger_sha(conn: sqlite3.Connection, eid: str) -> str:
         "SELECT question_sha FROM memory_forgotten WHERE episode_id = ? AND turn_number > 0 LIMIT 1", (eid,)
     ).fetchone()
     return str(row[0]) if row else ""
+
+
+#: An episode's :data:`TURN_COPY` turn, as SQL (``""`` for none).
+_EPISODE_TURN_COPY = (f"COALESCE(CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, "
+                      f"'$.{TURN_COPY}.turn') END, '')")
+
+
+def turn_copy_of(metadata: Any) -> tuple[str, list[str]]:
+    """``(turn, chat ids)`` of a row's :data:`TURN_COPY`; ``("", [])``."""
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except (TypeError, ValueError):
+            return "", []
+    held = metadata.get(TURN_COPY) if isinstance(metadata, dict) else None
+    if not isinstance(held, dict) or not held.get("turn"):
+        return "", []
+    chat = held.get("chat")
+    return str(held["turn"]), [str(k) for k in chat if k] if isinstance(chat, list) else []
+
+
+def _linked_copies(conn: sqlite3.Connection, eid: str, *, owner: str, keys: list[str]) -> list[str]:
+    """The memories not forgotten that hold the same :data:`TURN_COPY` turn
+    as the memory *eid*, in its chat (*keys*, and the ids the key kept) and
+    space: the other copies of its turn. ``[]`` for a memory that holds none
+    -- every memory but the copies of an old file-attached turn the one-time
+    sweep found."""
+    row = conn.execute("SELECT metadata_json FROM episodes WHERE id = ? AND tenant_id = ?", (eid, owner)).fetchone()
+    copy, chat = turn_copy_of(row[0] if row else None)
+    scope = list(dict.fromkeys([*keys, *chat]))
+    if not copy or not scope:
+        return []
+    marks = ",".join("?" for _ in scope)
+    return [str(r[0]) for r in conn.execute(
+        f"SELECT id FROM episodes WHERE tenant_id = ? AND tier != ? AND id != ? AND session_id IN ({marks}) "
+        f"AND {_EPISODE_TURN_COPY} = ? ORDER BY id",
+        (owner, FORGOTTEN_TIER, eid, *scope, copy)).fetchall()]
 
 
 def _forget_turn(
@@ -809,6 +871,9 @@ def _replay_turn(conn: sqlite3.Connection, entry: Any) -> None:
     if target is not None:
         _forget_turn(conn, eid=target, owner=owner, keys=keys, turn=turn, sha=entry.question_sha,
                      by="journal", purge_index=True, seq=None, uid=uid)
+        # The turn's other copies this copy of memory links to it (TURN_COPY).
+        for other in _linked_copies(conn, target, owner=owner, keys=keys):
+            forget_episode(other, tenant_id=owner, conn=conn, by="journal", journal=False)
         return
     # No memory of the turn in this copy: the agent's notes from it and its
     # facts may still be.
@@ -935,11 +1000,12 @@ def _tombstone(
     except (TypeError, ValueError):
         meta = {}
     # Keep only what says where the memory came from; nothing it said. A
-    # note keeps the chat and turn it was saved in, and a memory its turn's
-    # id: a forget cut short finds it again by them (Memory audit M08).
+    # note keeps the chat and turn it was saved in, a memory its turn's id
+    # and the key its turn's other copies hold: a forget cut short finds
+    # them again by these (Memory audit M08).
     stamp = {
         "source": meta.get("source") if isinstance(meta, dict) else None,
-        **{k: meta[k] for k in ("chat", "chat_turn", TURN_UID) if isinstance(meta, dict) and k in meta},
+        **{k: meta[k] for k in ("chat", "chat_turn", TURN_UID, TURN_COPY) if isinstance(meta, dict) and k in meta},
         "forgotten": {"at": now, "by": by, **(note or {})},
     }
     conn.execute(
@@ -3097,6 +3163,11 @@ def enforce_ledger(conn: sqlite3.Connection, *, limit: int = 200) -> dict[str, i
             (entry.tenant_id, *keys, FORGOTTEN_TIER, entry.at),
         ).fetchall():
             targets.setdefault(str(eid), entry.tenant_id)
+    # The other copies of a forgotten memory's turn from before ids
+    # (TURN_COPY, 2026-12): a forget cut short, or a restored copy whose
+    # ledger names one copy alone.
+    for eid, tenant in _copies_of_forgotten(conn):
+        targets.setdefault(eid, space_of_record(tenant))
     forgotten = 0
     for eid, tenant in list(targets.items())[:limit]:
         if forget_episode(eid, tenant_id=tenant, conn=conn, journal=False, by="ledger").get("ok"):
@@ -3166,6 +3237,36 @@ def enforce_ledger(conn: sqlite3.Connection, *, limit: int = 200) -> dict[str, i
         logger.warning("[forget] the ledger refused %d stored memorie(s), %d fact(s), %d day(s) given to a fact and "
                        "%d active summarie(s): applied", forgotten, facts, len(days), len(summaries))
     return {"memories": forgotten, "facts": facts + len(days), "summaries": len(summaries)}
+
+
+#: Tombstones that are no forget: a retired duplicate (:func:`retire_copy`)
+#: and a retired Knowledge Library copy keep the turn remembered.
+_NOT_A_FORGET = ("duplicate", "knowledge_promotion_retired")
+
+
+def _copies_of_forgotten(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    """``(id, tenant)`` of each memory not forgotten whose :data:`TURN_COPY`
+    turn a forgotten memory of its space and chat holds: the same turn, kept
+    by one copy. Two reads of the few rows that hold a key at all."""
+    held = f"json_valid(metadata_json) AND json_extract(metadata_json, '$.{TURN_COPY}.turn') IS NOT NULL"
+    gone: dict[tuple[str, str], set[str]] = {}
+    for tenant, meta, session in conn.execute(
+            f"SELECT tenant_id, metadata_json, session_id FROM episodes WHERE tier = ? AND {held}",
+            (FORGOTTEN_TIER,)):
+        copy, chat = turn_copy_of(meta)
+        by = (json.loads(meta).get("forgotten") or {}).get("by") if copy else None
+        if copy and str(by or "") not in _NOT_A_FORGET:
+            gone.setdefault((str(tenant), copy), set()).update({str(session or ""), *chat})
+    if not gone:
+        return []
+    out = []
+    for eid, tenant, meta, session in conn.execute(
+            f"SELECT id, tenant_id, metadata_json, session_id FROM episodes WHERE tier != ? AND {held} "
+            "ORDER BY id", (FORGOTTEN_TIER,)):
+        copy, _chat = turn_copy_of(meta)
+        if str(session or "") in gone.get((str(tenant), copy), ()):
+            out.append((str(eid), str(tenant)))
+    return out
 
 
 @install_statements("forget convergence: every space's pending forgets; each row in its own space")
