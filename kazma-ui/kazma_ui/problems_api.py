@@ -51,6 +51,26 @@ def _word_title(problem: dict, lang: str) -> None:
         problem["title"] = t_plural(key, int(problem["count"]), lang)
 
 
+def _word_advisory(problem: dict, lang: str) -> None:
+    """An advisory no release fixes yet (live, 12 Dec 2026: four orjson
+    advisories told the owner to "see the version that fixes it") says so in
+    the page's language: no fixed version released yet, the installed
+    version, what Kazma does meanwhile (``todo``), and that it closes when a
+    fixed version is released and installed (``resolved``). One copy of the
+    words: ``advisory_words``, which Settings -> Packages shows too."""
+    if problem.get("source") != "advisory" or problem.get("fix"):
+        return
+    from kazma_ui.advisory_words import advisory_words
+
+    words = advisory_words({"package": str(problem.get("title") or "").split(":", 1)[0],
+                            "version": problem.get("version"), "fixed": "",
+                            "direct": problem.get("reason") == "no_fix_direct",
+                            "brought_by": problem.get("names") or ()}, lang)
+    problem["todo"] = f"{words['state']} {words['meanwhile']}".strip()
+    problem["resolved"] = words["resolved"]
+    problem["names"] = []  # said in the sentence
+
+
 def create_problems_router() -> APIRouter:
     router = APIRouter()
 
@@ -64,6 +84,7 @@ def create_problems_router() -> APIRouter:
         for problem in data.get("problems") or []:
             _word_reason(problem, lang)
             _word_title(problem, lang)
+            _word_advisory(problem, lang)
         return JSONResponse({"ok": True, **data})
 
     async def _decide(request: Request, problem_id: str, how: str) -> JSONResponse:

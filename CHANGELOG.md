@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Security advisories with no fix yet say so (2026-12-12)
+
+- Four orjson advisories (two of them memory-safety) were on the Dashboard, each saying "Open Settings → Packages to see the version that fixes it". No orjson release fixes them yet, and Settings → Packages listed no advisory at all. Now the Dashboard, Settings → Packages (a new "Security advisories" list), the alert, the daily digest, the security report and the problem report each say "no fixed version released yet", the installed version, and what Kazma does meanwhile: which installed packages bring it in (for orjson: chromadb, langgraph's and langsmith's packages), read from what is installed, in English and Arabic.
+- The day a fixed version is released, the daily check says so in its alert ("a fixed version is released"), and the advisory closes once it is installed, as before.
+
 ## Alerts ride out a short network drop, and a lost one is said (2026-12-12)
 
 - Three drops of a few seconds on 11 Dec lost an ops alert and a start card ("Telegram did not take the alert: URLError"). Every send that carries an alert or a start or stop card (the alerts bot, Kazma's chat bot, the alerts group, and the Telegram, Discord and Slack senders) now tries again when the message certainly never reached the chat app: at most three tries, a few seconds apart. A message that may have arrived (a timeout after it left) is never sent twice.

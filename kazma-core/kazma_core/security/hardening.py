@@ -142,9 +142,9 @@ def _reviewed_note(report: DependencyReport) -> str:
 def _upgrade_note(package: str, fixed_in: str | None, unfixed: int) -> str:
     """``pyjwt 2.13.0 (fixed in 2.15.0)``, saying what an upgrade leaves open."""
     if fixed_in is None:
-        return f"{package} (no fixed release yet)"
+        return f"{package} (no fixed version released yet)"
     if unfixed:
-        return f"{package} (fixed in {fixed_in}; {unfixed} advisory without a fixed release)"
+        return f"{package} (fixed in {fixed_in}; {unfixed} advisory with no fixed version released yet)"
     return f"{package} (fixed in {fixed_in})"
 
 
