@@ -91,7 +91,7 @@ scheduler needs a case there.
   report (§70 (1), S4-01 step 1: the database doors' counts added to `space_doors.json`), forget
   convergence (§15I), memory vector repair, memory recovery,
   retired knowledge promotions and memory turn reconcile (§15F), memory
-  text fill (§15F), memory old file copies (§15I, once per copy), memory mirror sync (§15K), memory graph sync (§15K2), weekly topic summaries (§15J), entity count repair
+  text fill (§15F), memory old file copies (§15I, once per copy), memory old turn damage (§15I, once per memory), memory mirror sync (§15K), memory graph sync (§15K2), weekly topic summaries (§15J), entity count repair
   (§15L) and knowledge vector repair (§24F, last), run by ONE isolated
   runner so a failing sweep never stops the rest -- and is logged at WARNING
   (it was DEBUG: a sweep failing every pass is a feature that is off). A new periodic cleanup is a

@@ -1374,6 +1374,28 @@ def _key_old_file_copies() -> None:
                            or report["waiting"] or any(report["left"].values()))
 
 
+def _repair_old_turn_damage() -> None:
+    # Until turns had ids, a forget named a turn by its number, and the live
+    # writer and turn reconcile numbered one turn two ways (2026-12,
+    # memory/old_turn_damage.py): reconcile wrote forgotten turns back, and
+    # the turns a chat said while kept out; a forget emptied the facts of
+    # another remembered turn of its number. Once per memory: a written-back
+    # copy the ledger or journal proves forgotten is forgotten again
+    # (journaled), unless the chat remembers another turn of its number; the
+    # rest is left and counted, and emptied facts are counted on their turn.
+    # After the old file copies (which decide the turns with a file).
+    from kazma_core.memory.old_turn_damage import run_old_damage_pass
+    from kazma_core.memory.sweep_cursors import idle_skip
+
+    with idle_skip("memory old turn damage") as cursor:
+        if cursor.skip:
+            return
+        report = run_old_damage_pass()
+        cursor.idle = not (report["written_back"] or report["kept_out"] or report["facts_turns"]
+                           or report["kept"] or report["failed"] or report["waiting"]
+                           or any(report["left"].values()))
+
+
 def _sync_memory_mirror() -> None:
     # The Postgres mirror made whole again: every memory and fact it is
     # missing or holds stale is pushed, newest first (live on 2026-09-27: 116
@@ -1636,6 +1658,7 @@ _MAINTENANCE_SWEEPS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("memory turn reconcile", _reconcile_memory_turns),
     ("memory text fill", _fill_cut_memory_text),
     ("memory old file copies", _key_old_file_copies),
+    ("memory old turn damage", _repair_old_turn_damage),
     ("memory mirror sync", _sync_memory_mirror),
     ("memory graph sync", _sync_memory_graph),
     ("memory topic summaries", _queue_topic_summaries),

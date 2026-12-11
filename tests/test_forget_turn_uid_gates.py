@@ -131,9 +131,13 @@ EXEMPT = {
     ("kazma-core/kazma_core/memory/schema_v2.py", "_ledger_keyed_by_turn_uid"): "copies the ledger whole",
 }
 _READER_MODULES = ("kazma-core/kazma_core/", "kazma-ui/kazma_ui/", "kazma-gateway/kazma_gateway/")
-#: Where a forget takes one turn's rows (by number for a row from before ids).
+#: Where a forget takes one turn's rows (by number for a row from before ids),
+#: and the sweep that repairs what the old takes by number left
+#: (``old_turn_damage``: every read of a turn's rows by number keeps to rows
+#: from before ids).
 _TAKE_MODULES = ("kazma-core/kazma_core/memory/forget.py", "kazma-core/kazma_core/memory/changes.py",
-                 "kazma-core/kazma_core/memory/turn_reconcile.py")
+                 "kazma-core/kazma_core/memory/turn_reconcile.py",
+                 "kazma-core/kazma_core/memory/old_turn_damage.py")
 
 
 def _unnamed_takes(source: str, path: str, *, takes: bool = True) -> list[str]:
@@ -181,6 +185,27 @@ def _named(conn, keys, turn):
 '''
     assert _unnamed_takes(planted, "planted") == [
         "planted:refuses_write", "planted:_forget_turn_facts", "planted:enforce_ledger"]
+
+
+def test_the_take_gate_reads_the_old_damage_sweep():
+    """Negative control: the sweep joining the ledger to memories and facts
+    on the number alone -- the old AND on the number, which named another
+    turn of the same number -- is caught; the sweep as it is passes."""
+    rel = "kazma-core/kazma_core/memory/old_turn_damage.py"
+    assert rel in _TAKE_MODULES
+    planted = '''
+def _written_back(conn):
+    return conn.execute("SELECT e.id FROM memory_forgotten f JOIN episodes e ON e.session_id = f.session_key "
+                        "AND e.turn_number = f.turn_number AND e.tier != 'forgotten'").fetchall()
+
+def _emptied(conn, session, turn):
+    return conn.execute("SELECT id FROM beliefs WHERE source_session = ? AND source_turn = ? AND object = ''",
+                        (session, turn)).fetchall()
+'''
+    assert _unnamed_takes(planted, rel) == [f"{rel}:_written_back", f"{rel}:_emptied"]
+    source = (ROOT / rel).read_text(encoding="utf-8")
+    assert _READS_LEDGER.search(source) and _BY_NUMBER.search(source)
+    assert _unnamed_takes(source, rel) == []
 
 
 def test_the_take_gate_still_reads_takes():

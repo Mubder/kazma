@@ -635,7 +635,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     from kazma_core.x_api.filtered_stream import FILTERED_STREAM_KEY
     from kazma_core.documents.config import OCR_ENGINE_KEY
     from kazma_core.lifecycle_notifier import EVENTS_KEY
-    from kazma_core.memory.config import TENANT_MODE_KEY
+    from kazma_core.memory.config import RELEARN_EMPTIED_FACTS_KEY, TENANT_MODE_KEY
     from kazma_core.memory.embedder import API_KEY_ENV_KEY
     from kazma_core.model_details import OVERRIDES_KEY as MODEL_DETAILS_KEY
     from kazma_core.model_details import RETIRED_PRICES_KEY
@@ -665,6 +665,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         FIRE_WITHOUT_HITL_KEY: (_strict_bool, None),
         INSTALL_EDITS_KEY: (_strict_bool, "safety"),
         TENANT_MODE_KEY: (_tenant_mode, "memory"),
+        RELEARN_EMPTIED_FACTS_KEY: (_strict_bool, "memory"),
         TASK_RETENTION_KEY: (_task_retention, "swarm"),
         RETENTION_KEY: (_checkpoint_retention, "system"),
         TURN_TIMEOUT_KEY: (_turn_timeout, "agent"),
