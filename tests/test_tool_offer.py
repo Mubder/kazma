@@ -96,6 +96,53 @@ def test_the_loader_and_the_turns_own_tools_are_core():
         assert family_of(name) is None, name
 
 
+#: The text a turn carries about this turn: the memory block and its rules,
+#: and the per-turn notes. A tool this text tells the model to call must be
+#: offered on every call, or the model is told to use a tool it was not given
+#: (the combined check of 11 Dec: ``memory_list`` sat in the memory-admin
+#: family while the memory block names it on list questions). The base
+#: prompt's product description names held-back tools on purpose: it tells
+#: what Kazma can do, and ``use_tools`` loads them.
+_TURN_TEXT_MODULES = (
+    "kazma-core/kazma_core/memory/recall.py",
+    "kazma-core/kazma_core/turn_notes.py",
+)
+
+
+def _string_constants(path: str) -> list[str]:
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    tree = ast.parse((root / path).read_text(encoding="utf-8"))
+    return [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+
+
+def held_back_tools_the_turn_names(registered: set[str], strings: list[str], family_of_fn) -> list[str]:
+    import re
+
+    named = {w for s in strings for w in re.findall(r"\b[a-z][a-z0-9_]{2,}\b", s) if w in registered}
+    return sorted(n for n in named if family_of_fn(n) is not None)
+
+
+def test_every_tool_the_turn_text_names_is_offered_on_every_call():
+    registered = _names(_registry().get_tool_definitions())
+    strings = [s for p in _TURN_TEXT_MODULES for s in _string_constants(p)]
+    for must in ("memory_read", "memory_list", "memory_search"):
+        assert any(must in s for s in strings), f"the reader no longer sees {must} in the turn text"
+    assert held_back_tools_the_turn_names(registered, strings, family_of) == []
+
+
+def test_negative_control_a_named_tool_held_in_a_family_is_caught():
+    planted = {"memory_list": "memory_admin"}
+    found = held_back_tools_the_turn_names(
+        {"memory_list", "memory_read"},
+        ['A memory that ends with "not shown: memory_read(...)"; memory_list lists the rest.'],
+        planted.get,
+    )
+    assert found == ["memory_list"]
+
+
 def test_the_loader_names_every_family():
     from kazma_core.agent.tool_offer import loader_description
 

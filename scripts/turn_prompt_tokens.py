@@ -243,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     # The report prints Arabic questions: a cp1252 console would raise.
     if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     _isolate(skills=not args.no_skills)
     for pkg in ("kazma-core", "kazma-skills", "kazma-gateway", "kazma-ui"):

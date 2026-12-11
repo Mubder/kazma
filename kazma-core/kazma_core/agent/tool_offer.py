@@ -189,7 +189,7 @@ FAMILIES: dict[str, ToolFamily] = {f.key: f for f in (
         "إدارة الذاكرة: عرض ما تتذكره كاظمه وتصحيحه ونسيانه ودمجه وربطه",
         ("memory_admin", "memory_forget_mentions", "memory_invalidate", "memory_delete_entity",
          "memory_link_entities", "memory_merge_entities", "memory_purge_empty_entities",
-         "memory_list_entities", "memory_list_beliefs", "memory_list"),
+         "memory_list_entities", "memory_list_beliefs"),
         (r"forget\w*", r"memor\w*", r"remember\w*", r"what\s+do\s+you\s+know", r"entit\w*", r"facts?",
          r"wrong\s+about\s+me", r"about\s+me"),
         ("انس", "انسى", "تنسى", "ذاكرة", "ذاكرتك", "تتذكر", "تعرف عني", "معلومات عني", "احذف"),
