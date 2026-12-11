@@ -207,7 +207,7 @@ def is_steer_note(text: object) -> bool:
     return str(text or "").startswith(STEER_PREFIXES)
 
 
-def steer_words(note: str) -> str:
+def _steer_words(note: str) -> str:
     """The user's own words of a steer note, without its framing."""
     head, sep, rest = str(note or "").partition(_PARAGRAPH)
     return rest.strip() if sep and is_steer_note(head) else str(note or "").strip()
@@ -251,7 +251,7 @@ def steer_row_words(message: object) -> str:
     for label in WEB_STEER_LABELS:
         if text.startswith(label):
             return text[len(label):].strip()
-    return steer_words(text)
+    return _steer_words(text)
 
 
 def turn_forms(question: str, steers: list[object]) -> tuple[str, ...]:

@@ -111,6 +111,9 @@ of the read level shown to a later turn reads as a page in its history: it
 does not stamp that turn. Every writer is declared in `NOTE_WRITERS`
 (`tests/test_outside_notes.py`). Facts filed before the fix:
 `scripts/memory_relabel_provenance.py --outside` (`memory/outside_relabel.py`;
-the live run is the owner's). The deep pass's prompt and message are
+the live run is the owner's). Turn reconcile's copies of a stored file turn
+written before 2026-12-09 had no stamp at all; the "memory old file copies"
+sweep stamps them where the stored turn proves the file and relabels their
+facts through the same decision (`relabel_turn_facts`, §15 I). The deep pass's prompt and message are
 unchanged (the benchmark's recordings stay valid). A new fact writer is
 declared in `tests/test_memory_outside_source.py` `FACT_WRITERS`.

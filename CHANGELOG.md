@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Memory: old memories of a turn with a file say it read a file (2026-12-11)
+
+- Before 9 December, when turn reconcile wrote a turn whose message carried a file ("[Attached file: cv.txt]", an upload's or a chat app's attachment line), it did not mark the memory as having read a file, so the facts read from that turn were filed as things the user said about themselves.
+- The "memory old file copies" sweep now marks each such memory where the stored chat proves the file (the same message, at the same place and time) and relabels its facts as read from outside text, through the same rule the owner's relabel script uses. What the user typed themselves stays theirs, and each change is written to the memory audit log. A memory whose chat is gone or no longer holds that message is left as it is and counted.
+
 ## Memory: an old steered turn's copies are one turn to forget (2026-12-11)
 
 - A turn steered mid-way before turns had ids was remembered more than once: the live copy held the question with the steer's words (or, before 1 December, the steer note itself), turn reconcile kept the question alone, and in chat apps it also kept the steer as a turn of its own with the final answer. Their questions differ, so forgetting one left the others recallable.

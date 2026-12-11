@@ -84,7 +84,8 @@ from kazma_core.spaces.scope import space_of_record
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["CANDIDATE_SQL", "MARK_KEY", "SWEEP_VERSION", "file_copy_counts", "run_file_copy_pass"]
+__all__ = ["CANDIDATE_SQL", "MARK_KEY", "STAMP_KEY", "STAMP_SQL", "SWEEP_VERSION", "file_copy_counts",
+           "run_file_copy_pass"]
 
 SWEEP_VERSION = 1
 #: The metadata key a copy this pass decided on is marked with:
@@ -133,6 +134,24 @@ CANDIDATE_SQL = (
     f"OR ({_SOURCE_SQL} = 'turn_reconcile' AND COALESCE(assistant_text, '') = ''))"
 )
 _PAGE = 50
+
+#: The metadata key a reconcile copy of a file turn is marked with once its
+#: missing ``file`` stamp is decided: ``{"version", "state", "facts", "reason",
+#: "at"}``; state ``stamped`` (``facts``: how many of its facts were
+#: relabelled) or ``left`` (with its reason).
+STAMP_KEY = "file_stamp"
+#: Turn reconcile's copies of a stored message that carried a file, written
+#: before it stamped them (2026-12-09): no ``file`` in their outside stamp,
+#: so their facts were filed as the user's own statements.
+STAMP_SQL = (
+    "substr(id, 1, 2) = 'e_' AND tier != 'forgotten' AND COALESCE(user_text, '') != '' "
+    f"AND {_SOURCE_SQL} = 'turn_reconcile' AND {_NO_UID_SQL} "
+    "AND instr(user_text, '<kazma:data') = 0 "
+    "AND (instr(user_text, '[Attached') > 0 OR instr(user_text, '[Full document at') > 0) "
+    f"AND COALESCE(json_extract({_META}, '$.{STAMP_KEY}.version'), 0) < 1 "
+    f"AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_type({_META}, '$.outside') = 'array' "
+    f"THEN json_extract({_META}, '$.outside') ELSE '[]' END) WHERE value = 'file')"
+)
 
 
 @dataclass(frozen=True)
@@ -611,7 +630,8 @@ def run_file_copy_pass(*, time_budget_s: float = 60.0) -> dict[str, Any]:
     from kazma_core.paths import primary_memory_db
 
     report: dict[str, Any] = {"linked": 0, "turns_linked": 0, "purged": 0, "single": 0, "changed": 0,
-                              "waiting": 0, "unrelated": 0, "left": {}}
+                              "waiting": 0, "unrelated": 0, "left": {}, "stamped": 0, "facts_relabelled": 0,
+                              "relabelled_ids": [], "stamp_left": 0, "stamp_left_ids": []}
     db = primary_memory_db()
     if not db or not os.path.isfile(db):
         return report
@@ -635,12 +655,21 @@ def run_file_copy_pass(*, time_budget_s: float = 60.0) -> dict[str, Any]:
                 if time.monotonic() >= deadline:
                     break
                 seen |= _sweep_chat(conn, _memory(row), report)
+        if time.monotonic() < deadline:
+            _stamp_file_copies(conn, report, deadline)
     except sqlite3.OperationalError as exc:
         if "no such" not in str(exc).lower():
             raise  # locked or busy: the maintenance runner counts and reports it (Memory audit M20)
         logger.debug("[file_turn_copies] memory database not ready", exc_info=True)
     finally:
         conn.close()
+    if report["stamped"] or report["stamp_left"]:
+        logger.log(logging.WARNING if report["facts_relabelled"] else logging.INFO,
+                   "[memory] old file copies: %d reconcile copie(s) of a turn with a file stamped as one, %d of "
+                   "their fact(s) relabelled as read from outside text (%s), %d left unstamped (the stored turn "
+                   "does not prove it: %s)", report["stamped"], report["facts_relabelled"],
+                   ", ".join(report["relabelled_ids"][:20]) or "none", report["stamp_left"],
+                   ", ".join(report["stamp_left_ids"][:20]) or "none")
     left = sum(report["left"].values())
     if report["purged"] or report["linked"] or left or report["unrelated"]:
         logger.log(logging.WARNING if report["purged"] else logging.INFO,
@@ -651,6 +680,101 @@ def run_file_copy_pass(*, time_budget_s: float = 60.0) -> dict[str, Any]:
                    ", ".join(f"{k}: {v}" for k, v in sorted(report["left"].items())) or "none", report["single"],
                    report["unrelated"])
     return report
+
+
+def _stamp_file_copies(conn: sqlite3.Connection, report: dict[str, Any], deadline: float) -> None:
+    """Stamp ``file`` on turn reconcile's copies of a stored message that
+    carried a file, written before reconcile stamped them, and relabel their
+    facts as read from outside text where the user's own words do not hold
+    them (``outside_relabel.relabel_turn_facts``) -- what the stored turn
+    proves: the same message, at the copy's number and time, holding a file's
+    stub. A copy whose chat is gone or no longer holds that message is left,
+    marked, and counted. Each copy is decided once."""
+    after = ""
+    while time.monotonic() < deadline:
+        rows = conn.execute(
+            "SELECT id, tenant_id, session_id, turn_number, user_text, assistant_text, tier, created_at, "
+            f"metadata_json FROM episodes WHERE {STAMP_SQL} AND id > ? ORDER BY id LIMIT ?", (after, _PAGE)).fetchall()
+        if not rows:
+            return
+        for row in rows:
+            after = str(row["id"])
+            if time.monotonic() >= deadline:
+                return
+            _stamp_one(conn, _memory(row), report)
+
+
+def _stamp_one(conn: sqlite3.Connection, copy: _Memory, report: dict[str, Any]) -> None:
+    from kazma_core.memory.chat_history import conversations_for
+    from kazma_core.memory.own_words import holds_file_stub
+    from kazma_core.memory.schema_v2 import ensure_ops_schema
+
+    owner = space_of_record(copy.tenant)
+    try:
+        conversations = conversations_for(copy.session, strict=True, tenant_id=owner)
+    except STORE_ERRORS:
+        report["waiting"] += 1  # never a verdict without the stored chat
+        return
+    turns = _stored_turns(conversations)
+    proven = any(t.index == copy.turn and t.when is not None and abs(t.when - copy.created_at) < 1e-3
+                 and t.question == copy.text and holds_file_stub(t.question) and "<kazma:data" not in t.question
+                 for t in turns)
+    if not proven:
+        if _stamp(conn, copy, {"state": "left", "reason": "chat_not_stored" if not conversations else
+                               "no_stored_turn"}, add_file=False):
+            report["stamp_left"] += 1
+            report["stamp_left_ids"].append(copy.id)
+        return
+    if not _stamp(conn, copy, {"state": "stamped"}, add_file=True):
+        report["changed"] += 1
+        return
+    report["stamped"] += 1
+    from kazma_core.memory.outside_relabel import relabel_turn_facts
+    from kazma_core.paths import memory_ops_db
+
+    ops = sqlite3.connect(memory_ops_db(), timeout=15)
+    try:
+        ensure_ops_schema(ops)
+        out = relabel_turn_facts(conn, ops, tenant=copy.tenant, session=copy.session, turn=copy.turn,
+                                 at=copy.created_at, user_text=copy.raw, actor="maintenance:memory old file copies",
+                                 reason="its turn carried a file: a reconcile copy written before the file stamp")
+    finally:
+        ops.close()
+    if out["relabelled"]:
+        with _write(conn):
+            conn.execute(f"UPDATE episodes SET metadata_json = json_set({_META}, '$.{STAMP_KEY}.facts', ?) "
+                         "WHERE id = ? AND tenant_id IS ?", (out["relabelled"], copy.id, copy.tenant))
+            conn.commit()
+        from kazma_core.memory.state_backend import remirror_belief_by_id
+
+        for bid in out["ids"]:
+            remirror_belief_by_id(conn, bid)
+    report["facts_relabelled"] += out["relabelled"]
+    report["relabelled_ids"].extend(out["ids"])
+
+
+def _stamp(conn: sqlite3.Connection, copy: _Memory, mark: dict[str, Any], *, add_file: bool) -> bool:
+    """Mark the copy's verdict, and with *add_file* add ``file`` to its
+    outside stamp, in one write: a copy forgotten or changed meanwhile is
+    left for the next pass."""
+    stamp = json.dumps({"version": 1, **mark, "at": round(time.time(), 3)})
+    outside = "json_set(json_set({m}, '$.{k}', json(?)), '$.outside', json(?))"
+    with _write(conn):
+        meta = _meta(conn.execute("SELECT metadata_json FROM episodes WHERE id = ? AND tenant_id IS ?",
+                                  (copy.id, copy.tenant)).fetchone()[0])
+        kinds = sorted({*(str(k) for k in (meta.get("outside") or []) if k), "file"})
+        if add_file:
+            done = conn.execute(
+                f"UPDATE episodes SET metadata_json = {outside.format(m=_META, k=STAMP_KEY)} "
+                "WHERE id = ? AND tenant_id IS ? AND tier != ? AND user_text = ?",
+                (stamp, json.dumps(kinds), copy.id, copy.tenant, FORGOTTEN_TIER, copy.raw)).rowcount
+        else:
+            done = conn.execute(
+                f"UPDATE episodes SET metadata_json = json_set({_META}, '$.{STAMP_KEY}', json(?)) "
+                "WHERE id = ? AND tenant_id IS ? AND tier != ? AND user_text = ?",
+                (stamp, copy.id, copy.tenant, FORGOTTEN_TIER, copy.raw)).rowcount
+        conn.commit()
+    return done == 1
 
 
 def file_copy_counts(conn: sqlite3.Connection) -> dict[str, int]:
@@ -664,4 +788,13 @@ def file_copy_counts(conn: sqlite3.Connection) -> dict[str, int]:
         name = f"left:{reason}" if state == "left" and reason else str(state)
         out[name] = out.get(name, 0) + int(n)
     out["waiting"] = int(conn.execute(f"SELECT COUNT(*) FROM episodes WHERE {CANDIDATE_SQL}").fetchone()[0])
+    # The file stamps decided on reconcile's copies, and their facts relabelled.
+    for state, reason, n, facts in conn.execute(
+            f"SELECT json_extract({_META}, '$.{STAMP_KEY}.state'), json_extract({_META}, '$.{STAMP_KEY}.reason'), "
+            f"COUNT(*), SUM(COALESCE(json_extract({_META}, '$.{STAMP_KEY}.facts'), 0)) FROM episodes "
+            f"WHERE json_extract({_META}, '$.{STAMP_KEY}.state') IS NOT NULL GROUP BY 1, 2"):
+        name = f"stamp_left:{reason}" if state == "left" else "stamped"
+        out[name] = out.get(name, 0) + int(n)
+        out["facts_relabelled"] = out.get("facts_relabelled", 0) + int(facts or 0)
+    out["stamp_waiting"] = int(conn.execute(f"SELECT COUNT(*) FROM episodes WHERE {STAMP_SQL}").fetchone()[0])
     return out

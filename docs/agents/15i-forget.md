@@ -579,6 +579,19 @@ has decided otherwise, and every path that rebuilds memory must respect it.
     verdicts follow (keyed, forgotten when the records show it, single,
     left). A copy with no answer of a turn neither carried a file nor
     steered is marked `unrelated`, once.
+  - **a reconcile copy of a file turn written before its stamp is stamped**
+    (2026-12; `STAMP_SQL`, `file_stamp`): turn reconcile stamped a stored
+    file turn `file` only from 2026-12-09, so the facts its passes read
+    were filed as the user's own. Where the stored turn proves it (the same
+    message at the copy's number and time, holding a file's stub and no
+    fence) the pass adds `file` to the copy's stamp and relabels its facts
+    -- current, filed under its session and number, stated at its time, no
+    id -- through `outside_relabel.relabel_turn_facts`, the one decision the
+    owner's relabel script also asks (`_from_outside`: the user's own typed
+    words keep theirs), one audit row each, the mirror told after. A copy
+    whose chat is gone or no longer holds it is left (`file_stamp` left,
+    with its reason) and counted; each copy once (`file_copy_counts`:
+    `stamped`, `facts_relabelled`, `stamp_left:<reason>`, `stamp_waiting`).
   No embedding (no text changes); the chat store and the journal are read
   before the write, the mirror told after it (§15 D2). Gates:
   `tests/test_old_file_turn_copies.py` (EN/AR names and contents: keyed
