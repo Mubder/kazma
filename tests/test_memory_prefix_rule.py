@@ -44,6 +44,9 @@ _M = "kazma-core/kazma_core/memory/"
 SHARED = {
     (_M + "query_terms.py", "_asked_forms"),
     (_M + "query_terms.py", "proclitic"),
+    # The closed lists' reader (time, count, follow-up, small-talk words,
+    # 2026-12): a bare preposition by the one rule.
+    (_M + "query_terms.py", "closed_word"),
     (_M + "outside_source.py", "_word_forms"),
 }
 

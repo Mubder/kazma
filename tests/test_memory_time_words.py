@@ -695,7 +695,7 @@ def _finditer_receivers(fn: ast.FunctionDef) -> list[str]:
     return found
 
 
-_WHEN_SAID_READERS = ["_RELATIVE_EN", "_AR_RELATIVE", "_AGO_EN", "_AR_AGO"]
+_WHEN_SAID_READERS = ["_RELATIVE_EN", "_AR_RELATIVE", "_AGO_EN", "_AR_AGO", "_AR_AGO_SINCE"]
 
 
 def test_when_said_readers_run_before_a_counted_stretch():
