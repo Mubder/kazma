@@ -22,8 +22,8 @@ import pytest
 from kazma_core.agent.steer import hard_steer_note, soft_steer_note
 from kazma_core.memory import forget
 
-from tests._memory_plant import open_mem
 from tests._keyword_gate import ROOT, product_sources
+from tests._memory_plant import open_mem
 
 LANGS = ["en", "ar"]
 #: (question, steer, final answer, a word the steer alone holds, a word the answer alone holds)

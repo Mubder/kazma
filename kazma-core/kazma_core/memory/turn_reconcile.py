@@ -75,7 +75,8 @@ from kazma_core.spaces.row_work import install_statements
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["STATE_KEY", "read_state", "reconcile_chat", "run_turn_reconcile_pass"]
+__all__ = ["STATE_KEY", "read_state", "reconcile_chat", "run_turn_reconcile_pass", "stored_steers",
+           "stored_turns"]
 
 #: ConfigStore key: the last pass's report (memory health shows it). The
 #: cursors are in the memory database (:func:`read_state`).
@@ -180,6 +181,30 @@ def stored_turns(messages: list[Any]) -> list[tuple[int, str, float | None, str]
     of a chat whose past is forgotten)."""
     return [(index, question, when, uid)
             for index, question, _answer, when, _author, _outside, uid in _turns(messages)]
+
+
+def stored_steers(messages: list[Any]) -> dict[int, list[tuple[int, str, float | None, str]]]:
+    """``turn index -> [(steer index, the steer's words, when, its row's
+    text)]``: the steers a stored chat holds of each turn, numbered as the
+    stored chat numbers its rows (:func:`_read_turns`; before 2026-12 turn
+    reconcile wrote each as a turn of its own, at that number and time).
+    ``memory.file_turn_copies`` ties a steered turn's old copies by them."""
+    from kazma_core.agent.steer import is_steer_row, opens_turn, row_role_and_text, steer_row_words
+    from kazma_core.memory.chat_history import normalize_message
+
+    out: dict[int, list[tuple[int, str, float | None, str]]] = {}
+    index = number = 0
+    for row in messages or []:
+        msg = normalize_message(row)
+        if is_steer_row(msg):
+            index += 1
+            if number:
+                out.setdefault(number, []).append(
+                    (index, steer_row_words(msg), epoch_of(msg.get("ts")), row_role_and_text(msg)[1]))
+        elif opens_turn(msg):
+            index += 1
+            number = index
+    return out
 
 
 def _held_uids(conn: sqlite3.Connection, tenant: str, keys: list[str]) -> set[str]:

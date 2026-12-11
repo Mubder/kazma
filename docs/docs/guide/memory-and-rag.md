@@ -604,6 +604,9 @@ You decide what Kazma keeps:
   to one message for certain (the chat was deleted or edited, the same
   message and file were sent twice) is left as it is, and the sweep's log
   counts it with the reason; forget it from the Memory page like any other.
+  A turn you steered while it ran (`/steer`) was remembered the same way --
+  the question with your steer, the question alone, and in a chat app the
+  steer on its own -- and the same sweep ties those copies together.
 - **What older forgets missed, before December 2026.** Until every turn had
   its own id, a turn was named by its place in the chat, and the chat could
   count one turn two ways (after a long chat was trimmed, a "continue", or a

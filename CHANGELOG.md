@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Memory: an old steered turn's copies are one turn to forget (2026-12-11)
+
+- A turn steered mid-way before turns had ids was remembered more than once: the live copy held the question with the steer's words (or, before 1 December, the steer note itself), turn reconcile kept the question alone, and in chat apps it also kept the steer as a turn of its own with the final answer. Their questions differ, so forgetting one left the others recallable.
+- The one-time "memory old file copies" sweep now ties these copies to the stored turn their steer belongs to, as it does the two copies of an old turn with a file: they get one key, so forgetting any of them forgets them all, and copies of a turn the forget records already show forgotten are forgotten now. A reconcile copy with no answer whose turn was neither steered nor carried a file is marked once and left as it is.
+
 ## Memory: a steer is part of the turn it steers (2026-12-11)
 
 - A steer sent while a turn runs is stored as a message of its own: a chat app keeps Kazma's steer note, the web chat its "/steer ..." line. Turn reconcile treated it as a turn of its own, so in chat apps it wrote the steer's words and the turn's final answer to memory with no turn id, and forgetting the steered turn left that copy behind. The past chats search could also show a forgotten steered turn's final answer, and a turn forgotten before turns had ids could be written back from the chat's history.

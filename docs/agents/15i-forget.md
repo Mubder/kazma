@@ -567,6 +567,18 @@ has decided otherwise, and every path that rebuilds memory must respect it.
     forgotten under its fenced text's hash, which no stored message names).
     Nothing else changes; a marked copy is never read again, and a restored
     older memory, holding no marks, is swept again.
+  - **a steered turn from before ids is one such turn too** (2026-12): its
+    live copy held the question with the steers' words (since 2026-12-01) or
+    a steer's note (its question before), reconcile's the question alone (no
+    answer: the stored steer closed it) and, in a chat app, the steer read as
+    a turn of its own (its words and the final answer, at the steer's number
+    and time). Candidates add a question that is a steer's note and a
+    reconcile copy with no answer; each is tied to the stored turn its steers
+    belong to (`turn_reconcile.stored_steers`, `steer.turn_forms`), a forget
+    of any of its forms or of a steer's copy names the turn, and the same
+    verdicts follow (keyed, forgotten when the records show it, single,
+    left). A copy with no answer of a turn neither carried a file nor
+    steered is marked `unrelated`, once.
   No embedding (no text changes); the chat store and the journal are read
   before the write, the mirror told after it (§15 D2). Gates:
   `tests/test_old_file_turn_copies.py` (EN/AR names and contents: keyed
@@ -575,6 +587,10 @@ has decided otherwise, and every path that rebuilds memory must respect it.
   each unmatched case left, nothing deleted; a second run changes nothing;
   the restore; a chat deleted after the pass; the key kept to its chat;
   no write lock across the mirror call, with the probe's
+  control), `tests/test_old_steered_turn_copies.py` (EN/AR, chat app and
+  web, both old shapes: keyed and one forget takes all; the pass over a turn
+  already forgotten through its live copy or a steer's copy; an unsteered
+  copy with no answer decided once; a second run; the gap as the negative
   control), `tests/test_file_turn_copy_writers.py` (every writer of a
   turn's memory hands it the turn's id, every other episode insert is
   declared; the writers as they were before ids, and a planted insert, as

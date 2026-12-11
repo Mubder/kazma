@@ -51,6 +51,14 @@ copies") does once what forget could not:
   changes nothing, and a pass cut by its budget goes on where it stopped. A
   restored older memory holds no marks, and is swept again.
 
+**A steered turn** (2026-12) was kept the same way: its live copy held the
+question with the steers' words (or, before 2026-12-01, a steer's note),
+reconcile's the question alone (with no answer: the stored steer closed the
+turn there), and in a chat app reconcile's copy of the steer read as a turn
+of its own (``turn_reconcile.stored_steers``). Those copies are tied to the
+stored turn their steers belong to, by the turn's forms
+(``agent.steer.turn_forms``), and decided as above.
+
 No embedding: no text changes. The chat store and the journal are read
 before the write; the Postgres mirror is told after the commit (§15 D2).
 """
@@ -80,8 +88,9 @@ __all__ = ["CANDIDATE_SQL", "MARK_KEY", "SWEEP_VERSION", "file_copy_counts", "ru
 
 SWEEP_VERSION = 1
 #: The metadata key a copy this pass decided on is marked with:
-#: ``{"version", "state", "reason", "at"}``; state ``linked``, ``single`` or
-#: ``left`` (a purged copy is a tombstone, which keeps no mark).
+#: ``{"version", "state", "reason", "at"}``; state ``linked``, ``single``,
+#: ``left`` or ``unrelated`` (a copy with no answer of a turn neither steered
+#: nor carrying a file); a purged copy is a tombstone, which keeps no mark.
 MARK_KEY = "file_copy"
 
 #: What marks a message as carrying a file: a data fence, or an attachment
@@ -107,14 +116,21 @@ _UNMARKED_SQL = f"COALESCE(json_extract({_META}, '$.{MARK_KEY}.version'), 0) < {
 _NO_COPY_KEY_SQL = f"COALESCE(json_extract({_META}, '$.{TURN_COPY}.turn'), '') = ''"
 _SOURCE_SQL = f"COALESCE(json_extract({_META}, '$.source'), '')"
 
+#: What marks a copy of a steered turn (2026-12): the live writer's
+#: question before 2026-12-01 was the steer's note (``agent.steer``).
+_STEER_MARKS = ("[KAZMA STEER] ", "[KAZMA STEER!] ")
 #: A copy this pass has still to decide on: a turn's memory, not forgotten,
-#: with no turn id, no key and no mark, whose question carries a file.
+#: with no turn id, no key and no mark, whose question carries a file -- or
+#: that may be a steered turn's copy: a steer's note, or turn reconcile's copy
+#: with no answer (a steer stored before the answer closed the turn there).
 CANDIDATE_SQL = (
     "substr(id, 1, 2) = 'e_' AND tier != 'forgotten' AND COALESCE(user_text, '') != '' "
     "AND session_id != 'memory_store' AND session_id NOT LIKE 'swarm:%' "
     f"AND {_NO_UID_SQL} AND {_NO_COPY_KEY_SQL} AND {_UNMARKED_SQL} "
     f"AND {_SOURCE_SQL} NOT IN ({', '.join(repr(s) for s in _NOT_A_TURN)}) "
-    f"AND ({' OR '.join(f'instr(user_text, {m!r}) > 0' for m in _FILE_MARKS)})"
+    f"AND ({' OR '.join(f'instr(user_text, {m!r}) > 0' for m in _FILE_MARKS)} "
+    f"OR {' OR '.join(f'instr(user_text, {m!r}) = 1' for m in _STEER_MARKS)} "
+    f"OR ({_SOURCE_SQL} = 'turn_reconcile' AND COALESCE(assistant_text, '') = ''))"
 )
 _PAGE = 50
 
@@ -137,6 +153,15 @@ class _Memory:
     uid: str
     copy: str
     marked: bool
+    #: Its answer is not empty.
+    answered: bool = True
+
+    def candidate(self) -> bool:
+        """Whether this pass decides on it (:data:`CANDIDATE_SQL`): a
+        question with a file, or a steered turn's possible copy."""
+        return (not self.marked and not self.copy
+                and (any(x in self.text for x in _FILE_MARKS) or self.text.startswith(_STEER_MARKS)
+                     or (self.source == _RECONCILE and not self.answered)))
 
 
 @dataclass(frozen=True)
@@ -147,6 +172,12 @@ class _Turn:
     question: str
     when: float | None
     uid: str
+    #: Every question a memory of the turn may hold (``steer.turn_forms``):
+    #: the question alone for a turn with no steer.
+    forms: tuple[str, ...] = ()
+    #: Its steers: ``(steer index, words, when, the row's text)``
+    #: (``turn_reconcile.stored_steers``).
+    steers: tuple[tuple[int, str, float | None, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -189,6 +220,7 @@ def _memory(row: Any) -> _Memory:
         forgotten=row["tier"] == FORGOTTEN_TIER, by=str(forgotten.get("by") or ""),
         uid=str(meta.get(TURN_UID) or ""), copy=turn_copy_of(meta)[0],
         marked=isinstance(meta.get(MARK_KEY), dict),
+        answered=bool(str(row["assistant_text"] or "").strip()),
     )
 
 
@@ -197,6 +229,10 @@ def _memory(row: Any) -> _Memory:
 #: out (the web's text file, a chat app's document); the message, then only
 #: what the model's message adds (a web upload's lines).
 _EXACT, _UNFENCED, _FOLLOWED = 0, 1, 2
+#: A steered turn's copy (2026-12): the live writer's question with the
+#: steers' words or a steer's note, or reconcile's copy of a steer read as a
+#: turn of its own (its words, at the steer row's number and time).
+_STEERED = 3
 
 
 def _holds(text: str, question: str) -> int | None:
@@ -222,14 +258,29 @@ def _file_form(text: str, question: str) -> bool:
     return _holds(text, question) in (_UNFENCED, _FOLLOWED)
 
 
+def _steered(memory: _Memory, turn: _Turn) -> bool:
+    """Whether *memory* is a copy of the steered *turn* other than its
+    question alone: the live writer's (a form of the question with its
+    steers, never reconcile's), or reconcile's copy of one of its steers read
+    as a turn (the steer's words at its number and time)."""
+    if not turn.steers:
+        return False
+    if memory.source != _RECONCILE:
+        return memory.text in turn.forms[1:]
+    return any(memory.text == words and memory.turn == index and when is not None
+               and abs(memory.created_at - when) < 1e-3 for index, words, when, _row in turn.steers)
+
+
 def _ties(memory: _Memory, turns: list[_Turn]) -> list[_Turn]:
     """The stored turns *memory* is a copy of, by its text, at the closest
     way any holds it: exactly the stored message, or -- a live copy -- the
-    message with its file."""
+    message with its file, or a steered turn's other copies."""
     ranked: dict[int, list[_Turn]] = {}
     for t in turns:
         how = _holds(memory.text, t.question)
-        if how is not None and (how == _EXACT or memory.source != _RECONCILE):
+        if how is None and _steered(memory, t):
+            how = _STEERED
+        if how is not None and (how in (_EXACT, _STEERED) or memory.source != _RECONCILE):
             ranked.setdefault(how, []).append(t)
     found = ranked[min(ranked)] if ranked else []
     if len(found) > 1 and memory.source == _RECONCILE:
@@ -241,28 +292,35 @@ def _ties(memory: _Memory, turns: list[_Turn]) -> list[_Turn]:
 
 
 def _is_file_turn(turn: _Turn, copies: list[_Memory]) -> bool:
+    """Whether the turn is one memory kept twice: it carried a file, or a
+    steer and one of its copies is a steered form."""
     from kazma_core.memory.own_words import holds_file_stub
 
     return holds_file_stub(turn.question) or "<kazma:data" in turn.question or any(
-        _file_form(m.text, turn.question) for m in copies)
+        _file_form(m.text, turn.question) or _steered(m, turn) for m in copies)
 
 
 def _stored_turns(conversations: list[dict[str, Any]]) -> list[_Turn]:
     """Every turn of every stored copy of the chat, each ``(index,
     question)`` once (the primary store's row and a spooled copy hold the
     same turns)."""
-    from kazma_core.memory.turn_reconcile import stored_turns
+    from kazma_core.agent.steer import turn_forms
+    from kazma_core.memory.turn_reconcile import stored_steers, stored_turns
 
     seen: dict[tuple[int, str], _Turn] = {}
     for conv in conversations:
-        for index, question, when, uid in stored_turns(conv.get("messages") or []):
+        messages = conv.get("messages") or []
+        steered = stored_steers(messages)
+        for index, question, when, uid in stored_turns(messages):
             question = str(question or "").strip()
             if not question:
                 continue
             held = seen.get((int(index), question))
+            steers = tuple(steered.get(int(index)) or ()) or (held.steers if held else ())
+            forms = turn_forms(question, [{"role": "user", "content": row} for _i, _w, _t, row in steers])
             seen[(int(index), question)] = _Turn(
                 int(index), question, held.when if held and held.when is not None else when,
-                held.uid if held and held.uid else str(uid or ""))
+                held.uid if held and held.uid else str(uid or ""), forms, steers)
     return sorted(seen.values(), key=lambda t: (t.index, t.question))
 
 
@@ -316,8 +374,10 @@ class _Chat:
         return not any(t is not turn and own.intersection(question_shas(t.question)) for t in self.turns)
 
     def _next_when(self, turn: _Turn) -> float | None:
-        later = [t.when for t in self.turns if t.index == turn.index + 1 and t.when is not None]
-        return min(later) if later else None
+        """When the next stored turn with a time was asked: a steer or a slash
+        command is no turn of its own, and leaves a gap in the numbers."""
+        later = [t for t in self.turns if t.index > turn.index and t.when is not None]
+        return min(later, key=lambda t: t.index).when if later else None
 
     def forgotten(self, turn: _Turn, copies: list[_Memory], *, unproven: list[_Forget]) -> bool:
         """Whether the user forgot *turn*: a forget after it was said that
@@ -330,7 +390,10 @@ class _Chat:
 
         ids = {m.id for m in copies}
         files = {question_shas(m.raw)[-1] for m in copies if _file_form(m.text, turn.question)}
-        own = set(question_shas(turn.question))
+        # A steered turn's copies hold its other forms, and reconcile's copy
+        # of a steer its words: a forget of any of them named the turn.
+        names = [*(turn.forms or (turn.question,)), *(words for _i, words, _w, _r in turn.steers)]
+        own = {sha for name in names for sha in question_shas(name)}
         for f in self.forgets:
             if turn.when is not None and f.at < turn.when:
                 continue  # forgotten before the turn was said: another turn's
@@ -357,7 +420,11 @@ class _Chat:
         if tomb.uid:
             return False  # a turn with an id is another turn
         if tomb.source == _RECONCILE:
-            return tomb.turn == turn.index and (turn.when is None or abs(tomb.created_at - turn.when) < 1e-3)
+            # Its question, at the turn's number and time; or one of its
+            # steers, read as a turn of its own at that steer's.
+            return (tomb.turn == turn.index and (turn.when is None or abs(tomb.created_at - turn.when) < 1e-3)) or any(
+                tomb.turn == index and when is not None and abs(tomb.created_at - when) < 1e-3
+                for index, _words, when, _row in turn.steers)
         if turn.when is None or not self.alone(turn):
             return False
         end = self.next_when.get(turn.index)
@@ -438,7 +505,7 @@ def _purge(memories: list[_Memory], owner: str) -> int:
 def _chat_memories(conn: sqlite3.Connection, tenant: Any, keys: list[str]) -> list[_Memory]:
     marks = ",".join("?" for _ in keys)
     return [_memory(r) for r in conn.execute(
-        "SELECT id, tenant_id, session_id, turn_number, user_text, tier, created_at, metadata_json "
+        "SELECT id, tenant_id, session_id, turn_number, user_text, assistant_text, tier, created_at, metadata_json "
         f"FROM episodes WHERE tenant_id IS ? AND session_id IN ({marks}) AND substr(id, 1, 2) = 'e_' "
         f"AND {_SOURCE_SQL} NOT IN ({', '.join('?' for _ in _NOT_A_TURN)}) ORDER BY id",
         (tenant, *keys, *_NOT_A_TURN)).fetchall()]
@@ -460,7 +527,7 @@ def _sweep_chat(conn: sqlite3.Connection, first: _Memory, report: dict[str, Any]
     keys = [k for k in keys if k]
     memories = _chat_memories(conn, first.tenant, keys)
     alive = [m for m in memories if not m.forgotten and not m.uid]
-    candidates = [m for m in alive if not m.marked and not m.copy and any(x in m.text for x in _FILE_MARKS)]
+    candidates = [m for m in alive if m.candidate()]
     if not conversations:
         _left(conn, candidates, "chat_not_stored", report)
         return {m.id for m in candidates} | {first.id}
@@ -477,7 +544,12 @@ def _sweep_chat(conn: sqlite3.Connection, first: _Memory, report: dict[str, Any]
             _left(conn, [m], "asked_more_than_once" if len(found) > 1 else "no_stored_turn", report)
     for turn in turns:
         copies = groups.get((turn.index, turn.question)) or []
-        if not copies or not _is_file_turn(turn, copies):
+        if not copies:
+            continue
+        if not _is_file_turn(turn, copies):
+            # A copy with no answer of a turn that neither carried a file nor
+            # was steered: one memory, nothing to tie. Decided, once.
+            report["unrelated"] += _mark(conn, [m for m in copies if m in candidates], "unrelated")
             continue
         unproven: list[_Forget] = []
         if chat.forgotten(turn, copies, unproven=unproven):
@@ -539,7 +611,7 @@ def run_file_copy_pass(*, time_budget_s: float = 60.0) -> dict[str, Any]:
     from kazma_core.paths import primary_memory_db
 
     report: dict[str, Any] = {"linked": 0, "turns_linked": 0, "purged": 0, "single": 0, "changed": 0,
-                              "waiting": 0, "left": {}}
+                              "waiting": 0, "unrelated": 0, "left": {}}
     db = primary_memory_db()
     if not db or not os.path.isfile(db):
         return report
@@ -551,8 +623,9 @@ def run_file_copy_pass(*, time_budget_s: float = 60.0) -> dict[str, Any]:
         after, seen = "", set()
         while time.monotonic() < deadline:
             rows = conn.execute(
-                "SELECT id, tenant_id, session_id, turn_number, user_text, tier, created_at, metadata_json "
-                f"FROM episodes WHERE {CANDIDATE_SQL} AND id > ? ORDER BY id LIMIT ?", (after, _PAGE)).fetchall()
+                "SELECT id, tenant_id, session_id, turn_number, user_text, assistant_text, tier, created_at, "
+                f"metadata_json FROM episodes WHERE {CANDIDATE_SQL} AND id > ? ORDER BY id LIMIT ?",
+                (after, _PAGE)).fetchall()
             if not rows:
                 break
             for row in rows:
@@ -569,12 +642,14 @@ def run_file_copy_pass(*, time_budget_s: float = 60.0) -> dict[str, Any]:
     finally:
         conn.close()
     left = sum(report["left"].values())
-    if report["purged"] or report["linked"] or left:
+    if report["purged"] or report["linked"] or left or report["unrelated"]:
         logger.log(logging.WARNING if report["purged"] else logging.INFO,
                    "[memory] old file copies: %d copie(s) of %d turn(s) re-keyed so a forget takes them all, "
                    "%d copie(s) of turns already forgotten forgotten now, %d left as they are (%s), %d the "
-                   "only copy of their turn", report["linked"], report["turns_linked"], report["purged"], left,
-                   ", ".join(f"{k}: {v}" for k, v in sorted(report["left"].items())) or "none", report["single"])
+                   "only copy of their turn, %d with no answer of a turn neither steered nor with a file",
+                   report["linked"], report["turns_linked"], report["purged"], left,
+                   ", ".join(f"{k}: {v}" for k, v in sorted(report["left"].items())) or "none", report["single"],
+                   report["unrelated"])
     return report
 
 

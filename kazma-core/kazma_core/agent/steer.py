@@ -219,7 +219,7 @@ def steer_words(note: str) -> str:
 WEB_STEER_LABELS = ("/steer! ", "/steer ")
 
 
-def _row_role_and_text(message: object) -> tuple[str, str, bool]:
+def row_role_and_text(message: object) -> tuple[str, str, bool]:
     """``(role, text, marked a steer)`` of a chat row: a dict as the chat
     store keeps it, or a graph message."""
     if isinstance(message, dict):
@@ -241,13 +241,13 @@ def is_steer_row(message: object) -> bool:
     marked ``steer``). It never opens a turn: it belongs to the turn it
     steers (2026-12; turn reconcile wrote a chat app's steer as a turn of its
     own with no turn id, so forgetting the steered turn left it)."""
-    role, text, marked = _row_role_and_text(message)
+    role, text, marked = row_role_and_text(message)
     return role == "user" and (marked or is_steer_note(text) or text.startswith(WEB_STEER_LABELS))
 
 
 def steer_row_words(message: object) -> str:
     """The user's own words of a steer row, without its framing or command."""
-    _role, text, _marked = _row_role_and_text(message)
+    _role, text, _marked = row_role_and_text(message)
     for label in WEB_STEER_LABELS:
         if text.startswith(label):
             return text[len(label):].strip()
@@ -265,7 +265,7 @@ def turn_forms(question: str, steers: list[object]) -> tuple[str, ...]:
     if words:
         forms.append(_PARAGRAPH.join(part for part in (question, *words) if part))
     for row, said in zip(steers, words, strict=True):
-        _role, text, _marked = _row_role_and_text(row)
+        _role, text, _marked = row_role_and_text(row)
         forms += [text] if is_steer_note(text) else [soft_steer_note(said), hard_steer_note(said)]
     return tuple(dict.fromkeys(f for f in forms if f))
 
@@ -274,7 +274,7 @@ def opens_turn(message: object) -> bool:
     """Whether a chat row opens a turn: a user row that is no steer row
     (:func:`is_steer_row`). Every reader that splits a chat into turns asks
     this (``tests/test_steer_rows_join_their_turn.py``)."""
-    role, _text, _marked = _row_role_and_text(message)
+    role, _text, _marked = row_role_and_text(message)
     return role == "user" and not is_steer_row(message)
 
 
