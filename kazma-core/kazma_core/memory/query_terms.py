@@ -232,9 +232,18 @@ def any_word_match(text: str) -> str:
     ORed every typed word, "by", "the", "في" and "من" too, so a search for
     "the book by Tolkien" listed every fact that says "the" and the one
     about Tolkien was lost among them. The words typed as an operator wrote
-    them, no question's forms (``asked=""``)."""
-    words = dict.fromkeys(w.replace('"', "") for w in search_terms(text, asked=""))
-    return " OR ".join(f'"{w}"' for w in words if w)
+    them, no question's forms (``asked=""``). Words typed as one
+    ("user_memory_system", an id) are one thing: a phrase of all of them, as
+    ``word_search.Asked`` reads them, never each word alone ("user" is the
+    subject of every fact)."""
+    words: list[str] = []
+    for piece in (text or "").split():
+        joined = _TOKEN.findall(piece.lower())
+        if "_" in piece and len(joined) > 1:
+            words.append(" ".join(joined))
+        else:
+            words += search_terms(piece, asked="")
+    return " OR ".join(f'"{w}"' for w in dict.fromkeys(w.replace('"', "") for w in words) if w)
 
 
 def _as_written(word: str, form: str) -> str:

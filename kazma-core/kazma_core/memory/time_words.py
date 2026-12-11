@@ -1067,7 +1067,7 @@ def _days_counted(text: str) -> set[int]:
 
 
 _ARABIC_RUN = re.compile(r"[ء-ي]{2,}")
-_CHAR_CLASS = re.compile(r"\[[^\]]*\]")
+_CHAR_CLASS = re.compile(r"\[[^\[\]]*\]")  # no "[" inside: linear over a run of "["
 _AR_TIME_WORDS: list[frozenset[str]] = []
 
 

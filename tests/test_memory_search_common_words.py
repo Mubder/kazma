@@ -86,7 +86,7 @@ def test_negative_control_the_old_expression_found_by_common_words(client, monke
 
 @pytest.mark.parametrize(("text", "asked"), [
     ("the book written by Tolkien", {"book", "written", "tolkien"}),
-    ("kazma_ai_admin", {"kazma", "ai", "admin"}),
+    ("kazma_ai_admin", {"kazma ai admin"}),  # an id typed whole is one thing
     ("الكتاب اللي كتبه تولكين خلال الحرب", {"الكتاب", "كتاب", "كتبه", "تولكين", "الحرب", "حرب"}),
     ("by the way", set()),
 ])

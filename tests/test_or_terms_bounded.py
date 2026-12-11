@@ -95,7 +95,8 @@ DECLARED = {
         "a kind's words: the fixed _KIND_WORDS table",
     ("kazma-core/kazma_core/memory/forget.py", "_scrub_legacy_copies", "searched"): "the columns searched: a fixed set",
     ("kazma-core/kazma_core/memory/forget_by_text.py", "_read", "columns"): "a table's columns: a fixed set",
-    ("kazma-core/kazma_core/memory/query_terms.py", "any_word_match", "words"):
+    ("kazma-core/kazma_core/memory/query_terms.py", "any_word_match",
+     "dict.fromkeys((w.replace('\"', '') for w in words))"):
         "an FTS5 MATCH expression, not SQL (the Memory page's facts and things search boxes)",
     ("kazma-core/kazma_core/memory/recall.py", "_fts_match_words", "words"):
         "an FTS5 MATCH expression, not SQL: no depth limit (5,000 terms read on 3.53)",
