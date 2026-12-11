@@ -621,7 +621,8 @@ has decided otherwise, and every path that rebuilds memory must respect it.
     came after it (before 2026-12-03 none left a keep-out);
   - one log line a pass (`[memory] old turn damage:` -- WARNING when it forgot
     or queued, INFO otherwise, the ids left listed) and the totals from the
-    database (`old_damage_counts`). A second pass changes nothing; a restored
+    database (`old_damage_counts`; memory health's findability
+    `old_turn_damage`). A second pass changes nothing; a restored
     older memory holds no marks and is swept again.
   Gates: `tests/test_old_turn_damage.py` (each kind EN/AR on the old shapes,
   the gap as the negative control; asked twice and forgotten once; asked

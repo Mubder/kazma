@@ -628,3 +628,16 @@ def test_the_sweep_runs_after_the_old_file_copies_and_rests_when_idle(mem, monke
     # The first pass forgot the copy, the second found nothing to do, the
     # third rested: no memory row changed since.
     assert len(runs) == 2 and runs[0]["written_back"] == 1 and runs[1]["written_back"] == 0
+
+
+def test_memory_health_carries_the_totals(mem, monkeypatch):
+    """What the main session reads on an install: the same totals, in memory
+    health's findability, beside the old file copies'."""
+    from kazma_core.memory.v2_health import _findability
+
+    _written_back(mem, monkeypatch, "en")
+    _pass()
+    found = _findability(mem.db)
+    assert found is not None
+    assert found["old_turn_damage"] == _counts(mem)
+    assert found["old_turn_damage"]["written_back"] == 1

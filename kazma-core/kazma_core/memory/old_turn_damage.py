@@ -86,7 +86,7 @@ from typing import Any
 
 from kazma_core.memory.chat_history import STORE_ERRORS
 from kazma_core.memory.config import RELEARN_EMPTIED_FACTS_KEY
-from kazma_core.memory.forget import FORGOTTEN_TIER, TURN_COPY, TURN_UID
+from kazma_core.memory.forget import FORGOTTEN_TIER, KNOWLEDGE_PROMOTION_SOURCES, TURN_COPY, TURN_UID
 from kazma_core.spaces.row_work import install_statements
 from kazma_core.spaces.scope import space_of_record
 
@@ -127,7 +127,7 @@ RELEARN_PER_PASS = 10
 _RECONCILE = "turn_reconcile"
 #: Sources whose rows are no chat turn's copy.
 _NOT_A_TURN = ("memory_store_tool", "history_import", "swarm_result", "benchmark", "golden_eval",
-               "knowledge_library_promote", "kb_promote")
+               *KNOWLEDGE_PROMOTION_SOURCES)
 #: What marks a question as carrying a file: "memory old file copies" decides
 #: those turns (``file_turn_copies``).
 _FILE_MARKS = ("<kazma:data", "[Attached", "[Full document at")
@@ -153,7 +153,7 @@ _NO_FILE_SQL = " AND ".join(f"instr(user_text, {m!r}) = 0" for m in _FILE_MARKS)
 CANDIDATE_SQL = (
     "substr(id, 1, 2) = 'e_' AND tier != 'forgotten' AND COALESCE(user_text, '') != '' "
     f"AND {_SOURCE_SQL} = '{_RECONCILE}' AND {_NO_UID_SQL} AND {_UNMARKED_SQL} AND {_NO_FILE_SQL} "
-    f"AND instr(COALESCE(metadata_json, ''), '\"{TURN_COPY}\"') = 0"
+    f"AND json_extract({_META}, '$.{TURN_COPY}.turn') IS NULL"
 )
 
 
@@ -591,8 +591,8 @@ def _mark(conn: sqlite3.Connection, copies: list[_Memory], kind: str, state: str
         for m in copies:
             marked += conn.execute(
                 f"UPDATE episodes SET metadata_json = json_set({_META}, '$.{MARK_KEY}', json(?)) "
-                "WHERE id = ? AND tier != ? AND user_text = ?",
-                (stamp, m.id, FORGOTTEN_TIER, m.raw)).rowcount
+                "WHERE id = ? AND tenant_id IS ? AND tier != ? AND user_text = ?",
+                (stamp, m.id, m.tenant, FORGOTTEN_TIER, m.raw)).rowcount
         conn.commit()
     return marked
 
@@ -667,13 +667,25 @@ _EMPTIED_SQL = (
 )
 
 
-def _emptied_facts(conn: sqlite3.Connection, records: _Records) -> dict[str, list[str]]:
-    """``memory id -> [fact ids]``: each emptied fact a forget of another
-    turn of its number took, whose own memory is remembered and not yet
-    counted."""
+@dataclass
+class _Own:
+    """A remembered memory whose facts another turn's forget emptied."""
+
+    id: str
+    tenant: Any
+    session: str
+    turn: int
+    at: float
+    facts: list[str] = field(default_factory=list)
+
+
+def _emptied_facts(conn: sqlite3.Connection, records: _Records) -> dict[str, _Own]:
+    """``memory id -> its row and [fact ids]``: each emptied fact a forget of
+    another turn of its number took, whose own memory is remembered and not
+    yet counted."""
     from kazma_core.memory.forget import question_shas
 
-    out: dict[str, list[str]] = {}
+    out: dict[str, _Own] = {}
     own_cache: dict[tuple[Any, str, int, float], Any] = {}
     ledger_cache: dict[tuple[Any, str, int], list[tuple[str, float]]] = {}
     for fid, tenant, session, turn, valid_from, meta in conn.execute(
@@ -688,7 +700,8 @@ def _emptied_facts(conn: sqlite3.Connection, records: _Records) -> dict[str, lis
         key = (tenant, str(session), int(turn), round(float(valid_from or 0.0), 3))
         if key not in own_cache:
             rows = conn.execute(
-                f"SELECT id, tier, user_text, metadata_json FROM episodes WHERE tenant_id IS ? AND session_id = ? "
+                f"SELECT id, tier, user_text, metadata_json, created_at FROM episodes WHERE tenant_id IS ? "
+                f"AND session_id = ? "
                 f"AND turn_number = ? AND abs(created_at - ?) < ? AND {_NO_UID_SQL}",
                 (tenant, str(session), int(turn), float(valid_from or 0.0), _SAME_TIME)).fetchall()
             own_cache[key] = rows[0] if len(rows) == 1 else None
@@ -707,7 +720,8 @@ def _emptied_facts(conn: sqlite3.Connection, records: _Records) -> dict[str, lis
         # it was emptied (by that forget, or the convergence pass after it).
         mine = set(question_shas(own["user_text"]))
         if any(sha not in mine and when <= at + _SAME_TIME for sha, when in ledger_cache[lkey]):
-            out.setdefault(str(own["id"]), []).append(str(fid))
+            out.setdefault(str(own["id"]), _Own(str(own["id"]), tenant, str(session), int(turn),
+                                                float(own["created_at"]))).facts.append(str(fid))
     return out
 
 
@@ -719,20 +733,21 @@ def _count_emptied(conn: sqlite3.Connection, records: _Records, report: dict[str
         return
     relearn = _relearn_on()
     queued = 0
-    for eid, facts in found.items():
-        again = relearn and queued < RELEARN_PER_PASS and _may_relearn(conn, eid, records)
+    for eid, own in found.items():
+        facts = own.facts
+        again = relearn and queued < RELEARN_PER_PASS and _may_relearn(conn, own, records)
         stamp = json.dumps({"version": SWEEP_VERSION, "facts": len(facts), "ids": facts[:20],
                             "relearn": "queued" if again else ("off" if not relearn else "not_now"),
                             "at": round(time.time(), 3)})
         with _write(conn):
             done = conn.execute(
                 f"UPDATE episodes SET metadata_json = json_set({_META}, '$.{FACTS_MARK_KEY}', json(?)) "
-                "WHERE id = ? AND tier != ?", (stamp, eid, FORGOTTEN_TIER)).rowcount
+                "WHERE id = ? AND tenant_id IS ? AND tier != ?", (stamp, eid, own.tenant, FORGOTTEN_TIER)).rowcount
             if done and again:
                 # The deep pass marks a memory it has read; read again, it
                 # learns the turn's facts at the turn's own time.
-                conn.execute(f"UPDATE episodes SET metadata_json = json_remove({_META}, '$.deep_pass') WHERE id = ?",
-                             (eid,))
+                conn.execute(f"UPDATE episodes SET metadata_json = json_remove({_META}, '$.deep_pass') "
+                             "WHERE id = ? AND tenant_id IS ?", (eid, own.tenant))
             conn.commit()
         if not done:
             continue
@@ -740,8 +755,7 @@ def _count_emptied(conn: sqlite3.Connection, records: _Records, report: dict[str
         report["facts_turns"] += 1
         report["facts_ids"].extend(facts)
         if again:
-            tenant = conn.execute("SELECT tenant_id FROM episodes WHERE id = ?", (eid,)).fetchone()
-            if enqueue_task("micro_consolidation", {"episode_id": eid}, space=space_of_record(tenant[0])):
+            if enqueue_task("micro_consolidation", {"episode_id": eid}, space=space_of_record(own.tenant)):
                 queued += 1
                 report["relearn_queued"] += 1
             else:
@@ -755,19 +769,15 @@ def _relearn_on() -> bool:
     return bool((read_memory_cfg().get("v2") or {}).get("relearn_emptied_facts", False))
 
 
-def _may_relearn(conn: sqlite3.Connection, eid: str, records: _Records) -> bool:
-    """Whether a fact pass over the memory *eid* cannot learn back what a
+def _may_relearn(conn: sqlite3.Connection, own: _Own, records: _Records) -> bool:
+    """Whether a fact pass over the memory *own* cannot learn back what a
     person took back: none of its turn's facts was forgotten by text or by
     its id, no fact keep-out names its turn, its chat is remembered and no
     forget by text came after it was said (before 2026-12-03 such a forget
     left no keep-out to hold a fact back)."""
     from kazma_core.memory.forget import chat_remembered
 
-    row = conn.execute("SELECT tenant_id, session_id, turn_number, created_at FROM episodes WHERE id = ?",
-                       (eid,)).fetchone()
-    if row is None:
-        return False
-    tenant, session, turn, at = row[0], str(row[1]), int(row[2] or 0), float(row[3] or 0.0)
+    tenant, session, turn, at = own.tenant, own.session, own.turn, own.at
     owner = space_of_record(tenant)
     stated = {str(r[0]) for r in conn.execute(
         "SELECT id FROM beliefs WHERE tenant_id IS ? AND source_session = ? AND source_turn = ? "
