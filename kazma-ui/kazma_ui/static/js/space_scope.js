@@ -168,6 +168,20 @@
     }
 
     /**
+     * What a space is called to the person looking (2026-12): their own
+     * personal space is "My Space" in the page's language (*personalWord*),
+     * whatever name it was made with -- a person added by the admin gets a
+     * personal space named after them, and their header read that name
+     * where the owner's read "My Space". A shared space is called by its
+     * name (the person's own text), else its id.
+     */
+    function spaceLabel(space, personalWord) {
+        if (!space) return '';
+        if (space.personal && personalWord) return personalWord;
+        return String(space.name || space.id || '');
+    }
+
+    /**
      * Fill the header's switcher with the person's spaces and show it when
      * there is more than one. Asked only on an install that enforces Spaces
      * (the page says so): one operator has one space and nothing to switch.
@@ -180,9 +194,7 @@
             if (!space || !validId(space.id)) return;
             var option = select.ownerDocument.createElement('option');
             option.value = space.id;
-            // A space's name is the person's own text; a personal space with
-            // no name is shown by the page's word for it.
-            option.textContent = space.name || (space.personal ? personal : space.id);
+            option.textContent = spaceLabel(space, personal);
             if (space.id === currentId) option.selected = true;
             select.appendChild(option);
         });
@@ -221,7 +233,7 @@
         if (name) {
             var switcher = select && !select.hidden;
             var label = select ? (select.getAttribute('data-personal-label') || '') : '';
-            name.textContent = current.name || (current.personal ? label : current.id);
+            name.textContent = spaceLabel(current, label);
             name.hidden = !!switcher;
         }
         var privateChat = doc.getElementById('new-private-chat');
@@ -334,6 +346,15 @@
             get id() { return state.id; },
             /** The person's spaces, once read (else an empty list). */
             get spaces() { return Array.isArray(state.spaces) ? state.spaces.slice() : []; },
+            /** What *space* is called to this person: their own personal
+             * space is the page's "My Space" word (`spaceLabel`). */
+            label: function (space) {
+                var select = win.document && win.document.getElementById
+                    ? win.document.getElementById('space-switcher') : null;
+                var word = select ? (select.getAttribute('data-personal-label') || '') : '';
+                if (!word && typeof win.kazmaT === 'function') word = win.kazmaT('spaces.personal', 'My Space');
+                return spaceLabel(space, word);
+            },
             /** `url` with this tab's space, for a link or a download. */
             url: function (url) { return withSpace(url, getId(), origin); },
             /** The browser-storage key for *base* in this account and space
@@ -385,6 +406,7 @@
         withSpace: withSpace,
         wrapFetch: wrapFetch,
         wrapUrlConstructor: wrapUrlConstructor,
+        spaceLabel: spaceLabel,
         fillSwitcher: fillSwitcher,
         showSpace: showSpace,
         install: install,

@@ -76,6 +76,8 @@ KEYS: dict[tuple[str, str], tuple[str, str | None, str]] = {
     # ── not_a_place: preferences and one request's bookkeeping ───────────
     ("static/js/chat.js", "'kazma:hitl-resolved'"): (
         "not_a_place", None, "a time, to tell other tabs a card was answered"),
+    ("static/js/hitl_approval.js", "'kazma:hitl-resolved'"): (
+        "not_a_place", None, "a time, to tell other tabs a card was answered on the approvals panel"),
     ("static/js/chat.js", "MODEL_LS_KEY"): ("not_a_place", None, "the old install-wide model pick, removed"),
     ("static/js/ide.js", "slot"): (
         "not_a_place", None,

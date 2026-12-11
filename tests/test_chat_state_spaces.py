@@ -120,6 +120,9 @@ def test_control_without_the_refusal_a_chat_delete_takes_anothers_steps(matrix, 
     from kazma_ui import sse_chat
 
     CASES["DELETE /api/chat/sessions/{session_id}"].run(matrix)
+    # The route's refusal is two answers since 2026-12: whose chat it is
+    # (``refused_chat``, asked first) and the id this space does not hold.
+    monkeypatch.setattr(sse_chat, "refused_chat", lambda session_id, **kw: None)
     monkeypatch.setattr(sse_chat, "_not_this_spaces_chat", lambda session_id: False)
     _steps_store_holds_nothing(monkeypatch)
     _fails("DELETE /api/chat/sessions/{session_id}", matrix)
@@ -130,6 +133,7 @@ def test_without_the_route_refusal_the_steps_store_keeps_anothers_steps(matrix, 
     store still deletes nothing of another space's chat."""
     from kazma_ui import sse_chat
 
+    monkeypatch.setattr(sse_chat, "refused_chat", lambda session_id, **kw: None)
     monkeypatch.setattr(sse_chat, "_not_this_spaces_chat", lambda session_id: False)
     CASES["DELETE /api/chat/sessions/{session_id}"].run(matrix)
 

@@ -450,4 +450,57 @@ function makeTab(pageSpace, href, sharedStorage, enforced, who) {
     lone.els["space-name"].textContent === "My Space" && lone.els["space-name"].hidden === false);
 }
 
+// ── A person's own space reads "My Space", whatever it was named (2026-12) ──
+// The admin's People page makes a person's personal space named after them;
+// on live (11 Dec) a member's header read their own name where the owner's
+// read "My Space". The page's word wins for the person's own space, in each
+// language; a shared space keeps its name.
+{
+  function wordedSelect(word) {
+    return {
+      hidden: true, children: [], value: "", listeners: {},
+      ownerDocument: { createElement: () => ({ value: "", textContent: "", selected: false }) },
+      get firstChild() { return this.children[0] || null; },
+      removeChild(node) { this.children.splice(this.children.indexOf(node), 1); },
+      appendChild(node) { this.children.push(node); },
+      getAttribute(name) { return name === "data-personal-label" ? word : null; },
+      addEventListener(name, fn) { this.listeners[name] = fn; },
+    };
+  }
+  const NAMED = [
+    { id: "p-rehearsal", name: "Rehearsal Member", personal: true, kind: "sandboxed" },
+    { id: "family", name: "Family", personal: false, kind: "sandboxed" },
+  ];
+  for (const [lang, word] of [["en", "My Space"], ["ar", "مساحتي"]]) {
+    const select = wordedSelect(word);
+    scope.fillSwitcher(select, NAMED, "p-rehearsal", () => {});
+    assert(`${lang}: the switcher calls the person's own named space by the page's word`,
+      select.children[0].textContent === word, select.children[0].textContent);
+    assert(`${lang}: a shared space keeps its name in the switcher`, select.children[1].textContent === "Family");
+
+    const els = {};
+    for (const id of ["space-kind", "space-name", "new-private-chat", "space-switcher"]) {
+      els[id] = {
+        hidden: id === "space-switcher", textContent: "", attrs: {},
+        getAttribute(name) {
+          if (name === "data-personal-label") return word;
+          return { "data-personal": "Personal", "data-shared": "Shared" }[name] || this.attrs[name] || null;
+        },
+        setAttribute(name, value) { this.attrs[name] = value; },
+      };
+    }
+    const doc = { getElementById: (id) => els[id] || null };
+    scope.showSpace(doc, [NAMED[0]], "p-rehearsal");
+    assert(`${lang}: the header calls the person's own named space by the page's word`,
+      els["space-name"].textContent === word && els["space-name"].hidden === false, els["space-name"].textContent);
+    const shared = { getElementById: (id) => els[id] || null };
+    scope.showSpace(shared, NAMED, "family");
+    assert(`${lang}: the header calls a shared space by its name`, els["space-name"].textContent === "Family");
+  }
+  assert("spaceLabel: own space is the word", scope.spaceLabel(NAMED[0], "My Space") === "My Space");
+  assert("spaceLabel: a shared space is its name", scope.spaceLabel(NAMED[1], "My Space") === "Family");
+  assert("spaceLabel: a shared space with no name is its id",
+    scope.spaceLabel({ id: "x-1", name: "", personal: false }, "My Space") === "x-1");
+}
+
 process.exit(fail ? 1 : 0);

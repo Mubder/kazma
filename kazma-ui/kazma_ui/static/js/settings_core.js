@@ -230,6 +230,9 @@
         // runs: undeclared, they threw "turnNotify is not defined" on every
         // Settings load (2026-09-26, tests/e2e/test_pages_load_clean.py).
         turnNotify: { enabled: false },
+        // Whether Web Push works here (GET /api/push/vapid-public-key's
+        // state): 'on', 'not_installed', 'no_key', or '' until read.
+        pushState: '',
         turnNotifySaving: false,
 
         // ── Time Travel (replay / fork) ──
@@ -1057,7 +1060,7 @@
                 case 'appearance': break;
                 case 'shortcuts': this.shortcutConflicts = this.detectConflicts(); break;
                 case 'account': await this.loadAccount(); break;
-                case 'people': await this.loadPeople(); break;
+                case 'people': await this.loadPeople(); this.watchPeople(); break;
                 case 'space_data': await this.loadSpaceData(); break;
                 case 'tools': await this.loadTools(); break;
                 case 'system': await this.loadDiagnostics(); await this.loadLogs(); await this.loadVaultStatus(); await this.loadLogging(); await this.loadSwarmRetention(); await this.loadCheckpointRetention(); await this.loadTurnTimeout(); await this.loadReportUrl(); await this.loadA2a(); await this.loadTurnSpending(); await this.loadChatReasoning(); await this.loadContainerEngine(); await this.loadProxy(); await this.loadRestoreUndo(); break;

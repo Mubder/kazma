@@ -373,7 +373,12 @@ def chat_delete(w: World) -> None:
                         "messages": [{"role": "user", "content": f"question {theirs.mark}"}]})
     w.checkpoint("b", theirs)
     for named in (theirs.session_id, theirs.thread_id):
-        assert w.call("a", "DELETE", f"/api/chat/sessions/{named}").json() == {"status": "ok"}
+        # Answered as a chat that does not exist (404, since 2026-12; "ok"
+        # before, and still with the route's refusal out), naming nothing of
+        # B's: ``tests/test_chat_reads_not_mine.py`` holds the answer itself.
+        answer = w.call("a", "DELETE", f"/api/chat/sessions/{named}")
+        assert answer.status_code in (200, 404), answer.text
+        assert theirs.mark not in answer.text and theirs.thread_id not in answer.text
     _unchanged(w, theirs)
     assert w.steps(theirs) == 1 and kept_step
     assert len(w.recorder.list_snapshots(theirs.session_id)) == 1

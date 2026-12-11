@@ -832,6 +832,15 @@ function documentsPage() {
       return kazmaT("documents.files.lost_unknown", "The answer did not arrive, and it is not known whether the file moved. Look in both spaces.");
     },
 
+    /** What a space is called to this person: their own space is "My
+     * Space", whatever name it was made with (space_scope.js `label`). */
+    _spaceLabel(space) {
+      if (window.kazmaSpace && typeof window.kazmaSpace.label === "function") {
+        return String(window.kazmaSpace.label(space));
+      }
+      return String((space && space.personal ? kazmaT("spaces.personal", "My Space") : (space && (space.name || space.id))) || "");
+    },
+
     /**
      * Move the person's own file to another of their spaces (Spaces S2-12):
      * into a plain shared space, or a file they shared back out. What it
@@ -843,7 +852,7 @@ function documentsPage() {
       if (!target) return;
       const here = this._spaceHere();
       const takingOut = !!(here && !here.personal);
-      const name = (target.name || kazmaT("spaces.personal", "My Space")).toString();
+      const name = this._spaceLabel(target);
       const proceed = await window.kazmaConfirm({
         title: takingOut
           ? kazmaT("documents.files.take_out_title", "Take this file out of {space}?", { space: (here && here.name) || "" })
@@ -903,7 +912,7 @@ function documentsPage() {
       if (!target) return;
       const here = this._spaceHere();
       const takingOut = !!(here && !here.personal);
-      const name = (target.name || kazmaT("spaces.personal", "My Space")).toString();
+      const name = this._spaceLabel(target);
       const proceed = await window.kazmaConfirm({
         title: takingOut
           ? kazmaT("documents.take_out_title", "Take this document out of {space}?", { space: (here && here.name) || "" })

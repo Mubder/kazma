@@ -128,11 +128,9 @@ POLICY: dict[tuple[str, str, str], tuple[str, str]] = {
         "_resolve_session loads or creates the session inside the caller's "
         "tenant; the thread id comes from that session, never from the body",
     ),
-    ("GET", "/api/chat/sessions/{session_id}/status", SSE): (
-        "session",
-        "reads the thread from the caller's tenant-scoped session; an unknown "
-        "session yields no thread",
-    ),
+    # Asked first since 2026-12: another space's id answers 404, as one that
+    # does not exist (it answered 200 with an empty status).
+    ("GET", "/api/chat/sessions/{session_id}/status", SSE): ("owner", ""),
     # A whole chat changed in the caller's own chat store: asked first since
     # 2026-12-10 (another space's id answers 404, as one that does not exist).
     ("PATCH", "/api/chat/sessions/{session_id}", SSE): ("owner", ""),
@@ -147,15 +145,12 @@ POLICY: dict[tuple[str, str, str], tuple[str, str]] = {
         "session",
         "reads only the caller's tenant's memory rows of the chat (a count and "
         "the kept-out mark, both held to the tenant); touches no store keyed "
-        "by the chat",
+        "by the chat. Its subject outlives the chat (a deleted chat's "
+        "memories stay until forgotten), so it is not asked whose chat it is",
     ),
     ("PUT", "/api/memory/v2/chats/{chat_id}/memory", MEMORY): ("owner", ""),
-    ("DELETE", "/api/chat/sessions/{session_id}", SSE): (
-        "session",
-        "looks the session up in the caller's tenant and deletes its thread's "
-        "checkpoints only when that lookup succeeds; another space's id is "
-        "answered ok and touches nothing, the same answer as an unknown id",
-    ),
+    # Asked first since 2026-12 (it answered another space's id "ok").
+    ("DELETE", "/api/chat/sessions/{session_id}", SSE): ("owner", ""),
     ("WEBSOCKET", "/ws/chat/{session_id}", "kazma-ui/kazma_ui/routes/ws_chat.py"): (
         "session",
         "the socket's session is the caller's and it watches only that "

@@ -1532,6 +1532,53 @@
             await this.loadPeople();
         },
 
+        // People stays current while it is open (2026-12): a person's last
+        // sign-in and open sessions changed only after a reload (live, 11
+        // Dec). While the tab is shown and the page is seen, the list is
+        // read every 30 s and the moment the page is looked at again; only
+        // what signing in changes is taken from it (last sign-in, sessions,
+        // the second factor), so a limit or a choice being edited is kept.
+        // An open session list is read again with it.
+        watchPeople() {
+            if (this._peopleWatch) return;
+            const tick = () => {
+                if (this.tab !== 'people') { this.unwatchPeople(); return; }
+                if (document.visibilityState === 'hidden') return;
+                this.refreshPeopleSignIns();
+            };
+            const onVisible = () => { if (document.visibilityState === 'visible') tick(); };
+            this._peopleWatch = { timer: setInterval(tick, 30000), onVisible: onVisible };
+            document.addEventListener('visibilitychange', onVisible);
+            if (typeof window.kazmaAddLeaveHook === 'function') {
+                window.kazmaAddLeaveHook(() => this.unwatchPeople());
+            }
+        },
+
+        unwatchPeople() {
+            const watch = this._peopleWatch;
+            if (!watch) return;
+            clearInterval(watch.timer);
+            document.removeEventListener('visibilitychange', watch.onVisible);
+            this._peopleWatch = null;
+        },
+
+        async refreshPeopleSignIns() {
+            const data = typeof window.kazmaGetJson === 'function'
+                ? await window.kazmaGetJson('/api/people') : null;
+            if (!data || !Array.isArray(data.people)) return;
+            const fresh = new Map(data.people.filter((p) => p && p.id).map((p) => [p.id, p]));
+            (this.people || []).forEach((person) => {
+                const now = person && fresh.get(person.id);
+                if (!now) return;
+                person.last_sign_in = now.last_sign_in;
+                person.sessions = now.sessions;
+                if ('second_factor' in now) person.second_factor = now.second_factor;
+            });
+            try {
+                window.dispatchEvent(new CustomEvent('kazma:people-signins'));
+            } catch (e) { /* no CustomEvent: the open lists keep their read */ }
+        },
+
         // When a person last signed in (Spaces S2-10): a date in the page's
         // language, or "never".
         lastSignInText(person) {

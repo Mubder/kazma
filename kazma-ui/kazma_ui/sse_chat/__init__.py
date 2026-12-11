@@ -92,6 +92,17 @@ def _not_this_spaces_chat(session_id: str) -> bool:
     return thread_refusal(session_id) is not None
 
 
+def _no_chat_yet(session: Any) -> bool:
+    """Whether *session* is an empty web shell the page bound for an id it
+    opened (no message, no title, not pinned), on an install that enforces
+    Spaces: no chat yet. Before Spaces the read answers an empty list, as it
+    always has."""
+    from kazma_core.spaces.scope import spaces_enforced
+    from kazma_ui.session_manager import SessionManager
+
+    return spaces_enforced() and SessionManager._is_empty_web_shell(session)
+
+
 def chat_gone_text() -> str:
     """What a message to a chat that was deleted (or moved to another space)
     is answered, in the page's language."""
@@ -1834,12 +1845,17 @@ def create_sse_chat_router(
             return [s.to_summary() for s in _get_store().list_all()]
 
     @r.get("/api/chat/sessions/{session_id}/status")
-    async def get_session_status(session_id: str) -> dict[str, Any]:
+    async def get_session_status(session_id: str) -> Any:
         """Return whether a background turn is running for this session.
 
         Used by the frontend on page load / tab focus to detect that the
         agent is still generating a response after a refresh or tab switch.
+        Once Spaces is enforced, a chat that is not the caller's is answered
+        as one that does not exist: 404 in the page's language
+        (``thread_ownership.refused_chat``, 2026-12).
         """
+        if (refused := await asyncio.to_thread(refused_chat, session_id)) is not None:
+            return refused
         session = await asyncio.to_thread(_get_store().get, session_id)
         thread_id = ""
         if session:
@@ -1932,6 +1948,11 @@ def create_sse_chat_router(
         """Delete a chat session and its associated checkpoint data."""
         try:
             store = _get_store()
+            # Once Spaces is enforced a chat that is not the caller's is
+            # answered as one that does not exist, as rename, pin and archive
+            # answer it (2026-12): it answered "ok" and touched nothing.
+            if (refused := await asyncio.to_thread(refused_chat, session_id)) is not None:
+                return refused
             # Store reads and writes: off the event loop.
             session = await asyncio.to_thread(store.get, session_id)
             thread_id = session.thread_id if session else ""
@@ -2097,6 +2118,12 @@ def create_sse_chat_router(
         """
         from kazma_ui import reply_sink as _reply_sink
 
+        # Once Spaces is enforced, a chat that is not the caller's is
+        # answered as one that does not exist: 404 in the page's language,
+        # never 200 with an empty list (2026-12: a member who opened the
+        # owner's chat by its id was shown an empty chat).
+        if (refused := await asyncio.to_thread(refused_chat, session_id)) is not None:
+            return refused
         # Store reads and writes in this route go through to_thread: on
         # Postgres each is a round trip, and this is the chat page's load.
         store = _get_store()
@@ -2410,6 +2437,14 @@ def create_sse_chat_router(
                     logger.debug("[SSE] hitl view stamp skipped", exc_info=True)
             payload.append(item)
         payload = _coalesce_assistant_runs(payload)
+        if not payload and _no_chat_yet(session):
+            # The page binds an empty shell for whatever id it opens, at the
+            # same time as it reads it: another space's chat id then read as
+            # an empty chat of the caller's. A chat with nothing in it is no
+            # chat yet, and answers as one that does not exist.
+            from kazma_ui.thread_ownership import not_callers_chat
+
+            return not_callers_chat()
         if stats:
             return {
                 "session_id": session.session_id or session_id,

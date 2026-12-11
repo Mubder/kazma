@@ -396,7 +396,7 @@
       var chatRoot = document.getElementById('chat-root');
       var sParam = chatRoot && chatRoot.hasAttribute('data-s')
         ? chatRoot.getAttribute('data-s') : new URLSearchParams(window.location.search).get('s');
-      if (sParam) initialSessionId = sParam;
+      if (sParam) { initialSessionId = sParam; _openedByAddress = sParam; }
     } catch (e) { /* ignore malformed URLs */ }
     if (initialSessionId) {
       chatSessionId = initialSessionId;
@@ -6607,6 +6607,12 @@
             }
             _awaitingApproval = false;
             _awaitingReply = true;
+            _notifyHitlResolved({
+              thread_id: data.thread_id || targetThreadId,
+              tool: data.tool || '',
+              interrupt_id: data.interrupt_id || '',
+              gate_id: data.gate_id || '',
+            });
             _reattachAfterApproval('approve-json');
           }).catch(function() {
             if (act) act.innerHTML = '<span class="hitl-status text-danger">' + escapeHtml(ti('gate_failed_retry', 'Failed — retry')) + '</span>';
@@ -6991,6 +6997,7 @@
               thread_id: data.thread_id || targetThreadId,
               tool: data.tool || '',
               interrupt_id: data.interrupt_id || '',
+              gate_id: data.gate_id || '',
             });
             _reattachAfterApproval('approve-409');
             return;
@@ -7029,6 +7036,7 @@
           thread_id: data.thread_id || targetThreadId,
           tool: data.tool || '',
           interrupt_id: data.interrupt_id || '',
+          gate_id: data.gate_id || '',
         });
         if (scope === 'yolo' && KS.toast) {
           KS.toast(ti('yolo_session_on', 'YOLO on for this session \u2014 danger tools auto-approved'), 'warning', 4000);
@@ -7919,6 +7927,9 @@
 
   // Bounded retries for a transient session-messages fetch (restart window).
   var _loadMsgAttempts = 0;
+  // The chat id the page's address asked for (?s=), until it is loaded: a
+  // chat that is not here is said only when it was asked for by name.
+  var _openedByAddress = null;
   // In-flight guard: one loadSession per session at a time (boot used to
   // double-fetch/render — audit P1-6; retries must also not stack).
   var _loadInFlightFor = null;
@@ -7973,6 +7984,17 @@
     Promise.all([
       fetch('/api/chat/sessions/' + encodeURIComponent(sessionId) + '/messages?stats=1')
         .then(function(r) {
+          if (r.status === 404) {
+            // Not a chat of this person's here (Spaces): another space's
+            // chat, one that went, or a new chat never written in. The
+            // server says so in the page's language (2026-12).
+            return r.json().catch(function() { return null; }).then(function(body) {
+              var gone = new Error('HTTP 404');
+              gone.notHere = true;
+              gone.said = (body && body.code === 'not_found' && body.message) ? String(body.message) : '';
+              throw gone;
+            });
+          }
           if (!r.ok) throw new Error('HTTP ' + r.status);
           return r.json();
         }),
@@ -8126,6 +8148,25 @@
       .catch(function(err) {
         if (chatSessionId !== sessionId) { _loadInFlightFor = null; return; }
         _loadInFlightFor = null;
+        if (err && err.notHere) {
+          // Nothing to load and nothing to retry: a new chat takes its
+          // place. Said only when the address asked for that chat; a
+          // remembered id of a chat never written in goes quietly.
+          diag('load-messages-not-here', sessionId);
+          _loadMsgAttempts = 0;
+          var asked = _openedByAddress === sessionId;
+          _openedByAddress = null;
+          if (asked) {
+            try {
+              var addr = new URL(window.location.href);
+              addr.searchParams.delete('s');
+              history.replaceState(null, '', addr.pathname + addr.search + addr.hash);
+            } catch (eUrl) { /* the address stays */ }
+            KS.toast(err.said || ti('chat_not_found', 'This chat was not found.'), 'warning', 5000);
+          }
+          newSession();
+          return;
+        }
         diag('load-messages-failed', String((err && err.message) || err));
         // A transient load failure (server restarting / down) must NOT wipe
         // what is already on screen — replacing the transcript with an error

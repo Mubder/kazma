@@ -24,6 +24,18 @@ Each with its test (the old rule as the negative control):
   rows it lists. `tests/js/test_scheduled_counts.js`.
 - **A switched-off provider shows "Off" and nothing else** (`cardState`,
   `checksFor`, `storedDetail`). `tests/js/test_provider_off_state.js`.
+- **An answered approval card leaves the bell at once** (2026-12): every
+  surface that answers one announces it (`kazma:hitl-resolved`, and a
+  storage note for the other tabs) and the notifications store drops its
+  row and reads again; a read sent before the answer is not applied.
+  `tests/js/test_bell_clears_answered_card.js`; the gate
+  `tests/test_card_answers_are_announced.py` (every POST to `/api/approve/`
+  in a page script announces; the panel of before as the control).
+- **A person's own space reads "My Space"** in their header, switcher,
+  Documents' dialogs and This space's data, whatever it was named
+  (`space_scope.js` `spaceLabel`, `kazmaSpace.label`; 2026-12: a person
+  the admin added read their own name). `tests/js/test_space_scope.js`; the
+  gate `tests/test_own_space_reads_my_space.py`.
 - **A file_search query that reads like a file name is matched as a name
   first** (`_named_like`, any extension, whatever the glob).
   `tests/test_file_search_names_first.py`.

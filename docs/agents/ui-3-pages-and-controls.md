@@ -317,6 +317,12 @@
   `tests/test_chat_i18n_bridge.py` (each `ti`/`tiFmt`/`tiCount` key has a
   line, each line's catalog key exists in English and Arabic, all six plural
   forms for a count).
+- **Settings -> People stays current while it is open** (2026-12):
+  `watchPeople` reads `/api/people` every 30 s while the tab is shown and the
+  page is seen, and at once when it is seen again; it takes only last
+  sign-in, sessions and the second factor (a draft being typed is kept), an
+  open session list reads again with it, and leaving the tab or the page
+  stops it. `tests/js/test_people_stays_current.js`.
 - **A polled route never calls a rate-limited API per poll.**
   `/api/github/status` spent ~2,000 GitHub calls an hour per open Workspace
   tab (10 s poll, fetched twice per tick, three calls each). It now keeps one
