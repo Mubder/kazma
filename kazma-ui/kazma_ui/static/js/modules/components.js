@@ -805,17 +805,19 @@ export function sidebarComponent() {
                     }
                     // The default kept although its provider's location does
                     // not serve it (models/options.py `served`) is marked.
-                    const say = (key, fallback) => (typeof window.kazmaT === 'function' ? window.kazmaT(key, fallback) : fallback);
+                    function wordFor(key, fallback) {
+                        return typeof window.kazmaT === 'function' ? window.kazmaT(key, fallback) : fallback;
+                    }
                     let mark = o.served === false
-                        ? ' · ' + say('common.ui.model_not_served_here', "not served at this provider's location")
+                        ? ' · ' + wordFor('common.ui.model_not_served_here', "not served at this provider's location")
                         : '';
                     // Its provider's last check failed (models/options.py
                     // `failing`): unavailable, and why; the default stays
                     // choosable (live, 6 Dec: Qwen read "Chat failing").
                     if (o.failing === 'down') {
-                        mark += ' · ' + say('common.ui.model_provider_down', 'unavailable: its provider could not be reached at the last check');
+                        mark += ' · ' + wordFor('common.ui.model_provider_down', 'unavailable: its provider could not be reached at the last check');
                     } else if (o.failing) {
-                        mark += ' · ' + say('common.ui.model_provider_chat_failing', "unavailable: its provider's last check failed to chat");
+                        mark += ' · ' + wordFor('common.ui.model_provider_chat_failing', "unavailable: its provider's last check failed to chat");
                     }
                     const off = !!o.failing && o.ref !== (data && data.default);
                     byProvider[o.provider].models.push({ ref: o.ref, model: o.model, label: o.model + mark, off });
