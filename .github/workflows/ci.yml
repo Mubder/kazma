@@ -86,7 +86,7 @@ jobs:
       - uses: ./.github/actions/install-locked
         with:
           only-groups: lint
-      - name: Run blocking Ruff rules
+      - name: Run Ruff (blocking rules, GATE)
         run: ruff check kazma-core/kazma_core/ kazma-gateway/kazma_gateway/ kazma-ui/kazma_ui/ kazma-cli/kazma_cli/ kazma-tui/kazma_tui/ kazma-skills/kazma_skills/ tests scripts --select E9,F63,F7,F82,F841,B033,F601,B039,RUF006,PLE2502
 
   shipped-install:
