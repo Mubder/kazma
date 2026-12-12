@@ -256,6 +256,7 @@ def test_the_side_menu_and_the_chat_list_resize(lang: str) -> None:
                 assert pg.locator(_handle(cid)).get_attribute("role") == "separator"
 
             # The side menu: the page beside it moves with it.
+            pg.locator(".shell-views button").first.click()
             _start, menu = _drag_widens(pg, "shell-sidebar", rtl, 80)
             edge = pg.evaluate(
                 "(rtl) => { const r = document.querySelector('.main-content').getBoundingClientRect();"
@@ -273,14 +274,18 @@ def test_the_side_menu_and_the_chat_list_resize(lang: str) -> None:
                                  ".getBoundingClientRect().width - w) <= 1", arg=menu, timeout=5000)
 
             # The chat page's session list.
+            pg.locator(".shell-views button").last.click()
             _drag_widens(pg, "chat-sessions", rtl, 70)
             sessions = _width(pg, _panel("chat-sessions"))
 
             # A reload keeps both.
             pg.reload(wait_until="domcontentloaded")
             pg.locator(_panel("chat-sessions")).wait_for(state="visible", timeout=20000)
-            assert abs(_width(pg, ".sidebar") - menu) <= 1
             assert abs(_width(pg, _panel("chat-sessions")) - sessions) <= 1
+            pg.locator(".shell-views button").first.click()
+            pg.wait_for_function("(w) => Math.abs(document.querySelector('.sidebar')"
+                                 ".getBoundingClientRect().width - w) <= 1", arg=menu, timeout=5000)
+            assert abs(_width(pg, ".sidebar") - menu) <= 1
 
             # Keys on the menu: Home is its minimum (the menu eases there).
             pg.locator(_handle("shell-sidebar")).focus()
@@ -411,11 +416,13 @@ def test_later_drags_take_and_settle(lang: str) -> None:
             _soft_nav(pg, "/documents")
             _soft_nav(pg, "/chat")
             for cid in ("shell-sidebar", "chat-sessions"):
+                pg.locator(".shell-views button").nth(int(cid == "chat-sessions")).click()
                 _three_drags(pg, cid, rtl)
             # With the widths stored, a reload, and three more each.
             pg.reload(wait_until="domcontentloaded")
             pg.wait_for_function("() => !!window.KazmaColumns", timeout=30000)
             for cid in ("shell-sidebar", "chat-sessions"):
+                pg.locator(".shell-views button").nth(int(cid == "chat-sessions")).click()
                 _three_drags(pg, cid, rtl)
 
             _soft_nav(pg, "/settings")

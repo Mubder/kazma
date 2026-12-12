@@ -245,6 +245,7 @@
     var host = panel && panel.parentElement;
     if (!host) return 0;
     if (panel.classList.contains('sidebar')) return root.innerWidth || 0;
+    if (panel.classList.contains('chat-sidebar') && host.classList.contains('sidebar')) return root.innerWidth || 0;
     var w = host.getBoundingClientRect().width;
     var kids = host.children;
     for (var i = 0; i < kids.length; i++) {

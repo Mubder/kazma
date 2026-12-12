@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 
@@ -71,6 +73,7 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
             errors: list[str] = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
             pg.goto(f"{harness.base}/memory", wait_until="domcontentloaded", timeout=30000)
+            open_pages(pg)
             pg.locator("a.nav-link[href='/chat']").first.click(force=True)
             pg.wait_for_function("location.pathname === '/chat'", timeout=15000)
 
@@ -105,6 +108,7 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
             assert pg.locator("#chat-build-badge, .chat-build-badge").count() == 0
 
             # A hovered menu item gets a backdrop.
+            pg.locator(".shell-views button").first.click()
             link = pg.locator("a.nav-link[href='/memory']").first
             before = link.evaluate("el => getComputedStyle(el).backgroundColor")
             link.hover()

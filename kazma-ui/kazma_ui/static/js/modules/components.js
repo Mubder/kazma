@@ -194,6 +194,96 @@ async function saveLanguage(lang) {
 }
 window.kazmaSaveLanguage = saveLanguage;
 
+// Keep the original controls and their Alpine scopes when the layout changes.
+// Return the Chat nodes before nav.js destroys the page that owns them.
+function installShell(app) {
+    const one = selector => document.querySelector(selector);
+    const sidebar = one('.sidebar');
+    if (!sidebar) return;
+    const media = matchMedia('(max-width: 820px)');
+    const tools = one('.drawer-tools');
+    const space = one('.drawer-space');
+    const targets = [
+        ['.lang-toggle', tools], ['.theme-toggle:not(.lang-toggle)', tools],
+        ['#report-problem', tools], ['.shell-account', tools], ['.header-search', tools],
+        ['#space-switcher', space], ['#new-private-chat', space],
+    ];
+    const move = (node, target) => {
+        const anchor = document.createComment('shell');
+        node.before(anchor);
+        target.append(node);
+        return () => anchor.replaceWith(node);
+    };
+    let controls = [];
+    let panels = [];
+    const mutate = fn => window.Alpine.mutateDom(fn);
+    function leave() {
+        app.closeOverlay();
+        mutate(() => panels.splice(0).forEach(restore => restore()));
+        document.documentElement.classList.remove('sessions-view');
+    }
+    function mount() {
+        const list = one('.chat-sidebar');
+        if (!list) {
+            app.showChats = false;
+            return;
+        }
+        if (!media.matches) {
+            mutate(() => {
+                const handle = one('[data-col="chat-sessions"]');
+                panels.push(move(list, sidebar), move(handle, sidebar));
+                one('.sidebar-footer').before(list);
+            });
+        }
+        app.showChats = app.shellPreference() !== 'pages';
+        app.syncView();
+    }
+    function resize() {
+        leave();
+        app.compactScreen = media.matches;
+        app.sidebarCollapsed = !media.matches && localStorage.getItem('kazma-sidebar-collapsed') === 'true';
+        mutate(() => {
+            controls.splice(0).forEach(restore => restore());
+            if (media.matches) {
+                for (const [selector, target] of targets) {
+                    const el = one(selector);
+                    if (el) controls.push(move(el, target));
+                }
+            }
+        });
+        mount();
+    }
+    media.addEventListener('change', resize);
+    window.addEventListener('kazma:shell-leave', leave);
+    window.addEventListener('kazma:shell-enter', mount);
+    app.$watch('sidebarCollapsed', () => app.syncView());
+    window.addEventListener('kazma:overlay-back', () => app.closeOverlay(true));
+    document.addEventListener('keydown', event => {
+        if (!app.overlay) return;
+        const frame = one(app.overlay);
+        if (!frame || !frame.contains(document.activeElement)) return;
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            app.closeOverlay();
+        } else if (event.key === 'Tab') {
+            const items = [...frame.querySelectorAll('a[href],button,select,input,textarea,[tabindex]')]
+                .filter(el => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length);
+            const edge = event.shiftKey ? items[0] : items.at(-1);
+            if (edge === document.activeElement) {
+                event.preventDefault();
+                (event.shiftKey ? items.at(-1) : items[0]).focus();
+            }
+        }
+    }, true);
+    document.addEventListener('click', event => {
+        if (app.overlay && event.target.closest('.session-item, .header-search, #report-problem')) {
+            app.closeOverlay();
+        }
+    });
+    resize();
+}
+
 export function kazmaApp() {
     return {
         theme: 'dark',
@@ -201,8 +291,12 @@ export function kazmaApp() {
         themePreference: null,
         lang: 'ar',
         sidebarCollapsed: false,
-        mobileNavOpen: false,
-        mobileChatSidebarOpen: false,
+        overlay: '',
+        opener: null,
+        compactScreen: false,
+        showChats: false,
+        get mobileNavOpen() { return this.overlay === '.sidebar'; },
+        get mobileChatSidebarOpen() { return this.overlay === '.chat-sidebar'; },
         fontSize: 14,
 
         // Same default for EN and AR. The Settings slider is the
@@ -289,13 +383,7 @@ export function kazmaApp() {
             // Global keyboard shortcuts
             document.addEventListener('keydown', (e) => this._handleKeyboard(e));
 
-            // Auto-close mobile drawers when resizing back to desktop.
-            window.addEventListener('resize', () => {
-                if (window.innerWidth > 768) {
-                    this.mobileNavOpen = false;
-                    this.mobileChatSidebarOpen = false;
-                }
-            });
+            if (window.Alpine) this.$nextTick(() => installShell(this));
         },
 
         // The OS switched light/dark. Only an 'auto' choice follows it. The
@@ -385,18 +473,68 @@ export function kazmaApp() {
             localStorage.setItem('kazma-sidebar-collapsed', this.sidebarCollapsed);
         },
 
-        // ── Mobile navigation drawer ──
+        shellPreference(value) {
+            const key = window.kazmaSpace?.storageKey('kazma.shell.view');
+            if (!key) return null;
+            if (value) localStorage.setItem(key, value);
+            return localStorage.getItem(key);
+        },
+        syncView() {
+            document.documentElement.classList.toggle('sessions-view',
+                !!document.querySelector('.sidebar .chat-sidebar') && this.showChats && !this.sidebarCollapsed);
+        },
+        chooseView(chats) {
+            this.shellPreference(chats ? 'chats' : 'pages');
+            if (chats && !document.querySelector('.chat-sidebar')) {
+                document.querySelector('.nav-links a[href="/chat"]')?.click();
+                return;
+            }
+            this.showChats = chats;
+            this.syncView();
+        },
+        openOverlay(selector, trigger = document.activeElement) {
+            if (!document.querySelector(selector)) return;
+            if (!this.overlay) {
+                window.dispatchEvent(new Event('kazma:overlay-open'));
+            }
+            this.opener = trigger;
+            this.overlay = selector;
+            this.$nextTick(() => {
+                if (this.overlay !== selector) return;
+                const frame = document.querySelector(selector);
+                frame?.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+            });
+        },
+        closeOverlay(fromBack = false) {
+            if (!this.overlay) return;
+            this.overlay = '';
+            if (!fromBack && history.state?.kazmaOverlay) {
+                window.dispatchEvent(new Event('kazma:overlay-close'));
+            }
+            const trigger = this.opener;
+            const previous = document.activeElement;
+            this.opener = null;
+            this.$nextTick(() => {
+                // Never steal focus if the reader has already moved into the page.
+                if (this.overlay || !trigger?.isConnected) return;
+                if (document.activeElement === previous || document.activeElement === document.body) {
+                    trigger.focus({ preventScroll: true });
+                }
+            });
+        },
         toggleMobileNav() {
-            this.mobileNavOpen = !this.mobileNavOpen;
+            if (this.mobileNavOpen) this.closeOverlay();
+            else this.openOverlay('.sidebar');
         },
         closeMobileNav() {
-            this.mobileNavOpen = false;
+            if (this.mobileNavOpen) this.closeOverlay();
         },
         toggleMobileChatSidebar() {
-            this.mobileChatSidebarOpen = !this.mobileChatSidebarOpen;
+            if (this.mobileChatSidebarOpen) this.closeOverlay();
+            else this.openOverlay('.chat-sidebar', document.querySelector('.chat-sessions-btn'));
         },
         closeMobileChatSidebar() {
-            this.mobileChatSidebarOpen = false;
+            if (this.mobileChatSidebarOpen) this.closeOverlay();
         },
 
         _applyTheme() {
@@ -409,7 +547,8 @@ export function kazmaApp() {
             // Ctrl+B — Toggle sidebar
             if (meta && e.key === 'b') {
                 e.preventDefault();
-                this.toggleSidebar();
+                if (this.compactScreen) this.toggleMobileNav();
+                else this.toggleSidebar();
             }
 
             // Escape — Close modals/search

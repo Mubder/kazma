@@ -152,6 +152,10 @@ def test_negative_controls_the_old_rules_are_found() -> None:
     assert any("not followed by the same in 100dvh" in f for f in found), found
     assert any("the chat fills by layout" in f for f in found), found
 
+    compact = """@media (max-width: 820px) { .app-layout.is-chat .chat-container {
+        height: calc(var(--app-ivh, 100dvh) - var(--header-height)); } }"""
+    assert any("the chat fills by layout" in f for f in problems_in("planted", compact))
+
     old_phone = """@media (max-width: 768px) { .app-layout.is-chat .chat-container {
         height: calc(var(--app-ivh, 100dvh) - var(--header-height) - var(--bottom-nav-height)) !important; } }"""
     assert any("the chat fills by layout" in f for f in problems_in("planted", old_phone))

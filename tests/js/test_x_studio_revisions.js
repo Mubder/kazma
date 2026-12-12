@@ -14,6 +14,26 @@ const deferred = () => {
 };
 
 (async () => {
+  global.location = { href: "http://localhost/x" };
+  global.addEventListener = global.removeEventListener = () => {};
+  // A menu jump can destroy the Alpine scope before the first reads settle.
+  for (const leave of [true, false]) {
+    const studio = xStudioPage(), pendingRead = deferred();
+    const watched = [];
+    global.fetch = () => pendingRead.promise;
+    studio.$watch = field => watched.push(field);
+    studio.onInput = () => {};
+    const ready = studio.init();
+    if (leave) studio.destroy();
+    pendingRead.resolve(response({ ok: true }));
+    await ready;
+    if (leave) assert.deepStrictEqual(watched, []);
+    else {
+      assert(watched.includes("replyToId"));
+      studio.destroy();
+    }
+  }
+
   let page = xStudioPage();
   page.drafts = [{ id: "last-good" }];
   global.fetch = async () => response({ ok: false, error: "Database unavailable" }, false);

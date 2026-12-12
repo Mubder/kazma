@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 import pytest
 
 from tests._no_models import background_memory_contained
+from tests.e2e._shell_navigation import open_pages
 
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
@@ -83,6 +84,7 @@ def test_the_report_dialog_shows_the_report_then_keeps_it(kazma) -> None:
             pg = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US").new_page()
             pg.on("pageerror", lambda exc: errors.append(str(exc)))
             pg.goto(base + "/", wait_until="domcontentloaded")
+            open_pages(pg)
             pg.locator("a.nav-link[href='/settings']").first.click()
             pg.wait_for_function("location.pathname === '/settings'", timeout=15000)
             pg.locator("#report-problem").click()
@@ -105,6 +107,7 @@ def test_the_report_dialog_shows_the_report_then_keeps_it(kazma) -> None:
             ar = ar_ctx.new_page()
             ar.on("pageerror", lambda exc: errors.append(str(exc)))
             ar.goto(base + "/", wait_until="domcontentloaded")
+            open_pages(ar)
             ar.locator("a.nav-link[href='/settings']").first.click()
             ar.wait_for_function("location.pathname === '/settings'", timeout=15000)
             ar.locator("#report-problem").click()
@@ -146,6 +149,7 @@ def test_the_dialog_and_settings_say_a_report_went_to_kazmas_developers(kazma, m
                 pg = ctx.new_page()
                 pg.on("pageerror", lambda exc: errors.append(str(exc)))
                 pg.goto(base + "/", wait_until="domcontentloaded")
+                open_pages(pg)
                 pg.locator("a.nav-link[href='/settings']").first.click()
                 pg.wait_for_function("location.pathname === '/settings'", timeout=15000)
                 pg.locator("#report-problem").click()

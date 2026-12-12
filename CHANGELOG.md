@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Compact navigation (2026-12-12)
+
+- Through 820 px, open the menu and chat sessions from the top bar. On larger screens, switch between pages and chats in one resizable sidebar.
+
 ## Tools at Low integrity: what their review found, closed (2026-12-02)
 
 - Kazma's own processes no longer follow what a Low tool planted in a

@@ -82,6 +82,8 @@ KEYS: dict[tuple[str, str], tuple[str, str | None, str]] = {
         "per_chat", "LS_PREFIX + sessionKey", "how far one chat's frames were read"),
     ("static/js/modules/turn_preferences.js", "storageKey()"): (
         "per_chat", "return PREFIX + (sessionId || 'default');", "one chat's folded turns, for this tab"),
+    ("static/js/modules/components.js", "key"): (
+        "bound", "storageKey('kazma.shell.view')", "which sidebar view the person chose"),
     # ── not_a_place: preferences and one request's bookkeeping ───────────
     ("static/js/chat.js", "'kazma:hitl-resolved'"): (
         "not_a_place", None, "a time, to tell other tabs a card was answered"),

@@ -25,6 +25,7 @@ from tempfile import TemporaryDirectory
 import pytest
 
 from tests._no_models import background_memory_contained
+from tests.e2e._shell_navigation import open_pages
 
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
@@ -150,6 +151,7 @@ def test_provider_settings_in_a_browser(kazma) -> None:
             pg = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US").new_page()
             pg.on("pageerror", lambda exc: errors.append(str(exc)))
             pg.goto(base + "/", wait_until="domcontentloaded")
+            open_pages(pg)
             pg.locator("a.nav-link[href='/settings']").first.click()
             pg.wait_for_function("location.pathname === '/settings'", timeout=15000)
 
@@ -299,6 +301,7 @@ def test_stage_two_to_four_in_a_browser(kazma) -> None:
             pg = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US").new_page()
             pg.on("pageerror", lambda exc: errors.append(str(exc)))
             pg.goto(base + "/", wait_until="domcontentloaded")
+            open_pages(pg)
             pg.locator("a.nav-link[href='/settings']").first.click()
             pg.wait_for_function("location.pathname === '/settings'", timeout=15000)
 
@@ -334,6 +337,7 @@ def test_stage_two_to_four_in_a_browser(kazma) -> None:
                 timeout=15000)
 
             # The chat's picker: this chat's model, never the install's.
+            open_pages(pg)
             pg.locator("a.nav-link[href='/chat']").first.click()
             pg.wait_for_function("location.pathname === '/chat'", timeout=15000)
             picker = pg.locator("#model-selector")
@@ -377,6 +381,7 @@ def test_speech_folded_providers_and_the_models_tab_in_a_browser(kazma) -> None:
             pg = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US").new_page()
             pg.on("pageerror", lambda exc: errors.append(str(exc)))
             pg.goto(base + "/", wait_until="domcontentloaded")
+            open_pages(pg)
             pg.locator("a.nav-link[href='/settings']").first.click()
             pg.wait_for_function("location.pathname === '/settings'", timeout=15000)
 

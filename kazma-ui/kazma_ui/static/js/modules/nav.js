@@ -153,6 +153,22 @@ export function initSoftNav() {
     const navHistoryId = oldState.kazmaNavHistory || String(Date.now()) + '-' + Math.random().toString(36).slice(2);
     let navIndex = typeof oldState.kazmaNavIndex === 'number' ? oldState.kazmaNavIndex : 0;
     let restoringHistory = false;
+    // Drawer history is local to this page. Consume its Back here, before
+    // asking a dirty editor to leave or starting another page request.
+    let overlayOpen = false;
+    let pendingBack = null;
+    let resolveBack;
+    window.addEventListener('kazma:overlay-open', () => {
+        overlayOpen = true;
+        if (!pendingBack) history.pushState({ ...history.state, kazmaOverlay: true }, '', location.href);
+    });
+    window.addEventListener('kazma:overlay-close', () => {
+        overlayOpen = false;
+        if (!pendingBack && history.state?.kazmaOverlay) {
+            pendingBack = new Promise(resolve => { resolveBack = resolve; });
+            history.back();
+        }
+    });
     let committedUrl = location.href;
     history.replaceState({ ...oldState, kazmaNavIndex: navIndex, kazmaNavHistory: navHistoryId }, '', committedUrl);
 
@@ -179,7 +195,7 @@ export function initSoftNav() {
 
     function updateActiveNav() {
         const path = location.pathname;
-        document.querySelectorAll('.nav-link, .bottom-nav a').forEach((el) => {
+        document.querySelectorAll('.nav-link').forEach((el) => {
             const href = el.getAttribute('href');
             if (!href) return;
             let elPath;
@@ -667,6 +683,7 @@ export function initSoftNav() {
             const oldMain = document.querySelector('#main-content');
             if (!newMain || !oldMain) throw new Error('missing #main-content');
 
+            window.dispatchEvent(new Event('kazma:shell-leave'));
             teardownLiveSockets();
 
             // Pause Alpine BEFORE the innerHTML swap. <html> is x-data, so
@@ -716,6 +733,7 @@ export function initSoftNav() {
                 history.pushState({ kazmaSoft: true, kazmaNavIndex: navIndex, kazmaNavHistory: navHistoryId }, '', url);
             }
             committedUrl = location.href;
+            window.dispatchEvent(new Event('kazma:shell-enter'));
             updateActiveNav();
         } finally {
             if (alpinePaused) resumeAlpineMutations();
@@ -725,6 +743,7 @@ export function initSoftNav() {
 
     function navigateTo(url, { forceFull } = {}) {
         const run = async () => {
+            if (pendingBack) await pendingBack;
             if (!await canLeavePage()) return;
             const toPath = pathOnly(url);
             if (forceFull || !SOFT_NAV_ENABLED || needsHardReload(location.pathname, toPath)) {
@@ -768,6 +787,17 @@ export function initSoftNav() {
     });
 
     window.addEventListener('popstate', async (event) => {
+        if (pendingBack) {
+            resolveBack();
+            pendingBack = null;
+            if (overlayOpen) history.pushState({ ...history.state, kazmaOverlay: true }, '', location.href);
+            return;
+        }
+        if (overlayOpen) {
+            overlayOpen = false;
+            window.dispatchEvent(new Event('kazma:overlay-back'));
+            return;
+        }
         if (restoringHistory) { restoringHistory = false; return; }
         const nextIndex = event.state && event.state.kazmaNavHistory === navHistoryId ? event.state.kazmaNavIndex : null;
         if (!await canLeavePage()) {

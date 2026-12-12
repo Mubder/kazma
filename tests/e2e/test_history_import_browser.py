@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 import pytest
 
 from tests._no_models import background_memory_contained
+from tests.e2e._shell_navigation import open_pages
 
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
@@ -93,6 +94,7 @@ def test_the_memory_page_brings_a_chatgpt_export_in(kazma, tmp_path) -> None:
             pg = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US").new_page()
             pg.on("pageerror", lambda exc: errors.append(str(exc)))
             pg.goto(base + "/", wait_until="domcontentloaded")
+            open_pages(pg)
             pg.locator("a.nav-link[href='/memory']").first.click()
             pg.wait_for_function("location.pathname === '/memory'", timeout=15000)
             card = pg.locator("#history-import")
@@ -113,6 +115,7 @@ def test_the_memory_page_brings_a_chatgpt_export_in(kazma, tmp_path) -> None:
             ar = ar_ctx.new_page()
             ar.on("pageerror", lambda exc: errors.append(str(exc)))
             ar.goto(base + "/", wait_until="domcontentloaded")
+            open_pages(ar)
             ar.locator("a.nav-link[href='/memory']").first.click()
             ar.wait_for_function("location.pathname === '/memory'", timeout=15000)
             assert ar.locator("#history-import-title").inner_text() == "أحضر سجلّك"

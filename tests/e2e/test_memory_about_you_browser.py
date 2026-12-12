@@ -18,6 +18,8 @@ from collections.abc import Iterator
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 
@@ -89,6 +91,7 @@ def _on_the_page(harness: Harness, lang: str) -> dict:
             errors: list[str] = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
             pg.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
+            open_pages(pg)
             pg.locator("a.nav-link[href='/memory']").first.click()
             pg.wait_for_function("location.pathname === '/memory'", timeout=15000)
             pg.locator("#memory-you-link").click()
@@ -191,6 +194,7 @@ def _days_on_the_page(harness: Harness, lang: str) -> dict[str, str]:
         try:
             pg = context.new_page()
             pg.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
+            open_pages(pg)
             pg.locator("a.nav-link[href='/memory']").first.click()
             pg.wait_for_function("location.pathname === '/memory'", timeout=15000)
             pg.locator("#memory-you-link").click()

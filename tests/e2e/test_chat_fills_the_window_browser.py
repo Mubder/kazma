@@ -64,9 +64,9 @@ SAMPLER = r"""() => {
   const tick = () => {
     const inp = document.querySelector('.chat-input-area');
     const side = document.querySelector('.chat-sidebar');
-    const dock = document.querySelector('.bottom-nav');
-    const dockShown = dock && getComputedStyle(dock).display !== 'none';
-    const foot = dockShown ? dock.getBoundingClientRect().top : innerHeight;
+    const foot = innerHeight;
+    const footer = document.querySelector('.sidebar-footer');
+    const boundary = footer ? footer.getBoundingClientRect().top : foot;
     const scrolled = [];
     for (const sel of shell) {
       const el = document.querySelector(sel);
@@ -79,7 +79,8 @@ SAMPLER = r"""() => {
     window.__fill.push({
       t: Math.round(performance.now()), foot: Math.round(foot * 10) / 10, bars,
       composer: inp ? Math.round(inp.getBoundingClientRect().bottom * 10) / 10 : null,
-      sessions: side && getComputedStyle(side).position !== 'fixed'
+      boundary, sidebarFoot: footer ? footer.getBoundingClientRect().bottom : foot,
+      sessions: side && side.offsetWidth && getComputedStyle(side).position !== 'fixed'
         ? Math.round(side.getBoundingClientRect().bottom * 10) / 10 : null,
       scrolled,
     });
@@ -129,7 +130,9 @@ def _problems(samples: list[dict], label: str) -> list[str]:
             continue
         if abs(s["composer"] - s["foot"]) > 1:
             out.append(f"{where}: the composer ends at {s['composer']}, the foot is {s['foot']}")
-        if s["sessions"] is not None and abs(s["sessions"] - s["foot"]) > 1:
+        if s["sessions"] is not None and abs(s["sidebarFoot"] - s["foot"]) > 1:
+            out.append(f"{where}: the sidebar footer misses the window foot")
+        if s["sessions"] is not None and abs(s["sessions"] - s["boundary"]) > 1:
             out.append(f"{where}: the session list ends at {s['sessions']}, the foot is {s['foot']}")
         if s["scrolled"]:
             out.append(f"{where}: a shell box is scrolled: {s['scrolled']}")
@@ -424,7 +427,7 @@ def test_the_slash_menu_is_whole(harness: Harness, channel: str) -> None:
 _KEYBOARD_JS = r"""(ivh) => {
   document.documentElement.style.setProperty('--app-ivh', ivh + 'px');
   const area = document.querySelector('.chat-input-area');
-  const nav = parseFloat(getComputedStyle(document.querySelector('.bottom-nav')).height) || 0;
+  const nav = document.querySelector('.bottom-nav')?.offsetHeight || 0;
   const scrolled = ['.app-layout', '.main-content', '.page-body', '.chat-container', '.chat-main']
     .map((s) => document.querySelector(s)).filter((el) => el && el.scrollTop).map((el) => el.className);
   return {bottom: area.getBoundingClientRect().bottom, nav, scrolled,
@@ -454,6 +457,6 @@ def test_the_phone_keyboard_keeps_the_composer_in_view(harness: Harness, lang: s
         finally:
             browser.close()
     for ivh, got in seen.items():
-        assert abs(got["bottom"] - (ivh - got["nav"])) <= 1, (ivh, got)
+        assert got["nav"] == 0 and abs(got["bottom"] - ivh) <= 1, (ivh, got)
         assert not got["scrolled"], (ivh, got)
         assert got["top"] >= got["headerBottom"] - 1, (ivh, got)

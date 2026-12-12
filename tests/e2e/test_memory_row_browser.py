@@ -33,6 +33,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 
@@ -85,6 +87,7 @@ def _open_by_sidebar(p, harness: Harness, lang: str, sid: str, viewport=None):
     page.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
     page.evaluate("(sid) => localStorage.setItem('kazma.chatSessionId', sid)", sid)
     page.evaluate("() => { const w = document.getElementById('setup-wall'); if (w) w.remove(); }")
+    open_pages(page)
     page.locator("a.nav-link[href='/chat']").first.click()
     page.wait_for_function("location.pathname === '/chat'", timeout=15000)
     page.locator(".turn-memory .step-show-more").first.wait_for(state="visible", timeout=20000)

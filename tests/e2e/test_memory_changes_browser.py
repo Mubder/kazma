@@ -17,6 +17,8 @@ from collections.abc import Iterator
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 
@@ -87,6 +89,7 @@ def _decide_on_the_page(harness: Harness, lang: str) -> dict:
             errors: list[str] = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
             pg.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
+            open_pages(pg)
             pg.locator("a.nav-link[href='/memory']").first.click()
             pg.wait_for_function("location.pathname === '/memory'", timeout=15000)
             pg.wait_for_function("() => document.querySelectorAll('#v2-changes-list .v2-change').length === 2",
@@ -150,6 +153,7 @@ def _answer_a_first_reading(harness: Harness, lang: str, decision: str) -> dict:
             errors: list[str] = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
             pg.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
+            open_pages(pg)
             pg.locator("a.nav-link[href='/memory']").first.click()
             pg.wait_for_function("location.pathname === '/memory'", timeout=15000)
             pg.wait_for_function("() => document.querySelectorAll('#v2-changes-list .v2-change').length === 1",
@@ -249,6 +253,7 @@ def _end_and_undo_on_the_page(harness: Harness, lang: str) -> dict:
             errors: list[str] = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
             pg.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
+            open_pages(pg)
             pg.locator("a.nav-link[href='/memory']").first.click()
             pg.wait_for_function("location.pathname === '/memory'", timeout=15000)
             pending = pg.locator("#v2-changes-list .v2-change[data-kind='pending']")

@@ -20,6 +20,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 httpx = pytest.importorskip("httpx")
 
@@ -72,6 +74,7 @@ def test_the_github_sign_in_comes_back_to_the_workspace(kazma, monkeypatch, lang
             pg = ctx.new_page()
             pg.on("pageerror", lambda exc: errors.append(str(exc)))
             pg.goto(base + "/", wait_until="domcontentloaded")
+            open_pages(pg)
             pg.locator("a.nav-link[href='/workspace']").first.click()
             pg.wait_for_function("location.pathname === '/workspace'", timeout=15000)
             pg.wait_for_function("() => !!document.querySelector('.workspace-container')", timeout=15000)
@@ -146,6 +149,7 @@ def test_the_gmail_sign_in_starts_with_a_post_and_comes_back_to_settings(kazma, 
             pg = ctx.new_page()
             pg.on("pageerror", lambda exc: errors.append(str(exc)))
             pg.goto(base + "/", wait_until="domcontentloaded")
+            open_pages(pg)
             pg.locator("a.nav-link[href='/settings']").first.click()
             pg.wait_for_function("location.pathname === '/settings'", timeout=15000)
             tab = pg.locator("button.settings-tab", has_text={"en": "Email", "ar": "البريد"}[lang]).first

@@ -1089,6 +1089,7 @@ jobs:
             tests/e2e/test_settings_groups_and_sessions_browser.py \
             tests/e2e/test_person_colours_browser.py \
             tests/e2e/test_account_language_browser.py \
+            tests/e2e/test_mobile_tour.py \
             tests/e2e/test_header_order_browser.py \
             tests/e2e/test_x_informative_settings_browser.py \
             # A stepped turn's narration stays in the progress panel (2026-12-08)

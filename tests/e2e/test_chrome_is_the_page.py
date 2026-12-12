@@ -139,7 +139,7 @@ _COVERED_JS = r"""(sel) => {
   for (const f of [0.25, 0.5, 0.75, 0.9]) {
     const el = document.elementFromPoint(r.left + r.width / 2, r.top + f * r.height);
     if (!el || d.contains(el)) continue;
-    const front = el.closest('.chat-input-area, .chat-input-row, .bottom-nav') || el;
+    const front = el.closest('.chat-input-area, .chat-input-row, .page-header') || el;
     out.push(`${Math.round(f * 100)}%: ${front.tagName.toLowerCase()}.${String(front.className).split(' ')[0]}`);
   }
   return out;
@@ -148,7 +148,7 @@ _COVERED_JS = r"""(sel) => {
 #: Each phone drawer on the chat page, opened by the control a person taps.
 _DRAWERS = (
     ("aside.chat-sidebar", "button.chat-sessions-btn"),
-    ("aside.sidebar", "button.bottom-nav-more"),
+    ("aside.sidebar", "button.hamburger-btn"),
 )
 
 
@@ -163,6 +163,7 @@ def drawer_problems(pg, base: str) -> list[str]:
             """(sel) => { const r = document.querySelector(sel).getBoundingClientRect();
                 return r.width > 0 && r.left >= -0.5 && r.right <= innerWidth + 0.5; }""",
             arg=drawer, timeout=10000)
+        assert pg.locator("aside.mobile-open").count() == 1
         found += [f"{drawer}: covered at {x}" for x in pg.evaluate(_COVERED_JS, drawer)]
     return found
 

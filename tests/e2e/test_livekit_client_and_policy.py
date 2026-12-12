@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 httpx = pytest.importorskip("httpx")
 
@@ -56,6 +58,7 @@ _TRY = """async (urls) => {
 def _chat(ctx, base: str):
     pg = ctx.new_page()
     pg.goto(base + "/", wait_until="domcontentloaded")
+    open_pages(pg)
     pg.locator("a.nav-link[href='/chat']").first.click()
     pg.wait_for_function("location.pathname === '/chat'", timeout=15000)
     pg.wait_for_function("() => !!window.Alpine", timeout=15000)

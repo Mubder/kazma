@@ -229,12 +229,14 @@ def test_a_chat_turn_reads_in_arabic(harness: Harness) -> None:
                 timeout=30000,
             )
             problems += [f"paused: {t}" for t in english_on(pg)]
-            for _ in range(8):
-                live = pg.locator(".turn-approvals .hitl-approve:not([disabled])")
-                if live.count() == 0:
-                    break
-                live.first.click()
-                pg.wait_for_timeout(1500)
+            # Each of the four scripted cards arrives after the previous
+            # decision. A gap between cards does not mean the turn is over.
+            cards = pg.locator(".turn-approvals-rows .hitl-approval-card")
+            for leg in range(4):
+                approve = cards.nth(leg).locator(".hitl-approve:not([disabled])")
+                approve.wait_for(state="visible", timeout=30000)
+                assert pg.locator(".turn-approvals .hitl-approve:not([disabled])").count() == 1
+                approve.click()
             pg.wait_for_function(
                 "() => { const h = document.querySelector('.turn-header');"
                 " return !!h && h.className.indexOf('is-completed') >= 0; }", timeout=120000)

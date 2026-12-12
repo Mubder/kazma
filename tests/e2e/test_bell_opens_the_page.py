@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 httpx = pytest.importorskip("httpx")
 
@@ -74,6 +76,7 @@ def test_a_notification_opens_its_page(kazma) -> None:  # noqa: F811
                 pg = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US").new_page()
                 pg.on("pageerror", lambda exc: errors.append(str(exc)))
                 pg.goto(base + "/", wait_until="domcontentloaded")
+                open_pages(pg)
                 pg.locator("a.nav-link[href='/dashboard']").first.click()
                 pg.wait_for_function("location.pathname === '/dashboard'", timeout=15000)
                 _wait_badge(pg, "3")

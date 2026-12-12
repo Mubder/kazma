@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 
@@ -64,8 +66,10 @@ def test_arrange_menu_has_the_accent_at_rest(harness: Harness, lang: str) -> Non
         try:
             page.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
             page.evaluate("() => { const w = document.getElementById('setup-wall'); if (w) w.remove(); }")
+            open_pages(page)
             page.locator("a.nav-link[href='/chat']").first.click()
             page.wait_for_function("location.pathname === '/chat'", timeout=15000)
+            page.locator(".shell-views button").first.click()
             btn = page.locator("[data-nav-arrange]")
             btn.wait_for(state="visible", timeout=15000)
             page.mouse.move(900, 600)  # not hovering

@@ -15,6 +15,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 
@@ -62,6 +64,7 @@ def _open(browser, harness: Harness, lang: str, zone: str):
     errors: list[str] = []
     pg.on("pageerror", lambda e: errors.append(str(e)))
     pg.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
+    open_pages(pg)
     pg.locator("a.nav-link[href='/memory']").first.click(force=True)
     pg.wait_for_function("location.pathname === '/memory'", timeout=15000)
     return context, pg, errors

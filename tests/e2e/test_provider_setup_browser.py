@@ -23,6 +23,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 httpx = pytest.importorskip("httpx")
@@ -105,6 +107,7 @@ def _open_settings(browser, base: str, lang: str, errors: list[str]):
     page = ctx.new_page()
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.goto(base + "/", wait_until="domcontentloaded")
+    open_pages(page)
     page.locator("a.nav-link[href='/settings']").first.click()
     page.wait_for_function("location.pathname === '/settings'", timeout=15000)
     page.locator("#provider-add").wait_for(state="visible", timeout=30000)
@@ -536,6 +539,7 @@ def test_the_dialogs_beside_it_ask_too(kazma) -> None:  # noqa: F811
             modal.locator(".modal-footer .btn").last.click()
             field.wait_for(state="hidden", timeout=5000)
 
+            open_pages(page)
             page.locator("a.nav-link[href='/mcp']").first.click()
             page.wait_for_function("location.pathname === '/mcp'", timeout=15000)
             page.evaluate("""() => { const el = [...document.querySelectorAll('[x-data]')]
@@ -572,6 +576,7 @@ def test_the_swarm_edit_worker_dialog_asks_too(kazma, lang) -> None:  # noqa: F8
             page = ctx.new_page()
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             page.goto(base + "/", wait_until="domcontentloaded")
+            open_pages(page)
             page.locator("a.nav-link[href='/swarm']").first.click()
             page.wait_for_function("location.pathname === '/swarm' && !!window.KazmaSwarm", timeout=15000)
             # A worker's card as the page draws one (the test install runs no swarm).
@@ -682,6 +687,7 @@ def test_escape_on_a_question_closes_no_swarm_dialog(kazma, lang) -> None:  # no
             page = ctx.new_page()
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             page.goto(base + "/", wait_until="domcontentloaded")
+            open_pages(page)
             page.locator("a.nav-link[href='/swarm']").first.click()
             page.wait_for_function("location.pathname === '/swarm' && !!window.KazmaSwarm", timeout=15000)
             detail = page.locator("#task-detail-modal")

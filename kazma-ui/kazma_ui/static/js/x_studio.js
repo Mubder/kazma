@@ -64,6 +64,7 @@ function xStudioPage() {
     composerError: '',
     composerSavedAt: null,
     _unloadHandler: null,
+    _destroyed: false,
     _previewSequence: 0,
     _loadSequence: {},
     loadStates: {},
@@ -519,6 +520,8 @@ function xStudioPage() {
       };
       window.addEventListener('beforeunload', this._unloadHandler);
       await Promise.all([this.loadStatus(), this.loadQueue(), this.loadDrafts(), this.loadAudit(), this.loadComposer(), this.loadQualification(), this.loadOperations(), this.loadHealth()]);
+      // Soft navigation may already have removed this Alpine scope.
+      if (this._destroyed) return;
       if (this.$watch) {
         this.$watch('when', () => this.queueComposerSave());
         this.$watch('replyToId', () => { this.queueComposerSave(); this.onInput(); });
@@ -536,6 +539,7 @@ function xStudioPage() {
     },
 
     destroy() {
+      this._destroyed = true;
       clearTimeout(this._composerTimer);
       clearTimeout(this._previewTimer);
       // Leaving the page (a sidebar link) cancelled the pending autosave, and
