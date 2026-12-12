@@ -799,6 +799,14 @@ framework audit's section 6.2, decisions 3 to 6).
     (Arabic hit rate 1.0, MRR 0.7188). Logged in the lock's `sealed`
     section with the file's hash; its question vectors recorded
     (`sealed_vectors.npz`) and replayed from now on.
+  - Step 8, kept: the deep pass reads a long message's head and the user's
+    own last words. 8 long rows of their own (4 EN, 4 AR: an end fact, or a
+    forwarded / quoted end), recorded apart: gemini-3.8-flash, Agent
+    Platform's global location, five askings, the product's reasoning
+    table, 30 calls, $0.09. found 1.0, right 1.0, quiet 1.0 in both
+    languages; the DeepSeek-recorded rows untouched and unchanged.
+  - Step 7 (shared-space neighbours) waits, by the main session's word.
+  - Spent: $10.62 of the $15 cap for all recall work.
 
 ---
 

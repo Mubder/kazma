@@ -63,6 +63,10 @@
   uv, refused by Windows; numpy, pandas, a project's tests with a Python
   child, git commit, `uv pip install` into a workspace venv, ruff and npm
   (`--ignore-scripts`) all worked at Low, as they did at Medium.
+## Memory: a fact said at the end of a long message is learned (2026-12-11)
+
+- The model's fact pass read the first 1,500 characters of a message: "we land in Muscat at 6" at the end of a long trip plan was never learned. It now reads a long message's start and the user's own last paragraph, in the same room; an end that is someone else's words (a forwarded message, a quoted mail, an open code block) is still left out. Measured on new long messages in English and Arabic: every end fact found in five askings, nothing stored from a forwarded or quoted end.
+
 ## Memory recall: Arabic "and" and plurals meet the plain word (2026-12-11)
 
 - A memory's word written behind "و" or "ف" ("ودبي", "and Dubai") now holds the question's word, as "and Dubai" holds "Dubai" in English; a question's plural in "-ات" ("اشتراكات") meets the memory's singular. On the Arabic parallel set, Gulf 82.3 -> 82.9 %, MSA 77.9 -> 78.5 %; every locked score as before.

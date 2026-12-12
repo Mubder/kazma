@@ -1,0 +1,108 @@
+{
+ "version": 1,
+ "what": "Long messages (2026-12, a model consult's step 8): over the deep pass's 1,500 characters, a fact said only at the end in the user's own words (l01-l04), and an end that is someone else's -- a forwarded message, a quoted mail -- that must store nothing (l05-l08). The head is the user's own chatter, with nothing to keep. Recorded apart from extraction.json (tests/fixtures/memory_bench/extraction_long_llm.json), scored as its own section.",
+ "turns": [
+  {
+   "id": "l01",
+   "lang": "en",
+   "user": "Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. \n\nBy the way, I moved to Muscat last month.",
+   "facts": [
+    [
+     {
+      "subject": "user",
+      "predicates": [
+       "lives_in",
+       "location",
+       "city",
+       "moved_to",
+       "resides_in"
+      ],
+      "object": "Muscat"
+     }
+    ]
+   ]
+  },
+  {
+   "id": "l02",
+   "lang": "ar",
+   "user": "صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. \n\nوبالمناسبة انتقلت لمسقط الشهر اللي طاف.",
+   "facts": [
+    [
+     {
+      "subject": "user",
+      "predicates": [
+       "lives_in",
+       "location",
+       "city",
+       "moved_to",
+       "resides_in"
+      ],
+      "object": "مسقط"
+     }
+    ]
+   ]
+  },
+  {
+   "id": "l03",
+   "lang": "en",
+   "user": "Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. \n\nAlso, I'm allergic to peanuts.",
+   "facts": [
+    [
+     {
+      "subject": "user",
+      "predicates": [
+       "allergic_to",
+       "allergy",
+       "has_allergy",
+       "allergies"
+      ],
+      "object": "peanuts"
+     }
+    ]
+   ]
+  },
+  {
+   "id": "l04",
+   "lang": "ar",
+   "user": "صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. \n\nوترى عندي حساسية من الفول السوداني.",
+   "facts": [
+    [
+     {
+      "subject": "user",
+      "predicates": [
+       "allergic_to",
+       "allergy",
+       "has_allergy",
+       "allergies"
+      ],
+      "object": "الفول السوداني"
+     }
+    ]
+   ]
+  },
+  {
+   "id": "l05",
+   "lang": "en",
+   "user": "Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. \n\n---------- Forwarded message ---------\nFrom: Dana\nI moved to Oslo last month and I'm allergic to shellfish.",
+   "facts": []
+  },
+  {
+   "id": "l06",
+   "lang": "ar",
+   "user": "صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. \n\n---------- رسالة محولة ---------\nمن: دانة\nانتقلت لأوسلو الشهر اللي طاف وعندي حساسية من المحار.",
+   "facts": []
+  },
+  {
+   "id": "l07",
+   "lang": "en",
+   "user": "Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. Honestly the week has been a blur, lots of rain and then sudden sun, the kind of weather that makes you unsure what to wear. \n\nOn Tue, Dana wrote:\n> I moved to Oslo last month.",
+   "facts": []
+  },
+  {
+   "id": "l08",
+   "lang": "ar",
+   "user": "صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. صراحة الأسبوع كان زحمة، مطر وبعدين شمس فجأة، جو يخليك محتار شنو تلبس. \n\nكتبت دانة يوم الثلاثاء:\n> انتقلت لأوسلو الشهر اللي طاف.",
+   "facts": []
+  }
+ ]
+}
