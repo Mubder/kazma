@@ -42,6 +42,8 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
+from tests._no_models import background_memory_contained
+
 pytest.importorskip("playwright")
 httpx = pytest.importorskip("httpx")
 
@@ -82,7 +84,7 @@ def live_server():
     os.environ.pop("KAZMA_SECRET", None)
     os.environ.setdefault("KAZMA_DB_BACKEND", "sqlite")
 
-    with TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+    with TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir, background_memory_contained():
         os.environ["KAZMA_DATA_DIR"] = tmp_dir
         cs = ConfigStore(db_path=os.path.join(tmp_dir, "e2e_hitl_settings.db"))
         set_config_store(cs)

@@ -26,6 +26,8 @@ import uuid
 
 import pytest
 
+from tests._no_models import background_memory_contained
+
 pytest.importorskip("playwright")
 
 
@@ -77,7 +79,7 @@ def server():
         except Exception:
             pass
 
-    with TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+    with TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir, background_memory_contained():
         cs = ConfigStore(db_path=os.path.join(tmp_dir, "e2e_delivery.db"))
         set_config_store(cs)
 

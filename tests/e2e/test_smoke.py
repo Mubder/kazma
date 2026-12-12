@@ -14,6 +14,8 @@ import time
 
 import pytest
 
+from tests._no_models import background_memory_contained
+
 pytest.importorskip("playwright")
 httpx = pytest.importorskip("httpx")
 
@@ -55,7 +57,7 @@ def live_server():
     os.environ.pop("KAZMA_SECRET", None)
     os.environ.setdefault("KAZMA_DB_BACKEND", "sqlite")
 
-    with TemporaryDirectory() as tmp_dir:
+    with TemporaryDirectory() as tmp_dir, background_memory_contained():
         cs = ConfigStore(db_path=os.path.join(tmp_dir, "smoke_settings.db"))
         set_config_store(cs)
         port = _free_port()
