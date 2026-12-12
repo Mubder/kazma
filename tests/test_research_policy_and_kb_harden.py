@@ -8,9 +8,10 @@ import pytest
 
 
 def test_research_protocol_in_product_knowledge():
-    from kazma_core.product_knowledge import build_product_knowledge
+    # The research family's guide (2026-12-12), shown with its tools.
+    from kazma_core.product_knowledge import family_guide
 
-    pk = build_product_knowledge()
+    pk = family_guide("research")
     assert "Research protocol" in pk or "research protocol" in pk.lower()
     assert "read_url_to_file" in pk
     assert "run_research_pipeline" in pk or "research" in pk.lower()

@@ -304,12 +304,12 @@ _ACTIVATE = {"type": "function", "function": {
     "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}}
 
 
-def _sent(prompt: str, tools: list[dict]) -> str:
+def _sent(prompt: str, tools: list[dict], question: str = "hello") -> str:
     from kazma_core.agent.graph_builder import supervisor_node
 
     llm, fake = _LLM(), _Fake()
     asyncio.run(supervisor_node(
-        {"messages": [{"role": "user", "content": "hello"}], "iteration": 0, "max_iterations": 5,
+        {"messages": [{"role": "user", "content": question}], "iteration": 0, "max_iterations": 5,
          "tenant_id": "default", "thread_id": "th-q7"},
         llm=llm, system_prompt=prompt, tool_definitions=tools, tool_executor=None,
         cost_breaker=fake, authority=fake, tracer=fake,
@@ -325,7 +325,12 @@ def test_a_call_with_no_skill_tool_has_no_catalog(turn):
 
 
 def test_a_call_that_can_use_a_skill_has_it(turn):
-    assert MARK in _sent(turn, [_ACTIVATE])
+    # The skill tools are offered when the message asks for a skill or names
+    # one (agent.tool_offer's skills family, 2026-12-12); "hello" is offered
+    # none, so it gets no catalog either.
+    assert MARK in _sent(turn, [_ACTIVATE], "Which skills can you use for this?")
+    assert MARK in _sent(turn, [_ACTIVATE], "شنو المهارات اللي تقدر تستخدمها؟")
+    assert MARK not in _sent(turn, [_ACTIVATE])
 
 
 def test_control_without_the_cut_the_catalog_goes_to_every_call(turn, monkeypatch):

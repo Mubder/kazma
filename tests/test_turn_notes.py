@@ -50,6 +50,7 @@ def _built_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
     from kazma_core.memory.changes import format_changes_note
     from kazma_core.memory.recall import RecallHit, RecallResult, format_recall_block, recall_incomplete_note
     from kazma_core.memory.transcript_recall import format_transcript_block
+    from kazma_core.product_knowledge import guides_note
     from kazma_core.safety.prompt_fence import format_untrusted_block
 
     notes = {
@@ -79,6 +80,7 @@ def _built_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
         "knowledge": format_untrusted_block("chunk", source="knowledge"),
         "documents": _documents_format([{"title": "plan.md", "document_id": "doc-1", "state": "ready",
                                          "created_at": "2026-12-06T10:00:00"}], 1),
+        "tool_guides": guides_note(["x", "research"]) or "",
         "self_improvement": format_untrusted_block("delta", source="self_improvement"),
         "ide_context": format_untrusted_block("File: api.py", source="ide_context"),
         "environment": _build_env_context_sync(),
