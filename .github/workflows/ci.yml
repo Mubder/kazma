@@ -1009,6 +1009,7 @@ jobs:
             tests/e2e/test_chat_fills_the_window_browser.py \
             tests/e2e/test_instant_reply_closes.py \
             tests/e2e/test_dashboard_session_table.py \
+            tests/e2e/test_dashboard_tables_fit_a_phone.py \
             tests/e2e/test_settings_restore_browser.py \
             tests/e2e/test_soft_nav_into_chat.py \
             tests/e2e/test_about_me_limit_arabic.py \
