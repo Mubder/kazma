@@ -64,3 +64,40 @@ def test_session_metrics_live_in_visible_capacity_row() -> None:
     bar_at = html.find('id="capacity-bar"')
     assert 0 <= bar_at < metrics_at, "metrics must live inside the visible capacity-bar"
     assert "<details" not in html, "no details popover may wrap the composer metrics"
+
+
+def _capacity_paths(source: str, html: str) -> set[str]:
+    """Every template command uses one delegated path with an empty payload."""
+    import re
+
+    from tests._js_source import js_function_body
+
+    buttons = re.findall(r"<button\b[^>]*\bdata-cap=\"[^\"]+\"[^>]*>", html)
+    commands = set(re.findall(r'\bdata-cap="([^"]+)"', html))
+    assert commands and len(buttons) == html.count("data-cap=")
+    for button in buttons:
+        assert not re.search(r"(?:onclick|@click|x-on:click)\b", button)
+    binding = js_function_body(source, "function bindCapacityBar()")
+    dispatch = js_function_body(source, "function _dispatchChat(")
+    assert "closest('[data-cap]')" in binding
+    assert "_dispatchChat(cap, { commandOnly: true })" in binding
+    for path in (binding, dispatch, js_function_body(source, "function _showOutgoing(")):
+        assert not re.search(
+            r"inputEl\.value\s*=|\b(?:pendingText\w*|pendingUploads|clearPendingAttachments"
+            r"|_clearComposer|sendMessage)\b", path
+        ), commands
+    return commands
+
+
+def test_capacity_commands_never_consume_the_composer() -> None:
+    import pytest
+
+    from tests._template_english import template_english
+
+    source = _CHAT_JS.read_text(encoding="utf-8")
+    html = template_english(_CHAT_HTML)
+    commands = _capacity_paths(source, html)
+    assert "/long on" in commands and "/unrestricted off" in commands
+    for planted in ("inputEl.value = cap;", "var files = pendingUploads;", "var file = pendingText;"):
+        with pytest.raises(AssertionError):
+            _capacity_paths(source.replace("_dispatchChat(cap,", planted + "\n      _dispatchChat(cap,"), html)

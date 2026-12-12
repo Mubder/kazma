@@ -1,5 +1,7 @@
 # CHANGELOG
 
+- Switching chat modes or pressing Reset keeps your draft, selection and attached files ready for Send.
+
 ## Compact navigation (2026-12-12)
 
 - Through 820 px, open the menu and chat sessions from the top bar. On larger screens, switch between pages and chats in one resizable sidebar.

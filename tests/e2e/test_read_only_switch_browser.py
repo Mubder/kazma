@@ -160,3 +160,91 @@ def test_a_released_send_does_not_pin_read_only(harness: Harness, lang: str) -> 
             assert body.get("read_only") is not True
         finally:
             browser.close()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("width", [390, 1280])
+def test_capacity_commands_leave_the_draft_alone(harness: Harness, lang: str, width: int) -> None:
+    """Every rendered command leaves the next message, selection and uploads intact."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser, page = _open(p, harness, lang)
+        try:
+            _hide_wall(page)
+            page.set_viewport_size({"width": width, "height": 844})
+            draft = "Draft for tomorrow" if lang == "en" else "مسودة للغد"
+            field = page.locator("#chat-input")
+            sent = []
+            uploads = []
+            binary = {"id": "sample-id", "filename": "example.bin",
+                      "kind": "file", "mime": "application/octet-stream"}
+
+            def stream(route):
+                sent.append(route.request.post_data_json)
+                route.fulfill(content_type="text/event-stream",
+                              body='event: done\ndata: {"content":"OK"}\n\n')
+
+            page.route("**/api/chat/stream", stream)
+            page.route("**/api/chat/upload", lambda route: uploads.append(route))
+            commands = page.locator("[data-cap]").evaluate_all("els => els.map(el => el.dataset.cap)")
+            assert "/plan on" in commands and "/unrestricted off" in commands
+            for index, command in enumerate(commands):
+                field.fill(draft)
+                with page.expect_request("**/api/chat/upload"):
+                    page.locator("#file-input").set_input_files([
+                        {"name": "sample.txt", "mimeType": "text/plain", "buffer": b"example"},
+                        {"name": binary["filename"], "mimeType": binary["mime"], "buffer": b"\x00\x01"},
+                    ])
+                page.locator('[data-attach-key="text"]').wait_for()
+                assert len(uploads) == 1
+                if index != 1:
+                    uploads.pop().fulfill(json=binary)
+                    page.locator('[data-attach-key="up:sample-id"]').wait_for()
+                field.evaluate("el => el.setSelectionRange(1, 5, 'backward')")
+                chips = page.locator("#chat-attachments")
+                before = chips.inner_html()
+                assert ("is-uploading" in before) == (index == 1)
+                with page.expect_response("**/api/chat/stream", timeout=5000):
+                    page.locator(f'[data-cap="{command}"]').click()
+                assert len(sent) == 1
+                body = sent.pop()
+                assert body["message"] == command
+                assert not body.get("text_attachment") and not body.get("attachments")
+                assert field.input_value() == draft
+                assert field.evaluate("el => [el.selectionStart, el.selectionEnd, el.selectionDirection]") == [
+                    1, 5, "backward"]
+                assert chips.inner_html() == before
+                if uploads:
+                    uploads.pop().fulfill(json=binary)
+                    page.locator('[data-attach-key="up:sample-id"]').wait_for()
+                with page.expect_response("**/api/chat/stream"):
+                    page.locator("#send-btn").click()
+                page.locator("#send-btn:not(.stop-mode)").wait_for()
+                assert len(sent) == 1
+                body = sent.pop()
+                assert body["message"] == draft
+                assert body["text_attachment"] == {"name": "sample.txt", "text": "example"}
+                assert body["attachments"] == [binary]
+                assert not field.input_value() and not chips.is_visible()
+
+            # Hold an ordinary turn open. A mode must not abort or steer it.
+            # The POST is intercepted, so its real server status would say idle.
+            page.route("**/api/chat/sessions/*/status", lambda r: r.fulfill(json={"generating": True}))
+            held = []
+            page.route("**/api/chat/stream", lambda route: held.append(route))
+            field.fill(draft)
+            with page.expect_request("**/api/chat/stream"):
+                page.locator("#send-btn").click()
+            page.locator("#send-btn.stop-mode").wait_for()
+            field.fill(draft)
+            page.locator('[data-cap="/plan on"]').click()
+            assert field.input_value() == draft
+            assert page.locator("#send-btn.stop-mode").is_visible()
+            assert len(held) == 1
+            page.unroute("**/api/chat/sessions/*/status")
+            held[0].fulfill(content_type="text/event-stream", body='event: done\ndata: {"content":"OK"}\n\n')
+            page.locator("#send-btn:not(.stop-mode)").wait_for()
+            assert len(held) == 1 and field.input_value() == draft
+        finally:
+            browser.close()

@@ -3381,19 +3381,31 @@
 
     // Show user message — sending always re-pins the view to the bottom
     // (a new turn starts; the reader's scroll-up detach must not carry over).
-    appendMessage('user', content, displayAttachName);
-    scrollToBottomForce();
+    _showOutgoing(content, displayAttachName);
 
     // Clear the composer BEFORE beginTurn/logProgress. Those paint the CoT
     // panel and used to throw after the user bubble was already on screen,
     // leaving the sent text in the box (and Stop on the button, so the
     // only way to "clear" was to send it again).
-    currentMsgEl = null;
-    _turnPainted = false;
     clearPendingAttachments();
     _clearComposer();
     inputEl.placeholder = _defaultPlaceholder();
 
+    _dispatchChat(content, { text, attachmentsPayload, textAttachment, displayAttachName });
+  }
+
+  function _showOutgoing(content, displayAttachName) {
+    appendMessage('user', content, displayAttachName);
+    scrollToBottomForce();
+    currentMsgEl = null;
+    _turnPainted = false;
+  }
+
+  // Both paths use the same stream, journal and delivery recovery. Only an
+  // ordinary send has read and consumed the contents of the composer.
+  function _dispatchChat(content, {
+    text = '', attachmentsPayload = [], textAttachment = null, commandOnly = false, displayAttachName = ''
+  }) {
     var _instantSlash = _isInstantCapacitySlash(content);
     if (!_instantSlash) {
       try {
@@ -3453,7 +3465,7 @@
         client_msg_id: _newClientMsgId(),
       };
       var readOnlyPill = document.getElementById('read-only-switch');
-      if (readOnlyPill && readOnlyPill.getAttribute('aria-pressed') === 'true') body.read_only = true;
+      if (!commandOnly && readOnlyPill && readOnlyPill.getAttribute('aria-pressed') === 'true') body.read_only = true;
       if (extraBody) {
         for (var k in extraBody) {
           if (Object.prototype.hasOwnProperty.call(extraBody, k)) body[k] = extraBody[k];
@@ -8496,7 +8508,7 @@
   }
 
   function bindCapacityBar() {
-    // The template (chat.html ⋯ popover) is the SINGLE owner of the bar's
+    // The template (chat.html) is the SINGLE owner of the bar's
     // markup. This used to physically relocate #capacity-bar out of the
     // popover on every load — detaching it from the v5 popover CSS (empty ⋯
     // menu) — and kept a divergent JS-built fallback bar (audit P0-2).
@@ -8523,8 +8535,9 @@
       if (cap === '/plan on' && btn.classList.contains('is-on')) {
         cap = '/plan off';
       }
-      inputEl.value = cap;
-      sendMessage();
+      if (!_isInstantCapacitySlash(cap)) return;
+      _showOutgoing(cap);
+      _dispatchChat(cap, { commandOnly: true });
     });
   }
 
