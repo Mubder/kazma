@@ -19,6 +19,8 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 httpx = pytest.importorskip("httpx")
@@ -87,6 +89,7 @@ def kazma(monkeypatch):
 
 def _open_card(page, base: str) -> None:
     page.goto(base + "/", wait_until="domcontentloaded")
+    open_pages(page)
     page.locator("a.nav-link[href='/settings']").first.click()
     page.wait_for_function("location.pathname === '/settings'", timeout=15000)
     page.locator("#hub-subtab-connectors").click()

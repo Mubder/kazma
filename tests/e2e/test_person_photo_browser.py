@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 pytest.importorskip("PIL")
@@ -91,6 +93,7 @@ def test_upload_shows_in_the_header_and_beside_own_messages(harness: Harness, la
             page.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
             page.evaluate("(sid) => localStorage.setItem('kazma.chatSessionId', sid)", sid)
             page.evaluate("() => { const w = document.getElementById('setup-wall'); if (w) w.remove(); }")
+            open_pages(page)
             page.locator("a.nav-link[href='/settings']").first.click()
             page.wait_for_function("() => !!document.querySelector('#settings-root')", timeout=20000)
             panel = page.locator("#person-photo")
@@ -106,6 +109,7 @@ def test_upload_shows_in_the_header_and_beside_own_messages(harness: Harness, la
                 "() => { const i = document.querySelector('[data-header-photo]');"
                 " return {w: i.naturalWidth, h: i.naturalHeight, src: i.getAttribute('src')}; }")
 
+            open_pages(page)
             page.locator("a.nav-link[href='/chat']").first.click()
             page.wait_for_function("location.pathname === '/chat'", timeout=15000)
             page.locator(".message-user .message-avatar img.avatar-photo").first.wait_for(
@@ -113,6 +117,7 @@ def test_upload_shows_in_the_header_and_beside_own_messages(harness: Harness, la
             page.wait_for_timeout(700)  # the soft navigation's fade
             page.locator(".message.message-user").first.screenshot(path=str(_SHOTS / f"chat-{lang}.png"))
 
+            open_pages(page)
             page.locator("a.nav-link[href='/settings']").first.click()
             page.wait_for_function("() => !!document.querySelector('#settings-root')", timeout=20000)
             _open_account_tab(page, lang)

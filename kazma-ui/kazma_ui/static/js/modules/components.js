@@ -383,7 +383,7 @@ export function kazmaApp() {
             // Global keyboard shortcuts
             document.addEventListener('keydown', (e) => this._handleKeyboard(e));
 
-            this.$nextTick(() => installShell(this));
+            if (window.Alpine) this.$nextTick(() => installShell(this));
         },
 
         // The OS switched light/dark. Only an 'auto' choice follows it. The
@@ -512,9 +512,14 @@ export function kazmaApp() {
                 window.dispatchEvent(new Event('kazma:overlay-close'));
             }
             const trigger = this.opener;
+            const previous = document.activeElement;
             this.opener = null;
             this.$nextTick(() => {
-                if (!this.overlay && trigger?.isConnected) trigger.focus({ preventScroll: true });
+                // Never steal focus if the reader has already moved into the page.
+                if (this.overlay || !trigger?.isConnected) return;
+                if (document.activeElement === previous || document.activeElement === document.body) {
+                    trigger.focus({ preventScroll: true });
+                }
             });
         },
         toggleMobileNav() {

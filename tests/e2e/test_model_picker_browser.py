@@ -21,6 +21,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 
@@ -99,6 +101,7 @@ def test_the_picker_and_this_chats_effort(harness: Harness, lang: str) -> None:
             page.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
             page.evaluate("(s) => localStorage.setItem('kazma.chatSessionId', s)", "e2e-pick-" + uuid.uuid4().hex[:8])
             page.evaluate("() => { const w = document.getElementById('setup-wall'); if (w) w.remove(); }")
+            open_pages(page)
             page.locator("a.nav-link[href='/chat']").first.click()
             page.wait_for_function("location.pathname === '/chat'", timeout=15000)
             page.wait_for_function(

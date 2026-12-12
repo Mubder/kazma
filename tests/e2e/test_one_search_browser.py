@@ -21,6 +21,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 
@@ -76,8 +78,11 @@ def _open(p, harness: Harness, lang: str, sid: str, phone: bool = False):
     if phone:
         page.goto(f"{harness.base}/chat", wait_until="domcontentloaded", timeout=30000)
     else:
+        open_pages(page)
         page.locator("a.nav-link[href='/chat']").first.click()
         page.wait_for_function("location.pathname === '/chat'", timeout=15000)
+    if not phone:
+        page.locator(".shell-views button").last.click()
     page.locator("#session-list .session-item").first.wait_for(state="attached", timeout=20000)
     page.evaluate("() => { const w = document.getElementById('setup-wall'); if (w) w.remove(); }")
     return browser, page, errors

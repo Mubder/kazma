@@ -14,6 +14,8 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 httpx = pytest.importorskip("httpx")
@@ -81,6 +83,7 @@ def test_chrome_finds_kazma_installable_and_shows_the_offline_page(kazma) -> Non
             pg = ctx.new_page()
             pg.on("pageerror", lambda exc: errors.append(str(exc)))
             pg.goto(base + "/", wait_until="domcontentloaded")
+            open_pages(pg)
             pg.locator("a.nav-link[href='/chat']").first.click()
             pg.wait_for_function("location.pathname === '/chat'", timeout=15000)
             # The service worker is active (registered at load, claims the page).

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 
@@ -40,7 +42,11 @@ def test_composer_survives_reload_and_mobile_bilingual_layout():
                     page.wait_for_function("() => Alpine.$data(document.querySelector('.xs-wrap'))._composerLoaded")
                     for theme in ("dark", "light"):
                         if page.evaluate("() => document.documentElement.dataset.theme") != theme:
+                            open_pages(page)
                             page.locator(".theme-toggle:not(.lang-toggle)").click()
+                            page.locator(".sidebar-toggle").click()
+                            page.wait_for_function("() => !history.state?.kazmaOverlay && "
+                                                   "document.activeElement.matches('.hamburger-btn')")
                         page.wait_for_function("theme => document.documentElement.dataset.theme === theme", arg=theme)
                         for selector in ("#xs-brief", "#xs-draft-count", "#xs-text", "#xs-reply", "#xs-when", "#xs-draft-search", "#xs-operation-search"):
                             assert page.locator(selector).evaluate("e => {const s=getComputedStyle(e); return s.borderTopStyle === 'solid' && parseFloat(s.paddingLeft) >= 10 && parseFloat(s.minHeight) >= 42;}")
@@ -117,7 +123,11 @@ def test_composer_survives_reload_and_mobile_bilingual_layout():
                     colors = []
                     for theme in ("dark", "light"):
                         if page.evaluate("() => document.documentElement.dataset.theme") != theme:
+                            open_pages(page)
                             page.locator(".theme-toggle:not(.lang-toggle)").click()
+                            page.locator(".sidebar-toggle").click()
+                            page.wait_for_function("() => !history.state?.kazmaOverlay && "
+                                                   "document.activeElement.matches('.hamburger-btn')")
                         page.wait_for_function("theme => document.documentElement.dataset.theme === theme", arg=theme)
                         check = page.locator(".xd-categories input").first
                         check.focus()

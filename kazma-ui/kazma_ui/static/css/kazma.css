@@ -8388,6 +8388,7 @@ html.kazma-soft-nav #main-content {
 }
 .turn-tool-chev { flex: none; color: var(--text-muted); }
 .turn-tool-detail {
+  max-inline-size: 80ch;
   border-top: 1px solid var(--border-subtle);
   padding: 10px 12px 12px 38px;
   font-size: 0.82rem;
@@ -8685,6 +8686,8 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 }
 .shell-views button[aria-pressed="true"] { background: var(--surface-card); color: var(--text-primary); }
 @media (min-width: 821px) {
+  /* Switching which column owns the edge must not leave a moving handle. */
+  .app-layout.is-chat > :is(.sidebar, .main-content) { transition: none; }
   :root.sessions-view { --sidebar-width: var(--col-chat-sessions, 248px); }
   /* Keep the registered width equal to the visible panel including its edge. */
   .sessions-view .sidebar { border-inline-end: 0; }
@@ -8762,7 +8765,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 
 /* The available room also depends on the desktop rail and its saved width.
    A card must never impose its contents' minimum width on the page. */
-.page-body:not(:has(.chat-container)) { container: page-room / inline-size; }
+.page-body:has(.workspace-container, .xs-wrap) { container: page-room / inline-size; }
 .swarm-controls-row > div { flex-wrap: wrap; max-width: 100%; }
 .page-body .dash-grid-2 { grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); }
 .mcp-grid { grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr)); }

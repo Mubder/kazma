@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 from tests.e2e._unified_turn_harness import unified_turn_server
 
 SIZES = ((320, 568), (390, 844), (430, 932), (768, 1024), (769, 1024),
@@ -14,24 +16,10 @@ FITS = """() => document.documentElement.scrollWidth <= innerWidth &&
     document.querySelector('.page-header').getBoundingClientRect().width <= innerWidth &&
     document.querySelector('.page-body').getBoundingClientRect().width <= innerWidth &&
     document.querySelector('.page-body').scrollWidth <= document.querySelector('.page-body').clientWidth + 1"""
-OPEN = """() => {
-    const r = document.querySelector('.sidebar.mobile-open')?.getBoundingClientRect();
-    return r && r.left >= 0 && r.right <= innerWidth;
-}"""
-
-
-def open_pages(page, mobile: bool) -> None:
-    """Use the same visible controls as a person, also on a return to Chat."""
-    if mobile:
-        page.locator(".hamburger-btn").click()
-        page.wait_for_function(OPEN)
-        assert page.locator("aside.mobile-open").count() == 1
-    elif page.locator("html.sessions-view").count():
-        page.locator(".shell-views button").first.click()
 
 
 def _visit(page, path: str, mobile: bool, theme: str) -> None:
-    open_pages(page, mobile)
+    open_pages(page)
     link = page.locator(f'.nav-links a[href="{path}"]').first
     if mobile:
         assert link.bounding_box()["height"] >= 44

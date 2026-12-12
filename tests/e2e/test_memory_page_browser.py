@@ -26,6 +26,8 @@ from collections.abc import Iterator
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 
@@ -90,21 +92,7 @@ def _open(p, harness: Harness, lang: str, viewport: dict):
     errors: list[str] = []
     pg.on("pageerror", lambda e: errors.append(str(e)))
     pg.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
-    if viewport["width"] <= 820:
-        # A phone keeps the sidebar in a drawer: a person opens it with the
-        # header menu, then taps Memory once it has slid in. The tap
-        # is tried again while the page's script is still starting.
-        in_view = ("() => { const a = document.querySelector(\"aside.sidebar a.nav-link[href='/memory']\");"
-                   " const r = a && a.getBoundingClientRect();"
-                   " return !!r && r.width > 0 && r.left >= 0 && r.right <= innerWidth; }")
-        for _ in range(5):
-            pg.locator("button.hamburger-btn").first.click()
-            try:
-                pg.wait_for_function(in_view, timeout=3000)
-                break
-            except Exception:  # noqa: BLE001 - the drawer did not open yet: tap again
-                continue
-        pg.wait_for_function(in_view, timeout=3000)
+    open_pages(pg)
     pg.locator("a.nav-link[href='/memory']").first.click(force=True)
     pg.wait_for_function("location.pathname === '/memory'", timeout=15000)
     return context, pg, errors
@@ -183,6 +171,7 @@ def test_a_map_the_server_could_not_read_is_not_an_empty_memory(harness: Harness
                 body='{"nodes": [], "links": [], "error": "database is locked"}'))
             pg = context.new_page()
             pg.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
+            open_pages(pg)
             pg.locator("a.nav-link[href='/memory']").first.click(force=True)
             pg.wait_for_function("location.pathname === '/memory'", timeout=15000)
             pg.locator("#v2g-failed").wait_for(state="visible", timeout=20000)

@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 
@@ -96,6 +98,7 @@ def test_tools_fold_under_their_plan_step(harness: Harness, lang: str) -> None:
             page.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
             page.evaluate("(sid) => localStorage.setItem('kazma.chatSessionId', sid)", sid)
             page.evaluate("() => { const w = document.getElementById('setup-wall'); if (w) w.remove(); }")
+            open_pages(page)
             page.locator("a.nav-link[href='/chat']").first.click()
             page.wait_for_function("location.pathname === '/chat'", timeout=15000)
             page.locator(".task-plan-card details.task-plan-fold").first.wait_for(state="attached", timeout=20000)

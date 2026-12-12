@@ -13,6 +13,8 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
+from tests.e2e._shell_navigation import open_pages
+
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
 httpx = pytest.importorskip("httpx")
@@ -85,6 +87,7 @@ def test_one_click_books_an_automation(kazma) -> None:
             pg = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US").new_page()
             pg.on("pageerror", lambda exc: errors.append(str(exc)))
             pg.goto(base + "/", wait_until="domcontentloaded")
+            open_pages(pg)
             pg.locator("a.nav-link[href='/scheduled']").first.click()
             pg.wait_for_function("location.pathname === '/scheduled'", timeout=15000)
             pg.locator("#sched-recipes").wait_for(state="visible", timeout=15000)
@@ -107,6 +110,7 @@ def test_one_click_books_an_automation(kazma) -> None:
             ar = ar_ctx.new_page()
             ar.on("pageerror", lambda exc: errors.append(str(exc)))
             ar.goto(base + "/", wait_until="domcontentloaded")
+            open_pages(ar)
             ar.locator("a.nav-link[href='/scheduled']").first.click()
             ar.wait_for_function("location.pathname === '/scheduled'", timeout=15000)
             assert ar.locator("#sched-recipes-title").inner_text() == "أتمتة جاهزة"
