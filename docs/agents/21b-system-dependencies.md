@@ -128,8 +128,14 @@ service: `sc query clamd` 1060 = none, `systemctl is-enabled`); the plan
 kept), `clamd --install-service` from Program Files, `sc config` auto,
 `sc start` (1056 ok); Linux the daemon package (`clamav-daemon`, Fedora
 `clamd` + a sed of `scan.conf` to the loopback) and `systemctl enable --now`;
-then `clamav:clamd-wait` until it answers. macOS: never asked. Tests give
-`check_all(clamd=...)`. **What runs elevated comes from Program Files
+then `clamav:clamd-wait` (its argv starts the service again every 30 s).
+**Every daemon step is `Step.optional`, and only those** (CI's fresh Linux
+install, 12 Dec 2026, failed after three 300 s waits for a unit Debian
+skips until the signatures are in): tried once, a failure is a note, the
+install goes on. A daemon gap never makes `malware` not ok; it rides in
+`missing`, `install_plan` plans it whatever `ok` says, and doctor warns.
+Gate: `tests/test_clamd_steps_never_fail_an_install.py`. macOS: never
+asked. Tests give `check_all(clamd=...)`. **What runs elevated comes from Program Files
 only** (the review of 5ed20a3bc): the `/RL HIGHEST` task, the elevated
 freshclam and `--version`, the folder setup writes into
 (`find_clamav(..., elevated=True)`, `ClamavLayout.scanner`/`.freshclam`);

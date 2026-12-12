@@ -63,6 +63,14 @@
   uv, refused by Windows; numpy, pandas, a project's tests with a Python
   child, git commit, `uv pip install` into a workspace venv, ruff and npm
   (`--ignore-scripts`) all worked at Low, as they did at Medium.
+
+## Setup: a malware daemon still loading no longer fails an install (2026-12-12)
+
+- A fresh Linux install failed after waiting 15 minutes for ClamAV's daemon (`clamd`), which had not started yet. Uploads were still scanned the slow way, yet the install said "documents are not scanned for malware".
+- The daemon only makes a scan fast, so setting it up can no longer fail an install. Setup waits at most 3 minutes, once. If clamd is not answering by then, setup says "the fast malware scan is not ready yet", says what brings it, and finishes. The Dashboard's "Uploads take the slow malware scan" stays until the daemon answers.
+- On Debian and Ubuntu the daemon's service does not start while the signatures are still downloading, and nothing started it later. The wait now starts it again every 30 seconds, so it comes up once freshclam has the signatures.
+- `kazma setup system --check` counts the scanner as in place without its daemon and says the fast scan is not ready. `kazma doctor` warns and names the fix: run `kazma setup system` again.
+
 ## Deploys: a step that fails after the pull no longer looks like a change to the install (2026-12-12)
 
 - A deploy pulled new code, its document worker image build failed, and it had not yet recorded what it pulled. Kazma's install check then called the deploy's own pull "changed outside a deploy", and every later deploy refused the tree.

@@ -793,9 +793,21 @@ machine's loopback is never used: document bytes stay on this machine.
   `systemctl enable --now clamd@scan`.
 - macOS: not set up; each scan loads the signatures, as before.
 
+The daemon only makes a scan fast, so none of these steps can fail an
+install. Each is tried once; one that does not finish is said as a note
+("not finished, and Kazma works without it"), and the install goes on.
+The wait lasts at most 3 minutes, and it starts the service again every
+30 s while the daemon does not answer. On a new Linux machine clamd starts
+only once freshclam has downloaded the signatures: Debian's unit skips
+starting while the signature files are missing.
+If it is still not answering, setup says "the fast malware scan is not
+ready yet", and the Dashboard's open problem "Uploads take the slow malware
+scan" stays until it answers. To finish it, run `kazma setup system` again.
+
 `kazma setup system --check` and `kazma doctor` say whether the daemon
-answers ("clamd answers at 127.0.0.1:3310", or "no clamd scans uploads" with
-why and the fix). When the daemon cannot be reached at scan time, or a file
+answers ("clamd answers at 127.0.0.1:3310", or "the fast malware scan is
+not ready yet" with why and the fix). The scanner itself counts as in place
+either way: `clamscan` scans every upload without the daemon. When the daemon cannot be reached at scan time, or a file
 is larger than its `StreamMaxLength`, the scan is `clamscan`'s, as before.
 A daemon that was reached and gave no verdict (an `ERROR` answer, a
 timeout, an answer Kazma does not know) is a scanner error, never "clean":
