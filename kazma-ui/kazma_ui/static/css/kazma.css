@@ -6756,7 +6756,7 @@ canvas { display: block; border-radius: 4px; }
 .v2g-inspect-contents { max-height: 200px; overflow-y: auto; }
 .v2g-inspect-edges { max-height: 260px; overflow-y: auto; }
 
-@media (max-width: 820px) {
+@media (max-width: 768px) {
   #v2g-tooltip { display: none !important; }
   .v2g-inspect {
     top: auto;
@@ -8667,7 +8667,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   padding: 10px 14px;
   font-weight: 500;
 }
-@media (max-width: 820px) {
+@media (max-width: 768px) {
   .person-colour-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -8725,14 +8725,14 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   .drawer-space > :not([hidden]) { max-width: 100%; width: 100%; min-height: 44px; }
   .drawer-tools .sidebar-collapsed-hide, .drawer-tools .user-menu-btn > svg { display: none; }
   .drawer-tools .user-menu { position: static; }
-  .shell-sheet {
+  .shell-sheet, .drawer-tools .user-menu-dropdown {
     position: fixed; inset-inline: 4px; inset-block: auto max(4px, env(safe-area-inset-bottom));
     max-height: calc(var(--app-ivh, 100dvh) - 56px); overflow-y: auto;
     min-width: 0; width: auto; overscroll-behavior: contain;
     background: var(--surface-overlay); border-radius: var(--overlay-radius);
     box-shadow: var(--overlay-shadow); z-index: 275;
   }
-  .drawer-tools .shell-sheet {
+  .drawer-tools .user-menu-dropdown {
     position: absolute; inset-block: auto 56px;
     max-height: calc(100% - 68px);
   }
