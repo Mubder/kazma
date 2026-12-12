@@ -480,6 +480,13 @@ def _asks_order(text: str) -> tuple[bool, bool]:
     return asks_order_or_span(text), asks_about_time(text)
 
 
+def _asked_word_count(text: str) -> int:
+    """How many words a list tool asks for (``word_search.Asked``)."""
+    from kazma_core.memory.word_search import Asked
+
+    return len(Asked.of(text).terms)
+
+
 def _asks_how_many(text: str) -> bool:
     from kazma_core.memory.question_shape import asks_how_many
 
@@ -930,6 +937,8 @@ PAIRS: list[Pair] = [
          (True, True)),
     Pair("the_order_of_a_plan_is_none", (M + "memory/question_shape.py",),
          "What is the order of the day?", "شنو ترتيب اليوم؟", _asks_order, (False, False)),
+    Pair("a_contraction_is_no_asked_word", (M + "memory/word_search.py", M + "memory/query_terms.py"),
+         "What books haven't I read?", "شنو الكتب اللي ما قريتها؟", _asked_word_count, 2),
     Pair("asks_how_many", (M + "memory/question_shape.py",),
          "How many recipes have I tried?", "كم وصفة جربت؟", _asks_how_many, True),
     Pair("asks_for_a_total", (M + "memory/question_shape.py",),

@@ -152,7 +152,10 @@
   Kazma's benchmark and every lock as before. Measured and not adopted: an
   apostrophe inside a word ("I've" one word, so its stopword matches) --
   the scale run's precision fell 0.4384 -> 0.4378 and the question bounds
-  broke (a locked row). An Arabic question's meaning lift, scaled
+  broke (a locked row). Since 2026-12-12 a contraction is written apart
+  before the token rule, for every reader but recall's evidence share,
+  whose drop of the fragment moves that same row in any shape (§15 G (1),
+  "Content words"). An Arabic question's meaning lift, scaled
   (`recall._ARABIC_LIFT_SCALE`), chosen by the threshold sweep's own rule
   (`memory_threshold_sweep.py sweep --arabic`, 0.8 to 1.6): 1.0, today's --
   higher scales gained no answer and lowered precision and MRR, lower ones
