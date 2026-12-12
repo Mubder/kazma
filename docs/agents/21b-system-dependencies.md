@@ -119,8 +119,17 @@ the Windows language --, launchd's `LastExitStatus`, the service's
 (`_clamav_repair_steps`) makes freshclam.conf from the sample
 (`clamav:config`), downloads once and checks the database folder holds
 signatures (`clamav:refresh`: an exit code is not the proof), and runs a
-failing task once; writing into Program Files is `admin=True`. No clamd is
-set up, so no clamd.conf. **What runs elevated comes from Program Files
+failing task once; writing into Program Files is `admin=True`. **clamd**
+(12 Dec 2026, owner's yes): on Windows and Linux the check also wants the
+daemon answering (`clamd_state`: address from clamd.conf, a ping, the
+service: `sc query clamd` 1060 = none, `systemctl is-enabled`); the plan
+(`_clamd_steps`, after the signatures) writes clamd.conf from the sample
+(`clamav:clamd-config`, `host_programs.clamd_config_text`, a usable one is
+kept), `clamd --install-service` from Program Files, `sc config` auto,
+`sc start` (1056 ok); Linux the daemon package (`clamav-daemon`, Fedora
+`clamd` + a sed of `scan.conf` to the loopback) and `systemctl enable --now`;
+then `clamav:clamd-wait` until it answers. macOS: never asked. Tests give
+`check_all(clamd=...)`. **What runs elevated comes from Program Files
 only** (the review of 5ed20a3bc): the `/RL HIGHEST` task, the elevated
 freshclam and `--version`, the folder setup writes into
 (`find_clamav(..., elevated=True)`, `ClamavLayout.scanner`/`.freshclam`);

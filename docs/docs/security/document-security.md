@@ -269,13 +269,16 @@ the **original document bytes** to LlamaParse or Reducto.
 Intake runs
 `kazma_core.documents.malware.scan_if_configured` on quarantined bytes, and
 every queued parse scans the original again under the policy in force then.
-The scanner is the local `clamdscan` (preferred) or `clamscan`; document bytes
-never go to a network scanning service.
+The scanner is ClamAV's daemon on this machine (`clamd`, sent the bytes over
+its loopback port or local socket; never an address off the machine) when it
+answers, else `clamscan`; document bytes never go to a network scanning
+service. A daemon error, timeout or unknown answer is a scanner error, never
+"clean".
 
 | Mode (`documents.security.malware_scan`) | Behavior |
 |---|---|
 | `off` | Never scan |
-| `auto` (default) | Scan when `clamscan` or `clamdscan` is on PATH; otherwise, and when the scanner fails, skip with a log line (unless fail-closed) |
+| `auto` (default) | Scan when a `clamd` answers or `clamscan` is found; otherwise, and when the scanner fails, skip with a log line (unless fail-closed) |
 | `on` | Require a working scanner |
 
 When a scan is required (`on`, or `documents.security.malware_fail_closed=true`,

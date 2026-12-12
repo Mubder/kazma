@@ -828,6 +828,9 @@ def _machine_program_folders_hidden(monkeypatch):
 
     _folders.__wrapped__ = machine  # the rule itself, for a test of the folders it names
     monkeypatch.setattr(_host_programs, "_folders", _folders)
+    # Nor this machine's ClamAV daemon: its Linux configuration is at fixed
+    # paths (a test names its own clamd.conf through a layout).
+    monkeypatch.setattr(_host_programs, "LINUX_CLAMD_CONFIGS", ())
     # Nor asks this machine's scheduler about its signature refresh (the
     # maintenance sweep's check); a test of it stands in its own answer.
     from kazma_core.documents import malware as _malware

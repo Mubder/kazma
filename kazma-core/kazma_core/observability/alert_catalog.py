@@ -282,6 +282,8 @@ CATALOG: tuple[_Entry, ...] = (
          "عاد رفع المستندات مقبولًا", page=_DOCUMENTS_SETTINGS),
     _ops("documents.malware_refresh_failing", "warn", "The daily malware signature refresh fails",
          "التحديث اليومي لتواقيع البرمجيات الخبيثة يفشل", page=_DOCUMENTS_SETTINGS),
+    _ops("documents.malware_scan_slow", "warn", "Uploads take the slow malware scan: ClamAV's daemon is not running",
+         "فحص المستندات المرفوعة بطيء: خدمة الفحص في ClamAV (clamd) لا تعمل", page=_DOCUMENTS_SETTINGS),
     _ops("documents.index_drift", "warn", "The Knowledge Library holds chunks the documents store does not record",
          "مكتبة المعرفة تحمل مقاطع لا يسجلها مخزن المستندات", page="/knowledge"),
     _ops("knowledge.meaning_search", "warn", "Knowledge Library meaning search is degraded",
