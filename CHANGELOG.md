@@ -9,6 +9,12 @@
 - Every call now carries a short description: who Kazma is, how to choose a tool, honesty and the Arabic glossary. The rest is a guide that comes with its tools: the X rules with the X tools, the research steps with research, mail set-up with mail, and how Kazma itself works when the person asks about Kazma ("who are you", "how do I restart Kazma", "مين انت وش تقدر تسوي؟"), or when the model asks for it with `use_tools`.
 - The skills list comes when the message asks for a skill or names an installed one; the model can still load it with `use_tools` like any tool family.
 - Measured with `scripts/turn_prompt_tokens.py`: a plain English turn 17,791 -> 9,963 tokens, plain Arabic 17,778 -> 9,950, the web question 17,791 -> 9,963, the document question 19,886 -> 12,058. A gate holds the base prompt and the plain turn under their budgets.
+## Four small known bugs: a restored move, the swarm's clock, the X page, a command with no database (2026-12-12)
+
+- A file move whose files came back from a backup could be ended twice over: when the restored held file got the very number the held file had (Linux reuses a freed number, and the copy keeps its time), the file was given back to its old space beside the moved one. The file in place now says it was restored too (`spaces/file_moves._restored`); the CI flake in `test_file_move_crashes.py` is this.
+- The swarm watchdog ended running tasks early when the wall clock was set forward (a time sync, a machine woken from sleep). It now counts on a steady clock from when this process first saw each task.
+- A page reached by the sidebar whose script did not load (a server restarting answers 502) is loaded in full, never shown bound without its component: the X page said "replyToId is not defined" for every field once after a reload.
+- On an install whose data is in PostgreSQL, a command run where `KAZMA_DATABASE_URL` was not set read empty local stores and treated Spaces as off. Every entry point (`kazma`, `kazma-web`, `kazma-tui`, `serve.py`) now stops before it reads anything and says why, in English and Arabic; `setup`, `update`, `doctor`, `self-check` and `uninstall` still run.
 
 ## Memory recall: Arabic "and" and plurals meet the plain word (2026-12-11)
 

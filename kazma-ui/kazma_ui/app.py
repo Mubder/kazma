@@ -3379,6 +3379,9 @@ def main() -> None:
     from kazma_core.env_files import load_env_files
 
     load_env_files()
+    from kazma_ui.database_reach import stop_without_the_database
+
+    stop_without_the_database("serve")
 
     # Windows: SelectorEventLoop for psycopg async compat (see
     # kazma_core.eventloop). Must run before uvicorn.run below.

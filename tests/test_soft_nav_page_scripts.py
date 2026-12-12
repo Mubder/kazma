@@ -224,3 +224,31 @@ def test_soft_nav_pauses_alpine_mutations_across_swap() -> None:
     assert "page component init still loading" in nav
     assert "page component init stuck (loading)" not in nav
     assert "throw new Error('page factories not ready:" not in nav
+
+
+_SCRIPT_RUNS = ("loadScript", "runPageBundle")
+
+
+def _unread_script_runs(source: str) -> list[str]:
+    """Every call of a script run in *source* whose answer (did it load) is
+    dropped: a bare ``await loadScript(...);`` statement, alone or after an
+    ``if (...)``."""
+    return [m.group(1) for m in re.finditer(
+        r"(?:^\s*|\)\s+)((?:await\s+)?(?:" + "|".join(_SCRIPT_RUNS) + r")\([^;]*\);)", source, re.M)]
+
+
+def test_every_script_run_is_read() -> None:
+    """A page script that did not load (a server restarting answers 502) was
+    run past: soft navigation bound the X page without its component, and
+    every field threw "is not defined". Each run says whether the script
+    loaded, and soft navigation reads it (tests/e2e/test_soft_nav_script_fails_browser.py)."""
+    source = _NAV.read_text(encoding="utf-8")
+    assert _unread_script_runs(source) == []
+    for name in _SCRIPT_RUNS:
+        assert re.search(r"\b" + name + r"\(", source), name
+
+
+def test_control_a_run_whose_answer_is_dropped_is_found() -> None:
+    old = "            if (isPageBundle(s)) await runPageBundle(s);\n        await loadScript(fullSrc, 'x');\n"
+    assert _unread_script_runs(old) == ["await runPageBundle(s);", "await loadScript(fullSrc, 'x');"]
+    assert _unread_script_runs("        if (!(await loadScript(src, 'x'))) return;\n") == []

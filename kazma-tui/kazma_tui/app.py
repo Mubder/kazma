@@ -700,6 +700,9 @@ def _load_local_env() -> None:
 
 def main() -> None:
     _load_local_env()
+    from kazma_ui.database_reach import stop_without_the_database
+
+    stop_without_the_database("tui")
     try:
         KazmaTUI().run()
     except Exception:

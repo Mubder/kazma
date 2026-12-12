@@ -312,6 +312,11 @@ export function initSoftNav() {
      * *rootSelector* finds it in *doc*: an inline script inside it is run
      * where it stands in the page (the swap left an inert copy there), one
      * elsewhere in the body is added to the body; the head's are the shell's.
+     *
+     * Throws when a bundle did not load (a server restarting answers 502):
+     * the page's markup is never bound without its components, which threw
+     * "replyToId is not defined" for every field of the X page. Alpine is
+     * paused, so nothing evaluates it; the caller loads the page in full.
      */
     async function runPageScripts(doc, root, rootSelector) {
         document.querySelectorAll('script[data-kazma-page-script]').forEach((el) => el.remove());
@@ -345,7 +350,9 @@ export function initSoftNav() {
                 }
                 continue;
             }
-            if (isPageBundle(s)) await runPageBundle(s);
+            if (isPageBundle(s) && !(await runPageBundle(s))) {
+                throw new Error('a page script did not load: ' + s.getAttribute('src'));
+            }
         }
     }
 
@@ -360,6 +367,8 @@ export function initSoftNav() {
         return isSoftNavPageScript(src) || isSoftNavSharedScript(src);
     }
 
+    /** Run page bundle *s*: true once it ran (or needs no run), false when
+     *  it did not load. */
     async function runPageBundle(s) {
         const src = s.getAttribute('src') || '';
         const explicitPage = s.hasAttribute('data-kazma-page-script') || s.hasAttribute('data-page-script');
@@ -367,20 +376,21 @@ export function initSoftNav() {
             // Once per version: shared machinery keeps its state and
             // listeners from page to page, as after a full load.
             const key = scriptKey(src);
-            if (loadedShared.has(key)) return;
+            if (loadedShared.has(key)) return true;
             loadedShared.add(key);
-            if (!(await loadScript(src, 'data-kazma-shared-script'))) loadedShared.delete(key);
-            return;
+            if (await loadScript(src, 'data-kazma-shared-script')) return true;
+            loadedShared.delete(key);
+            return false;
         }
         // Monaco / mermaid are sticky globals — reloading them mid-session
         // resets the constructor. Skip if the previous page already loaded them.
-        if (/monaco-editor/i.test(src) && window.monaco) return;
-        if (/codemirror/i.test(src) && window.CodeMirror) return;
-        if (/mermaid\.min/i.test(src) && window.mermaid) return;
+        if (/monaco-editor/i.test(src) && window.monaco) return true;
+        if (/codemirror/i.test(src) && window.CodeMirror) return true;
+        if (/mermaid\.min/i.test(src) && window.mermaid) return true;
         const fullSrc = src.includes('?')
             ? src + '&_sn=' + Date.now()
             : src + '?_sn=' + Date.now();
-        await loadScript(fullSrc, 'data-kazma-page-script');
+        return loadScript(fullSrc, 'data-kazma-page-script');
     }
 
     /**
