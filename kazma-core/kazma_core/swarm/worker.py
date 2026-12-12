@@ -779,15 +779,16 @@ class InProcessWorker(SwarmWorker):
                                         result = await execute_effect(tool_registry, effect_state,
                                                                       {"id": tc.id, "name": tc.name}, tc.arguments)
                                     executed_tools[tc_key] = result.get("content", "")
-                                except EffectUncertain:
-                                    raise
+                                except EffectUncertain as exc:
+                                    raise exc.for_call(tc.name, tc.arguments)
                                 except TimeoutError:
                                     from kazma_core.safety.side_effects import is_read_only
 
                                     if not is_read_only(tc.name):
                                         raise EffectUncertain(
-                                            "A mutating tool timed out. Its effects are unknown; inspect the target."
-                                        ) from None
+                                            "A mutating tool timed out. Its effects are unknown; inspect the target.",
+                                            kind="timeout",
+                                        ).for_call(tc.name, tc.arguments) from None
                                     logger.error(
                                         "[InProcessWorker:%s] tool %s timed out",
                                         self.name, tc.name,
@@ -922,9 +923,18 @@ class InProcessWorker(SwarmWorker):
         except HandoffRequest:
             raise  # the engine hands the task on (worker_dispatch catches it)
         except EffectUncertain as exc:
+            # The task ends on the person's answer: what was tried, what may
+            # or may not have happened, how to check -- in the language of
+            # the task (agent.unknown_outcome, 2026-12: the note alone, in
+            # English). Never retried (``retry_safe`` False).
+            from kazma_core.agent.unknown_outcome import unknown_outcome_answer
+
+            logger.error("[InProcessWorker:%s] effect withheld for %s: %s", self.name, exc.tool or "a tool", exc)
+            answer = await asyncio.to_thread(unknown_outcome_answer, exc.tool, exc.arguments, exc.kind,
+                                             user_text=task, reason=exc.reason)
             return {
                 "worker": self.name, "task_id": task_id, "status": "error",
-                "output": "", "error": str(exc), "retry_safe": False,
+                "output": "", "error": answer, "retry_safe": False,
                 "tokens_used": total_tokens, "cost": total_cost,
                 "duration_seconds": time.monotonic() - dispatch_started,
             }

@@ -78,6 +78,9 @@
 - The swarm watchdog ended running tasks early when the wall clock was set forward (a time sync, a machine woken from sleep). It now counts on a steady clock from when this process first saw each task.
 - A page reached by the sidebar whose script did not load (a server restarting answers 502) is loaded in full, never shown bound without its component: the X page said "replyToId is not defined" for every field once after a reload.
 - On an install whose data is in PostgreSQL, a command run where `KAZMA_DATABASE_URL` was not set read empty local stores and treated Spaces as off. Every entry point (`kazma`, `kazma-web`, `kazma-tui`, `serve.py`) now stops before it reads anything and says why, in English and Arabic; `setup`, `update`, `doctor`, `self-check` and `uninstall` still run.
+## A step whose outcome is unknown is answered plainly (2026-12-12)
+
+- When a step's effect is unknown -- it stopped after it started, timed out after sending, or its result could not be saved -- the turn ended on the record's English note ("This call must not be repeated"). The person is now told, in their own language, what was tried and on what, the tool's own reason when it gave one, that it may or may not have happened and was not run again, how to check, and that they may ask again; a step withheld before it started says nothing was done. The same answer ends a swarm task; the record keeps the note, and the step is never repeated.
 
 ## Memory recall: Arabic "and" and plurals meet the plain word (2026-12-11)
 

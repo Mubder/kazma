@@ -21,6 +21,95 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "أجب بـ: أعد المحاولة، أو تم، أو تخطى."
         ),
     },
+    # A step whose effect is unknown ends its turn on one plain answer
+    # (kazma_core/agent/unknown_outcome.py): what was tried, why its outcome
+    # is not known, that it was not run again, how to check, ask again.
+    "task.unknown_outcome.a_step": {"en": "a step", "ar": "خطوة"},
+    "task.unknown_outcome.tried": {
+        "en": "I started {tool}{target}, but {cause}.",
+        "ar": "بدأتُ تنفيذ {tool}{target}، لكن {cause}.",
+    },
+    "task.unknown_outcome.cause.timeout": {
+        "en": "it did not finish in time",
+        "ar": "لم ينتهِ في الوقت المحدد",
+    },
+    "task.unknown_outcome.cause.dispatch": {
+        "en": "it stopped before it confirmed what it did",
+        "ar": "توقّف قبل أن يؤكد ما فعله",
+    },
+    "task.unknown_outcome.cause.receipt": {
+        "en": "its result could not be saved after it finished",
+        "ar": "تعذّر حفظ نتيجته بعد أن انتهى",
+    },
+    "task.unknown_outcome.cause.reported": {
+        "en": "it reported a failure after it had started",
+        "ar": "أبلغ عن خطأ بعد أن بدأ",
+    },
+    "task.unknown_outcome.cause.replay": {
+        "en": "an earlier attempt of it was never confirmed",
+        "ar": "لم تتأكد محاولة سابقة له",
+    },
+    "task.unknown_outcome.cause.recorded": {
+        "en": "the record of an earlier attempt does not say what it did",
+        "ar": "سجلّ محاولة سابقة له لا يبيّن ما فعلته",
+    },
+    # The tool's own safe error line, quoted as it said it.
+    "task.unknown_outcome.reason": {
+        "en": "It said: {reason}.",
+        "ar": "وقد قال: {reason}.",
+    },
+    "task.unknown_outcome.unknown": {
+        "en": "So it may or may not have happened. I did not run it again: a step whose outcome is unknown "
+              "is never repeated.",
+        "ar": "لذلك ربما تم وربما لم يتم. لم أُعِد تنفيذه: الخطوة التي لا تُعرف نتيجتها لا تُكرَّر أبدًا.",
+    },
+    "task.unknown_outcome.check.write_fs": {
+        "en": "To check, open the file it would have changed and see whether it did.",
+        "ar": "للتحقق، افتح الملف الذي كان سيغيّره وانظر هل تغيّر.",
+    },
+    "task.unknown_outcome.check.outbound": {
+        "en": "To check, look where it would have arrived (the chat, the mailbox or the post) "
+              "before you send it again.",
+        "ar": "للتحقق، انظر حيث كان سيصل (المحادثة أو البريد أو المنشور) قبل أن ترسله مرة أخرى.",
+    },
+    "task.unknown_outcome.check.exec": {
+        "en": "To check, look at what the command would have changed (files, programs or packages) "
+              "before you run it again.",
+        "ar": "للتحقق، انظر ما كان الأمر سيغيّره (الملفات أو البرامج أو الحزم) قبل أن تشغّله مرة أخرى.",
+    },
+    "task.unknown_outcome.check.identity": {
+        "en": "To check, look at the account on the service itself.",
+        "ar": "للتحقق، انظر إلى الحساب في الخدمة نفسها.",
+    },
+    "task.unknown_outcome.check.schedule": {
+        "en": "To check, open Scheduled and see whether the job is there.",
+        "ar": "للتحقق، افتح صفحة المهام المجدولة وانظر هل المهمة موجودة.",
+    },
+    "task.unknown_outcome.check.config": {
+        "en": "To check, open Settings and see whether the value changed.",
+        "ar": "للتحقق، افتح الإعدادات وانظر هل تغيّرت القيمة.",
+    },
+    "task.unknown_outcome.check.write_memory": {
+        "en": "To check, open Memory and look for it.",
+        "ar": "للتحقق، افتح صفحة الذاكرة وابحث عنه.",
+    },
+    "task.unknown_outcome.check.delegate": {
+        "en": "To check, open Runs and see whether the work started.",
+        "ar": "للتحقق، افتح صفحة التشغيلات وانظر هل بدأ العمل.",
+    },
+    "task.unknown_outcome.check.other": {
+        "en": "To check, look yourself at what it would have changed.",
+        "ar": "للتحقق، انظر بنفسك إلى ما كان سيغيّره.",
+    },
+    "task.unknown_outcome.ask_again": {
+        "en": "If it did not happen and you still want it, ask me again.",
+        "ar": "إن لم يتم وما زلت تريده، فاطلبه مني مرة أخرى.",
+    },
+    "task.unknown_outcome.withheld": {
+        "en": "I did not start {tool}{target}: it could not be recorded safely first, so nothing was done. "
+              "Ask me again in a moment.",
+        "ar": "لم أبدأ تنفيذ {tool}{target}: تعذّر تسجيله بأمان أولًا، فلم يُنفَّذ شيء. اطلبه مني مرة أخرى بعد قليل.",
+    },
     "task.child_end": {
         "en": "Background {kind} job ({child_id}) finished ({state}).",
         "ar": "انتهت المهمة الخلفية ({kind}، {child_id}) بالحالة ({state}).",
