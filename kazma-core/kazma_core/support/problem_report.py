@@ -145,7 +145,17 @@ def _problems() -> list[str]:
     except (OSError, RuntimeError, ValueError, KeyError, ImportError) as exc:
         # A report is still worth sending without them.
         return [f"(open problems could not be read: {type(exc).__name__})"]
-    return [redacted(f"{p['source']}: {p['title']}") for p in found.get("problems", [])[:20]]
+    return [redacted(f"{p['source']}: {p['title']}{_state(p)}") for p in found.get("problems", [])[:20]]
+
+
+def _state(problem: dict[str, Any]) -> str:
+    """An advisory's state beside its title: the release that fixes it, or
+    that none is released yet (the day one is, the report says so)."""
+    if problem.get("source") != "advisory":
+        return ""
+    if problem.get("fix"):
+        return f" -- fixed in {problem['fix']}"
+    return f" -- no fixed version released yet (installed {problem.get('version') or '?'})"
 
 
 #: A chat the person chose to include: its last messages, each cut.

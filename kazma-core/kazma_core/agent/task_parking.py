@@ -107,12 +107,18 @@ def _format_effect_uncertain_question(ledger: TaskLedger, *, tool_name: str = ""
 
 
 def record_active_seconds(thread_id: str, elapsed_s: float) -> float:
-    """Add *elapsed_s* to ``ledger.spend['active_s']`` for an active runtime task."""
+    """Add *elapsed_s* to ``ledger.spend['active_s']`` for a runtime task
+    still running or waiting.
+
+    A task that ended is left as it is: every later turn of the chat added
+    its own time to the ended task and rewrote its record, so a chat app
+    sent the card of a task stopped turns ago again, as changed in this turn
+    (2026-12; ``plan_card.frame_for``'s *since*)."""
     if not thread_id or elapsed_s <= 0:
         return 0.0
     store = get_ledger_store()
     led = store.active_for(thread_id)
-    if led is None or not led.task_id:
+    if led is None or not led.task_id or led.task_state not in ("running", "waiting"):
         return 0.0
     if not isinstance(led.spend, dict):
         led.spend = {"steps": 0, "tokens": 0, "cost_usd": 0.0, "unpriced_calls": 0, "active_s": 0.0}

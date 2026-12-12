@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import subprocess
 from typing import Any
 
 from fastapi import APIRouter
@@ -49,28 +48,22 @@ def _run_git(args: list[str], cwd: str) -> tuple[bool, str]:
         ``(success, stdout_stripped)`` — *success* is False on non-zero
         exit, timeout, or if ``git`` is not found on PATH.
     """
-    from kazma_core.security.child_env import tool_child_env
+    from kazma_core.safety.git_read import run_read
 
-    # Read-only queries in a workspace that may be a stranger's clone: no
-    # server secrets in git's environment, and core.fsmonitor off so the
-    # repository's own config cannot start a program (AGENTS.md §26I).
-    if args[:1] == ["git"]:
-        args = ["git", "-c", "core.fsmonitor=false", *args[1:]]
-    try:
-        result = subprocess.run(  # noqa: S603 — args are strictly controlled
-            args,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            timeout=_GIT_TIMEOUT,
-            env=tool_child_env(),
-        )
-        if result.returncode == 0:
-            return True, result.stdout.strip()
+    # Read-only queries in a workspace that may be a stranger's clone, or
+    # one Kazma's Low-integrity tools wrote: git's hardened read
+    # (safety/git_read: no server secrets, no hook, every filter driver
+    # emptied, no fsmonitor, no optional index write, no submodule). With
+    # only fsmonitor off, ``git status`` ran a clean filter a Low process
+    # had planted in .git/config, at Kazma's own level (review of the trial,
+    # 2 Dec 2026, H1).
+    if args[:1] != ["git"]:
         return False, ""
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
-        logger.debug("[git/status] git command failed (%s): %s", args, exc)
-        return False, ""
+    code, out, err = run_read(args[1:], cwd, timeout=_GIT_TIMEOUT)
+    if code == 0:
+        return True, out.strip()
+    logger.debug("[git/status] git %s failed (%s): %s", args[1:2], code, err[:200])
+    return False, ""
 
 
 def _parse_porcelain(raw: str) -> dict[str, list[str]]:

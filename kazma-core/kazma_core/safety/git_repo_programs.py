@@ -13,8 +13,9 @@ repository brings that nothing reads). So the card names no hook: none runs
 by name).
 
 :func:`_repository_programs` reads the repository with ``git config`` and
-``git rev-parse`` -- neither runs any of the programs -- with the tool child
-environment (no secrets, §26 I), bounded, and only the repository's own
+``git rev-parse`` -- neither runs any of the programs -- with git_read's
+environment (the tool child environment, no secrets, §26 I, without the
+variables that name a program), bounded, and only the repository's own
 scopes (``local``, ``worktree``): a program the user's global configuration
 sets is theirs and is on every repository. :func:`git_card_note` is the
 card's note (``safety.card_notes``, code ``git_programs``), read off the loop.
@@ -48,7 +49,9 @@ _PROGRAM_KEYS = (
     r"|merge\..+\.driver"
     r"|core\.(sshcommand|pager|editor|askpass|gitproxy|hookspath)"
     r"|pager\..+|gpg\.(.+\.)?program|credential\.(.+\.)?helper"
-    r"|sequence\.editor|interactive\.difffilter|alias\..+|hook\..+\.command)$"
+    r"|sequence\.editor|interactive\.difffilter|alias\..+"
+    # A hook the configuration names (git 2.5x), beside the hooks folder's.
+    r"|hook\..+\.command)$"
 )
 #: The repository's own configuration scopes.
 _REPO_SCOPES = ("local", "worktree")
@@ -90,11 +93,18 @@ def _location_args(git_args: list[str]) -> tuple[list[str], str]:
 
 
 def _run(argv: list[str], cwd: str) -> str:
-    from kazma_core.security.child_env import tool_child_env
+    # git_read's environment: the tool child environment without the
+    # variables that name a program (a pager, an editor, an external diff),
+    # in a workspace Low-integrity tools may write. Not the read's config
+    # overrides (read_config_env): they point core.hooksPath at an empty
+    # folder, and this listing must find the repository's own hooks. Neither
+    # command runs a program (git config, git rev-parse).
+    from kazma_core.safety.git_read import read_env
 
+    env = read_env()
     try:
         res = subprocess.run(  # noqa: S603 -- git, a fixed reading argv
-            argv, cwd=cwd, env=tool_child_env(), capture_output=True, text=True,
+            argv, cwd=cwd, env=env, capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=_TIMEOUT_S,
             stdin=subprocess.DEVNULL,
         )

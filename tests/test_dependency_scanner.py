@@ -193,7 +193,7 @@ def test_the_report_names_the_upgrades(monkeypatch: pytest.MonkeyPatch) -> None:
         "2 of 3 installed packages have 3 known advisories OSV was asked about the installed versions."
     )
     assert "pyjwt 2.13.0 (fixed in 2.15.0)" in check.recommendation
-    assert "chromadb 1.5.9 (no fixed release yet)" in check.recommendation
+    assert "chromadb 1.5.9 (no fixed version released yet)" in check.recommendation
 
 
 # ── installed hub skills ────────────────────────────────────────────────

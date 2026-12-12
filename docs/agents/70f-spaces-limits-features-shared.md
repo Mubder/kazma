@@ -692,6 +692,14 @@
       placing),
       `tests/_file_move_space_cases.py`, `tests/js/test_space_files.js`,
       `tests/e2e/test_file_moves_browser.py` (by the sidebar, EN/AR).
+    - **Whether a move's files came back from a backup** (2026-12-12) is
+      asked in one place, `_restored`, and the file in place answers too: a
+      copy of the move's with the time it was written, under another number.
+      The held file alone said "untouched" when the restored copy got the
+      very number the held file had (Linux hands a freed number to the next
+      file, and a copy keeps its time), and the file was given back beside
+      the moved one (a CI flake). Gate: only `_restored` compares with a
+      move's `source_id`; the reused number is forced in the test.
 - **A deleted chat stays deleted (2026-11-24).** On every install, in this
   process. Only a person's delete and a chat move mark one
   (`SessionManager.mark_deleted`: the space and the session id, at most

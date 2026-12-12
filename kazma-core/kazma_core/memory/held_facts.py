@@ -435,7 +435,6 @@ def held_facts(conn: Any, *, tenant_id: str, text: str, answer: str = "", said_b
         DEEP_PASS_HELD_FACTS,
         DEEP_PASS_PREVIOUS_ANSWER,
         DEEP_PASS_PREVIOUS_QUESTION,
-        DEEP_PASS_QUESTION,
     )
     from kazma_core.memory.speakers import USER, is_member_entry
     from kazma_core.memory.speakers import room as speakers_room
@@ -457,7 +456,11 @@ def held_facts(conn: Any, *, tenant_id: str, text: str, answer: str = "", said_b
                 "day": _held_day(metadata_of(r[6])) if kind == "set" else ""}
         (mine if subject == own else others.setdefault(subject, [])).append(fact)
 
-    told, reply = (text or "")[:DEEP_PASS_QUESTION], (answer or "")[:DEEP_PASS_ANSWER]
+    from kazma_core.memory.belief_extractor import deep_pass_question
+
+    # What the deep pass reads of the turn (its head and the user's own last
+    # words, 2026-12): the held facts it names are the ones shown beside it.
+    told, reply = deep_pass_question(text or ""), (answer or "")[:DEEP_PASS_ANSWER]
     before = (f"{previous[0][:DEEP_PASS_PREVIOUS_QUESTION]}\n{previous[1][:DEEP_PASS_PREVIOUS_ANSWER]}"
               if previous else "")
     named, named_before = _named([_Said(told), _Said(f"{told}\n{reply}"), _Said(before)], others, told)

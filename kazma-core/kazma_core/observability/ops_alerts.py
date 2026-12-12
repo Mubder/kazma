@@ -136,6 +136,37 @@ RECEIPT_OUTCOMES = {True: "delivered", False: "not delivered", None: "uncertain"
 RECEIPT_KEPT = "kept off the chats"
 
 
+#: The bell's subsystem of an alert no route took: ``undelivered:<key>``.
+UNDELIVERED_PREFIX = "undelivered:"
+
+
+def _say_lost(key: str, card: tuple[str, str, str] | None, result: bool | None) -> None:
+    """Post an alert no route took (*result* False) to the bell, titled from
+    the catalog's entry when it has one; clear it once the alert is
+    delivered. Never raises: a receipt must not fail its alert."""
+    if card is None or result is None:
+        return
+    from kazma_core.db.pg_helpers import store_errors
+
+    try:
+        from kazma_core.observability.alerts import AlertDispatcher
+
+        subsystem = f"{UNDELIVERED_PREFIX}{key}"
+        if result:
+            AlertDispatcher.resolve_alerts_for_subsystem(subsystem)
+            return
+        from kazma_core.observability.alert_catalog import entry_for
+
+        title, detail, severity = card
+        entry = entry_for(key)
+        AlertDispatcher.post_banner(
+            subsystem=subsystem, title=f"Not sent to the chat apps: {title}"[:200],
+            reason=detail[:MAX_DETAIL_CHARS], severity="ERROR" if severity in ("error", "critical") else "WARNING",
+            link=(entry.page if entry is not None and entry.page else "/settings?tab=alerts"))
+    except (*store_errors(), ImportError, KeyError) as exc:  # the bell is best effort; the log line stands
+        logger.warning("[ops_alerts] the lost alert %s could not reach the bell: %s", key, type(exc).__name__)
+
+
 class _Receipt:
     """An alert's one delivery receipt (the unified alerts plan, Stages 2
     and 3). Told the outcome once, when the delivery ends, it records it for
@@ -147,15 +178,23 @@ class _Receipt:
       callback, when the alert opened an incident), which the guard's
       heartbeat carries to Kazma Watch until the recovery settles it;
 
-    then tells the caller's ``on_delivery`` (if any)."""
+    then tells the caller's ``on_delivery`` (if any).
 
-    def __init__(self, key: str, then: Any = None, *, page: Any = None) -> None:
+    An alert no route took does not vanish (live, 11 Dec 2026: a drop of a
+    few seconds lost one, said only in the log): with its *card* (title,
+    detail, severity) it is posted to the bell, which the Dashboard's open
+    problems read, until the same alert is delivered (:func:`_say_lost`)."""
+
+    def __init__(self, key: str, then: Any = None, *, page: Any = None,
+                 card: tuple[str, str, str] | None = None) -> None:
         self.key = key
         self.then = then
         self.page = page
+        self.card = card
 
     def __call__(self, result: bool | None) -> None:
         logger.info("%s%s: %s", RECEIPT_MARKER, self.key, RECEIPT_OUTCOMES.get(result, "uncertain"))
+        _say_lost(self.key, self.card, result)
         _delivery_receipt(self.page, result)
         _delivery_receipt(self.then, result)
 
@@ -467,10 +506,14 @@ def pager_credentials(store: Any = None) -> tuple[str, str]:
 
 def _send_telegram(token: str, chat: str, text: str) -> bool:
     """One message through the Bot API (stdlib urllib: nothing else need be
-    initialised). True when Telegram took it. Never raises; never logs the
-    token."""
+    initialised), tried again on a short drop (``send_retry``: live 11 Dec,
+    three drops of a few seconds lost an alert). True when Telegram took it.
+    Never raises; never logs the token or an exception's text (it carries
+    the URL): the failure's kind only."""
     import urllib.parse
     import urllib.request
+
+    from kazma_core.observability.send_retry import SendFailed, send_sync
 
     body = urllib.parse.urlencode({
         "chat_id": chat,
@@ -478,12 +521,15 @@ def _send_telegram(token: str, chat: str, text: str) -> bool:
         "disable_web_page_preview": "true",
     }).encode()
     req = urllib.request.Request(f"{TELEGRAM_API}/bot{token}/sendMessage", data=body, method="POST")
-    try:
+
+    def once() -> bool:
         with urllib.request.urlopen(req, timeout=10):
-            pass
-        return True
-    except (OSError, ValueError) as exc:  # urllib's HTTPError and URLError are OSErrors
-        logger.warning("[ops_alerts] Telegram did not take the alert: %s", type(exc).__name__)
+            return True
+
+    try:
+        return send_sync(once, what="a Telegram alert")
+    except SendFailed as failed:
+        logger.warning("[ops_alerts] Telegram did not take the alert: %s", failed)
         return False
 
 
@@ -603,7 +649,9 @@ def _telegram_direct(text: str, *, group_route: bool = False) -> bool:
             return False
         return _send_telegram(token, chat, text)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[ops_alerts] Telegram delivery failed: %s", exc)
+        from kazma_core.observability.send_retry import failure_kind
+
+        logger.warning("[ops_alerts] Telegram delivery failed: %s", failure_kind(exc))
         return False
 
 
@@ -684,6 +732,11 @@ async def _deliver(text: str, outcome: dict[str, list[str]] | None = None) -> bo
             if channels and not targets:
                 if sent_direct:
                     return True  # the alerts bot or the group route delivered it
+                if failed:
+                    # A chosen route was tried and did not take it (the alerts
+                    # group on 11 Dec): a failed delivery, not a routing choice.
+                    # It counted as delivered, and the alert was lost unsaid.
+                    return False
                 logger.info(
                     "[ops_alerts] channels %s match no configured "
                     "adapter — alert not bus-delivered (operator "
@@ -1105,7 +1158,7 @@ def alert(
         # Every delivery ends in one receipt (_Receipt): the line under the
         # key Settings -> Alerts reads, and, for a page that opens an
         # incident, the page receipt the heartbeat carries to Kazma Watch.
-        receipt = _Receipt(key, on_delivery, page=_record_page(key))
+        receipt = _Receipt(key, on_delivery, page=_record_page(key), card=(title, detail, severity))
         if _is_notice(key, severity):
             _dispatch(formatted, receipt, notice=(key, title, detail, severity))
         else:

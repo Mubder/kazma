@@ -104,6 +104,7 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     )
     from kazma_core.swarm.task_store import TASK_RETENTION_KEY
     from kazma_core.safety.install_edits import INSTALL_EDITS_KEY
+    from kazma_core.security.low_integrity import TOOL_INTEGRITY_KEY
     from kazma_core.workspace.projects_folder import SETTING_KEY as PROJECTS_FOLDER_KEY
     from kazma_core.x_api.capabilities import CAPABILITIES_KEY
     from kazma_core.x_api.entitlement import ENTITLEMENTS_KEY
@@ -164,6 +165,9 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
                              # The projects folder, 2026-12-01: a folder inside the
                              # install, one holding it, or the data folder is refused.
                              PROJECTS_FOLDER_KEY,
+                             # Tools at Windows' Low integrity, 2026-12-02: a value that is
+                             # not a yes or no would leave tools at Kazma's own level.
+                             TOOL_INTEGRITY_KEY,
                              # Each account's side menu, 2026-12-04: Settings hidden, a
                              # group the menu has not, an item placed twice.
                              NAV_MENU_KEY,

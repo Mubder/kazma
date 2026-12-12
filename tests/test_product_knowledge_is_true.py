@@ -13,6 +13,10 @@ Every backticked tool-like name in the block is a registered tool (or a
 declared non-tool name), the always-ask sentence names exactly
 ``ALWAYS_HITL_TOOLS``, and the six stale claims are gone. The old block's
 lines are the negative control.
+
+Since 2026-12-12 the facts are a short block in every base prompt and a
+guide per tool family (``product_knowledge._all_product_knowledge`` reads
+them together): every one of them is checked.
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ import re
 
 from kazma_core.agent.tool_builtins import register_builtin_tools
 from kazma_core.agent.tool_registry import LocalToolRegistry
-from kazma_core.product_knowledge import _always_ask_sentence, build_product_knowledge
+from kazma_core.product_knowledge import _all_product_knowledge, _always_ask_sentence
 from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS
 
 #: Backticked snake_case names in the block that are not tools, and what they are.
@@ -60,21 +64,21 @@ def always_asked_names(sentence: str) -> set[str]:
 
 
 def test_every_tool_the_block_names_is_registered():
-    text = build_product_knowledge()
+    text = _all_product_knowledge()
     registered = _registered()
     unknown = {name for name in tool_like_names(text) if name not in registered and name not in NOT_TOOLS}
     assert not unknown, f"product knowledge names tools Kazma does not have: {sorted(unknown)}"
 
 
 def test_the_always_ask_sentence_is_the_always_ask_list():
-    text = build_product_knowledge()
+    text = _all_product_knowledge()
     sentence = _always_ask_sentence()
     assert sentence in text
     assert always_asked_names(sentence) == set(ALWAYS_HITL_TOOLS)
 
 
 def test_the_stale_claims_are_gone():
-    text = build_product_knowledge()
+    text = _all_product_knowledge()
     for claim in _STALE:
         assert claim not in text, claim
 

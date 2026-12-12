@@ -81,6 +81,10 @@ TURN_NOTE_KINDS: dict[str, tuple[str, ...]] = {
     # documents.chat_reach.documents_note: the person's uploaded documents
     # by name and id, when the message speaks of them (2026-12-11).
     "documents": ('<kazma:data source="documents"',),
+    # agent.tool_offer.offer_for_turn: the guides of the tool families this
+    # call is offered (product_knowledge.guides_note), rebuilt every step
+    # (2026-12-12).
+    "tool_guides": ("[KAZMA GUIDE]",),
     # Self-improvement Soul, re-read every turn (§11).
     "self_improvement": ('<kazma:data source="self_improvement"',),
     # The file the IDE chat has open (sse_chat).

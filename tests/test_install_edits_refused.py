@@ -2750,6 +2750,74 @@ def test_the_check_before_a_deploy_says_by_its_exit(tracked_install, said, capsy
     assert install_drift._main(["--check"]) == install_drift.CHECK_UNKNOWN
 
 
+def _write_progress(checkout: Path, **progress) -> None:
+    import json
+
+    path = checkout / ".kazma" / "install_deploy.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["deploy"] = progress
+    path.write_text(json.dumps(record), encoding="utf-8")
+
+
+def test_a_deploy_that_did_not_finish_is_said_as_what_it_is(tracked_install, said):
+    """Live 2026-12-12: a deploy pulled, its image build failed, and the
+    check called the deploy's own pull a change outside a deploy. The
+    deploy's progress in its record (kept by the record's writer) is said as
+    what it is: what it pulled, the step it stopped at, the way on. A fresh
+    one with nothing changed is a deploy at work and is not said; finished,
+    the alert closes."""
+    import json
+
+    from kazma_core.safety import install_drift
+    from kazma_core.safety.install_drift import _check_install_changes as check_install_changes
+
+    install_drift.record_deploy(tracked_install)
+    record = tracked_install / ".kazma" / "install_deploy.json"
+    head = json.loads(record.read_text(encoding="utf-8"))["commit"]
+    stopped = {"from": "a" * 40, "base": "a" * 40, "to": head, "step": "image", "failed": True,
+               "finished": False, "at": time.time()}
+    _write_progress(tracked_install, **stopped)
+    install_drift.record_deploy(tracked_install)
+    assert json.loads(record.read_text(encoding="utf-8"))["deploy"] == stopped, "the writer kept it"
+    assert check_install_changes() == [] and said == []  # at work: nothing differs, nothing said
+    _write_progress(tracked_install, **{**stopped, "at": time.time() - 3 * 3600})
+    assert check_install_changes() == []
+    (key, detail), = said
+    assert key == "install.deploy_unfinished"
+    assert f"to {head[:12]} failed at the document worker image build" in detail, detail
+    assert "carries it on from aaaaaaaaaaaa" in detail and "outside a deploy" not in detail
+    _write_progress(tracked_install, **{**stopped, "finished": True})
+    check_install_changes()
+    assert [key for key, _ in said] == ["install.deploy_unfinished", "install.restored"]
+
+
+def test_a_pull_no_record_followed_is_said_with_the_way_out(tracked_install, said):
+    """A deploy that pulled and stopped before its record: the moved HEAD and
+    the pulled files are said as that deploy's, with the way out. While its
+    pull is under way they are its own work, not said yet. The control: the
+    same change with no deploy's progress is a change outside a deploy."""
+    from kazma_core.safety import install_drift
+    from kazma_core.safety.install_drift import _check_install_changes as check_install_changes
+
+    install_drift.record_deploy(tracked_install)
+    _target(tracked_install).write_text("def parse():\n    return 2\n", encoding="utf-8")
+    _commit_all(tracked_install, "pulled")
+    found = check_install_changes()
+    assert any(f.startswith("<HEAD is not the deployed commit") for f in found)
+    assert [key for key, _ in said] == ["install.changed"]  # the control
+    pull = {"from": "b" * 40, "base": "b" * 40, "to": "", "step": "pull", "failed": False,
+            "finished": False, "at": time.time()}
+    _write_progress(tracked_install, **pull)
+    assert check_install_changes() == found
+    assert [key for key, _ in said] == ["install.changed"], "a pull under way was said"
+    _write_progress(tracked_install, **{**pull, "failed": True})  # its record could not be written
+    check_install_changes()
+    key, detail = said[-1]
+    assert key == "install.deploy_unfinished"
+    assert "stopped before it recorded what it pulled" in detail and "--resume-pulled" in detail
+    assert _target(tracked_install).relative_to(tracked_install).as_posix() in detail
+
+
 def test_a_carriage_return_put_into_a_binary_is_seen(tracked_install, said):
     """Drift: Windows line endings were folded for every file, so a ``\\r``
     put before a ``\\n`` inside a binary was not seen. Only a text file (no

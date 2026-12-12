@@ -73,6 +73,15 @@ def test_a_repository_with_a_hook_and_a_filter_shows_the_filter(configured_repo)
     assert not any("userwide" in i for i in items), "the user's global settings are not the repository's"
 
 
+def test_a_hook_the_configuration_names_is_shown(isolated_git):
+    """git 2.5x runs ``hook.<name>.command`` on its ``hook.<name>.event``,
+    beside the hooks folder's (2 Dec 2026): the card names it."""
+    repo = _repo(isolated_git, "named-hook")
+    _git(repo, "config", "hook.lint.command", "lint-all")
+    _git(repo, "config", "hook.lint.event", "post-commit")
+    assert grp._repository_programs(["commit", "-m", "x"], str(repo)) == ["hook.lint.command = lint-all"]
+
+
 def test_a_plain_repository_shows_nothing(isolated_git):
     repo = _repo(isolated_git, "plain")
     assert grp._repository_programs(["status"], str(repo)) == []

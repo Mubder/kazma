@@ -551,9 +551,11 @@
   it, so the model's reading of a correction there is a question to the
   user (or Kazma's reading), never the user's trust. An episode keeps the
   whole message (§15F, since 2026-11-19); the deep pass reads its first
-  1,500 characters (`limits.DEEP_PASS_QUESTION`): the end of a message
-  longer than that reaches neither pass but `last_words` (the main
-  session's decision: it stays). **The third
+  1,500 characters (`limits.DEEP_PASS_QUESTION`) and, past that, its head
+  and the user's own last words in the same room
+  (`belief_extractor.deep_pass_question`, `last_words(longer_than=)`;
+  2026-12, a model consult's step 8): a value found there keeps this rule's
+  trust (Kazma's reading or a question to the user, never the user's). **The third
   review's items 2 and 3 (2026-11-18)**: a request to remember earns
   `user_explicit` only when the whole message is the user's plain words
   (`own_words.is_plain`: own_words drops nothing, no source named, "this

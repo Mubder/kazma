@@ -198,7 +198,12 @@ def test_failed_mutator_stops_before_followup_fixture_actions(
     run = drive_turn(harness, "Set up the project scaffold.", [True] * 4, leg_timeout=120.0)
     assert _tools(run) == ["file_write", "shell_exec"]
     assert run.finished
-    assert "effects are unknown" in run.final_answer()
+    # The turn ends on the plain unknown-outcome answer, in the person's
+    # language (12 Dec; it ended on the journal's English note before).
+    from kazma_ui.i18n import t
+
+    assert t("task.unknown_outcome.unknown", "en") in run.final_answer()
+    assert "shell_exec" in run.final_answer()
     assert "Scaffold ready" not in run.final_answer()
     assert not os.path.exists(os.path.join(harness.workspace, "src", "index.js"))
 

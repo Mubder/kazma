@@ -974,7 +974,7 @@ class DocumentIngestionService:
         try:
             from .malware import scan_if_configured
 
-            scan_if_configured(stored.path, self.config)
+            scan_if_configured(stored.path, self.config, label="intake")
         except DocumentParseError as exc:
             self._audit_intake_rejection(
                 tenant, workspace, actor, getattr(exc, "code", "unsafe_document")
@@ -1561,7 +1561,7 @@ class DocumentIngestionService:
         # A queued job must obey today's malware policy, not intake's old one.
         from .malware import scan_if_configured
 
-        scan_if_configured(originals_path, self.config)
+        scan_if_configured(originals_path, self.config, label=f"job {job.id}")
         with self._materialize(originals_path, version.original_filename) as staged:
             # A long scan is OCR'd a few pages per worker run; its status says
             # how far it has got, and a cancel stops it between runs.

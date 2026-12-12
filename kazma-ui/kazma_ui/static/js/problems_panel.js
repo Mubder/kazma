@@ -53,6 +53,7 @@
     advisory: ['problems.source.advisory', 'Security advisory'],
     observer: ['problems.source.observer', 'Outside watch'],
     documents: ['problems.source.documents', 'Documents'],
+    integrity: ['problems.source.integrity', 'Tools at Low integrity'],
   };
 
   function sourceLabel(source) {
@@ -127,9 +128,11 @@
       main.appendChild(fix);
     } else {
       // No command to run: say what to do, for this kind of problem.
-      main.appendChild(el('p', 'problems-todo', todoLine(problem.source)));
+      // The server's own sentence when it words this one (an advisory no
+      // release fixes yet), else the sentence for its kind.
+      main.appendChild(el('p', 'problems-todo', problem.todo || todoLine(problem.source)));
     }
-    main.appendChild(el('p', 'problems-resolved', resolvedLine(problem.source)));
+    main.appendChild(el('p', 'problems-resolved', problem.resolved || resolvedLine(problem.source)));
     var tools = el('div', 'problems-tools');
     var link = safeLink(problem.link);
     if (link) {

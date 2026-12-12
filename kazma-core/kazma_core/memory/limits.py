@@ -201,8 +201,10 @@ MEMORY_READ_PAGE = 8000
 #: The model's fact pass (the deep pass, ``belief_extractor._llm_extract``)
 #: reads the first 1,500 characters of a turn's question and 800 of its
 #: answer: model input, bounded, unchanged by keeping memories whole (the
-#: extraction benchmark's recordings are made with these). The end of a
-#: longer message is read only by ``own_words.last_words``.
+#: extraction benchmark's recordings are made with these). Past it, the
+#: deep pass reads the message's head and the user's own last words
+#: (``own_words.last_words``) in the same room
+#: (``belief_extractor.deep_pass_question``, 2026-12).
 DEEP_PASS_QUESTION = 1500
 DEEP_PASS_ANSWER = 800
 

@@ -126,11 +126,11 @@ code than Kazma runs (rebuild it and restart the broker).
 
 ### How do I enable malware scanning?
 
-Kazma does not install ClamAV with pip. It runs `clamdscan` when that program is on `PATH`, and `clamscan` otherwise. Settings → Documents sets the mode (`auto`, `on`, or `off`) and the fail-closed switch. Readiness reports `malware.available`.
+Kazma does not install ClamAV with pip. It scans through ClamAV's daemon (`clamd`) when one answers, and runs `clamscan` otherwise. Settings → Documents sets the mode (`auto`, `on`, or `off`) and the fail-closed switch. Readiness reports `malware.available`.
 
 With `KAZMA_PRODUCTION=1`, fail-closed is on. A missing scanner, a missing virus database, or a scanner error rejects the upload. A queued job is scanned again before it is parsed (today's policy, not the one at upload); when that scan cannot run, the job is held and retried, then dead-lettered — never marked as unsafe content.
 
-**Linux and Docker.** The image installs `clamav`, fetches the signatures when it is built, and its entrypoint starts `freshclam`'s daemon, which refreshes them 12 times a day. On a host, install the distro ClamAV package, run `freshclam` once so `clamscan` has signatures, and keep them current with the distribution's service: `systemctl enable --now clamav-freshclam`.
+**Linux and Docker.** The image installs `clamav`, fetches the signatures when it is built, and its entrypoint starts `freshclam`'s daemon, which refreshes them 12 times a day. On a host, `kazma setup system` installs the distro ClamAV packages, keeps the signatures current with the distribution's service (`systemctl enable --now clamav-freshclam`) and starts the scanning daemon (`clamav-daemon` on Debian and Ubuntu, `clamd@scan` on Fedora). The container scans with `clamscan`.
 
 **Windows.** From an elevated terminal (Run as administrator):
 
@@ -138,11 +138,11 @@ With `KAZMA_PRODUCTION=1`, fail-closed is on. A missing scanner, a missing virus
 kazma setup system
 ```
 
-It installs ClamAV with winget if it is missing (`Cisco.ClamAV`, in `C:\Program Files\ClamAV`, a folder winget does not add to `PATH`; Kazma finds it there), makes its `freshclam.conf` from the sample without the `Example` line freshclam refuses, creates the `database` folder, downloads the signatures once and checks they are there, and schedules the daily refresh (`KazmaFreshclam`). It needs the elevated terminal because it writes into `C:\Program Files\ClamAV`. Nothing goes on `PATH`.
+It installs ClamAV with winget if it is missing (`Cisco.ClamAV`, in `C:\Program Files\ClamAV`, a folder winget does not add to `PATH`; Kazma finds it there), makes its `freshclam.conf` from the sample without the `Example` line freshclam refuses, creates the `database` folder, downloads the signatures once and checks they are there, schedules the daily refresh (`KazmaFreshclam`), and installs and starts ClamAV's daemon as the `clamd` service (its `clamd.conf` made from the sample, listening on 127.0.0.1:3310). It needs the elevated terminal because it writes into `C:\Program Files\ClamAV`. Nothing goes on `PATH`.
 
 Running `freshclam` once is not enough: new signatures come out several times a day, and a database more than 7 days old degrades document readiness (`malware_signatures_stale`). `kazma setup system --check` says "ok" for ClamAV only when the signatures are under 7 days old and the daily refresh's last run succeeded; otherwise it says what is wrong and what fixes it. Kazma also alerts when the refresh fails or uploads are refused because no scan can run.
 
-Kazma uses `clamdscan` only when a `clamd` answers it; without one every scan runs `clamscan`. Readiness shows `malware.available` true, `scanner` `clamscan`, and `malware.signatures` with the database's build date and age in days (`stale` past 7). Kazma reads the age on every check, so a `freshclam` run shows there without a restart.
+Kazma uses the daemon only when it answers; without one every scan runs `clamscan`, which loads the whole signature database first (7-35 s per scan; the daemon answers a small file in milliseconds). `kazma setup system --check` and `kazma doctor` say whether the daemon answers. Readiness shows `malware.available` true, `scanner` `clamd` (or `clamscan`), and `malware.signatures` with the database's build date and age in days (`stale` past 7). Kazma reads the age on every check, so a `freshclam` run shows there without a restart.
 
 ---
 

@@ -11,10 +11,11 @@ embedder or the network; every store is in a temporary folder.
 
 It prints, per question, the estimated tokens of the first call by part:
 
-* the base prompt (the configured prompt, product knowledge, the Agent Skills
-  catalog, the daily note);
-* each turn note by its kind (``turn_notes.TURN_NOTE_KINDS``); the memory
-  block's kinds are listed but owned by the memory lane;
+* the base prompt (the configured prompt, the short product block, the Agent
+  Skills catalog when the call offers a skill tool, the daily note);
+* each turn note by its kind (``turn_notes.TURN_NOTE_KINDS``; the offered
+  families' guides are ``tool_guides``); the memory block's kinds are listed
+  but owned by the memory lane;
 * the tool schemas offered, by family (``agent.tool_offer``);
 * the user's message.
 

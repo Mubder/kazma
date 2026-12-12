@@ -28,6 +28,7 @@ from kazma_ui.i18n.catalog import sign_in as _sign_in
 from kazma_ui.i18n.catalog import support as _support
 from kazma_ui.i18n.catalog import web_app as _web_app
 from kazma_ui.i18n.catalog import history_import as _history_import
+from kazma_ui.i18n.catalog import integrity as _integrity
 from kazma_ui.i18n.catalog import automations as _automations
 from kazma_ui.i18n.catalog import swarm as _swarm
 from kazma_ui.i18n.catalog import task as _task
@@ -65,6 +66,7 @@ CATALOG_MODULES = (
     _support,
     _web_app,
     _history_import,
+    _integrity,
     _automations,
     _swarm,
     _task,

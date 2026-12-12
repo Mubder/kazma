@@ -363,9 +363,15 @@ def test_control_with_the_profile_off_the_write_goes_through(monkeypatch) -> Non
     assert validate_setting(deployment_policy.CONTAINER_REQUIRED_KEY, False) == (False, "security")
 
 
-def test_the_settings_route_refuses_it_with_the_reason(ready, monkeypatch, tmp_path) -> None:
-    """Through the Settings API's own save (``PUT /api/settings/single``)."""
+def test_the_settings_route_refuses_it_with_the_reason(ready, monkeypatch, tmp_path, capsys) -> None:
+    """Through the Settings API's own save (``PUT /api/settings/single``),
+    which since the Low-integrity review (2 Dec 2026) writes no ``security.*``
+    key in any mode, and through ``kazma setup policy``, where the key is
+    written: it gives the profile's reason."""
+    from argparse import Namespace
     from unittest.mock import MagicMock
+
+    from kazma_cli import policy_setup
 
     from fastapi import FastAPI
     from fastapi.templating import Jinja2Templates
@@ -378,5 +384,8 @@ def test_the_settings_route_refuses_it_with_the_reason(ready, monkeypatch, tmp_p
     with TestClient(app) as client:
         answer = client.put("/api/settings/single", json={
             "key": deployment_policy.CONTAINER_REQUIRED_KEY, "value": False})
-    assert answer.status_code == 400 and PROFILE_SWITCH in answer.text
+    assert answer.status_code == 400 and "kazma setup" in answer.text
+    assert get_config_store().get(deployment_policy.CONTAINER_REQUIRED_KEY) is True
+    assert policy_setup.run(Namespace(workspace_roots=None, container_required="off")) == 2
+    assert PROFILE_SWITCH in capsys.readouterr().out
     assert get_config_store().get(deployment_policy.CONTAINER_REQUIRED_KEY) is True

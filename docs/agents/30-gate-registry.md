@@ -284,7 +284,25 @@ bundles and on the complete state volume). Identity binds tenant, thread,
 turn timestamp, iteration, provider call ID and tool; the request hash also
 binds arguments and workspace. A completed replay returns the recorded result;
 a started receipt, timeout or result-commit failure stops the turn with an
-honest assistant warning and no synthesis. Never reset an unknown receipt
+honest assistant warning and no synthesis. **That warning is a plain answer
+in the person's language** (2026-12; live 30 Nov a blocked browser fetch
+ended a turn on the record's English note alone): every `EffectUncertain`
+names its cause (`kind`, `effect_journal.OUTCOME_KINDS`: `withheld` -- not
+dispatched, nothing done -- or `replay`, `recorded`, `dispatch`, `receipt`,
+`reported`, `timeout`) and its call (`for_call`), and the turn or task ends
+on `agent.unknown_outcome.unknown_outcome_answer`: what was tried (the tool,
+its target as a card shows it), the tool's own safe reason when it gave one,
+that it may or may not have happened and was not run again, how to check (by
+the tool's effect: a file, a send, a command, an account, a schedule, a
+setting, memory, started work) and that the person may ask again -- catalog
+`task.unknown_outcome.*`, EN/AR, `language_lock.in_their_language`. The tool
+message keeps the note ("must not be repeated") for the record. Paths: the
+chat tool worker (`_exec_one`: web and chat apps deliver its last message)
+and the swarm's in-process worker (the task's error, `retry_safe` False);
+the IDE and the GitHub follow receipts are declared. Gate:
+`tests/test_unknown_outcome_answer.py` (EN and AR; every raise names a cause
+and every handler answers through the one builder, re-raises naming its call
+or is declared, each with a planted control). Never reset an unknown receipt
 or enable whole-agent retries on this basis. An unknown receipt of an
 idempotent act whose state can be read (GitHub follow and unfollow) is
 settled only by reading the target's state, never by sending again blind,

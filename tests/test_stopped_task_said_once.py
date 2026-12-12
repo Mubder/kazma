@@ -218,6 +218,7 @@ def test_the_plan_card_of_an_earlier_task_is_not_shown_again(tmp_path, monkeypat
 
 _WORDERS = frozenset({
     "format_stopped_task_summary", "format_unpriced_calls_note", "ended_notice", "frame_for", "cli_event",
+    "unread_notice",
 })
 
 
@@ -270,7 +271,9 @@ _PROBES = {
 #: Every place found, and the probe that tries it (or why none can).
 SAID_IN_ITS_TURN: dict[tuple[str, str], str] = {
     ("kazma-core/kazma_core/agent/graph_respond.py", "_apply_task_runtime_reply"): "respond",
-    ("kazma-core/kazma_core/agent/graph_respond.py", "_say_this_turns_task"): "respond",
+    ("kazma-core/kazma_core/agent/graph_respond.py", "_say_task"): "respond",
+    ("kazma-core/kazma_core/agent/graph_respond.py", "_say_unread_at_end"): "respond",
+    ("kazma-core/kazma_core/agent/turn_tasks.py", "ended_notice"): "respond",
     ("kazma-core/kazma_core/agent/plan_card.py", "cli_event"): "cli",
     ("kazma-core/kazma_core/cli/ask.py", "_invoke_supervisor._emit_plan"): "cli",
     ("kazma-ui/kazma_ui/sse_chat/_streaming.py", "_task_plan_frame"): "web_frame",

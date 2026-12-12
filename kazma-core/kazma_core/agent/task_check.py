@@ -202,6 +202,17 @@ async def _save_ledger(ledger: TaskLedger) -> bool:
     return saved
 
 
+async def _steers_that_came(ledger: TaskLedger) -> list[str] | None:
+    """Save what the check verified, then take the messages waiting in the
+    task's inbox (``TaskLedgerStore.take_steers``, one transaction): the
+    turn reads them before the task may end. None when the save was refused
+    (the task was forgotten or stopped meanwhile: :func:`_gone_meanwhile`)."""
+    if not await _save_ledger(ledger):
+        return None
+    store = get_ledger_store()
+    return await asyncio.to_thread(store.take_steers, ledger.thread_id, ledger.task_id)
+
+
 def _gone_meanwhile(ledger: TaskLedger) -> dict[str, Any]:
     """The check's end when its save was refused (:func:`_save_ledger`):
     the task was forgotten or stopped while the check ran. Nothing of the
@@ -440,7 +451,9 @@ def _read_only_question_due(state: dict[str, Any], ledger: TaskLedger) -> bool:
 def apply_read_only_answer(ledger: TaskLedger, user_text: str, *, caller: str | None = None) -> str:
     """Apply the user's answer when ``waiting_on.ref == 'read_only'``.
 
-    Returns ``"keep_read_only"``, ``"clear_read_only"``, or ``"steer"``; or
+    Returns ``"keep_read_only"``, ``"clear_read_only"``, or ``"steer"`` (the
+    text is not an answer: the caller hands it to the turn as a steer, it is
+    not written into the inbox, which only the store changes); or
     ``"another_persons"``, the ledger untouched, when *caller* (the account
     bound now when None) is not the task's person: only they answer it or
     add to it (2026-12: another member's yes/no in a shared chat answered
@@ -472,8 +485,6 @@ def apply_read_only_answer(ledger: TaskLedger, user_text: str, *, caller: str | 
         ledger.spend["running_since"] = time.time()
         ledger.touch()
         return "clear_read_only"
-    ledger.steer_inbox.append(text[:2000])
-    ledger.touch()
     return "steer"
 
 
@@ -654,6 +665,19 @@ async def _check_live_task(
 
     # Check if all steps are done or blocked.
     if ledger.steps and all(s.status in ("done", "blocked") for s in ledger.steps):
+        # Messages the person added since the supervisor last read the inbox
+        # reach this turn before the task ends: they were kept in a finished
+        # task's inbox, read by nothing, after "Added to the running task"
+        # (2026-12). One that comes after this is told as not read
+        # (graph_respond), and once the task is done none is taken.
+        came = await _steers_that_came(ledger)
+        if came is None:
+            return _gone_meanwhile(ledger)
+        if came:
+            from kazma_core.agent.steer import soft_steer_note
+
+            notes = [{"role": "user", "content": soft_steer_note(text)} for text in came]
+            return _back_to_supervisor([*messages, *notes], task_check_nudge=False, exit_cause="")
         ledger.spend["running_since"] = 0.0
         ledger.task_state = "done"
         ledger.stop_reason = ""

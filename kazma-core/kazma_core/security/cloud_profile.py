@@ -231,7 +231,7 @@ CHECKS: tuple[_Check, ...] = (
            "Unset " + ", ".join(OPEN_SWITCHES) + "; "
            "leave KAZMA_SECRET unset (Kazma generates one) or set one of 32 characters or more."),
     _Check("code_in_containers", "Code runs only in containers", REFUSE, True, _code_in_containers,
-           "Settings -> System: require the container profile for code (security.execution.container_required)."),
+           "Require the container profile for code: kazma setup policy --container-required on."),
     _Check("bind", "Kazma is reached only through the proxy", WARN, False, _bind,
            "Set KAZMA_HOST=127.0.0.1 so only the proxy on this machine reaches Kazma."),
     _Check("production", "The production label is on", WARN, False, _production,

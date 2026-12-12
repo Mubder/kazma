@@ -8,8 +8,20 @@ audit AUD-075; `tests/test_document_text_fenced_to_model.py`,
 the unfenced prompt as control). Auto-index is **off** by
 default. Redaction UI confirm is Web-only; API/tools can redact under ACL.
 **Malware:** `documents/malware.py` runs on quarantine via
-`scan_if_configured` (`auto`/`on`/`off` + fail-closed). Uses system
-`clamscan`/`clamdscan` only — no third-party upload of document bytes.
+`scan_if_configured` (`auto`/`on`/`off` + fail-closed). Uses the machine's
+ClamAV only — no third-party upload of document bytes. **Every scan is
+`kazma_core.malware_scan.scan_file`** (6 Dec 2026: a tiny upload took ~35 s,
+clamscan loading the whole database for each of its two scans): clamd over
+INSTREAM when the probe found it answering (its address by the one finder
+`host_programs.clamd_address`, from clamd.conf: a local socket, or a
+loopback TCP port only), else clamscan; an unreachable daemon or a file past
+its `StreamMaxLength` falls back to clamscan, a daemon error, timeout or
+unknown answer is an error (never clean). Only `scan_document_path` and
+`host_programs.clean_scan` call it (gate `tests/test_one_malware_scanner.py`,
+planted callers as controls); the verdict, route and time are logged with the
+job, never file text; a slow-route upload is `documents.malware_scan_slow`,
+said once. Tests never reach this machine's clamd
+(`conftest` empties `host_programs.LINUX_CLAMD_CONFIGS`).
 They are found by the one finder (`host_programs.find_clamav`, §21b); a
 scanner with no database (`--version` names none) cannot scan and refuses a
 required intake as a missing one does. Intake refused, the daily refresh

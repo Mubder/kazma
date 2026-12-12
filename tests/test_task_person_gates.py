@@ -130,6 +130,9 @@ def _changes_task(fn: ast.AST) -> bool:
                 and node.func.attr in ("append", "extend", "insert")
                 and isinstance(node.func.value, ast.Attribute) and node.func.value.attr == "steer_inbox"):
             return True
+        # The store's own steer write (2026-12): the inbox changes only there.
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "append_steer":
+            return True
     return False
 
 
@@ -170,6 +173,8 @@ def test_control_a_reader_that_never_asks_is_found() -> None:
         "        ledger.waiting_on = {}\n"
         "    ledger.steer_inbox.append(user_text)\n")
     assert unasked_task_writers(planted) == ["apply_answer"]
+    stored = "def add(store, thread, task, text):\n    return store.append_steer(thread, task, text)\n"
+    assert unasked_task_writers(stored) == ["add"], "the store's steer write is a change too"
     asked = planted.replace("    if user_text", "    if another_persons_task(ledger):\n        return None\n"
                                                "    if user_text")
     assert unasked_task_writers(asked) == []

@@ -117,3 +117,19 @@
   arabic_lift_sweep_2026-12-11.json`). Gate:
   `tests/test_memory_arabic_and_plural.py` (EN/AR twins; each reading
   removed as its control), with `tests/test_memory_prefix_rule.py`.
+- **The deep pass reads a long message's end** (2026-12, the consult's step
+  8). Past `limits.DEEP_PASS_QUESTION` the deep pass reads the message's
+  head and, after "[…]", the user's own last words (`own_words.last_words`,
+  `longer_than=DEEP_PASS_QUESTION`: never after an open code fence, a
+  forwarded message, a quoted mail or an instruction at the start) in the
+  same 1,500 characters (`belief_extractor.deep_pass_question`; the held
+  facts shown beside it are named from the same part, `held_facts`). Every
+  extraction row's message is unchanged (none is that long). Measured on 8
+  long rows of their own (`benchmark_data/extraction_long.json`, English
+  and Arabic: a fact said only at the end, and an end that is someone
+  else's), recorded apart on gemini-3.8-flash at five askings
+  (`tests/fixtures/memory_bench/extraction_long_llm.json`, $0.09; the
+  DeepSeek recording untouched): found 1.0 and quiet 1.0 in both languages.
+  Gate: `tests/test_deep_pass_head_and_tail.py` (only `deep_pass_question`
+  cuts a turn's question by the limit, the benchmark's replay of message
+  form 1 declared; a planted slice the control).

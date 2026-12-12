@@ -49,6 +49,10 @@ _SKIP_FILES = frozenset({
 DYNAMIC_WRITES: dict[str, tuple[str, ...] | str] = {
     # The one writer of the Spaces switch (S1-33), by its constant.
     "kazma-core/kazma_core/spaces/preconditions.py::switch_on": ("identity.enforced",),
+    # `kazma setup policy`: the two execution policies, through
+    # validate_setting, in one batch (no generic save writes security.*).
+    "kazma-cli/kazma_cli/policy_setup.py::run": ("security.workspace_roots",
+                                                 "security.execution.container_required"),
     # A long task and a YOLO window are each a chat's and, once Spaces is
     # enforced, a person's in it (S2-06, the review's fixes): the key is
     # built by _record_key / the window's key from safety.grant_holder.

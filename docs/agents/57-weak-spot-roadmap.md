@@ -151,6 +151,22 @@ is the reasoning setting below plus the tool count per turn (open).
   read as stored, the drill VM's five advisories stayed on the Dashboard after
   `kazma update` had installed the fixes, under "It closes when the installed
   version is past the fix" (2026-11-07; `tests/test_advisories_close_when_fixed.py`).
+- **An advisory no release fixes yet says so** (2026-12-12). Live, four
+  orjson advisories (OSV: `last_affected`, no `fixed` event) told the owner
+  to "see the version that fixes it" in Settings -> Packages, which listed
+  no advisory. Every path that words an advisory -- the alert and the stored
+  list (`advisory_watch._no_fix_words`), the digest, open problems and the
+  Dashboard (`problems_api._word_advisory`), Settings -> Packages
+  (`kazma_ui/advisory_words.py`, one copy of the web's words in EN and AR),
+  the security report (`hardening._upgrade_note`), the problem report --
+  says "no fixed version released yet", the installed version and what Kazma
+  does meanwhile: the packages that bring it in, read from the installed
+  dependency graph (`advisory_watch._brought_by`, never a hard-coded list).
+  The day OSV names a fix, the check says "a fixed version is released" in
+  its one alert and stores `fix_released_at`; the bump is a `uv.lock`
+  change. Gate: `tests/test_advisory_without_a_fix_says_so.py` (every
+  reader enumerated from the source; the old words and a planted reader as
+  negative controls).
 - **An unmet requirement stays in front of the owner** (theme 12). The boot
   check records its result (`install_requirements.REQUIREMENTS_KEY`,
   `last_requirements_check`; a check that finds none clears it), and the

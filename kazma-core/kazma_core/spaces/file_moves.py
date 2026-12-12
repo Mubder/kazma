@@ -808,11 +808,23 @@ def _was_placed(move: _Move) -> bool:
         return False
     if _identity(there) == move.copy_id:
         return True
+    return _restored(move, there) and shared_files.was_recorded(asdict(move))
+
+
+def _restored(move: _Move, there: os.stat_result) -> bool:
+    """Whether the move's files came back from a backup: other files on the
+    disk with the times they had. The held file alone cannot say it: a disk
+    gives a freed number to the next file made, so a restored held file can
+    carry the very number and time it had. The file in place says it too:
+    a copy of this move's with the time it was written, under another
+    number, is what a restore leaves; another person's file of the same
+    bytes was written at another time."""
+    if len(move.copy_id) == 2 and there.st_mtime_ns == move.copy_id[1]:
+        return True
     try:
-        restored = _identity(os.lstat(move.held())) != move.source_id
+        return _identity(os.lstat(move.held())) != move.source_id
     except FileNotFoundError:
-        restored = True
-    return restored and shared_files.was_recorded(asdict(move))
+        return True
 
 
 def _units(name: str) -> int:

@@ -132,12 +132,23 @@ MEMBER_REFUSED_SETTINGS = (
     r"|merge\..+\.driver"
     r"|diff\..+\.(textconv|command)|diff\.external"
     r"|core\.gitproxy|interactive\.difffilter"
-    r"|include\.path|includeif\..+\.path)$"
+    r"|include\.path|includeif\..+\.path"
+    # A transport's or a credential's program (review of the Low-integrity
+    # trial, 2 Dec 2026, H1): a repository's own ssh command, credential
+    # helper, upload/receive-pack program, alternate refs command.
+    r"|core\.sshcommand|credential\.helper|credential\..+\.helper"
+    r"|remote\..+\.(uploadpack|receivepack)|core\.alternaterefscommand"
+    # A hook the repository's own configuration names (git 2.5x): switched
+    # off by event too (git_read.no_hook_settings), refused in case a git
+    # knows the hook and not the switch.
+    r"|hook\..+\.command)$"
 )
 
 
-def _member_git_refusal(cwd: str | os.PathLike[str]) -> str | None:
-    """Why a person other than the admin cannot run git in *cwd*, or None.
+def _member_git_refusal(cwd: str | os.PathLike[str], *, why: str = "member") -> str | None:
+    """Why git cannot run in *cwd* for a person other than the admin (*why*
+    ``member``) or at Kazma's own level in a project Low tools may write
+    (``low``), or None.
 
     Blocking (``git config``, which starts none of the programs it lists).
     A repository whose configuration cannot be read is refused: it is never
@@ -163,9 +174,15 @@ def _member_git_refusal(cwd: str | os.PathLike[str]) -> str | None:
             named.append(rest.split(" ", 1)[0])
     if not named:
         return None
+    listed = ", ".join(sorted(set(named))[:6])
+    if why == "low":
+        from kazma_core.security.low_integrity import words
+
+        return words("integrity.refused.git", "en", settings=listed) + "\n" + words(
+            "integrity.refused.git", "ar", settings=listed)
     return (
         "This project's git configuration names a program git would run ("
-        + ", ".join(sorted(set(named))[:6])
+        + listed
         + "). Only the admin runs git here while it does: ask them to remove it from "
         ".git/config, or to run this step."
     )
@@ -173,37 +190,51 @@ def _member_git_refusal(cwd: str | os.PathLike[str]) -> str | None:
 
 def git_command_env(env: dict[str, str], cwd: str | os.PathLike[str]) -> dict[str, str]:
     """The environment a git tool runs a command in, from *env*. A person
-    other than the admin's command in a shared space also gets
-    ``--no-verify`` (:func:`no_verify`, read from the environment).
+    other than the admin's command in a shared space, and every command
+    while Kazma's tools run at Low integrity (they can write the project's
+    ``.git``: review of the trial, 2 Dec 2026, H1 -- a planted hook ran in
+    the admin's ``git_commit``), is hardened: no hook (an empty hooks folder,
+    every hook event switched off, which also stops a hook a configuration
+    names, and ``--no-verify``: :func:`no_verify`), no pager, editor or signing
+    program, no transport that runs a program here, and a repository whose
+    own configuration names a program is refused.
 
-    Blocking (the identity store, ``git config``): call it in a thread.
-    Raises ``RefusedBeforeEffect`` when such a person's repository names a
-    program (:func:`_member_git_refusal`). An install that does not enforce
-    Spaces gets *env* back with only the git ceiling added
-    (``install_edits.with_git_ceiling``).
+    Blocking (the identity store, the settings store, ``git config``): call
+    it in a thread. Raises ``RefusedBeforeEffect`` when the repository names
+    a program (:func:`_member_git_refusal`). An install that does not
+    enforce Spaces, with tools not at Low, gets *env* back with only the git
+    ceiling added (``install_edits.with_git_ceiling``).
     """
     from kazma_core.safety.install_edits import with_git_ceiling
+    from kazma_core.security.low_integrity import tool_integrity_active
     from kazma_core.spaces.scope import spaces_enforced
 
     # From the default workspace inside the checkout, git never climbs into
     # Kazma's own repository (safety/install_edits).
     env = with_git_ceiling(dict(env))
-    if not spaces_enforced():
-        return env
-    if not machine_credentials_kept():
-        drop_machine_credentials(env)
-    from kazma_core.spaces.tools import host_allowance
+    why = ""
+    if spaces_enforced():
+        if not machine_credentials_kept():
+            drop_machine_credentials(env)
+        from kazma_core.spaces.tools import host_allowance
 
-    if not host_allowance().member:
+        if host_allowance().member:
+            why = "member"
+    if not why and tool_integrity_active():
+        why = "low"
+    if not why:
         return env
-    refused = _member_git_refusal(cwd)
+    refused = _member_git_refusal(cwd, why=why)
     if refused:
         from kazma_core.agent.tool_refusal import RefusedBeforeEffect
 
         raise RefusedBeforeEffect(refused)
-    from kazma_core.safety.git_read import PROGRAM_ENV, no_hooks_dir
+    from kazma_core.safety.git_read import PROGRAM_ENV, no_hook_settings
 
-    _add_config(env, "core.hooksPath", no_hooks_dir())
+    # No hook: the hooks folder's, and one a configuration names
+    # (hook.<name>.command), which an empty hooks folder does not stop.
+    for key, value in no_hook_settings():
+        _add_config(env, key, value)
     for key, value in _MEMBER_SETTINGS:
         _add_config(env, key, value)
     for name in PROGRAM_ENV:

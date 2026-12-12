@@ -4,6 +4,103 @@
 
 - Through 820 px, open the menu and chat sessions from the top bar. On larger screens, switch between pages and chats in one resizable sidebar.
 
+## Tools at Low integrity: what their review found, closed (2026-12-02)
+
+- Kazma's own processes no longer follow what a Low tool planted in a
+  workspace. Every git Kazma runs there is hardened: the Workspace page's
+  git status and the GitHub reads use the hardened read; the git tools,
+  while tools may be at Low, run with no hook, pager, editor or signing
+  program, and refuse a repository whose own configuration names a program
+  (an ssh command, a credential helper and a hook it names now included).
+  No hook means none: every hook event is switched off, since git 2.5x runs
+  a hook named in `.git/config` past an empty hooks folder and
+  `--no-verify`. The `shell_exec` git card names such a hook. npm, ruff, the
+  operator's tool hooks, clones and new projects in the projects folder, and
+  an MCP server started from a workspace, now start at Low too.
+  `install_python_packages` no longer reads the workspace's uv or pip
+  configuration.
+- A loopback request from a process below Kazma's own integrity level is
+  refused (403) while tools may be at Low; the document broker always
+  refuses one.
+- `kazma setup integrity` labels Kazma's data folder, its secret files and
+  the container engine's client keys so a Low tool cannot read them. The
+  report and the problems list flag a secret it still can.
+- Generic settings saves (the Settings API and the agent's config_save)
+  refuse credential, `security.*` and `agent.hooks.*` keys in every mode; no
+  page saved them that way. The two execution policies the production
+  checklist set through the API (`security.workspace_roots`,
+  `security.execution.container_required`) are set with the new
+  `kazma setup policy`, through the same check, both together or neither.
+- This machine's marker, written by setup outside the settings store, stops
+  every tool when the switch reads off on a machine set up for Low tools (a
+  restore, a store that fell back), with a critical problem.
+- Setup labels only the admin's projects folder and the tool home (an
+  allow-list, refusing shell folders, PATH folders, Kazma checkouts and
+  junctions), records every label and grant with what was there before, and
+  its undo puts back exactly that.
+- The gate now reads every process start in the product: each is a
+  Low-integrity runner, hardened git, or declared with why.
+
+## Kazma's tools at Windows' Low integrity level: a trial, off by default (2026-12-02)
+
+- New switch `security.tool_integrity` (off). On Windows, with it on, every
+  process that runs code Kazma did not write starts at Low integrity:
+  `python_exec` on this machine, Kazma's pytest runs (`run_unit_tests`, the
+  patch set's run, the skill certifier) and every `shell_exec` child. Windows
+  then refuses them every write to Kazma's install, its data and its Python,
+  native code, child processes and second interpreters included. Its
+  launcher duplicates the server's token, sets the Low label and starts the
+  program with `CreateProcessAsUserW`: no account, no password, no
+  elevation. A tool whose folder is not labelled Low refuses to start; it
+  never runs at Kazma's own level instead.
+- `kazma setup integrity` labels the workspace folders and the tool home Low
+  (`--on` turns the switch on after a probe, `--check`, `--undo`). It never
+  labels a folder inside the install or one holding it, the data folder or
+  the interpreter. On a drive that gives the account Modify only, it gives
+  the account the right to label its own folder first; the undo removes it.
+- The security report (`check_tool_integrity`) and the open problems list
+  say the switch, a folder that lost its label, and a probe that Windows
+  refuses a Low child a write to a planted file.
+- The trial on a separate copy (Python 3.14, the in-process guard off):
+  15 of 15 attempts to write the install, its top level, the interpreter's
+  `Lib`, by `open`, `_winapi`, `ctypes`, a subinterpreter, pytest, git and
+  uv, refused by Windows; numpy, pandas, a project's tests with a Python
+  child, git commit, `uv pip install` into a workspace venv, ruff and npm
+  (`--ignore-scripts`) all worked at Low, as they did at Medium.
+
+## Setup: a malware daemon still loading no longer fails an install (2026-12-12)
+
+- A fresh Linux install failed after waiting 15 minutes for ClamAV's daemon (`clamd`), which had not started yet. Uploads were still scanned the slow way, yet the install said "documents are not scanned for malware".
+- The daemon only makes a scan fast, so setting it up can no longer fail an install. Setup waits at most 3 minutes, once. If clamd is not answering by then, setup says "the fast malware scan is not ready yet", says what brings it, and finishes. The Dashboard's "Uploads take the slow malware scan" stays until the daemon answers.
+- On Debian and Ubuntu the daemon's service does not start while the signatures are still downloading, and nothing started it later. The wait now starts it again every 30 seconds, so it comes up once freshclam has the signatures.
+- `kazma setup system --check` counts the scanner as in place without its daemon and says the fast scan is not ready. `kazma doctor` warns and names the fix: run `kazma setup system` again.
+
+## Deploys: a step that fails after the pull no longer looks like a change to the install (2026-12-12)
+
+- A deploy pulled new code, its document worker image build failed, and it had not yet recorded what it pulled. Kazma's install check then called the deploy's own pull "changed outside a deploy", and every later deploy refused the tree.
+- `scripts/deploy_live.py` now records what it puts on disk at once: right after the pull, and again after the package update. Its progress goes in the same record: before the pull and as each later step begins. Whichever step fails, or if the deploy is killed, the install is as recorded and the next deploy carries the unfinished one on. That includes the package update, the image build and the reload it never reached.
+- A deploy that did not finish gets an alert of its own, "A deploy of Kazma did not finish", naming what it pulled and the step it stopped at. It fires when files differ from the record, or two hours after the last step began, so a deploy killed mid-way is not silent.
+- `--resume-pulled <sha>` is the one way out of a pull that no record followed. It goes on only when HEAD is that commit, the commit is on origin/main, and the install's own check finds nothing but the pull. Anything else is refused and the record is left as it was.
+
+## Memory: a fact said at the end of a long message is learned (2026-12-11)
+
+- The model's fact pass read the first 1,500 characters of a message: "we land in Muscat at 6" at the end of a long trip plan was never learned. It now reads a long message's start and the user's own last paragraph, in the same room; an end that is someone else's words (a forwarded message, a quoted mail, an open code block) is still left out. Measured on new long messages in English and Arabic: every end fact found in five askings, nothing stored from a forwarded or quoted end.
+## Chat: a plain turn costs about 10,000 tokens (2026-12-12)
+
+- After the tool offer, every call still carried the whole description of Kazma (about 4,200 tokens: the X publishing rules, the research steps, mail set-up, how-to and troubleshooting) and the list of installed Agent Skills (about 4,200 on the owner's machine), whatever the person asked.
+- Every call now carries a short description: who Kazma is, how to choose a tool, honesty and the Arabic glossary. The rest is a guide that comes with its tools: the X rules with the X tools, the research steps with research, mail set-up with mail, and how Kazma itself works when the person asks about Kazma ("who are you", "how do I restart Kazma", "مين انت وش تقدر تسوي؟"), or when the model asks for it with `use_tools`.
+- The skills list comes when the message asks for a skill or names an installed one; the model can still load it with `use_tools` like any tool family.
+- Measured with `scripts/turn_prompt_tokens.py`: a plain English turn 17,791 -> 9,963 tokens, plain Arabic 17,778 -> 9,950, the web question 17,791 -> 9,963, the document question 19,886 -> 12,058. A gate holds the base prompt and the plain turn under their budgets.
+## Four small known bugs: a restored move, the swarm's clock, the X page, a command with no database (2026-12-12)
+
+- A file move whose files came back from a backup could be ended twice over: when the restored held file got the very number the held file had (Linux reuses a freed number, and the copy keeps its time), the file was given back to its old space beside the moved one. The file in place now says it was restored too (`spaces/file_moves._restored`); the CI flake in `test_file_move_crashes.py` is this.
+- The swarm watchdog ended running tasks early when the wall clock was set forward (a time sync, a machine woken from sleep). It now counts on a steady clock from when this process first saw each task.
+- A page reached by the sidebar whose script did not load (a server restarting answers 502) is loaded in full, never shown bound without its component: the X page said "replyToId is not defined" for every field once after a reload.
+- On an install whose data is in PostgreSQL, a command run where `KAZMA_DATABASE_URL` was not set read empty local stores and treated Spaces as off. Every entry point (`kazma`, `kazma-web`, `kazma-tui`, `serve.py`) now stops before it reads anything and says why, in English and Arabic; `setup`, `update`, `doctor`, `self-check` and `uninstall` still run.
+## A step whose outcome is unknown is answered plainly (2026-12-12)
+
+- When a step's effect is unknown -- it stopped after it started, timed out after sending, or its result could not be saved -- the turn ended on the record's English note ("This call must not be repeated"). The person is now told, in their own language, what was tried and on what, the tool's own reason when it gave one, that it may or may not have happened and was not run again, how to check, and that they may ask again; a step withheld before it started says nothing was done. The same answer ends a swarm task; the record keeps the note, and the step is never repeated.
+
 ## Memory recall: Arabic "and" and plurals meet the plain word (2026-12-11)
 
 - A memory's word written behind "و" or "ف" ("ودبي", "and Dubai") now holds the question's word, as "and Dubai" holds "Dubai" in English; a question's plural in "-ات" ("اشتراكات") meets the memory's singular. On the Arabic parallel set, Gulf 82.3 -> 82.9 %, MSA 77.9 -> 78.5 %; every locked score as before.
@@ -29,6 +126,36 @@
 - A steer sent while a turn runs is stored as a message of its own: a chat app keeps Kazma's steer note, the web chat its "/steer ..." line. Turn reconcile treated it as a turn of its own, so in chat apps it wrote the steer's words and the turn's final answer to memory with no turn id, and forgetting the steered turn left that copy behind. The past chats search could also show a forgotten steered turn's final answer, and a turn forgotten before turns had ids could be written back from the chat's history.
 - Every reader that splits a stored chat into turns now asks one rule: a steer belongs to the turn it steers. Reconcile writes no copy of it, the past chats search hides a forgotten steered turn whole, and a turn from before ids is recognised under each way its memory may have named it (the question, the question with the steer's words, the steer note itself).
 - A gate holds that every function in the memory code and the maintenance scripts that splits stored messages into turns asks that rule or says why it need not, with the old splitter as its negative control.
+## Long tasks: Running work shows a task nothing runs as left over, and a message added to a task is never lost (2026-12-12)
+
+- Running work, `/runs` and the agent's own run tools listed a long task as "Running" after the turn that ran it was gone (a restart that did not continue it, a crash, a cut-off turn), until the chat's next message ended it. It is now shown at once as left over, with no turn running it and ended by the chat's next message, in English and Arabic, and nothing pages you: that next message ends it and says so in the chat. A task a turn runs still reads "Running". A new check holds every kind of work Kazma lists to the same rule: whatever it shows as running says whether anything still runs it.
+- A message you added to a running long task ("Added to the running task") could go nowhere. Every save of the task's record rewrote its message box, so a message that came in between was erased. A message that came as the task finished stayed in a box nothing reads. And one written just after the task was marked done set it running again, with nothing running it. Now a message is taken only while the task runs, and no save touches the box. If the task is finishing, the turn reads the message first. If the task ended before anything read your message, the answer tells you it was not read, in your language. When the task ended without a turn to say so (you pressed Stop), the chat's next answer tells you. A new check allows a change to the message box only inside the task store.
+- A turn added its own time to the chat's task even after that task had ended. That rewrote the ended task, and a chat app sent the card of a task stopped turns ago again. Time is now added only while the task runs or waits.
+## Security: a secret written for a row is kept only if the row is; a wrong method is 405 for everyone (2026-12-12)
+
+- Adding a mail account in Settings saved its password before the account. When the account was refused (a server name typed as a `vault://` pointer, or the settings store away), the password stayed in the vault under `email.account.<name>.password`, a name no account listed, so Settings could neither show it nor remove it. The password and the account are now kept together or not at all; changing an account's password and failing keeps the old one. A sign-in of an extra account follows the same rule for its tokens.
+- The settings store wrote a secret to the vault before its row. A save refused with "Settings changed. Reload and review" had already written its new key, and the old row's pointer named it, so the refused save took effect anyway; a save that failed with the store away left a secret no row named. Every writer of the store (`set`, `set_if_absent`, `atomic_update`, `batch_set`) now puts back every secret it wrote when its row is not written. X keys, provider keys and every other secret setting go through it.
+- An MCP server list whose save failed (a later server refused, the store away), or a `kazma.yaml` that could not be rewritten, kept the secrets written for it. They are put back now.
+- A new gate lists every place in the product that writes the vault, each one either kept with its row or declared as the vault's own record (a main account's tokens, a person's own key) with why, and walks every caller above a noted write to a block that puts it back.
+- A member's GET on an install route that takes POST was answered "Forbidden for your role" (403) where an admin's was 405. The role check, the demo gate and a space's rules (host tools, a feature or a tool switched off) answered before the router asked the method. A method no route takes at a path is now the router's 405 for every role, and no handler runs; with no sign-in the answer is still 401. A gate walks every path the app serves with a method its routes do not take, as a member and as the owner.
+## Security advisories with no fix yet say so (2026-12-12)
+
+- Four orjson advisories (two of them memory-safety) were on the Dashboard, each saying "Open Settings → Packages to see the version that fixes it". No orjson release fixes them yet, and Settings → Packages listed no advisory at all. Now the Dashboard, Settings → Packages (a new "Security advisories" list), the alert, the daily digest, the security report and the problem report each say "no fixed version released yet", the installed version, and what Kazma does meanwhile: which installed packages bring it in (for orjson: chromadb, langgraph's and langsmith's packages), read from what is installed, in English and Arabic.
+- The day a fixed version is released, the daily check says so in its alert ("a fixed version is released"), and the advisory closes once it is installed, as before.
+
+## Alerts ride out a short network drop, and a lost one is said (2026-12-12)
+
+- Three drops of a few seconds on 11 Dec lost an ops alert and a start card ("Telegram did not take the alert: URLError"). Every send that carries an alert or a start or stop card (the alerts bot, Kazma's chat bot, the alerts group, and the Telegram, Discord and Slack senders) now tries again when the message certainly never reached the chat app: at most three tries, a few seconds apart. A message that may have arrived (a timeout after it left) is never sent twice.
+- A failed send is logged by its kind ("name lookup", "timeout", "HTTP 403"), never with the error's own text, which can carry the bot's address.
+- An alert whose only route was the alerts group, and that the group did not take, counted as delivered ("routed nowhere"). It now counts as not delivered, and every alert no route took shows in the bell and the Dashboard's open problems until the same alert gets through.
+## Documents: an upload's malware scan takes milliseconds, through ClamAV's daemon (2026-12-12)
+
+- A tiny document upload took about 35 seconds on the live install (6 Dec): every scan ran `clamscan`, which loads ClamAV's whole signature database before it looks at the file, and each upload is scanned twice (at intake and when its job runs). Kazma now sends the file to ClamAV's daemon (`clamd`) when it answers, and a small file's scan takes a few milliseconds (3.7 ms median through the whole upload path on the dev PC, against 7.4-11 s with `clamscan` there).
+- Kazma finds the daemon from its `clamd.conf`: a local socket on Linux and macOS, else a port on this machine's loopback. A daemon configured on another machine's address is never sent a document.
+- When the daemon cannot be reached, or a file is larger than its stream limit, the scan is `clamscan`'s as before. A daemon that was reached and gave no verdict (an error, a timeout, an answer Kazma does not know) is a scanner error, never "clean": a required scan holds the upload, as any scanner error does.
+- `kazma setup system` now sets the daemon up: on Windows its `clamd.conf` from ClamAV's sample (127.0.0.1:3310) and the `clamd` service, started with Windows (from an elevated terminal); on Debian and Ubuntu the `clamav-daemon` service, on Fedora `clamd@scan`; then it waits until the daemon answers. `--check` and `kazma doctor` say whether it answers. macOS is not set up and scans as before.
+- Each scan's verdict, route (daemon or `clamscan`) and time are logged with the job it is for, never the file's text. An upload scanned the slow way is said once, as an alert and an open problem with its fix ("Uploads take the slow malware scan"), and so appears in a problem report; it leaves when a scan goes through the daemon.
+- Every malware scan in Kazma (uploads, the hourly test scan, setup's check) now goes through one function, and a new gate fails when a scan is run anywhere else.
 
 ## Security: a vault pointer names a secret only where Kazma wrote it, beside the settings store too (2026-12-11)
 

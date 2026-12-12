@@ -19,6 +19,7 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
+from tests._no_models import background_memory_contained
 from tests.e2e._shell_navigation import open_pages
 
 pytest.importorskip("playwright")
@@ -55,7 +56,7 @@ def kazma(monkeypatch):
             monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("KAZMA_DB_BACKEND", "sqlite")
     monkeypatch.setenv("KAZMA_PUBLIC_URL", PUBLIC)
-    with TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp, background_memory_contained():
         store = ConfigStore(db_path=os.path.join(tmp, "settings.db"))
         set_config_store(store)
         port = _free_port()

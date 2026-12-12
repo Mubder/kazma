@@ -86,7 +86,7 @@ def test_one_alert_per_check_names_only_what_is_new(alerts):
     assert len(alerts) == 2
     detail = alerts[1][1]
     assert "lxml 5.1.0" in detail and "somepkg 1.0.0" in detail and "pyjwt" not in detail
-    assert "no fixed release yet" in detail
+    assert "no fixed version released yet" in detail
 
 
 def test_the_check_runs_once_a_day(alerts):

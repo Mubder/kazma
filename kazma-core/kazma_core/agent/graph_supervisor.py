@@ -1291,19 +1291,30 @@ async def supervisor_node(
                             {"role": "system", "content": _docs_note})
     # The core tools and the families this turn needs; the rest is one
     # use_tools call away (agent.tool_offer: every tool's schema on every
-    # call was ~30,000 of a plain turn's ~42,000 tokens, 2026-12-11).
-    from kazma_core.agent.tool_offer import narrow_for_turn
+    # call was ~30,000 of a plain turn's ~42,000 tokens, 2026-12-11). The
+    # offered families' guides ride in one note, rebuilt every step, so a
+    # family use_tools loaded brings its guide too (2026-12-12: the whole
+    # product map was in the base prompt of every call).
+    from kazma_core.agent.tool_offer import offer_for_turn
+    from kazma_core.agent_skills.catalog import catalog_names
+    from kazma_core.product_knowledge import GUIDE_OPENING
 
     _turn_acts = [str(a.kind) for a in _decision.acts] if _decision is not None else [
         str((a or {}).get("kind") or "") for a in (state.get("intent_acts") or []) if isinstance(a, dict)
     ]
-    effective_tool_definitions = narrow_for_turn(
+    _offer = offer_for_turn(
         effective_tool_definitions,
         user_text=last_user_content or "",
         messages=messages,
         acts=_turn_acts,
         attachments=list(intent_patch.get("active_attachments") or []),
+        skill_names=catalog_names(system_prompt),
     )
+    effective_tool_definitions = _offer.definitions
+    messages = [m for m in messages if not opens_with(m, GUIDE_OPENING)]
+    if _offer.guide_note:
+        messages.insert(1 if messages and messages[0].get("role") == "system" else 0,
+                        {"role": "system", "content": _offer.guide_note})
     # The skill catalog in the base prompt names the machine's skill folders.
     # A call offered no skill tool (a sandboxed space has none) is not shown
     # it: every call carried the owner's skill paths (2026-12).
@@ -1837,17 +1848,22 @@ async def supervisor_node(
 
                     if _apply_effect_uncertain_answer(led, last_user_content) is not None:
                         _get_ledger_store().save(led)
+                not_an_answer = ""
                 if led.waiting_on and led.waiting_on.get("kind") == "answer" and led.waiting_on.get("ref") == "read_only":
                     from kazma_core.agent.task_check import apply_read_only_answer
 
                     outcome = apply_read_only_answer(led, last_user_content)
                     if outcome == "clear_read_only":
                         led.constraints["read_only"] = False
+                    elif outcome == "steer":
+                        not_an_answer = str(last_user_content or "").strip()[:2000]
                     _get_ledger_store().save(led)
-                if led.steer_inbox:
-                    drained = list(led.steer_inbox)
-                    led.steer_inbox = []
-                    _get_ledger_store().save(led)
+                # Taken in one transaction with the emptying: a steer that
+                # came between a read and a whole-row write was erased by
+                # the write (2026-12; task_ledger.TaskLedgerStore.take_steers).
+                drained = _get_ledger_store().take_steers(_steer_tid, led.task_id)
+                if not_an_answer:
+                    drained.append(not_an_answer)
                 return led, drained
 
             _active_task_ledger, _durable_steers = await asyncio.to_thread(_load_and_drain_task)

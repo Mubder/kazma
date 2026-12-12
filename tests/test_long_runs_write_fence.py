@@ -265,6 +265,8 @@ FENCED_WRITERS = {
     "scrub_matching": "the forget itself, by matching text",
     "set_child_run_state": "one column, only while stop_gen is the caller's",
     "set_stopped": "the stop columns, only while stop_gen is the caller's",
+    "append_steer": "the inbox column only, in one transaction with the check that the task still runs",
+    "_take_inbox": "empties the inbox column only, in one transaction with its read",
     "prune_finished": "deletes finished rows; writes no content",
     "_init": "creates the table",
 }

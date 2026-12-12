@@ -184,6 +184,11 @@ class KindSpec:
     announced_by: dict[str, str] = field(default_factory=dict)
     #: Shown and paged, but offers no buttons beyond Details.
     read_only: bool = False
+    #: The catalog key that says, in EN and AR, what a run of this kind judged
+    #: dead is (``text.state_word``): a chat task with no turn behind it is
+    #: left over, ended by the chat's next message. Empty: "Stuck: nothing is
+    #: running it".
+    dead_key: str = ""
 
 
 def judge(run: Run, spec: KindSpec, now: float) -> Verdict:

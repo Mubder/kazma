@@ -19,7 +19,17 @@ A tool belongs to the core (offered on every call) or to exactly one
   (:func:`_families_used`: an earlier turn's tool calls are in the history, so
   a follow-up keeps what the work needed);
 * an activated Agent Skill names one of its tools;
-* the turn carries attachments (the document and picture families).
+* the turn carries attachments (the document and picture families);
+* the message names an installed Agent Skill (the skills family, and with
+  it the skill catalog: ``agent_skills.catalog.offers_skills``).
+
+A family may have a guide (``product_knowledge.family_guide``): how Kazma
+works for that work -- the X rules, the research protocol, the mail set-up,
+and ``kazma``, a family with no tools, for how Kazma itself works. A call
+offered the family carries its guide in one turn note (:func:`offer_for_turn`),
+so the base prompt carries only the short product block (2026-12-12: the
+whole product map and the skill catalog were ~8,400 of a plain turn's
+~17,500 tokens).
 
 Anything else is one ``use_tools(family=...)`` call away: the loader is
 offered whenever a family is held back, its description lists every family
@@ -52,10 +62,11 @@ __all__ = [
     "FAMILIES",
     "LOADER",
     "ToolFamily",
+    "TurnOffer",
     "families_named",
     "family_of",
     "loader_description",
-    "narrow_for_turn",
+    "offer_for_turn",
     "use_tools_answer",
 ]
 
@@ -252,11 +263,31 @@ FAMILIES: dict[str, ToolFamily] = {f.key: f for f in (
          "إشعار", "تنبيه"),
     ),
     _family(
-        "skills_admin", "Agent Skills: search, install or remove a skill",
-        "مهارات الوكيل: البحث عن مهارة أو تثبيتها أو إزالتها",
-        ("install_agent_skill", "uninstall_agent_skill", "search_agent_skills"),
+        "skills", "Agent Skills: the installed skills (instructions for a kind of task) and their list; "
+        "activate, search, install or remove one",
+        "مهارات الوكيل: المهارات المثبتة (تعليمات لنوع من المهام) وقائمتها، وتفعيل مهارة أو البحث عنها "
+        "أو تثبيتها أو إزالتها",
+        ("activate_skill", "list_agent_skills", "install_agent_skill", "uninstall_agent_skill",
+         "search_agent_skills"),
+        # And an installed skill's own name (:func:`_names_a_skill`).
         (r"skills?", r"agentskills"),
-        ("مهارة", "مهارات"),
+        ("مهارة", "مهارات", "المهارة", "المهارات"),
+    ),
+    _family(
+        "kazma", "how Kazma itself works: surfaces, settings, slash commands, approval cards, "
+        "troubleshooting (a guide, no tools)",
+        "كيف تعمل كاظمه نفسها: الواجهات والإعدادات وأوامر الشرطة وبطاقات الموافقة وحل المشكلات (دليل بلا أدوات)",
+        (),  # product_knowledge.family_guide("kazma")
+        # "kazma" as a word, not inside a name ("kazma-live-test.md", "kazma_core").
+        (r"(?<![-_./\\])kazma(?![-_./\\]\w)", r"slash\s+commands?", r"restart\w*", r"troubleshoot\w*",
+         r"approval\s+cards?", r"yolo",
+         r"sidebar", r"tui", r"web\s+ui", r"who\s+are\s+you", r"what\s+can\s+you\s+do",
+         r"your\s+(?:features|commands|settings)", r"switch\s+(?:the\s+)?model"),
+        # Whole phrases: Arabic words take prefixes, so a short one is inside
+        # other words ("من انت" is in "من انتاج").
+        ("كاظمه", "كاظمة", "كازما", "مين انت", "منو انت", "من تكون", "وش تقدر تسوي", "شنو تقدر تسوي",
+         "ماذا تستطيع", "إعادة تشغيل", "اعادة تشغيل", "ريستارت", "بطاقة الموافقة", "بطاقات الموافقة",
+         "أوامر الشرطة"),
     ),
 )}
 
@@ -386,14 +417,36 @@ def _attachment_families(attachments: Iterable[Any]) -> set[str]:
     return found
 
 
+def _skill_pattern(name: str) -> re.Pattern[str] | None:
+    """A skill's name as a person writes it: whole, any case, its hyphens
+    or underscores as spaces too (``frontend-design``, "frontend design")."""
+    words = [w for w in re.split(r"[-_\s]+", str(name or "").strip()) if w]
+    if not words or len("".join(words)) < 3:
+        return None
+    return re.compile(r"(?<![\w-])" + r"[-_\s]+".join(re.escape(w) for w in words) + r"(?![\w-])",
+                      re.IGNORECASE)
+
+
+def _names_a_skill(text: str, skill_names: Iterable[str]) -> bool:
+    """Whether *text* names one of the installed skills (*skill_names*:
+    ``agent_skills.catalog.catalog_names`` of the base prompt)."""
+    t = str(text or "")
+    if not t.strip():
+        return False
+    return any(p is not None and p.search(t) for p in map(_skill_pattern, skill_names or ()))
+
+
 def _families_for_turn(*, user_text: str, messages: Iterable[Any] = (), acts: Iterable[str] = (),
-                      attachments: Iterable[Any] = ()) -> set[str]:
+                      attachments: Iterable[Any] = (), skill_names: Iterable[str] = ()) -> set[str]:
     """Every family this call is offered (see the module docstring)."""
     msgs = [m for m in (messages or []) if isinstance(m, dict)]
     recent = [_text(m) for m in msgs if m.get("role") == "user"][-RECENT_USER_MESSAGES:]
     wanted = families_named(user_text)
     for text in recent:
         wanted |= families_named(text)
+    names = tuple(skill_names or ())
+    if names and any(_names_a_skill(text, names) for text in (user_text, *recent)):
+        wanted.add("skills")
     wanted |= _families_used(msgs)
     for act in acts or ():
         wanted.update(ACT_FAMILIES.get(str(act), ()))
@@ -413,13 +466,32 @@ def _name(definition: Any) -> str:
     return str((definition.get("function") or {}).get("name") or definition.get("name") or "")
 
 
-def narrow_for_turn(definitions: list[dict[str, Any]], *, user_text: str, messages: Iterable[Any] = (),
-                    acts: Iterable[str] = (), attachments: Iterable[Any] = ()) -> list[dict[str, Any]]:
-    """*definitions* as this call offers them: the core, the families the turn
-    needs, and the loader while any family is held back (never without it)."""
-    wanted = _families_for_turn(user_text=user_text, messages=messages, acts=acts, attachments=attachments)
+@dataclass(frozen=True)
+class TurnOffer:
+    """What one model call is offered: its tool definitions, and the guide
+    note of the offered families that have a guide (None when none has)."""
+
+    definitions: list[dict[str, Any]]
+    guide_note: str | None
+
+
+def offer_for_turn(definitions: list[dict[str, Any]], *, user_text: str, messages: Iterable[Any] = (),
+                   acts: Iterable[str] = (), attachments: Iterable[Any] = (),
+                   skill_names: Iterable[str] = ()) -> TurnOffer:
+    """*definitions* as this call offers them -- the core, the families the
+    turn needs, and the loader while any family is held back (never without
+    it) -- and the guides of the offered families.
+
+    A family's guide comes with its tools: a family whose every tool is off
+    or not this space's has no guide either. A family with no tools (the
+    ``kazma`` guide) is offered when the turn wants it."""
+    from kazma_core.product_knowledge import GUIDED_FAMILIES, guides_note
+
+    wanted = _families_for_turn(user_text=user_text, messages=messages, acts=acts, attachments=attachments,
+                                skill_names=skill_names)
     kept: list[dict[str, Any]] = []
-    held: set[str] = set()
+    held: set[str] = {key for key, f in FAMILIES.items() if not f.tools and key not in wanted}
+    offered_families: set[str] = {key for key, f in FAMILIES.items() if not f.tools and key in wanted}
     loader: dict[str, Any] | None = None
     for definition in definitions or []:
         name = _name(definition)
@@ -429,22 +501,26 @@ def narrow_for_turn(definitions: list[dict[str, Any]], *, user_text: str, messag
         fam = _FAMILY_OF.get(name)
         if fam is None or fam in wanted:
             kept.append(definition)
+            if fam is not None:
+                offered_families.add(fam)
         else:
             held.add(fam)
     if held and loader is not None:
         kept.append(loader)
     if held:
         logger.debug("[tool_offer] offered families=%s held back=%s", sorted(wanted), sorted(held))
-    return kept
+    note = guides_note(key for key in GUIDED_FAMILIES if key in offered_families)
+    return TurnOffer(kept, note)
 
 
 def loader_description() -> str:
     """``use_tools``'s description: what it does and every family in a line."""
     lines = [
         "Offer a family of tools that is not in your current tool list; they are yours "
-        "from your next step in this turn. Only some families are offered on each call, "
-        "to keep calls small. Call this when the work needs a tool you do not have, "
-        "instead of telling the person you cannot. Families:",
+        "from your next step in this turn, with the family's guide. Only some families are "
+        "offered on each call, to keep calls small. Call this when the work needs a tool "
+        "you do not have, instead of telling the person you cannot, and `kazma` before "
+        "explaining how Kazma itself works. Families:",
     ]
     lines += [f"- {f.key}: {f.en}" for f in FAMILIES.values()]
     return "\n".join(lines)
@@ -456,6 +532,7 @@ def use_tools_answer(family: str) -> str:
     Raises :class:`~kazma_core.agent.tool_refusal.RefusedBeforeEffect` for a
     family that does not exist, naming the ones that do."""
     from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+    from kazma_core.product_knowledge import GUIDED_FAMILIES
     from kazma_core.skills.switches import offered
 
     key = str(family or "").strip().lower()
@@ -464,6 +541,9 @@ def use_tools_answer(family: str) -> str:
         raise RefusedBeforeEffect(
             f"Error: no tool family named {family!r}. The families: {', '.join(FAMILIES)}."
         )
+    guide = " Its guide is in your instructions from then on." if key in GUIDED_FAMILIES else ""
+    if not chosen.tools:
+        return f"The {key} guide is in your instructions from your next step in this turn. Read it there."
     # The list a model call is given (switches, and the space's tools): the
     # same answer the next step's offer gets.
     on = sorted(_name(d) for d in offered([{"type": "function", "function": {"name": n}}
@@ -473,7 +553,7 @@ def use_tools_answer(family: str) -> str:
         return (f"The {key} tools are not available here ({', '.join(off)}): switched off on "
                 "this install, or not part of this space. Say so to the person.")
     answer = (f"The {key} tools are offered from your next step in this turn: {', '.join(on)}. "
-              "Call the one the work needs.")
+              f"Call the one the work needs.{guide}")
     if off:
         answer += f" Not available here: {', '.join(off)}."
     return answer

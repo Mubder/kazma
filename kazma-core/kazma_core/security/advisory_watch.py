@@ -22,13 +22,25 @@ The advisories still open are kept (:data:`ADVISORIES_KEY`) so the daily
 digest names them until they are gone (theme 12). OSV not answering raises
 nothing and is asked again in an hour; a check that found nothing new is
 quiet.
+
+An advisory no release fixes yet says so (live, 12 Dec 2026: four orjson
+advisories with ``last_affected`` and no ``fixed`` event told the owner to
+"see the version that fixes it"): "no fixed version released yet", the
+installed version, and what Kazma does meanwhile -- the packages that bring
+it in, read from the installed dependency graph (:func:`_brought_by`), and
+that this check names the release the day it is out. That day the check
+tells it in the same one alert ("a fixed version is released"), and the
+advisory carries ``fix_released_at``; the bump itself is a ``uv.lock``
+change.
 """
 
 from __future__ import annotations
 
+import functools
 import logging
 import time
 from collections.abc import Callable
+from importlib import metadata
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -73,12 +85,86 @@ def open_advisories() -> list[dict[str, Any]]:
     as stored, the advisories stayed on the Dashboard for up to a day under
     "It closes when the installed version is past the fix" (the drill VM,
     2026-11-07, after `kazma update`). Each is held against the version
-    installed now (:func:`_still_open`)."""
+    installed now (:func:`_still_open`).
+
+    Each also says what brings its package in (``direct``, ``brought_by``:
+    :func:`_brought_by`), and one no release fixes is worded now
+    (:func:`_no_fix_words`): a list stored before said only "no fixed release
+    yet"."""
     state = _read_state()
     found = state.get("open")
     if not isinstance(found, list):
         return []
-    return [dict(item) for item in found if isinstance(item, dict) and _still_open(item)]
+    out = []
+    for item in found:
+        if not isinstance(item, dict) or not _still_open(item):
+            continue
+        item = dict(item)
+        direct, parents = _brought_by(str(item.get("package") or ""))
+        item["direct"], item["brought_by"] = direct, list(parents)
+        if not item.get("fixed"):
+            item["fix"] = _no_fix_words(str(item.get("package") or ""), str(item.get("version") or ""))
+        out.append(item)
+    return out
+
+
+def _requires(dist: Any, package: str) -> bool:
+    """Whether *dist* requires *package* as installed (a requirement behind
+    an extra, or a marker this machine does not meet, does not count)."""
+    from packaging.markers import UndefinedComparison, UndefinedEnvironmentName
+    from packaging.requirements import InvalidRequirement, Requirement
+    from packaging.utils import canonicalize_name
+
+    for line in dist.requires or ():
+        try:
+            req = Requirement(line)
+        except InvalidRequirement:
+            continue
+        if canonicalize_name(req.name) != package:
+            continue
+        try:
+            if req.marker is None or req.marker.evaluate({"extra": ""}):
+                return True
+        except (UndefinedComparison, UndefinedEnvironmentName):
+            # A marker this machine cannot judge: it may bring it in.
+            logger.debug("[advisories] a marker of %s could not be judged", dist.metadata["Name"])
+            return True
+    return False
+
+
+@functools.lru_cache(maxsize=128)
+def _brought_by(package: str) -> tuple[bool, tuple[str, ...]]:
+    """What brings *package* into this install, from the installed
+    dependency graph: whether one of Kazma's own packages requires it
+    directly, and the other installed packages that require it (sorted).
+    Cached: what is installed changes only with an update and a restart."""
+    from packaging.utils import canonicalize_name
+
+    wanted = canonicalize_name(package)
+    direct, parents = False, set()
+    for dist in metadata.distributions():
+        name = str(dist.metadata["Name"] or "")
+        if not name or canonicalize_name(name) == wanted or not _requires(dist, wanted):
+            continue
+        if canonicalize_name(name).startswith("kazma"):
+            direct = True
+        else:
+            parents.add(name)
+    return direct, tuple(sorted(parents, key=str.lower))
+
+
+def _no_fix_words(package: str, version: str) -> str:
+    """An advisory no release fixes, in the owner's words: that, the
+    installed version, and what Kazma does meanwhile."""
+    direct, parents = _brought_by(package)
+    if direct:
+        meanwhile = f"Kazma uses {package} directly"
+    elif parents:
+        meanwhile = f"Kazma's own code does not use {package}; it comes in only through {', '.join(parents)}"
+    else:
+        meanwhile = f"{package} is installed"
+    return (f"no fixed version released yet (installed {version or '?'}). Meanwhile: {meanwhile}; "
+            f"the daily check names the release that fixes it the day it is out")
 
 
 def _still_open(item: dict[str, Any]) -> bool:
@@ -103,10 +189,10 @@ def _still_open(item: dict[str, Any]) -> bool:
         return True
 
 
-def _fix_for(package: str, fixed: str | None, unmet: set[str], python: str, update: str) -> str:
+def _fix_for(package: str, version: str, fixed: str | None, unmet: set[str], python: str, update: str) -> str:
     """What fixes one advisory, in the owner's words."""
     if fixed is None:
-        return "no fixed release yet"
+        return _no_fix_words(package, version)
     if package in unmet:
         return f"fixed in {fixed}, which this build already requires. {update}"
     return (f'fixed in {fixed}, which no Kazma floor requires yet: upgrade it with Kazma '
@@ -147,6 +233,8 @@ def advisory_sweep(*, now: float | None = None, audit: Callable[[], Any] | None 
     python = _install_python(root)
     update = _update_instructions(root)
     told = set(state.get("told") or ())
+    before = {_key(str(o.get("package")), str(o.get("id"))): o
+              for o in state.get("open") or () if isinstance(o, dict)}
     open_now: list[dict[str, Any]] = []
     new_lines: list[str] = []
     for vuln in report.open_vulnerabilities:
@@ -154,12 +242,21 @@ def advisory_sweep(*, now: float | None = None, audit: Callable[[], Any] | None 
         item = {
             "package": vuln.package, "version": vuln.version, "id": vuln.vuln_id,
             "fixed": vuln.fixed_version, "summary": (vuln.summary or "")[:_SUMMARY_CHARS],
-            "fix": _fix_for(vuln.package, vuln.fixed_version, unmet, python, update),
+            "fix": _fix_for(vuln.package, vuln.version, vuln.fixed_version, unmet, python, update),
         }
+        prior = before.get(key) or {}
+        released = bool(vuln.fixed_version) and key in told and key in before and not prior.get("fixed")
+        if released or prior.get("fix_released_at"):
+            item["fix_released_at"] = now if released else prior["fix_released_at"]
         if key not in {_key(o["package"], o["id"]) for o in open_now}:
             open_now.append(item)
         if key not in told:
             new_lines.append(f"{vuln.package} {vuln.version}: {vuln.vuln_id} -- {item['fix']}")
+        elif released:
+            # The day a release fixes what had no fix: said once, in the same
+            # alert. The bump itself is a uv.lock change.
+            new_lines.append(f"{vuln.package} {vuln.version}: {vuln.vuln_id} -- a fixed version is released: "
+                             f"{item['fix']}")
     state.update({
         "checked_at": now,
         "open": open_now[:_KEEP_OPEN],

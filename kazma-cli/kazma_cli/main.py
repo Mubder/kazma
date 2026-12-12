@@ -82,6 +82,12 @@ def main() -> None:
     with _diag:
         load_env_files(include_cwd=_sub not in ("mcp", "ask"))
 
+    # An install whose data is in PostgreSQL, with no database address for
+    # this command: it would read empty local stores, Spaces off. Stop first.
+    from kazma_ui.database_reach import stop_without_the_database
+
+    stop_without_the_database(_sub)
+
     from kazma_core.spaces.scope import OWNER_SPACE_ID
     from kazma_core.tenant_context import set_current_tenant_id
 

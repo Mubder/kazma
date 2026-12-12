@@ -40,6 +40,7 @@ __all__ = [
     "TURN_GONE",
     "driving",
     "end_task_without_a_turn",
+    "take_unread_of_ended_task",
     "task_is_driven",
 ]
 
@@ -157,7 +158,30 @@ def end_task_without_a_turn(thread_id: str) -> dict[str, Any] | None:
             logger.warning("[task-liveness] the child runs of thread %s were not asked to stop after its task "
                            "was ended (%s)", tid[:12], TURN_GONE, exc_info=True)
     done = sum(1 for s in led.steps if s.status == "done")
+    # What waited in its inbox is taken with the end, so it is said once:
+    # here, and not again by a later turn (:func:`take_unread_of_ended_task`).
+    _taken, unread = store.take_unread_at_end(tid)
     logger.warning("[task-liveness] the task of thread %s said running while no turn drove it: ended (%s), "
                    "%d of %d step(s) done, %d steer(s) never read, %d child run(s) asked to stop",
-                   tid[:12], TURN_GONE, done, len(led.steps), len(led.steer_inbox), len(children))
-    return {"id": led.task_id, "done": done, "total": len(led.steps), "unread": len(led.steer_inbox)}
+                   tid[:12], TURN_GONE, done, len(led.steps), len(unread), len(children))
+    return {"id": led.task_id, "done": done, "total": len(led.steps), "unread": len(unread)}
+
+
+def take_unread_of_ended_task(thread_id: str) -> dict[str, Any] | None:
+    """The chat's task ended with messages in its inbox that no turn read --
+    the person's Stop, the start pass's budget stop, a turn cut before its
+    answer said them -- taken once (``TaskLedgerStore.take_unread_at_end``)
+    for the opening turn to say: ``{"id", "unread", "kind": "unread"}``
+    (a count, no words), or None. Blocking."""
+    from kazma_core.agent.task_ledger import get_ledger_store
+    from kazma_core.agent.task_runtime_config import task_runtime_enabled
+
+    tid = str(thread_id or "").strip()
+    if not tid or not task_runtime_enabled():
+        return None
+    task_id, unread = get_ledger_store().take_unread_at_end(tid)
+    if not unread:
+        return None
+    logger.info("[task-liveness] thread %s: %d steer(s) of its ended task %s were never read; the turn says so",
+                tid[:12], len(unread), task_id[:8])
+    return {"id": task_id, "unread": len(unread), "kind": "unread"}

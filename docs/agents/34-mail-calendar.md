@@ -76,6 +76,9 @@ in the vault and does **not** automatically feed Calendar.
   version's refresh wrote a second account's tokens over the MAIN account's.
   Gate: `tests/test_email_extra_accounts.py::test_every_refreshing_backend_takes_an_account`
   plus the per-backend isolation test (old Graph code as the control).
+  An account's secrets and its row are kept together or not at all
+  (`accounts._keep_with_the_row`, §38's secret-with-row rule, 2026-12): a
+  refused account left its password under a name no row listed.
 - **A refreshed sign-in is kept only where it is still held**
   (`email_manager/refreshed_grants.py`, 2026-09-29): a refresh writes its
   new tokens to each place holding the grant it refreshed -- compared by

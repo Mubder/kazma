@@ -136,6 +136,7 @@ come from `kazma_core.paths` (§37, §38).
 | a route | its role and `ui/route_scopes.py` (§70), a caller or a reason (UI 3), a body limit (§26), the space matrix case (§70) |
 | a setting | a reader, `settings_restore.py`, `settings_scope.py`, a validation rule (§47, §54, §56, §70) |
 | an environment variable | the reference pages and index (§38) |
+| a vault write | `VAULT_WRITERS` and its row's block (§38), a vault read `VAULT_RESOLVERS` (§8) |
 | an alert | `alert_catalog.py`, both copies regenerated (§33) |
 | a periodic job | `_MAINTENANCE_SWEEPS` or a scheduler started at boot, with its cadence case (§15 A-B) |
 | a kind of running work | `runs/kinds.py` (§52) |

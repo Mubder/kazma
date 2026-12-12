@@ -610,17 +610,43 @@ def _first_origin(ledger: TaskLedger, stored_task_id: str | None) -> None:
         ledger.origin = origin
 
 
+#: The task states a task does not leave (a new task replaces it).
+ENDED_STATES = ("done", "stopped", "failed")
+
+
 def _moved_since_read(ledger: TaskLedger, stored: Any) -> bool:
     """True when the row *ledger* was read from is gone, forgotten, has a
-    newer ``stop_gen`` (a forget, an abort or a Stop) or was stopped since
-    (``set_stopped`` keeps the generation)."""
+    newer ``stop_gen`` (a forget, an abort or a Stop) or ended since
+    (``set_stopped`` keeps the generation). A copy read while its task ran,
+    written after the turn marked the task done, set it running again with
+    no turn behind it (2026-12: a steer's write raced the turn's end)."""
     if stored is None:
         return True
     if int(stored[0] or 0) != int(ledger._read_stop_gen or 0):
         return True
     if str(stored[1] or "") == "forgotten":
         return True
-    return str(stored[2] or "") == "stopped" and ledger._read_task_state != "stopped"
+    stored_state = str(stored[2] or "")
+    return stored_state in ENDED_STATES and ledger._read_task_state != stored_state
+
+
+#: The inbox of a thread's task, while it lives and once it ended (``_take_inbox``).
+_TAKE_INBOX = (
+    "SELECT steer_inbox FROM task_ledgers WHERE thread_id = ? AND status = 'active' AND task_id = ?"
+)
+_TAKE_ENDED_INBOX = (
+    "SELECT steer_inbox FROM task_ledgers WHERE thread_id = ? AND status = 'active' AND task_id = ? "
+    "AND task_state IN ('done', 'stopped', 'failed')"
+)
+
+
+def _inbox(text: Any) -> list[str]:
+    """A stored ``steer_inbox`` column as its list of messages."""
+    try:
+        out = json.loads(text) if text else []
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return []
+    return [str(x) for x in out] if isinstance(out, list) else []
 
 
 # ── Store ─────────────────────────────────────────────────────────────
@@ -672,6 +698,12 @@ class TaskLedgerStore:
         A ledger of a thread of another space than the work's is not
         written (``threads.keys_of_space``; 2026-12): the row is the
         thread's, and a whole-row write replaced that space's task.
+
+        The task's steer inbox is not the copy's to write: a row of the same
+        task keeps the inbox it holds, which only :meth:`append_steer` and
+        the takes change. A steer that came between a copy's read and its
+        write was erased by the write (2026-12), and the person had been told
+        it was added.
         """
         tid = str(ledger.thread_id)
         if not keys_of_space([tid]):
@@ -681,14 +713,15 @@ class TaskLedgerStore:
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 stored = conn.execute(
-                    "SELECT stop_gen, status, task_state, task_id FROM task_ledgers WHERE thread_id = ?",
+                    "SELECT stop_gen, status, task_state, task_id, steer_inbox FROM task_ledgers "
+                    "WHERE thread_id = ?",
                     (tid,),
                 ).fetchone()
                 if ledger._read_stop_gen is not None and _moved_since_read(ledger, stored):
                     conn.rollback()
                     logger.info(
                         "[task-ledger] a stale copy of thread %s was not written: "
-                        "it was forgotten or stopped after this copy was read",
+                        "it was forgotten, stopped or ended after this copy was read",
                         tid,
                     )
                     return False
@@ -696,6 +729,9 @@ class TaskLedgerStore:
                 row = ledger.to_row()
                 if stored is not None:
                     row["stop_gen"] = max(int(row["stop_gen"]), int(stored[0] or 0))
+                    if str(stored[3] or "") == str(ledger.task_id or ""):
+                        row["steer_inbox"] = json.dumps(_inbox(stored[4]), ensure_ascii=False)
+                        ledger.steer_inbox = _inbox(stored[4])
                 conn.execute(
                     "INSERT OR REPLACE INTO task_ledgers "
                     "(thread_id, tenant_id, status, goal, next_action, steps, "
@@ -843,6 +879,105 @@ class TaskLedgerStore:
                         params,
                     )
                 return cur.rowcount == 1
+            finally:
+                conn.close()
+
+    # ── The steer inbox (2026-12) ──────────────────────────────────────
+    #
+    # A message added to a running task waits in its row's ``steer_inbox``
+    # until the turn that drives the task reads it. Only these methods change
+    # the inbox, each in one transaction with the check of the task's state
+    # (``save`` keeps it): a steer is taken only while its task runs, the
+    # turn takes what came, and what is left when the task ends is taken by
+    # whoever says it was not read. Gate: tests/test_steer_reaches_a_turn.py.
+
+    def append_steer(self, thread_id: str, task_id: str, text: str) -> bool:
+        """Add *text* to the inbox of *thread_id*'s task *task_id* while it is
+        still running; False when it is not (ended, waiting, replaced,
+        forgotten) and nothing was written. The check and the write are one
+        transaction: a steer that raced the task's end was written into a
+        finished task, or set it running again (2026-12)."""
+        tid = str(thread_id or "").strip()
+        msg = str(text or "").strip()[:2000]
+        if not tid or not task_id or not msg or thread_refusal(tid):
+            return False
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                stored = conn.execute(
+                    "SELECT steer_inbox FROM task_ledgers WHERE thread_id = ? AND status = 'active' "
+                    "AND task_id = ? AND task_state = 'running'",
+                    (tid, str(task_id)),
+                ).fetchone()
+                if stored is None:
+                    conn.rollback()
+                    return False
+                conn.execute(
+                    "UPDATE task_ledgers SET steer_inbox = ?, updated_at = ? WHERE thread_id = ?",
+                    (json.dumps([*_inbox(stored[0]), msg], ensure_ascii=False), time.time(), tid),
+                )
+                conn.commit()
+                return True
+            except (sqlite3.Error, TypeError, ValueError):
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+
+    def take_steers(self, thread_id: str, task_id: str) -> list[str]:
+        """The messages waiting in task *task_id*'s inbox, in order, emptied
+        in the same transaction: the turn driving the task reads them."""
+        return self._take_inbox(thread_id, str(task_id or ""), ended=False) if task_id else []
+
+    def take_unread_at_end(self, thread_id: str) -> tuple[str, list[str]]:
+        """``(task_id, messages)`` still in the inbox of *thread_id*'s task
+        once it ended (done, stopped or failed), emptied in the same
+        transaction: steers that came as the task ended, which no turn will
+        read. Whoever takes them says so to the person. ``("", [])`` when
+        none wait."""
+        tid = str(thread_id or "").strip()
+        if not tid or thread_refusal(tid):
+            return "", []
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT task_id FROM task_ledgers WHERE thread_id = ? AND status = 'active' "
+                    "AND task_state IN ('done', 'stopped', 'failed') AND steer_inbox NOT IN ('', '[]')",
+                    (tid,),
+                ).fetchone()
+            finally:
+                conn.close()
+        if row is None or not row[0]:
+            return "", []
+        ended = self._take_inbox(tid, str(row[0]), ended=True)
+        return (str(row[0]), ended) if ended else ("", [])
+
+    def _take_inbox(self, thread_id: str, task_id: str, *, ended: bool) -> list[str]:
+        """Read and empty the inbox of the active row's task *task_id*, in
+        one transaction: while it lives, or once it ended (*ended*)."""
+        tid = str(thread_id or "").strip()
+        if not tid or thread_refusal(tid):
+            return []
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                stored = conn.execute(
+                    _TAKE_ENDED_INBOX if ended else _TAKE_INBOX,
+                    (tid, str(task_id)),
+                ).fetchone()
+                taken = _inbox(stored[0]) if stored is not None else []
+                if not taken:
+                    conn.rollback()
+                    return []
+                conn.execute("UPDATE task_ledgers SET steer_inbox = '[]' WHERE thread_id = ?", (tid,))
+                conn.commit()
+                return taken
+            except (sqlite3.Error, TypeError, ValueError):
+                conn.rollback()
+                raise
             finally:
                 conn.close()
 
@@ -1192,7 +1327,13 @@ def steer_running_task(thread_id: str, text: str, *, caller: str | None = None) 
     in this process, or an approval its turn waits on). A record left
     ``running`` by a turn that is gone took every later message into an
     inbox only a running turn reads (2026-12): False, and the message gets a
-    turn of its own, which ends the task as it opens."""
+    turn of its own, which ends the task as it opens.
+
+    The text is written only while the task still runs, in one transaction
+    with that check (:meth:`TaskLedgerStore.append_steer`): a steer that
+    came as the turn ended the task was kept in a finished task's inbox and
+    never read, or its whole-row write set the task running again (2026-12).
+    False then, and the message gets a turn of its own."""
     from kazma_core.agent.task_liveness import task_is_driven
     from kazma_core.agent.task_runtime_config import task_runtime_enabled
 
@@ -1211,9 +1352,7 @@ def steer_running_task(thread_id: str, text: str, *, caller: str | None = None) 
         raise TaskOfAnotherPerson(other)
     if led.task_state != "running" or not task_is_driven(tid):
         return False
-    led.steer_inbox.append(msg[:2000])
-    led.touch()
-    return store.save(led)
+    return store.append_steer(tid, led.task_id, msg)
 
 
 def _default_path() -> Path:

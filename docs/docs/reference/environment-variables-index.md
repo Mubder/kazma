@@ -59,7 +59,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_DAILY_DIGEST` | `""` | `kazma_core.observability.daily_digest` | yes |
 | `KAZMA_DATABASE_URL` | (none) | `kazma_cli.setup`, `kazma_core.db.backend`, `kazma_core.memory.backends` | yes |
 | `KAZMA_DATA_DIR` | (none) | `kazma_core.agent.artifacts`, `kazma_core.agent.task_ledger`, `kazma_core.backup.restore` +3 | yes |
-| `KAZMA_DB_BACKEND` | (none) | `kazma_core.db.backend` | yes |
+| `KAZMA_DB_BACKEND` | (none) | `kazma_core.db.backend`, `kazma_core.db.store_reach` | yes |
 | `KAZMA_DB_BACKEND_SOURCE` | (none) | `kazma_core.migration.exporter` | yes |
 | `KAZMA_DB_CONTAINER` | `""` | `kazma_core.engine_move`, `kazma_core.guard_dependencies`, `kazma_core.migration.pg_bridge` +1 | yes |
 | `KAZMA_DB_INTERNAL_PORT` | `"5432"` | `kazma_core.migration.pg_bridge` | yes |

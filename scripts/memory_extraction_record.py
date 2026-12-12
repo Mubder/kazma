@@ -129,6 +129,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default="", help="the model --provider asks")
     parser.add_argument("--stop-usd", type=float, default=None,
                         help="with --provider: stop asking once the calls cost this much (list prices)")
+    parser.add_argument("--dataset", type=Path, default=None,
+                        help="another extraction dataset (JSON of turns) to record, e.g. "
+                             "benchmark_data/extraction_long.json; default: the shipped one")
     parser.add_argument("--level", default=None,
                         help="the deep pass's reasoning level (kazma_core.call_bounds.LEVELS); "
                              "default: the product's table")
@@ -156,8 +159,16 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     registry = _named_model(args.provider, args.model) if args.provider else None
     named = mock.patch("kazma_core.model_registry.get_model_registry", lambda *a, **k: registry)         if args.provider else contextlib.nullcontext()
+    dataset = json.loads(args.dataset.read_text(encoding="utf-8")) if args.dataset else None
     with named, deep_pass_bound(level=args.level):
-        recording = record_to(args.out, limit=args.limit, askings=args.askings)
+        recording = record_to(args.out, limit=args.limit, askings=args.askings, dataset=dataset)
+    if args.dataset:
+        # What the recording is of and how it was asked, in its own header
+        # (2026-12: the long-message rows are recorded apart from the rest).
+        recording["dataset"] = args.dataset.name
+        recording["settings"] = {"provider": args.provider or "configured", "model": args.model or recording["model"],
+                                 "askings": recording.get("askings"), "level": args.level or "the product's table"}
+        _write(args.out, recording)
     stopped = False
     if args.provider:
         import longmemeval_bench as bench

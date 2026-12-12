@@ -111,7 +111,11 @@ def test_the_install_s_writers_refuse_a_space_s_key_once_enforced(enforced) -> N
 
 def test_without_spaces_the_install_s_writers_write_as_before() -> None:
     assert install_writer_refusal("connectors.x.bearer_token") is None
-    assert install_writer_refusal("account.tokens") is None
+    # A credential, a security setting, a tool hook: in every mode (review of
+    # the Low-integrity trial, 2 Dec 2026, H2).
+    assert install_writer_refusal("account.tokens")
+    assert install_writer_refusal("security.workspace_roots")
+    assert install_writer_refusal("agent.hooks.post_tool")
 
 
 @pytest.fixture
@@ -191,6 +195,9 @@ def test_control_the_rule_of_before_lets_the_switch_through(settings_client, mon
     from kazma_core.spaces import identity
 
     monkeypatch.setattr(settings_scope, "_IDENTITY_KEYS", ())
+    # The rule of before had no credential rule either (the Spaces switch is
+    # credential-class: since the Low-integrity review it is refused twice).
+    monkeypatch.setattr(settings_scope, "_never_generic", lambda key: False)
     monkeypatch.setattr("kazma_ui.settings.install_writer_refusal", settings_scope.install_writer_refusal)
     client, store = settings_client
     try:

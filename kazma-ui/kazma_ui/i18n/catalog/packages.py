@@ -8,6 +8,38 @@ One slice of the translation catalog, extracted from the former
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "packages.advisories": {
+        "ar": "تنبيهات أمنية",
+        "en": "Security advisories",
+    },
+    "packages.advisories_hint": {
+        "ar": "ما وجده الفحص اليومي ضد الحزم المثبتة. يذكر كل منها هل صدر إصدار يصلحه، وما يفعله Kazma في الأثناء.",
+        "en": "What the daily check found against the installed packages. Each says whether a fixed version is released, and what Kazma does meanwhile.",
+    },
+    "packages.advisory.fixed_in": {
+        "ar": "صدر إصلاح في {fixed}: حدّث Kazma لتثبيته.",
+        "en": "Fixed in {fixed}: update Kazma to install it.",
+    },
+    "packages.advisory.no_fix": {
+        "ar": "لم يصدر إصدار يصلحها بعد. المثبت: {version}.",
+        "en": "No fixed version released yet. Installed: {version}.",
+    },
+    "packages.advisory.meanwhile_through": {
+        "ar": "في الأثناء: لا يستخدم كود Kazma نفسه {package}؛ يأتي فقط عبر {parents}. يُعلمك الفحص اليومي يوم صدور إصلاح.",
+        "en": "Meanwhile: Kazma's own code does not use {package}; it comes in only through {parents}. The daily check names the release that fixes it the day it is out.",
+    },
+    "packages.advisory.meanwhile_direct": {
+        "ar": "في الأثناء: يستخدم Kazma {package} مباشرة. يُعلمك الفحص اليومي يوم صدور إصلاح.",
+        "en": "Meanwhile: Kazma uses {package} directly. The daily check names the release that fixes it the day it is out.",
+    },
+    "packages.advisory.meanwhile_watch": {
+        "ar": "في الأثناء: يُعلمك الفحص اليومي يوم صدور إصلاح.",
+        "en": "Meanwhile: the daily check names the release that fixes it the day it is out.",
+    },
+    "packages.advisory.resolved_no_fix": {
+        "ar": "تُغلق عندما يصدر إصدار يصلحها ويُثبَّت.",
+        "en": "It closes when a fixed version is released and installed.",
+    },
     "packages.col_description": {
         "ar": "الوصف",
         "en": "Description",

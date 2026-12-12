@@ -621,3 +621,15 @@ engine's disk in `%LOCALAPPDATA%\Kazma\engine`, while the install folder
   and archived there. Not drilled: the engine's move (`wsl --manage --move`
   across drives; it needs WSL on the VM).
 
+**A process that cannot reach the install's database stops first**
+(2026-12-12, `kazma_core/db/store_reach.py`). On an install `kazma setup
+postgres` set up (`setup_record.json` names the service), a process with no
+`KAZMA_DATABASE_URL` opened the local SQLite stores: empty, so Spaces read
+as off and every command ran as one operator. Every entry point (`kazma`,
+`kazma-web`, `kazma-tui`, `serve.py`) calls
+`kazma_ui.database_reach.stop_without_the_database` after its `.env` ladder:
+exit 2, the words in English and Arabic (`setup.cli_no_database`). Still
+run: `setup`, `update`, `doctor`, `self-check`, `uninstall`, `version`,
+`help`, `completion`, `docs`; `KAZMA_DB_BACKEND=sqlite` says the install
+went back to SQLite on purpose. Gate: `tests/test_cli_database_reach.py`
+reads the entry points from `pyproject.toml`.

@@ -182,11 +182,8 @@ async def _apply_task_runtime_reply(state: SupervisorState, messages: list[dict[
 
 async def _say_this_turns_task(tid: str, live: set[str], messages: list[dict[str, Any]], user_txt: str) -> None:
     """The stopped summary (in place of the model's claim) or the unpriced
-    note, for the chat's latest task when it is one this turn saw live."""
-    from kazma_core.agent.task_check import (
-        format_stopped_task_summary,
-        format_unpriced_calls_note,
-    )
+    note, for the chat's latest task when it is one this turn saw live; and
+    the messages that came as it ended, which nothing read."""
     from kazma_core.agent.task_ledger import get_ledger_store
 
     def _load_latest_task_ledger():
@@ -200,6 +197,46 @@ async def _say_this_turns_task(tid: str, live: set[str], messages: list[dict[str
     led = await asyncio.to_thread(_load_latest_task_ledger)
     if led is None or not led.task_id or led.task_id not in live:
         return
+    await _say_task(led, messages, user_txt)
+    if led.task_state in ("done", "stopped", "failed"):
+        await _say_unread_at_end(tid, led.task_id, messages, user_txt)
+
+
+async def _say_unread_at_end(tid: str, task_id: str, messages: list[dict[str, Any]], user_txt: str) -> None:
+    """Messages the person added as this turn's task ended, which no turn
+    read (``TaskLedgerStore.take_unread_at_end``, taken once): the answer
+    says they were not read, in the person's language. They sat in the
+    finished task's inbox after "Added to the running task" (2026-12)."""
+    from kazma_core.agent.task_ledger import get_ledger_store
+    from kazma_core.agent.turn_tasks import unread_notice
+
+    store = get_ledger_store()
+    taken_from, unread = await asyncio.to_thread(store.take_unread_at_end, tid)
+    if not unread:
+        return
+    if taken_from != task_id:
+        logger.warning("[respond] thread=%s: %d unread steer(s) of another task %s were taken and are said",
+                       tid[:12], len(unread), taken_from[:8])
+    _add_line(messages, unread_notice(len(unread), user_txt))
+
+
+def _add_line(messages: list[dict[str, Any]], line: str) -> None:
+    """*line* after the turn's answer, or as the answer when there is none."""
+    if messages and messages[-1].get("role") == "assistant":
+        prev = str(messages[-1].get("content") or "").strip()
+        messages[-1] = {**messages[-1], "content": f"{prev}\n\n{line}" if prev else line}
+    else:
+        messages.append({"role": "assistant", "content": line})
+
+
+async def _say_task(led: Any, messages: list[dict[str, Any]], user_txt: str) -> None:
+    """The stopped summary in place of the model's claim, or the unpriced
+    note after a done task's answer."""
+    from kazma_core.agent.task_check import (
+        format_stopped_task_summary,
+        format_unpriced_calls_note,
+    )
+
     if led.task_state == "stopped":
         summary = format_stopped_task_summary(led, user_text=user_txt)
         if messages and messages[-1].get("role") == "assistant":

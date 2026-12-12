@@ -77,6 +77,17 @@ default-OPEN; they are now default-CLOSED, and CI keeps them that way.
   process sink). A stored key stays with its address: a masked key posted
   with a changed address is refused for profiles, providers and checks
   (`url_credentials.same_address`).
+- **A method no route takes at a path is the router's 405, for every role**
+  (2026-12). The role check (`auth._role_refusal`), the demo gate and a
+  space's rules (host tools, a feature or a tool switched off) answered before
+  the router: a member's GET on an install route that takes POST was
+  "Forbidden for your role" where an admin's was 405. Each asks
+  `request_path.method_not_served` (Starlette's own matching: a route serves
+  the path, none with the method) and leaves that request to the router,
+  which runs no handler. Sign-in stays first: no credential is 401 whatever
+  the method. Gate: `tests/test_wrong_method_answer.py` walks every served
+  path with a method its routes do not take, as a member and as the owner:
+  both 405; control: the role asked first.
 - **Gates judge `request_path.judged_path`**, the path the router serves,
   never `request.url.path` (a decoded `%3F`/`%23` cut it short); a decoded
   `?` or `#` in a path is refused (`tests/test_gates_judge_the_routed_path.py`).

@@ -211,10 +211,16 @@ async def test_an_unknown_effect_ends_the_turn_and_the_follow_up_does_not_run(mo
     assert others == []
     assert script.calls == 1
     answer = str(final["messages"][-1].get("content") or "")
-    assert "effects are unknown" in answer
-    assert "must not be repeated" in answer
+    # The person is answered plainly (agent.unknown_outcome, 2026-12): the
+    # tool's own safe reason, never the exception's text; the record keeps
+    # the note, which says the call must not be repeated.
+    from kazma_ui.i18n import t
+
+    assert "save_note" in answer and t("task.unknown_outcome.unknown", "en") in answer, answer
     assert "security policy" in answer
-    assert "Reason:" in answer
     assert "planted-trace" not in answer
     assert "Saved the other note" not in answer
     assert "read-only way" not in answer
+    record = " ".join(str(m.get("content") or "") for m in final["messages"] if m.get("role") == "tool")
+    assert "effects are unknown" in record and "must not be repeated" in record
+    assert "Reason:" in record and "planted-trace" not in record

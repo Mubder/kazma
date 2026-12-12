@@ -364,6 +364,10 @@ LIVE_INSIDE_A_TURN: dict[tuple[str, str], str] = {
         "read as the turn starts (its budgets), after the opening ended a task no turn drove",
     ("kazma-core/kazma_core/agent/task_parking.py", "park_task_for_approval"):
         "drive_turn parks the task its own graph paused, holding the thread",
+    ("kazma-core/kazma_core/agent/task_parking.py", "record_active_seconds"):
+        "drive_turn adds its own run's time while it holds the thread; an ended task is left as it is",
+    ("kazma-core/kazma_core/agent/graph_respond.py", "_say_this_turns_task"):
+        "this turn's answer, only for a task this turn saw live: it takes what the task ended with",
     ("kazma-core/kazma_core/agent/task_plan_tool.py", "_has_active_task"):
         "the task_plan tool, called by the model inside a turn",
     ("kazma-core/kazma_core/agent/plan_card.py", "frame_for"):

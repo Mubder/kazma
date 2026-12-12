@@ -524,10 +524,11 @@ def test_negative_control_yesterdays_scrub_left_the_work_running():
 #: Saves whose result is dropped in files outside this change, each with
 #: what a refused save does there. A fix takes its line out; a new one fails.
 DROPPED_ELSEWHERE = {
-    # The prepare step's supersede, clarify and binding writes, the steer
-    # drain and the read-only answer, the spend accounting and the plan
-    # fence: each uses its copy after a refused save.
-    "kazma-core/kazma_core/agent/graph_supervisor.py": 10,
+    # The prepare step's supersede, clarify and binding writes, the
+    # read-only answer, the spend accounting and the plan fence: each uses
+    # its copy after a refused save. (The steer drain no longer saves a
+    # copy: the store takes the inbox in one transaction, 2026-12.)
+    "kazma-core/kazma_core/agent/graph_supervisor.py": 9,
     # Parking and unparking a task, its effect-uncertain answer.
     "kazma-core/kazma_core/agent/task_parking.py": 6,
     # A child run recorded on the record it waits on.

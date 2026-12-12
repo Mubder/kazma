@@ -41,6 +41,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "توقف كازما أثناء تنفيذ الإجراء؛ تحقّق من العمل قبل أن تتخذ إجراءً آخر.",
     },
     "runs.automatic": {"en": "Kazma's automatic first step", "ar": "الخطوة الأولى التلقائية من كازما"},
+    # What a run judged dead is, for a kind that says it its own way
+    # (kazma_core/runs/kinds.py ``dead_key``, kazma_core/runs/text.state_word).
+    "runs.dead.chat_task": {
+        "en": "Left over: no turn is running it; the chat's next message ends it",
+        "ar": "متروكة: لا يعمل عليها أي دور؛ تُنهيها الرسالة التالية في المحادثة",
+    },
     # Why a run ended when its chat went away (kazma_ui/chat_runs_end.py,
     # REASONS; the run's ``ended_reason``, kazma_core/runs/text.ended_word).
     "runs.ended.chat_deleted": {"en": "The chat was deleted", "ar": "حُذفت المحادثة"},

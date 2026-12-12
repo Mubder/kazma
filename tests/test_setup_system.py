@@ -59,6 +59,9 @@ class _Machine:
         self.signature_age_days: float | None = 0.2
         self.refresh_result = 0
         self.package_config = True  # a Linux package's own configuration (no setup step writes it)
+        # ClamAV's daemon: configured, its service registered, answering
+        # (``sd.clamd_state``'s answer; no socket is opened here).
+        self.clamd_config, self.clamd_service, self.clamd_answers = clam, clam, clam
         self.house = _HouseFont()
         self.programs = {"tesseract", "fc-list"} if tesseract_langs is not None else {"fc-list"}
         if clam:
@@ -75,7 +78,17 @@ class _Machine:
                 "docker": lambda: "/usr/bin/docker" if self.docker else None,
                 "vcruntime": lambda: self.vcruntime,
                 "house_font": self.house,
-                "clamav": self.layout}
+                "clamav": self.layout,
+                "clamd": self.clamd}
+
+    def clamd(self, layout):
+        # An answering daemon is named by no address here: the check's clean
+        # scan then goes through clamscan (``run``), not a socket.
+        address = None if self.clamd_answers or not self.clamd_config else \
+            sd.host_programs.ClamdAddress(port=3310)
+        return sd.ClamdState(address, self.clamd_answers, self.clamd_service,
+                             "" if self.clamd_answers else ("clamd.conf is missing" if not self.clamd_config
+                                                            else "no clamd answers at 127.0.0.1:3310"))
 
     def layout(self):
         """ClamAV where this machine has it: the programs ``which`` finds."""
@@ -163,8 +176,9 @@ def test_each_manager_installs_the_table(machine, manager, tmp_path, monkeypatch
         assert argvs[0] == "sudo apt-get update"
     if manager == "winget":
         assert [s.action for s in steps if s.action] == ["tessdata:ara", "tessdata:eng", "clamav:config",
-                                                         "clamav:refresh", "fonts:house"], \
-            "ClamAV comes with no configuration and no signatures on Windows: setup makes both"
+                                                         "clamav:refresh", "clamav:clamd-config",
+                                                         "clamav:clamd-wait", "fonts:house"], \
+            "ClamAV comes with no configuration, no signatures and no daemon on Windows: setup makes all three"
         assert [s.admin for s in steps if s.action == "fonts:house"] == [True], "for all users: an elevated terminal"
     else:
         assert [s.action for s in steps if s.action == "fonts:house"] == ["fonts:house"], \
@@ -739,3 +753,214 @@ def test_psql_never_asks_for_a_password():
 
     for platform in PLATFORMS.values():
         assert "-w" in _psql(platform, port=5432), platform
+
+
+# -- ClamAV's daemon (6 Dec 2026: a tiny upload took ~35 s, clamscan loading the
+# -- whole signature database for every scan) ---------------------------------
+
+
+def _malware_plan(machine, manager):
+    states = sd.check_all(PLATFORMS[manager], run=machine.run, which=machine.which, **machine.finders())
+    malware = [s for s in states if s.name == "malware"][0]
+    return malware, [s for s in sd.install_plan(PLATFORMS[manager], states) if s.dep == "malware"]
+
+
+def test_an_answering_daemon_is_named_by_the_check(machine):
+    malware, steps = _malware_plan(machine, "winget")
+    assert malware.ok is True and "clamd answers" in malware.detail and steps == []
+
+
+def test_windows_without_a_daemon_gets_its_config_service_and_start(machine, tmp_path, monkeypatch):
+    monkeypatch.setenv("PROGRAMFILES", str(tmp_path))  # where the daemon's installer puts it
+    machine.clamd_config = machine.clamd_service = machine.clamd_answers = False
+    malware, steps = _malware_plan(machine, "winget")
+    assert malware.ok is True, "clamscan scans: the daemon only makes it fast, and never fails the check"
+    assert {"clamd config", "clamd service"} <= set(malware.missing)
+    assert "the fast malware scan is not ready yet" in malware.detail and "kazma setup system" in malware.detail
+    assert [s.action or " ".join(s.argv[1:]) for s in steps] == [
+        "clamav:clamd-config", "--install-service", "config clamd start= auto", "start clamd", "clamav:clamd-wait"]
+    assert all(s.admin for s in steps if s.argv), "a service and Program Files: an elevated terminal"
+    assert steps[1].argv[0].lower().endswith("clamd.exe"), "the Program Files daemon, never one on the PATH"
+    assert steps[3].ok_codes == (0, 1056), "already running is fine"
+
+
+def test_a_stopped_windows_daemon_is_only_started(machine):
+    machine.clamd_answers = False
+    malware, steps = _malware_plan(machine, "winget")
+    assert malware.missing == ["clamd stopped"]
+    assert [s.action or " ".join(s.argv) for s in steps] == ["sc start clamd", "clamav:clamd-wait"]
+
+
+@pytest.mark.parametrize("manager, package, service", [("apt", "clamav-daemon", "clamav-daemon"),
+                                                       ("dnf", "clamd", "clamd@scan")])
+def test_linux_installs_the_daemon_package_and_enables_its_service(machine, manager, package, service):
+    machine.clamd_config = machine.clamd_service = machine.clamd_answers = False
+    _, steps = _malware_plan(machine, manager)
+    lines = [s.action or " ".join(s.argv) for s in steps]
+    assert any(line.endswith(f"install -y {package}") or line.endswith(f" {package}") for line in lines), lines
+    assert f"sudo systemctl enable --now {service}" in lines
+    assert lines[-1] == "clamav:clamd-wait"
+    if manager == "dnf":
+        assert any("sed" in line and sd.FEDORA_CLAMD_CONF in line and "TCPAddr 127.0.0.1" in line for line in lines)
+
+
+def test_a_stopped_linux_daemon_is_restarted(machine):
+    machine.clamd_answers = False
+    _, steps = _malware_plan(machine, "apt")
+    assert [s.action or " ".join(s.argv) for s in steps] == ["sudo systemctl restart clamav-daemon",
+                                                             "clamav:clamd-wait"]
+
+
+def test_macos_is_not_asked_for_a_daemon(machine):
+    machine.clamd_config = machine.clamd_service = machine.clamd_answers = False
+    malware, steps = _malware_plan(machine, "brew")
+    assert malware.ok is True and steps == []
+    assert "no clamd" in malware.detail, "the detail still says each scan loads the signatures"
+
+
+def test_a_fresh_linux_install_brings_the_daemon_in_its_package(machine, tmp_path, monkeypatch):
+    monkeypatch.setenv("PROGRAMFILES", str(tmp_path))
+    machine.programs = set()
+    _, steps = _malware_plan(machine, "apt")
+    lines = [s.action or " ".join(s.argv) for s in steps]
+    assert "clamav-daemon" in lines[0], "one install, the daemon with it"
+    assert sum("apt-get install" in line for line in lines) == 1
+    assert "sudo systemctl enable --now clamav-daemon" in lines and lines[-1] == "clamav:clamd-wait"
+
+
+def test_clamd_conf_is_made_from_the_sample_and_kept_once_usable(tmp_path):
+    sample = tmp_path / "conf_examples" / "clamd.conf.sample"
+    sample.parent.mkdir()
+    sample.write_text("##\nExample\nTCPSocket 3310\nTCPAddr localhost\n#LogFile x\nMaxThreads 12\n", encoding="utf-8")
+    layout = sd.host_programs.ClamavLayout(None, None, tmp_path / "database", True,
+                                           clamd_config=tmp_path / "clamd.conf", clamd_sample=sample)
+    ok, said = sd.write_clamd_conf(layout)
+    assert ok, said
+    text = (tmp_path / "clamd.conf").read_text(encoding="utf-8")
+    lines = text.splitlines()
+    assert "Example" not in lines and lines.count("TCPSocket 3310") == 1 and "TCPAddr 127.0.0.1" in lines
+    assert "MaxThreads 12" in lines, "the sample's other lines are kept"
+    assert f'DatabaseDirectory "{tmp_path / "database"}"' in lines
+    address, _ = sd.host_programs.clamd_address(layout, os_name="windows")
+    assert address.describe() == "127.0.0.1:3310"
+    (tmp_path / "clamd.conf").write_text("TCPSocket 3399\n", encoding="utf-8")
+    ok, said = sd.write_clamd_conf(layout)
+    assert ok and "kept" in said and (tmp_path / "clamd.conf").read_text(encoding="utf-8") == "TCPSocket 3399\n"
+
+
+def test_the_wait_ends_when_clamd_answers_and_says_so_when_it_never_does(tmp_path):
+    (tmp_path / "clamd.conf").write_text("TCPSocket 3310\n", encoding="utf-8")
+    layout = sd.host_programs.ClamavLayout(None, None, None, True, clamd_config=tmp_path / "clamd.conf")
+    answers = iter([False, False, True])
+    now = [0.0]
+    ok, said = sd.wait_for_clamd(layout, os_name="windows", ping=lambda a: next(answers),
+                                 sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
+    assert ok and "127.0.0.1:3310" in said and now[0] == 4.0
+    ok, said = sd.wait_for_clamd(layout, os_name="windows", ping=lambda a: False, timeout=10,
+                                 sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
+    assert not ok and "did not answer" in said
+
+
+def test_the_check_asks_the_service_registry(machine):
+    """Windows: ``sc query`` exit 1060 is no service; systemd: is-enabled."""
+    def run(argv, **kw):
+        if argv[:2] == ["sc", "query"]:
+            return subprocess.CompletedProcess(argv, 1060, "", "")
+        return machine.run(argv, **kw)
+    assert sd._clamd_service("windows", run) is False
+    assert sd._clamd_service("windows", machine.run) is True
+    assert sd._clamd_service("debian", machine.run) is True
+    assert sd._clamd_service("macos", machine.run) is None
+
+
+class _Clock:
+    """Time for a wait, without waiting: ``time.sleep`` moves it on, and each
+    read moves it a little (no loop can stand still)."""
+
+    def __init__(self, monkeypatch):
+        import time
+
+        self.now = 1000.0
+        self.start = self.now
+        monkeypatch.setattr(time, "monotonic", self.monotonic)
+        monkeypatch.setattr(time, "sleep", self.sleep)
+
+    def monotonic(self):
+        self.now += 0.01
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    @property
+    def spent(self):
+        return self.now - self.start
+
+
+def test_a_daemon_that_never_answers_does_not_fail_setup(machine, tmp_path, monkeypatch, capsys):
+    """CI's fresh Linux install, 12 Dec 2026: clamd never answered, and setup
+    waited three times 300 s, then failed -- while clamscan scanned. A daemon
+    not ready is a note naming what brings it; setup ends 0, after one wait."""
+    from kazma_cli.setup import _setup_system
+
+    _record(tmp_path, monkeypatch)
+    clock = _Clock(monkeypatch)
+    machine.clamd_answers = False
+    (tmp_path / "clamd.conf").write_text("TCPSocket 3310\n", encoding="utf-8")  # what the package brings
+    machine.layout = lambda: sd.host_programs.ClamavLayout(None, None, None, False, "/usr/bin/clamscan",
+                                                           "/usr/bin/freshclam", clamd_config=tmp_path / "clamd.conf")
+    code = _setup_system(_options(yes=True), run=machine.run, which=machine.which, platform=PLATFORMS["apt"],
+                         finders=machine.finders(), sleep=lambda s: None)
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "the fast malware scan is not ready yet" in out and "kazma setup system" in out
+    assert "Kazma works without it" in out
+    assert "trying again" not in out and "FAILED" not in out and "Not done" not in out
+    assert clock.spent <= sd.CLAMD_START_WAIT_S + 30, "one wait, never three"
+    starts = [a for a in machine.ran if a == ["sudo", "systemctl", "start", "clamav-daemon"]]
+    assert len(starts) >= 2, "the wait starts the service again while it does not answer"
+
+
+def test_the_wait_starts_a_skipped_service_again_and_ends_when_it_answers(tmp_path):
+    """Debian's unit starts only once the signature files are there: started
+    before freshclam had them, it is skipped. The wait starts it again."""
+    (tmp_path / "clamd.conf").write_text("TCPSocket 3310\n", encoding="utf-8")
+    layout = sd.host_programs.ClamavLayout(None, None, None, True, clamd_config=tmp_path / "clamd.conf")
+    now = [0.0]
+    started: list[float] = []
+    ok, said = sd.wait_for_clamd(layout, os_name="debian", ping=lambda a: bool(started),
+                                 sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0],
+                                 start=lambda: started.append(now[0]))
+    assert ok and "answers" in said
+    assert started == [sd.CLAMD_START_AGAIN_S]
+
+
+def test_control_a_wait_with_nothing_to_start_runs_its_course(tmp_path):
+    """Negative control: without the start, the skipped unit never answers,
+    and the wait says the fast scan is not ready (never a bare failure)."""
+    (tmp_path / "clamd.conf").write_text("TCPSocket 3310\n", encoding="utf-8")
+    layout = sd.host_programs.ClamavLayout(None, None, None, True, clamd_config=tmp_path / "clamd.conf")
+    now = [0.0]
+    ok, said = sd.wait_for_clamd(layout, os_name="debian", ping=lambda a: False,
+                                 sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
+    assert not ok and said.startswith("the fast malware scan is not ready yet")
+    assert now[0] >= sd.CLAMD_START_WAIT_S
+
+
+def test_a_scanner_without_its_daemon_is_in_place_and_said_not_ready(machine):
+    """The check: clamscan scans, so the scanner is in place; the detail says
+    the fast scan is not ready and what brings it, and setup still plans it."""
+    machine.clamd_answers = False
+    malware, steps = _malware_plan(machine, "apt")
+    assert malware.ok is True and malware.missing == ["clamd stopped"]
+    assert "the fast malware scan is not ready yet" in malware.detail
+    assert steps and all(s.optional for s in steps)
+
+
+def test_doctor_warns_while_the_daemon_is_not_ready(machine):
+    from kazma_cli.doctor import _system_rows
+
+    machine.clamd_answers = False
+    states = sd.check_all(PLATFORMS["apt"], run=machine.run, which=machine.which, **machine.finders())
+    rows = " ".join(" ".join(row) for row in _system_rows(states))
+    assert "not ready yet" in rows and "finish it: kazma setup system" in rows

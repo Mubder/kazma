@@ -20,7 +20,10 @@ resolved leaves by itself:
   16 days and nobody was told);
 * the document jobs that were dead-lettered (``documents.dead_letters``, the
   job queue the Documents page's Operations counts: it read "degraded,
-  dead_letter_present" while this list said nothing was wrong, 6 Dec 2026).
+  dead_letter_present" while this list said nothing was wrong, 6 Dec 2026);
+* tools at Low integrity: the switch read off while this machine's marker
+  is armed, a folder that lost its label, a secret Low tools can read, a
+  failed probe (``security.low_integrity``).
 
 Once Spaces is enforced the list is the person's (S1-32): the problems of
 the space bound to the page (its incidents, its research and crawls), and
@@ -55,7 +58,7 @@ _KEEP_SEEN = 500
 @dataclass
 class Problem:
     id: str
-    source: str  # alert | incident | acquisition | requirements | advisory | observer | documents
+    source: str  # alert | incident | acquisition | requirements | advisory | observer | documents | integrity
     title: str
     detail: str
     since: float | None
@@ -75,6 +78,8 @@ class Problem:
     #: How many things it is about, when its source counts them (dead-lettered
     #: document jobs): the page's title says the number.
     count: int = 0
+    #: The installed version, when it is about a package (an advisory).
+    version: str = ""
 
 
 def _pid(*parts: Any) -> str:
@@ -133,10 +138,16 @@ def _advisories(language: str) -> list[Problem]:
         if not isinstance(adv, dict):
             continue
         ident = adv.get("id") or adv.get("advisory")
+        # No fixed release (OSV's last_affected, no fixed event): said, with
+        # what brings the package in (names; Kazma itself: no_fix_direct);
+        # the page words it (problems_api).
+        fixed = str(adv.get("fixed") or "")
         out.append(Problem(
             _pid("advisory", ident), "advisory", f"{adv.get('package')}: {ident}",
             str(adv.get("summary") or ""), adv.get("first_seen") or adv.get("at"),
-            "/settings?tab=packages", "warn", fix=str(adv.get("fixed") or "")))
+            "/settings?tab=packages", "warn", fix=fixed,
+            reason="" if fixed else ("no_fix_direct" if adv.get("direct") else "no_fix"),
+            names=[str(p) for p in adv.get("brought_by") or ()], version=str(adv.get("version") or "")))
     return out
 
 
@@ -151,6 +162,41 @@ def _observer(language: str) -> list[Problem]:
                     str(i.get("title") or i.get("condition") or ""), str(i.get("detail") or ""),
                     i.get("started_at"), "/settings?tab=alerts", "critical")
             for i in open_ones]
+
+
+def _integrity(language: str) -> list[Problem]:
+    """Tools at Low integrity (``security.low_integrity``): this machine's
+    marker armed while the switch reads off, absent or unreadable (tools are
+    refused, and something turned the switch off behind setup's back); a
+    folder setup labelled that is no longer Low (tools working there are
+    refused); a secret Low tools can read; the last probe that failed."""
+    from kazma_core.security import low_integrity as li
+
+    state = li.status()
+    if not state.supported or (state.on is False and state.armed is False):
+        return []
+    out: list[Problem] = []
+    _passed, detail, _fix = li.report_words(state, None, language)
+    if state.mismatch:
+        out.append(Problem(_pid("integrity", "mismatch"), "integrity",
+                           li.words("integrity.problem.mismatch_title", language), detail, None,
+                           "/settings?tab=system", "critical", fix="kazma setup integrity --check"))
+    if state.on is None or state.unmarked:
+        out.append(Problem(_pid("integrity", "labels", *state.unmarked), "integrity",
+                           li.words("integrity.problem.title", language), detail, None,
+                           "/settings?tab=system", "critical", fix="kazma setup integrity"))
+    if state.secrets_open:
+        out.append(Problem(_pid("integrity", "secrets", *state.secrets_open), "integrity",
+                           li.words("integrity.problem.secrets_title", language), detail, None,
+                           "/settings?tab=system", "critical", fix="kazma setup integrity"))
+    result, at = li.last_probe()
+    if result is not None and not result.passed:
+        out.append(Problem(_pid("integrity", "probe"), "integrity",
+                           li.words("integrity.problem.probe_title", language), result.reason(language),
+                           at, "/settings?tab=system", "critical",
+                           fix="kazma setup integrity --check"))
+    return out
+
 
 
 def _second_lock(language: str) -> list[Problem]:
@@ -227,10 +273,10 @@ def _document_dead_letters(language: str) -> list[Problem]:
 
 
 _SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer, _second_lock,
-            _malware_scanner, _document_dead_letters)
+            _malware_scanner, _document_dead_letters, _integrity)
 #: The install's own problems: the admin's only once Spaces is enforced
 #: (S1-32). The incidents and acquisition alerts keep to their space.
-_INSTALL_SOURCES = (_alerts, _requirements, _advisories, _observer, _second_lock, _malware_scanner)
+_INSTALL_SOURCES = (_alerts, _requirements, _advisories, _observer, _second_lock, _malware_scanner, _integrity)
 
 
 def _seen() -> dict[str, dict[str, Any]]:

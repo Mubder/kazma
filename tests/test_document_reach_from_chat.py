@@ -69,23 +69,23 @@ NOT_MY_DOCUMENT = (
 
 @pytest.mark.parametrize("text", MY_DOCUMENT_EN + MY_DOCUMENT_AR)
 def test_every_phrasing_reaches_the_document_tools(text):
-    from kazma_core.agent.tool_offer import narrow_for_turn
+    from kazma_core.agent.tool_offer import offer_for_turn
     from kazma_core.agent.tool_registry import LocalToolRegistry
 
     assert names_my_documents(text), text
-    offered = {(d.get("function") or {}).get("name") for d in narrow_for_turn(
-        LocalToolRegistry(include_builtins=True).get_tool_definitions(), user_text=text)}
+    offered = {(d.get("function") or {}).get("name") for d in offer_for_turn(
+        LocalToolRegistry(include_builtins=True).get_tool_definitions(), user_text=text).definitions}
     assert {"document_read", "document_status"} <= offered, text
 
 
 @pytest.mark.parametrize("text", NOT_MY_DOCUMENT)
 def test_an_ordinary_message_is_not_about_their_documents(text):
-    from kazma_core.agent.tool_offer import narrow_for_turn
+    from kazma_core.agent.tool_offer import offer_for_turn
     from kazma_core.agent.tool_registry import LocalToolRegistry
 
     assert not names_my_documents(text)
-    offered = {(d.get("function") or {}).get("name") for d in narrow_for_turn(
-        LocalToolRegistry(include_builtins=True).get_tool_definitions(), user_text=text)}
+    offered = {(d.get("function") or {}).get("name") for d in offer_for_turn(
+        LocalToolRegistry(include_builtins=True).get_tool_definitions(), user_text=text).definitions}
     assert "document_read" not in offered
 
 

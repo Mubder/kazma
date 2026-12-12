@@ -1275,6 +1275,10 @@ async def tool_worker_node(
                 _not_on_the_card(tc) for tc in danger_tools if str(tc.get("id") or "") not in _on_card)
             danger_tools = [tc for tc in danger_tools if str(tc.get("id") or "") in _on_card]
 
+        # The person's answers for this step's calls whose effect is unknown
+        # (agent.unknown_outcome): the turn ends on them, one per call.
+        _unknown_answers: list[str] = []
+
         async def _exec_one(tc: PendingToolCall) -> ToolResult:
             start = time.monotonic()
             _args = tc.get("arguments") or {}
@@ -1397,16 +1401,27 @@ async def tool_worker_node(
 
                     uncertain_effect = not is_read_only(tc["name"])
                 if uncertain_effect:
+                    # The record keeps the note (it says the call must not be
+                    # repeated); the person is told plainly, in their own
+                    # language, what was tried, what may or may not have
+                    # happened and how to check (agent.unknown_outcome,
+                    # 2026-12: the turn ended on the English note alone).
+                    from kazma_core.agent.unknown_outcome import unknown_outcome_answer
+
                     state["turn_failed"] = True
+                    _reason = ""
                     if isinstance(exc, EffectUncertain):
-                        state["error_message"] = f"⚠️ {tc['name']}: {exc}"
+                        _note = f"⚠️ {tc['name']}: {exc}"
+                        _kind, _reason = exc.kind, exc.reason
                     else:
                         from kazma_core.agent.effect_journal import unknown_effect_note
 
-                        state["error_message"] = (
-                            f"⚠️ Tool '{tc['name']}': " + unknown_effect_note("timeout")
-                        )
-                    logger.error("[ToolWorker] effect withheld for %s: %s", tc["name"], state["error_message"])
+                        _note = f"⚠️ Tool '{tc['name']}': " + unknown_effect_note("timeout")
+                        _kind = "timeout"
+                    _unknown_answers.append(await asyncio.to_thread(  # the catalog and the effect registry
+                        unknown_outcome_answer, tc["name"], _args, _kind, user_text=_user_text, reason=_reason))
+                    state["error_message"] = "\n\n".join(_unknown_answers)
+                    logger.error("[ToolWorker] effect withheld for %s: %s", tc["name"], _note)
                 else:
                     logger.error(
                         "[ToolWorker] %s timed out after %.0fs — returning tool error",
@@ -1425,7 +1440,7 @@ async def tool_worker_node(
                             "end",
                             tc["name"],
                             call_id=str(tc.get("id") or ""),
-                            error=state["error_message"] if uncertain_effect else f"timed out after {_tool_timeout:.0f}s",
+                            error=_note if uncertain_effect else f"timed out after {_tool_timeout:.0f}s",
                             thread_id=str(state.get("thread_id") or ""),
                         )
                     except Exception:
@@ -1434,7 +1449,7 @@ async def tool_worker_node(
                     tool_call_id=tc["id"],
                     name=tc["name"],
                     content=(
-                        state["error_message"] if uncertain_effect else
+                        _note if uncertain_effect else
                         f"Error: Tool '{tc['name']}' timed out after "
                         f"{_tool_timeout:.0f}s and was aborted. Do NOT retry the "
                         "same call unchanged — narrow the request (smaller scope, "

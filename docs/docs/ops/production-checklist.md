@@ -59,15 +59,17 @@ Use this before exposing Kazma beyond loopback. Aligns with
 
 ### Persisted workspace and execution policies
 
-An administrator can use the authenticated `PUT /api/settings` atomic batch
-instead of editing an installation's environment file:
+The operator sets both on the server with `kazma setup policy` instead of
+editing an installation's environment file; both are saved together or not at
+all:
 
-```json
-[
-  {"key": "security.workspace_roots", "value": ["/srv/kazma-projects"]},
-  {"key": "security.execution.container_required", "value": true}
-]
+```bash
+kazma setup policy --workspace-root /srv/kazma-projects --container-required on
 ```
+
+No Settings save writes them: since 2 Dec 2026 a generic save
+(`PUT /api/settings`) refuses every `security.*` key, a credential and a tool
+hook, in every mode.
 
 Choose existing absolute directories on the server. Multiple explicit roots
 can retain an existing workspace and confine new repositories separately.

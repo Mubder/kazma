@@ -911,6 +911,13 @@ class _Broker:
         return {"op": "run", "worker": worker, "run_id": run_id, "timeout_seconds": float(timeout), "input_size": size}
 
     def handle(self, sock: socket.socket) -> None:
+        # A process below Medium integrity (one of Kazma's tools at Low,
+        # which can read files but must not reach Medium code through a
+        # socket: review of the Low-integrity trial, 2 Dec 2026, H2) is
+        # never a client of the broker.
+        if _peer_below_medium(sock):
+            logger.warning("[broker] refused a connection from a process below Medium integrity")
+            return
         sock.settimeout(float(self.limits.header_timeout_seconds))
         try:
             request = self._read_request(sock)
@@ -1146,6 +1153,40 @@ def _docker_module():
         spec.loader.exec_module(module)
         _DOCKER_MODULE = module
     return _DOCKER_MODULE
+
+
+_PEER_MODULE: Any = None
+
+
+def _peer_below_medium(sock: socket.socket) -> bool:
+    """Whether the TCP peer of *sock* is a process below Medium integrity
+    (Windows; ``security/peer_integrity``, standard-library only, loaded by
+    its path beside this file as ``docker_cli`` is). False for a Unix socket,
+    elsewhere than Windows, and when the helper is not beside this file (the
+    broker image is this file alone)."""
+    global _PEER_MODULE
+    if sys.platform != "win32":
+        return False
+    if _PEER_MODULE is None:
+        import importlib.util
+
+        sibling = Path(__file__).resolve().parents[1] / "security" / "peer_integrity.py"
+        if not sibling.is_file():
+            return False
+        spec = importlib.util.spec_from_file_location("kazma_broker_peer_integrity", sibling)
+        if spec is None or spec.loader is None:
+            return False
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        _PEER_MODULE = module
+    try:
+        peer, ours = sock.getpeername(), sock.getsockname()
+    except OSError:
+        return True
+    if not isinstance(peer, tuple) or not isinstance(ours, tuple):
+        return False
+    return bool(_PEER_MODULE.peer_below_medium((peer[0], peer[1]), (ours[0], ours[1])))
 
 
 def _find_docker_cli() -> str | None:

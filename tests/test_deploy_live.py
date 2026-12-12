@@ -14,7 +14,10 @@ negative control) leaves it deployed.
 
 from __future__ import annotations
 
+import ast
+import contextlib
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -567,3 +570,282 @@ def test_control_without_a_deny_the_turn_is_left_at_its_card(asking, tmp_path, m
     problem = deploy_live.test_turn(deploy_live.Server(tmp_path, base=url))
     assert problem == "the test turn never finished"
     assert handler.bodies == [] and handler.calls[-1].startswith("DELETE /api/chat/sessions/")
+
+
+# ── the record follows the pull (live 2026-12-12) ───────────────────────
+#
+# A deploy pulled, its document worker image build failed, and it had not
+# recorded the pull yet: the drift check called the deploy's own pull a
+# change outside a deploy, and every later deploy refused the tree. The
+# live install's own drift code runs here for real (``install_drift --check``
+# and ``--record``, in this process, against the live clone); every other
+# step is recorded, and one can be made to fail once.
+
+#: The live step each deploy step runs, by its arguments' start.
+_STEP_CALLS = {
+    "packages": ("-m", "kazma_cli", "update"),
+    "image": ("scripts/document_worker_image.py", "build"),
+    "reload": ("scripts/service/kazma_guard.py", "--reload"),
+}
+
+
+@pytest.fixture
+def installs(repos):
+    """The clones with Kazma's layout: a core module (the image build
+    follows it) and pyproject.toml (the package update follows it), both
+    among the install's code the drift check reads."""
+    dev, live = repos
+    core = dev / "kazma-core" / "kazma_core"
+    core.mkdir(parents=True)
+    (core / "app.py").write_text("VERSION = 1\n", encoding="utf-8")
+    (dev / "pyproject.toml").write_text("[project]\nname = 'kazma'\nversion = '1'\n", encoding="utf-8")
+    _git(dev, "add", "-A")
+    _git(dev, "commit", "-m", "layout")
+    _git(dev, "push", "origin", "HEAD:main")
+    _git(live, "pull", "--no-rebase", "--no-edit")
+    return dev, live
+
+
+def _ship(dev: Path, version: int, *, packages: bool = True) -> str:
+    """A commit that changes Kazma's core (and its packages), pushed."""
+    (dev / "kazma-core" / "kazma_core" / "app.py").write_text(f"VERSION = {version}\n", encoding="utf-8")
+    if packages:
+        (dev / "pyproject.toml").write_text(f"[project]\nname = 'kazma'\nversion = '{version}'\n",
+                                            encoding="utf-8")
+    _git(dev, "commit", "-am", f"v{version}")
+    _git(dev, "push", "origin", "HEAD:main")
+    return _git(dev, "rev-parse", "HEAD")
+
+
+def _drift(*args: str) -> tuple[int, str]:
+    from kazma_core.safety import install_drift
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = install_drift._main(list(args))
+    return code, out.getvalue()
+
+
+@pytest.fixture
+def live_code(installs, tmp_path, monkeypatch):
+    from kazma_core import paths
+    from kazma_core.safety import install_drift
+
+    _dev, live = installs
+    monkeypatch.setattr(paths, "installed_project_root", lambda: live)
+    for name, value in (("_hashes", {}), ("_interpreter_seen", None), ("_venv_seen", {}), ("_full_at", 0.0)):
+        monkeypatch.setattr(install_drift, name, value)
+    interpreter = tmp_path / "interpreter"
+    interpreter.mkdir()
+    monkeypatch.setattr(install_drift, "_interpreter_root", lambda: interpreter)
+    state: dict = {"live": [], "pages": [], "fails": set()}
+
+    def run_live(where, *args, timeout=1800):
+        state["live"].append(args)
+        if args[:2] == ("-m", "kazma_core.safety.install_drift"):
+            return _drift(*args[2:])
+        for step, start in _STEP_CALLS.items():
+            if args[:len(start)] == start and step in state["fails"]:
+                state["fails"].discard(step)
+                return 1, f"error: the {step} step failed here"
+        return 0, ""
+
+    monkeypatch.setattr(deploy_live, "run_live", run_live)
+    monkeypatch.setattr(deploy_live, "page", lambda where, title, detail: state["pages"].append((title, detail)))
+    assert _drift("--record")[0] == 0  # the last deploy's record, written as a deploy writes it
+    return state
+
+
+def _fail_once(step: str, state: dict, handler, monkeypatch) -> None:
+    """Make the deploy's *step* fail, once."""
+    if step in _STEP_CALLS:
+        state["fails"].add(step)
+    elif step == "pull":
+        real = deploy_live.git
+
+        def git_once(repo, *args, check=True):
+            if args[:1] == ("pull",) and "pull" not in state["fails"]:
+                state["fails"].add("pull")
+                raise RuntimeError("git pull: chdir failed 5")
+            return real(repo, *args, check=check)
+
+        monkeypatch.setattr(deploy_live, "git", git_once)
+    else:  # the checks fail; for "revert", undoing it fails too
+        handler.answer = "Something went wrong."
+        if step == "revert":
+            real_revert = deploy_live.revert_on_origin
+
+            def revert_once(repo, first, last):
+                if "revert" not in state["fails"]:
+                    state["fails"].add("revert")
+                    raise RuntimeError("git push: rejected")
+                return real_revert(repo, first, last)
+
+            monkeypatch.setattr(deploy_live, "revert_on_origin", revert_once)
+
+
+def _progress_steps_in_source() -> set[str]:
+    """Every step name the deploy writes into its progress, from its source."""
+    tree = ast.parse((ROOT / "scripts" / "deploy_live.py").read_text(encoding="utf-8"))
+    return {node.args[2].value for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "progress" and len(node.args) > 2
+            and isinstance(node.args[2], ast.Constant)}
+
+
+def test_the_record_is_written_while_the_server_reads_it(installs, live_code, monkeypatch):
+    """The server's drift check reads the record while the deploy and its
+    record writer replace it: on Windows the rename meets the reader's
+    handle and fails at once (PermissionError). Both writers wait it out
+    (``atomic_files.replace_shared``; the gate is
+    ``tests/test_guard_files_read_through_replace.py``)."""
+    import os
+
+    _dev, live = installs
+    real = os.replace
+    held = [0]
+
+    def replace(src, dst, *args, **kwargs):
+        if held[0] % 3 < 2:  # two refusals before each rename goes through
+            held[0] += 1
+            raise PermissionError(13, "The process cannot access the file", str(dst))
+        held[0] += 1
+        return real(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace)
+    run = {"from": _git(live, "rev-parse", "HEAD"), "base": "", "to": ""}
+    assert deploy_live.progress(live, run, "pull") is True
+    assert _drift("--record")[0] == 0
+    assert held[0] == 6 and deploy_live.unfinished_deploy(live)["step"] == "pull"
+
+
+def test_the_deploys_steps_are_its_progress_and_the_drift_checks_words():
+    """The gate below runs every step in ``STEPS``: they are the steps the
+    deploy writes (read from its source), each one the drift check can say,
+    in the record the drift check reads."""
+    from kazma_core.safety import install_drift
+    from kazma_core.store_registry import INSTALL_DEPLOY_RECORD
+
+    assert _progress_steps_in_source() == set(deploy_live.STEPS)
+    assert set(deploy_live.STEPS) <= set(install_drift.DEPLOY_STEP_WORDS)
+    assert deploy_live.PROGRESS_KEY == install_drift.PROGRESS_KEY
+    assert deploy_live.DEPLOY_RECORD == INSTALL_DEPLOY_RECORD
+
+
+@pytest.mark.parametrize("step", deploy_live.STEPS)
+def test_a_deploy_that_stops_at_any_step_leaves_the_install_as_recorded(installs, live_code, stub, step,
+                                                                        monkeypatch):
+    """Whichever step after the pull fails, the install is as recorded (the
+    live install's own check finds nothing) and the record says the deploy
+    did not finish, at that step; the next run carries it on and finishes
+    it, the package update, the image build and the reload included."""
+    from kazma_core.safety import install_drift
+
+    dev, live = installs
+    handler, url = stub
+    after = _ship(dev, 2)
+    server = _server(live, url, handler, after)
+    revert = step == "revert"
+    _fail_once(step, live_code, handler, monkeypatch)
+    assert deploy_live.deploy(live, dev=dev, revert=revert, server=server) == 1
+    assert _drift("--check") == (0, ""), "the deploy left the install unrecorded"
+    stopped = deploy_live.unfinished_deploy(live)
+    assert stopped is not None and stopped["step"] == step and stopped["failed"] is True, stopped
+    assert install_drift.DEPLOY_STEP_WORDS[step] in install_drift._unfinished_words(stopped, [])
+    handler.answer = "OK"
+    live_code["live"].clear()
+    assert deploy_live.deploy(live, dev=dev, revert=revert, server=server) == 0
+    assert deploy_live.unfinished_deploy(live) is None
+    assert _git(live, "rev-parse", "HEAD") == after
+    assert _drift("--check") == (0, "")
+    for start in _STEP_CALLS.values():
+        assert any(args[:len(start)] == start for args in live_code["live"]), (start, live_code["live"])
+
+
+def test_control_recorded_only_after_the_build_a_failed_build_leaves_the_pull_unrecorded(
+        installs, live_code, stub, monkeypatch):
+    """The order before: the record came after the image build. Skipping the
+    record after the pull, the failed build leaves HEAD moved past the
+    record, and the next deploy refuses the tree (the gate above fails)."""
+    dev, live = installs
+    handler, url = stub
+    after = _ship(dev, 2, packages=False)
+    real = deploy_live.record_deploy
+    skipped = []
+    monkeypatch.setattr(deploy_live, "record_deploy",
+                        lambda where: skipped.append(where) or "" if not skipped else real(where))
+    live_code["fails"].add("image")
+    assert deploy_live.deploy(live, dev=dev, revert=False, server=_server(live, url, handler, after)) == 1
+    code, out = _drift("--check")
+    assert code == 10 and "<HEAD is not the deployed commit" in out
+    assert deploy_live.deploy(live, dev=dev, revert=False, server=_server(live, url, handler, after)) == 2
+
+
+def _pulled_and_never_recorded(dev: Path, live: Path) -> str:
+    """Live 2026-12-12, deployed before the record followed the pull: a
+    deploy pulled, then its image build failed; the pull is in, unrecorded."""
+    after = _ship(dev, 2, packages=False)
+    _git(live, "pull", "--no-rebase", "--no-edit")
+    return after
+
+
+def _record_bytes(live: Path) -> bytes:
+    return (live / ".kazma" / "install_deploy.json").read_bytes()
+
+
+def test_resume_pulled_finishes_a_deploy_that_pulled_and_never_recorded(installs, live_code, stub):
+    dev, live = installs
+    handler, url = stub
+    recorded = _git(live, "rev-parse", "HEAD")
+    after = _pulled_and_never_recorded(dev, live)
+    server = _server(live, url, handler, after)
+    # Without the way out the tree is refused, and the page names the way out.
+    assert deploy_live.deploy(live, dev=dev, server=server) == 2
+    title, detail = live_code["pages"][-1]
+    assert "changed since the last" in title and f"--resume-pulled {after[:12]}" in detail
+    live_code["live"].clear()
+    assert deploy_live.deploy(live, dev=dev, server=server, resume_pulled=after[:9]) == 0
+    record = json.loads(_record_bytes(live))
+    assert record["commit"] == after and record["deploy"]["finished"] is True
+    resumed = record["deploy"]["resumed"]
+    assert resumed["from"] == recorded and resumed["to"] == after
+    # Carried on from the recorded commit: the build the stopped deploy never
+    # finished ran, then the reload.
+    assert ("scripts/document_worker_image.py", "build") in live_code["live"]
+    assert _drift("--check") == (0, "")
+
+
+def test_resume_pulled_refuses_a_hand_edit_even_to_a_file_the_pull_changed(installs, live_code):
+    """The negative control: a change git status does not show (a
+    skip-worktree flag), to the very file the pull changed, is still found by
+    the install's own check, and the record is put back byte for byte."""
+    dev, live = installs
+    after = _pulled_and_never_recorded(dev, live)
+    target = "kazma-core/kazma_core/app.py"
+    _git(live, "update-index", "--skip-worktree", target)
+    (live / target).write_text("VERSION = 'edited by hand'\n", encoding="utf-8")
+    assert _git(live, "status", "--porcelain", "--untracked-files=no") == ""
+    original = _record_bytes(live)
+    assert deploy_live.deploy(live, dev=dev, resume_pulled=after) == 2
+    assert _record_bytes(live) == original
+    title, detail = live_code["pages"][-1]
+    assert "--resume-pulled found the install changed" in title and target in detail
+    assert not any(args[:1] == ("scripts/service/kazma_guard.py",) for args in live_code["live"])
+
+
+@pytest.mark.parametrize("case", ["another_commit", "not_on_origin", "nothing_to_resume", "a_name"])
+def test_resume_pulled_refuses_every_other_state(installs, live_code, case):
+    dev, live = installs
+    recorded = _git(live, "rev-parse", "HEAD")
+    if case == "nothing_to_resume":
+        sha = recorded
+    else:
+        after = _pulled_and_never_recorded(dev, live)
+        sha = {"another_commit": recorded, "a_name": "main"}.get(case, after)
+    if case == "not_on_origin":
+        (live / "kazma-core" / "kazma_core" / "app.py").write_text("VERSION = 'local'\n", encoding="utf-8")
+        _git(live, "commit", "-qam", "a commit of the live install's own")
+        sha = _git(live, "rev-parse", "HEAD")
+    original = _record_bytes(live)
+    assert deploy_live.deploy(live, dev=dev, resume_pulled=sha) == 2
+    assert _record_bytes(live) == original
+    assert not any(args[:1] == ("scripts/service/kazma_guard.py",) for args in live_code["live"])

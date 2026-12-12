@@ -112,6 +112,26 @@ clarify-only lock, a notice to repeat verbatim).
   asked in EN and AR, `use_tools` through the real graph),
   `tests/test_turn_prompt_budget.py` (a plain turn under its budget; every
   tool offered as the control).
+- **The guide note** (`agent.tool_offer.offer_for_turn`, kind `tool_guides`,
+  opening `[KAZMA GUIDE]`, 2026-12-12): the base prompt carries only the short
+  product block (`product_knowledge.build_product_knowledge`: identity, tool
+  choice, honesty, the Arabic glossary); each family's guide
+  (`product_knowledge.family_guide`: X, research, mail, documents made,
+  databases, and `kazma`, a family with no tools, for how Kazma itself works)
+  comes in one note when the call offers that family, rebuilt every step so
+  a family `use_tools` loads brings its guide. A family none of whose tools
+  is offered (switched off, not this space's) has no guide either. The
+  Agent Skills catalog comes with the `skills` family (`activate_skill`,
+  `list_agent_skills`): offered when a message asks for a skill or names an
+  installed one (`catalog.catalog_names`, read from the base prompt); the
+  supervisor's existing cut (`catalog.offers_skills`) does the rest. The
+  product map and the catalog were ~8,400 of a plain turn's ~17,800 tokens;
+  a plain turn is ~10,000. Text every call carries names no held-back tool.
+  Gates: `tests/test_tool_guides.py` (each guide with its family, EN and AR;
+  `use_tools("kazma")` through the real graph; the old whole block as the
+  control of the no-held-back-tool rule), `tests/test_turn_prompt_budget.py`
+  (base prompt budget, no catalog on a plain turn; the whole map and the
+  catalog on every call as controls).
 - Gates: `tests/test_turn_notes.py`; `tests/e2e/test_turn_notes_route.py`
   (four turns through the real route, a workspace switch, IDE context; CI
   lifecycle job).

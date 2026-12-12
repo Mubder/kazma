@@ -41,14 +41,15 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["CLAMAV_PROGRAMS", "FINDERS", "FRESHCLAM_OK_CODES", "SIGNATURE_MAX_AGE_DAYS", "ClamavLayout",
-           "clamav_layout", "expected_path", "find", "find_clamav", "freshclam_config_problem",
+__all__ = ["CLAMAV_PROGRAMS", "CLAMD_PORT", "FINDERS", "FRESHCLAM_OK_CODES", "SIGNATURE_MAX_AGE_DAYS",
+           "ClamavLayout", "ClamdAddress", "clamav_layout", "clamd_address", "clamd_config_text", "expected_path", "find", "find_clamav", "freshclam_config_problem",
            "freshclam_config_text", "clean_scan", "locate", "parse_clam_version", "scan_argv", "this_os"]
 
 Which = Callable[[str], str | None]
 
-#: The three ClamAV programs Kazma runs.
-CLAMAV_PROGRAMS = ("clamscan", "clamdscan", "freshclam")
+#: The ClamAV programs Kazma runs: the scanner, the daemon's client, the
+#: signature refresh, and the daemon (setup installs it as a service).
+CLAMAV_PROGRAMS = ("clamscan", "clamdscan", "freshclam", "clamd")
 
 #: Which module is the one that looks for each program (repository paths).
 #: A program not named here may be looked up in one module only (the gate).
@@ -237,7 +238,7 @@ def _installed_clamav(program: str) -> str | None:
 
 def find_clamav(program: str, *, which: Which | None = None, os_name: str | None = None,
                 elevated: bool = False) -> str | None:
-    """``clamscan``, ``clamdscan`` or ``freshclam``.
+    """``clamscan``, ``clamdscan``, ``freshclam`` or ``clamd``.
 
     On Windows the install folders come first (Program Files: only an
     administrator writes there), then the PATH. *elevated*: the program runs
@@ -274,7 +275,10 @@ class ClamavLayout:
     ``writes_config``: whether setup makes the configuration here (Windows
     and Homebrew ship only the samples; a Linux package ships its own).
     ``scanner`` and ``freshclam``: the programs setup runs (None: not
-    installed where setup looks)."""
+    installed where setup looks). ``clamd_config``: the daemon's
+    configuration (where it listens), ``clamd_sample`` the sample setup makes
+    it from (Windows), ``clamd`` the daemon's program (Windows: setup
+    installs it as a service)."""
 
     config: Path | None
     sample: Path | None
@@ -282,6 +286,9 @@ class ClamavLayout:
     writes_config: bool
     scanner: str | None = None
     freshclam: str | None = None
+    clamd_config: Path | None = None
+    clamd_sample: Path | None = None
+    clamd: str | None = None
 
     def signature_files(self) -> list[Path]:
         """The signature files in the database folder (``*.cvd``, ``*.cld``)."""
@@ -355,17 +362,126 @@ def clamav_layout(*, which: Which | None = None, os_name: str | None = None,
         config = home / "freshclam.conf"
         database = _configured_database(config if config.is_file() else None) or home / "database"
         return ClamavLayout(config, home / "conf_examples" / "freshclam.conf.sample", database, True,
-                            scanner, freshclam)
+                            scanner, freshclam, home / "clamd.conf", home / "conf_examples" / "clamd.conf.sample",
+                            program("clamd"))
     if os_name == "macos":
         prefix = _brew_prefix(anchor)
         config = prefix / "etc" / "clamav" / "freshclam.conf"
         database = _configured_database(config if config.is_file() else None) or prefix / "var" / "lib" / "clamav"
-        return ClamavLayout(config, config.with_name("freshclam.conf.sample"), database, True, scanner, freshclam)
+        # The daemon's address only beside a ClamAV found: never a prefix's
+        # guessed folder (a test, a machine with no ClamAV).
+        clamd_config = config.with_name("clamd.conf") if anchor else None
+        return ClamavLayout(config, config.with_name("freshclam.conf.sample"), database, True, scanner, freshclam,
+                            clamd_config, config.with_name("clamd.conf.sample"), program("clamd"))
     config = Path("/etc/clamav/freshclam.conf")  # Debian's; Fedora's is /etc/freshclam.conf
     if not config.is_file() and Path("/etc/freshclam.conf").is_file():
         config = Path("/etc/freshclam.conf")
     database = _configured_database(config if config.is_file() else None) or Path("/var/lib/clamav")
-    return ClamavLayout(config, None, database, False, scanner, freshclam)
+    clamd_config = next((Path(p) for p in LINUX_CLAMD_CONFIGS if Path(p).is_file()),
+                        Path(LINUX_CLAMD_CONFIGS[0]) if LINUX_CLAMD_CONFIGS else None)
+    return ClamavLayout(config, None, database, False, scanner, freshclam, clamd_config)
+
+
+# -- where the daemon listens ------------------------------------------------------------
+
+#: The daemon's configuration on Linux, in the order looked at: Debian's
+#: (package clamav-daemon), Fedora's (package clamd, service clamd@scan).
+#: The root ``conftest.py`` empties it: no test reaches this machine's clamd.
+LINUX_CLAMD_CONFIGS: tuple[str, ...] = ("/etc/clamav/clamd.conf", "/etc/clamd.d/scan.conf")
+#: The loopback port setup has clamd listen on (ClamAV's own default).
+CLAMD_PORT = 3310
+#: The addresses Kazma sends document bytes to: this machine only (§19 E).
+_LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+#: The clamd.conf options setup sets (each other line of the sample is kept).
+_CLAMD_KEYS = ("Example", "TCPSocket", "TCPAddr", "LocalSocket", "DatabaseDirectory", "StreamMaxLength",
+               "LogFile", "LogFileMaxSize", "LogRotate", "LogTime")
+#: The biggest stream clamd takes. Past it, the scan is clamscan's (which
+#: reads the file from disk): never a refusal, never "clean".
+CLAMD_STREAM_MAX = "400M"
+
+
+@dataclass(frozen=True)
+class ClamdAddress:
+    """Where a clamd listens: a local Unix ``socket``, or a loopback TCP
+    ``host`` and ``port``. ``config``: the clamd.conf that said so."""
+
+    socket: str | None = None
+    host: str = "127.0.0.1"
+    port: int | None = None
+    config: Path | None = None
+
+    def describe(self) -> str:
+        if self.socket:
+            return self.socket
+        host = f"[{self.host}]" if ":" in self.host else self.host
+        return f"{host}:{self.port}"
+
+
+def _conf_options(text: str) -> dict[str, str]:
+    """A ClamAV configuration's set options (the last line of each wins),
+    quotes taken off; ``Example`` is there when the line is."""
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        fields = line.strip().split(None, 1)
+        if not fields or fields[0].startswith("#"):
+            continue
+        out[fields[0]] = fields[1].strip().strip('"') if len(fields) == 2 else ""
+    return out
+
+
+def clamd_address(layout: ClamavLayout | None = None, *, os_name: str | None = None) -> tuple[ClamdAddress | None, str]:
+    """The one answer to "where does clamd listen?": read from the daemon's
+    configuration (*layout*'s ``clamd_config``, :func:`clamav_layout` by
+    default). ``(address, "")``, or ``(None, why there is none)``.
+
+    A local socket is used where this OS has them; otherwise a TCP port, on
+    a loopback address only -- a clamd that listens on every address is
+    asked on 127.0.0.1, one bound to another machine's address is never sent
+    a document (§19 E: document bytes stay on this machine). Whether the
+    daemon is running is :func:`kazma_core.clamd_client.ping`'s answer."""
+    os_name = os_name or this_os()
+    where = layout if layout is not None else clamav_layout(os_name=os_name)
+    path = where.clamd_config
+    if path is None:
+        return None, "ClamAV was not found, so neither was its clamd.conf"
+    try:
+        options = _conf_options(path.read_text(encoding="utf-8", errors="replace"))
+    except FileNotFoundError:
+        return None, f"{path} is missing"
+    except OSError as exc:
+        return None, f"{path} cannot be read ({type(exc).__name__})"
+    if "Example" in options:
+        return None, f"{path} still holds the sample's Example line"
+    sock = options.get("LocalSocket")
+    if sock and os_name != "windows":
+        return ClamdAddress(socket=sock, config=path), ""
+    port_text = options.get("TCPSocket", "")
+    if not port_text.isdigit():
+        return None, f"{path} names no TCPSocket" + ("" if os_name == "windows" else " or LocalSocket")
+    host = options.get("TCPAddr", "") or "127.0.0.1"
+    if host in ("0.0.0.0", "::"):  # every address: this machine's loopback among them
+        host = "127.0.0.1" if host == "0.0.0.0" else "::1"
+    if host not in _LOOPBACK and not host.startswith("127."):
+        return None, (f"{path} has clamd listen on {host}, not this machine's loopback: Kazma sends "
+                      "document bytes to a clamd on this machine only")
+    return ClamdAddress(host="127.0.0.1" if host == "localhost" else host, port=int(port_text), config=path), ""
+
+
+def clamd_config_text(base_text: str, database: Path | None, log_folder: Path | None) -> str:
+    """clamd.conf made from *base_text* (the sample, or a configuration that
+    names no address Kazma can use): without the ``Example`` line, and with
+    the options Kazma needs set -- a loopback TCP port, the signature folder
+    freshclam fills, a stream limit above the upload limit, a small log.
+    Every other line is kept as it was."""
+    kept = [line for line in base_text.splitlines()
+            if (line.strip().split(None, 1) or [""])[0] not in _CLAMD_KEYS]
+    ours = ["", "# Set by kazma setup system: Kazma scans each upload through this daemon.",
+            f"TCPSocket {CLAMD_PORT}", "TCPAddr 127.0.0.1", f"StreamMaxLength {CLAMD_STREAM_MAX}"]
+    if database is not None:
+        ours.append(f'DatabaseDirectory "{database}"')
+    if log_folder is not None:
+        ours += [f'LogFile "{log_folder / "clamd.log"}"', "LogFileMaxSize 10M", "LogRotate yes", "LogTime yes"]
+    return "\n".join(kept + ours) + "\n"
 
 
 # -- what ClamAV says about its signatures ---------------------------------------------
@@ -465,34 +581,36 @@ def scan_argv(binary: str, path: str) -> list[str]:
     return [binary, "--no-summary", "--stdout", path]
 
 
-def clean_scan(binary: str, run: Callable[..., Any]) -> tuple[bool, str]:
-    """Scan a small clean file with *binary* (through *run*, ``subprocess.run``'s
-    shape) and expect exit 0: ``--version`` and a database folder holding
-    files do not prove a scan works (a scanner Windows does not let start, a
-    database it cannot load, a scan past its time). ``(ok, what happened)``."""
-    import subprocess
+def clean_scan(binary: str | None, run: Callable[..., Any], *,
+               clamd: ClamdAddress | None = None) -> tuple[bool, str]:
+    """Scan a small clean file the way an upload is scanned
+    (``malware_scan.scan_file``: the daemon at *clamd* when given, else
+    *binary*, through *run*, ``subprocess.run``'s shape) and expect it clean:
+    ``--version`` and a database folder holding files do not prove a scan
+    works (a scanner Windows does not let start, a database it cannot load, a
+    scan past its time). ``(ok, what happened)``."""
     import tempfile
+
+    from kazma_core.malware_scan import scan_file
 
     fd, name = tempfile.mkstemp(prefix="kazma-clean-scan-", suffix=".txt")
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(CLEAN_SAMPLE)
-        try:
-            done = run(scan_argv(binary, name), stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                       timeout=SCAN_TIMEOUT_S, check=False, encoding="utf-8", errors="replace")
-        except subprocess.TimeoutExpired:
-            return False, f"a scan of a small clean file took longer than {SCAN_TIMEOUT_S:.0f} s"
-        except OSError as exc:
-            return False, f"{Path(binary).name} could not start ({type(exc).__name__}: {exc})"
+        verdict = scan_file(name, clamscan=binary, clamd=clamd, run=run, timeout=SCAN_TIMEOUT_S)
     finally:
         try:
             os.unlink(name)
         except OSError:
             pass
-    if done.returncode == 0:
-        return True, "a scan of a small clean file passed"
-    said = [line.strip() for line in ((done.stdout or "") + (done.stderr or "")).splitlines() if line.strip()]
-    if done.returncode == 1:
-        return False, "it named a threat in a small clean file" + (f": {said[-1][:200]}" if said else "")
-    return False, f"a scan of a small clean file failed (exit {done.returncode})" + (
-        f": {said[-1][:200]}" if said else "")
+    how = f" (through {verdict.route})" if verdict.route == "clamd" else ""
+    if verdict.status == "clean":
+        return True, f"a scan of a small clean file passed{how}"
+    if verdict.status == "infected":
+        return False, f"it named a threat in a small clean file{how}" + (
+            f": {verdict.signature}" if verdict.signature else "")
+    if "timed out" in verdict.detail or "did not finish" in verdict.detail:
+        return False, f"a scan of a small clean file took longer than {SCAN_TIMEOUT_S:.0f} s{how}"
+    if verdict.status == "skipped":
+        return False, f"no scanner could scan a small clean file ({verdict.detail})"
+    return False, f"a scan of a small clean file failed{how}: {verdict.detail[:200]}"

@@ -330,8 +330,11 @@ async def test_read_only_conflict_question_and_answers(tmp_path, monkeypatch, la
             assert reloaded.steps[1].status == "pending"
             assert reloaded.task_state == "running"
         else:
+            # Not an answer: the supervisor hands the words to the turn as a
+            # steer. Only the store changes the inbox
+            # (tests/test_steer_reaches_a_turn.py).
             assert reloaded.waiting_on == {"kind": "answer", "ref": "read_only"}
-            assert reloaded.steer_inbox == [lang_reply]
+            assert reloaded.steer_inbox == []
     finally:
         tl.reset_ledger_store()
         cs_mod.reset_config_store()

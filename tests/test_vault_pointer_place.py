@@ -329,8 +329,9 @@ VAULT_RESOLVERS: dict[str, Resolver] = {
     "kazma-core/kazma_core/config_store.py::ConfigStore._resolve_vault_value": Resolver(
         "pointer", "a setting's pointers, resolved only when they name that setting's own secret",
         "_pointer_belongs_to"),
-    "kazma-core/kazma_core/config_store.py::_store_config_secret": Resolver(
-        "named", "the store's own name for the setting it writes (cfg:<path>), compared before a write"),
+    "kazma-core/kazma_core/config_store.py::_held_before": Resolver(
+        "named", "the store's own name for the setting it writes (cfg:<path>), read before a write "
+        "to compare and to put back if the row is not kept"),
     "kazma-core/kazma_core/config_store.py::_held_value": Resolver(
         "named", "the store's own name for the setting it writes, compared with the value being saved"),
     "kazma-core/kazma_core/config_store.py::_migrate_config_secret": Resolver(

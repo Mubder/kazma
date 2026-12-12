@@ -648,6 +648,66 @@ def test_a_restore_of_files_older_than_the_store_loses_nothing(world: Files, mon
     _whole(w, "share", step != "_put_in_place")
 
 
+def _restore_reusing_the_held_number(w: Files, monkeypatch, step: str) -> None:
+    """The restore above, on a disk that gives the restored held file the
+    very number the held file had (Linux hands a freed number to the next
+    file; the copy keeps its time): the held file alone looks untouched.
+
+    Both files' look after the restore is set here, not left to the disk:
+    the held file answers with its old number and time, and the file in
+    place with the time it was written under another number. A disk that
+    hands the file in place its old number back too (ext4 does, in the
+    order the tree is copied) would end the move by its number alone and
+    never ask the look this test is about."""
+    _cut(w, monkeypatch, "share", step, "before")
+    move = next(m for m in (file_moves._read_record(w.mine, a.name) for a in moving_dir(w.mine).iterdir()) if m)
+    spaces = space_dir(w.mine).parent
+    copied = data_dir() / "copied"
+    shutil.copytree(spaces, copied)
+    file_moves.settle_file_moves()
+    shutil.rmtree(spaces)
+    shutil.copytree(copied, spaces)
+    placed = move.placed_at()
+    os.utime(placed, ns=(os.lstat(placed).st_atime_ns, move.copy_id[1]))
+    held_number, placed_number = os.lstat(move.held()).st_ino, os.lstat(placed).st_ino
+    assert held_number != placed_number
+    other_number = move.copy_id[0] + 1
+    real = file_moves._identity
+
+    def restored(info: os.stat_result) -> list[int]:
+        if info.st_ino == held_number:
+            return list(move.source_id)
+        if info.st_ino == placed_number:
+            return [other_number, move.copy_id[1]]
+        return real(info)
+
+    monkeypatch.setattr(file_moves, "_identity", restored)
+    assert file_moves._identity(os.lstat(move.held())) == move.source_id
+    there = os.lstat(placed)
+    assert file_moves._identity(there) != move.copy_id and there.st_mtime_ns == move.copy_id[1]
+    file_moves.settle_file_moves()
+
+
+def test_a_restored_held_file_with_its_old_number_still_ends_the_move(world: Files, monkeypatch) -> None:
+    """Cut before the store heard of it (before ``_drop`` no file is held)."""
+    w = world
+    _restore_reusing_the_held_number(w, monkeypatch, "record_move")
+    _whole(w, "share", True)
+
+
+def test_control_the_held_file_alone_cannot_tell_a_restore(world: Files, monkeypatch) -> None:
+    """The look before: only the held file was asked."""
+    def held_alone(move: Any, _there: os.stat_result) -> bool:
+        try:
+            return file_moves._identity(os.lstat(move.held())) != move.source_id
+        except FileNotFoundError:
+            return True
+
+    monkeypatch.setattr(file_moves, "_restored", held_alone)
+    with pytest.raises(AssertionError, match="exactly one space"):
+        test_a_restored_held_file_with_its_old_number_still_ends_the_move(world, monkeypatch)
+
+
 @pytest.mark.parametrize("step", ["record_move", "_drop"])
 def test_a_restore_of_a_store_older_than_the_files_records_the_maker(world: Files, monkeypatch, step) -> None:
     w = world
@@ -695,3 +755,32 @@ def test_a_folder_that_is_no_moves_is_left_alone(world: Files) -> None:
     file_moves.settle_file_moves()
     assert (other / "copy").exists() and w.where() == [f"own:{REL}"]
     assert (w.root(w.mine) / REL).parent.name == "notes" and FILES == "files"
+
+
+def _asks_the_held_file(source: str) -> set[str]:
+    """Every function of *source* that compares something with a move's
+    ``source_id``: each asks whether the held file is the one claimed."""
+    import ast
+
+    found = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for inner in ast.walk(node):
+                if isinstance(inner, ast.Compare) and any(
+                        isinstance(part, ast.Attribute) and part.attr == "source_id"
+                        for side in (inner.left, *inner.comparators) for part in ast.walk(side)):
+                    found.add(node.name)
+    return found
+
+
+def test_only_one_look_asks_whether_the_held_file_is_the_claimed_one() -> None:
+    """Whether the files came back from a backup is asked in one place, which
+    asks the file in place too: a held file with a reused number answers
+    "untouched" on its own."""
+    source = Path(file_moves.__file__).read_text(encoding="utf-8")
+    assert _asks_the_held_file(source) == {"_restored"}
+
+
+def test_control_a_second_look_at_the_held_file_is_found() -> None:
+    second = "def _again_held(move, now):\n    return now != move.source_id\n"
+    assert _asks_the_held_file(second) == {"_again_held"}

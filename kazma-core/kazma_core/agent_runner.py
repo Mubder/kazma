@@ -234,9 +234,11 @@ def compose_system_prompt(configured: str) -> str:
     ``scripts/turn_prompt_tokens.py`` build it with."""
     prompt = configured
 
-    # ── Product self-knowledge (identity, Arabic name, how-to) ──
+    # ── Product self-knowledge (identity, Arabic name, where the rest is) ──
     # Always append unless already present so ConfigStore/YAML overrides
-    # still get correct branding + capability map.
+    # still get correct branding. The short block only: each family's guide
+    # (X, research, mail, how Kazma works) comes with its tools in the turn's
+    # guide note (agent.tool_offer, 2026-12-12).
     try:
         from kazma_core.product_knowledge import (
             build_product_knowledge,
@@ -267,7 +269,9 @@ def compose_system_prompt(configured: str) -> str:
     # self-improvement). The full body is additionally fenced + integrity-
     # verified at activation (catalog.format_skill_activation). A model
     # call offered no skill tool is not shown it: the supervisor cuts it
-    # (catalog.without_catalog; it names the machine's skill folders).
+    # (catalog.without_catalog; it names the machine's skill folders). The
+    # skill tools are the tool offer's skills family, offered when a message
+    # asks for a skill or names one (2026-12-12).
     try:
         from kazma_core.agent_skills.catalog import CATALOG_SOURCE, build_catalog_prompt
         from kazma_core.safety.prompt_fence import format_untrusted_block

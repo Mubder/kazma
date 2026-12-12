@@ -25,6 +25,13 @@ def settings_client(tmp_path):
 
 
 def test_settings_enable_confined_workspaces_without_an_env_edit(tmp_path, monkeypatch, settings_client):
+    """With ``kazma setup policy``. The generic save writes no ``security.*``
+    key in any mode since the Low-integrity review (2 Dec 2026): a request
+    that reached the API could have turned a protection off."""
+    from argparse import Namespace
+
+    from kazma_cli import policy_setup
+
     monkeypatch.setenv("KAZMA_PRODUCTION", "1")
     monkeypatch.delenv("KAZMA_WORKSPACE_ROOT", raising=False)
     with pytest.raises(PermissionError, match="required"):
@@ -35,8 +42,20 @@ def test_settings_enable_confined_workspaces_without_an_env_edit(tmp_path, monke
         {"key": policy.WORKSPACE_ROOTS_KEY, "value": [str(root)]},
         {"key": policy.CONTAINER_REQUIRED_KEY, "value": True},
     ])
-    assert response.status_code == 200, response.text
+    assert response.status_code == 400 and "kazma setup" in response.text
+    assert get_config_store().get(policy.WORKSPACE_ROOTS_KEY) is None
+    # A value the policy cannot hold saves nothing, the good one included.
+    assert policy_setup.run(Namespace(workspace_roots=["relative"], container_required="on")) == 2
+    assert not policy.container_required()
+    assert policy_setup.run(Namespace(workspace_roots=[str(root)], container_required="on")) == 0
     assert validate_root(root / "new") == (root / "new").resolve()
+    # The same through the command line, as the checklist gives it.
+    from kazma_cli import setup as setup_cli
+
+    other = tmp_path / "more"
+    other.mkdir()
+    assert setup_cli.run(["policy", "--workspace-root", str(root), "--workspace-root", str(other)]) == 0
+    assert validate_root(other / "new") == (other / "new").resolve()
     with pytest.raises(PermissionError, match="outside"):
         validate_root(tmp_path / "outside")
     assert policy.container_required()

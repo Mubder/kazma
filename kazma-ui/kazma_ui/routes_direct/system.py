@@ -775,6 +775,19 @@ def register_system_routes(self: Any) -> None:
         # Count total installed (from distributions, not just our deps)
         total_installed = len(all_dists)
 
+        # Open dependency advisories (the daily OSV check), each saying the
+        # release that fixes it or that none is released yet, and what Kazma
+        # does meanwhile (live, 12 Dec 2026: the Dashboard sent the owner here
+        # for "the version that fixes it", and this tab listed none).
+        from kazma_core.db.pg_helpers import store_errors
+        from kazma_ui.advisory_words import advisory_rows
+
+        try:
+            advisories = await asyncio.to_thread(advisory_rows, lang)
+        except store_errors() as exc:  # the tab stands; the failure is said
+            advisories = []
+            described_error("The advisory list could not be read", exc, level=logging.WARNING)
+
         return {
             "core": core_list,
             "extras": extras_list,
@@ -783,6 +796,7 @@ def register_system_routes(self: Any) -> None:
             "db_backend": _db_backend,
             "db_url_set": bool(_db_url),
             "memory": memory_summary,
+            "advisories": advisories,
             "install": {**{k: install[k] for k in ("mode", "at", "chosen", "total")},
                         # Parts Express gained after this install ran: added by
                         # `kazma setup install`, never by `kazma update`.

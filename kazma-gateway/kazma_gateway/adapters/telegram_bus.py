@@ -140,13 +140,15 @@ class TelegramBusAdapter(BusAdapter):
         A message or an edit goes out with link previews off (FA-128)."""
         from kazma_gateway import outbound_flags
 
+        from kazma_core.observability.send_retry import failure_kind, send_async
+
         payload = outbound_flags.telegram(dict(payload), method)
+        url = f"{_TELEGRAM_API}/bot{self._bot_token}/{method}"
         try:
             http = await self._ensure_http()
-            resp = await http.post(
-                f"{_TELEGRAM_API}/bot{self._bot_token}/{method}",
-                json=payload,
-            )
+            # A short drop is tried again (send_retry: live 11 Dec, three
+            # drops of a few seconds lost an alert and a start card).
+            resp = await send_async(lambda: http.post(url, json=payload), what=f"Telegram {method}")
             data = resp.json()
             if isinstance(data, dict):
                 if data.get("ok"):
@@ -169,10 +171,8 @@ class TelegramBusAdapter(BusAdapter):
 
                         plain = re.sub(r"\\([\\_*\[\]()~`>#+\-=|{}.!])", r"\1", raw_text)
                         fallback_payload["text"] = plain[:telegram_cut(plain, 4096)]
-                    fallback_resp = await http.post(
-                        f"{_TELEGRAM_API}/bot{self._bot_token}/{method}",
-                        json=fallback_payload,
-                    )
+                    fallback_resp = await send_async(lambda: http.post(url, json=fallback_payload),
+                                                     what=f"Telegram {method}")
                     fallback_data = fallback_resp.json()
                     if isinstance(fallback_data, dict) and fallback_data.get("ok"):
                         return fallback_data
@@ -183,7 +183,7 @@ class TelegramBusAdapter(BusAdapter):
             # bot<token>. Log the exception class only so a connect/timeout
             # error can never write the bot token to log files (the main
             # Telegram adapter already follows this practice).
-            logger.warning("[TelegramBus] %s failed: %s", method, type(exc).__name__)
+            logger.warning("[TelegramBus] %s failed: %s", method, failure_kind(exc))
             return None
 
     async def _edit_message(

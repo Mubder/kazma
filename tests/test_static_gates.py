@@ -964,9 +964,13 @@ _LOOP_STALL_HELPERS = frozenset({
     # Outage pages owed a recovery note (observability/outage_pages.py): a
     # file in the data dir read and written whole.
     "note_outage_page", "outage_page_owed", "owed_outage_pages", "settle_outage_page",
-    # The malware probe runs ``clamdscan --ping`` and ``clamscan --version``
+    # The malware probe pings clamd and runs ``clamscan --version``
     # (FA-232/FA-233), and the sweep that alerts on stale signatures.
     "probe_malware_scanner", "signature_alert_sweep", "malware_blocks_intake",
+    # A scan (12 Dec 2026): a socket to clamd (INSTREAM) or a clamscan run;
+    # setup's daemon check and its wait.
+    "scan_file", "scan_document_path", "scan_if_configured", "instream", "clean_scan", "clamd_state",
+    "wait_for_clamd",
     # Run supervision (kazma_core.runs): the incident store's transactions
     # (SQLite, BEGIN IMMEDIATE), the bell's read of it, the runbooks' settings
     # read, the memory queue's retry and the document queue's listing.

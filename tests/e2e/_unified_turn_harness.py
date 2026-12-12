@@ -51,6 +51,8 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest import mock
 
+from tests._no_models import background_memory_contained, drain_background_memory
+
 # ══════════════════════════════════════════════════════════════════════════
 # The script
 # ══════════════════════════════════════════════════════════════════════════
@@ -527,6 +529,11 @@ def unified_turn_server(
         # Settings > Models writes.
         seed_provider_config(cs)
         stack.enter_context(_isolate_workspace_store(tmp_dir, workspace))
+        # Entered before the server starts, so it leaves after the server
+        # stopped (an ExitStack unwinds last-in first-out): no model for the
+        # server's whole life, and its turns' memory work drained before the
+        # stand-ins come down (tests/_no_models.py).
+        stack.enter_context(background_memory_contained())
         script = script or four_gate_script(workspace)
         if approved_fixture:
             script.steps[1].args = {"command": "git --version"}
@@ -591,6 +598,9 @@ def unified_turn_server(
                         "(an idle thread stack says nothing):\n"
                         + _server_await_chain()
                     )
+                # The turns' memory writes end while their stores still
+                # exist, before anything below closes or resets them.
+                drain_background_memory()
                 cs.close()
                 # Restore the environment BEFORE resetting the singletons,
                 # and both before this `with` block deletes `tmp_dir`.

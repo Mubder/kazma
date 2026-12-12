@@ -53,13 +53,15 @@ _GIT_TIMEOUT_S = 15.0
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[bytes] | None:
-    from kazma_core.security.child_env import tool_child_env
+    # git's hardened read (safety/git_read): no hook, filter or fsmonitor of
+    # a workspace Kazma's Low-integrity tools may have written.
+    from kazma_core.safety.git_read import read_argv, read_config_env, read_env
 
     try:
         return subprocess.run(
-            ["git", "-c", "core.fsmonitor=false", *args],
+            read_argv(list(args)),
             cwd=str(cwd),
-            env=tool_child_env(),
+            env=read_config_env(read_env()),
             capture_output=True,
             timeout=_GIT_TIMEOUT_S,
             check=False,

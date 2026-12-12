@@ -458,6 +458,8 @@
         pkgDbBackend: 'sqlite',
         pkgDbUrlSet: false,
         pkgMemory: { status: '', summary: '', headline: '', layers: {}, issues: [] },
+        // Open dependency advisories, worded by the server (advisory_words).
+        pkgAdvisories: [],
         // The install `kazma setup install` recorded: mode (express, full,
         // custom; null when none was recorded), when, and how many parts.
         pkgInstall: { mode: null, at: null, chosen: 0, total: 0 },

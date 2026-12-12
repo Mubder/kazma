@@ -203,6 +203,8 @@ CATALOG: tuple[_Entry, ...] = (
     # -- the install (safety/install_drift) ---------------------------------------------
     _ops("install.changed", "error", "Kazma's install was changed outside a deploy",
          "تغيّر تثبيت Kazma خارج النشر", page=_SYSTEM, closed_by="install.restored"),
+    _ops("install.deploy_unfinished", "warn", "A deploy of Kazma did not finish",
+         "لم يكتمل نشرٌ لـ Kazma", page=_SYSTEM, closed_by="install.restored"),
     _ops("install.restored", "success", "Kazma's install matches its deploy again",
          "عاد تثبيت Kazma مطابقًا لنشره", page=_SYSTEM),
     _ops("config_store.volatile", "critical", "Settings saves are not persisting",
@@ -282,6 +284,8 @@ CATALOG: tuple[_Entry, ...] = (
          "عاد رفع المستندات مقبولًا", page=_DOCUMENTS_SETTINGS),
     _ops("documents.malware_refresh_failing", "warn", "The daily malware signature refresh fails",
          "التحديث اليومي لتواقيع البرمجيات الخبيثة يفشل", page=_DOCUMENTS_SETTINGS),
+    _ops("documents.malware_scan_slow", "warn", "Uploads take the slow malware scan: ClamAV's daemon is not running",
+         "فحص المستندات المرفوعة بطيء: خدمة الفحص في ClamAV (clamd) لا تعمل", page=_DOCUMENTS_SETTINGS),
     _ops("documents.index_drift", "warn", "The Knowledge Library holds chunks the documents store does not record",
          "مكتبة المعرفة تحمل مقاطع لا يسجلها مخزن المستندات", page="/knowledge"),
     _ops("knowledge.meaning_search", "warn", "Knowledge Library meaning search is degraded",

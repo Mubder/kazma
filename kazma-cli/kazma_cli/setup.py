@@ -341,13 +341,25 @@ def run(args: list[str]) -> int:
     folder.add_argument("--check", action="store_true", help="report only; change nothing")
     folder.add_argument("--dry-run", action="store_true", help="print the plan; run nothing")
     from kazma_cli.install import add_install_parser
+    from kazma_cli.integrity_setup import add_integrity_parser
+    from kazma_cli.policy_setup import add_policy_parser
     from kazma_cli.port_setup import add_port_parser
     from kazma_cli.workspace_setup import add_workspace_parser
 
     add_install_parser(sub)
     add_port_parser(sub)
+    add_integrity_parser(sub)
+    add_policy_parser(sub)
     add_workspace_parser(sub)
     options = parser.parse_args(args)
+    if options.what == "integrity":
+        from kazma_cli import integrity_setup
+
+        return integrity_setup.run(options)
+    if options.what == "policy":
+        from kazma_cli import policy_setup
+
+        return policy_setup.run(options)
     if options.what == "port":
         from kazma_cli import port_setup
 
@@ -392,6 +404,19 @@ _SYSTEM_ATTEMPTS = 3
 _SYSTEM_RETRY_WAIT_S = 15.0
 
 
+def _step_attempts(step) -> int:
+    """How often a step of a system install is tried: once for an optional
+    one (``Step.optional``: ClamAV's daemon; a wait that ran its course is
+    not helped by a second), else :data:`_SYSTEM_ATTEMPTS`."""
+    return 1 if getattr(step, "optional", False) else _SYSTEM_ATTEMPTS
+
+
+def _optional_note(detail: str) -> str:
+    """An optional step that did not finish, said as what it is: a note,
+    not a failure. Kazma works without it; the rest of the install goes on."""
+    return f"not finished, and Kazma works without it: {detail}"
+
+
 def _drop_typeahead() -> None:
     """Throw away keys pressed before a question: they are not its answer.
 
@@ -426,19 +451,23 @@ def _ask(ask, question: str) -> str:
 
 
 def run_system_step(step, *, which, run=subprocess.run, log=None, house_font=None,
-                    clamav=None) -> tuple[bool, str]:
+                    clamav=None, clamd=None) -> tuple[bool, str]:
     """One step of a system install: a program, or the ones this module
     carries out itself (Tesseract's model download, ClamAV's configuration
     and first signature download, the macOS signature job, Kazma's document
     font). *house_font* installs the font (``house_font_install.HouseFont``;
     tests pass a fake); *clamav* says where ClamAV keeps its configuration
-    (``host_programs.clamav_layout`` by default; tests pass a folder)."""
+    (``host_programs.clamav_layout`` by default; tests pass a folder);
+    *clamd* finds the daemon (``system_deps.clamd_state``'s shape: the wait
+    asks it whether the daemon answers; by default a ping)."""
     from kazma_core import host_programs
     from kazma_core.system_deps import (
         fetch_tessdata,
         freshclam_agent_plist,
         refresh_signatures_now,
         tessdata_folder,
+        wait_for_clamd,
+        write_clamd_conf,
         write_freshclam_conf,
     )
 
@@ -457,11 +486,19 @@ def run_system_step(step, *, which, run=subprocess.run, log=None, house_font=Non
             return True, ""
         except (OSError, ValueError) as exc:
             return False, str(exc)
-    if step.action in ("clamav:config", "clamav:refresh"):
+    if step.action in ("clamav:config", "clamav:refresh", "clamav:clamd-config", "clamav:clamd-wait"):
         # Written and run as an administrator: the Program Files install only.
         layout = clamav() if clamav is not None else host_programs.clamav_layout(which=which, elevated=True)
         if step.action == "clamav:config":
             return write_freshclam_conf(layout)
+        if step.action == "clamav:clamd-config":
+            return write_clamd_conf(layout)
+        if step.action == "clamav:clamd-wait":
+            # Its argv starts the service again while the daemon does not
+            # answer (a unit skipped before the signatures came).
+            again = type(step)("start clamd again", step.argv, admin=step.admin, ok_codes=step.ok_codes)
+            return wait_for_clamd(layout, ping=(lambda address: clamd(layout).answers) if clamd else None,
+                                  start=(lambda: _run_step(again, [], run=run, log=log)) if step.argv else None)
         return refresh_signatures_now(layout, run=run, which=which)
     if step.action == "freshclam_agent":
         freshclam = (host_programs.find_clamav("freshclam", which=which, os_name="macos")
@@ -549,7 +586,7 @@ def _setup_system(options, *, run=subprocess.run, which=None, ask=input, platfor
 
     def do(step) -> tuple[bool, str]:
         return run_system_step(step, which=which, run=run, house_font=(finders or {}).get("house_font"),
-                               clamav=(finders or {}).get("clamav"))
+                               clamav=(finders or {}).get("clamav"), clamd=(finders or {}).get("clamd"))
 
     def installed_anyway(step) -> bool:
         if not installs_package(step):
@@ -558,24 +595,33 @@ def _setup_system(options, *, run=subprocess.run, which=None, ask=input, platfor
         return step.dep in found and package_is_in(found[step.dep])
 
     failed_deps: set[str] = set()
+    optional_left: set[str] = set()
     not_done: list[str] = []
     for step in steps:
         if step.dep in failed_deps:
             _say(f"-> {step.title}: not done ({LABELS[step.dep]} did not install)")
             not_done.append(step.title)
             continue
+        if step.optional and step.dep in optional_left:
+            _say(f"-> {step.title}: left for later (an earlier step it needs did not finish)")
+            continue
         _say(f"-> {step.title}")
         ok, detail = False, ""
-        for attempt in range(1, _SYSTEM_ATTEMPTS + 1):
+        attempts = _step_attempts(step)
+        for attempt in range(1, attempts + 1):
             ok, detail = do(step)
             if not ok and installed_anyway(step):
                 _say(f"   installed, though the installer answered {detail.split(':', 1)[0]}")
                 ok = True
-            if ok or attempt == _SYSTEM_ATTEMPTS:
+            if ok or attempt == attempts:
                 break
             _say(f"   failed ({detail.split(':', 1)[0]}); trying again in {_SYSTEM_RETRY_WAIT_S:.0f} s"
-                 f" (attempt {attempt + 1} of {_SYSTEM_ATTEMPTS})")
+                 f" (attempt {attempt + 1} of {attempts})")
             sleep(_SYSTEM_RETRY_WAIT_S)
+        if not ok and step.optional:
+            _say(f"   {_optional_note(detail)}")
+            optional_left.add(step.dep)
+            continue
         if not ok:
             _say(f"   FAILED after {count_noun(_SYSTEM_ATTEMPTS, 'attempt')}: {detail}")
             not_done.append(step.title)

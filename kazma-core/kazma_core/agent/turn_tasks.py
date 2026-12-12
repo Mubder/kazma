@@ -22,7 +22,7 @@ from typing import Any
 
 from kazma_core.agent.turn_identity import running_uid
 
-__all__ = ["KEY", "ended_notice", "ended_this_turn", "live_this_turn", "with_ended", "with_live"]
+__all__ = ["KEY", "ended_notice", "ended_this_turn", "live_this_turn", "unread_notice", "with_ended", "with_live"]
 
 #: The state key (``SupervisorState.turn_tasks``).
 KEY = "turn_tasks"
@@ -85,6 +85,9 @@ def ended_notice(ended: dict[str, Any], user_text: str) -> str:
     def _counted(key: str, n: int, **kw: Any) -> str:
         return in_their_language(user_text, t_plural(key, n, "en", **kw), t_plural(key, n, "ar", **kw))
 
+    if ended.get("kind") == "unread":
+        # The task had ended already; what it never read is all there is to say.
+        return " ".join([unread_notice(int(ended.get("unread") or 0), user_text), _both("task.ended_answer_below")])
     parts = [_both("task.ended_no_turn")]
     total = int(ended.get("total") or 0)
     if total > 0:
@@ -94,3 +97,16 @@ def ended_notice(ended: dict[str, Any], user_text: str) -> str:
         parts.append(_counted("task.ended_unread", unread))
     parts.append(_both("task.ended_answer_below"))
     return " ".join(parts)
+
+
+def unread_notice(unread: int, user_text: str) -> str:
+    """The line that says how many messages the person added as their task
+    ended were never read, in their language and plural form (catalog
+    ``task.unread_steers``). Counts only: their messages are above it in the
+    chat."""
+    from kazma_core.language_lock import in_their_language
+
+    from kazma_ui.i18n import t_plural
+
+    n = int(unread or 0)
+    return in_their_language(user_text, t_plural("task.unread_steers", n, "en"), t_plural("task.unread_steers", n, "ar"))

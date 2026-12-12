@@ -27,7 +27,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import subprocess
 from pathlib import Path
 
 __all__ = ["build_env_context", "detect_branch", "detect_repo_slug"]
@@ -136,18 +135,14 @@ def _git(command: str, root: Path) -> str | None:
     import shlex
 
     try:
-        from kazma_core.security.child_env import tool_child_env
+        # git's hardened read (safety/git_read): the workspace may be one
+        # Kazma's Low-integrity tools wrote.
+        from kazma_core.safety.git_read import run_read
 
-        res = subprocess.run(
-            shlex.split(command),
-            cwd=str(root),
-            env=tool_child_env(),
-            capture_output=True,
-            text=True,
-            timeout=4,
-        )
-        if res.returncode == 0:
-            return res.stdout.strip() or None
+        argv = shlex.split(command)
+        code, out, _err = run_read(argv[1:] if argv[:1] == ["git"] else argv, str(root), timeout=4)
+        if code == 0:
+            return out.strip() or None
     except Exception as exc:  # pragma: no cover - defensive
         logger.debug("[env_context] git %r failed in %s: %s", command, root, exc)
     return None

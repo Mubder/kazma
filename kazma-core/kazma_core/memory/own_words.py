@@ -1571,7 +1571,7 @@ _WROTE_END_RE = re.compile(r"(?:wrote|writes)[ \t]{0,3}+:[ \t]{0,8}+$|كتبت?[
                            re.MULTILINE | re.IGNORECASE)
 
 
-def last_words(text: str | None) -> str:
+def last_words(text: str | None, *, longer_than: int = _SCAN_MAX) -> str:
     """The user's own words at the end of a message longer than the part
     :func:`own_words` reads: its last paragraph (after the last blank line),
     or its last ``_TAIL_MAX`` characters from a sentence's start when that
@@ -1585,9 +1585,13 @@ def last_words(text: str | None) -> str:
     over a fact they stated, Kazma's reading where they gave none
     (``clause_subject.names_no_one_else``; rule D of the second security
     review of F1, 2026-11-18). The checks before the end are searches in C,
-    so a long message costs its length once."""
+    so a long message costs its length once.
+
+    *longer_than*: the length past which a message's end is read (by
+    default the part :func:`own_words` reads; the deep pass reads less,
+    ``belief_extractor.deep_pass_question``, 2026-12)."""
     body = _message_body(text)
-    if len(body) <= _SCAN_MAX:
+    if len(body) <= longer_than:
         return ""
     para = body.rfind("\n\n")
     start = para + 2 if para >= 0 and len(body) - (para + 2) <= _SCAN_MAX else _sentence_start(

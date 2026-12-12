@@ -107,16 +107,20 @@ class DiscordBusAdapter(BusAdapter):
         channel)."""
         from kazma_gateway import outbound_flags
 
+        from kazma_core.observability.send_retry import failure_kind, send_async
+
         payload = outbound_flags.discord(_mention_safe(payload))
         try:
             http = await self._ensure_http()
-            resp = await http.post(f"/channels/{self._channel_id}/messages", json=payload)
+            # A short drop is tried again (send_retry, live 11 Dec).
+            resp = await send_async(lambda: http.post(f"/channels/{self._channel_id}/messages", json=payload),
+                                    what="Discord message")
             if resp.status_code >= 400:
                 logger.warning("[DiscordBus] sendMessage %d: %s", resp.status_code, resp.text[:200])
                 return None
             return resp.json()
         except Exception as exc:
-            logger.warning("[DiscordBus] sendMessage failed: %s", exc)
+            logger.warning("[DiscordBus] sendMessage failed: %s", failure_kind(exc))
             return None
 
     async def _patch_message(self, message_id: str, payload: dict[str, Any]) -> bool:

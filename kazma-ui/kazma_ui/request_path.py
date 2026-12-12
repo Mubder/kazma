@@ -15,6 +15,13 @@ matches (Starlette's own ``get_route_path``: ``scope["path"]`` without the
 (:class:`AmbiguousPathGuard`, and the sign-in gate itself): no route has one,
 and a path that holds one reads differently to every layer that parses it.
 ``tests/test_gates_judge_the_routed_path.py`` holds the three gates to it.
+
+:func:`method_not_served` is the router's other answer, asked the same way
+(2026-12): a path a route serves with another method only. The router
+answers it 405 and runs no handler, for every role; the role check used to
+answer first, so a member's GET on an install route that takes POST was
+"Forbidden for your role" where an admin's was 405. The role check now
+leaves that answer to the router (``auth``).
 """
 
 from __future__ import annotations
@@ -27,7 +34,10 @@ from starlette._utils import get_route_path
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["AmbiguousPathGuard", "ambiguous_path_response", "judged_path", "path_is_ambiguous"]
+__all__ = [
+    "AmbiguousPathGuard", "ambiguous_path_response", "judged_path", "method_not_served",
+    "path_is_ambiguous",
+]
 
 #: Characters a decoded path never holds: each ends the path when the URL is
 #: read again (query, fragment).
@@ -43,6 +53,29 @@ def judged_path(conn: Any) -> str:
     """The path the router matches for *conn* (a request, a websocket or a
     scope): never ``request.url.path``, which stops at a decoded ``?``/``#``."""
     return get_route_path(_scope_of(conn)) or "/"
+
+
+def method_not_served(conn: Any) -> bool:
+    """True when the app's router answers *conn* 405: a route serves its
+    path, none with its method (Starlette's own matching: no route matches
+    fully, one matches the path). The router then runs no handler. False
+    for a path no route serves, and for one a mount takes whole.
+
+    Asked of the routes the request will meet: the app's own router, the
+    scope it carries. Reads nothing but memory."""
+    from starlette.routing import Match
+
+    scope = _scope_of(conn)
+    if scope.get("type") != "http":
+        return False
+    router = getattr(scope.get("app"), "router", None)
+    path_served = False
+    for route in getattr(router, "routes", None) or ():
+        match, _child = route.matches(scope)
+        if match is Match.FULL:
+            return False
+        path_served = path_served or match is Match.PARTIAL
+    return path_served
 
 
 def path_is_ambiguous(conn: Any) -> bool:

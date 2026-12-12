@@ -43,8 +43,36 @@ CREATE INDEX IF NOT EXISTS idx_tool_effects_thread ON tool_effects(thread_id);
 """
 
 
+#: Why an effect is uncertain, as the person is told it
+#: (``agent.unknown_outcome``): ``withheld`` -- not dispatched at all, nothing
+#: was done; the others -- dispatched, outcome unknown.
+OUTCOME_KINDS = frozenset({
+    "withheld", "replay", "recorded", "dispatch", "receipt", "reported", "timeout",
+})
+
+
 class EffectUncertain(RuntimeError):
-    """An effect cannot be safely dispatched or repeated."""
+    """An effect cannot be safely dispatched or repeated.
+
+    *kind* is why (:data:`OUTCOME_KINDS`); :meth:`for_call` names the call,
+    so whoever ends the turn on it can tell the person what was tried
+    (``agent.unknown_outcome.unknown_outcome_answer``, 2026-12)."""
+
+    def __init__(self, message: str = "", *, kind: str = "dispatch", reason: str | None = None) -> None:
+        super().__init__(message)
+        self.kind = kind if kind in OUTCOME_KINDS else "dispatch"
+        #: The tool's own safe error line (``tool_safe_reason``), never an
+        #: exception's text.
+        self.reason = " ".join(str(reason or "").split())[:300]
+        self.tool = ""
+        self.arguments: dict[str, Any] = {}
+
+    def for_call(self, tool: str, arguments: Any) -> EffectUncertain:
+        """This exception, naming the call it is about (kept when already named)."""
+        if not self.tool:
+            self.tool = str(tool or "")
+            self.arguments = dict(arguments) if isinstance(arguments, dict) else {}
+        return self
 
 
 def unknown_effect_note(kind: str, *, reason: str | None = None) -> str:
@@ -127,7 +155,7 @@ def _effect_identity(state: dict[str, Any], call: dict[str, Any]) -> str:
         return ""
     call_id = str(call.get("id") or "")
     if not call_id:
-        raise EffectUncertain("The effect has no tool-call identity; dispatch was withheld.")
+        raise EffectUncertain("The effect has no tool-call identity; dispatch was withheld.", kind="withheld")
     parts = [space_of_state(state), thread, scope,
              int(state.get("iteration") or 0), call_id, str(call.get("name") or "")]
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
@@ -207,13 +235,14 @@ class _EffectJournal:
                 ).fetchone()
                 if row is None or row[0] != request_hash:
                     raise EffectUncertain(
-                        "The tool-call identity is bound to a different request; dispatch was withheld."
+                        "The tool-call identity is bound to a different request; dispatch was withheld.",
+                        kind="withheld",
                     )
                 if row[1] != "completed" or row[2] is None:
-                    raise EffectUncertain(unknown_effect_note("replay"))
+                    raise EffectUncertain(unknown_effect_note("replay"), kind="replay")
                 result = json.loads(row[2])
                 if not isinstance(result, dict):
-                    raise EffectUncertain("The saved effect result is invalid; dispatch was withheld.")
+                    raise EffectUncertain("The saved effect result is invalid; dispatch was withheld.", kind="recorded")
                 return result
 
     def finish(self, effect_id: str, result: dict[str, Any]) -> None:
@@ -227,7 +256,8 @@ class _EffectJournal:
                 )
                 if cur.rowcount != 1:
                     raise EffectUncertain(
-                        "The effect result could not be committed; verify its target before retrying."
+                        "The effect result could not be committed; verify its target before retrying.",
+                        kind="receipt",
                     )
 
     def release_known(self, effect_id: str) -> bool:
@@ -350,7 +380,10 @@ async def execute_effect(
     read_only = is_read_only(name)
     if read_only:
         return await executor.execute(name, arguments)
-    identity = _effect_identity(state, call)
+    try:
+        identity = _effect_identity(state, call)
+    except EffectUncertain as exc:
+        raise exc.for_call(name, arguments)
     if not identity:
         result = await executor.execute(name, arguments)
         _note_host_change(name)
@@ -374,16 +407,17 @@ async def execute_effect(
             str(state.get("thread_id") or ""), name,
             turn_id=turn_id, space=space_of_state(state),
         )
-    except EffectUncertain:
-        raise
+    except EffectUncertain as exc:
+        raise exc.for_call(name, arguments)
     except (sqlite3.Error, OSError, TypeError, ValueError, OverflowError) as exc:
-        raise EffectUncertain("The effect receipt is unavailable; dispatch was withheld.") from exc
+        raise EffectUncertain("The effect receipt is unavailable; dispatch was withheld.",
+                              kind="withheld").for_call(name, arguments) from exc
     if cached is not None:
         logger.info("[effects] using recorded result tool=%s effect=%s", name, identity[:12])
         if cached.get("effect_uncertain"):
             raise EffectUncertain(unknown_effect_note(
                 "recorded", reason=tool_safe_reason(cached),
-            ))
+            ), kind="recorded", reason=tool_safe_reason(cached)).for_call(name, arguments)
         return cached
     # Exceptions, cancellation and process death deliberately leave 'started'.
     try:
@@ -391,16 +425,18 @@ async def execute_effect(
     except Exception:
         # The tool raised after admission. The receipt stays 'started'. The
         # note does not carry the exception's text.
-        raise EffectUncertain(unknown_effect_note("dispatch")) from None
+        raise EffectUncertain(unknown_effect_note("dispatch"), kind="dispatch").for_call(name, arguments) from None
     _note_host_change(name)
     try:
         await asyncio.to_thread(journal.finish, identity, result)
+    except EffectUncertain as exc:
+        raise exc.for_call(name, arguments) from None
     except (sqlite3.Error, OSError, TypeError, ValueError, OverflowError):
-        raise EffectUncertain(unknown_effect_note("receipt")) from None
+        raise EffectUncertain(unknown_effect_note("receipt"), kind="receipt").for_call(name, arguments) from None
     if result.get("effect_uncertain"):
         raise EffectUncertain(unknown_effect_note(
             "reported", reason=tool_safe_reason(result),
-        )) from None
+        ), kind="reported", reason=tool_safe_reason(result)).for_call(name, arguments) from None
     return result
 
 

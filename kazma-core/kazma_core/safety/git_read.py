@@ -36,12 +36,15 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "FILTER_KEYS",
+    "HOOK_EVENTS",
     "NO_DIFF_PROGRAMS",
     "NO_PROGRAM_KEYS",
     "NO_SUBMODULE_TREES",
     "PROGRAM_ENV",
     "READ_CONFIG",
     "READ_GLOBALS",
+    "hook_events_off",
+    "no_hook_settings",
     "no_hooks_dir",
     "read_argv",
     "read_config_env",
@@ -99,6 +102,20 @@ NO_SUBMODULE_TREES = ("--ignore-submodules=dirty",)
 FILTER_KEYS = ("config", "--null", "--name-only", "--get-regexp",
                r"^filter\..*\.(clean|smudge|process|required)$")
 _DIFF_SUBCOMMANDS = frozenset({"diff", "show", "log"})
+#: Every hook event git documents (githooks(5)). ``hook.<event>.enabled=false``
+#: switches off every hook of an event, the ones a configuration names
+#: (``hook.<name>.command`` with ``hook.<name>.event``, git 2.5x) included:
+#: an empty ``core.hooksPath`` and ``--no-verify`` stop only the hooks
+#: folder's (2 Dec 2026: a post-commit named in ``.git/config`` ran past
+#: both). ``tests/test_low_integrity_gates.py`` holds it to git's own list.
+HOOK_EVENTS = (
+    "applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
+    "prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge",
+    "pre-push", "pre-receive", "update", "proc-receive", "post-receive", "post-update",
+    "reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite", "sendemail-validate",
+    "fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist", "p4-post-changelist",
+    "p4-pre-submit", "post-index-change",
+)
 #: Environment a parent may set that names a program for git to run.
 PROGRAM_ENV = ("GIT_EXTERNAL_DIFF", "GIT_PAGER", "PAGER", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR")
 
@@ -117,6 +134,23 @@ def no_hooks_dir() -> str:
         # per test process (2026-11-14: 63 in the temp folder).
         atexit.register(_remove_no_hooks_dir, _NO_HOOKS_DIR)
     return _NO_HOOKS_DIR
+
+
+def hook_events_off() -> list[tuple[str, str]]:
+    """``(key, value)`` settings that switch off every event of
+    :data:`HOOK_EVENTS` (``hook.<event>.enabled=false``): no hook a
+    configuration names runs. The one list: a shell child's git
+    (``post_hitl.restricted_child_env``, beside its null-device hooks path)
+    and :func:`no_hook_settings` take it here."""
+    return [(f"hook.{event}.enabled", "false") for event in HOOK_EVENTS]
+
+
+def no_hook_settings() -> list[tuple[str, str]]:
+    """``(key, value)`` settings under which git runs no hook at all: the
+    empty hooks folder, and each event of :data:`HOOK_EVENTS` switched off
+    (a hook a configuration names). A command that makes a commit also
+    takes ``--no-verify``."""
+    return [("core.hooksPath", no_hooks_dir()), *hook_events_off()]
 
 
 def _remove_no_hooks_dir(path: str) -> None:

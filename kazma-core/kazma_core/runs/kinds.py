@@ -99,6 +99,13 @@ KINDS: dict[str, KindSpec] = {spec.kind: spec for spec in (
         source="task_ledgers.db (durable runtime task plans, step states, waits, and budget spend)",
         tables=("task_ledgers",),
         read_only=True,
+        # The owner is the turn that drives the task (agent/task_liveness.py),
+        # known at once in this process: no heartbeat to wait out. A task
+        # with none is left over, and shown so at once (2026-12).
+        dead_after_s=0.0,
+        dead_key="runs.dead.chat_task",
+        announced_by={"dead": "the chat's next message: its turn ends the task and tells its person "
+                              "(agent/task_liveness.py)"},
     ),
     KindSpec(
         kind="maintenance",

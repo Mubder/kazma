@@ -262,13 +262,19 @@ async def test_worker_ends_uncertain_turn_and_respond_does_not_synthesize(monkey
     out = await tool_worker_node(state, tool_executor=executor, tracer=Mock(), hitl_config=None)
     assert out["turn_failed"] is True
     assert out["next_node"] == NodeName.RESPOND
-    assert "reconciliation" in out["error_message"]
+    # The person is told plainly (agent.unknown_outcome, 2026-12); the record
+    # keeps the note: reconciliation, must not be repeated.
+    from kazma_ui.i18n import t
+
+    assert t("task.unknown_outcome.cause.receipt", "en") in out["error_message"]
+    record = " ".join(str(m.get("content") or "") for m in out["messages"] if m.get("role") == "tool")
+    assert "reconciliation" in record and "must not be repeated" in record
     llm = Mock(chat=AsyncMock(), chat_stream=AsyncMock())
     response = await respond_node({**state, **out}, llm=llm)
     llm.chat.assert_not_called()
     llm.chat_stream.assert_not_called()
     assert response["messages"][-1]["content"] == out["error_message"]
-    assert "must not be repeated" in response["messages"][-1]["content"]
+    assert t("task.unknown_outcome.unknown", "en") in response["messages"][-1]["content"]
 
 
 def test_receipts_require_full_durability(tmp_path):
@@ -335,8 +341,12 @@ async def test_mutator_timeout_surfaces_unknown_effect_and_prevents_replay(monke
     assert out["turn_failed"] and out["next_node"] == NodeName.RESPOND
     llm = Mock(chat=AsyncMock())
     final = await respond_node({**state, **out}, llm=llm)
-    assert "effects are unknown" in final["messages"][-1]["content"]
-    assert "must not be repeated" in final["messages"][-1]["content"]
+    from kazma_ui.i18n import t
+
+    assert t("task.unknown_outcome.cause.timeout", "en") in final["messages"][-1]["content"]
+    assert t("task.unknown_outcome.unknown", "en") in final["messages"][-1]["content"]
+    record = " ".join(str(m.get("content") or "") for m in out["messages"] if m.get("role") == "tool")
+    assert "effects are unknown" in record and "must not be repeated" in record
     llm.chat.assert_not_called()
     with pytest.raises(EffectUncertain, match="effects are unknown"):
         await execute_effect(executor, state, call, call["arguments"])

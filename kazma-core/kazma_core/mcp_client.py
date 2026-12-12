@@ -366,8 +366,13 @@ class MCPClient:
 
         try:
             # Off the event loop: starting a process blocks (AGENTS.md §23).
+            from kazma_core.security.low_integrity import low_command
             from kazma_core.security.process_budget import start_process_async
 
+            # At Low integrity for a server started from a folder Kazma's Low
+            # tools can write, as the manager starts it.
+            command = await asyncio.to_thread(low_command, command, tool="mcp_test", cwd=cfg.working_dir,
+                                              env=env, home=True, only_from_low_folders=True)
             self._process, self._process_tree = await start_process_async(
                 command, cwd=cfg.working_dir, env=env,
             )

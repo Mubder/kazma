@@ -49,6 +49,9 @@ MARKERS = (
     "KAZMA_GUARD_BOOT_FILE", "KAZMA_GUARD_BOOT_STATUS", "KAZMA_GUARD_PAGES_FILE",
     "KAZMA_GUARD_BROKER_REQUEST_FILE",
     "_boot_status_path", "_pages_path", "_deps_record_path",
+    # the deploy's record: the deploy, its record writer and the server's
+    # drift check read and replace it from three processes (2026-12-12)
+    "install_deploy.json", "INSTALL_DEPLOY_RECORD", "DEPLOY_RECORD",
 )
 #: The readers themselves, which may open the file.
 READERS = {"read_shared_text", "_read_shared_text"}

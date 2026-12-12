@@ -20,6 +20,18 @@ press. Plan and evidence: `docs/plans/RUN_SUPERVISION_PLAN.md`; guide:
   with why, and each adapter maps every native status, read from the kind's
   own enum or the status words its module writes. A new store holding a
   "running" status needs a kind or a reason.
+- **A run shown running says whether its owner lives** (2026-12). A chat
+  task whose turn was gone (a restart the start pass did not continue, a
+  crash, a cut-off turn) was listed "Running" until the chat's next message
+  ended it. The chat-task adapter now asks `task_liveness.task_is_driven`
+  (`owner_alive`); the kind's `dead_after_s` is 0 (the owner is known at
+  once, no heartbeat), its `dead_key` words it "Left over: no turn is running
+  it; the chat's next message ends it" in EN and AR (`text.state_word`, on
+  the page, in `/runs` and to the agent's tools), and `announced_by` keeps it
+  quiet: that next message tells its person. Gate:
+  `tests/test_leftover_task_shown.py` -- every kind in `KINDS` whose adapter
+  can say `RunState.RUNNING` passes `owner_alive` on each running record, or
+  is declared with why; the shipped adapter and a planted kind as controls.
 - **Judged by progress** (`contract.judge`, pure): dead (owner gone past
   `dead_after_s`), stalled (alive, no meaningful progress past
   `stall_after_s`), slow, failed. Waiting on a human is never stalled. A

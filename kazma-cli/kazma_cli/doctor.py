@@ -320,12 +320,16 @@ def _system_rows(states=None) -> list[tuple[str, str]]:
 
     out: list[tuple[str, str]] = []
     for state in states if states is not None else check_all(pgs.detect_platform()):
-        if state.ok:
-            out.append(_line(OK, f"{LABELS[state.name]}: {state.detail}"))
-        elif state.ok is None:
-            out.append(_line(WARN, f"{LABELS[state.name]}: {state.detail}"))
-        else:
+        if state.ok is False:
             out.append(_line(WARN, f"{LABELS[state.name]}: {state.detail}", "install: kazma setup system"))
+        elif state.missing:
+            # It works, with something setup still sets up: ClamAV without its
+            # daemon scans every upload the slow way.
+            out.append(_line(WARN, f"{LABELS[state.name]}: {state.detail}", "finish it: kazma setup system"))
+        elif state.ok:
+            out.append(_line(OK, f"{LABELS[state.name]}: {state.detail}"))
+        else:
+            out.append(_line(WARN, f"{LABELS[state.name]}: {state.detail}"))
     return out
 
 

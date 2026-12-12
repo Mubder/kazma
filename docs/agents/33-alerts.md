@@ -252,6 +252,26 @@ also emailed to the recipient told. Unpairing removes `install_settings`;
 forgetting removes the install's incidents, their notes and its Cloudflare
 notices.
 
+**A short drop is tried again; a lost alert is said (2026-12-11).** Live,
+three drops of a few seconds lost an alert and a start card. Every sender on
+the alert and lifecycle paths -- the direct Telegram send
+(`ops_alerts._send_telegram`: the alerts bot, Kazma's chat bot, the alerts
+group) and each chat app's bus adapter (the methods its `send` uses) --
+makes its request through `observability/send_retry.py` (`send_sync`,
+`send_async`): one copy of the decision. Only a request that never reached
+the platform is tried again (no name lookup, refused, no connection, TLS,
+HTTP 429/502/503/504), at most three tries, 2 s and 5 s apart (a 429's
+`retry_after` up to 30 s); a timeout or reset after the request left is
+never sent twice (§30 G). A failure is logged by its kind
+(`failure_kind`: "name lookup", "timeout", "HTTP 403"), never the
+exception's text, which carries the bot's URL. A chosen route that was
+tried and failed is a failed delivery (the alerts group alone counted as
+"routed nowhere"), and an alert no route took is posted to the bell
+(`undelivered:<key>`, read by the open problems) until the same alert is
+delivered (`ops_alerts._say_lost`). Gate:
+`tests/test_alert_sends_retry_a_short_drop.py` (the senders enumerated from
+the bus adapters' source; the old senders as the negative control).
+
 **An alert reaches someone, or says it did not (2026-10-02).**
 - An alert raised in a worker thread is delivered ON the server's loop
   (`ops_alerts.bind_server_loop`, bound at the top of `_on_startup` and

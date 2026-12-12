@@ -261,6 +261,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "setup.try_2": {"en": "Remind me tomorrow at 9 to call the bank.", "ar": "أريد تذكيرًا غدًا الساعة 9 بالاتصال بالبنك."},
     "setup.try_3": {"en": "Summarize this page: https://kazma.ai", "ar": "أريد ملخّصًا لهذه الصفحة: https://kazma.ai"},
     # Where the guide is opened again (Settings, the page search).
+    # A command on an install whose data is in PostgreSQL, run where the
+    # database address is not set (kazma_cli/store_reach.py).
+    "setup.cli_no_database": {
+        "en": "This install keeps its data in PostgreSQL, but KAZMA_DATABASE_URL is not set for this command, "
+              "so it would read an empty local store and treat Spaces as off. Nothing was done. Run it where the "
+              "install's .env is read, or set KAZMA_DATABASE_URL (kazma setup postgres writes it); if this install "
+              "went back to SQLite on purpose, set KAZMA_DB_BACKEND=sqlite.",
+        "ar": "يحفظ هذا التثبيت بياناته في PostgreSQL، لكن KAZMA_DATABASE_URL غير مضبوط لهذا الأمر، فكان "
+              "سيقرأ مخزنًا محليًا فارغًا ويعدّ المساحات متوقفة. لم يُنفَّذ شيء. شغّله حيث يُقرأ ملف .env الخاص "
+              "بالتثبيت، أو اضبط KAZMA_DATABASE_URL (يكتبه الأمر kazma setup postgres)؛ وإن عاد هذا التثبيت إلى "
+              "SQLite عن قصد، فاضبط KAZMA_DB_BACKEND=sqlite.",
+    },
     "setup.reopen": {"en": "Setup guide", "ar": "دليل الإعداد"},
     "setup.reopen_hint": {
         "en": "Choose or change Kazma's model, step by step.",
