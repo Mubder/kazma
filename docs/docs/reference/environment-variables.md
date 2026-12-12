@@ -161,7 +161,7 @@ curl -s https://your.domain/api/auth/status
 |----------|---------|----------------|---------|
 | `KAZMA_DATABASE_URL` | unset (SQLite) | Multi-replica **Yes** | Postgres DSN → dual-backend stores + LangGraph checkpointer. |
 | `DATABASE_URL` | unset | Alt | Accepted by migrate script as alias. |
-| `KAZMA_DB_BACKEND` | auto | Optional | Force `postgres` / `sqlite`. |
+| `KAZMA_DB_BACKEND` | auto | Optional | Force `postgres` / `sqlite`. On an install `kazma setup postgres` set up, a process with no `KAZMA_DATABASE_URL` stops before it reads anything unless this is `sqlite` (the install went back to SQLite on purpose). |
 | `KAZMA_DB_CONTAINER` | `kazma-db` | Migration | Docker container name for `pg_dump` / `pg_restore` discovery during `kazma migrate`. See [Migration](../ops/migration). |
 | `KAZMA_DB_INTERNAL_PORT` | `5432` | Migration | Container-internal Postgres port when `pg_dump` / `pg_restore` run via `docker exec` (the host's forwarded port is unreachable from inside the container). |
 | `KAZMA_DOCKER_BIN` | unset | Optional | Absolute path of the `docker` CLI. Kazma looks for it here, then on `PATH`, then in Docker's standard install folders (e.g. `C:\Program Files\Docker\Docker\resources\bin`). Needed only when docker lives somewhere else: the Postgres dump (`pg_dump` via `docker exec`), the `python_exec` Docker jail and the document worker broker (`documents/worker_broker.py`, which the broker image points at its CLI with this variable) all use it. A Docker Desktop update that drops its folder from `PATH` no longer stops backups (2026-09-25). |

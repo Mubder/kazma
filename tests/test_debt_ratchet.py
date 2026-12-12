@@ -90,7 +90,7 @@ BASELINE = {
     # except Exception / except BaseException / bare except, any body.
     # 3289 since 2026-12-09: stage 6 removed the progress sender's handlers.
     # 3287 since 2026-12-10: the swarm bus asks standing_approval (one try).
-    "blind_except": 3286,
+    "blind_except": 3285,
     # ...whose body is only `pass` (or a docstring): the error vanishes.
     # 364 since 2026-12-09: the progress sender and the YOLO slide are gone.
     # 363 since 2026-12-10: the swarm bus's silent YOLO check is gone.

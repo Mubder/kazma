@@ -214,6 +214,18 @@ _PER_STEP_PATTERN_TYPES = (
 #: How long past its budget the watchdog lets a task run before it stops it.
 WATCHDOG_MARGIN_S = 30.0
 
+#: The watchdog's clock: steady, so a wall clock set forward (a time sync, a
+#: machine woken from sleep) never ends running work early. The wall clock
+#: says only how long a task had run when this process first saw it.
+_steady_clock = time.monotonic
+
+
+def _wall_elapsed(started_iso: str) -> float:
+    """Seconds since the wall-clock stamp *started_iso*, never below 0 (a
+    clock set back since)."""
+    started = datetime.fromisoformat(started_iso.replace("Z", "+00:00"))
+    return max(0.0, (datetime.now(UTC) - started).total_seconds())
+
 
 def task_budget(task: Any) -> tuple[float, int] | None:
     """A running task's time budget: (seconds per step, steps), or None for
@@ -270,6 +282,9 @@ class SwarmEngine:
         # CancelledError path to record it once the work has stopped.
         self._runs: dict[str, asyncio.Task] = {}
         self._interrupts: dict[str, tuple[str, str, str]] = {}
+        # When each running task started on the steady clock, with the
+        # wall-clock stamp it was taken for (a resume stamps a new start).
+        self._steady_starts: dict[str, tuple[str, float]] = {}
         # Each run's effect tracker (SW-E04): the tools that change things it
         # invoked, recorded with any interruption.
         self._effects: dict[str, Any] = {}
@@ -1057,6 +1072,8 @@ class SwarmEngine:
             return self._store_refused(task, NoSpaceBound(
                 f"swarm task {task.id}: no space is bound to what dispatched it"))
         self._active_tasks[task.id] = task  # track in-flight
+        with contextlib.suppress(TypeError, ValueError):  # the watchdog says it
+            self._steady_start(task.id, task.started_at)
 
         # A space's share of the slots (Spaces S2-08): one space's tasks never
         # take them all, so another space's task is never refused for them;
@@ -1212,6 +1229,8 @@ class SwarmEngine:
         lifetime is its checkpoint timeout, or none, before and after a
         restart alike (SW-E05)."""
         reaped = 0
+        for gone in self._steady_starts.keys() - self._active_tasks.keys():
+            self._steady_starts.pop(gone, None)
         for tid, t in list(self._active_tasks.items()):
             # A task whose ending is already recorded is not running. Reaping
             # it wrote a timeout over that ending while the write was in flight.
@@ -1227,10 +1246,8 @@ class SwarmEngine:
             if not started_iso:
                 continue
             try:
-                from datetime import datetime, timezone
-                dt = datetime.fromisoformat(started_iso.replace("Z", "+00:00"))
-                elapsed = (datetime.now(timezone.utc) - dt).total_seconds()
-            except Exception as exc:
+                elapsed = _steady_clock() - self._steady_start(tid, started_iso)
+            except (TypeError, ValueError) as exc:
                 logger.warning("[SwarmEngine] cannot read the start time of task %s: %s", tid, exc)
                 continue
             if elapsed <= timeout * step_budget + WATCHDOG_MARGIN_S:
@@ -1255,6 +1272,19 @@ class SwarmEngine:
                 )
             reaped += 1
         return reaped
+
+    def _steady_start(self, task_id: str, started_iso: str | None) -> float:
+        """When *task_id* started on the steady clock. Taken once per
+        wall-clock start stamp: from the stamp's age at that moment, so a task
+        this process did not start (a restart, another path) keeps the time it
+        had run; a wall clock moved after that changes nothing."""
+        if not started_iso:
+            raise ValueError("the task has no start time")
+        known = self._steady_starts.get(task_id)
+        if known is None or known[0] != started_iso:
+            known = (started_iso, _steady_clock() - _wall_elapsed(started_iso))
+            self._steady_starts[task_id] = known
+        return known[1]
 
     async def reap_stale_tasks_async(self) -> int:
         """:meth:`reap_stale_tasks`, then wait (bounded) for the stopped runs
@@ -2606,6 +2636,8 @@ class SwarmEngine:
             # task carries, and with none they refuse and it ends failed.
             task.metadata = {**(task.metadata or {}), "tenant_id": space_of_task(task)}
         self._active_tasks[task.id] = task
+        with contextlib.suppress(TypeError, ValueError):  # the watchdog says it
+            self._steady_start(task.id, task.started_at)
         try:
             held = await self._admit_to_store(task, must_record=True)
         except asyncio.CancelledError:

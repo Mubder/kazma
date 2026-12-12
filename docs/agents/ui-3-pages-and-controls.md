@@ -117,6 +117,15 @@
   the shape rule; the route; per person with Spaces enforced),
   `tests/e2e/test_nav_menu_browser.py` (EN and AR, by the sidebar, reload,
   reset, a phone width).
+- **A page whose script did not load is loaded in full** (`modules/nav.js`,
+  2026-12-12). Soft navigation reached the X page while the server was
+  restarting: `x_studio.js` answered 502 and the markup was bound anyway,
+  so every field said "replyToId is not defined". `runPageScripts` now
+  throws at a page or shared script that did not load (Alpine is paused, so
+  nothing evaluates the markup) and the caller loads the page in full. Gate:
+  every script run's answer is read (`tests/test_soft_nav_page_scripts.py`);
+  `tests/e2e/test_soft_nav_script_fails_browser.py` with the old nav.js as
+  its control.
 - **A page reached by soft navigation has every script it includes**
   (`modules/nav.js`, 2026-10-03). A sidebar link swaps the page and runs its
   scripts; each is one of three kinds: the base shell's (`GLOBAL_LIB_PATHS`,

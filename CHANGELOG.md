@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Four small known bugs: a restored move, the swarm's clock, the X page, a command with no database (2026-12-12)
+
+- A file move whose files came back from a backup could be ended twice over: when the restored held file got the very number the held file had (Linux reuses a freed number, and the copy keeps its time), the file was given back to its old space beside the moved one. The file in place now says it was restored too (`spaces/file_moves._restored`); the CI flake in `test_file_move_crashes.py` is this.
+- The swarm watchdog ended running tasks early when the wall clock was set forward (a time sync, a machine woken from sleep). It now counts on a steady clock from when this process first saw each task.
+- A page reached by the sidebar whose script did not load (a server restarting answers 502) is loaded in full, never shown bound without its component: the X page said "replyToId is not defined" for every field once after a reload.
+- On an install whose data is in PostgreSQL, a command run where `KAZMA_DATABASE_URL` was not set read empty local stores and treated Spaces as off. Every entry point (`kazma`, `kazma-web`, `kazma-tui`, `serve.py`) now stops before it reads anything and says why, in English and Arabic; `setup`, `update`, `doctor`, `self-check` and `uninstall` still run.
+
 ## Memory recall: Arabic "and" and plurals meet the plain word (2026-12-11)
 
 - A memory's word written behind "و" or "ف" ("ودبي", "and Dubai") now holds the question's word, as "and Dubai" holds "Dubai" in English; a question's plural in "-ات" ("اشتراكات") meets the memory's singular. On the Arabic parallel set, Gulf 82.3 -> 82.9 %, MSA 77.9 -> 78.5 %; every locked score as before.

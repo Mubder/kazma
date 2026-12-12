@@ -58,6 +58,9 @@ def _bootstrap_bind_and_secret() -> str:
     from kazma_core.env_files import load_env_files
 
     load_env_files()
+    from kazma_ui.database_reach import stop_without_the_database
+
+    stop_without_the_database("serve")
     host = os.environ.get("KAZMA_HOST", "127.0.0.1").strip() or "127.0.0.1"
     existing = (os.environ.get("KAZMA_SECRET") or "").strip()
 

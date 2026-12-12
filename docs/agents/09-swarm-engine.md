@@ -105,9 +105,14 @@ compatibility. **All public API methods and constructors are unchanged.**
   order on a real engine (slot freed, then the ending written: the slots say
   nothing, the stored count says 7, live and after); a held ending write (the
   slot stays until it lands); a real seventh slot; every change of the table
-  told; a ledger with no slots said. The engine's own watchdog
-  still reads the wall clock (`reap_stale_tasks`): a step forward of more
-  than a task's budget would reap it early. A refusal before a
+  told; a ledger with no slots said. **The watchdog counts on a steady
+  clock** (2026-12-12): `reap_stale_tasks` ended running work early when the
+  wall clock was set forward. A task's start stamp now says only how long it
+  had run when this process first saw it (`_steady_start`, once per stamp: a
+  resume stamps anew); from there `_steady_clock` (`time.monotonic`) counts.
+  Gate: `tests/test_swarm_reaper_steady_clock.py` (a wall clock two hours
+  ahead reaps nothing; the watchdog reads no wall clock; the old read as its
+  control). A refusal before a
   RUNNING row (`_store_refused`, a share refusal, a duplicate, a stop during
   admission) still drops the slot at once: nothing of this run was stored as
   running.
