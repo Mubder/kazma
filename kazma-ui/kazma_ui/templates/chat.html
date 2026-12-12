@@ -165,7 +165,7 @@
       <div class="composer-chrome">
         {# Through 820 px only switches move into Add. Status, active
            restrictions and usage remain in the visible toolbar. #}
-        <div id="capacity-bar" class="capacity-bar" role="toolbar" aria-label="{{ t('chat.cap_toolbar') }}">
+        <div id="capacity-bar" class="capacity-bar" x-data role="toolbar" aria-label="{{ t('chat.cap_toolbar') }}">
           <section class="chat-sheet" id="chat-add-sheet" x-data x-cloak role="dialog" aria-modal="true"
                    aria-label="{{ t('chat.add_actions') }}" x-show="overlay === '#chat-add-sheet'">
             <div class="chat-sheet-title">
@@ -199,7 +199,7 @@
             </div>
             <div class="chat-mode-options" @click="if ($event.target.closest('button')) closeOverlay()"></div>
           </section>
-          <template x-data x-for="alert in chatFallbacks" :key="alert.id">
+          <template x-for="alert in chatFallbacks" :key="alert.id">
             <span class="chat-fallback" dir="auto" x-text="alert.title"></span>
           </template>
           <div id="active-modes" data-off="{{ t('chat.turn_off_mode') }}"></div>

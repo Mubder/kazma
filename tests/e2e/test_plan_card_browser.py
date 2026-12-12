@@ -395,7 +395,7 @@ def test_a_finished_plan_of_four_steps(harness: Harness, lang: str) -> None:
             assert page.locator(".task-plan-status.tone-success").count() == 4
             fold = page.locator(".plan-progress")
             assert fold.is_visible() and not fold.evaluate("el => el.open")
-            assert not fold.locator(".task-plan-step").first.is_visible()
+            fold.locator(".task-plan-step").first.wait_for(state="hidden")
             fold.locator("summary").first.click()
             assert fold.locator(".task-plan-step:visible").count() == 4
             page.locator(".inspect-turn").first.click()

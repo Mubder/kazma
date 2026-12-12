@@ -227,15 +227,16 @@ def test_inspection_follows_the_selected_header(harness: Harness, lang: str) -> 
             panel = page.locator("#task-details")
             content = page.locator("#details-body")
             first = page.locator(".inspect-turn").first
-            assert not panel.is_visible() and not content.text_content()
+            panel.wait_for(state="hidden")
+            assert not content.text_content()
             assert page.locator(".turn-memory").first.evaluate(
                 "el => !!el.parentElement.querySelector('.message-text ~ .turn-memory')")
             excerpt = page.locator(".turn-memory .memory-text").first
-            assert not excerpt.is_visible()
+            excerpt.wait_for(state="hidden")
             first.click()
             panel.wait_for()
             assert excerpt.text_content() in content.inner_text()
-            assert not page.locator("#details-latest").is_visible()
+            page.locator("#details-latest").wait_for(state="hidden")
             assert first.get_attribute("aria-pressed") == "true"
             handle = page.locator('[data-col="chat-details"]')
             width = panel.bounding_box()["width"]
@@ -259,7 +260,7 @@ def test_inspection_follows_the_selected_header(harness: Harness, lang: str) -> 
             assert not content.text_content()
             assert page.locator("#details-empty").is_visible()
             page.locator("#details-close").click()
-            assert not panel.is_visible()
+            panel.wait_for(state="hidden")
             assert errors == []
         finally:
             browser.close()
