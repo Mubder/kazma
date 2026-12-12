@@ -124,16 +124,18 @@
       <h2 id="spend-people-title" class="card-title">{{ t('dashboard.spend_people') }}</h2>
       <p class="card-sub">{{ t('dashboard.spend_people_hint') }}</p>
     </div>
-    <table class="data-table">
-      <thead>
-        <tr>
-          <th scope="col">{{ t('dashboard.spend_people_person') }}</th>
-          <th scope="col">{{ t('dashboard.spend_people_cost') }}</th>
-          <th scope="col">{{ t('dashboard.spend_people_calls') }}</th>
-        </tr>
-      </thead>
-      <tbody id="spend-people-rows"></tbody>
-    </table>
+    <div class="table-container">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th scope="col">{{ t('dashboard.spend_people_person') }}</th>
+            <th scope="col">{{ t('dashboard.spend_people_cost') }}</th>
+            <th scope="col">{{ t('dashboard.spend_people_calls') }}</th>
+          </tr>
+        </thead>
+        <tbody id="spend-people-rows"></tbody>
+      </table>
+    </div>
   </section>
 
   <!-- ── Charts Row ── -->
