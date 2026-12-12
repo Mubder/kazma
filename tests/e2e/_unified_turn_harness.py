@@ -698,6 +698,12 @@ _DATA_DIR_STORE_RESETS: tuple[tuple[str, str], ...] = (
     ("kazma_core.ide.service", "reset_ide_service"),
     ("kazma_core.ide.file_checkpoints", "reset_file_checkpoint_store"),
     ("kazma_core.division_runtime", "reset_division_runtime"),
+    # Kept for the whole process (2026-12-12): without these, every server
+    # in one pytest process recorded spend in ONE ledger, and CI's mobile
+    # tour saw earlier files' spend on its Dashboard. Each reconnects in the
+    # next server's data dir (tests/test_harness_releases_kept_connections.py).
+    ("kazma_core.observability.llm_ledger", "close_llm_ledger"),
+    ("kazma_core.swarm.memory.pipeline_logger", "close_pipeline_logger"),
 )
 
 #: Lazily built stores whose own reset builds a replacement: the global goes

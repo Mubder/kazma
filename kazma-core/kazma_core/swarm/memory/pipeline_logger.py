@@ -30,13 +30,16 @@ _conn: sqlite3.Connection | None = None
 _conn_lock = threading.Lock()
 
 
-def _get_conn(db_path: str = _DEFAULT_DB) -> sqlite3.Connection:
+def _get_conn(db_path: str | None = None) -> sqlite3.Connection:
+    """The process's pipeline-log connection, opened on first use, in the
+    data dir in force then (not at import; see ``close_pipeline_logger``)."""
     global _conn
     if _conn is not None:
         return _conn
     with _conn_lock:
         if _conn is not None:  # double-checked
             return _conn
+        db_path = db_path or str(_data_dir() / "pipeline_logs.db")
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         # check_same_thread=False: pipeline logging is invoked from worker
         # threads other than the connection's creator; the default would raise
@@ -84,7 +87,7 @@ class PipelineLogger:
     The Web UI reads from ``pipeline_logs`` table for real-time diagnostics.
     """
 
-    def __init__(self, db_path: str = _DEFAULT_DB) -> None:
+    def __init__(self, db_path: str | None = None) -> None:
         self._conn = _get_conn(db_path)
 
     def log_step(
