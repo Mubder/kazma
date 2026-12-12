@@ -77,8 +77,20 @@ def ago(seconds: float, lang: str = "en") -> str:
 
 def state_word(run: Run, lang: str = "en") -> str:
     if run.verdict == Verdict.DEAD:
-        return _w(_DEAD, lang)
+        spec = KINDS.get(run.kind)
+        said = _catalog(spec.dead_key, lang) if spec is not None and spec.dead_key else ""
+        return said or _w(_DEAD, lang)
     return _w(_STATE.get(run.state, _STATE[RunState.UNKNOWN]), lang)
+
+
+def _catalog(key: str, lang: str) -> str:
+    """*key* in *lang* from the UI's catalog; "" where the catalog is not
+    installed or has no such key."""
+    try:
+        from kazma_ui.i18n import TRANSLATIONS, t
+    except ImportError:
+        return ""
+    return t(key, lang) if key in TRANSLATIONS else ""
 
 
 def action_word(action: str, lang: str = "en") -> str:

@@ -69,6 +69,32 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "{n} messages you sent to it were never read; send them again if they still matter.",
         "ar": "لم تُقرأ {n} رسالة أرسلتها إليها؛ أعد إرسالها إن كانت ما زالت تهمّك.",
     },
+    # Read through t_plural: {n} is how many messages the person added as their
+    # task ended, which no turn read (agent/turn_tasks.unread_notice).
+    "task.unread_steers.zero": {
+        "en": "No message you sent as the task was ending went unread.",
+        "ar": "لم تبقَ رسالة أرسلتها والمهمة تنتهي دون قراءة.",
+    },
+    "task.unread_steers.one": {
+        "en": "{n} message you sent as the task was ending was not read; send it again if it still matters.",
+        "ar": "لم تُقرأ رسالة واحدة أرسلتها والمهمة تنتهي؛ أعد إرسالها إن كانت ما زالت تهمّك.",
+    },
+    "task.unread_steers.two": {
+        "en": "{n} messages you sent as the task was ending were not read; send them again if they still matter.",
+        "ar": "لم تُقرأ رسالتان أرسلتهما والمهمة تنتهي؛ أعد إرسالهما إن كانتا ما زالتا تهمّانك.",
+    },
+    "task.unread_steers.few": {
+        "en": "{n} messages you sent as the task was ending were not read; send them again if they still matter.",
+        "ar": "لم تُقرأ {n} رسائل أرسلتها والمهمة تنتهي؛ أعد إرسالها إن كانت ما زالت تهمّك.",
+    },
+    "task.unread_steers.many": {
+        "en": "{n} messages you sent as the task was ending were not read; send them again if they still matter.",
+        "ar": "لم تُقرأ {n} رسالةً أرسلتها والمهمة تنتهي؛ أعد إرسالها إن كانت ما زالت تهمّك.",
+    },
+    "task.unread_steers.other": {
+        "en": "{n} messages you sent as the task was ending were not read; send them again if they still matter.",
+        "ar": "لم تُقرأ {n} رسالة أرسلتها والمهمة تنتهي؛ أعد إرسالها إن كانت ما زالت تهمّك.",
+    },
     "task.ended_answer_below": {
         "en": "Your new message is answered below.",
         "ar": "رسالتك الجديدة مُجاب عنها أدناه.",

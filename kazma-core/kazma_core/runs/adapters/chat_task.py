@@ -4,6 +4,14 @@ Source of truth: ``task_ledgers.db`` (durable runtime task plans, step states,
 waits, and budget spend ``active_s`` / ``tokens`` / ``cost_usd``). Because the
 adapter reads directly from SQLite, progress on the Runs page survives a
 process restart.
+
+A record says ``running`` after the turn that ran its task is gone (a restart
+the start pass did not continue, a crash, a cut-off turn) until the chat's
+next message ends it (``agent/task_liveness.py``). Running work listed it as
+running all that while (2026-12). A running task's owner is the turn that
+drives it: ``owner_alive`` asks ``task_liveness.task_is_driven``, so one with
+no turn behind it is judged dead and shown as left over (``KINDS``'s
+``dead_key``), on the page, in ``/runs`` and to the agent's tools alike.
 """
 
 from __future__ import annotations
@@ -86,7 +94,9 @@ class _ChatTaskAdapter:
         else:
             tenant_filter = None
 
-        def _load() -> list[Any]:
+        def _load() -> list[tuple[Any, bool | None]]:
+            from kazma_core.agent.task_liveness import task_is_driven
+
             store = get_ledger_store()
             active = store.list_runtime_tasks(
                 states=("running", "waiting"),
@@ -98,12 +108,15 @@ class _ChatTaskAdapter:
             )
             cutoff = now - max(0.0, float(window_s))
             kept_done = [r for r in recent_done if float(r.updated_at or 0.0) >= cutoff]
-            return [*active, *kept_done]
+            # A running task's owner is the turn that drives it; a waiting
+            # one waits on its person, and an ended one has none.
+            return [(led, task_is_driven(led.thread_id) if led.task_state == "running" else None)
+                    for led in [*active, *kept_done]]
 
         ledgers = await asyncio.to_thread(_load)
-        return [self._to_run(led) for led in ledgers]
+        return [self._to_run(led, owner_alive=driven) for led, driven in ledgers]
 
-    def _to_run(self, led: Any) -> Run:
+    def _to_run(self, led: Any, *, owner_alive: bool | None = None) -> Run:
         native = str(led.task_state or "running").lower()
         state = RunState(self.STATE_MAP.get(native, RunState.UNKNOWN))
         created = float(led.task_created_at or 0.0) or float(led.updated_at or 0.0) or None
@@ -120,6 +133,7 @@ class _ChatTaskAdapter:
             started_at=created,
             progress_at=updated,
             progress_note=_format_progress_note(led),
+            owner_alive=owner_alive,
             ended_at=ended,
             version=f"{done_cnt}/{len(led.steps or [])}:g{int(led.stop_gen or 0)}",
             link="/",

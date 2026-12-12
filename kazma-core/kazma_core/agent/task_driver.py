@@ -289,10 +289,16 @@ async def _end_task_left_running(thread_id: str, turn_uid: str, graph_input: Any
     crash, a cut-off turn -- ends that task (``task_liveness``) before the
     turn reads the record for its limits or its task note, and keeps what it
     ended in the turn's state, for the answer to say (``turn_tasks``). It
-    took every message of the chat as a steer nothing read (2026-12)."""
-    from kazma_core.agent.task_liveness import end_task_without_a_turn
+    took every message of the chat as a steer nothing read (2026-12).
+
+    A task that ended with messages in its inbox nothing read (a Stop, a
+    budget stop at a start, a turn cut before its answer) has them taken
+    here, once, and the answer says they were not read."""
+    from kazma_core.agent.task_liveness import end_task_without_a_turn, take_unread_of_ended_task
     from kazma_core.agent.turn_tasks import KEY, with_ended
 
     ended = await asyncio.to_thread(end_task_without_a_turn, thread_id)
+    if ended is None:
+        ended = await asyncio.to_thread(take_unread_of_ended_task, thread_id)
     if ended is not None and isinstance(graph_input, dict):
         graph_input[KEY] = with_ended(turn_uid, ended)
