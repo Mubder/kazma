@@ -246,9 +246,10 @@ def test_product_knowledge_states_card_delivery_facts() -> None:
     """The 'waves of 3' fiction came from the model free-styling about card
     throttles it half-remembered from gateway code. The system-prompt
     knowledge must state the authoritative delivery behavior."""
-    from kazma_core.product_knowledge import build_product_knowledge
+    # The kazma guide (2026-12-12): how Kazma works, loaded when asked.
+    from kazma_core.product_knowledge import family_guide
 
-    text = build_product_knowledge()
+    text = family_guide("kazma")
     assert "never invent throttles" in text
     assert "no rate limit" in text
     assert "Never tell the operator to batch posts" in text

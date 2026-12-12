@@ -105,6 +105,9 @@ validates by name only (a path answers 404 whether or not it exists); the
 catalog in the base prompt is cut from a model call offered no skill tool
 (`catalog.offers_skills`, `catalog.without_catalog`, in the supervisor,
 through `prompt_fence.without_whole_fences`, the cut the baked Soul uses).
+Since 2026-12-12 the skill tools are the tool offer's `skills` family, so the
+catalog reaches a call only when the message asks for a skill or names an
+installed one (`catalog.catalog_names`; §43, the guide note).
 Gates: `tests/test_skill_folder_reads.py` (only `tool_scope` names
 `_is_under_agent_skill_dir`, the old copies planted; the old `file_read`
 check, the admin's answers and the cut taken out as negative controls), and

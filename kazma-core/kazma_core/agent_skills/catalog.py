@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import html
 import logging
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +20,7 @@ __all__ = [
     "SKILL_TOOLS",
     "activation_integrity",
     "build_catalog_prompt",
+    "catalog_names",
     "format_skill_activation",
     "list_skill_summaries",
     "offers_skills",
@@ -49,6 +52,25 @@ def offers_skills(tool_definitions: list[dict[str, Any]] | None) -> bool:
         if name in SKILL_TOOLS:
             return True
     return False
+
+
+#: A skill's name in the catalog (:func:`build_catalog_prompt` writes it escaped).
+_CATALOG_NAME_RE = re.compile(r"<name>([^<\n]{1,200})</name>")
+
+
+def catalog_names(prompt: str) -> list[str]:
+    """The skill names the catalog in *prompt* lists (none when it holds no
+    catalog). The tool offer reads them to offer the skills family -- and so
+    the catalog -- on a message that names an installed skill
+    (``agent.tool_offer``); read from the prompt, no skill folder is read on
+    the turn's path."""
+    from kazma_core.safety.prompt_fence import whole_fences
+
+    text = str(prompt or "")
+    names: list[str] = []
+    for start, end in whole_fences(text, source=CATALOG_SOURCE):
+        names += [html.unescape(m.group(1)).strip() for m in _CATALOG_NAME_RE.finditer(text, start, end)]
+    return [n for n in names if n]
 
 
 def without_catalog(prompt: str) -> str:

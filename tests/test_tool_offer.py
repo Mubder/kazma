@@ -22,8 +22,16 @@ from typing import Any
 
 import pytest
 from kazma_core.agent import tool_offer
-from kazma_core.agent.tool_offer import FAMILIES, LOADER, families_named, family_of, narrow_for_turn
+from kazma_core.agent.tool_offer import FAMILIES, LOADER, families_named, family_of
 from kazma_core.llm_provider import LLMResponse, ToolCall
+
+
+def narrow_for_turn(definitions, **kw):
+    """The tool definitions ``tool_offer.offer_for_turn`` gives a call."""
+    from kazma_core.agent.tool_offer import offer_for_turn
+
+    return offer_for_turn(definitions, **kw).definitions
+
 
 #: One way a person asks for each family's work, in English and in Arabic.
 #: ``test_every_family_is_named_in_both_languages`` fails on a family with no row.
@@ -48,7 +56,8 @@ ASKS: dict[str, tuple[str, str]] = {
     "database": ("Run this SQL query on the database", "شغل هذا الاستعلام على قاعدة البيانات"),
     "arabic_tools": ("Translate this paragraph to French", "ترجم هذي الفقرة للفرنسي"),
     "messaging": ("Send me this on Telegram", "أرسل لي هذا على تيليجرام"),
-    "skills_admin": ("Install a new agent skill for slides", "ثبت مهارة جديدة للعروض"),
+    "skills": ("Install a new agent skill for slides", "ثبت مهارة جديدة للعروض"),
+    "kazma": ("Who are you and what can you do? How do I restart Kazma?", "مين انت وش تقدر تسوي؟"),
 }
 
 #: Ordinary messages that need no family.
@@ -91,8 +100,10 @@ def test_no_tool_is_in_two_families():
 
 
 def test_the_loader_and_the_turns_own_tools_are_core():
+    # Not activate_skill (2026-12-12): it is the skills family's, offered
+    # with the skill catalog when a message names a skill or asks for one.
     for name in (LOADER, "task_plan", "file_read", "web_search", "read_url", "memory_search",
-                 "memory_store", "activate_skill", "current_datetime", "send_file"):
+                 "memory_store", "current_datetime", "send_file"):
         assert family_of(name) is None, name
 
 

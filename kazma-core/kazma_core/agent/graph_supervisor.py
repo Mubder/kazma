@@ -1291,19 +1291,30 @@ async def supervisor_node(
                             {"role": "system", "content": _docs_note})
     # The core tools and the families this turn needs; the rest is one
     # use_tools call away (agent.tool_offer: every tool's schema on every
-    # call was ~30,000 of a plain turn's ~42,000 tokens, 2026-12-11).
-    from kazma_core.agent.tool_offer import narrow_for_turn
+    # call was ~30,000 of a plain turn's ~42,000 tokens, 2026-12-11). The
+    # offered families' guides ride in one note, rebuilt every step, so a
+    # family use_tools loaded brings its guide too (2026-12-12: the whole
+    # product map was in the base prompt of every call).
+    from kazma_core.agent.tool_offer import offer_for_turn
+    from kazma_core.agent_skills.catalog import catalog_names
+    from kazma_core.product_knowledge import GUIDE_OPENING
 
     _turn_acts = [str(a.kind) for a in _decision.acts] if _decision is not None else [
         str((a or {}).get("kind") or "") for a in (state.get("intent_acts") or []) if isinstance(a, dict)
     ]
-    effective_tool_definitions = narrow_for_turn(
+    _offer = offer_for_turn(
         effective_tool_definitions,
         user_text=last_user_content or "",
         messages=messages,
         acts=_turn_acts,
         attachments=list(intent_patch.get("active_attachments") or []),
+        skill_names=catalog_names(system_prompt),
     )
+    effective_tool_definitions = _offer.definitions
+    messages = [m for m in messages if not opens_with(m, GUIDE_OPENING)]
+    if _offer.guide_note:
+        messages.insert(1 if messages and messages[0].get("role") == "system" else 0,
+                        {"role": "system", "content": _offer.guide_note})
     # The skill catalog in the base prompt names the machine's skill folders.
     # A call offered no skill tool (a sandboxed space has none) is not shown
     # it: every call carried the owner's skill paths (2026-12).

@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Chat: a plain turn costs about 10,000 tokens (2026-12-12)
+
+- After the tool offer, every call still carried the whole description of Kazma (about 4,200 tokens: the X publishing rules, the research steps, mail set-up, how-to and troubleshooting) and the list of installed Agent Skills (about 4,200 on the owner's machine), whatever the person asked.
+- Every call now carries a short description: who Kazma is, how to choose a tool, honesty and the Arabic glossary. The rest is a guide that comes with its tools: the X rules with the X tools, the research steps with research, mail set-up with mail, and how Kazma itself works when the person asks about Kazma ("who are you", "how do I restart Kazma", "مين انت وش تقدر تسوي؟"), or when the model asks for it with `use_tools`.
+- The skills list comes when the message asks for a skill or names an installed one; the model can still load it with `use_tools` like any tool family.
+- Measured with `scripts/turn_prompt_tokens.py`: a plain English turn 17,791 -> 9,963 tokens, plain Arabic 17,778 -> 9,950, the web question 17,791 -> 9,963, the document question 19,886 -> 12,058. A gate holds the base prompt and the plain turn under their budgets.
+
 ## Memory recall: Arabic "and" and plurals meet the plain word (2026-12-11)
 
 - A memory's word written behind "و" or "ف" ("ودبي", "and Dubai") now holds the question's word, as "and Dubai" holds "Dubai" in English; a question's plural in "-ات" ("اشتراكات") meets the memory's singular. On the Arabic parallel set, Gulf 82.3 -> 82.9 %, MSA 77.9 -> 78.5 %; every locked score as before.
