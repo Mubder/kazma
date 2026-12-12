@@ -239,8 +239,11 @@ def test_two_cards_for_the_same_call_need_two_clicks(monkeypatch: pytest.MonkeyP
         card.click(card.approve_button(0))
         return await a, await b
 
+    # One click approves exactly one of the two calls. Which one is whichever
+    # card was posted first: the two checks run at once, and the second can
+    # post before the first (CI, 12 Dec: (False, True)).
     first, second = asyncio.run(go())
-    assert (first, second) == (True, False)
+    assert sorted((first, second)) == [False, True]
 
 
 def test_the_gate_registry_records_the_human_and_the_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
