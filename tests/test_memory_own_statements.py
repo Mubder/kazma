@@ -264,7 +264,7 @@ def test_the_end_after_a_forwarded_message_is_not_put_to_the_user(mem, monkeypat
 
 
 def test_control_without_reading_the_end_the_correction_is_lost(mem, monkeypatch):
-    monkeypatch.setattr("kazma_core.memory.own_words.last_words", lambda text: "")
+    monkeypatch.setattr("kazma_core.memory.own_words.last_words", lambda text, **_kw: "")
     assert _deep_pass(mem, monkeypatch, value_first="Paris", then=LONG_CORRECTION,
                       model=[_fact("lives_in", "lisbon")]) == [("Paris", "user_stated")]
     assert _waiting(mem) == []

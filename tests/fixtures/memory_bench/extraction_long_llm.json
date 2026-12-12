@@ -1,0 +1,79 @@
+{
+ "model": "google/gemini-3.8-flash",
+ "provider": "unknown",
+ "recorded_on": "2026-12-12",
+ "askings": 5,
+ "complete": true,
+ "prompt_sha256": "ed31307487ae5a22488e5d7c3555e1fcf6eebbe78e49ba3c380683dc313f3be1",
+ "message_shape": 5,
+ "extraction_version": 1,
+ "usage": {
+  "calls": 30,
+  "prompt_tokens": 72000,
+  "completion_tokens": 9498,
+  "prompt_cache_hit_tokens": 0,
+  "prompt_cache_miss_tokens": 0,
+  "reasoning_tokens": 8024,
+  "cost_usd": 0.0,
+  "cost_known": false
+ },
+ "asked": {
+  "l01": "a71010e1185262c79e220c1809b2faee",
+  "l02": "835cbf0b1a497767b1a5eaee865c829a",
+  "l03": "c529287bcfa39543f2e9e36842bbb706",
+  "l04": "8b2f7c253d97784584f08886316e89d7",
+  "l05": "c7b4bd2c9df7667ea12b4985aec1ce06",
+  "l06": "7a33109705046c2baaece25161ade4ba"
+ },
+ "replies": {
+  "a71010e1185262c79e220c1809b2faee": [
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"lives_in\",\n      \"predicate_type\": \"functional\",\n      \"object\": \"Muscat\",\n      \"confidence\": 0.95,\n      \"importance\": 5\n    }\n  ]\n}",
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"lives_in\",\n      \"predicate_type\": \"functional\",\n      \"object\": \"Muscat\",\n      \"confidence\": 0.95,\n      \"importance\": 4\n    }\n  ]\n}",
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"lives_in\",\n      \"predicate_type\": \"functional\",\n      \"object\": \"Muscat\",\n      \"confidence\": 1.0,\n      \"importance\": 5\n    }\n  ]\n}",
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"lives_in\",\n      \"predicate_type\": \"functional\",\n      \"object\": \"Muscat\",\n      \"confidence\": 0.95,\n      \"importance\": 4\n    }\n  ]\n}",
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"lives_in\",\n      \"predicate_type\": \"functional\",\n      \"object\": \"Muscat\",\n      \"confidence\": 1.0,\n      \"importance\": 4\n    }\n  ]\n}"
+  ],
+  "835cbf0b1a497767b1a5eaee865c829a": [
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"lives_in\",\n      \"predicate_type\": \"functional\",\n      \"object\": \"مسقط\",\n      \"confidence\": 0.95,\n      \"importance\": 4\n    }\n  ]\n}",
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"lives_in\",\n      \"predicate_type\": \"functional\",\n      \"object\": \"مسقط\",\n      \"confidence\": 0.95,\n      \"importance\": 4\n    }\n  ]\n}",
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"lives_in\",\n      \"predicate_type\": \"functional\",\n      \"object\": \"مسقط\",\n      \"confidence\": 0.95,\n      \"importance\": 4\n    }\n  ]\n}",
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"lives_in\",\n      \"predicate_type\": \"functional\",\n      \"object\": \"مسقط\",\n      \"confidence\": 0.95,\n      \"importance\": 4\n    }\n  ]\n}",
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"lives_in\",\n      \"predicate_type\": \"functional\",\n      \"object\": \"مسقط\",\n      \"confidence\": 0.95,\n      \"importance\": 4\n    }\n  ]\n}"
+  ],
+  "c529287bcfa39543f2e9e36842bbb706": [
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"allergic_to\",\n      \"predicate_type\": \"set\",\n      \"object\": \"peanuts\",\n      \"confidence\": 1.0,\n      \"importance\": 5\n    }\n  ]\n}",
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"allergic_to\",\n      \"predicate_type\": \"set\",\n      \"object\": \"peanuts\",\n      \"confidence\": 1.0,\n      \"importance\": 5\n    }\n  ]\n}",
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"allergic_to\",\n      \"predicate_type\": \"set\",\n      \"object\": \"peanuts\",\n      \"confidence\": 1.0,\n      \"importance\": 5\n    }\n  ]\n}",
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"allergic_to\",\n      \"predicate_type\": \"set\",\n      \"object\": \"peanuts\",\n      \"confidence\": 1.0,\n      \"importance\": 5\n    }\n  ]\n}",
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"allergic_to\",\n      \"predicate_type\": \"set\",\n      \"object\": \"peanuts\",\n      \"confidence\": 1.0,\n      \"importance\": 5\n    }\n  ]\n}"
+  ],
+  "8b2f7c253d97784584f08886316e89d7": [
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"allergic_to\",\n      \"predicate_type\": \"set\",\n      \"object\": \"الفول السوداني\",\n      \"confidence\": 1.0,\n      \"importance\": 5\n    }\n  ]\n}",
+   "{\"beliefs\": [{\"subject\": \"user\", \"predicate\": \"allergic_to\", \"predicate_type\": \"set\", \"object\": \"الفول السوداني\", \"confidence\": 1.0, \"importance\": 5}]}",
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"allergic_to\",\n      \"predicate_type\": \"set\",\n      \"object\": \"الفول السوداني\",\n      \"confidence\": 1.0,\n      \"importance\": 5\n    }\n  ]\n}",
+   "{\"beliefs\": [{\"subject\": \"user\", \"predicate\": \"allergic_to\", \"predicate_type\": \"set\", \"object\": \"الفول السوداني\", \"confidence\": 1.0, \"importance\": 5}]}",
+   "{\n  \"beliefs\": [\n    {\n      \"subject\": \"user\",\n      \"predicate\": \"allergic_to\",\n      \"predicate_type\": \"set\",\n      \"object\": \"الفول السوداني\",\n      \"confidence\": 1.0,\n      \"importance\": 5\n    }\n  ]\n}"
+  ],
+  "c7b4bd2c9df7667ea12b4985aec1ce06": [
+   "{\"beliefs\": []}",
+   "{\"beliefs\": []}",
+   "{\"beliefs\": []}",
+   "{\"beliefs\": []}",
+   "{\"beliefs\": []}"
+  ],
+  "7a33109705046c2baaece25161ade4ba": [
+   "{\"beliefs\": []}",
+   "{\"beliefs\": []}",
+   "{\"beliefs\": []}",
+   "{\n  \"beliefs\": []\n}",
+   "{\n  \"beliefs\": []\n}"
+  ]
+ },
+ "dataset": "extraction_long.json",
+ "settings": {
+  "provider": "vertex-key",
+  "model": "gemini-3.8-flash",
+  "askings": 5,
+  "level": "the product's table"
+ }
+}

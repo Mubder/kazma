@@ -300,6 +300,35 @@ def said_on_iso(at: float | None, zone: Any) -> str | None:
     return datetime.fromtimestamp(value, zone).date().isoformat() if value > 0 else None
 
 
+#: Between a long message's head and its tail in the deep pass's message.
+HEAD_TAIL_JOIN = "\n[…]\n"
+
+
+def deep_pass_question(user_text: str) -> str:
+    """The part of a turn's question the deep pass reads: all of it up to
+    ``limits.DEEP_PASS_QUESTION`` characters; past that, its head and, after
+    :data:`HEAD_TAIL_JOIN`, its tail -- the user's own last words
+    (``own_words.last_words``: the last paragraph, never after an open code
+    fence, a forwarded message, a quoted mail or an instruction at the start)
+    -- in the same room (2026-12, a model consult's step 8). The deep pass
+    read the first 1,500 characters only: a fact the user stated at the end
+    of a long trip plan ("we land in Muscat at 6") reached no pass. A long
+    message whose end is not the user's own keeps its first 1,500."""
+    from kazma_core.memory.limits import DEEP_PASS_QUESTION
+    from kazma_core.memory.own_words import last_words
+
+    text = user_text or ""
+    if len(text) <= DEEP_PASS_QUESTION:
+        return text
+    tail = (last_words(text, longer_than=DEEP_PASS_QUESTION) or "").strip()
+    room = DEEP_PASS_QUESTION - len(tail) - len(HEAD_TAIL_JOIN)
+    if not tail or room < DEEP_PASS_QUESTION // 2 or tail in text[:DEEP_PASS_QUESTION]:
+        return text[:DEEP_PASS_QUESTION]
+    head = text[:room]
+    cut = head.rfind(" ")
+    return (head[:cut] if cut > room // 2 else head).rstrip() + HEAD_TAIL_JOIN + tail
+
+
 def turn_message(
     user_text: str,
     assistant_text: str = "",
@@ -350,7 +379,7 @@ def turn_message(
         material.append("Facts Kazma holds now, numbered:\n"
                         + "\n".join(held_line(h) for h in held))
     material.append("This turn:\n"
-                    f"User: {user_text[:DEEP_PASS_QUESTION]}\nAssistant: {(assistant_text or '')[:DEEP_PASS_ANSWER]}")
+                    f"User: {deep_pass_question(user_text)}\nAssistant: {(assistant_text or '')[:DEEP_PASS_ANSWER]}")
     blob = format_untrusted_block("\n\n".join(material), source="memory_turn")
     if said_on:
         blob = f"Date of this turn: {said_on} ({date.fromisoformat(said_on).strftime('%A')})\n\n" + blob
