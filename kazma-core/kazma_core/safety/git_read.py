@@ -44,7 +44,6 @@ __all__ = [
     "PROGRAM_ENV",
     "READ_CONFIG",
     "READ_GLOBALS",
-    "hook_events_off",
     "no_hook_settings",
     "read_argv",
     "read_config_env",
@@ -129,17 +128,11 @@ PROGRAM_ENV = ("GIT_EXTERNAL_DIFF", "GIT_PAGER", "PAGER", "GIT_EDITOR", "GIT_SEQ
 NO_HOOKS_PATH = "\\\\.\\nul" if os.name == "nt" else os.devnull
 
 
-def hook_events_off() -> list[tuple[str, str]]:
-    """``(key, value)`` settings that switch off every event of
-    :data:`HOOK_EVENTS` (``hook.<event>.enabled=false``): no hook a
-    configuration names runs. :func:`no_hook_settings` takes it here."""
-    return [(f"hook.{event}.enabled", "false") for event in HOOK_EVENTS]
-
-
 def no_hook_settings() -> list[tuple[str, str]]:
     """``(key, value)`` settings under which git runs no hook at all: the
     hooks path :data:`NO_HOOKS_PATH`, and each event of :data:`HOOK_EVENTS`
-    switched off (a hook a configuration names). The one copy: every git
+    switched off (``hook.<event>.enabled=false``: no hook a configuration
+    names runs, past the hooks path and ``--no-verify``). The one copy: every git
     Kazma runs for a tool with no hook takes it here -- a read
     (:func:`read_settings`), a git tool's command of a person other than the
     admin or at Low integrity (``git_auth.git_command_env``), a clone outside
@@ -147,7 +140,10 @@ def no_hook_settings() -> list[tuple[str, str]]:
     (``post_hitl.restricted_child_env``). Gate:
     ``tests/test_git_hooks_null_device.py``. A command that makes a commit
     also takes ``--no-verify``."""
-    return [("core.hooksPath", NO_HOOKS_PATH), *hook_events_off()]
+    return [
+        ("core.hooksPath", NO_HOOKS_PATH),
+        *((f"hook.{event}.enabled", "false") for event in HOOK_EVENTS),
+    ]
 
 
 def _no_program() -> str:
