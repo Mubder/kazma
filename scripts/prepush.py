@@ -587,7 +587,7 @@ def run_tests(part: Part, files: list[str], processes: int, near: Iterable[str] 
                                "--durations-json", str(LOG_DIR / "tests-durations.json")], part.log,
                               timeout=TESTS_TIMEOUT * quiet.host_factor())
     judge(part, code, output, near, lambda ids: run_logged(
-        [sys.executable, str(REPO / "scripts/wt_pytest.py"), *ids, *ALONE], part.log.with_name("tests-alone.log")))
+        [sys.executable, "-P", str(REPO / "scripts/wt_pytest.py"), *ids, *ALONE], part.log.with_name("tests-alone.log")))
 
 def browser_units(name: str, seconds: float, python: str) -> list[list[str]]:
     """The pytest processes one browser file runs as."""
@@ -850,7 +850,7 @@ def run_linux(part: Part, files: list[str], processes: int, whole: bool = False,
                                   part.log, timeout=LINUX_RUN_TIMEOUT * factor)
         part.failures = ""
         judge(part, code, output, near, lambda ids: run_logged(
-            docker(["exec", "-w", "/work/kazma", name, "python", "scripts/wt_pytest.py", *ids, *ALONE]),
+            docker(["exec", "-w", "/work/kazma", name, "python", "-P", "scripts/wt_pytest.py", *ids, *ALONE]),
             part.log.with_name("linux-alone.log")))
     finally:
         subprocess.run(docker(["rm", "-f", name]), capture_output=True)

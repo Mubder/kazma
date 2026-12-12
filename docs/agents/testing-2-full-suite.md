@@ -22,6 +22,7 @@ Apply every matching row in addition to the default. Run named files with
 
 | Change | Additional check |
 |---|---|
+| `scripts/**`, `conftest.py`, or top-level repo files | `tests/test_install_edits_refused.py` and `tests/test_script_stream_errors_gate.py` |
 | Delete or rename a `.py` file, or change any `__init__.py` | `tests/test_imports.py` |
 | Async code, tools, stores, agent or safety code | `tests/test_static_gates.py` |
 | A register in the root guide | Each corresponding gate, e.g. `tests/test_store_registry.py`, `tests/test_feature_grants.py` or `tests/test_shipped_config_defaults.py` |

@@ -56,8 +56,9 @@ def temp_vars(path: Path) -> dict[str, str]:
 @contextlib.contextmanager
 def isolated_env() -> Iterator[dict[str, str]]:
     """Own exactly one directory. Never reuse or clean another process's path."""
-    path = temp_root() / "kazma-wt-pytest" / f"{REPO_ROOT.name}-{os.getpid()}"
-    path.mkdir(parents=True)
+    base = temp_root() / "kazma-wt-pytest"
+    base.mkdir(parents=True, exist_ok=True)
+    path = Path(tempfile.mkdtemp(prefix=f"{REPO_ROOT.name}-{os.getpid()}-", dir=base))
     try:
         yield {**os.environ, **temp_vars(path), "PYTHONPATH": checkout_path(REPO_ROOT),
                "PYTHONIOENCODING": "utf-8"}
@@ -70,12 +71,15 @@ def isolated_env() -> Iterator[dict[str, str]]:
             os.chmod(name, stat.S_IWRITE)
             func(name)
 
-        shutil.rmtree(path, onerror=retry_unlink)
+        try:
+            shutil.rmtree(path, onerror=retry_unlink)
+        except OSError as exc:
+            print(f"[wt_pytest] could not remove {path}: {exc}", file=sys.stderr)
 
 
 def main(argv: list[str]) -> int:
     with isolated_env() as env:
-        return subprocess.call([str(find_python()), "-m", "pytest", "-q", "-p", "no:cacheprovider", *argv],
+        return subprocess.call([str(find_python()), "-P", "-m", "pytest", "-q", "-p", "no:cacheprovider", *argv],
                                cwd=REPO_ROOT, env=env)
 
 
