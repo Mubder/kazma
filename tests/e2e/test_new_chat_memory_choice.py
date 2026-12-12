@@ -275,17 +275,17 @@ def _held(page: Any, wire: Wire, why: str, send: Callable[[], Any]) -> None:
     assert wire.sends == [], f"a chat turn was sent before the memory choice was saved: {wire.sends}"
 
 
-def _stays(page: Any, ok: Callable[[], bool], ms: int, what: str) -> None:
+def _stays(page: Any, ok: Callable[[], bool], ms: int, what: str | Callable[[], str]) -> None:
     """*ok* holds at every look for *ms*: what did not happen, still has not."""
     deadline = time.monotonic() + ms / 1000
     while time.monotonic() < deadline:
-        assert ok(), what
+        assert ok(), what() if callable(what) else what
         page.wait_for_timeout(50)
 
 
 def _sends_nothing_more(page: Any, wire: Wire, count: int, ms: int) -> None:
     """Nothing is sent on its own: the sends stay at *count* for *ms*."""
-    _stays(page, lambda: len(wire.sends) == count, ms, f"a message was sent on its own: {wire.sends}")
+    _stays(page, lambda: len(wire.sends) == count, ms, lambda: f"a message was sent on its own: {wire.sends}")
 
 
 @pytest.mark.parametrize("language", LANGS)
@@ -418,7 +418,7 @@ def test_repeated_clicks_send_one_write_and_a_reversal_is_held_too(harness: Harn
         page.evaluate("() => { const b = document.getElementById('chat-memory-choice');"
                       " b.click(); b.click(); b.click(); }")
         _until(page, lambda: len(wire.held_writes) >= 1, "the page never wrote the memory choice")
-        _stays(page, lambda: len(wire.writes()) == 1, 800, f"three clicks, three writes: {wire.writes()}")
+        _stays(page, lambda: len(wire.writes()) == 1, 800, lambda: f"one choice, several writes: {wire.writes()}")
         chat = _choice(page)["chat"]
         assert wire.writes() == [{"method": "PUT", "chat": chat, "body": {"remember": False}}], wire.writes()
         wire.held_writes.pop(0).continue_()
