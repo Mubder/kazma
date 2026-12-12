@@ -36,3 +36,42 @@ the new code itself failed, or no record says -> reverted as any failed
 check. Gate: `tests/test_deploy_live.py` (real git repositories, a stub
 server; a live checkout with its own commit; exit 4 both ways).
 
+**What a deploy puts on disk is recorded at once, and its progress with
+it** (live 2026-12-12: a deploy pulled, its image build failed before the
+record, the drift check called the deploy's own pull a change outside a
+deploy, and every later deploy refused the tree). `install_drift --record`
+runs right after the pull and again after the package update, whether or
+not that worked. The deploy's progress (`deploy_live.progress`: the
+record's `deploy` key, with `from`, `base`, `to`, `step`, `failed`,
+`finished`, `at`) is written before the pull and as each later step of
+`STEPS` begins, and the record's writer keeps it. So whichever step fails,
+or if the deploy is killed, the install is as recorded and the deploy is
+named as not finished. The next run carries an unfinished deploy on from
+its `from` (the update and the image build judged from there, the revert
+range from its `base`). The drift check says it in its own alert
+(install.deploy_unfinished: what it pulled, the step it stopped at, the
+way on) once files differ from the record or its last step began over two
+hours ago; a deploy killed mid-way pages no one else. While a step that
+writes the install (the pull, the package update, a revert's pull) is under
+way and has not failed, what differs is the deploy's own work and waits
+until the step stopped. The deploy, its record writer and the server's drift
+check read and replace the record through `atomic_files`
+(`read_shared_text`, `atomic_write_text`): on Windows a rename fails at once
+while a reader holds the file (gate:
+`tests/test_guard_files_read_through_replace.py`, which names the record
+among its files). Only a revert that
+was pulled, recorded and running finishes a failed deploy.
+`--resume-pulled <sha>` is the way out of a pull no record followed: it goes
+on only when HEAD is that sha exactly, the sha is on origin/main and follows
+the recorded commit, git sees no changed tracked file, and, with the
+record's commit set to the sha, the install's own check finds nothing.
+Otherwise nothing is done and the record is put back byte for byte, so a
+hand edit, even to a file the pull changed, is still refused. A clone with
+its own commit cannot use it (its HEAD is a merge that is not on
+origin/main). Gate: `tests/test_deploy_live.py` (every step of `STEPS`,
+held to the steps the source writes, fails once on a stub live install that
+runs the real drift code: the check is clean after it, and the next run
+finishes the deploy; the control skips the record after the pull and the
+next deploy refuses the tree; `--resume-pulled` refuses a hidden hand edit
+and every other state).
+

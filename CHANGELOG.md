@@ -63,6 +63,13 @@
   uv, refused by Windows; numpy, pandas, a project's tests with a Python
   child, git commit, `uv pip install` into a workspace venv, ruff and npm
   (`--ignore-scripts`) all worked at Low, as they did at Medium.
+## Deploys: a step that fails after the pull no longer looks like a change to the install (2026-12-12)
+
+- A deploy pulled new code, its document worker image build failed, and it had not yet recorded what it pulled. Kazma's install check then called the deploy's own pull "changed outside a deploy", and every later deploy refused the tree.
+- `scripts/deploy_live.py` now records what it puts on disk at once: right after the pull, and again after the package update. Its progress goes in the same record: before the pull and as each later step begins. Whichever step fails, or if the deploy is killed, the install is as recorded and the next deploy carries the unfinished one on. That includes the package update, the image build and the reload it never reached.
+- A deploy that did not finish gets an alert of its own, "A deploy of Kazma did not finish", naming what it pulled and the step it stopped at. It fires when files differ from the record, or two hours after the last step began, so a deploy killed mid-way is not silent.
+- `--resume-pulled <sha>` is the one way out of a pull that no record followed. It goes on only when HEAD is that commit, the commit is on origin/main, and the install's own check finds nothing but the pull. Anything else is refused and the record is left as it was.
+
 ## Memory: a fact said at the end of a long message is learned (2026-12-11)
 
 - The model's fact pass read the first 1,500 characters of a message: "we land in Muscat at 6" at the end of a long trip plan was never learned. It now reads a long message's start and the user's own last paragraph, in the same room; an end that is someone else's words (a forwarded message, a quoted mail, an open code block) is still left out. Measured on new long messages in English and Arabic: every end fact found in five askings, nothing stored from a forwarded or quoted end.
