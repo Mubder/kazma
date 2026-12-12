@@ -49,7 +49,7 @@ or if the deploy is killed, the install is as recorded and the deploy is
 named as not finished. The next run carries an unfinished deploy on from
 its `from` (the update and the image build judged from there, the revert
 range from its `base`). The drift check says it in its own alert
-(`install.deploy_unfinished`: what it pulled, the step it stopped at, the
+(install.deploy_unfinished: what it pulled, the step it stopped at, the
 way on) once files differ from the record or its last step began over two
 hours ago; a deploy killed mid-way pages no one else. While a step that
 writes the install (the pull, the package update, a revert's pull) is under

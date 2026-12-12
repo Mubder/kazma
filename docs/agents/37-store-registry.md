@@ -300,7 +300,7 @@ location rule, migration exporter, importer) — the bundle silently left
   written by the live install's own code right after each pull and after
   the package update, `deploy_live.record_deploy`; held as install code; it
   also holds the deploy's progress, which the writer keeps and an unfinished
-  deploy is said by: `install.deploy_unfinished`, see
+  deploy is said by: install.deploy_unfinished, see
   server-deploy-details): code that got past the
   checks could commit its change or move the branch, so HEAD is not trusted
   and a HEAD that is not the deployed commit is said (an install no deploy
