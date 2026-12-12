@@ -477,33 +477,23 @@ def _store_config_secret(vault: Any, vname: str, value: str) -> bool:
     previous = _held_before(vault, vname)
     if not _write_config_secret(vault, vname, value, previous):
         return False
-    if previous is not _UNREAD:
-        note_secret_written(vname, lambda: _put_back_config_secret(vault, vname, previous))
+    note_secret_written(vname, lambda: _put_back_config_secret(vault, vname, previous))
     return True
-
-
-#: What a save holds as "before" when the vault could not be read first.
-_UNREAD = object()
 
 
 def _held_before(vault: Any, vname: str) -> Any:
     """What *vname* holds before a save writes it (:func:`_held_value`;
     a stand-in vault's install-scoped name is read outside the caller's tenant,
-    as it is written). :data:`_UNREAD` when the read failed: the save goes on
-    as it did, and that one secret cannot be put back (said)."""
+    as it is written). A read that fails raises: the save stops before
+    anything is written, so no secret is written that could not be put back."""
     from kazma_core.security.vault import SecretVault, is_install_scoped_secret
 
-    try:
-        if is_install_scoped_secret(vname) and not isinstance(vault, SecretVault):
-            from kazma_core.tenant_context import tenant_scope
+    if is_install_scoped_secret(vname) and not isinstance(vault, SecretVault):
+        from kazma_core.tenant_context import tenant_scope
 
-            with tenant_scope(None):
-                return vault.retrieve(vname)
-        return _held_value(vault, vname)
-    except Exception:  # noqa: BLE001 -- said; the save itself is not the read's to stop
-        logger.warning("[ConfigStore] the secret %s could not be read before its save: it is not "
-                       "put back if its row is not written", vname, exc_info=True)
-        return _UNREAD
+        with tenant_scope(None):
+            return vault.retrieve(vname)
+    return _held_value(vault, vname)
 
 
 def _write_config_secret(vault: Any, vname: str, value: str, previous: Any) -> bool:

@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import sqlite3
 from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -58,6 +59,13 @@ class RowWrite:
 
 _OPEN: ContextVar[RowWrite | None] = ContextVar("kazma_secret_with_row", default=None)
 
+#: What putting a secret back can raise: the vault's database
+#: (``sqlite3.Error``), its file or a scope that refuses it (``OSError``,
+#: ``PermissionError``), a key or a space it will not write with
+#: (``ValueError``: ``VaultKeyMismatch``, ``SpaceKeyMissing``), and a write
+#: said to have failed (``RuntimeError``: mail's ``VaultWriteFailed``).
+_PUT_BACK_FAILURES: tuple[type[Exception], ...] = (sqlite3.Error, OSError, ValueError, RuntimeError)
+
 
 def note_secret_written(name: str, undo: Callable[[], None]) -> None:
     """Record that the vault secret *name* was just written, and how to put
@@ -70,13 +78,14 @@ def note_secret_written(name: str, undo: Callable[[], None]) -> None:
 def _play_back(block: RowWrite) -> None:
     """Put every secret of *block* back as it was, newest first. A secret
     that cannot be put back is said (WARNING, its name only), never raised
-    over the failure that ended the block."""
+    over the failure that ended the block: :data:`_PUT_BACK_FAILURES`, what
+    a vault write raises."""
     token = _OPEN.set(None)  # putting a secret back is no write of a new block
     try:
         for name, undo in reversed(block.undo):
             try:
                 undo()
-            except Exception:  # noqa: BLE001 -- said, and the next one is still put back
+            except _PUT_BACK_FAILURES:  # said, and the next one is still put back
                 logger.warning(
                     "[vault] the secret %s, written for a row that was not kept, could not be put "
                     "back as it was", name, exc_info=True,

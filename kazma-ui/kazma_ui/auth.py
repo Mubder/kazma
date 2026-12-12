@@ -2236,6 +2236,24 @@ def _connecting_here(request: Request) -> contextlib.AbstractContextManager[None
     return connecting() if connects else contextlib.nullcontext()
 
 
+def _keep_chosen_tenant(request: Request, response: Response, tenant_id: str | None, *,
+                        explicit: bool, lab: bool) -> None:
+    """A lab install that takes a client's tenant (*lab*:
+    ``client_tenant_spoof_allowed``) keeps one chosen explicitly (JWT,
+    principal, header or cookie) in its ``X-Tenant-ID`` cookie, set only when
+    it changed. The ``default`` fallback is never stamped on a client."""
+    if not (explicit and tenant_id and lab) or request.cookies.get("X-Tenant-ID") == tenant_id:
+        return
+    response.set_cookie(
+        key="X-Tenant-ID",
+        value=tenant_id,
+        httponly=True,
+        samesite="strict",
+        path="/",
+        secure=_is_https(request),
+    )
+
+
 def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitable[Response]]], Awaitable[Response]]:
     """Create an HTTP middleware that extracts tenant id and propagates it.
 
@@ -2433,16 +2451,7 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
                     grants_token = remember_page_grants(grants)
             with _connecting_here(request):
                 response = await call_next(request)
-            if explicit_tenant and tenant_id and allow_spoof:
-                if request.cookies.get("X-Tenant-ID") != tenant_id:
-                    response.set_cookie(
-                        key="X-Tenant-ID",
-                        value=tenant_id,
-                        httponly=True,
-                        samesite="strict",
-                        path="/",
-                        secure=_is_https(request),
-                    )
+            _keep_chosen_tenant(request, response, tenant_id, explicit=explicit_tenant, lab=allow_spoof)
             return response
         finally:
             _PAGE_MEMBER_SPACES.reset(member_token)
