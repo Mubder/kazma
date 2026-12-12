@@ -404,6 +404,19 @@ _SYSTEM_ATTEMPTS = 3
 _SYSTEM_RETRY_WAIT_S = 15.0
 
 
+def _step_attempts(step) -> int:
+    """How often a step of a system install is tried: once for an optional
+    one (``Step.optional``: ClamAV's daemon; a wait that ran its course is
+    not helped by a second), else :data:`_SYSTEM_ATTEMPTS`."""
+    return 1 if getattr(step, "optional", False) else _SYSTEM_ATTEMPTS
+
+
+def _optional_note(detail: str) -> str:
+    """An optional step that did not finish, said as what it is: a note,
+    not a failure. Kazma works without it; the rest of the install goes on."""
+    return f"not finished, and Kazma works without it: {detail}"
+
+
 def _drop_typeahead() -> None:
     """Throw away keys pressed before a question: they are not its answer.
 
@@ -481,7 +494,11 @@ def run_system_step(step, *, which, run=subprocess.run, log=None, house_font=Non
         if step.action == "clamav:clamd-config":
             return write_clamd_conf(layout)
         if step.action == "clamav:clamd-wait":
-            return wait_for_clamd(layout, ping=(lambda address: clamd(layout).answers) if clamd else None)
+            # Its argv starts the service again while the daemon does not
+            # answer (a unit skipped before the signatures came).
+            again = type(step)("start clamd again", step.argv, admin=step.admin, ok_codes=step.ok_codes)
+            return wait_for_clamd(layout, ping=(lambda address: clamd(layout).answers) if clamd else None,
+                                  start=(lambda: _run_step(again, [], run=run, log=log)) if step.argv else None)
         return refresh_signatures_now(layout, run=run, which=which)
     if step.action == "freshclam_agent":
         freshclam = (host_programs.find_clamav("freshclam", which=which, os_name="macos")
@@ -578,24 +595,33 @@ def _setup_system(options, *, run=subprocess.run, which=None, ask=input, platfor
         return step.dep in found and package_is_in(found[step.dep])
 
     failed_deps: set[str] = set()
+    optional_left: set[str] = set()
     not_done: list[str] = []
     for step in steps:
         if step.dep in failed_deps:
             _say(f"-> {step.title}: not done ({LABELS[step.dep]} did not install)")
             not_done.append(step.title)
             continue
+        if step.optional and step.dep in optional_left:
+            _say(f"-> {step.title}: left for later (an earlier step it needs did not finish)")
+            continue
         _say(f"-> {step.title}")
         ok, detail = False, ""
-        for attempt in range(1, _SYSTEM_ATTEMPTS + 1):
+        attempts = _step_attempts(step)
+        for attempt in range(1, attempts + 1):
             ok, detail = do(step)
             if not ok and installed_anyway(step):
                 _say(f"   installed, though the installer answered {detail.split(':', 1)[0]}")
                 ok = True
-            if ok or attempt == _SYSTEM_ATTEMPTS:
+            if ok or attempt == attempts:
                 break
             _say(f"   failed ({detail.split(':', 1)[0]}); trying again in {_SYSTEM_RETRY_WAIT_S:.0f} s"
-                 f" (attempt {attempt + 1} of {_SYSTEM_ATTEMPTS})")
+                 f" (attempt {attempt + 1} of {attempts})")
             sleep(_SYSTEM_RETRY_WAIT_S)
+        if not ok and step.optional:
+            _say(f"   {_optional_note(detail)}")
+            optional_left.add(step.dep)
+            continue
         if not ok:
             _say(f"   FAILED after {count_noun(_SYSTEM_ATTEMPTS, 'attempt')}: {detail}")
             not_done.append(step.title)

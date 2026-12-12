@@ -53,8 +53,10 @@ from kazma_cli.setup import (
     _ask,
     _env_path,
     _extra_requirements,
+    _optional_note,
     _run_step,
     _set_env_value,
+    _step_attempts,
     run_system_step,
 )
 
@@ -658,7 +660,7 @@ def build_plan(parts, found: dict[str, PartState], states, machine: Machine, pla
             action="engine:wsl", admin=True, dep="docker")))
     for step in install_plan(platform, chosen_states):
         part = owner_of.get(step.dep, "")  # the package lists' refresh is no part's
-        plan.append(PlannedStep(part, step, attempts=_SYSTEM_ATTEMPTS))
+        plan.append(PlannedStep(part, step, attempts=_step_attempts(step)))
     root = machine.root
     python = machine.python
     if "meaning_search" in todo_ids:
@@ -1192,7 +1194,12 @@ def _execute(plan: list[PlannedStep], machine: Machine, platform, say, log) -> t
     needs_of = {c.id: set(c.needs) for c in COMPONENTS}
     from kazma_core.container_engine_setup import RESTART
 
+    optional_left: set[str] = set()
     for item in plan:
+        optional = getattr(item.step, "optional", False)
+        if optional and item.step.dep in optional_left:
+            say(f"-> {item.step.title}: left for later (an earlier step it needs did not finish)")
+            continue
         if item.part in failed or needs_of.get(item.part, set()) & failed:
             say(f"-> {item.step.title}: not done (an earlier step it needs failed)")
             not_done.append(item.step.title)
@@ -1206,6 +1213,12 @@ def _execute(plan: list[PlannedStep], machine: Machine, platform, say, log) -> t
         ok, detail = _attempt(item, machine, env_path, say, log)
         if ok and detail == RESTART:
             restart_needed = engine_waits = True
+            continue
+        if not ok and optional:
+            # Kazma works without it (ClamAV's daemon): a note, and the part
+            # and the install go on.
+            say(f"   {_optional_note(detail)}", "warn")
+            optional_left.add(item.step.dep)
             continue
         if not ok and item.step.dep:
             ok = _installed_anyway(item.step, platform, machine, say)

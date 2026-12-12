@@ -120,6 +120,12 @@ class Step:
     #: :func:`data_dir_for`). A data folder Kazma chose (``data_folder``)
     #: is named here.
     data_dir: str = ""
+    #: A step Kazma works without (ClamAV's daemon, which only makes an
+    #: upload's scan fast): it is tried once, a failure is said as a note
+    #: and fails nothing, and the later optional steps of its ``dep`` are
+    #: skipped. The fresh Linux install of 12 Dec 2026 waited three times
+    #: 300 s for a daemon still waiting on its signatures, then failed.
+    optional: bool = False
 
     def printable(self) -> str:
         return self.shown or " ".join(self.argv) or self.action

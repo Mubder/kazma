@@ -402,6 +402,9 @@ class Box:
         (self.clamav_home / "conf_examples" / "clamd.conf.sample").write_text(
             "# Comment or remove the line below.\nExample\nTCPSocket 3310\nTCPAddr localhost\n", encoding="utf-8")
         self.clamd_service = self.clamd_running = False
+        #: A daemon still loading (or a unit skipped before the signatures):
+        #: its service starts, it never answers.
+        self.clamd_never_answers = False
 
     def clamav_layout(self):
         from kazma_core.host_programs import ClamavLayout
@@ -417,7 +420,7 @@ class Box:
         from kazma_core.host_programs import clamd_address
 
         address, why = clamd_address(layout, os_name="windows")
-        answers = address is not None and self.clamd_running
+        answers = address is not None and self.clamd_running and not self.clamd_never_answers
         return sd.ClamdState(address, answers, self.clamd_service, why if address is None else
                              ("" if answers else "no clamd answers"))
 
@@ -1346,3 +1349,26 @@ def test_the_wait_for_kazma_counts_the_time_each_try_takes(monkeypatch):
     assert tries * 7.0 <= ANSWER_WAIT_S + 7.0, tries
     assert tries < ANSWER_WAIT_S / 5.0  # the old count of sleeps alone: 48 tries
     assert any("has not answered yet" in line for line in said)
+
+
+def test_a_clamd_still_loading_never_fails_express(box, capsys, monkeypatch):
+    """CI's fresh install, 12 Dec 2026: clamd did not answer, the wait ran
+    three times 300 s and the install failed, its check saying "documents are
+    not scanned for malware" while clamscan scanned them. Now the install
+    ends done after one wait, says plainly the fast scan is not ready and
+    what brings it, and the check the CI gate runs passes."""
+    from kazma_cli.install import install
+
+    now = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now.__setitem__(0, now[0] + 0.01) or now[0])
+    monkeypatch.setattr(time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    box.clamd_never_answers = True
+    machine = _machine(box, answers=["", "", "", "", ""])
+    began = now[0]
+    assert install(_options(), machine) == 0
+    out = capsys.readouterr().out
+    assert "the fast malware scan is not ready yet" in out and "Kazma works without it" in out
+    assert "FAILED" not in out and "documents are not scanned for malware" not in out
+    assert now[0] - began <= sd.CLAMD_START_WAIT_S + 60, "one wait, never three"
+    assert [a[:2] for a in box.ran].count(["sc", "start"]) >= 2, "started again while it does not answer"
+    assert install(_options(check=True), _machine(box)) == 0, "the CI gate: every chosen part is in place"
