@@ -721,7 +721,7 @@ jobs:
         run: python -m playwright install chromium --with-deps
       - name: Parse docs diagrams with the site's Mermaid
         run: |
-          npm ci --prefix docs
+          npm ci --prefix docs --ignore-scripts
           test -f docs/node_modules/mermaid/dist/mermaid.min.js
           python -m pytest tests/test_docs_mermaid_diagrams_parse.py -q -rs --timeout=300
       - name: Restart recovery (convergence oracle, source 4)

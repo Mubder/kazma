@@ -42,10 +42,12 @@ def checkout_path(root: Path) -> str:
 def temp_root() -> Path:
     """A checkout-local TMP from an older builder prompt must not leak through."""
     local = os.environ.get("LOCALAPPDATA")
-    root = Path(local) / "Temp" if local else Path(tempfile.gettempdir())
+    # Shared plan and lock names need a user-owned parent on Unix.
+    fallback = Path.home() / ("AppData/Local/Temp" if os.name == "nt" else ".cache/kazma-verification")
+    root = Path(local) / "Temp" if local else fallback
     if root.resolve().is_relative_to(REPO_ROOT):
-        root = Path.home() / "AppData/Local/Temp" if os.name == "nt" else Path("/tmp")
-    root.mkdir(parents=True, exist_ok=True)
+        root = fallback
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
     return root
 
 
@@ -77,9 +79,20 @@ def isolated_env() -> Iterator[dict[str, str]]:
             print(f"[wt_pytest] could not remove {path}: {exc}", file=sys.stderr)
 
 
+def argument_file(env: dict[str, str], args: list[str]) -> str:
+    """Give pytest and Ruff one argument per line in this invocation's private directory."""
+    if any(arg.startswith("@") or arg.splitlines() != [arg] for arg in args):
+        raise ValueError("Expected a single-line argument, not a nested argument file")
+    path = Path(env["TEMP"]) / "args.txt"
+    path.write_text("".join(arg + "\n" for arg in args), encoding="utf-8")
+    return "@" + str(path)
+
+
 def main(argv: list[str]) -> int:
     with isolated_env() as env:
-        return subprocess.call([str(find_python()), "-P", "-m", "pytest", "-q", "-p", "no:cacheprovider", *argv],
+        env["PYTHONUTF8"] = "1"
+        args = argument_file(env, argv)
+        return subprocess.call([str(find_python()), "-P", "-m", "pytest", "-q", "-p", "no:cacheprovider", args],
                                cwd=REPO_ROOT, env=env)
 
 

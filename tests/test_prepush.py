@@ -444,6 +444,14 @@ def test_each_worker_owns_the_temp_paths_and_imports_this_tree(tmp_path, monkeyp
     with wt.isolated_env() as env:
         folder = Path(env["TEMP"])
         assert folder.is_dir() and not folder.is_relative_to(REPO)
+        with wt.isolated_env() as other:
+            assert Path(other["TEMP"]) != folder
+        args = ["tests/test_a.py::test_x", "-k", "one or two"]
+        response = wt.argument_file(env, args)
+        assert response.startswith("@") and Path(response[1:]).read_text(encoding="utf-8").splitlines() == args
+        for bad in ("@another", "test.py\n-p", "test.py\r--collect-only"):
+            with pytest.raises(ValueError):
+                wt.argument_file(env, [bad])
         assert all(env[k] == str(folder) for k in ("TMP", "TMPDIR", "PYTEST_DEBUG_TEMPROOT"))
         assert env["PYTHONPATH"].split(os.pathsep) == [str(REPO), *(str(REPO / p) for p in prepush.PACKAGES)]
     assert not folder.exists()
@@ -594,6 +602,10 @@ def test_a_race_far_from_the_change_is_named_and_near_it_fails():
 
 
 def test_control_a_rerun_that_says_nothing_changes_nothing():
+    for bad in ("--override-ini=x::test_x", "@args::test_y"):
+        part = prepush.Part("tests")
+        prepush.judge(part, 1, _RED + f"  FAILED {bad}\n", [], lambda ids: pytest.fail("unsafe retry"))
+        assert not part.ok
     for code, output in ((2, ""), (124, ""), (1, "no summary"), (4, "ERROR: not found")):
         part = _judged([], code, output)
         assert not part.ok and "passed alone" not in part.note

@@ -554,7 +554,8 @@ def judge(part: Part, code: int, output: str, near: Iterable[str], alone: Callab
         return
     part.failures = suite_failures(output)
     failed = failed_tests(output)
-    if not failed or "POISON" in output or len(failed) > 40:
+    # Output is data. Never let a reported node id become an option or argument file.
+    if not failed or "POISON" in output or len(failed) > 40 or any(t.startswith(("-", "@")) for t in failed):
         return
     again_code, again = alone(failed)
     again_failed = {t.split("[", 1)[0] for t in re.findall(r"^(?:FAILED|ERROR) (\S+::\S+)", again, re.M)}

@@ -70,7 +70,9 @@ dependencies = [
     # 2026-11-07: GHSA-6q48-6c7w-9gw2 (emSign roots with compromised intermediates).
     "certifi>=2026.10.18",
     # 2026-10-07 OSV refresh: keep existing installs above these fixes too.
-    "langgraph-sdk>=0.4.14",
+    # These releases use meteorjson instead of the affected orjson releases.
+    "langgraph-sdk>=0.4.17",
+    "langsmith>=0.16.12",
     "multidict>=7.2.1",
     "werkzeug>=3.1.9",
     # 2026-12-04: GHSA-5gvf-7wqf-r4cv and GHSA-vfhw-gfwp-vxfj. The HTML
@@ -145,7 +147,7 @@ web = [
 # Multi-replica / SaaS shared state (Phase 4.3)
 postgres = [
     "psycopg[binary,pool]>=3.3.9",
-    "langgraph-checkpoint-postgres>=3.1.3",
+    "langgraph-checkpoint-postgres>=3.3.0",
 ]
 # Compatibility alias. These libraries are already base dependencies.
 # Installing without this extra does not remove document generation.
