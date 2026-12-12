@@ -43,7 +43,7 @@ get_version()       # "0.22.0+g4d37b2c"  (when git / CI SHA available)
 
 | Former behaviour | Now |
 |------------------|-----|
-| Push to `main` → auto patch bump | **Disabled** (`.github/workflows/version-bump.yml` is a no-op) |
+| Push to `main` → auto patch bump | Removed. Release versions are chosen explicitly. |
 | `feat:` → minor leap | **Gone** |
 | CI rewrites `pyproject.toml` | **Never** |
 

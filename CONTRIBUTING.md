@@ -32,8 +32,8 @@ uv sync --all-extras
 # 4. Activate the git hooks (once per clone — they do not fire until you do)
 uv run pre-commit install
 
-# 5. Run the test suite to confirm everything works
-uv run pytest tests/ -v
+# 5. Optional full local suite
+uv run python scripts/fast_test.py
 
 # 6. Make your changes, commit, push, and open a PR
 ```
@@ -45,7 +45,7 @@ uv run pytest tests/ -v
 | Tool    | Version | Install                                      |
 |---------|---------|----------------------------------------------|
 | Python  | 3.11+   | [python.org](https://python.org)             |
-| uv      | 0.11+   | [astral.sh/uv](https://docs.astral.sh/uv/)  |
+| uv      | 0.13.6+ | [astral.sh/uv](https://docs.astral.sh/uv/) |
 | Git     | 2.30+   | System package manager                       |
 
 ### Installing Dependencies
@@ -76,32 +76,18 @@ install them into your clone** — a fresh clone commits with no checks:
 uv run pre-commit install
 ```
 
-Two gates then run on every commit (~8s combined):
+### Three-tier verification
 
-| Gate | Catches |
-|------|---------|
-| `kazma-import-gates` | A module that no longer imports, or a dangling `kazma_*` reference left by a deletion. Born from the `crawl.py` incident, where `py_compile` passed and research broke in production at first use. |
-| `kazma-static-gates` | A blocking DB call inside `async def` (stalls the loop serving every SSE/WebSocket stream), a fire-and-forget `asyncio.create_task` the GC can cancel mid-run, a registered tool with no HITL tier, and web-tool output that reaches the model unfenced. |
+During edits, run `python scripts/wt_pytest.py <test_file>` in any checkout.
 
-Both are AST-only — they never boot the app. Run them by hand at any time:
-
-```bash
-uv run pre-commit run --all-files
-```
-
-### Checks to Run Before Every Commit
-
-```bash
-# Lint and fix
-uv run ruff check .
-uv run ruff format .
-
-# Type check
-uv run mypy kazma-core/kazma_core/
-
-# Tests with coverage
-uv run pytest tests/ -v --cov=kazma_core --cov-report=term-missing
-```
+1. **Every commit (under 10 seconds)** checks staged Python with Ruff,
+   parses staged JavaScript and checks changes to the agent guide.
+2. **Before handoff or branch push (target 60–90 seconds)** run
+   `python scripts/prepush.py` for affected tests and Ruff, plus every
+   matching [path escalation](docs/agents/testing-2-full-suite.md#path-filter-escalation-table).
+   Fast checks in separate worktrees run concurrently. Push-disabled builders stop here.
+3. **Before merge** the integrator pushes a branch and opens a PR to `main`.
+   Required GitHub CI checks must pass. Agents may never push directly to `main`.
 
 ### Environment Variables
 
@@ -158,17 +144,11 @@ kazma/
 Kazma uses **Ruff** for both linting and formatting:
 
 ```bash
-# Check for issues
-uv run ruff check .
-
-# Auto-fix
-uv run ruff check --fix .
-
-# Format
-uv run ruff format .
+# Run the blocking package checks
+python scripts/prepush.py --only ruff
 ```
 
-**Ruff rules enabled**: `E` (pycodestyle), `F` (pyflakes), `I` (isort), `N` (pep8-naming), `W` (warnings), `UP` (pyupgrade).
+Ruff checks syntax, undefined names, unused locals, duplicate keys and set items, mutable ContextVar defaults, dangling tasks and bidirectional controls.
 
 ### Configuration
 
@@ -177,7 +157,7 @@ From `pyproject.toml`:
 ```toml
 [tool.ruff]
 target-version = "py311"
-line-length = 100
+line-length = 120
 ```
 
 ### Type Hints
@@ -188,12 +168,6 @@ Type hints are **required** for all public APIs:
 def get_arabic_prompt(self, tool_name: str) -> str:
     """Get the Arabic prompt chain for a tool."""
     ...
-```
-
-Run type checking with:
-
-```bash
-uv run mypy kazma-core/kazma_core/
 ```
 
 ### Docstrings
@@ -231,17 +205,13 @@ def validate(self, skill_path: Path) -> ValidationResult:
 ### Running Tests
 
 ```bash
-# Full suite
-uv run pytest tests/ -v
+# One test file
+python scripts/wt_pytest.py tests/test_hub_manifest.py
 
-# Specific test file
-uv run pytest tests/test_hub_manifest.py -v
+# Optional full local suite
+uv run python scripts/fast_test.py
 
-# With coverage report
-uv run pytest tests/ --cov=kazma_core --cov-report=term-missing
-
-# HTML coverage report
-uv run pytest tests/ --cov=kazma_core --cov-report=html
+# GitHub Actions measures coverage daily on Codecov.
 ```
 
 ### Test Structure
@@ -253,7 +223,7 @@ tests/
 ├── test_hub_validator.py       Skill validator tests
 ├── test_permissions.py         Permission manager tests
 ├── test_rbac.py                RBAC tests
-├── …                           ~640 flat test modules (unit, integration, security, CLI)
+├── …                           Flat modules for unit, integration, security and CLI tests
 ├── unit/                       Unit tests
 ├── integration/                Integration tests
 └── e2e/                        End-to-end graph/turn tests (run in CI)
@@ -262,10 +232,9 @@ loadtests/                      Load tests (repo root, separate from tests/)
 
 ### Testing Requirements
 
-- **Coverage target**: 80% minimum for new code
 - **Framework**: pytest with pytest-asyncio for async tests
-- **Async tests**: Use `@pytest.mark.asyncio` decorator
-- **CI**: All tests run on every push via GitHub Actions
+- Write async tests as `async def test_...`. Pytest uses automatic asyncio mode.
+- GitHub Actions runs the full suite on pull requests.
 
 ### Writing Tests
 
@@ -479,27 +448,25 @@ git checkout -b feature/my-new-feature
 # 2. Make changes with tests (TDD encouraged)
 # Write tests first, then implement
 
-# 3. Run the full check suite
-uv run ruff check .
-uv run ruff format --check .
-uv run mypy kazma-core/kazma_core/
-uv run pytest tests/ -v --cov=kazma_core
+# 3. Stage changes for the commit hooks
+git add -p
 
 # 4. Commit with a clear message
 git commit -m "feat: add my-new-feature with tests"
 
-# 5. Push and open a PR
+# 5. Apply the path escalations and run Tier 2 before a branch push
+python scripts/prepush.py
 git push origin feature/my-new-feature
 ```
 
 ### PR Requirements
 
-- [ ] All CI checks pass (lint + tests)
-- [ ] New code has tests (80%+ coverage)
+- [ ] Required CI checks pass
+- [ ] New code has tests
 - [ ] Type hints on all public APIs
 - [ ] Docstrings on all public APIs
 - [ ] No hardcoded secrets or credentials
-- [ ] Security scan passes (no `eval`, `exec`, `os.system`)
+- [ ] Security Scan passes (`bandit -lll -ii` on the packages, tests and scripts)
 - [ ] Manifest validates if creating/modifying a skill
 
 ### PR Title Convention
@@ -518,10 +485,9 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 
 ### Review Process
 
-1. At least one maintainer approval required
-2. CI must pass (lint + test jobs)
-3. Address all review feedback
-4. Squash-merge into `main`
+1. Wait for [required checks](docs/docs/ops/branch-protection.md) to pass.
+2. Resolve review feedback.
+3. A maintainer merges the PR into `main`.
 
 ### After Merge
 

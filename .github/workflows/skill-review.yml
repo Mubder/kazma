@@ -1,6 +1,14 @@
 name: Skill Review
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'kazma-skills/**'
+      - 'kazma-core/kazma_core/hub/**'
+      - 'kazma-core/kazma_core/agent_skills/**'
+      - 'skills/**'
+      - '.github/workflows/skill-review.yml'
   pull_request:
     paths:
       - 'kazma-skills/**'
@@ -66,26 +74,6 @@ jobs:
           sys.exit(asyncio.run(main()))
           "
 
-  test-skill:
-    runs-on: ubuntu-latest
-    needs: validate-manifest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.11'
-      - name: Install dependencies
-        uses: ./.github/actions/install-locked
-        with:
-          extras: test
-      - name: Run Skill Tests
-        run: >-
-          python -m pytest tests/test_agent_skills.py tests/test_agent_skill_integrity.py
-          tests/test_skill_validation.py tests/test_skill_checksum.py
-          tests/test_hub_validator.py tests/test_mcp_ide_alias_auth.py
-          tests/test_database_read_capabilities.py -q --tb=short
-          --cov=kazma_skills --cov-report=xml
 
   security-scan:
     runs-on: ubuntu-latest

@@ -56,6 +56,6 @@ def test_a_module_written_as_js_is_read_as_a_module(tmp_path):
 
 def test_ci_runs_the_whole_repository_check():
     ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    syntax_step = ci[ci.index("  js-check:"):ci.index("Run every JavaScript test file")]
+    syntax_step = ci[ci.index("  js-check:"):ci.index("  security:")]
     assert "scripts/check_js_syntax.py" in syntax_step
     assert "find kazma-ui/kazma_ui/static/js" not in syntax_step

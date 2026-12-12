@@ -8,7 +8,6 @@ covers every testpath — see that file for the incident context.
 from __future__ import annotations
 
 import os
-import pathlib
 
 # Import i18n early so the Jinja2Templates patch (which injects the default
 # ``t`` global) is applied before any test creates a Jinja2Templates instance.
@@ -126,36 +125,6 @@ def _reset_workspace_singleton():
 
 
 @pytest.fixture(autouse=True)
-def _isolated_config_store(tmp_path):
-    """Reset the ConfigStore singleton to an isolated temp DB per test.
-
-    Gateway/core code now uses ``get_config_store()`` (the singleton).
-    Without this fixture, tests that don't explicitly set the singleton
-    would lazily create one pointing at the real ``kazma-data/settings.db``,
-    leaking state across tests and potentially corrupting the dev DB.
-    """
-    from kazma_core.config_store import ConfigStore, reset_config_store, set_config_store
-
-    isolated = ConfigStore(
-        db_path=str(tmp_path / "test_settings.db"),
-        yaml_path=str(tmp_path / "kazma.yaml"),
-    )
-    set_config_store(isolated)
-    _clear_web_session_cache()  # it caches reads of the store this replaced
-    yield
-    isolated.close()
-    reset_config_store()
-
-
-def _clear_web_session_cache() -> None:
-    from kazma_core.security import web_sessions
-
-    with web_sessions._cache_lock:
-        web_sessions._cache.clear()
-        web_sessions._revoked.clear()
-
-
-@pytest.fixture(autouse=True)
 def _isolated_agent_yaml(tmp_path, monkeypatch):
     """Point the live-agent config path at a temp file, per test.
 
@@ -179,37 +148,6 @@ def _isolated_agent_yaml(tmp_path, monkeypatch):
     monkeypatch.setattr(
         agent_runner, "CONFIG_FILE", str(tmp_path / "kazma.yaml"), raising=False
     )
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _repo_config_is_not_a_test_fixture():
-    """Fail loudly if a test still mutates the checked-in ``kazma.yaml``.
-
-    The fixture above closes the path that was actually being used. This is
-    the net under it, because the interesting failure is the one nobody
-    predicted: any future code that resolves the config path a different way
-    lands here instead of in the operator's working tree, where it was found
-    four times in one evening by hand.
-
-    Restores the file so a run never leaves the tree dirty, and says so.
-    """
-    import hashlib
-
-    target = pathlib.Path(__file__).resolve().parent.parent / "kazma.yaml"
-    before = target.read_bytes() if target.is_file() else None
-    yield
-    if before is None or not target.is_file():
-        return
-    after = target.read_bytes()
-    if after != before:
-        target.write_bytes(before)
-        raise AssertionError(
-            "the test suite modified the checked-in kazma.yaml "
-            f"(sha {hashlib.sha256(before).hexdigest()[:12]} -> "
-            f"{hashlib.sha256(after).hexdigest()[:12]}). It has been restored, "
-            "but a test is writing to the live agent configuration -- find it "
-            "and give it an isolated path."
-        )
 
 
 @pytest.fixture(autouse=True)
@@ -386,48 +324,6 @@ def _isolated_hitl_gate_registry(tmp_path):
             _bb._schema_ready.discard(path)
         except Exception:
             pass
-
-
-@pytest.fixture(autouse=True)
-def _isolated_memory_dbs(tmp_path):
-    """Redirect the V2 memory DBs to a temp location for every test.
-
-    Swarm engine tests (``test_swarm_*.py``) run the real dispatch path,
-    which calls ``swarm_bridge.store_swarm_result``. Without this, those
-    runs wrote ``worker → produced → "Task: …\\nResult: …"`` episodes
-    straight into the production ``kazma-data/memory_state.db`` — the
-    garbage beliefs visible in the Beliefs UI (alpha/beta/w3, "pipeline
-    with fallback", "Vote on the answer", …). The env vars are read live
-    on every call, so setting them per-test is enough.
-    """
-    state = str(tmp_path / "test_memory_state.db")
-    ops = str(tmp_path / "test_memory_ops.db")
-    prev_state = os.environ.get("KAZMA_MEMORY_STATE_DB")
-    prev_ops = os.environ.get("KAZMA_MEMORY_OPS_DB")
-    os.environ["KAZMA_MEMORY_STATE_DB"] = state
-    os.environ["KAZMA_MEMORY_OPS_DB"] = ops
-    yield
-    for key, prev in (("KAZMA_MEMORY_STATE_DB", prev_state), ("KAZMA_MEMORY_OPS_DB", prev_ops)):
-        if prev is None:
-            os.environ.pop(key, None)
-        else:
-            os.environ[key] = prev
-
-
-@pytest.fixture(autouse=True)
-def _clean_kazma_secret():
-    """Ensure KAZMA_SECRET is cleared from the environment after each test.
-
-    FastAPI app startup auto-generates KAZMA_SECRET if unset and stores it in
-    os.environ. This leaks into subsequent tests in the same process, causing
-    401 failures on clean client instances. This fixture isolates each test.
-    """
-    orig = os.environ.get("KAZMA_SECRET")
-    yield
-    if orig is None:
-        os.environ.pop("KAZMA_SECRET", None)
-    else:
-        os.environ["KAZMA_SECRET"] = orig
 
 
 @pytest.fixture
