@@ -2,6 +2,10 @@
 
 - Switching chat modes or pressing Reset keeps your draft, selection and attached files ready for Send.
 
+## Compact chat (2026-12-12)
+
+- Choose a model beside the chat title, open Add for files and voice, and inspect a turn on desktop. Phones keep active modes and usage in view while the switches live in Add.
+
 ## Compact navigation (2026-12-12)
 
 - Through 820 px, open the menu and chat sessions from the top bar. On larger screens, switch between pages and chats in one resizable sidebar.

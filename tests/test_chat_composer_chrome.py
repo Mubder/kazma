@@ -56,7 +56,8 @@ def test_metrics_share_button_row_and_shape() -> None:
 
 
 def test_session_metrics_live_in_visible_capacity_row() -> None:
-    """Operator decision 2026-08-27: the usage counters (cost/tokens/context)
+    """Desktop from 821 px keeps the full row. Phones keep the same visible metrics.
+    Operator decision 2026-08-27: the usage counters (cost/tokens/context)
     sit in the always-visible capacity row under the composer — not tucked
     behind a ⋯ details popover (which previously hid them)."""
     html = _CHAT_HTML.read_text(encoding="utf-8")
@@ -74,6 +75,7 @@ def _capacity_paths(source: str, html: str) -> set[str]:
 
     buttons = re.findall(r"<button\b[^>]*\bdata-cap=\"[^\"]+\"[^>]*>", html)
     commands = set(re.findall(r'\bdata-cap="([^"]+)"', html))
+    commands.update(re.findall(r'\bdata-off-command="([^"]+)"', html))
     assert commands and len(buttons) == html.count("data-cap=")
     for button in buttons:
         assert not re.search(r"(?:onclick|@click|x-on:click)\b", button)
@@ -97,7 +99,7 @@ def test_capacity_commands_never_consume_the_composer() -> None:
     source = _CHAT_JS.read_text(encoding="utf-8")
     html = template_english(_CHAT_HTML)
     commands = _capacity_paths(source, html)
-    assert "/long on" in commands and "/unrestricted off" in commands
+    assert {"/long on", "/long off", "/plan off", "/yolo off", "/unrestricted off"} <= commands
     for planted in ("inputEl.value = cap;", "var files = pendingUploads;", "var file = pendingText;"):
         with pytest.raises(AssertionError):
             _capacity_paths(source.replace("_dispatchChat(cap,", planted + "\n      _dispatchChat(cap,"), html)

@@ -142,3 +142,90 @@ def test_the_picker_and_this_chats_effort(harness: Harness, lang: str) -> None:
     # The chat's own pick is kept, and goes with its next turn.
     assert back["efforts"] == ["default", "off"], back
     assert sent and sent[-1].get("reasoning") == "off" and sent[-1].get("model") == "qwen:qwen3.7-plus", sent
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
+    """One picker per visit across the boundary, including keyboard-sized viewports."""
+    from playwright.sync_api import sync_playwright
+
+    from tests.e2e.test_mobile_tour import FITS, SIZES
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            context = browser.new_context()
+            context.add_cookies([{"name": "kazma-lang", "value": lang, "url": harness.base}])
+            context.add_init_script("localStorage.setItem('kazma.col.chat-details','480')")
+            page = context.new_page()
+            page.set_default_timeout(8000)
+            errors = []
+            reads = []
+            page.on("pageerror", lambda error: errors.append(error.stack or str(error)))
+            page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+            page.route("**/api/account/second-factor?*", lambda route: route.fulfill(json={"ok": True, "on": False}))
+            page.route("**/api/models/saved", lambda route: route.fulfill(json=[]))
+
+            def options(route):
+                reads.append(route.request.url)
+                route.fulfill(json=_OPTIONS)
+
+            page.route("**/api/models/options", options)
+            page.goto(harness.base + "/memory", wait_until="domcontentloaded")
+            page.wait_for_function("() => !!document.querySelector('.sidebar')._x_dataStack")
+            page.evaluate("() => document.querySelector('#setup-wall')?.remove()")
+            open_pages(page)
+            # The Memory visit has its own admin default picker in the shell.
+            assert len(reads) == 1
+            reads.clear()
+            page.locator("a.nav-link[href='/chat']").first.click()
+            _SHOTS.mkdir(parents=True, exist_ok=True)
+            for width, height in SIZES:
+                phone = width <= 820
+                page.set_viewport_size({"width": width, "height": height})
+                page.wait_for_function("() => document.querySelector('.header-left .model-picker-model')"
+                                       "?.textContent === 'deepseek-flash'")
+                page.evaluate("t => window.syncDocumentColorScheme(t)", theme)
+                page.evaluate("() => document.querySelector('#setup-wall')?.remove()")
+                page.wait_for_function("p => !!document.querySelector('#chat-add-sheet #read-only-switch') === p",
+                                       arg=phone)
+                assert page.locator("#model-selector").count() == 1
+                assert page.locator("#read-only-switch").is_visible() == (not phone)
+                assert page.evaluate(FITS), width
+                button = page.locator("#model-picker-btn")
+                if width == 821:
+                    page.screenshot(path=str(_SHOTS / f"edge-{lang}.png"))
+                assert button.is_visible() and button.bounding_box()["width"] >= 44, width
+                if phone:
+                    assert button.bounding_box()["height"] >= 44
+                button.click()
+                page.locator("#chat-model-sheet").wait_for()
+                assert page.locator(".model-picker-group").count() == 3
+                assert page.locator("#chat-effort").is_visible()
+                if width in (320, 1280):
+                    page.screenshot(path=str(_SHOTS / f"sheet-{width}-{lang}-{theme}.png"))
+                page.go_back()
+                page.wait_for_function("() => document.activeElement.id === 'model-picker-btn'")
+                page.locator("#chat-input").fill("١٢٣ Test")
+                if phone:
+                    page.set_viewport_size({"width": width, "height": max(340, height - 280)})
+                    page.wait_for_function("() => document.querySelector('#send-btn').getBoundingClientRect()"
+                                           ".bottom <= innerHeight")
+                assert page.evaluate(FITS), width
+                page.locator("#chat-input").fill("")
+                page.set_viewport_size({"width": width, "height": height})
+                if width in (320, 1280):
+                    page.evaluate("document.documentElement.style.fontSize = '200%'")
+                    assert page.evaluate(FITS)
+                    page.evaluate("document.documentElement.style.removeProperty('font-size')")
+                    page.screenshot(path=str(_SHOTS / f"composer-{width}-{lang}-{theme}.png"))
+            assert len(reads) == 1
+            reads.clear()
+            page.reload(wait_until="domcontentloaded")
+            page.wait_for_function("() => document.querySelector('.header-left .model-picker-model')"
+                                   "?.textContent === 'deepseek-flash'")
+            assert len(reads) == 1
+            assert not errors
+        finally:
+            browser.close()

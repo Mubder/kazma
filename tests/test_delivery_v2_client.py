@@ -509,7 +509,7 @@ class TestUIAuditP0Fixes:
     def test_p0_2_capacity_bar_template_is_single_owner(self):
         """No DOM relocation, no JS-built fallback bar; the chat.html template
         (composer-chrome) owns the markup — and carries the Plan pill for
-        parity. The row is a visible toolbar (the ⋯ popover was removed
+        parity. From 821 px the row is a visible toolbar (the ⋯ popover was removed
         2026-08-27 at operator request)."""
         from tests._template_english import template_english
 

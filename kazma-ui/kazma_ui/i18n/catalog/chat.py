@@ -830,8 +830,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Tool allowed ✓",
     },
     "chat.type_message": {
-        "ar": "اكتب رسالتك… (Enter للإرسال)",
-        "en": "Type your message… (Enter to send)",
+        "ar": "اكتب رسالتك…",
+        "en": "Type your message…",
     },
     "chat.unpin": {
         "ar": "إلغاء التثبيت",
@@ -1048,6 +1048,22 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "chat.cap_yolo_hint": {
         "ar": "تخطَّ موافقات الأدوات الخطرة",
         "en": "Skip danger-tool approvals",
+    },
+    "chat.inspect_turn": {"en": "Inspect this turn", "ar": "استعرض تفاصيل الجولة"},
+    "chat.show_latest": {"en": "Show latest", "ar": "اعرض أحدث جولة"},
+    "chat.pick_turn": {"en": "Choose a turn to see its details.", "ar": "اختر جولة لعرض تفاصيلها."},
+    "chat.models_read_failed": {"en": "Could not load models", "ar": "تعذّر تحميل النماذج"},
+    "chat.add_actions": {
+        "ar": "إضافة ملف أو استخدام الصوت أو تغيير الوضع",
+        "en": "Add files, use voice or change mode",
+    },
+    "chat.turn_off_mode": {
+        "ar": "إيقاف {mode}",
+        "en": "Turn off {mode}",
+    },
+    "chat.capacity_unavailable": {
+        "ar": "تعذّر التحقق من الوضع والحدود",
+        "en": "Could not check modes and limits",
     },
     "chat.cap_reset": {
         "ar": "إعادة الضبط",

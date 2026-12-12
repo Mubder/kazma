@@ -212,3 +212,54 @@ def test_memory_lines_and_arabic_code_are_in_kazmas_face(harness: Harness, lang:
     assert "Kazma Arabic" in arabic, faces
     assert latin == ["IBM Plex Mono"], faces
 
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_inspection_follows_the_selected_header(harness: Harness, lang: str) -> None:
+    """A later streaming answer offers itself without taking over the panel."""
+    from playwright.sync_api import sync_playwright
+
+    sid = _plant()
+    with sync_playwright() as p:
+        browser, page, errors = _open_by_sidebar(p, harness, lang, sid)
+        try:
+            page.set_default_timeout(7000)
+            panel = page.locator("#task-details")
+            content = page.locator("#details-body")
+            first = page.locator(".inspect-turn").first
+            assert not panel.is_visible() and not content.text_content()
+            assert page.locator(".turn-memory").first.evaluate(
+                "el => !!el.parentElement.querySelector('.message-text ~ .turn-memory')")
+            excerpt = page.locator(".turn-memory .memory-text").first
+            assert not excerpt.is_visible()
+            first.click()
+            panel.wait_for()
+            assert excerpt.text_content() in content.inner_text()
+            assert not page.locator("#details-latest").is_visible()
+            assert first.get_attribute("aria-pressed") == "true"
+            handle = page.locator('[data-col="chat-details"]')
+            width = panel.bounding_box()["width"]
+            handle.press("ArrowLeft" if lang == "en" else "ArrowRight")
+            assert panel.bounding_box()["width"] > width
+            page.evaluate("""() => {
+                KazmaChat.beginObservedTurn({turn_id: 'later', content: '2 + 2'});
+                KazmaChat.applyTurnEvent({type: 'token', turn_id: 'later', content: '4'});
+            }""")
+            assert page.locator(".inspect-turn").count() == 2
+            page.locator("#details-latest").wait_for()
+            assert first.get_attribute("aria-pressed") == "true"
+            assert excerpt.text_content() in content.inner_text()
+            page.locator("#details-latest").click()
+            assert first.get_attribute("aria-pressed") == "false", (errors, page.evaluate(
+                "[...document.querySelectorAll('.turn-header')].map(h => [h.dataset.turnId, "
+                "h.querySelector('.inspect-turn')?.getAttribute('aria-pressed')])"))
+            assert page.locator(".inspect-turn").last.get_attribute("aria-pressed") == "true"
+            assert excerpt.text_content() not in content.inner_text()
+            page.evaluate("() => KazmaChat.newSession()")
+            assert not content.text_content()
+            assert page.locator("#details-empty").is_visible()
+            page.locator("#details-close").click()
+            assert not panel.is_visible()
+            assert errors == []
+        finally:
+            browser.close()

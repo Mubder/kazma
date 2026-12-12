@@ -49,6 +49,9 @@ KEYS: dict[tuple[str, str], tuple[str, str | None, str]] = {
     ("static/js/space_scope.js", "STORAGE_KEY"): (
         "bound", "JSON.stringify({ account: account, space: id })",
         "the tab's space, stored with the account it is for; another account's entry is dropped"),
+    ("static/js/chat.js", "_detailsKey()"): (
+        "bound", "window.kazmaSpace.storageKey('kazma.chatDetails')",
+        "whether to keep the task panel open, per account and space"),
     ("static/js/chat.js", "_sessionLsKey()"): (
         "bound", "window.kazmaSpace.storageKey(SESSION_LS_KEY)",
         "the chat a page reopens: per account and space"),

@@ -256,6 +256,7 @@
     }
     var answerNow = plain || finished;
     var flow = [];
+    var memoryFooter = null;
     var answerEntry = null;
     var answerAt = -1;
     function flowKey(part) {
@@ -282,7 +283,7 @@
         continue;
       }
       if (ftype === 'memory') {
-        flow.push({ key: 'memory', kind: 'memory', part: fp });
+        memoryFooter = { key: 'memory', kind: 'memory', part: fp };
         continue;
       }
       if (ftype === 'status') {
@@ -350,6 +351,8 @@
     // part yet, still gets the answer slot. The host is the one that knows.
     if (has.text && !answerEntry) flow.push({ key: 'text', kind: 'text' });
     for (fi = 0; fi < flow.length; fi++) plan.push(flow[fi]);
+    // The answer remains the last stretch of text. Its sources follow it.
+    if (memoryFooter) plan.push(memoryFooter);
     // ── ONE approval region, above the answer ──────────────────────────
     //
     // This replaces one top-level slot per gate. Four requests were four

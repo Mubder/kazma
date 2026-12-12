@@ -51,7 +51,7 @@ def test_load_bearing_ids_unique() -> None:
 
 
 def test_capacity_row_visible_not_hidden_behind_popover() -> None:
-    """Operator decision 2026-08-27: the FULL capacity row (budget status +
+    """Desktop from 821 px (12 Dec phone exception). Operator decision 2026-08-27: the FULL capacity row (budget status +
     mode pills + Reset + session usage) is a visible toolbar under the text
     field — the ⋯ composer-more popover that hid it is removed."""
     html = _CHAT.read_text(encoding="utf-8")

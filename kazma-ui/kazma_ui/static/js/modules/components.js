@@ -201,6 +201,7 @@ function installShell(app) {
     const sidebar = one('.sidebar');
     if (!sidebar) return;
     const media = matchMedia('(max-width: 820px)');
+    const narrowHeader = matchMedia('(max-width: 1100px)');
     const tools = one('.drawer-tools');
     const space = one('.drawer-space');
     const targets = [
@@ -228,6 +229,22 @@ function installShell(app) {
             app.showChats = false;
             return;
         }
+        mutate(() => {
+            const model = one('.chat-model-bar');
+            if (model) {
+                panels.push(move(model, one('.header-left')));
+                one('.header-title').after(model);
+            }
+            const effort = one('#chat-effort');
+            if (effort && narrowHeader.matches) panels.push(move(effort, one('.chat-effort-slot')));
+            if (!media.matches) return;
+            const choices = one('.chat-mode-options');
+            if (choices) {
+                for (const item of document.querySelectorAll(
+                    '#capacity-bar > .capacity-group:not(.session-metrics), #capacity-bar > .capacity-reset'
+                )) panels.push(move(item, choices));
+            }
+        });
         if (!media.matches) {
             mutate(() => {
                 const handle = one('[data-col="chat-sessions"]');
@@ -254,6 +271,7 @@ function installShell(app) {
         mount();
     }
     media.addEventListener('change', resize);
+    narrowHeader.addEventListener('change', resize);
     window.addEventListener('kazma:shell-leave', leave);
     window.addEventListener('kazma:shell-enter', mount);
     app.$watch('sidebarCollapsed', () => app.syncView());
@@ -295,6 +313,12 @@ export function kazmaApp() {
         opener: null,
         compactScreen: false,
         showChats: false,
+        get chatFallbacks() {
+            if (!this.compactScreen) return [];
+            const store = alertsStore();
+            return ((store && store.items) || []).filter(item =>
+                /^llm-(fallback|failover):/.test(item.subsystem || '') && needsAttention(item));
+        },
         get mobileNavOpen() { return this.overlay === '.sidebar'; },
         get mobileChatSidebarOpen() { return this.overlay === '.chat-sidebar'; },
         fontSize: 14,
@@ -502,7 +526,9 @@ export function kazmaApp() {
             this.$nextTick(() => {
                 if (this.overlay !== selector) return;
                 const frame = document.querySelector(selector);
-                frame?.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+                const selected = frame?.querySelector('.model-picker-item.is-on:not(:disabled)');
+                if (selected) selected.focus();
+                else frame?.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
             });
         },
         closeOverlay(fromBack = false) {
@@ -931,9 +957,8 @@ export function sidebarComponent() {
             // picker sets the install's default; a chat's own picker sets
             // that chat's model.
             try {
-                const res = await fetch('/api/models/options');
-                if (!res.ok) return;
-                const data = await res.json();
+                const data = await window.kazmaModelOptions();
+                if (!data) return;
                 const options = Array.isArray(data && data.options) ? data.options : [];
                 const groups = [];
                 const byProvider = {};

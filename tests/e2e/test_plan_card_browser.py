@@ -393,6 +393,15 @@ def test_a_finished_plan_of_four_steps(harness: Harness, lang: str) -> None:
             assert page.locator(".task-plan-step[data-status='done']").count() == 4
             assert page.locator(".task-plan-mark[data-mark='done']").count() == 4
             assert page.locator(".task-plan-status.tone-success").count() == 4
+            fold = page.locator(".plan-progress")
+            assert fold.is_visible() and not fold.evaluate("el => el.open")
+            assert not fold.locator(".task-plan-step").first.is_visible()
+            fold.locator("summary").first.click()
+            assert fold.locator(".task-plan-step:visible").count() == 4
+            page.locator(".inspect-turn").first.click()
+            assert titles[0] in page.locator("#details-body").inner_text()
+            page.screenshot(path=str(_SHOTS / f"details-{lang}.png"))
+            page.locator("#details-close").click()
             for theme in _THEMES:
                 _theme(page, theme)
                 page.locator(".message-assistant").last.screenshot(
