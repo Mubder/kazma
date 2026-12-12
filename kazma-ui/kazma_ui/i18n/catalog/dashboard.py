@@ -1151,6 +1151,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "problems.source.requirements": {"en": "Install requirements not met", "ar": "متطلبات تثبيت غير مستوفاة"},
     "problems.source.advisory": {"en": "Security advisory", "ar": "تنبيه أمني"},
     "problems.source.observer": {"en": "Outside watch", "ar": "المراقبة من الخارج"},
+    "problems.source.integrity": {"en": "Tools at Low integrity", "ar": "الأدوات بالمستوى المنخفض"},
     "problems.source.documents": {"en": "Documents", "ar": "المستندات"},
     "problems.todo.documents": {
         "en": "Open it to see why the job failed; once the cause is fixed, press Retry on its document's Jobs list.",
@@ -1205,6 +1206,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Open Settings → Packages: each advisory there says whether a fixed version is released, and what to do.",
         "ar": "افتح الإعدادات ← الحزم: كل تنبيه هناك يذكر هل صدر إصدار يصلحه، وما العمل.",
     },
+    "problems.todo.integrity": {
+        "en": "Run the command it names on the PC that runs Kazma, then open the security report.",
+        "ar": "شغّل الأمر الذي تذكره على الحاسوب الذي يشغّل Kazma، ثم افتح تقرير الأمان.",
+    },
     "problems.todo.observer": {
         "en": "Open Settings → Alerts to see what Kazma Watch saw from outside.",
         "ar": "افتح الإعدادات ← التنبيهات لترى ما رآه Kazma Watch من الخارج.",
@@ -1224,6 +1229,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "problems.resolved.advisory": {
         "en": "It closes when the installed version is past the fix.",
         "ar": "تُغلق عندما يتجاوز الإصدار المثبت الإصلاح.",
+    },
+    "problems.resolved.integrity": {
+        "en": "It closes when every marked folder is Low again and the probe passes.",
+        "ar": "تُغلق عندما تعود كل المجلدات المُعلَّمة منخفضة وينجح الاختبار.",
     },
     "problems.resolved.observer": {
         "en": "It closes when the outside observer sees Kazma healthy again.",

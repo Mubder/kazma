@@ -20,7 +20,6 @@ import tempfile
 from pathlib import Path
 
 __all__ = [
-    "GIT_HOOK_EVENTS",
     "host_shell_allowed",
     "is_production",
     "resolve_shell_binary",
@@ -30,19 +29,6 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
-
-#: Every event git fires hooks for (githooks(5), git 2.56): a shell child's
-#: git has each switched off (``hook.<event>.enabled``), which also stops a
-#: hook the repository's configuration names (``hook.<name>.command``).
-GIT_HOOK_EVENTS: tuple[str, ...] = (
-    "applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
-    "prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout",
-    "post-merge", "pre-push", "pre-receive", "update", "proc-receive", "post-receive",
-    "post-update", "reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite",
-    "sendemail-validate", "fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist",
-    "p4-post-changelist", "p4-pre-submit", "post-index-change",
-)
-
 
 def host_shell_allowed() -> bool:
     """Host shell requires an explicit grant in production or multi-user mode.
@@ -181,6 +167,12 @@ def system_path_dirs() -> list[str]:
     return out or (os.environ.get("PATH") or "").split(os.pathsep)
 
 
+def tool_home_root() -> Path:
+    """The folder that holds every workspace's tool home (``kazma setup
+    integrity`` labels it Low: security/low_integrity_setup)."""
+    return Path(tempfile.gettempdir()) / "kazma-tool-home"
+
+
 def _tool_home_for(cwd: str) -> Path:
     """The private home a shell child gets for workspace *cwd*.
 
@@ -194,8 +186,21 @@ def _tool_home_for(cwd: str) -> Path:
     """
     resolved = os.path.normcase(os.path.abspath(cwd or "."))
     key = hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:16]
-    home = Path(tempfile.gettempdir()) / "kazma-tool-home" / key
-    (home / "tmp").mkdir(parents=True, exist_ok=True)
+    root = tool_home_root()
+    home = root / key
+    # Made here at Kazma's own level, inside a folder Kazma's Low-integrity
+    # tools can write: never through a junction or a link one of them put
+    # in its place (review of the Low-integrity trial, 2 Dec 2026). Each
+    # level is made, then read back as a real folder.
+    from kazma_core.security.low_integrity_folders import is_reparse_point
+
+    for place in (root, home, home / "tmp"):
+        try:
+            os.mkdir(place)
+        except FileExistsError:
+            pass
+        if is_reparse_point(place) or not place.is_dir():
+            raise OSError(f"{place} is a junction, a link or not a folder")
     return home
 
 
@@ -258,11 +263,15 @@ def restricted_child_env(*, cwd: str) -> dict[str, str]:
     # every check and the install guard): UV_NO_BUILD for its project
     # commands; its pip commands read only --no-build, put in their words
     # (shell_arguments.shell_uv_argv), and `uv build` is refused by its words.
+    # The events are git_read's one list (HOOK_EVENTS, held to git's own
+    # githooks(5)); the hooks path stays the null device here, where a shell
+    # child can see it: an empty folder of Kazma's it could write into.
+    from kazma_core.safety.git_read import hook_events_off
     from kazma_core.security.git_auth import _add_config
 
     _add_config(env, "core.hooksPath", os.devnull)
-    for event in GIT_HOOK_EVENTS:
-        _add_config(env, f"hook.{event}.enabled", "false")
+    for key, value in hook_events_off():
+        _add_config(env, key, value)
     env["UV_NO_BUILD"] = "1"
     # Outside the owner's space a shell's git signs in with none of the
     # machine's credentials (S2-12 review, finding 2): ssh reads its keys

@@ -81,10 +81,12 @@ def test_uv_installs_into_kazmas_own_interpreter(monkeypatch: pytest.MonkeyPatch
     out = asyncio.run(mod.install_python_packages(["requests"]))
     assert out.startswith("Successfully installed")
     cmd = ran[0]
-    assert cmd[:4] == ["C:/bin/uv.exe", "pip", "install", "--python"]
-    interpreter = Path(cmd[4])
+    # --no-config: no uv.toml of a folder Kazma's Low tools could write steers
+    # the install (the Low-integrity review, 2 Dec 2026).
+    assert cmd[:5] == ["C:/bin/uv.exe", "pip", "install", "--no-config", "--python"]
+    interpreter = Path(cmd[5])
     assert interpreter.resolve().is_relative_to(Path(sys.prefix).resolve()) or str(interpreter) == sys.executable
-    assert cmd[5:] == ["requests"]
+    assert cmd[6:] == ["requests"]
 
 
 def test_plain_package_specs_still_install(ran: list, monkeypatch: pytest.MonkeyPatch,
@@ -96,6 +98,7 @@ def test_plain_package_specs_still_install(ran: list, monkeypatch: pytest.Monkey
     asyncio.run(mod.install_python_packages(["pandas==2.2", "requests[socks]"]))
     assert ran[0][-2:] == ["pandas==2.2", "requests[socks]"]
     assert ran[0][1:5] == ["-P", "-m", "pip", "install"]  # -P: no folder of its own on its path
+    assert ran[0][5] == "--isolated"  # no pip.ini or PIP_* of a folder Low tools write
 
 
 def _old_check(packages: list[str]) -> bool:

@@ -1677,8 +1677,15 @@ class AsyncMCPManager:
                             + str(env.get("PATH") or _os.environ.get("PATH", ""))
                         )
 
+            from kazma_core.security.low_integrity import low_command
             from kazma_core.security.process_budget import start_process_async
 
+            # At Low integrity while Kazma's tools run there, for a server
+            # started from a folder Low tools can write (its working folder,
+            # an argument, its environment: review of the trial, 2 Dec 2026,
+            # H1), with its home in the tool home.
+            command = await asyncio.to_thread(low_command, command, tool="mcp", cwd=working_dir, env=env,
+                                              home=True, only_from_low_folders=True)
             # One contained launch on every loop policy. MCP servers are
             # long-lived: per-request deadlines remain on the bridge, while
             # memory and pipe limits hold for their complete lifetime.

@@ -53,6 +53,7 @@
     advisory: ['problems.source.advisory', 'Security advisory'],
     observer: ['problems.source.observer', 'Outside watch'],
     documents: ['problems.source.documents', 'Documents'],
+    integrity: ['problems.source.integrity', 'Tools at Low integrity'],
   };
 
   function sourceLabel(source) {

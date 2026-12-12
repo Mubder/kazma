@@ -35,7 +35,7 @@ from typing import Any
 
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from kazma_ui.auth import TCP_PEER_SCOPE_KEY, trusted_proxies
+from kazma_ui.auth import TCP_PEER_ADDR_SCOPE_KEY, TCP_PEER_SCOPE_KEY, trusted_proxies
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +61,7 @@ class ForwardedHeadersMiddleware:
             return
         client = scope.get("client")
         scope[TCP_PEER_SCOPE_KEY] = (client[0] if client else "") or ""
+        scope[TCP_PEER_ADDR_SCOPE_KEY] = tuple(client) if client else None
         trusted = trusted_proxies()
         if not trusted:
             await self.app(scope, receive, send)

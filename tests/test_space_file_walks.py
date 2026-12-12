@@ -528,6 +528,11 @@ REVIEWED: dict[str, frozenset[str]] = {
     }),
     "looks for Kazma's own files, to refuse them; it leaves every link unentered": frozenset({
         "kazma-core/kazma_core/store_registry.py::kazma_file_under",
+        # A folder `kazma setup integrity` would label Low is refused when it
+        # holds a git checkout of Kazma: folder names and whether two marker
+        # files exist, bounded in depth and count; no file is read and no
+        # link entered.
+        "kazma-core/kazma_core/security/low_integrity_folders.py::_kazma_checkout_near",
     }),
     "the document store's garbage: what it deletes is checked by its real path, inside the store": frozenset({
         "kazma-core/kazma_core/documents/retention.py::DocumentGarbageCollector._iter_files",

@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import sys
+import tempfile
 from pathlib import Path
 from kazma_core.tools.file_write import _get_workspace
 
@@ -50,8 +51,6 @@ async def install_python_packages(packages: list[str]) -> str:
 
     _refuse_bad_package_args(packages)
 
-    cwd = await asyncio.to_thread(_get_workspace)
-
     # The interpreter Kazma runs on, named explicitly (audit 2026-10-26
     # AUD-108): without ``--python`` uv picks the environment from the
     # working directory -- the workspace's own ``.venv`` or an activated
@@ -68,18 +67,24 @@ async def install_python_packages(packages: list[str]) -> str:
     await asyncio.to_thread(refuse_install_path, sys.prefix, door="install_python_packages", runs=True,
                             tool="install_python_packages")
 
-    # Try uv first
+    # Try uv first. Kazma's own environment, written at Kazma's own level:
+    # nothing a project holds may steer it. uv read uv.toml and pyproject's
+    # [tool.uv] (an index, a source) from the folder it ran in, the workspace,
+    # which Kazma's Low-integrity tools can write (review of the trial,
+    # 2 Dec 2026, H1): it runs in the system's temporary folder with
+    # --no-config, pip with --isolated.
     from kazma_core.uv_cli import find_uv
 
     uv_path = await asyncio.to_thread(find_uv)
     if uv_path:
-        cmd = [uv_path, "pip", "install", "--python", interpreter] + packages
+        cmd = [uv_path, "pip", "install", "--no-config", "--python", interpreter] + packages
     else:
-        cmd = [interpreter, "-P", "-m", "pip", "install"] + packages
+        cmd = [interpreter, "-P", "-m", "pip", "install", "--isolated"] + packages
+    neutral = tempfile.gettempdir()
 
     try:
         logger.info("Executing Python package install: %s", " ".join(cmd))
-        res = await run_off_loop(cmd, cwd=cwd, capture_output=True, text=True, timeout=90)
+        res = await run_off_loop(cmd, cwd=neutral, capture_output=True, text=True, timeout=90)
         output = res.stdout.strip() or res.stderr.strip()
         if res.returncode == 0:
             return f"Successfully installed packages: {', '.join(packages)}\n\nOutput:\n{output}"
@@ -124,6 +129,13 @@ async def install_npm_packages(packages: list[str]) -> str:
     # environment's setting, and _refuse_bad_package_args refuses any option
     # a call names.
     cmd = [npm_path, "install", "--ignore-scripts", *packages]
+    # At Low integrity while Kazma's tools run there (security/low_integrity),
+    # its cache in the tool home: npm reads the project's .npmrc and writes
+    # through node_modules, which Low tools can plant (review of the trial,
+    # 2 Dec 2026, H1).
+    from kazma_core.security.low_integrity import low_command
+
+    cmd = await asyncio.to_thread(low_command, cmd, tool="npm", cwd=str(cwd), home=True)
     try:
         logger.info("Executing npm install: %s", " ".join(cmd))
         res = await run_off_loop(cmd, cwd=cwd, capture_output=True, text=True, timeout=90)

@@ -857,11 +857,17 @@ async def _try_ide_command(
                 msg, store, manager, thread_id, f"⏳ Cloning `{slug}`…",
             )
             try:
+                # At Low integrity while Kazma's tools run there, from the
+                # projects folder they can write (security/low_integrity).
+                from kazma_core.security.low_integrity import low_command
+
+                argv = await asyncio.to_thread(low_command, ["git", "clone", "--depth", "1", url, str(repo_dir)],
+                                               tool="clone_chat", cwd=str(repo_dir.parent))
                 # to_thread: a sync clone would freeze the shared event loop
                 # (all platforms + web UI) for up to the 120s timeout.
                 await asyncio.to_thread(
                     subprocess.run,
-                    ["git", "clone", "--depth", "1", url, str(repo_dir)],
+                    argv, cwd=str(repo_dir.parent),
                     check=True, capture_output=True, text=True, timeout=120,
                     env=clone_env,
                 )

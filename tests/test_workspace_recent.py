@@ -68,8 +68,14 @@ def test_git_runs_without_the_servers_secrets_or_the_repositorys_programs(tmp_pa
     monkeypatch.setenv("KAZMA_VAULT_KEY", "must-not-reach-git")
     monkeypatch.setattr(project_files.subprocess, "run", fake_run)
     assert project_files.git_project_files(root) == []
-    assert "core.fsmonitor=false" in seen["argv"]
-    assert "KAZMA_VAULT_KEY" not in seen["env"]
+    # git's hardened read (safety/git_read), in the environment: fsmonitor
+    # off and an empty hooks folder, whatever the repository's config says.
+    env = seen["env"]
+    settings = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"]
+                for i in range(int(env["GIT_CONFIG_COUNT"]))}
+    assert settings["core.fsmonitor"] == "false" and settings["core.hooksPath"]
+    assert "--no-optional-locks" in seen["argv"]
+    assert "KAZMA_VAULT_KEY" not in env
 
 
 def test_a_folder_that_is_not_a_repository_is_walked_without_hidden_or_generated_trees(tmp_path):

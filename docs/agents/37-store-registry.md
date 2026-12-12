@@ -349,7 +349,7 @@ location rule, migration exporter, importer) — the bundle silently left
   planted negative control, and the check turned off as the control that the
   live edit goes through; the walk-up, pytest-run and python-writer gates
   likewise). A `shell_exec` child runs git with no hooks (`core.hooksPath`
-  at the null device, and every event of `post_hitl.GIT_HOOK_EVENTS` off with
+  at the null device, and every event of `git_read.HOOK_EVENTS` off with
   `hook.<event>.enabled`, which also stops a hook the repository's
   configuration names; the card names no hook file, since none runs -- an
   LFS repository's `pre-push` upload included, which `git lfs push` does by
@@ -364,6 +364,73 @@ location rule, migration exporter, importer) — the bundle silently left
   alias the check does not resolve, never contacting the network); an MCP tool
   whose path or write the MCP gate does not read as one
   (`mcp/manager._path_arguments`, `_mcp_path_mode`).
+- **The operating system's line: tools at Low integrity**
+  (`kazma_core/security/low_integrity.py`, the owner's trial of 2 Dec 2026;
+  switch `security.tool_integrity`, off by default, a credential-class key no
+  agent, restore or generic settings save writes). While it is on and this
+  machine's marker is armed (`security/low_integrity_marker.py`, the data
+  folder's `tool_integrity.json`, written by setup outside the settings store),
+  every start of code Kazma did not write, or of a program that reads a folder
+  such code may have written, puts `low_command`'s launcher in front of its
+  command (`security/low_integrity_launch.py`: the base interpreter, `-I -S`,
+  stdlib only; duplicates its token, sets the Low label, `CreateProcessAsUserW`
+  with the three standard handles only, no window, a kill-on-close job, exit
+  code passed on). Windows then refuses the child and all it starts every write
+  to the install, the data folder and the interpreter, native code and second
+  interpreters included. The runners are `low_integrity.RUNNERS`: python_exec,
+  pytest, shell_exec, npm, ruff check and format, the operator's tool hooks, an
+  MCP server started from a workspace (the launcher's `--home` moves its home
+  into the tool home), the clones and `git init` in the projects folder. A runner
+  starts nothing when a folder its child writes in is not Low, or the switch
+  and the marker disagree or cannot be read (`_LowIntegrityError`, a
+  `RefusedBeforeEffect` and an `OSError`, and a critical problem); it never
+  falls back to Medium.
+  **Kazma's own Medium processes never follow what a Low process planted**
+  (review of the trial, H1: the Workspace page's `git status` ran a planted
+  clean filter, the admin's `git_commit` a planted hook). Every git Kazma
+  runs in a workspace is hardened: reads through `safety/git_read`, writes
+  through `git_auth.git_command_env`, which while tools may be at Low
+  (`tool_integrity_active`, an unreadable switch or marker counting as yes)
+  gives the admin the member's hardening and refuses a repository whose own
+  config names a program (`MEMBER_REFUSED_SETTINGS`, now with ssh commands,
+  credential helpers, upload/receive-pack and alternate refs commands, and a
+  hook the config names, `hook.<name>.command`). No hook runs there: the
+  empty hooks folder, `--no-verify`, and every event of
+  `git_read.HOOK_EVENTS` off (`hook.<event>.enabled=false`,
+  `git_read.no_hook_settings`): git 2.5x runs a config-named hook past the
+  first two. The gate holds `HOOK_EVENTS` to git's own githooks(5).
+  `install_python_packages` (Kazma's own venv) runs from the system's temp
+  with `--no-config` / `--isolated`. Gate `tests/test_low_integrity_gates.py`
+  reads every process start in the product and requires a runner whose start
+  takes `low_command`'s result, hardened git, a hand-off, a primitive, or a
+  declaration with why (a "no workspace" one may name no workspace source);
+  planted controls for each rule.
+  **Low code reaches no Medium service by a socket** (H2): a loopback request
+  whose peer process is below Medium is refused (`security/peer_integrity`,
+  the TCP table and the peer's token; `kazma_ui/lower_integrity_peers`, just
+  inside the forwarded-headers layer and reading the TCP peer it records,
+  while tools may be at Low; the document broker always).
+  **Low code reads no secret**: setup labels Kazma's data folder, each secret
+  file of `store_registry.install_secret_files` and the container engine's
+  client keys no-read-up (`security/integrity_labels`: `S:(ML;OICI;NRNWNX;;;ME)`);
+  the report flags any secret file a Low process can still read.
+  `kazma setup integrity` (`security/low_integrity_setup.py`) labels Low only
+  the admin's projects folder (`workspace.home`) and the tool home:
+  `low_integrity_folders.folder_refusal` is an allow-list (inside the projects
+  folder; never a shell folder, a hidden folder of the home, a PATH entry or a
+  folder holding one, a git checkout of Kazma, a junction or link on its path,
+  or anything holding Kazma's own folders). Each run's fresh temp folder is
+  labelled as it starts (`scratch_refusal`: a `kazma_*` folder directly in the
+  system's temp). Kazma's own Medium writes into a Low folder (the tool home)
+  are made level by level and read back as real folders. On a drive whose
+  root keeps Windows' default ACL the owner lacks WRITE_OWNER: setup grants it
+  on a path the account owns, records it, and removes it at once when the
+  label still fails. Every label and grant is journalled in the marker with
+  what was there before; `--undo` puts back exactly that. The security report
+  (`check_tool_integrity`) and the open problems list say the switch and the
+  marker, a folder that lost its label, a secret Low can read, and a probe.
+  Gate and behaviour: `tests/test_low_integrity.py` (real Low children; both
+  review routes; the API; the POSIX no-op).
 - **Kazma's folders are Kazma's whole, archives of the stores are stores**
   (2026-12). Under the data dir only a database counted, so the universal
   backup's download archive (`backups/universal/<ts>.zip`: the vault and its

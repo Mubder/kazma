@@ -54,6 +54,11 @@ async def lint_code(path: str) -> str:
     cmd = [ruff_path, "check", "--no-cache", str(p)]
     try:
         workspace = await asyncio.to_thread(_get_workspace)
+        # At Low integrity while Kazma's tools run there: it reads the
+        # project's configuration, which Low tools can write.
+        from kazma_core.security.low_integrity import low_command
+
+        cmd = await asyncio.to_thread(low_command, cmd, tool="ruff_check", cwd=str(workspace))
         res = await run_off_loop(cmd, cwd=str(workspace), capture_output=True, text=True, timeout=30)
         # ruff check returns exit code 1 if errors found, which is normal behavior
         output = res.stdout.strip() or res.stderr.strip()
@@ -89,6 +94,11 @@ async def format_code(path: str) -> str:
     cmd = [ruff_path, "format", "--no-cache", str(p)]
     try:
         workspace = await asyncio.to_thread(_get_workspace)
+        # At Low integrity while Kazma's tools run there: it writes files in a
+        # folder Low tools can plant a junction in.
+        from kazma_core.security.low_integrity import low_command
+
+        cmd = await asyncio.to_thread(low_command, cmd, tool="ruff_format", cwd=str(workspace))
         res = await run_off_loop(cmd, cwd=str(workspace), capture_output=True, text=True, timeout=30)
         output = res.stdout.strip() or res.stderr.strip()
         if res.returncode == 0:

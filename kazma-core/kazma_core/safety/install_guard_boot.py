@@ -204,7 +204,14 @@ def guarded_pytest_command(
     _write_site(site, spec)
     wrapper = Path(scratch) / "kazma_guarded_pytest.py"
     wrapper.write_text(guard_bootstrap(spec) + _PYTEST_MAIN, encoding="utf-8")
-    return [sys.executable, "-P", str(wrapper), *pytest_isolation_args(cwd, tests, scratch=scratch)]
+    # At Windows' Low integrity level while the owner's switch is on
+    # (security/low_integrity): *scratch* is labelled Low and is the run's
+    # temporary folder; the tests read the project and write there.
+    from kazma_core.security.low_integrity import low_command
+
+    return low_command([sys.executable, "-P", str(wrapper),
+                        *pytest_isolation_args(cwd, tests, scratch=scratch)],
+                       tool="pytest", scratch=[scratch], temp=Path(scratch) / "tmp")
 
 
 def guard_site_folder(folder: str | Path, *, tool: str | None) -> Path:

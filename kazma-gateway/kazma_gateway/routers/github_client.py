@@ -26,7 +26,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -252,19 +251,14 @@ def resolve_repo(cwd: str | None = None) -> tuple[str, str] | None:
     if not Path(work_dir, ".git").exists():
         return None
     try:
-        from kazma_core.security.child_env import tool_child_env
+        # git's hardened read (safety/git_read): the workspace may be one
+        # Kazma's Low-integrity tools wrote.
+        from kazma_core.safety.git_read import run_read
 
-        res = subprocess.run(
-            ["git", "config", "--get", "remote.origin.url"],
-            cwd=work_dir,
-            capture_output=True,
-            text=True,
-            timeout=5,
-            env=tool_child_env(),
-        )
-        if res.returncode != 0:
+        code, out, _err = run_read(["config", "--get", "remote.origin.url"], str(work_dir), timeout=5)
+        if code != 0:
             return None
-        return parse_github_slug(res.stdout.strip())
+        return parse_github_slug(out.strip())
     except Exception as exc:
         logger.debug("[github] failed to resolve repo: %s", exc)
         return None

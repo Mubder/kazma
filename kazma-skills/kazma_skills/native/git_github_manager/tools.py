@@ -1290,11 +1290,12 @@ async def _resolve_owner_repo() -> tuple[str, str] | str:
     # Fallback: parse locally.
     cwd = await asyncio.to_thread(_get_workspace)
     try:
-        res = await run_off_loop(
-            ["git", "remote", "get-url", "origin"],
-            cwd=cwd, capture_output=True, text=True, timeout=5,
+        from kazma_core.safety.git_read import run_read
+
+        _code, out, _err = await asyncio.to_thread(
+            run_read, ["remote", "get-url", "origin"], str(cwd), timeout=5,
         )
-        url = res.stdout.strip()
+        url = out.strip()
         m = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?$", url)
         if not m:
             # The remote's address may carry a password or a token; the

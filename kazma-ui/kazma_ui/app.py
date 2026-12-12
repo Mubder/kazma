@@ -207,6 +207,14 @@ class KazmaAppBuilder:
         from kazma_ui.client_gone import ClientGoneMiddleware
 
         self.app.add_middleware(ClientGoneMiddleware)
+        # Just inside the forwarded-headers layer: a loopback request from a
+        # process below Kazma's integrity level (one of its tools at Low) is
+        # refused before any other layer reads it. It reads the TCP peer the
+        # layer below records, never a forwarded client
+        # (kazma_ui.lower_integrity_peers).
+        from kazma_ui.lower_integrity_peers import LowerIntegrityPeersMiddleware
+
+        self.app.add_middleware(LowerIntegrityPeersMiddleware)
         # Added last, so it is the OUTERMOST layer: it records the TCP peer and
         # then applies forwarded headers from the declared proxies, which the
         # server used to do before the app could see the peer. Every other

@@ -80,8 +80,8 @@ IDE_READS: dict[str, str] = {
 #: Processes the IDE's modules start whose command is Kazma's own literal:
 #: no caller names a path or an argument, so there is nothing to probe.
 FIXED_PROCESSES: dict[str, str] = {
-    "kazma-core/kazma_core/ide/env_context.py::_git":
-        "git config --get remote.origin.url and git branch --show-current, literals",
+    # ide/env_context.py::_git reads through safety/git_read.run_read since
+    # 2 Dec 2026 (the Low-integrity review): no process start of its own.
     "kazma-gateway/kazma_gateway/agent_handler/commands.py::_try_ide_command":
         "/ide clone: git clone --depth 1 of https://github.com/<slug>.git into a new folder; "
         "reads no file of the workspace",

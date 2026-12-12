@@ -20,7 +20,10 @@ resolved leaves by itself:
   16 days and nobody was told);
 * the document jobs that were dead-lettered (``documents.dead_letters``, the
   job queue the Documents page's Operations counts: it read "degraded,
-  dead_letter_present" while this list said nothing was wrong, 6 Dec 2026).
+  dead_letter_present" while this list said nothing was wrong, 6 Dec 2026);
+* tools at Low integrity: the switch read off while this machine's marker
+  is armed, a folder that lost its label, a secret Low tools can read, a
+  failed probe (``security.low_integrity``).
 
 Once Spaces is enforced the list is the person's (S1-32): the problems of
 the space bound to the page (its incidents, its research and crawls), and
@@ -55,7 +58,7 @@ _KEEP_SEEN = 500
 @dataclass
 class Problem:
     id: str
-    source: str  # alert | incident | acquisition | requirements | advisory | observer | documents
+    source: str  # alert | incident | acquisition | requirements | advisory | observer | documents | integrity
     title: str
     detail: str
     since: float | None
@@ -161,6 +164,41 @@ def _observer(language: str) -> list[Problem]:
             for i in open_ones]
 
 
+def _integrity(language: str) -> list[Problem]:
+    """Tools at Low integrity (``security.low_integrity``): this machine's
+    marker armed while the switch reads off, absent or unreadable (tools are
+    refused, and something turned the switch off behind setup's back); a
+    folder setup labelled that is no longer Low (tools working there are
+    refused); a secret Low tools can read; the last probe that failed."""
+    from kazma_core.security import low_integrity as li
+
+    state = li.status()
+    if not state.supported or (state.on is False and state.armed is False):
+        return []
+    out: list[Problem] = []
+    _passed, detail, _fix = li.report_words(state, None, language)
+    if state.mismatch:
+        out.append(Problem(_pid("integrity", "mismatch"), "integrity",
+                           li.words("integrity.problem.mismatch_title", language), detail, None,
+                           "/settings?tab=system", "critical", fix="kazma setup integrity --check"))
+    if state.on is None or state.unmarked:
+        out.append(Problem(_pid("integrity", "labels", *state.unmarked), "integrity",
+                           li.words("integrity.problem.title", language), detail, None,
+                           "/settings?tab=system", "critical", fix="kazma setup integrity"))
+    if state.secrets_open:
+        out.append(Problem(_pid("integrity", "secrets", *state.secrets_open), "integrity",
+                           li.words("integrity.problem.secrets_title", language), detail, None,
+                           "/settings?tab=system", "critical", fix="kazma setup integrity"))
+    result, at = li.last_probe()
+    if result is not None and not result.passed:
+        out.append(Problem(_pid("integrity", "probe"), "integrity",
+                           li.words("integrity.problem.probe_title", language), result.reason(language),
+                           at, "/settings?tab=system", "critical",
+                           fix="kazma setup integrity --check"))
+    return out
+
+
+
 def _second_lock(language: str) -> list[Problem]:
     """Spaces' second lock on Postgres (S4-01 step 6, decision 3): asked for
     and not armed at the start, disarmed while running, or armed with its
@@ -235,10 +273,10 @@ def _document_dead_letters(language: str) -> list[Problem]:
 
 
 _SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer, _second_lock,
-            _malware_scanner, _document_dead_letters)
+            _malware_scanner, _document_dead_letters, _integrity)
 #: The install's own problems: the admin's only once Spaces is enforced
 #: (S1-32). The incidents and acquisition alerts keep to their space.
-_INSTALL_SOURCES = (_alerts, _requirements, _advisories, _observer, _second_lock, _malware_scanner)
+_INSTALL_SOURCES = (_alerts, _requirements, _advisories, _observer, _second_lock, _malware_scanner, _integrity)
 
 
 def _seen() -> dict[str, dict[str, Any]]:

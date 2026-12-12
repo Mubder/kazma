@@ -1,5 +1,68 @@
 # CHANGELOG
 
+## Tools at Low integrity: what their review found, closed (2026-12-02)
+
+- Kazma's own processes no longer follow what a Low tool planted in a
+  workspace. Every git Kazma runs there is hardened: the Workspace page's
+  git status and the GitHub reads use the hardened read; the git tools,
+  while tools may be at Low, run with no hook, pager, editor or signing
+  program, and refuse a repository whose own configuration names a program
+  (an ssh command, a credential helper and a hook it names now included).
+  No hook means none: every hook event is switched off, since git 2.5x runs
+  a hook named in `.git/config` past an empty hooks folder and
+  `--no-verify`. The `shell_exec` git card names such a hook. npm, ruff, the
+  operator's tool hooks, clones and new projects in the projects folder, and
+  an MCP server started from a workspace, now start at Low too.
+  `install_python_packages` no longer reads the workspace's uv or pip
+  configuration.
+- A loopback request from a process below Kazma's own integrity level is
+  refused (403) while tools may be at Low; the document broker always
+  refuses one.
+- `kazma setup integrity` labels Kazma's data folder, its secret files and
+  the container engine's client keys so a Low tool cannot read them. The
+  report and the problems list flag a secret it still can.
+- Generic settings saves (the Settings API and the agent's config_save)
+  refuse credential, `security.*` and `agent.hooks.*` keys in every mode; no
+  page saved them that way. The two execution policies the production
+  checklist set through the API (`security.workspace_roots`,
+  `security.execution.container_required`) are set with the new
+  `kazma setup policy`, through the same check, both together or neither.
+- This machine's marker, written by setup outside the settings store, stops
+  every tool when the switch reads off on a machine set up for Low tools (a
+  restore, a store that fell back), with a critical problem.
+- Setup labels only the admin's projects folder and the tool home (an
+  allow-list, refusing shell folders, PATH folders, Kazma checkouts and
+  junctions), records every label and grant with what was there before, and
+  its undo puts back exactly that.
+- The gate now reads every process start in the product: each is a
+  Low-integrity runner, hardened git, or declared with why.
+
+## Kazma's tools at Windows' Low integrity level: a trial, off by default (2026-12-02)
+
+- New switch `security.tool_integrity` (off). On Windows, with it on, every
+  process that runs code Kazma did not write starts at Low integrity:
+  `python_exec` on this machine, Kazma's pytest runs (`run_unit_tests`, the
+  patch set's run, the skill certifier) and every `shell_exec` child. Windows
+  then refuses them every write to Kazma's install, its data and its Python,
+  native code, child processes and second interpreters included. Its
+  launcher duplicates the server's token, sets the Low label and starts the
+  program with `CreateProcessAsUserW`: no account, no password, no
+  elevation. A tool whose folder is not labelled Low refuses to start; it
+  never runs at Kazma's own level instead.
+- `kazma setup integrity` labels the workspace folders and the tool home Low
+  (`--on` turns the switch on after a probe, `--check`, `--undo`). It never
+  labels a folder inside the install or one holding it, the data folder or
+  the interpreter. On a drive that gives the account Modify only, it gives
+  the account the right to label its own folder first; the undo removes it.
+- The security report (`check_tool_integrity`) and the open problems list
+  say the switch, a folder that lost its label, and a probe that Windows
+  refuses a Low child a write to a planted file.
+- The trial on a separate copy (Python 3.14, the in-process guard off):
+  15 of 15 attempts to write the install, its top level, the interpreter's
+  `Lib`, by `open`, `_winapi`, `ctypes`, a subinterpreter, pytest, git and
+  uv, refused by Windows; numpy, pandas, a project's tests with a Python
+  child, git commit, `uv pip install` into a workspace venv, ruff and npm
+  (`--ignore-scripts`) all worked at Low, as they did at Medium.
 ## Memory: a fact said at the end of a long message is learned (2026-12-11)
 
 - The model's fact pass read the first 1,500 characters of a message: "we land in Muscat at 6" at the end of a long trip plan was never learned. It now reads a long message's start and the user's own last paragraph, in the same room; an end that is someone else's words (a forwarded message, a quoted mail, an open code block) is still left out. Measured on new long messages in English and Arabic: every end fact found in five askings, nothing stored from a forwarded or quoted end.

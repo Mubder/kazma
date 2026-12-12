@@ -388,9 +388,15 @@ def init_repository(folder: Path) -> None:
     environment and no template hooks. Raises ``OSError`` /
     ``subprocess.SubprocessError`` when git cannot run. Blocking."""
     from kazma_core.security.child_env import tool_child_env
+    from kazma_core.security.low_integrity import low_command
 
+    # At Low integrity while Kazma's tools run there (security/low_integrity):
+    # the new folder lies in the projects folder they can write, and git
+    # writes its .git there.
+    argv = low_command(["git", "init", "--quiet", "--template=", str(folder)], tool="git_init",
+                       cwd=str(folder.parent))
     subprocess.run(  # noqa: S603 -- a fixed argv; the folder is ours, made a moment ago
-        ["git", "init", "--quiet", "--template=", str(folder)],
+        argv, cwd=str(folder.parent),
         check=True, capture_output=True, text=True, timeout=30, env=tool_child_env(),
     )
 
