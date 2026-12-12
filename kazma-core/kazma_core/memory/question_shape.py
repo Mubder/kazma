@@ -248,7 +248,16 @@ _ALL_EN = re.compile(
     re.IGNORECASE,
 )
 #: Folded, as the text is read ("قائمة" is "قايمه": ``tests/test_arabic_patterns_folded.py``).
-#: "كل خططي" is "all my plans": whose they are is in the word.
+#: "كل خططي" is "all my plans": whose they are is in the word -- any whose
+#: (2026-12-12): "كل توصياتك" (your), "كل كتبها" / "كتبهم" (her, their),
+#: "كل رحلاتكم", and "his" on a sound plural ("كل رحلاته"), as "all your /
+#: his / her / their" ask a list. A bare "ه" is no "his": folded, it is the
+#: feminine ending too ("كل عطلة نهاية أسبوع" is "every weekend").
+#: "كل مرة" is "every time" and "each time", "كل واحد / وحدة" "each one",
+#: "كل شي / شيء" "everything" (never "قبل كل شي": "first of all"), "كل هذي /
+#: هذيك" "all these / those", "قوائم" "lists": English read each as a list,
+#: Arabic none (``tests/test_recall_every_time.py`` holds a twin for every
+#: word of :data:`_ALL_EN`).
 #: The same frequencies after "كل" (folded): "كل أسبوع", "كل يوم", "كل صباح",
 #: "كل الصبح" ask how often, never for every memory.
 _EVERY_SPAN_AR = (r"(?:يوم|اليوم|ايام|اسبوع|الاسبوع|اسبوعين|شهر|الشهر|سنه|السنه|عام|صبح|الصبح|صباح|"
@@ -256,9 +265,15 @@ _EVERY_SPAN_AR = (r"(?:يوم|اليوم|ايام|اسبوع|الاسبوع|اس
                   r"الوقت)(?=\s|$|[؟?.,،!])")
 _ALL_AR = re.compile(
     r"(?:^|\s)(?:كم مره|كل\s+(?!" + _EVERY_SPAN_AR + r")(?:ال|ا)\S+|كل\s+(?!" + _EVERY_SPAN_AR
-    + r")\S{3,30}(?:ي|نا)|كلها|كلهم|جميع|اذكر لي|اذكرلي|عدد|قايمه|لسته|ليست|ليسته)"
+    + r")(?:\S{3,30}(?:ي|نا|ك|كم|ها|هم)|\S{2,30}اته)|كل\s+(?:مره|واحد|واحده|وحده|هذي|هذه|هاذي|هذول|هذولا|هولاء|تلك|هذيك|ذيك)|"
+    r"(?<!قبل\s)كل\s+(?:شي|شيء)|كلها|كلهم|جميع|اذكر لي|اذكرلي|عدد|قايمه|قوايم|لسته|لستات|ليست|ليسته)"
     r"(?=\s|$|[؟?.,،!])"
 )
+#: The list words read behind "و" / "ف" and the article by the one prefix
+#: reader (``query_terms.closed_words_apart``): "وكل مرة" is "and every
+#: time", "القائمة" "the list". "بكل" (with all, "بكل صراحة") and "لكل" (per)
+#: keep their preposition: two letters are left.
+_ALL_CLOSED_AR = ("كم", "كل", "كلها", "كلهم", "قايمه", "قوايم", "لسته", "ليسته", "لستات")
 #: "كم", the word after it and the one after that: Arabic asks "how many" as
 #: "كم" before a noun ("كم وصفة جربت؟", "how many recipes have I tried?"; "وكم
 #: كتاب قريت؟"), and "how much" or "how long" as "كم" before a verb, a
@@ -816,8 +831,9 @@ def order_parts(question: str | None) -> list[str]:
 
 def asks_for_all(question: str | None) -> bool:
     """Whether *question* asks for every memory of a kind, or how many there
-    are: "how many", "list", "all my", "every", "كم مرة", "عطني كل". Not
-    "how often": a frequency is one fact ("How often do I exercise?")."""
+    are: "how many", "list", "all my", "every", "every time", "كم مرة", "عطني
+    كل", "كل مرة". Not "how often": a frequency is one fact ("How often do I
+    exercise?", "كل أسبوع")."""
     from kazma_core.documents.arabic import fold_for_search
 
     said = " ".join(str(question or "").split())
@@ -825,8 +841,9 @@ def asks_for_all(question: str | None) -> bool:
         return False
     from kazma_core.memory.query_terms import closed_words_apart
 
-    # "وكم مرة" as "and how many times" (the one prefix reader).
-    folded = closed_words_apart(_kam_spelled(fold_for_search(said).lower()), ("كم",))
+    # "وكم مرة" as "and how many times", "وكل مرة" as "and every time" (the
+    # one prefix reader).
+    folded = closed_words_apart(_kam_spelled(fold_for_search(said).lower()), _ALL_CLOSED_AR)
     return bool(_ALL_EN.search(said) or _ALL_AR.search(folded))
 
 

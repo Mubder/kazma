@@ -115,11 +115,31 @@
   (its noise: 27 flips), across-conversation questions unchanged on both
   (+2 -2, +5 -5). A list's block at 2,200 tokens was tried after even room
   gained no across-conversation answer: 140 -> 138 (two of them lost), not
-  adopted. Left: "كل مرة" is no list where "every time" is one (a list
-  reading of locked rows; for a measured change). Gate:
+  adopted. "كل مرة" was left as no list where "every time" is one, and is
+  read since 2026-12-12 (the next bullet). Gate:
   `tests/test_recall_lists_step5.py` (frequency twins and lists in all
   three ways; even room against the best line's room as the control; a
   listed line at the words and one whose start holds them as before).
+- **Every English list word has its Arabic twin** (2026-12-12, the miss
+  step 5 left). `_ALL_AR` read "كل" only before the article, a word
+  starting with "ا" or one ending in "my" / "our", so "كل مرة" (every / each
+  time), "كل واحد / وحدة" (each one), "كل شي / شيء" (everything; never "قبل
+  كل شي", first of all), "كل" before "your", "her", "their" ("ك"، "كم"،
+  "ها"، "هم") or "these / those" ("هذي"، "هذيك"), and "قوائم" (lists) were
+  no list where English read each as one. "his" is read on a sound plural
+  only ("كل رحلاته"): folded, a bare "ه" is the feminine ending too ("كل
+  عطلة نهاية أسبوع" is every weekend). The list words are read behind
+  "و" / "ف" and the article by the one prefix reader (`_ALL_CLOSED_AR`:
+  "وكل مرة", "القائمة"); "بكل" (with all) and "لكل" (per) keep their
+  preposition. Measured: no question of the dev set, the parallel set,
+  Kazma's benchmark, the speakers set or the product measures reads
+  differently (863 questions). Left: "كل" before any other bare noun ("كل
+  كتاب قريته", where English reads "every book I read" as a list): as often
+  a frequency or "per" in Arabic, and no measured question holds one. Gate:
+  `tests/test_recall_every_time.py` (every word of `_ALL_EN`, read from its
+  pattern with the frequencies aside, stands in a row whose English, Gulf
+  and MSA all read as a list; no-list twins; a planted English word and the
+  reader as it was are the controls).
 - **Arabic: "و/ف" before a memory's word, and a question's "-ات"**
   (2026-12, the consult's step 6, one rule a commit). Word coverage reads a
   memory's word behind "and"/"so" as the word, by the one rule for a

@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Memory recall: "كل مرة" asks for every memory, as "every time" does (2026-12-12)
+
+- An Arabic question with "كل مرة" (every time), "كل وحدة" (each one), "كل شي" (everything), "كل توصياتك" / "كل كتبها" / "كل رحلاتهم" (all your / her / their ...), "كل هذي" (all these) or "القوائم" (the lists), or one of them behind "و" (and), now gets the list of every matching memory, as its English twin already did. "قبل كل شي" (first of all), "على كل حال" (anyway), "بكل صراحة" (frankly), "لكل" (per) and a frequency ("كل يوم", "كل أسبوع") are no list.
+- No measured question reads differently: the dev set, the Arabic parallel set and Kazma's own benchmark are unchanged.
+
 ## Memory recall: "What is the order of ...?" finds every event it names (2026-12-12)
 
 - "What is the order of my trips to Rome and Paris?", "شنو ترتيب رحلاتي لروما وباريس؟" and "ما هو ترتيب ...؟" are now read as a question about events' order, as "in what order" already was: each event's memory is found and shown oldest first. "In which order" and "the order in which" are read too. "The order of the day", "وش ترتيب الحفلة؟" (the party's plan) and a team's place in a league are not.
