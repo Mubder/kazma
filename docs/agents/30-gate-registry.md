@@ -302,7 +302,17 @@ and the swarm's in-process worker (the task's error, `retry_safe` False);
 the IDE and the GitHub follow receipts are declared. Gate:
 `tests/test_unknown_outcome_answer.py` (EN and AR; every raise names a cause
 and every handler answers through the one builder, re-raises naming its call
-or is declared, each with a planted control). Never reset an unknown receipt
+or is declared, each with a planted control). **Every answer that says an
+outcome is not known says how to check it** (2026-12): the long task's
+question after a restart (`task.effect_uncertain`, the step's
+`unknown_outcome.check_line`) and a call whose chat went away after it
+started (`runs.gate_fate.cut`: Running work, the gate's record, a chat
+app's late press, all through `runs.text.gate_fate_word` and
+`unknown_outcome.step_check`, the call named). Gate:
+`tests/test_unknown_outcome_says_how_to_check.py` reads the catalog -- an
+entry whose words say an outcome is not known says how to check in its own
+words in both languages, is read only by code that composes the helper's
+line (never by a page script), or is declared with why. Never reset an unknown receipt
 or enable whole-agent retries on this basis. An unknown receipt of an
 idempotent act whose state can be read (GitHub follow and unfollow) is
 settled only by reading the target's state, never by sending again blind,

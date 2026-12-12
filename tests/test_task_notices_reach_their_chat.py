@@ -176,7 +176,8 @@ async def test_the_question_about_an_unknown_outcome_after_a_restart_reaches_the
     parked = store.active_for(tid)
     assert parked.task_state == "waiting" and parked.waiting_on.get("kind") == "effect_uncertain"
     assert made.task_created_at > 0
-    expected = t("task.effect_uncertain", _lang(goal), label="email_send")
+    expected = t("task.effect_uncertain", _lang(goal), label="email_send",
+                 check=t("task.unknown_outcome.check.outbound", _lang(goal)))
     assert sent == [("telegram", "telegram:777", expected)], "the question must reach the chat it is about"
 
 

@@ -284,7 +284,8 @@ async def test_a_started_send_of_one_who_acts_is_parked_and_they_are_asked(team,
     assert await _start([tid]) == 0
     row = _row(team, tid)
     assert row.task_state == "waiting" and row.waiting_on.get("kind") == "effect_uncertain"
-    assert team["sent"] == [(f"telegram:{tid}", t("task.effect_uncertain", lang, label="email_send"))]
+    asked = t("task.effect_uncertain", lang, label="email_send", check=t("task.unknown_outcome.check.outbound", lang))
+    assert team["sent"] == [(f"telegram:{tid}", asked)]
 
 
 @pytest.mark.asyncio

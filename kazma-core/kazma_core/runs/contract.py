@@ -115,6 +115,11 @@ class Run:
     #: have run, was denied ...), worded by the catalog
     #: (``runs.gate_fate.<code>``). Empty: it waited on none.
     ended_gate: str = ""
+    #: With ``ended_gate``: that approval's call and what it acted on, as a
+    #: card shows it (``unknown_outcome.step_target``), so a call that may
+    #: have run is named with how to check it (``text.gate_fate_word``).
+    ended_tool: str = ""
+    ended_target: str = ""
     #: Where the run started: {"platform", "target", "thread_id"} or {}.
     origin: dict[str, str] = field(default_factory=dict)
     #: Set when something else already tells the owner about THIS run (an

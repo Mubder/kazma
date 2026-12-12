@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## A step cut part-way says how to check it (2026-12-12)
+
+- When a restart cuts a long task's step, or a chat is deleted while an approved call is running, Kazma now names the step and says how to check whether it happened (the file, the message, the command), in English and Arabic.
+
 ## Wide tables scroll inside their card on a phone (2026-12-12)
 
 - On a narrow phone, the Dashboard's "Spent today, per person" table pushed the whole page sideways once two people had spent: a long name has no break. It now scrolls inside its own card, as do Activity's list, the embedder table in Settings, and the Replay and Research compare tables.
