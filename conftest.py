@@ -560,14 +560,21 @@ def _log_console_ends_with_its_test():
 # `monkeypatch`, so it is torn down BEFORE monkeypatch undoes anything; it
 # waits for those threads there. KAZMA_TEST_TURN_MEMORY_GUARD=0 turns it off
 # (the negative control in tests/test_turn_memory_ends_in_its_test.py).
+# Imported here, before any test runs: the drain binds the real clock when
+# it loads, and it runs while a test's frozen ``time.monotonic`` is still in
+# place (12 Dec: imported in the fixture, it waited on that clock forever).
+from tests._no_models import finish_turn_memory as _finish_turn_memory  # noqa: E402
+
+
 @_pytest.fixture(autouse=True)
 def _turn_memory_ends_in_its_test(monkeypatch):
     yield
     if os.environ.get("KAZMA_TEST_TURN_MEMORY_GUARD") == "0":
         return
-    from tests._no_models import finish_turn_memory
-
-    finish_turn_memory()
+    # No settle: this runs after every test, so a quiet wait here is paid
+    # by all of them (12 Dec: 0.5 s each ran the suite out of time). A test
+    # server's late write is held by background_memory_contained.
+    _finish_turn_memory(settle=0.0)
 
 
 # ── Global shutdown-event reset ─────────────────────────────────────────────

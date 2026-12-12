@@ -28,7 +28,16 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Iterator
+from time import monotonic as _real_monotonic
+from time import sleep as _real_sleep
 from typing import Any
+
+# The drain below runs in the root conftest's teardown, BEFORE monkeypatch
+# undoes the test's stand-ins (that is its point), so it sees whatever clock
+# the test left: many tests freeze ``time.monotonic`` or make ``time.sleep``
+# a no-op. It keeps the real clock, bound here; the conftest imports this
+# module before any test runs (12 Dec: a frozen clock held the settle loop
+# forever, and every such test ran out its 120 s in teardown).
 
 
 class NoModelClient:
@@ -84,7 +93,7 @@ def _memory_threads() -> list[Any]:
             if t.name in BACKGROUND_MEMORY_THREADS and t is not me and t.is_alive()]
 
 
-def finish_turn_memory(timeout: float = 15.0) -> list[str]:
+def finish_turn_memory(timeout: float = 15.0, *, settle: float = _SETTLE_S) -> list[str]:
     """Wait for the background memory work the test's turns started.
 
     A finished turn hands its memory write to a daemon thread
@@ -98,24 +107,28 @@ def finish_turn_memory(timeout: float = 15.0) -> list[str]:
     starts its write after the first look (12 Dec, CI: a module server's
     turn wrote with bge-m3 during the next test). Answers the names of the
     threads still running at ``timeout`` (none when drained).
-    """
-    import time
 
-    deadline = time.monotonic() + timeout
-    quiet_since = time.monotonic()
+    ``settle=0`` waits only for the threads it sees, with no quiet wait
+    after: the root conftest's per-test drain, which runs after EVERY test
+    (a 0.5 s settle there added half a second to each of them, 12 Dec, and
+    the suite ran out its time). A test server's late write is held by
+    :func:`background_memory_contained` instead, which keeps the settle.
+    """
+    deadline = _real_monotonic() + timeout
+    quiet_since = _real_monotonic()
     while True:
         busy = _memory_threads()
-        now = time.monotonic()
+        now = _real_monotonic()
         if busy:
             quiet_since = now
             for thread in busy:
-                thread.join(max(0.0, min(0.2, deadline - time.monotonic())))
-        elif now - quiet_since >= _SETTLE_S:
+                thread.join(max(0.0, min(0.2, deadline - _real_monotonic())))
+        elif now - quiet_since >= settle:
             return []
-        if time.monotonic() >= deadline:
+        if _real_monotonic() >= deadline:
             return [t.name for t in _memory_threads()]
         if not busy:
-            time.sleep(0.05)
+            _real_sleep(0.05)
 
 
 def drain_background_memory(timeout: float = 30.0) -> None:
