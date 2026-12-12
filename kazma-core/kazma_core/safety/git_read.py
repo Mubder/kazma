@@ -38,6 +38,7 @@ __all__ = [
     "FILTER_KEYS",
     "HOOK_EVENTS",
     "NO_DIFF_PROGRAMS",
+    "NO_HOOKS_PATH",
     "NO_PROGRAM_KEYS",
     "NO_SUBMODULE_TREES",
     "PROGRAM_ENV",
@@ -45,7 +46,6 @@ __all__ = [
     "READ_GLOBALS",
     "hook_events_off",
     "no_hook_settings",
-    "no_hooks_dir",
     "read_argv",
     "read_config_env",
     "read_env",
@@ -118,61 +118,51 @@ HOOK_EVENTS = (
 )
 #: Environment a parent may set that names a program for git to run.
 PROGRAM_ENV = ("GIT_EXTERNAL_DIFF", "GIT_PAGER", "PAGER", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR")
-
-_NO_HOOKS_DIR: str | None = None
-
-
-def no_hooks_dir() -> str:
-    """An empty directory for ``core.hooksPath``: no hook is found in it."""
-    global _NO_HOOKS_DIR
-    if _NO_HOOKS_DIR is None or not os.path.isdir(_NO_HOOKS_DIR):
-        import atexit
-        import tempfile
-
-        _NO_HOOKS_DIR = tempfile.mkdtemp(prefix="kazma-git-no-hooks-")
-        # Removed when the process ends: one was left per server start and
-        # per test process (2026-11-14: 63 in the temp folder).
-        atexit.register(_remove_no_hooks_dir, _NO_HOOKS_DIR)
-    return _NO_HOOKS_DIR
+#: The hooks path of a git that runs no hook: the null device by its
+#: absolute name, which holds no hook and into which nothing can be written.
+#: Until 12 Dec 2026 it was an empty folder in the system temp folder, which
+#: any program of the account could find by its name and plant a hook in for
+#: the next hardened git. On Windows ``os.devnull`` is ``nul``, a name git
+#: takes as a folder in the work tree: it found a hook planted there through
+#: a ``\\?\`` path (12 Dec 2026), and only Windows' own path rules kept it
+#: from starting; ``\\.\nul`` is the device itself.
+NO_HOOKS_PATH = "\\\\.\\nul" if os.name == "nt" else os.devnull
 
 
 def hook_events_off() -> list[tuple[str, str]]:
     """``(key, value)`` settings that switch off every event of
     :data:`HOOK_EVENTS` (``hook.<event>.enabled=false``): no hook a
-    configuration names runs. The one list: a shell child's git
-    (``post_hitl.restricted_child_env``, beside its null-device hooks path)
-    and :func:`no_hook_settings` take it here."""
+    configuration names runs. :func:`no_hook_settings` takes it here."""
     return [(f"hook.{event}.enabled", "false") for event in HOOK_EVENTS]
 
 
 def no_hook_settings() -> list[tuple[str, str]]:
     """``(key, value)`` settings under which git runs no hook at all: the
-    empty hooks folder, and each event of :data:`HOOK_EVENTS` switched off
-    (a hook a configuration names). A command that makes a commit also
-    takes ``--no-verify``."""
-    return [("core.hooksPath", no_hooks_dir()), *hook_events_off()]
-
-
-def _remove_no_hooks_dir(path: str) -> None:
-    try:
-        os.rmdir(path)  # empty by design; a folder holding anything is kept
-    except OSError:
-        pass
+    hooks path :data:`NO_HOOKS_PATH`, and each event of :data:`HOOK_EVENTS`
+    switched off (a hook a configuration names). The one copy: every git
+    Kazma runs for a tool with no hook takes it here -- a read
+    (:func:`read_settings`), a git tool's command of a person other than the
+    admin or at Low integrity (``git_auth.git_command_env``), a clone outside
+    the owner's space (``git_auth.clone_env``), a shell child
+    (``post_hitl.restricted_child_env``). Gate:
+    ``tests/test_git_hooks_null_device.py``. A command that makes a commit
+    also takes ``--no-verify``."""
+    return [("core.hooksPath", NO_HOOKS_PATH), *hook_events_off()]
 
 
 def _no_program() -> str:
-    """A program path that cannot start: a folder never made, inside the
-    empty folder :func:`no_hooks_dir` keeps."""
-    return os.path.join(no_hooks_dir(), "absent", "no-program")
+    """A program path that cannot start: a name inside the null device,
+    which holds none and can hold none."""
+    return os.path.join(NO_HOOKS_PATH, "no-program")
 
 
 def read_settings() -> list[str]:
     """Every setting of a read, as ``key=value``: :data:`READ_CONFIG`, no
-    hooks, and each signature program one that cannot start. Passed by
-    :func:`read_config_env`, never as ``-c``."""
+    hooks (:func:`no_hook_settings`), and each signature program one that
+    cannot start. Passed by :func:`read_config_env`, never as ``-c``."""
     return [
         *READ_CONFIG,
-        f"core.hooksPath={no_hooks_dir()}",
+        *(f"{key}={value}" for key, value in no_hook_settings()),
         *(f"{key}={_no_program()}" for key in NO_PROGRAM_KEYS),
     ]
 

@@ -96,8 +96,8 @@ def _run(argv: list[str], cwd: str) -> str:
     # git_read's environment: the tool child environment without the
     # variables that name a program (a pager, an editor, an external diff),
     # in a workspace Low-integrity tools may write. Not the read's config
-    # overrides (read_config_env): they point core.hooksPath at an empty
-    # folder, and this listing must find the repository's own hooks. Neither
+    # overrides (read_config_env): they point core.hooksPath at the null
+    # device, and this listing must find the repository's own hooks. Neither
     # command runs a program (git config, git rev-parse).
     from kazma_core.safety.git_read import read_env
 

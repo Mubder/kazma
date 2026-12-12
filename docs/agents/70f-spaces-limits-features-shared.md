@@ -422,8 +422,9 @@
     project's code; the shell, the test runner, the linter and formatter,
     the metrics and every MCP server are refused, offered or called
     (`_host_refusal`). Their git (`security.git_auth.git_command_env`, every
-    git command of the git skill) runs with an empty hooks folder,
-    `--no-verify` (`git_auth.no_verify`, read from the environment), no
+    git command of the git skill) runs with no hook
+    (`git_read.no_hook_settings`: the null device as the hooks path, every
+    hook event off), `--no-verify` (`git_auth.no_verify`, read from the environment), no
     fsmonitor, pager, editor, signing, `ext::` or `file://` transport, and
     is refused before anything runs when the repository's own configuration
     names a filter or merge driver, a diff program or an include

@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Git with hooks off finds no hook anywhere (2026-12-12)
+
+- When Kazma runs git for a tool with hooks off, the hooks path is now the null device, where no program can plant a hook. Before, it was an empty temporary folder any program could write into, or on Windows a `nul` folder inside the project; a clone outside the owner's space now runs no hook either.
+
 ## Wide tables scroll inside their card on a phone (2026-12-12)
 
 - On a narrow phone, the Dashboard's "Spent today, per person" table pushed the whole page sideways once two people had spent: a long name has no break. It now scrolls inside its own card, as do Activity's list, the embedder table in Settings, and the Replay and Research compare tables.

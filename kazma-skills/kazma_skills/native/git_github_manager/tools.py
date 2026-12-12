@@ -68,7 +68,6 @@ _DIFF_MAX_CHARS = 60_000
 _READ_CONFIG = _shared_git_read.READ_CONFIG
 _NO_DIFF_PROGRAMS = _shared_git_read.NO_DIFF_PROGRAMS
 _PROGRAM_ENV = _shared_git_read.PROGRAM_ENV
-_no_hooks_dir = _shared_git_read.no_hooks_dir
 _git_read_argv = _shared_git_read.read_argv
 
 
