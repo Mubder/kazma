@@ -515,6 +515,10 @@
 
   async function startStreaming() {
     if (isStreaming) return;
+    // A new chat whose memory choice is not saved yet holds its first turn
+    // (chat.js says why): a live conversation would start it.
+    if (window.KazmaChat && typeof window.KazmaChat.holdsFirstTurn === 'function'
+        && window.KazmaChat.holdsFirstTurn()) return;
     try {
       // Open WebSocket
       var proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
