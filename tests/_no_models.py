@@ -140,7 +140,7 @@ def background_memory_contained(*, embedder: Any = None) -> Iterator[None]:
 
     Every e2e fixture that serves the app enters this before the server
     starts and leaves it after the server stopped
-    (``tests/test_e2e_background_memory_gate.py`` holds them to it). The
+    (``tests/test_server_memory_drain_gate.py`` holds them to it). The
     per-test stand-ins (``tests/e2e/conftest.py``) come down after each
     test, but a module-scoped server outlives them: a turn of one test
     wrote its memory during the next one, with the real embedder (12 Dec).
