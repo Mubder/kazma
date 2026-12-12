@@ -3958,6 +3958,30 @@
             </div>
         </div>
 
+        {# Open dependency advisories (the daily OSV check): each says the
+           release that fixes it, or that none is released yet and what Kazma
+           does meanwhile -- worded by the server (kazma_ui.advisory_words). #}
+        <div class="settings-group mb-6" id="pkg-advisories" x-show="pkgAdvisories.length" x-cloak>
+            <div class="pkg-section-head">
+                <div class="pkg-section-head-text">
+                    <h4 class="pkg-h4">{{ t('packages.advisories') }}</h4>
+                    <p class="pkg-muted">{{ t('packages.advisories_hint') }}</p>
+                </div>
+            </div>
+            <ul class="pkg-issues pkg-advisory-list">
+                <template x-for="adv in pkgAdvisories" :key="adv.package + ':' + adv.id">
+                    <li class="pkg-advisory">
+                        <div><strong><bdi translate="no" dir="ltr" x-text="adv.package + ' ' + adv.version"></bdi></strong>
+                            · <bdi translate="no" dir="ltr" x-text="adv.id"></bdi></div>
+                        <div class="pkg-muted" translate="no" dir="auto" x-show="adv.summary" x-text="adv.summary"></div>
+                        <div class="pkg-advisory-state" x-text="adv.state"></div>
+                        <div class="pkg-muted pkg-advisory-meanwhile" x-show="adv.meanwhile" x-text="adv.meanwhile"></div>
+                        <div class="pkg-muted pkg-advisory-resolved" x-text="adv.resolved"></div>
+                    </li>
+                </template>
+            </ul>
+        </div>
+
         <!-- Memory stack health (from live probe) -->
         <div class="settings-group mb-6" x-show="pkgMemory && pkgMemory.status" x-cloak>
             <div class="pkg-section-head">

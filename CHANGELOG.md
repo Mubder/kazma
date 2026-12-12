@@ -41,6 +41,16 @@
 - An MCP server list whose save failed (a later server refused, the store away), or a `kazma.yaml` that could not be rewritten, kept the secrets written for it. They are put back now.
 - A new gate lists every place in the product that writes the vault, each one either kept with its row or declared as the vault's own record (a main account's tokens, a person's own key) with why, and walks every caller above a noted write to a block that puts it back.
 - A member's GET on an install route that takes POST was answered "Forbidden for your role" (403) where an admin's was 405. The role check, the demo gate and a space's rules (host tools, a feature or a tool switched off) answered before the router asked the method. A method no route takes at a path is now the router's 405 for every role, and no handler runs; with no sign-in the answer is still 401. A gate walks every path the app serves with a method its routes do not take, as a member and as the owner.
+## Security advisories with no fix yet say so (2026-12-12)
+
+- Four orjson advisories (two of them memory-safety) were on the Dashboard, each saying "Open Settings → Packages to see the version that fixes it". No orjson release fixes them yet, and Settings → Packages listed no advisory at all. Now the Dashboard, Settings → Packages (a new "Security advisories" list), the alert, the daily digest, the security report and the problem report each say "no fixed version released yet", the installed version, and what Kazma does meanwhile: which installed packages bring it in (for orjson: chromadb, langgraph's and langsmith's packages), read from what is installed, in English and Arabic.
+- The day a fixed version is released, the daily check says so in its alert ("a fixed version is released"), and the advisory closes once it is installed, as before.
+
+## Alerts ride out a short network drop, and a lost one is said (2026-12-12)
+
+- Three drops of a few seconds on 11 Dec lost an ops alert and a start card ("Telegram did not take the alert: URLError"). Every send that carries an alert or a start or stop card (the alerts bot, Kazma's chat bot, the alerts group, and the Telegram, Discord and Slack senders) now tries again when the message certainly never reached the chat app: at most three tries, a few seconds apart. A message that may have arrived (a timeout after it left) is never sent twice.
+- A failed send is logged by its kind ("name lookup", "timeout", "HTTP 403"), never with the error's own text, which can carry the bot's address.
+- An alert whose only route was the alerts group, and that the group did not take, counted as delivered ("routed nowhere"). It now counts as not delivered, and every alert no route took shows in the bell and the Dashboard's open problems until the same alert gets through.
 
 ## Security: a vault pointer names a secret only where Kazma wrote it, beside the settings store too (2026-12-11)
 

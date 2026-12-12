@@ -75,6 +75,8 @@ class Problem:
     #: How many things it is about, when its source counts them (dead-lettered
     #: document jobs): the page's title says the number.
     count: int = 0
+    #: The installed version, when it is about a package (an advisory).
+    version: str = ""
 
 
 def _pid(*parts: Any) -> str:
@@ -133,10 +135,16 @@ def _advisories(language: str) -> list[Problem]:
         if not isinstance(adv, dict):
             continue
         ident = adv.get("id") or adv.get("advisory")
+        # No fixed release (OSV's last_affected, no fixed event): said, with
+        # what brings the package in (names; Kazma itself: no_fix_direct);
+        # the page words it (problems_api).
+        fixed = str(adv.get("fixed") or "")
         out.append(Problem(
             _pid("advisory", ident), "advisory", f"{adv.get('package')}: {ident}",
             str(adv.get("summary") or ""), adv.get("first_seen") or adv.get("at"),
-            "/settings?tab=packages", "warn", fix=str(adv.get("fixed") or "")))
+            "/settings?tab=packages", "warn", fix=fixed,
+            reason="" if fixed else ("no_fix_direct" if adv.get("direct") else "no_fix"),
+            names=[str(p) for p in adv.get("brought_by") or ()], version=str(adv.get("version") or "")))
     return out
 
 

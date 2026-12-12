@@ -1202,8 +1202,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "افتح الإعدادات ← الحزم: تذكر الأمر الذي يثبّت الناقص.",
     },
     "problems.todo.advisory": {
-        "en": "Open Settings → Packages to see the version that fixes it, then update Kazma.",
-        "ar": "افتح الإعدادات ← الحزم لترى الإصدار الذي يصلحها، ثم حدّث Kazma.",
+        "en": "Open Settings → Packages: each advisory there says whether a fixed version is released, and what to do.",
+        "ar": "افتح الإعدادات ← الحزم: كل تنبيه هناك يذكر هل صدر إصدار يصلحه، وما العمل.",
     },
     "problems.todo.observer": {
         "en": "Open Settings → Alerts to see what Kazma Watch saw from outside.",

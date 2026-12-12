@@ -103,21 +103,22 @@ class SlackBusAdapter(BusAdapter):
         "<!channel>" notified the whole channel)."""
         from kazma_gateway import outbound_flags
 
+        from kazma_core.observability.send_retry import failure_kind, send_async
+
         payload = outbound_flags.slack({**_mention_safe(payload), "channel": self._channel_id})
         try:
             http = await self._ensure_http()
-            resp = await http.post(
-                f"{_SLACK_API}/chat.postMessage",
-                json=payload,
-                headers=self._headers(),
-            )
+            # A short drop is tried again (send_retry, live 11 Dec).
+            resp = await send_async(lambda: http.post(f"{_SLACK_API}/chat.postMessage", json=payload,
+                                                      headers=self._headers()),
+                                    what="Slack message")
             data = resp.json()
             if not data.get("ok"):
                 logger.warning("[SlackBus] chat.postMessage error: %s", data.get("error"))
                 return None
             return data
         except Exception as exc:
-            logger.warning("[SlackBus] chat.postMessage failed: %s", exc)
+            logger.warning("[SlackBus] chat.postMessage failed: %s", failure_kind(exc))
             return None
 
     async def _update_message(self, ts: str, payload: dict[str, Any]) -> bool:
