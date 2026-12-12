@@ -1,4 +1,24 @@
 <!-- AGENTS.md, piece server-deploy-details. The index is in AGENTS.md; scripts/agents_md.py joins the pieces. -->
+## Deploy only after the owner lifts the hold
+
+After required CI and the PR merge, use the dev checkout at the merged revision.
+Run `python scripts/deploy_live.py --live C:/Users/bAlfaris/kazma --no-revert`.
+This is the active production install, also reached through C:/Users/balfa/kazma.
+Never change it by hand. Stop on failure and use a reviewed revert PR. The
+script's automatic rollback pushes to main, so agents must use `--no-revert`.
+
+A reload leaves the guard running. Only for guard code changes, run the
+following from the live installation after deployment. Check each exit before
+continuing. Verify guard status and the serving commit afterwards. Never start
+or stop the server by hand.
+
+```powershell
+.venv\Scripts\python.exe scripts\service\kazma_guard.py --pause --stop --when-idle --reason "guard update"
+schtasks /End /TN KazmaAgent
+schtasks /Run /TN KazmaAgent
+.venv\Scripts\python.exe scripts\service\kazma_guard.py --resume
+```
+
 **A deploy whose pull changed `pyproject.toml` runs the update before the
 reload** (2026-11, FA-258: live ran 26 packages below the build's floors
 because a pull installs nothing): `<live python> -m kazma_cli update
@@ -24,15 +44,14 @@ OK", kept out of memory, the chat deleted; a card it raises is denied through
 `/api/approve` first and its answer read on, so the check never leaves a turn
 waiting -- live 2026-11-27 it deleted a chat under a `python_exec` card and
 the run supervisor paged the turn stuck, `deny_approval`) and no
-ERROR/CRITICAL line since the boot. A failed check reverts what `origin/main` gained (the live pull is
-a merge, so never the live HEAD range) on `main` here, pushes, pulls the
+ERROR/CRITICAL line since the boot. Without `--no-revert`, a failed check reverts what `origin/main` gained on `main` here, pushes, pulls the
 revert into the live install, reloads and pages the owner naming the check
 (`--no-revert` pages only). A reload that exits 4 (`RELOAD_WAITS_EXIT`: the
 guard kept the running server, §71) is read from the guard's state
 (`reload_preflight`): Windows' file check refused a file the new code needs
 (`windows_check`) -> the deploy waits, is paged and is never reverted (the
 code is not at fault, and the revert's own reload would wait the same way);
-the new code itself failed, or no record says -> reverted as any failed
+the new code itself failed, or no record says -> handled as any failed
 check. Gate: `tests/test_deploy_live.py` (real git repositories, a stub
 server; a live checkout with its own commit; exit 4 both ways).
 

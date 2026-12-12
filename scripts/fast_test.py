@@ -55,6 +55,7 @@ REPO = Path(__file__).resolve().parent.parent
 if str(Path(__file__).resolve().parent) not in sys.path:  # beside this file, whatever the working folder
     sys.path.append(str(Path(__file__).resolve().parent))
 
+import wt_pytest  # noqa: E402
 import ci_shards  # noqa: E402 - found by the line above
 
 # Directories that contain test files — sourced from pyproject testpaths so
@@ -594,7 +595,8 @@ def run_pytest(args: list[str], timeout: float) -> tuple[int, str]:
         # "failed" retention) broke later tests on Linux, where a store a test
         # opened still pointed into a folder deleted under it.
         run_temp = Path(owned_arguments.enter_context(
-            tempfile.TemporaryDirectory(prefix=f'kazma-pytest-run-{os.getpid()}-', ignore_cleanup_errors=True)))
+            tempfile.TemporaryDirectory(dir=wt_pytest.temp_root(),
+                                        prefix=f'kazma-pytest-run-{os.getpid()}-', ignore_cleanup_errors=True)))
         args = [*args, f'--basetemp={run_temp / "t"}']
         cmd = pytest_command(args)
         # Windows has a 32K UTF-16 command-line ceiling. One serial full-suite
@@ -607,7 +609,7 @@ def run_pytest(args: list[str], timeout: float) -> tuple[int, str]:
             arguments.write_text('\n'.join(args) + '\n', encoding='utf8', newline='\n')
             cmd = pytest_command(['@' + str(arguments)])
         try:
-            proc, tree = _start(cmd, pytest_env())
+            proc, tree = _start(cmd, {**pytest_env(), **wt_pytest.temp_vars(run_temp)})
         except Exception as exc:  # noqa: BLE001 — report, never crash the runner
             return -1, f"RUNNER error: {exc}"
         try:

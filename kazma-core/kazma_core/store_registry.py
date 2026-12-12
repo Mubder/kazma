@@ -2173,6 +2173,7 @@ INSTALL_CODE_ENTRIES: frozenset[str] = frozenset({
     # Its documents (tracked: a change stops a deploy like any other).
     "docs", "README.md", "README.ar.md", "SECURITY.md", "SECURITY.ar.md", "CHANGELOG.md",
     "CONTRIBUTING.md", "LICENSE", "METRICS.md", "AGENTS.md", "architecture.md",
+    "GEMINI.md", ".claude", ".cursor", ".grok",
     # Git, the environment, and what a test or lint run leaves behind.
     ".git", ".venv", ".pytest_cache", ".pytest_tmp_run_skills_tests", ".ruff_cache",
     ".mypy_cache",

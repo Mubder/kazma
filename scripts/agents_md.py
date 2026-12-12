@@ -63,7 +63,7 @@ FOLDER = "docs/agents"
 
 #: Nothing in the core may push it past this: it is loaded by every session
 #: and every subagent, on every call.
-CORE_CAP = 40_000
+CORE_CAP = 30_000
 
 HEADER = "<!-- AGENTS.md, piece {name}. The index is in AGENTS.md; scripts/agents_md.py joins the pieces. -->\n"
 _HEADER_RE = re.compile(r"\A<!-- AGENTS\.md, piece [^\n]*-->\n")

@@ -480,7 +480,7 @@ class SettingsManager:
         try:
             from kazma_core.safety.commitment.config import get_commitment_config
 
-            _cc = get_commitment_config()
+            _cc = get_commitment_config(config_store=self._cs)
             soul_flag = bool(_cc.get("soul_requires_confirm"))
             raw_oat = _cc.get("outbound_allowed_targets") or []
             if isinstance(raw_oat, str):

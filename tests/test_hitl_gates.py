@@ -345,6 +345,18 @@ class TestTtl:
 
 
 class TestPersistence:
+    def test_boot_initializes_each_data_directory(self, tmp_path, monkeypatch):
+        """A second browser server boots in the same process with an empty database."""
+        hg.set_db_path_for_tests(None)
+        first, second = tmp_path / "first", tmp_path / "second"
+        monkeypatch.setenv("KAZMA_DATA_DIR", str(first))
+        register_gate(_gate())
+        monkeypatch.setenv("KAZMA_DATA_DIR", str(second))
+        hg.boot_sweep(grace_seconds=0)
+        assert gate_for("g1") is None
+        monkeypatch.setenv("KAZMA_DATA_DIR", str(first))
+        assert gate_for("g1").state == "pending"
+
     def test_rows_survive_schema_reinit(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
         register_gate(_gate())
         claim_gate("g1", "approve", "a")

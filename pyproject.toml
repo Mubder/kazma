@@ -70,7 +70,9 @@ dependencies = [
     # 2026-11-07: GHSA-6q48-6c7w-9gw2 (emSign roots with compromised intermediates).
     "certifi>=2026.10.18",
     # 2026-10-07 OSV refresh: keep existing installs above these fixes too.
-    "langgraph-sdk>=0.4.14",
+    # These releases use meteorjson instead of the affected orjson releases.
+    "langgraph-sdk>=0.4.17",
+    "langsmith>=0.16.12",
     "multidict>=7.2.1",
     "werkzeug>=3.1.9",
     # 2026-12-04: GHSA-5gvf-7wqf-r4cv and GHSA-vfhw-gfwp-vxfj. The HTML
@@ -145,7 +147,7 @@ web = [
 # Multi-replica / SaaS shared state (Phase 4.3)
 postgres = [
     "psycopg[binary,pool]>=3.3.9",
-    "langgraph-checkpoint-postgres>=3.1.3",
+    "langgraph-checkpoint-postgres>=3.3.0",
 ]
 # Compatibility alias. These libraries are already base dependencies.
 # Installing without this extra does not remove document generation.
@@ -339,10 +341,7 @@ addopts = "-v --strict-markers --tb=short --timeout=300 --timeout-method=thread"
 # (retention "failed") broke later tests on Linux, where a store still
 # pointed into it (2026-11-14).
 markers = [
-    "unit: Unit tests",
-    "integration: Integration tests",
     "slow: Slow tests",
-    "commitment: Commitment Layer tests (gate, resolvers, store, scope, soul)",
     "eval: Industry eval pack (golden trajectories, no live LLM)",
     "e2e: Browser smoke (Playwright; separate CI job)",
     "postgres: Verified against a real Postgres; the CI Postgres job runs these (scripts/postgres_suite.py)",
@@ -379,71 +378,10 @@ line-length = 120
 exclude = ["examples/*", ".venv/*"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "N", "W", "UP"]
-ignore = ["N806", "E501", "F841", "W293", "N801", "E402"]
+select = ["E9", "F63", "F7", "F82", "F841", "B033", "F601", "B039", "RUF006", "PLE2502"]
 
 [tool.ruff.lint.per-file-ignores]
-[tool.mypy]
-python_version = "3.11"
-strict = true
-
-[[tool.mypy.overrides]]
-module = "kazma_core.*"
-ignore_missing_imports = true
-
-[tool.semantic_release]
-version_toml = ["pyproject.toml:project.version"]
-branch = "main"
-upload_to_vcs_release = true
-build_command = ""
-commit_message = "chore(release): {version} [skip ci]"
-tag_format = "v{version}"
-# Keep 0.x product line until we intentionally ship 1.0.0
-# (allow_zero_version=false wrongly forced a jump to 1.0.0 — do not re-enable)
-allow_zero_version = true
-
-[tool.semantic_release.changelog]
-changelog_file = "CHANGELOG.md"
-exclude_commit_patterns = [
-    "chore\\(release\\):.*",
-    "Merge pull request.*",
-    "Merge branch.*",
-]
-
-# Version digits are NOT auto-bumped (see docs/VERSIONING.md).
-# Display = pyproject base + live +gSHORTSHA (kazma_core.version).
-# semantic-release / commitizen kept only for optional local habits — CI
-# does not run them for releases.
-[tool.semantic_release.commit_parser_options]
-allowed_tags = ["feat", "fix", "perf", "refactor", "docs", "test", "ci", "chore", "build", "style"]
-minor_tags = []
-patch_tags = ["feat", "fix", "perf", "refactor"]
-major_tags = []
-
-[tool.semantic_release.remote]
-type = "github"
-token = { env = "GH_TOKEN" }
-
-# Commitizen is NOT used by CI anymore (too easy to minor-bump).
-# Prefer: python scripts/light_version_bump.py
-# Kept for optional local `cz` habits with patch-only map.
-[tool.commitizen]
-name = "cz_customize"
-tag_format = "v$version"
-version_scheme = "semver"
-version_provider = "pep621"
-version_files = [
-    "pyproject.toml:version",
-    "kazma.yaml:agent.version",
-]
-update_changelog_on_bump = true
-major_version_zero = true
-bump_message = "chore(release): version $current_version → $new_version [skip ci]"
-
-[tool.commitizen.customize]
-message_template = "{{change_type}}{% if scope %}({{scope}}){% endif %}: {{message}}"
-schema_pattern = "(?s)(build|ci|docs|feat|fix|perf|refactor|style|test|chore|revert|break)(\\([\\w\\-\\.]+\\))?(!)?:\\s.+"
-bump_pattern = "^(break|BREAKING CHANGE|feat|fix|perf|refactor)(\\([\\w\\-\\.]+\\))?(!)?"
-# Everything → PATCH. Middle digit only via light_version_bump --level minor --confirm CONFIRM
-bump_map = {"break" = "PATCH", "BREAKING CHANGE" = "PATCH", "feat" = "PATCH", "fix" = "PATCH", "perf" = "PATCH", "refactor" = "PATCH"}
-change_type_order = ["BREAKING CHANGE", "feat", "fix", "perf", "refactor", "docs", "chore"]
+"tests/**" = ["F82", "F841", "RUF006"]
+"scripts/**" = ["F82", "F841", "RUF006"]
+"kazma-*/tests/**" = ["F82", "F841", "RUF006"]
+"kazma-*/*_tests/**" = ["F82", "F841", "RUF006"]

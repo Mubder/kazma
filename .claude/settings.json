@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(git push origin main*)",
+      "Bash(git push origin HEAD:main*)",
+      "Edit(//c/Users/balfa/kazma/**)",
+      "Edit(//c/Users/bAlfaris/kazma/**)"
+    ]
+  }
+}

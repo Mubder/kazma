@@ -73,7 +73,7 @@ def test_procedural_quarantine(mem_db):
     cfg = {"v2": {"procedural_quarantine_threshold": 0.4, "procedural_quarantine_min_trials": 3}}
     # Fail enough times to quarantine
     for ok in (False, False, False, False):
-        r = record_procedural_outcome(
+        record_procedural_outcome(
             mem_db,
             name="bad_skill",
             description="always fails",

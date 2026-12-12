@@ -1,15 +1,13 @@
 # Kazma Agent Bot Commits
 
-This repository uses a **GitHub App** (`Kazma Agent`) to make bot commits
-when Kazma's AI agent edits code.
+Kazma can optionally use a bot identity for commits.
 
 ## How it works
 
-When Kazma's agent makes commits (via the `git_commit` tool or `/ide` commands),
-the commit is authored as:
+With bot identity enabled, Kazma authors commits as follows.
 
 ```
-Kazma Agent <4310451+kazma-agent[bot]@users.noreply.github.com>
+Kazma Agent <305657551+kazma-agent[bot]@users.noreply.github.com>
 ```
 
 This uses the `GIT_AUTHOR_*` / `GIT_COMMITTER_*` environment variables
@@ -23,12 +21,12 @@ See `kazma.yaml` → `git.bot_identity`:
 ```yaml
 git:
   bot_identity:
-    enabled: true
-    name: "Kazma Agent"
-    app_id: 4310451
-    app_private_key_path: .keys/kazma-app.pem
-    app_installation_id: 146867168
+    enabled: false
+    name: Kazma Agent
+    email: 305657551+kazma-agent[bot]@users.noreply.github.com
 ```
+
+Bot commits follow the same three tiers in `AGENTS.md`. Never push directly to `main`.
 
 ## Custom logo
 

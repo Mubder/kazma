@@ -113,7 +113,7 @@ async def test_test_config_uses_streamable_http_manager(mcp_router) -> None:
     with patch("kazma_core.mcp_client.MCPClient") as mock_client:
         with patch(
             "kazma_core.mcp.manager.AsyncMCPManager", return_value=FakeManager()
-        ) as mock_mgr:
+        ):
             result = await endpoint(
                 {
                     "name": "remote",

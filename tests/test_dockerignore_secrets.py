@@ -138,9 +138,9 @@ def test_no_tracked_file_the_image_needs_is_caught_by_the_new_rules() -> None:
     ).stdout.splitlines()
     old = [p for p in tracked if excluded(OLD_DOCKERIGNORE, p)]
     newly = [p for p in tracked if excluded(text, p) and p not in old]
-    # Tracked files the old file already kept out do not matter; none of the
-    # rest (the image's source, extras, assets) may be caught by the new rules.
-    assert not newly, newly[:20]
+    # The tracked editor policy must stay outside the image. No additional
+    # source, extras or assets may disappear from the build context.
+    assert newly == [".claude/settings.json"], newly[:20]
 
 
 def test_negative_control_the_old_file_leaks() -> None:

@@ -74,25 +74,9 @@
   503 when any check fails; TTL-cached 30s (aggressive polling is free).
   Poll it in ops dashboards — it exists to catch SILENT no-ops (the
   recall-NameError class), which structural checks cannot see.
-- CI (`ci.yml`) GATES on the full suite, in six matrix shards since 2026-11-25
-  (testing-2): `python scripts/fast_test.py --shard K/6 --chunks
-  4` (crash-tolerant chunked serial pytest over ALL
-  testpaths — the package suites were previously orphaned by `pytest tests/`),
-  `-m "not slow"`, per-chunk `--timeout=120`. Compile-check (py_compile over
-  every repo `.py`) and `node --check` over static JS are separate GATES.
-  Never reintroduce `|| true` on the test step — that single flag let every
-  regression class in this audit ship silently. Lint/bandit remain advisory
-  (`--exit-zero`/`|| true`) until their backlogs are triaged. Known CI blind
-  spots (deep-audit 2026-08-19, patched same day): the G1 commitment-latency
-  file's `slow` marker was removed (it runs in ~6s and was the ONLY slow file,
-  so `-m "not slow"` silently excluded it), and CI now installs the light
-  pure-wheel deps (pillow/pymupdf/sqlite-vec/pypdfium2/numpy — without numpy
-  the belief-graph PPR silently runs its degraded uniform-seed path) that the
-  `.[test]`-only install left `importorskip`ing/degrading. Playwright is a
-  separate CI job, four shards of one list in `ci.yml` (`tests/e2e/test_smoke.py`,
-  which polls `/health/live`, HITL view-model incidents 2 and 3 in
-  `tests/e2e/test_hitl_view_model.py`, and every other `tests/e2e` file but the
-  unified turn job's). Incidents 1 and 4 are claimed by
-  `tests/e2e/test_unified_turn_browser.py` in the `unified-turn-lifecycle`
-  job (§31E). Torch-bearing `rag` extra is still too heavy for CI.
-
+- Tier 3 blocks merges until required PR checks pass. CI runs six unit shards,
+  four Playwright smoke shards and unified-turn acceptance with Mermaid.
+  Unit shards include `tests/test_js_suites.py`. The JS job parses every
+  tracked JS file with `scripts/check_js_syntax.py`. Python compilation,
+  blocking Ruff and Bandit HIGH at MEDIUM or higher confidence are gates.
+  Keep failures visible. See testing-2.

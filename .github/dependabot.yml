@@ -130,3 +130,17 @@ updates:
       include: "scope"
     labels:
       - "dependencies"
+
+  - package-ecosystem: "npm"
+    directory: "/docs"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(docs)"
+      include: "scope"
+    groups:
+      docs-site:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

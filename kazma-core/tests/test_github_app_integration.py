@@ -304,8 +304,6 @@ async def test_git_push_pull_up_to_date_when_truly_in_sync():
     """A genuine up-to-date (local == remote) push is NOT flagged as a failure."""
     from kazma_skills.native.git_github_manager.tools import git_push_pull
 
-    HEAD_SHA = "abc123def456"
-
     with patch("kazma_skills.native.git_github_manager.tools.run_off_loop", new_callable=AsyncMock) as mock_run, \
          patch("kazma_skills.native.git_github_manager.tools._get_workspace", return_value="/tmp/test"), \
          patch("kazma_core.git_identity.get_app_installation_token", return_value=""), \
@@ -315,9 +313,6 @@ async def test_git_push_pull_up_to_date_when_truly_in_sync():
         mock_u = MagicMock(returncode=0, stdout="origin/main\n")
         mock_url = MagicMock(returncode=0, stdout="https://github.com/owner/repo.git\n")
         mock_push_ok = MagicMock(returncode=0, stdout="Everything up-to-date", stderr="")
-        # Not ahead (0 commits) → verify step is skipped entirely.
-        mock_head = MagicMock(returncode=0, stdout=HEAD_SHA + "\n")
-        mock_ahead_zero = MagicMock(returncode=0, stdout="0\n")
 
         mock_run.side_effect = _scripted_run(mock_b, mock_u, mock_url, mock_push_ok)
 

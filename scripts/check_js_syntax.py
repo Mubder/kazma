@@ -1,6 +1,6 @@
 """Every JavaScript file in the repository parses.
 
-    python scripts/check_js_syntax.py [--node PATH]
+    python scripts/check_js_syntax.py [--node PATH] [FILE ...]
 
 Exit 0 when every tracked ``.js``/``.mjs``/``.cjs`` file parses, 1 naming the
 ones that do not. A ``.js`` file is read as a script first and, when that
@@ -65,16 +65,17 @@ def parse_error(node: str, path: Path) -> str | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--node", default=shutil.which("node"))
+    parser.add_argument("files", type=Path, nargs="*")
     args = parser.parse_args(argv)
     if not args.node:
         print("node is not installed")
         return 2
-    files = tracked_js()
+    files = args.files or tracked_js()
     with ThreadPoolExecutor(max_workers=8) as pool:
         errors = list(pool.map(lambda p: parse_error(args.node, p), files))
     failed = [(p, e) for p, e in zip(files, errors) if e]
     for path, error in failed:
-        print(f"FAILED: {path.relative_to(REPO).as_posix()}\n{error}\n")
+        print(f"FAILED: {path.as_posix()}\n{error}\n")
     if failed:
         print(f"{len(failed)} of {len(files)} JavaScript files do not parse")
         return 1

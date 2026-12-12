@@ -170,9 +170,8 @@ with a test that fails on the old code and a gate for its class:
     `.get()` answered outside a recall would reach every later recall.
     Recall's member names (`recall._ENTRY_NAMES`) default to None and are
     read through `recall._entry_names()` (an empty mapping nothing can
-    write). Gate: `tests/test_context_var_defaults_immutable.py` (every
-    `ContextVar(` in the product packages and `scripts/`; the old declaration
-    and the old default's leak as negative controls).
+    write). CI lint and the Tier 1 staged hook enforce Ruff `B039`.
+    `tests/test_memory_recall_reading_tag.py` checks isolation between recalls.
   - **The backup folder's Test** (pythonsecurity:S2083 x4): the folder the
     admin types is written to by design; reading its rules found device
     paths taken for folders, a second name of the data folder taken for

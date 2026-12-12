@@ -53,7 +53,7 @@ async def test_installation_merges_are_not_reported_as_upstream_commits(source):
     assert result["installation_history_commits"] == 2
 
 
-@pytest.mark.parametrize("damage", [None, "source", "fixture", "invalid", "partial"])
+@pytest.mark.parametrize("damage", [None, "source", "test", "fixture", "invalid", "partial"])
 async def test_collected_cases_require_matching_receipt_without_importing_tests(source, damage):
     spec = importlib.util.spec_from_file_location("fixture_generator", source / "scripts/generate_metrics.py")
     generator = importlib.util.module_from_spec(spec)
@@ -67,6 +67,8 @@ async def test_collected_cases_require_matching_receipt_without_importing_tests(
     target.write_text(json.dumps(receipt), encoding="utf-8")
     if damage == "source":
         (source / "kazma-core/app.py").write_text("changed", encoding="utf-8")
+    elif damage == "test":
+        (source / "tests/test_example.py").write_text("changed", encoding="utf-8")
     elif damage == "fixture":
         fixture.write_text("changed", encoding="utf-8")
     elif damage == "invalid":
@@ -76,13 +78,13 @@ async def test_collected_cases_require_matching_receipt_without_importing_tests(
         target.write_text(json.dumps(receipt), encoding="utf-8")
     else:
         # Checkout line endings and merge-only history must not invalidate the receipt.
-        file = source / "kazma-core/app.py"
+        file = source / "tests/test_example.py"
         file.write_bytes(file.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
         subprocess.run(["git", "-C", str(source), "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "merge history"], check=True, capture_output=True)
     result = json.loads(await metrics.repository_metrics())
     assert result["ok"]
-    assert result["collected_tests"] == (13 if damage is None else None)
-    assert (result["collection_receipt_status"] == "verified_inputs") == (damage is None)
+    assert result["collected_tests"] == (13 if damage in (None, "source") else None)
+    assert (result["collection_receipt_status"] == "verified_inputs") == (damage in (None, "source"))
 
 
 async def test_changed_source_during_measurement_refuses_claims(source, monkeypatch):

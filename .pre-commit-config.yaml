@@ -1,49 +1,21 @@
-# Pre-commit hooks (opt-in): `uv sync --all-extras` then `pre-commit install`.
-# `pre-commit` ships in the `dev` extra; the hooks do nothing until you
-# install them into your clone.
-#
-# Both gates are AST-only and never boot the app (~8s combined).
-#
-# import-gates: the crawl.py incident class (2026-08-14) — a module deletion
-# left a dangling import that py_compile (syntax-only) and the behavioral
-# suite both missed; it broke research in production at first use. These
-# two tests import every product module and AST-verify every kazma_*
-# import reference resolves. See tests/test_imports.py.
-#
-# static-gates: the 2026-08-29 audit class — defects found by grepping the
-# tree, not by a failing test. Blocking sqlite on the event loop (F-06),
-# fire-and-forget tasks the GC can cancel (F-07), a tool missing its HITL
-# tier (F-04), and unfenced web content reaching the model (F-09).
-# See tests/test_static_gates.py.
-#
-# NOTE ON `entry`: both hooks go through scripts/run_gates.py rather than
-# naming an interpreter directly. Under `language: system` pre-commit runs
-# the entry without a shell, so a relative `.venv/Scripts/python.exe` fails
-# on Windows with WinError 2 — which is how these hooks silently never ran
-# there — and a bare `python` resolves to pre-commit's OWN interpreter
-# (PATH is sanitised), which has no pytest. The shim is stdlib-only, locates
-# the project virtualenv itself, and honours KAZMA_GATE_PYTHON as an override.
+# Tier 1 targets under ten seconds. Install with python -m pre_commit install.
 repos:
   - repo: local
     hooks:
-      - id: kazma-metrics-receipt
-        name: kazma collected-test receipt matches source inputs
-        entry: python scripts/run_gates.py tests/test_metrics_receipt_current.py
+      - id: ruff-blocking
+        name: Ruff blocking rules
         language: system
-        pass_filenames: false
-        files: '(\.py$|^tests/|^loadtests/|^(pyproject\.toml|pytest\.ini|setup\.cfg|tox\.ini)$)'
-        stages: [pre-commit]
-      - id: kazma-import-gates
-        name: kazma import gates (every module imports + no dangling refs)
-        entry: python scripts/run_gates.py tests/test_imports.py
-        language: system
-        pass_filenames: false
+        entry: python scripts/run_gates.py --ruff --select E9,F63,F7,F82,F841,B033,F601,B039,RUF006,PLE2502 --
         types: [python]
-        stages: [pre-commit]
-      - id: kazma-static-gates
-        name: kazma static gates (async/blocking, task retention, HITL tiers, fencing)
-        entry: python scripts/run_gates.py tests/test_static_gates.py
+      - id: agents-md-check
+        name: Check the agent guide
         language: system
+        entry: python scripts/agents_md.py check
+        files: '^(AGENTS\.md|GEMINI\.md|docs/agents/|scripts/agents_md\.py)'
         pass_filenames: false
-        types: [python]
-        stages: [pre-commit]
+      - id: js-parse
+        name: Parse staged JavaScript
+        language: system
+        entry: python scripts/check_js_syntax.py --
+        files: '\.(js|mjs|cjs)$'
+        pass_filenames: true

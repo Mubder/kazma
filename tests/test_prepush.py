@@ -116,7 +116,7 @@ def test_a_test_that_runs_git_grep_is_a_gate_and_a_command_in_prose_is_not():
 
 
 def test_every_gate_that_lists_the_source_is_found_and_the_plan_holds_them():
-    plan = prepush.plan_files("HEAD", 40)
+    plan = prepush.plan_files("HEAD", 40, gates=True)
     assert {"tests/test_ci_shards.py", "tests/test_static_gates.py", "tests/test_debt_ratchet.py"} <= set(plan["gates"])
     # It hands the scan to scripts/generate_env_reference.py (main red, 2026-12-05).
     assert "tests/test_env_reference.py" in plan["gates"]
@@ -183,7 +183,7 @@ def test_ruff_and_bandit_run_as_ci_gates_them():
     ruff = prepush.ci_commands("lint", "ruff")
     assert len(ruff) == 1 and "--select" in ruff[0] and "--exit-zero" not in ruff[0]
     bandit = prepush.ci_commands("security", "bandit")
-    assert [c for c in bandit if "-lll" in c] and [c for c in bandit if "B613" in c]
+    assert len(bandit) == 1 and {"-lll", "-ii"} <= set(bandit[0])
     assert all({"tests", "scripts"} <= set(c) and "json" not in c for c in bandit)
     # Control: a command that cannot fail is not a gate, and a job without one is said.
     text = "jobs:\n  lint:\n    steps:\n      - run: ruff check a --exit-zero\n      - run: ruff check b || true\n"
@@ -247,7 +247,7 @@ def test_docker_desktop_first_and_no_docker_is_a_failure_not_a_skip(monkeypatch,
     (["python.exe", "scripts/fast_test.py"], True),
     (["C:/x/.venv/Scripts/python.exe", r"G:\repo\scripts\fast_test.py", "--chunks", "8"], True),
     (["python", "scripts/fast_test.py", "--shard", "1/6"], True),
-    (["python", "scripts/prepush.py"], True),
+    (["python", "scripts/prepush.py"], False),
     (["python", "scripts/fast_test.py", "--files-from", "near.txt"], False),
     (["python", "scripts/prepush.py", "--list"], False),
     (["python", "-m", "pytest", "tests/test_fast_test_runner.py"], False),
@@ -265,11 +265,11 @@ def test_a_running_suite_is_found_and_this_runs_own_is_not(tmp_path):
     mine = subprocess.Popen([sys.executable, str(stand_in)], stdout=subprocess.PIPE)
     try:
         mine.stdout.readline()
-        assert not any(str(mine.pid) in line for line in prepush.other_runs())  # this process's own child
+        assert not any(str(mine.pid) in line for line in prepush.other_runs(required=True))  # this process's own child
         probe = subprocess.run([sys.executable, "-c", (
             "import importlib.util,sys;"
             f"s=importlib.util.spec_from_file_location('p',{str(REPO / 'scripts' / 'prepush.py')!r});"
-            "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(m.other_runs())")],
+            "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(m.other_runs(required=True))")],
             capture_output=True, text=True, timeout=120, cwd=REPO)
         assert str(mine.pid) in probe.stdout, probe.stdout + probe.stderr
     finally:
@@ -278,17 +278,17 @@ def test_a_running_suite_is_found_and_this_runs_own_is_not(tmp_path):
 
 
 def test_the_lock_is_held_once(tmp_path, monkeypatch):
-    monkeypatch.setattr(prepush, "git_common_dir", lambda: tmp_path)
-    with prepush.only_one() as first:
+    monkeypatch.setattr(prepush, "lock_path", lambda: tmp_path / "test.lock")
+    with prepush.only_one(required=True) as first:
         assert first is True
         out = subprocess.run([sys.executable, "-c", (
             "import importlib.util,pathlib;"
             f"s=importlib.util.spec_from_file_location('p',{str(REPO / 'scripts' / 'prepush.py')!r});"
             "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);"
-            f"m.git_common_dir=lambda: pathlib.Path({str(tmp_path)!r})\n"
-            "with m.only_one() as got: print(got)")], capture_output=True, text=True, timeout=120, cwd=REPO)
+            f"m.lock_path=lambda: pathlib.Path({str(tmp_path / 'test.lock')!r})\n"
+            "with m.only_one(required=True) as got: print(got)")], capture_output=True, text=True, timeout=120, cwd=REPO)
         assert out.stdout.strip() == "False", out.stderr
-    with prepush.only_one() as again:
+    with prepush.only_one(required=True) as again:
         assert again is True
 
 
@@ -325,17 +325,17 @@ def test_the_gates_run_on_linux_with_the_near_files_and_here_when_asked(monkeypa
     runs = {name: note(name) for name in ("tests", "linux", "browser")}
     assert _run_main(monkeypatch, tmp_path, **runs) == 0
     assert seen == {"tests": ["tests/test_a.py"], "linux": ["tests/test_a.py", "tests/test_b.py"],
-                    "browser": ["tests/e2e/test_c.py", "tests/e2e/test_d.py"]}
+                    "browser": ["tests/e2e/test_d.py"]}
 
 
 @pytest.mark.parametrize(("changed", "near", "every", "expected"), [
     (("kazma-core/kazma_core/x_api/client.py",), False, False, ["tests/e2e/test_d.py"]),
-    (("kazma-ui/kazma_ui/static/js/chat.js",), False, False, ["tests/e2e/test_c.py", "tests/e2e/test_d.py"]),
-    (("tests/e2e/conftest.py",), False, False, ["tests/e2e/test_c.py", "tests/e2e/test_d.py"]),
+    (("kazma-ui/kazma_ui/static/js/chat.js",), False, False, ["tests/e2e/test_d.py"]),
+    (("tests/e2e/conftest.py",), False, False, ["tests/e2e/test_d.py"]),
     (("kazma-core/kazma_core/x_api/client.py",), False, True, ["tests/e2e/test_c.py", "tests/e2e/test_d.py"]),
     (("kazma-ui/kazma_ui/static/js/chat.js",), True, False, ["tests/e2e/test_d.py"]),
 ])
-def test_every_browser_file_runs_when_the_pages_changed_and_the_near_ones_when_not(
+def test_every_browser_only_on_explicit_request(
         monkeypatch, tmp_path, capsys, changed, near, every, expected):
     seen: dict[str, list[str]] = {}
 
@@ -345,13 +345,8 @@ def test_every_browser_file_runs_when_the_pages_changed_and_the_near_ones_when_n
 
     assert _run_main(monkeypatch, tmp_path, changed=changed, near=near, all_browsers=every, browser=run) == 0
     assert seen["browser"] == expected
-    said = "the web UI did not change" in capsys.readouterr().out
+    said = "--all-browsers for every file" in capsys.readouterr().out
     assert said == (len(expected) == 1)
-
-
-def test_control_a_name_that_only_looks_like_the_web_ui_is_not_it():
-    assert not prepush.touches_ui(["kazma-core/kazma_core/kazma-ui.md", "docs/kazma-ui/x.md", "tests/test_e2e.py"])
-    assert prepush.touches_ui(["kazma-ui/kazma_ui/app.py"])
 
 
 @pytest.mark.parametrize("text", [
@@ -381,33 +376,91 @@ def test_control_a_test_that_reads_no_register_is_not(text):
 
 def test_the_register_gates_that_turned_main_red_are_in_the_plan():
     """Each turned main's CI red in the week of 2026-12-07 after a branch passed prepush."""
-    gates = set(prepush.plan_files("HEAD", 40)["gates"])
+    gates = set(prepush.plan_files("HEAD", 40, gates=True)["gates"])
     assert {"tests/test_space_matrix.py", "tests/test_feature_grants.py", "tests/test_shipped_config_defaults.py",
             "tests/test_chat_state_spaces.py", "tests/test_x_account_spaces.py", "tests/test_store_registry.py",
             "tests/test_static_gates.py"} <= gates
 
 
-def test_commit_is_the_light_check_and_the_whole_prepush_is_the_default(monkeypatch):
-    seen: list[tuple[list[str], float]] = []
+@pytest.mark.parametrize("source", [
+    'ROOT.rglob("*.py")', 'REPO.rglob("test_*.py")', '(PACKAGE_ROOT / "src").rglob("*.py")',
+])
+def test_source_gate_requires_a_repo_receiver(source):
+    assert prepush.source_gates({"test.py": source}, {}) == ["test.py"]
+    for other in ('tmp_path.rglob("test_*.py")', 'NOT_ROOT.rglob("x")', 'ROOT / "x"; tmp.rglob("x")'):
+        assert not prepush.source_gates({"test.py": other}, {})
+
+
+def test_plan_reuses_only_the_same_inputs_and_defers_heavy_scans(monkeypatch, tmp_path):
+    repo = _repo(tmp_path)
+    monkeypatch.setattr(prepush, "REPO", repo)
+    monkeypatch.setattr(prepush.wt_pytest, "temp_root", lambda: tmp_path)
+    calls = []
+    for name in ("source_gates", "register_gates"):
+        monkeypatch.setattr(prepush, name, lambda *args, name=name: calls.append(name) or [])
+    test = repo / "tests/test_x.py"
+    test.parent.mkdir()
+    test.write_text("import kept\n")
+    scans = []
+    scan = prepush._scan
+    monkeypatch.setattr(prepush, "_scan", lambda *args: scans.append(1) or scan(*args))
+    assert "tests/test_x.py" in prepush.plan_files("HEAD", 1)["near"]
+    prepush.plan_files("HEAD", 2)
+    assert len(scans) == 1 and not calls
+    test.write_text("import edited\n")
+    prepush.plan_files("HEAD", 1)
+    subprocess.run(["git", "add", "tests"], cwd=repo, check=True)
+    prepush.plan_files("HEAD", 1)
+    test.write_text("import new\n")
+    prepush.plan_files("HEAD", 1)
+    assert len(scans) == 4 and not calls
+    prepush.plan_files("HEAD", 1, gates=True)
+    assert calls == ["source_gates", "register_gates"]
+
+
+def test_fast_defaults_never_touch_the_heavy_lock_or_process_table(monkeypatch):
+    seen = []
     monkeypatch.setattr(prepush, "find_python", lambda: Path(sys.executable))
     monkeypatch.setattr(prepush, "prepare_environment", lambda python: None)
-    monkeypatch.setattr(prepush, "only_one", lambda: contextlib.nullcontext(True))
-    monkeypatch.setattr(prepush, "other_runs", list)
     monkeypatch.setattr(prepush, "imports_this_checkout", lambda python: "")
     monkeypatch.setattr(prepush, "run_parts", lambda args, parts: seen.append((parts, args.near_minutes)) or 0)
-    assert prepush.main(["--commit"]) == 0
-    assert prepush.main([]) == 0
-    assert prepush.main(["--commit", "--near-minutes", "2", "--skip", "readme"]) == 0
-    assert seen == [(list(prepush.COMMIT_PARTS), prepush.COMMIT_NEAR_MINUTES),
-                    (list(prepush.PARTS), prepush.NEAR_MINUTES),
-                    (["tests", "ruff"], 2.0)]
-    assert "linux" not in prepush.COMMIT_PARTS and "browser" not in prepush.COMMIT_PARTS
+    monkeypatch.setattr(prepush, "lock_path", lambda: pytest.fail("fast run touched the lock"))
+    monkeypatch.setattr(prepush, "other_runs", lambda **kw: pytest.fail("fast run inspected processes"))
+    assert prepush.main(["--commit"]) == prepush.main([]) == 0
+    assert prepush.main(["--near-minutes", "5"]) == 0
+    assert seen == [(["tests", "ruff"], 1.5)] * 2 + [(["tests", "ruff"], 5)]
+    locks = []
+    monkeypatch.setattr(prepush, "only_one", lambda required: contextlib.nullcontext(locks.append(required) or True))
+    monkeypatch.setattr(prepush, "other_runs", lambda required: ["occupied"] if required else [])
+    for args in (["--whole"], ["--only", "linux"], ["--all-browsers"], ["--near-minutes=5.01"]):
+        assert prepush.main(args) == 2
+        assert prepush.is_whole_run(["python", "prepush.py", *args])
+    assert locks == [True] * 4
+
+
+def test_each_worker_owns_the_temp_paths_and_imports_this_tree(tmp_path, monkeypatch):
+    wt = prepush.wt_pytest
+    monkeypatch.setattr(wt, "temp_root", lambda: tmp_path)
+    with wt.isolated_env() as env:
+        folder = Path(env["TEMP"])
+        assert folder.is_dir() and not folder.is_relative_to(REPO)
+        with wt.isolated_env() as other:
+            assert Path(other["TEMP"]) != folder
+        args = ["tests/test_a.py::test_x", "-k", "one or two"]
+        response = wt.argument_file(env, args)
+        assert response.startswith("@") and Path(response[1:]).read_text(encoding="utf-8").splitlines() == args
+        for bad in ("@another", "test.py\n-p", "test.py\r--collect-only"):
+            with pytest.raises(ValueError):
+                wt.argument_file(env, [bad])
+        assert all(env[k] == str(folder) for k in ("TMP", "TMPDIR", "PYTEST_DEBUG_TEMPROOT"))
+        assert env["PYTHONPATH"].split(os.pathsep) == [str(REPO), *(str(REPO / p) for p in prepush.PACKAGES)]
+    assert not folder.exists()
 
 
 # ── a part that fails is said ────────────────────────────────────────────
 
 def test_parts_are_chosen_by_name():
-    assert prepush.choose_parts(None, None) == list(prepush.PARTS)
+    assert prepush.choose_parts(None, None) == ["tests", "ruff"]
     assert prepush.choose_parts("linux,tests", None) == ["tests", "linux"]
     assert "browser" not in prepush.choose_parts(None, "browser")
     with pytest.raises(SystemExit):
@@ -429,14 +482,14 @@ def _run_main(monkeypatch, tmp_path, *, cores: int | None = None, schedule: dict
     """run_parts with the plan and the parts stubbed. The machine's setting
     is *schedule* (never the real ``.kazma``), and a hold is noted in *held*,
     never made: the test process keeps its cores. The change is *changed*:
-    by default one under the web UI, so every browser file runs."""
+    by default one under the web UI."""
     import fast_test
 
     monkeypatch.setattr(fast_test, "read_schedule", lambda: schedule)
     monkeypatch.setattr(fast_test, "limit_to_cores", lambda n: (held if held is not None else []).append(n) or True)
     monkeypatch.setattr(prepush, "LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr(prepush, "lower_priority", lambda: None)
-    monkeypatch.setattr(prepush, "plan_files", lambda base, minutes: {
+    monkeypatch.setattr(prepush, "plan_files", lambda base, minutes, *, gates: {
         "changed": list(changed), "near": ["tests/test_a.py"], "left": [], "gates": ["tests/test_b.py"],
         "browser": ["tests/e2e/test_c.py", "tests/e2e/test_d.py"], "browser near": ["tests/e2e/test_d.py"]})
     monkeypatch.setattr(prepush, "untracked_files", list)
@@ -549,6 +602,10 @@ def test_a_race_far_from_the_change_is_named_and_near_it_fails():
 
 
 def test_control_a_rerun_that_says_nothing_changes_nothing():
+    for bad in ("--override-ini=x::test_x", "@args::test_y"):
+        part = prepush.Part("tests")
+        prepush.judge(part, 1, _RED + f"  FAILED {bad}\n", [], lambda ids: pytest.fail("unsafe retry"))
+        assert not part.ok
     for code, output in ((2, ""), (124, ""), (1, "no summary"), (4, "ERROR: not found")):
         part = _judged([], code, output)
         assert not part.ok and "passed alone" not in part.note
@@ -830,3 +887,13 @@ def test_a_held_run_holds_itself_says_so_and_hands_every_part_the_split(monkeypa
     out = capsys.readouterr().out
     assert "quiet:" not in out and held == [] and "at a time: tests 8, browser 8, linux 8" in out
     assert all(not q.held for q in handed.values())
+
+
+def test_git_config_is_still_complete_without_host_credentials(request):
+    root = next(plugin for plugin in request.config.pluginmanager.get_plugins()
+                if hasattr(plugin, "_isolate_git_credentials"))
+    env = {"GIT_CONFIG_COUNT": "3", "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": "",
+           "GIT_CONFIG_KEY_1": "credential.https://example.test.helper", "GIT_CONFIG_VALUE_1": "demo",
+           "GIT_CONFIG_KEY_2": "safe.directory", "GIT_CONFIG_VALUE_2": "checkout"}
+    root._isolate_git_credentials(env)
+    assert env == {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "checkout"}

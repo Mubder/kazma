@@ -30,6 +30,7 @@ import platform
 import re
 import subprocess
 import sys
+import tomllib
 import urllib.error
 import urllib.request
 from datetime import UTC, date, datetime
@@ -59,11 +60,14 @@ COLLECTION_RECEIPT = "tests/fixtures/repository_metrics_collection.json"
 def collection_fingerprint() -> str:
     """Hash tracked collection inputs; independent of merge-only HEAD changes."""
     digest = hashlib.sha256()
-    config_names = {"pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini"}
+    config = REPO_ROOT / "pyproject.toml"
+    settings = tomllib.loads(config.read_text(encoding="utf-8")) if config.is_file() else {}
+    options = settings.get("tool", {}).get("pytest", {}).get("ini_options", {})
+    roots = tuple(f"{path.rstrip('/')}/" for path in ("tests", *options.get("testpaths", [])))
     for name in sorted(git_files("*")):
         if name == COLLECTION_RECEIPT:
             continue
-        if not (name.endswith(".py") or name.startswith(("tests/", "loadtests/")) or name in config_names):
+        if not (name.startswith(roots) or Path(name).name == "conftest.py" or name == "pyproject.toml"):
             continue
         digest.update(name.encode("utf-8") + b"\0")
         digest.update(hashlib.sha256((REPO_ROOT / name).read_bytes().replace(b"\r\n", b"\n")).digest())

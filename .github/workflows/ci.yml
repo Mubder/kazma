@@ -33,8 +33,6 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - name: Install core deps
-        uses: ./.github/actions/install-locked
       - name: Compile all Python files
         run: |
           python -c "
@@ -88,14 +86,8 @@ jobs:
       - uses: ./.github/actions/install-locked
         with:
           only-groups: lint
-      # F841 (unused local) and B033 (duplicate set item) joined the gate on
-      # 2026-09-23 after the product was cleaned to zero: several unused
-      # locals were hiding bugs (a JSON skill manifest parsed and ignored,
-      # validated ports discarded for the raw input).
-      - name: Run Ruff (syntax/undefined names/unused locals — GATE)
-        run: ruff check kazma-core/kazma_core/ kazma-gateway/kazma_gateway/ kazma-ui/kazma_ui/ kazma-cli/kazma_cli/ kazma-tui/kazma_tui/ kazma-skills/kazma_skills/ --select E9,F63,F7,F82,F841,B033
-      - name: Run Ruff (full — advisory)
-        run: ruff check kazma-core/kazma_core/ kazma-gateway/kazma_gateway/ kazma-ui/kazma_ui/ kazma-cli/kazma_cli/ kazma-tui/kazma_tui/ kazma-skills/kazma_skills/ --exit-zero
+      - name: Run Ruff (blocking rules, GATE)
+        run: ruff check kazma-core/kazma_core/ kazma-gateway/kazma_gateway/ kazma-ui/kazma_ui/ kazma-cli/kazma_cli/ kazma-tui/kazma_tui/ kazma-skills/kazma_skills/ tests scripts --select E9,F63,F7,F82,F841,B033,F601,B039,RUF006,PLE2502
 
   shipped-install:
     name: Shipped wheel and locked dependencies
@@ -686,26 +678,15 @@ jobs:
     # the harness would run nowhere -- which is how tests/e2e/test_hitl_view_model.py
     # came to leave incidents 1 and 4 unclaimed for a month.
     #
-    # It does NOT need Playwright: it drives the HTTP routes. Keeping it out
-    # of the browser job means a missing Chromium cannot hide a lifecycle
-    # regression behind a skip.
-    #
-    # Phase 5 still owns making this job REQUIRED in branch protection. A
-    # workflow file is not merge enforcement (section 13, last bullet).
+    # Run the HTTP lifecycle before Chromium setup. Browser acceptance
+    # and the docs diagram parser then use the same Chromium install.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # The rollback rehearsal reads a pinned pre-schema commit out of
-          # git. A depth-1 checkout does not have it, and the test would
-          # skip itself rather than fail — which is the worst outcome for
-          # a release gate (plan section 13: no skips standing in for a
-          # missing dependency).
           fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      # The projector is one contract in two languages; this job runs both
-      # halves against the same fixtures, so it needs node as well.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
@@ -732,48 +713,17 @@ jobs:
             python -m pip list 2>/dev/null | grep -i kazma || true
           } > test-artifacts/unified-turn/build-identity.txt
           cat test-artifacts/unified-turn/build-identity.txt
-      - name: The harness does not borrow the operator's workspace
-        # Sub-second, and it guards a safety property rather than a
-        # behavior: an agent whose workspace is the checkout will edit
-        # the checkout the first time a fixture uses a relative path.
-        run: python -m pytest tests/test_harness_isolation.py -q --timeout=120
-        env:
-          KAZMA_DB_BACKEND: sqlite
-      - name: Render boundary (no retired bar, one turn writer)
-        # Plan §13's narrow architecture check. Static, so it runs with
-        # the other fast locks rather than behind twenty minutes of
-        # servers.
-        run: python -m pytest tests/test_turn_render_boundary.py -q --timeout=120
-        env:
-          KAZMA_DB_BACKEND: sqlite
-      - name: Assets ship and bust their cache
-        # A module missing from the template, missing from the wheel, or
-        # served stale is invisible to every other test here: the unit
-        # tests run under bare node and the browser suite loads a page it
-        # just built (plan section 14.3).
-        run: python -m pytest tests/test_turn_assets_ship.py -q --timeout=120
-        env:
-          KAZMA_DB_BACKEND: sqlite
-      - name: Rollback rehearsal (the previous build reads this build's rows)
-        # Checks out the pre-schema turn_document from git and feeds it a
-        # row this build wrote (plan section 14.6). Needs real history, so
-        # the checkout above must not be shallow.
-        run: python -m pytest tests/test_turn_rollback_rehearsal.py -q --timeout=120
-        env:
-          KAZMA_DB_BACKEND: sqlite
-      - name: One decision settles one gate (fast lock)
-        # Sub-second, and it is the check a refactor of the approve route
-        # is most likely to drop. Runs before anything boots a server so
-        # the cheapest failure is also the first one reported.
-        run: python -m pytest tests/test_approve_decides_one_gate.py -q --timeout=120
-        env:
-          KAZMA_DB_BACKEND: sqlite
       - name: Four sequential gates through the real app graph
         run: python -m pytest tests/e2e/test_unified_turn_app_graph.py -q --timeout=600
         env:
           KAZMA_DB_BACKEND: sqlite
       - name: Install Chromium for the browser acceptance suite
         run: python -m playwright install chromium --with-deps
+      - name: Parse docs diagrams with the site's Mermaid
+        run: |
+          npm ci --prefix docs --ignore-scripts
+          test -f docs/node_modules/mermaid/dist/mermaid.min.js
+          python -m pytest tests/test_docs_mermaid_diagrams_parse.py -q -rs --timeout=300
       - name: Restart recovery (convergence oracle, source 4)
         run: python -m pytest tests/e2e/test_unified_turn_restart.py -q --timeout=900
         env:
@@ -850,31 +800,6 @@ jobs:
           path: test-artifacts/unified-turn
           if-no-files-found: warn
           retention-days: 14
-      - name: Shared Python/JavaScript turn fixtures
-        run: python -m pytest tests/test_unified_turn_fixtures.py -q --timeout=120
-        env:
-          KAZMA_DB_BACKEND: sqlite
-      - name: Turn identity, revision and durable presentation
-        run: |
-          python -m pytest -q --timeout=240 tests/test_turn_document.py tests/test_turn_durable_presentation.py tests/test_chat_as_product.py tests/test_chat_steer_composer.py tests/test_delivery_v2_client.py tests/test_unified_turn_a11y.py
-        env:
-          KAZMA_DB_BACKEND: sqlite
-      - name: Projector agreement under bare node
-        run: |
-          node tests/js/test_turn_document.js
-          node tests/js/test_turn_view.js
-          node tests/js/test_turn_preferences.js
-          node tests/js/test_turn_presentation.js
-          node tests/js/test_turn_convergence.js
-          node tests/js/test_turn_performance.js
-          node tests/js/test_unified_turn_fixtures.js
-      - name: Unified turn block reproductions (xfail-strict)
-        # Red on purpose until Phases 2 and 3 land. strict=True means an
-        # unexpected pass FAILS, so a behavior cannot ship without the
-        # marker coming off with it.
-        run: python -m pytest tests/test_unified_turn_block_phase0.py -q --timeout=120
-        env:
-          KAZMA_DB_BACKEND: sqlite
 
   # The browser files in shards (2026-11-25; one after another they took 34
   # minutes). The list below is every file of tests/e2e but the unified turn
@@ -1276,10 +1201,8 @@ jobs:
         uses: ./.github/actions/install-locked
         with:
           extras: test
-      - name: Compile-check + selector-loop regressions
-        run: |
-          python -c "import py_compile, pathlib; [py_compile.compile(str(p), doraise=True) for p in pathlib.Path('kazma-core/kazma_core').rglob('*.py')]"
-          python -m pytest tests/test_audit_2026_08_31_strengthen.py tests/test_audit_deep_structure_fixes.py -q --timeout=120
+      - name: Selector-loop regressions
+        run: python -m pytest tests/test_audit_2026_08_31_strengthen.py tests/test_audit_deep_structure_fixes.py -q --timeout=120
         env:
           KAZMA_DB_BACKEND: sqlite
 
@@ -1369,25 +1292,6 @@ jobs:
       # (2026-11-14).
       - name: Every JavaScript file parses
         run: python3 scripts/check_js_syntax.py
-      # Every JavaScript test file (tests/test_js_suites.py runs the same set
-      # in the Python suite). Until 2026-09-30 only the seven the
-      # unified-turn job names ran; 24 others, gates AGENTS.md cites among
-      # them, ran nowhere.
-      - name: Run every JavaScript test file
-        run: |
-          failures=0
-          for f in tests/js/test_*.js tests/test_*.js; do
-            if ! node "$f" > /tmp/js-test.log 2>&1; then
-              echo "FAILED: $f"
-              tail -30 /tmp/js-test.log
-              failures=$((failures+1))
-            fi
-          done
-          if [ "$failures" -ne 0 ]; then
-            echo "$failures JavaScript test file(s) failed"
-            exit 1
-          fi
-          echo "All JavaScript test files passed"
 
   security:
     name: Security Scan
@@ -1400,14 +1304,6 @@ jobs:
       - uses: ./.github/actions/install-locked
         with:
           only-groups: scan
-      - name: Bandit report (artifact only)
-        # The JSON dump is for humans; it must not decide the build. It covers
-        # MORE than the gate on purpose — visibility is free, a red gate is not.
-        run: |
-          bandit -r kazma-core/kazma_core kazma-gateway/kazma_gateway kazma-ui/kazma_ui \
-            kazma-cli/kazma_cli kazma-skills/kazma_skills kazma-tui/kazma_tui \
-            tests scripts \
-            -f json -o bandit-report.json || true
       - name: Bandit (high severity + high confidence — GATE)
         # This used to end in `|| true`, which meant the job named "Security
         # Scan" was green no matter what bandit found — a scan nobody could
@@ -1432,29 +1328,3 @@ jobs:
             kazma-cli/kazma_cli kazma-skills/kazma_skills kazma-tui/kazma_tui \
             tests scripts \
             -lll -ii
-      - name: Bandit B613 trojansource (GATE — every directory)
-        # Narrow gate, widest scope. A source file holding live bidi controls
-        # renders differently from how it compiles (CVE-2021-42574); a test
-        # file does that just as well as product code. B613 is HIGH/MEDIUM,
-        # so since tests/ and scripts/ joined the gate above this step is a
-        # subset of it -- kept so a trojansource hit is labelled as one.
-        #
-        # Not hypothetical: this fired twice on 2026-09-17 — once in the HITL
-        # card's own invisible-character table, and once in
-        # test_arabic_text.py, which had been carrying literal LRM/RLM in a
-        # directory nothing scanned.
-        #
-        # Everything else in tests/ and scripts/ is in the HIGH gate above as
-        # of 2026-09-25; the artifact still carries the lower severities.
-        run: |
-          bandit -r kazma-core/kazma_core kazma-gateway/kazma_gateway kazma-ui/kazma_ui \
-            kazma-cli/kazma_cli kazma-skills/kazma_skills kazma-tui/kazma_tui \
-            tests scripts \
-            -t B613 -ii
-      - name: Upload Bandit report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: bandit-report
-          path: bandit-report.json
-          if-no-files-found: ignore

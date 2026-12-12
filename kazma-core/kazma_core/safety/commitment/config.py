@@ -58,9 +58,10 @@ def _env_bool(name: str) -> bool | None:
     return None
 
 
-def get_commitment_config() -> dict[str, Any]:
+def get_commitment_config(*, config_store: Any | None = None) -> dict[str, Any]:
     """Resolve the full agent.commitment.* config (env → ConfigStore → defaults).
 
+    A settings manager supplies its own store. Runtime callers use the shared store.
     Returns a fresh dict each call (live). Never raises — any read failure
     falls back to defaults so the gate keeps working.
     """
@@ -78,7 +79,7 @@ def get_commitment_config() -> dict[str, Any]:
     try:
         from kazma_core.config_store import get_config_store
 
-        cs = get_config_store()
+        cs = get_config_store() if config_store is None else config_store
         v = cs.get("agent.commitment.enabled")
         if v is not None:
             cfg["enabled"] = bool(v)

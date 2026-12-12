@@ -19,6 +19,7 @@ only a fact whose source says the user goes untagged.
 
 from __future__ import annotations
 
+import contextvars
 import sqlite3
 
 import pytest
@@ -196,3 +197,32 @@ def test_control_without_the_source_the_users_own_facts_are_not_told_apart(db, m
 
     monkeypatch.setattr(recall_mod, "_hydrate_beliefs", without_source)
     assert f"- {UNKNOWN_SOURCE_TAG_EN} user lives in Rotterdam" in _facts(_block(db, "Rotterdam"))
+
+
+def _plant(names) -> None:
+    try:
+        names["member_ali"] = "planted"
+    except TypeError:
+        pass  # what cannot be written cannot be planted
+
+
+def test_a_name_written_outside_a_recall_never_reaches_another():
+    from kazma_core.memory import recall
+
+    row = {"subject": "member_ali", "predicate": "lives_in", "object": "doha"}
+    contextvars.Context().run(lambda: _plant(recall._entry_names()))
+    text = contextvars.Context().run(recall._format_belief_text, row)
+    assert "planted" not in text
+    assert text == "member ali lives in doha"
+    # Inside a recall, its own names are read; after it, none are.
+    ctx = contextvars.copy_context()
+
+    def one_recall() -> str:
+        token = recall._ENTRY_NAMES.set({"member_ali": "Ali"})
+        try:
+            return recall._format_belief_text(row)
+        finally:
+            recall._ENTRY_NAMES.reset(token)
+
+    assert ctx.run(one_recall) == "Ali lives in doha"
+    assert contextvars.Context().run(recall._format_belief_text, row) == "member ali lives in doha"
