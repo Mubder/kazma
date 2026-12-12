@@ -651,7 +651,14 @@ def test_a_restore_of_files_older_than_the_store_loses_nothing(world: Files, mon
 def _restore_reusing_the_held_number(w: Files, monkeypatch, step: str) -> None:
     """The restore above, on a disk that gives the restored held file the
     very number the held file had (Linux hands a freed number to the next
-    file; the copy keeps its time): the held file alone looks untouched."""
+    file; the copy keeps its time): the held file alone looks untouched.
+
+    Both files' look after the restore is set here, not left to the disk:
+    the held file answers with its old number and time, and the file in
+    place with the time it was written under another number. A disk that
+    hands the file in place its old number back too (ext4 does, in the
+    order the tree is copied) would end the move by its number alone and
+    never ask the look this test is about."""
     _cut(w, monkeypatch, "share", step, "before")
     move = next(m for m in (file_moves._read_record(w.mine, a.name) for a in moving_dir(w.mine).iterdir()) if m)
     spaces = space_dir(w.mine).parent
@@ -660,10 +667,24 @@ def _restore_reusing_the_held_number(w: Files, monkeypatch, step: str) -> None:
     file_moves.settle_file_moves()
     shutil.rmtree(spaces)
     shutil.copytree(copied, spaces)
-    reused = os.lstat(move.held()).st_ino
+    placed = move.placed_at()
+    os.utime(placed, ns=(os.lstat(placed).st_atime_ns, move.copy_id[1]))
+    held_number, placed_number = os.lstat(move.held()).st_ino, os.lstat(placed).st_ino
+    assert held_number != placed_number
+    other_number = move.copy_id[0] + 1
     real = file_moves._identity
-    monkeypatch.setattr(file_moves, "_identity",
-                        lambda info: move.source_id if info.st_ino == reused else real(info))
+
+    def restored(info: os.stat_result) -> list[int]:
+        if info.st_ino == held_number:
+            return list(move.source_id)
+        if info.st_ino == placed_number:
+            return [other_number, move.copy_id[1]]
+        return real(info)
+
+    monkeypatch.setattr(file_moves, "_identity", restored)
+    assert file_moves._identity(os.lstat(move.held())) == move.source_id
+    there = os.lstat(placed)
+    assert file_moves._identity(there) != move.copy_id and there.st_mtime_ns == move.copy_id[1]
     file_moves.settle_file_moves()
 
 
