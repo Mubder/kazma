@@ -223,7 +223,7 @@ def gate_registry_enabled() -> bool:
 # ── db plumbing ─────────────────────────────────────────────────────────────
 
 _db_path_override: str | None = None
-_schema_ready = False
+_schema_ready: str | None = None
 _schema_lock = threading.Lock()
 # Serialize register/claim so a native-id row and a hash-id row for the
 # SAME pause cannot both insert (SSE scan + ensure_paused_gate race,
@@ -243,11 +243,11 @@ def set_db_path_for_tests(path: str | None) -> None:
     """Point the registry at a different file (tests only)."""
     global _db_path_override, _schema_ready
     _db_path_override = path
-    _schema_ready = False
+    _schema_ready = None
 
 
-def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(_db_path(), timeout=10.0)
+def _connect(path: str | None = None) -> sqlite3.Connection:
+    conn = sqlite3.connect(path if path is not None else _db_path(), timeout=10.0)
     conn.row_factory = sqlite3.Row
     try:
         from kazma_core.config_store import apply_sqlite_pragmas
@@ -291,14 +291,15 @@ CREATE INDEX IF NOT EXISTS idx_gates_alias  ON hitl_gates(alias_id) WHERE alias_
 
 
 def ensure_gate_schema() -> None:
-    """Idempotent schema init (once per process, thread-safe)."""
+    """Initialize the active registry again when the data directory changes."""
     global _schema_ready
-    if _schema_ready:
+    path = _db_path()
+    if _schema_ready == path:
         return
     with _schema_lock:
-        if _schema_ready:
+        if _schema_ready == path:
             return
-        conn = _connect()
+        conn = _connect(path)
         try:
             conn.executescript(_SCHEMA)
             from kazma_core.db.sqlite_columns import add_missing_columns
@@ -310,7 +311,7 @@ def ensure_gate_schema() -> None:
             ])
             conn.commit()
             _redact_stored_rows(conn)
-            _schema_ready = True
+            _schema_ready = path
         finally:
             conn.close()
 
