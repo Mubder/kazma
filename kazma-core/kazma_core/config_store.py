@@ -470,12 +470,21 @@ def _store_config_secret(vault: Any, vname: str, value: str) -> bool:
     secret back as it was (2026-12).
     """
     from kazma_core.security.secret_with_row import note_secret_written
-    from kazma_core.security.vault import SecretVault, VaultKeyMismatch
+    from kazma_core.security.vault import SecretVault, VaultKeyMismatch, is_install_scoped_secret
 
     if isinstance(vault, SecretVault) and not vault.key_proven():
         raise VaultKeyMismatch("KAZMA_VAULT_KEY is not this vault's key: no secret is saved with it")
     previous = _held_before(vault, vname)
-    if not _write_config_secret(vault, vname, value, previous):
+    # The unchanged check stays here, beside the read, where the owner's-copy
+    # gate (tests/test_owner_secret_one_value.py) reads it: a SecretVault's
+    # install name decides in store_install_scoped; any other of its names
+    # is skipped only when the owner's other copy holds the value too.
+    if not isinstance(vault, SecretVault):
+        if previous == value:
+            return False
+    elif not is_install_scoped_secret(vname) and previous == value and vault.owners_copies_hold(vname, value):
+        return False
+    if not _write_config_secret(vault, vname, value):
         return False
     note_secret_written(vname, lambda: _put_back_config_secret(vault, vname, previous))
     return True
@@ -496,8 +505,9 @@ def _held_before(vault: Any, vname: str) -> Any:
     return _held_value(vault, vname)
 
 
-def _write_config_secret(vault: Any, vname: str, value: str, previous: Any) -> bool:
-    """The write :func:`_store_config_secret` makes; True if the vault changed."""
+def _write_config_secret(vault: Any, vname: str, value: str) -> bool:
+    """The write :func:`_store_config_secret` makes once it decided the value
+    is not unchanged, and the put-back makes; True if the vault changed."""
     from kazma_core.security.vault import SecretVault, is_install_scoped_secret
 
     if is_install_scoped_secret(vname):
@@ -506,18 +516,9 @@ def _write_config_secret(vault: Any, vname: str, value: str, previous: Any) -> b
         # A stand-in vault (tests): still keep the write out of the caller's tenant.
         from kazma_core.tenant_context import tenant_scope
 
-        if previous == value:
-            return False
         with tenant_scope(None):
             vault.store(vname, value, category="config")
         return True
-    if not isinstance(vault, SecretVault):
-        if previous == value:
-            return False
-        vault.store(vname, value, category="config")
-        return True
-    if previous == value and vault.owners_copies_hold(vname, value):
-        return False
     vault.store(vname, value, category="config")
     return True
 
@@ -528,7 +529,7 @@ def _put_back_config_secret(vault: Any, vname: str, previous: Any) -> None:
     from kazma_core.security.vault import SecretVault, is_install_scoped_secret
 
     if previous not in (None, ""):
-        _write_config_secret(vault, vname, str(previous), None)
+        _write_config_secret(vault, vname, str(previous))
         return
     if is_install_scoped_secret(vname) and not isinstance(vault, SecretVault):
         from kazma_core.tenant_context import tenant_scope

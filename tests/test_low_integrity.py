@@ -129,7 +129,7 @@ def _switch(on: bool) -> None:
     get_config_store().set(li.TOOL_INTEGRITY_KEY, on, category="security")
 
 
-def _arm() -> None:
+def _arm_the_marker() -> None:
     lm.write(lm.Marker(armed=True))
 
 
@@ -375,7 +375,7 @@ def test_an_armed_marker_with_the_switch_at_its_default_refuses_every_tool(tmp_p
 
     get_config_store().delete(li.TOOL_INTEGRITY_KEY)
     workspace = _low_folder(tmp_path / "ws")
-    _arm()
+    _arm_the_marker()
     with pytest.raises(li._LowIntegrityError, match="marker"):
         li.low_command([PY], tool="shell_exec", cwd=workspace)
     assert li.tool_integrity_active()

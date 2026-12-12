@@ -180,6 +180,8 @@ _NOT_A_NOUN = frozenset({"is", "was", "as", "has", "does", "its", "this", "us"})
 _NOT_A_COUNT = frozenset({
     "amount", "author", "boost", "bot", "d", "end", "error", "feature", "id", "library", "location", "mb",
     "member", "model",
+    # A package's name ("{package} مباشرة", packages.advisory.*): never a count.
+    "package",
     # A decimal rate ("42.3 t/s", "42.3 رمز/ث"): a unit per second, never a count.
     "rate",
     "name", "names", "number", "origin", "path", "platform", "protocol", "provider", "root", "s",

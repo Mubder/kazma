@@ -3973,9 +3973,9 @@
                     <li class="pkg-advisory">
                         <div><strong><bdi translate="no" dir="ltr" x-text="adv.package + ' ' + adv.version"></bdi></strong>
                             · <bdi translate="no" dir="ltr" x-text="adv.id"></bdi></div>
-                        <div class="pkg-muted" translate="no" dir="auto" x-show="adv.summary" x-text="adv.summary"></div>
+                        <div class="pkg-muted" translate="no" dir="auto" x-show="adv.summary" x-cloak x-text="adv.summary"></div>
                         <div class="pkg-advisory-state" x-text="adv.state"></div>
-                        <div class="pkg-muted pkg-advisory-meanwhile" x-show="adv.meanwhile" x-text="adv.meanwhile"></div>
+                        <div class="pkg-muted pkg-advisory-meanwhile" x-show="adv.meanwhile" x-cloak x-text="adv.meanwhile"></div>
                         <div class="pkg-muted pkg-advisory-resolved" x-text="adv.resolved"></div>
                     </li>
                 </template>

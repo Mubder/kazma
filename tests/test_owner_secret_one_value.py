@@ -382,11 +382,10 @@ def _readers() -> frozenset[str]:
 #: (file, function, text of the comparison or the line before it) -> why.
 UNCHANGED_SKIPS_DECLARED = {
     ("kazma-core/kazma_core/config_store.py", "_store_config_secret", "if not isinstance(vault, SecretVault):"):
-        "a stand-in vault (tests): every product caller passes _try_get_vault()'s SecretVault",
+        "a stand-in vault (tests): every product caller passes _try_get_vault()'s SecretVault; "
+        "its install names are read with no tenant (_held_before), one row, no twin",
     ("kazma-core/kazma_core/config_store.py", "_migrate_config_secret", "if not isinstance(vault, SecretVault):"):
         "a stand-in vault (tests): a SecretVault's migration is migrate_plaintext's rule",
-    ("kazma-core/kazma_core/config_store.py", "_store_config_secret", "tenant_scope(None)"):
-        "a stand-in vault's install name: written with no tenant, one row, no twin",
     ("kazma-skills/kazma_skills/native/email_manager/refreshed_grants.py", "_holds", "cred(env_key, vault_key)"):
         "whether this place still holds a grant, not a skipped write; the mailbox's and calendar's "
         "tokens are one row each (install names, or the owner's space by name: no twin)",

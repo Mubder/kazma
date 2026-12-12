@@ -98,7 +98,9 @@ def run(options) -> int:
             _say(f"Nothing was saved: the settings store could not be written ({type(exc).__name__}).")
             return 1
         if saved != len(items):
-            _say(f"The settings store saved {saved} of {len(items)} changes; read them below.")
+            from kazma_core.english_count import count_noun
+
+            _say(f"The settings store saved {saved} of {count_noun(len(items), 'change')}; read them below.")
             _show()
             return 1
         logger.info("[policy] saved %s", ", ".join(key for key, _value, _category in items))
