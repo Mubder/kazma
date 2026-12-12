@@ -7433,8 +7433,19 @@
   // Only the newest request for the current view may replace its list.
   // A late active-list reply used to overwrite an already loaded archive.
   var _sessionsRequestVersion = 0;
+  var _sessionsLeft = false;
+
+  function invalidateSessionView() {
+    _sessionsLeft = true;
+    ++_sessionsRequestVersion;
+    clearTimeout(_sessionsRefreshTimer);
+    sessions = [];
+    if (sessionListEl) sessionListEl.replaceChildren();
+  }
+  window.addEventListener('kazma:space-leave', invalidateSessionView, {signal: _pageListeners.signal});
 
   function loadSessions() {
+    if (_sessionsLeft) return Promise.resolve();
     if (showArchived) return loadArchivedSessions();
     var requestVersion = ++_sessionsRequestVersion;
     return fetch('/api/chat/sessions')
@@ -7674,6 +7685,7 @@
   }
 
   function renderSessionList() {
+    if (_sessionsLeft) return;
     if (!sessionListEl) return;
     // Backend returns sessions sorted newest-first by updated_at. Sort by
     // updated_at descending as belt-and-braces. The active session is NOT
@@ -8106,6 +8118,7 @@
   }
 
   function loadArchivedSessions() {
+    if (_sessionsLeft) return Promise.resolve();
     if (!showArchived) return loadSessions();
     var requestVersion = ++_sessionsRequestVersion;
     return fetch('/api/chat/sessions/archived')
@@ -10521,6 +10534,7 @@
   }
 
   function destroyChatMouth() {
+    invalidateSessionView();
     try { if (activeStream) activeStream.abort(); } catch (e) {}
     activeStream = null;
     // This run's document/window listeners and timers go with the page: the

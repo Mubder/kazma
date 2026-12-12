@@ -31,12 +31,13 @@
   </div>
 </div>
   <!-- ── Mobile chat-sidebar backdrop ── -->
-  <div class="sidebar-backdrop" x-show="mobileChatSidebarOpen" x-transition.opacity
+  <div class="sidebar-backdrop" x-data x-show="mobileChatSidebarOpen" x-transition.opacity
        @click="closeMobileChatSidebar()" x-cloak></div>
 
   <!-- ── Session Sidebar (slide-in drawer on mobile) ── -->
-  <aside class="chat-sidebar" data-col-panel="chat-sessions" :class="{ 'mobile-open': mobileChatSidebarOpen }">
+  <aside class="chat-sidebar" x-data tabindex="-1" aria-label="{{ t('chat.sessions') }}" :inert="compactScreen && !mobileChatSidebarOpen" data-col-panel="chat-sessions" :class="{ 'mobile-open': mobileChatSidebarOpen }">
     <div class="chat-sidebar-header">
+      <button class="drawer-close" type="button" @click="closeMobileChatSidebar()" aria-label="{{ t('common.close_menu') }}">&times;</button>
       <h3 class="sessions-heading"><span id="sessions-title">{{ t('chat.sessions') }}</span>
         <span id="session-count" class="session-count"></span>
       </h3>
@@ -102,15 +103,7 @@
               data-label="{{ t('chat.memory_choice') }}" data-label-set="{{ t('chat.memory_choice_set') }}">{{ t('chat.memory_choice') }}</button>
       <div class="composer-dock">
       <div class="composer-dock-top">
-        {# chat-model-bar class kept (unique #model-selector lives here, not cloned).
-           Mobile sessions toggle stays on this row — not .hamburger-btn. #}
         <div class="chat-model-bar">
-          <button class="chat-sessions-btn" @click="toggleMobileChatSidebar()" aria-label="{{ t('chat.sessions') }}" type="button">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                   stroke-linecap="round">
-                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-              </svg>
-          </button>
           {# The model picker (owner's UI note 3, 10 Dec): a button naming the
              provider and the model, with a menu grouped by provider. The
              select stays as the one place the choice is kept (chat.js reads

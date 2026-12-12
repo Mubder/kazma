@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Compact navigation (2026-12-12)
+
+- Through 820 px, open the menu and chat sessions from the top bar. On larger screens, switch between pages and chats in one resizable sidebar.
+
 ## Memory recall: Arabic "and" and plurals meet the plain word (2026-12-11)
 
 - A memory's word written behind "و" or "ف" ("ودبي", "and Dubai") now holds the question's word, as "and Dubai" holds "Dubai" in English; a question's plural in "-ات" ("اشتراكات") meets the memory's singular. On the Arabic parallel set, Gulf 82.3 -> 82.9 %, MSA 77.9 -> 78.5 %; every locked score as before.

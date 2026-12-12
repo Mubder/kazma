@@ -48,13 +48,12 @@ def test_every_destination_sits_in_the_right_group() -> None:
     assert sum(len(v) for v in groups.values()) == 17
 
 
-def test_bottom_nav_uses_dashboard_not_memory() -> None:
+def test_the_header_opens_the_arranged_menu_including_dashboard() -> None:
+    header = (_TEMPLATES / "components/header.html").read_text(encoding="utf-8")
     base = (_TEMPLATES / "base.html").read_text(encoding="utf-8")
-    nav = base.split('class="bottom-nav"', 1)[1].split("</nav>", 1)[0]
-    assert 'href="/dashboard"' in nav
-    assert 'href="/memory"' not in nav
-    assert "t('nav.more')" in nav
-    assert "t('nav.dashboard')" in nav
+    assert 'class="bottom-nav"' not in base
+    assert 'class="hamburger-btn" @click="toggleMobileNav()"' in header
+    assert "/dashboard" in {url for group in _sidebar_hrefs_by_section().values() for url in group}
 
 
 def test_nav_more_i18n_exists() -> None:

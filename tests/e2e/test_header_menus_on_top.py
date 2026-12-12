@@ -139,7 +139,17 @@ def test_the_header_menus_open_on_top_of_every_page(harness: Harness, lang: str,
             for href in pages:
                 _soft_nav(pg, href)
                 for name, (button, menu) in MENUS.items():
+                    if size == "phone" and name == "account":
+                        pg.locator(".hamburger-btn").click()
+                        button = ".drawer-tools .user-menu-btn"
+                        menu = ".drawer-tools .user-menu-dropdown"
+                        pg.wait_for_function("() => document.querySelector('.sidebar.mobile-open')"
+                                             "?.getBoundingClientRect().left >= 0 && document.querySelector('.sidebar')"
+                                             ".getBoundingClientRect().right <= innerWidth")
                     found = _open_and_probe(pg, button, menu)
+                    if size == "phone" and name == "account":
+                        pg.locator(".sidebar-toggle").click()
+                        pg.wait_for_function("() => !history.state?.kazmaOverlay")
                     if found.get("missing") or found["covered"] or found["off"]:
                         problems.append((href, name, found))
             assert problems == [], problems

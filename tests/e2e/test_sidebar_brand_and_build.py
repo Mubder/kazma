@@ -105,6 +105,7 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
             assert pg.locator("#chat-build-badge, .chat-build-badge").count() == 0
 
             # A hovered menu item gets a backdrop.
+            pg.locator(".shell-views button").first.click()
             link = pg.locator("a.nav-link[href='/memory']").first
             before = link.evaluate("el => getComputedStyle(el).backgroundColor")
             link.hover()

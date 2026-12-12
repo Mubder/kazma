@@ -168,8 +168,7 @@ def test_on_a_phone_the_edit_controls_fit_the_drawer():
             pg = context.new_page()
             pg.goto(f"{h.base}/chat", wait_until="domcontentloaded")
             _wait_ready(pg)
-            pg.evaluate("() => { const root = document.querySelector('[x-data]');"
-                        " Alpine.$data(root).mobileNavOpen = true; }")
+            pg.locator(".hamburger-btn").click()
             pg.wait_for_timeout(400)
             _arrange(pg)
             pg.wait_for_timeout(300)

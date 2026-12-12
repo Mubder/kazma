@@ -66,6 +66,7 @@ def test_arrange_menu_has_the_accent_at_rest(harness: Harness, lang: str) -> Non
             page.evaluate("() => { const w = document.getElementById('setup-wall'); if (w) w.remove(); }")
             page.locator("a.nav-link[href='/chat']").first.click()
             page.wait_for_function("location.pathname === '/chat'", timeout=15000)
+            page.locator(".shell-views button").first.click()
             btn = page.locator("[data-nav-arrange]")
             btn.wait_for(state="visible", timeout=15000)
             page.mouse.move(900, 600)  # not hovering

@@ -1,6 +1,11 @@
 """The header's order, in a real browser (the owner, 5 Dec 2026).
 
-What is always there is pinned at the header's outer edge, from the edge in:
+On phones through 820 px the owner approved the compact design over the
+12 Dec version of the 5 Dec rule. Keep the bell pinned and put language,
+theme and Report in the drawer footer. Check touch size, occlusion, focus
+order and an unreachable example for each. The desktop contract remains.
+
+On desktop what is always there is pinned at the header's outer edge, from the edge in:
 the language, the theme, the bell, Report; then the account, then what
 changes with the page and the space (the space chip, New private chat, New
 chat). The outer edge is the right in English and the left in Arabic: the
@@ -8,7 +13,7 @@ row follows the page's direction, with no markup of its own per language.
 
 Measured on the chat page reached by the sidebar, desktop and phone, in
 English and Arabic: the positions; the bell's list opens wholly inside the
-window; on a phone the four are inside the window and not covered; the
+window; on a phone the four in their respective views are inside the window and not covered; the
 keyboard reaches them in the order they are seen.
 """
 
@@ -38,6 +43,63 @@ BOXES = """(sels) => Object.fromEntries(Object.entries(sels).map(([k, s]) => {
 }))"""
 
 
+def _reachable(pg, selector: str) -> bool:
+    return pg.locator(selector).evaluate("""el => {
+        const r = el.getBoundingClientRect();
+        return !el.disabled && !el.closest('[inert]') && el.tabIndex >= 0 &&
+            r.width >= 44 && r.height >= 44 && r.top >= 0 && r.left >= 0 &&
+            r.bottom <= innerHeight && r.right <= innerWidth &&
+            el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }""")
+
+
+def _phone_order(pg, lang: str) -> None:
+    bell = PINNED["bell"]
+    top = [".hamburger-btn", ".chat-sessions-btn", ".header-new-chat", bell]
+    footer = [".drawer-tools .lang-toggle", ".drawer-tools .theme-toggle:not(.lang-toggle)",
+              ".drawer-tools #report-problem"]
+    for controls in (top, footer):
+        if controls is footer:
+            pg.locator(top[0]).focus()
+            pg.keyboard.press("Enter")
+            pg.wait_for_function("""() => document.querySelector('.sidebar.mobile-open')?.getBoundingClientRect().left >= 0
+                && document.querySelector('.sidebar').getBoundingClientRect().right <= innerWidth""")
+            pg.wait_for_function("() => document.activeElement.matches('.sidebar-toggle')")
+        else:
+            pg.locator(top[0]).focus()
+        for selector in controls:
+            assert _reachable(pg, selector), selector
+        centers = [pg.locator(sel).evaluate("el => el.getBoundingClientRect().x") for sel in controls]
+        assert centers == sorted(centers, reverse=lang == "ar")
+        if controls is top:
+            assert pg.locator(bell).evaluate("""el => {
+                const r = el.getBoundingClientRect();
+                return (document.dir === 'rtl' ? r.left : innerWidth - r.right) <= 8;
+            }""")
+        order = []
+        for _ in range(80):
+            focused = pg.evaluate("(sels) => sels.find(s => document.activeElement.matches(s))", controls)
+            if focused:
+                order.append(focused)
+                if focused == controls[-1]:
+                    break
+            pg.keyboard.press("Tab")
+        assert order == controls
+        for selector in (footer if controls is footer else [bell]):
+            pg.locator(selector).evaluate("el => el.disabled = true")
+            assert not _reachable(pg, selector)
+            pg.locator(selector).evaluate("el => el.disabled = false")
+    # Disabling a focused button moves focus to the document.
+    pg.locator(footer[-1]).focus()
+    pg.keyboard.press("Escape")
+    pg.wait_for_function("() => document.activeElement.matches('.hamburger-btn')")
+    pg.locator(bell).click()
+    menu = pg.locator(".notif-dropdown")
+    menu.wait_for(state="visible")
+    r = menu.bounding_box()
+    assert r["x"] >= 0 and r["x"] + r["width"] <= pg.viewport_size["width"] + 0.5
+
+
 def _open_chat(pg, base: str) -> None:
     pg.goto(f"{base}/memory", wait_until="domcontentloaded")
     _soft_nav(pg, "/chat")
@@ -57,6 +119,9 @@ def test_the_pinned_four_stand_at_the_outer_edge(lang, size):
             context.add_cookies([{"name": "kazma-lang", "value": lang, "url": h.base}])
             pg = context.new_page()
             _open_chat(pg, h.base)
+            if size == "phone":
+                _phone_order(pg, lang)
+                return
             boxes = pg.evaluate(BOXES, {**PINNED, **INNER})
             width = viewport["width"]
             for name in PINNED:

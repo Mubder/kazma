@@ -622,6 +622,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "الذاكرة",
         "en": "Memory",
     },
+    "nav.pages": {"en": "Pages", "ar": "الصفحات"},
+    "nav.chats": {"en": "Chats", "ar": "المحادثات"},
+    "nav.sessions": {"en": "Sessions", "ar": "الجلسات"},
     "nav.more": {
         "ar": "المزيد",
         "en": "More",

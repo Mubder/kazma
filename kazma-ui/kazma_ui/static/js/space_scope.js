@@ -235,6 +235,11 @@
             var label = select ? (select.getAttribute('data-personal-label') || '') : '';
             name.textContent = spaceLabel(current, label);
             name.hidden = !!switcher;
+            var full = doc.querySelector && doc.querySelector('.space-full-name');
+            if (full) {
+                full.textContent = name.textContent;
+                full.hidden = false;
+            }
         }
         var privateChat = doc.getElementById('new-private-chat');
         if (privateChat) privateChat.hidden = !(personal && !current.personal);
@@ -280,6 +285,9 @@
     }
 
     function install(win) {
+        function invalidateSessions() {
+            if (win.dispatchEvent) win.dispatchEvent(new Event('kazma:space-leave'));
+        }
         var doc = win.document;
         var origin = win.location.origin;
         var pageSpace = metaSpace(doc);
@@ -361,12 +369,13 @@
              * (see `storageKey`): what a page keeps about where the person is. */
             storageKey: function (base) { return storageKey(base, account, state.id, enforced); },
             /** Forget the tab's space: signing out. */
-            forget: function () { forget(storage); },
+            forget: function () { invalidateSessions(); forget(storage); },
             /** A new chat in the person's own space, from a shared one
              * (S2-12): the tab moves to that space with an empty chat. */
             newPrivateChat: function () {
                 var own = state.personal;
                 if (!enforced || !own || !validId(own.id)) return;
+                invalidateSessions();
                 remember(storage, account, own.id);
                 var next = new URL('/chat', origin + '/');
                 next.searchParams.set('new', '1');
@@ -377,6 +386,7 @@
              * moved there, S2-12): the tab moves to that space with it. */
             openChat: function (id, sessionId) {
                 if (!enforced || !validId(id) || !sessionId) return;
+                invalidateSessions();
                 remember(storage, account, id);
                 var next = new URL('/chat', origin + '/');
                 next.searchParams.set('s', String(sessionId));
@@ -386,6 +396,7 @@
             /** Switch this tab to another space: the page loads again for it. */
             switchTo: function (id) {
                 if (!enforced || !validId(id) || id === state.id) return;
+                invalidateSessions();
                 remember(storage, account, id);
                 var next = new URL(win.location.href);
                 next.searchParams.set(QUERY, id);

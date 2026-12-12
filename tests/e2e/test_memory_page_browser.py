@@ -90,15 +90,15 @@ def _open(p, harness: Harness, lang: str, viewport: dict):
     errors: list[str] = []
     pg.on("pageerror", lambda e: errors.append(str(e)))
     pg.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
-    if viewport["width"] < 768:
+    if viewport["width"] <= 820:
         # A phone keeps the sidebar in a drawer: a person opens it with the
-        # bottom bar's "More", then taps Memory once it has slid in. The tap
+        # header menu, then taps Memory once it has slid in. The tap
         # is tried again while the page's script is still starting.
         in_view = ("() => { const a = document.querySelector(\"aside.sidebar a.nav-link[href='/memory']\");"
                    " const r = a && a.getBoundingClientRect();"
                    " return !!r && r.width > 0 && r.left >= 0 && r.right <= innerWidth; }")
         for _ in range(5):
-            pg.locator("button.bottom-nav-more").first.click()
+            pg.locator("button.hamburger-btn").first.click()
             try:
                 pg.wait_for_function(in_view, timeout=3000)
                 break

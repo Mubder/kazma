@@ -6,7 +6,7 @@
 
 <header class="page-header">
     <div class="header-left">
-        {# Mobile hamburger — toggles the slide-in nav drawer (≤768px only).
+        {# Mobile hamburger — toggles the slide-in nav drawer (≤820px only).
            Visibility is CSS-gated (.hamburger-btn is display:none on desktop). #}
         <button class="hamburger-btn" @click="toggleMobileNav()"
                 :aria-expanded="mobileNavOpen" aria-label="{{ t('common.menu') }}">
@@ -42,6 +42,12 @@
            edge -- Report, the bell, the theme, and the language last
            (the owner, 5 Dec 2026). DOM order is the visual order, so
            the keyboard follows it. #}
+          <button class="chat-sessions-btn" :aria-expanded="mobileChatSidebarOpen" @click="toggleMobileChatSidebar()" aria-label="{{ t('nav.sessions') }}" type="button">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                   stroke-linecap="round">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+              </svg>
+          </button>
         {# New Chat button: a soft accent pill (a round icon on a phone) #}
         <button class="header-btn header-new-chat" @click="window.kazmaNewChat ? window.kazmaNewChat() : (window.location.href = '/chat?new=1')" title="{{ t('header.new_chat') }} (Ctrl+N)">
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
@@ -56,6 +62,7 @@
 
         {# A dot of each member's colour (Spaces, person colours): drawn by
            person_colours.js once Spaces is enforced, never read aloud. #}
+        <div class="shell-space">
         <span id="space-dots" class="header-space-dots" hidden aria-hidden="true"></span>
         {# The space this tab is in (Spaces S1-06). space_scope.js fills and
            shows it only when the person is in more than one space. #}
@@ -73,10 +80,12 @@
            person_colours.js, once Spaces is enforced. #}
         <span id="space-people" class="badge badge-secondary header-space-people" hidden></span>
 
+        <button class="space-full-name" dir="auto" type="button" hidden @click="$el.classList.toggle('expanded')"></button>
+        </div>
         {# User Menu — shows principal from /api/auth/me; the account is a
            filled accent circle. #}
         {# The avatar shows the person's photo when they have one (UI note 7). #}
-        <div class="user-menu" x-data="{ open: false, me: null, photo: '' }" x-init="
+        <div class="user-menu shell-account" x-data="{ open: false, me: null, photo: '' }" x-init="
             fetch('/api/auth/me', { credentials: 'same-origin' })
               .then(r => r.ok ? r.json() : null)
               .then(d => { me = d; })
@@ -100,7 +109,7 @@
                     <path d="M3 5l3 3 3-3"/>
                 </svg>
             </button>
-            <div class="user-menu-dropdown" x-show="open" x-transition x-cloak @keydown.escape.window="open = false">
+            <div class="user-menu-dropdown shell-sheet" x-show="open" x-transition x-cloak @keydown.escape.window="open = false">
                 <button class="dropdown-item" @click="window.location.href='/settings'">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="3"/><path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72l1.42 1.42M1 12h2m18 0h2"/></svg>
                     {{ t('header.settings') }}
