@@ -599,7 +599,7 @@ _ARABIC_LETTER = re.compile(r"[\u0600-\u06ff]")
 _TIME_EN = re.compile(
     r"\b(?:when|how\s+long|how\s+many\s+(?:days|weeks|months|years|hours|minutes)|ago|first(?!\s+of\s+all)|"
     r"earliest|latest|last\s+time|most\s+recently|before|after|earlier|later|since|until|"
-    r"in\s+what\s+order|which\s+came\s+first)\b",
+    r"in\s+(?:what|which)\s+order|the\s+order\s+in\s+which|which\s+came\s+first)\b",
     re.IGNORECASE,
 )
 #: The same in Arabic, MSA and Gulf, folded (``fold_for_search``), each word
@@ -618,7 +618,9 @@ def asks_about_time(question: str | None) -> bool:
     """Whether *question* asks when, how long ago, or in what order: "When
     did I renew my passport?", "How many days ago ...?", "Did I book the
     flight before or after ...?", "متى جددت الجواز؟", "كم يوم صار ...؟",
-    "حجزت قبل ولا بعد ...؟". Its conversations are shown oldest first
+    "حجزت قبل ولا بعد ...؟", and every question :func:`asks_order_or_span`
+    reads by its "order of" ("What is the order of ...?", "ما هو ترتيب
+    ...؟"). Its conversations are shown oldest first
     (``recall.format_recall_block``); every other question keeps score
     order. Not "first of all" / "أول شي", nor Gulf's closing "بعد" (yet)."""
     from kazma_core.documents.arabic import fold_for_search
@@ -626,14 +628,14 @@ def asks_about_time(question: str | None) -> bool:
     said = " ".join(str(question or "").split())
     if not said:
         return False
-    if _TIME_EN.search(said):
+    if _TIME_EN.search(said) or _order_of_en(said):
         return True
     if not _ARABIC_LETTER.search(said):
         return False  # no Arabic word to read: the prefix reader reads every word
     from kazma_core.memory.query_terms import closed_words_apart
 
     folded = closed_words_apart(_kam_spelled(fold_for_search(said).lower()), _TIME_WORDS_AR)
-    return bool(_TIME_AR.search(folded))
+    return bool(_TIME_AR.search(folded) or _order_of_ar(folded))
 
 
 #: A question about two events' order or the time between them (2026-12, a
@@ -641,7 +643,8 @@ def asks_about_time(question: str | None) -> bool:
 #: order, how many days between. "Between you and me" asks neither.
 _ORDER_EN = re.compile(
     r"\b(?:which\s+(?:\w+\s+){0,2}(?:came|happened|was|did\s+i\s+\w+)\s+first|"
-    r"before\s+or\s+after|after\s+or\s+before|in\s+what\s+order|what\s+order|"
+    r"before\s+or\s+after|after\s+or\s+before|in\s+(?:what|which)\s+order|what\s+order|"
+    r"the\s+order\s+in\s+which|"
     r"first\s*,?\s+(?:the\s+)?\w+(?:\s+\w+){0,4}\s+or\s+|"
     r"how\s+(?:many\s+(?:days|weeks|months|years)|long|much\s+time)\s+(?:\w+\s+){0,4}between)\b",
     re.IGNORECASE,
@@ -658,6 +661,79 @@ _ORDER_AR = re.compile(
     r"كم\s+(?:\S+\s+){0,5}بين)(?=\s|$|[؟?.,،!])"
 )
 _BETWEEN_YOU_AR = re.compile(r"(?:^|\s)بيني\s+و\s*بينك")
+#: "What is the order of ...?" -- "شنو ترتيب ...؟" in Gulf, "ما هو ترتيب ...؟"
+#: in MSA (2026-12): the noun after a way to ask for it, read only when what
+#: it is the order of is more than one thing (:func:`_more_than_one_en` /
+#: ``_ar``). "The order of the day", "وش ترتيب الحفلة؟" (the party's plan)
+#: and "روتين الترتيب" (a tidying routine) ask no order. Its sibling the
+#: time reader (:func:`asks_about_time`) reads it too.
+_ORDER_OF_EN = re.compile(
+    r"\b(?:what(?:['’]s|\s+is|\s+was|\s+were)|tell\s+me|give\s+me|show\s+me|remind\s+me\s+of|list)\s+"
+    r"the\s+(?:\w+\s+)?order\s+of\b([^?.!]*)",
+    re.IGNORECASE,
+)
+#: Folded, each word behind its prefixes (``closed_words_apart`` with
+#: :data:`_ORDER_WORDS_AR` / :data:`_TIME_WORDS_AR`: "الترتيب" is "ترتيب").
+_ORDER_OF_AR = re.compile(
+    r"(?:^|\s)(?:ما|ماذا|شنو|وش|ايش|شو|اذكر|عطني|اعطني|قل|قول|قولي)\s+(?:(?:هو|هي|لي|لنا|كان|كانت)\s+){0,2}"
+    r"ترتيب(?=\s)([^؟?.!]*)"
+)
+#: What says an order is of more than one thing: "and", "or", a list's
+#: comma, a count or "these"; a plural by the light plural rule
+#: (``query_terms.normalised_word``).
+_MORE_THAN_ONE_EN = re.compile(
+    r"\b(?:and|or|both|all|each|these|those|two|three|four|five|six|seven|eight|nine|ten|\d+)\b|[,;:&]",
+    re.IGNORECASE,
+)
+_MORE_THAN_ONE_AR = re.compile(r"(?:^|\s)(?:ولا|او|ام|و)(?=\s)|[,،;؛:&]|\d")
+#: The same in Arabic, written folded: a count, "every", "these", and the
+#: broken plurals an order is asked of (a sound plural ends in "ات", read by
+#: :func:`_more_than_one_ar`).
+_MANY_AR = frozenset((
+    "اثنين اثنتين ثنتين ثنين ثلاث ثلاثه اربع اربعه خمس خمسه ست سته سبع سبعه ثمان ثماني ثمانيه تسع تسعه "
+    "عشر عشره كل جميع هذه هذي هاذي هذول هذولا هولاء تلك احداث مواعيد امور اشياء اماكن مشاوير").split())
+#: An ending "my", "your", "his", "her", "our", "their": "رحلاتي" is "رحلات".
+_OWNER_ENDS_AR = ("هم", "كم", "ها", "نا", "ي", "ك", "ه")
+
+
+def _more_than_one_en(rest: str) -> bool:
+    """Whether *rest* -- what "the order of" is of -- names more than one
+    thing: "my trips to Rome and Paris", "the three events", "events"; not
+    "the day" or "business"."""
+    from kazma_core.memory.query_terms import content_terms, normalised_word
+
+    if _MORE_THAN_ONE_EN.search(rest):
+        return True
+    return any(normalised_word(w) != w and content_terms(w) for w in re.findall(r"[a-z]+", rest.lower()))
+
+
+def _more_than_one_ar(rest: str) -> bool:
+    """Whether *rest* (folded) -- what "ترتيب" is of -- names more than one
+    thing: "رحلاتي لروما وباريس" ("and" joined to a later word, by the one
+    prefix rule), "الأحداث الثلاثة", "الرحلات"; not "الحفلة" or "اليوم"."""
+    from kazma_core.memory.query_terms import normalised_word, without_prefix
+
+    if _MORE_THAN_ONE_AR.search(rest):
+        return True
+    for at, word in enumerate(_AR_WORD.findall(rest)):
+        plain = normalised_word(word)
+        bare = next((plain[:-len(end)] for end in _OWNER_ENDS_AR if plain.endswith(end)), plain)
+        if {word, plain, bare} & _MANY_AR or any(w.endswith("ات") and len(w) >= 4 for w in (plain, bare)):
+            return True
+        if at and without_prefix(word, "و"):
+            return True
+    return False
+
+
+def _order_of_en(said: str) -> bool:
+    """Whether *said* asks "what is the order of" more than one thing."""
+    return any(_more_than_one_en(m.group(1)) for m in _ORDER_OF_EN.finditer(said))
+
+
+def _order_of_ar(folded: str) -> bool:
+    """:func:`_order_of_en` in Arabic: *folded* with "ترتيب" apart from its
+    prefixes."""
+    return any(_more_than_one_ar(m.group(1)) for m in _ORDER_OF_AR.finditer(folded))
 
 
 def asks_order_or_span(question: str | None) -> bool:
@@ -667,21 +743,24 @@ def asks_order_or_span(question: str | None) -> bool:
     between my dentist visit and the Dubai trip?", "جددت الجواز قبل ولا
     بعد ما حجزت الطيارة؟", "كم يوم بين موعد الأسنان وسفرة دبي؟". Every dated
     occasion of each event is shown, up to eight memories, oldest first, and
-    each event's words are counted on their own (``recall``). Not "between
-    you and me" / "بيني وبينك", nor "first of all"."""
+    each event's words are counted on their own (``recall``). "What is the
+    order of my trips to Rome and Paris?" / "شنو ترتيب رحلاتي لروما
+    وباريس؟" / "ما هو ترتيب ...؟" too, when it is of more than one thing
+    (:data:`_ORDER_OF_EN`). Not "between you and me" / "بيني وبينك", nor
+    "first of all", nor "وش ترتيب الحفلة؟" (the party's plan)."""
     from kazma_core.documents.arabic import fold_for_search
 
     said = " ".join(str(question or "").split())
     if not said:
         return False
-    if _ORDER_EN.search(_BETWEEN_YOU_EN.sub(" ", said)):
+    if _ORDER_EN.search(_BETWEEN_YOU_EN.sub(" ", said)) or _order_of_en(said):
         return True
     if not _ARABIC_LETTER.search(said):
         return False
     from kazma_core.memory.query_terms import closed_words_apart
 
     folded = closed_words_apart(_kam_spelled(fold_for_search(said).lower()), _ORDER_WORDS_AR)
-    return bool(_ORDER_AR.search(_BETWEEN_YOU_AR.sub(" ", folded)))
+    return bool(_ORDER_AR.search(_BETWEEN_YOU_AR.sub(" ", folded)) or _order_of_ar(folded))
 
 
 #: Where a question about two events divides them.
@@ -690,13 +769,32 @@ _PARTS_EN = re.compile(r"\b(?:before\s+or\s+after|after\s+or\s+before|between|an
 _PARTS_AR = re.compile(r"(?:^|\s)(?:قبل\s+(?:ولا|او|ام)\s+بعد|بين|ولا|او|ام|ثم|بعدين)(?=\s|$)|[,،;؛]")
 
 
+def _and_apart(part: str) -> list[str]:
+    """*part* (folded) divided where "و" (and) is joined to a word after its
+    first, by the one prefix rule (``query_terms.without_prefix``): "روما
+    وباريس" is "روما" and "باريس", as "Rome and Paris" is divided at "and";
+    "وظيفتي" opening a part, and "وصلت" (three letters left), stay whole."""
+    from kazma_core.memory.query_terms import without_prefix
+
+    pieces: list[list[str]] = [[]]
+    for at, word in enumerate(part.split()):
+        bare = without_prefix(word, "و") if at else ""
+        if bare and pieces[-1]:
+            pieces.append([bare])
+        else:
+            pieces[-1].append(word)
+    return [" ".join(piece) for piece in pieces if piece]
+
+
 def order_parts(question: str | None) -> list[str]:
     """The parts of a question about two events, each naming one: "the
     passport" and "booking the flight" of "Did I renew the passport before
     or after booking the flight?", "موعد الأسنان" and "سفرة دبي" of "كم يوم
     بين موعد الأسنان وسفرة دبي؟". Split at "before or after", "between",
-    "and", "or" and a comma (Arabic: "ولا", "أو", "أم", "بين" and the "و"
-    joined to a word after "بين"). Fewer than two parts: []."""
+    "and", "or" and a comma (Arabic: "ولا", "أو", "أم", "بين", the "و"
+    joined to a word after "بين", and -- as English's "and" -- the "و"
+    joined to any later word of a part, :func:`_and_apart`: "شنو ترتيب
+    رحلاتي لروما وباريس؟"). Fewer than two parts: []."""
     from kazma_core.documents.arabic import fold_for_search, is_rtl_dominant
 
     said = " ".join(str(question or "").split())
@@ -709,7 +807,7 @@ def order_parts(question: str | None) -> list[str]:
         if between:
             parts = [between.group(1), between.group(2)]
         else:
-            parts = _PARTS_AR.split(folded)
+            parts = [piece for part in _PARTS_AR.split(folded) if part for piece in _and_apart(part)]
     else:
         parts = _PARTS_EN.split(said)
     parts = [" ".join(p.split()).strip(" ?؟.!") for p in parts if p and p.strip(" ?؟.!،,")]

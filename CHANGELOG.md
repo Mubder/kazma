@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Memory recall: "What is the order of ...?" finds every event it names (2026-12-12)
+
+- "What is the order of my trips to Rome and Paris?", "شنو ترتيب رحلاتي لروما وباريس؟" and "ما هو ترتيب ...؟" are now read as a question about events' order, as "in what order" already was: each event's memory is found and shown oldest first. "In which order" and "the order in which" are read too. "The order of the day", "وش ترتيب الحفلة؟" (the party's plan) and a team's place in a league are not.
+- In Arabic, the events such a question names are told apart at "و" (and), as English tells them apart at "and".
+- Measured: on the dev set only the two such questions' memories changed, and the score held at 140 of 200 (gemini-2.5-flash-lite); on the Arabic parallel set one more MSA question finds its answer (MSA 78.5 -> 79.0 %), English and Gulf unchanged, none lost.
+
 ## Wide tables scroll inside their card on a phone (2026-12-12)
 
 - On a narrow phone, the Dashboard's "Spent today, per person" table pushed the whole page sideways once two people had spent: a long name has no break. It now scrolls inside its own card, as do Activity's list, the embedder table in Settings, and the Replay and Research compare tables.

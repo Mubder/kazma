@@ -71,11 +71,34 @@
   71.2 % unchanged (its misses are lost by meaning, step 6's); dev (15
   questions read so) gemini-2.5-flash-lite 137 -> 138 in two runs with no
   flip (+2 -1), gemini-3.8-flash 152/154 -> 154/153, nothing moved the same
-  way in both. Left: "what is the order of ..." / "ما هو ترتيب" is not read
-  (two dev questions; measured with the step, so added only with a run of
-  its own). Gate: `tests/test_recall_two_events.py` (twins true and false in
+  way in both. "What is the order of ..." / "ما هو ترتيب" was left for a run
+  of its own and is read since 2026-12-12 (the next bullet). Gate:
+  `tests/test_recall_two_events.py` (twins true and false in
   all three ways; the parts; both events found through real recall in
   English and Arabic, the shape unread as the control).
+- **"What is the order of ...?" is a question about two events**
+  (2026-12-12, the miss step 4 left). `question_shape._ORDER_OF_EN` /
+  `_ORDER_OF_AR` read the noun after a way to ask for it ("what is / was /
+  tell me the order of", "ما هو / ما / شنو / وش / قولي ترتيب"), only when
+  what it is the order of is more than one thing (`_more_than_one_en` /
+  `_ar`: "and", a list's comma, a count, "these", a plural -- "ات" or a
+  closed list of broken plurals in Arabic): "the order of the day", "وش
+  ترتيب الحفلة؟" (the party's plan), "روتين الترتيب" (tidying) and "ترتيب
+  فريقي" (a team's place) ask no order. Both readers whose patterns name an
+  order read it: `asks_order_or_span` and its sibling `asks_about_time`; "in
+  which order" and "the order in which" are read beside "in what order".
+  `order_parts` divides an Arabic part at the "و" joined to a later word, as
+  English at "and" (`_and_apart`, by the one prefix rule: "روما وباريس" is
+  two, "وصلت" stays). Measured: dev (gemini-2.5-flash-lite, block)
+  140 -> 140 of 200, only the two "order of" questions' blocks changed
+  (one right before and after, one wrong); the parallel set (no model)
+  English 84.5 % and Gulf 82.9 % unchanged, MSA 78.5 -> 79.0 % (its time
+  questions 37 -> 38 of 52), none lost; product measures, Kazma's
+  benchmark and its edges, the speakers set as before. Gate: `tests/test_recall_order_of.py`
+  (twins true and false in all three ways; the parts; every reader of an
+  order found from the module's source reads every twin, the "order of"
+  shape unread as the control; both events found through real recall in
+  English and Arabic).
 - **Lists: a frequency is no list, a list's lines share the room, and
   `memory_list` shows what it found** (2026-12, the consult's step 5).
   "every" before a frequency (morning, day, week, weekend, a weekday, ...)

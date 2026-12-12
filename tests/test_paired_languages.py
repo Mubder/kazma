@@ -473,6 +473,13 @@ def _asks_for_all(text: str) -> bool:
     return asks_for_all(text)
 
 
+def _asks_order(text: str) -> tuple[bool, bool]:
+    """A question about events' order, read by both readers of an order."""
+    from kazma_core.memory.question_shape import asks_about_time, asks_order_or_span
+
+    return asks_order_or_span(text), asks_about_time(text)
+
+
 def _asks_how_many(text: str) -> bool:
     from kazma_core.memory.question_shape import asks_how_many
 
@@ -914,6 +921,11 @@ PAIRS: list[Pair] = [
          "I run daily", "أركض كل يوم", _asks_for_all, False),
     Pair("asks_for_all", (M + "memory/question_shape.py",),
          "How many times did I go to the gym?", "كم مرة رحت النادي؟", _asks_for_all, True),
+    Pair("asks_the_order_of", (M + "memory/question_shape.py",),
+         "What is the order of my trips to Rome and Paris?", "شنو ترتيب رحلاتي لروما وباريس؟", _asks_order,
+         (True, True)),
+    Pair("the_order_of_a_plan_is_none", (M + "memory/question_shape.py",),
+         "What is the order of the day?", "شنو ترتيب اليوم؟", _asks_order, (False, False)),
     Pair("asks_how_many", (M + "memory/question_shape.py",),
          "How many recipes have I tried?", "كم وصفة جربت؟", _asks_how_many, True),
     Pair("asks_for_a_total", (M + "memory/question_shape.py",),
