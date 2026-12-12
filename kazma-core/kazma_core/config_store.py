@@ -462,31 +462,81 @@ def _store_config_secret(vault: Any, vname: str, value: str) -> bool:
     offsite copy while the alert said nothing had changed (the S1-33 review,
     2026-12-04). With the key proven, a copy that does not open is replaced
     by the value saved.
+
+    A write the vault took is noted with what it replaced
+    (``secret_with_row.note_secret_written``): every writer of this store
+    opens a block around the secrets and the row that names them, and a row
+    that is not written -- refused, conflicting, the store away -- puts the
+    secret back as it was (2026-12).
     """
-    from kazma_core.security.vault import SecretVault, VaultKeyMismatch, is_install_scoped_secret
+    from kazma_core.security.secret_with_row import note_secret_written
+    from kazma_core.security.vault import SecretVault, VaultKeyMismatch
 
     if isinstance(vault, SecretVault) and not vault.key_proven():
         raise VaultKeyMismatch("KAZMA_VAULT_KEY is not this vault's key: no secret is saved with it")
+    previous = _held_before(vault, vname)
+    if not _write_config_secret(vault, vname, value, previous):
+        return False
+    note_secret_written(vname, lambda: _put_back_config_secret(vault, vname, previous))
+    return True
+
+
+def _held_before(vault: Any, vname: str) -> Any:
+    """What *vname* holds before a save writes it (:func:`_held_value`;
+    a stand-in vault's install-scoped name is read outside the caller's tenant,
+    as it is written). A read that fails raises: the save stops before
+    anything is written, so no secret is written that could not be put back."""
+    from kazma_core.security.vault import SecretVault, is_install_scoped_secret
+
+    if is_install_scoped_secret(vname) and not isinstance(vault, SecretVault):
+        from kazma_core.tenant_context import tenant_scope
+
+        with tenant_scope(None):
+            return vault.retrieve(vname)
+    return _held_value(vault, vname)
+
+
+def _write_config_secret(vault: Any, vname: str, value: str, previous: Any) -> bool:
+    """The write :func:`_store_config_secret` makes; True if the vault changed."""
+    from kazma_core.security.vault import SecretVault, is_install_scoped_secret
+
     if is_install_scoped_secret(vname):
         if isinstance(vault, SecretVault):
             return vault.store_install_scoped(vname, value, category="config") > 0
         # A stand-in vault (tests): still keep the write out of the caller's tenant.
         from kazma_core.tenant_context import tenant_scope
 
+        if previous == value:
+            return False
         with tenant_scope(None):
-            if vault.retrieve(vname) == value:
-                return False
             vault.store(vname, value, category="config")
         return True
     if not isinstance(vault, SecretVault):
-        if vault.retrieve(vname) == value:
+        if previous == value:
             return False
         vault.store(vname, value, category="config")
         return True
-    if _held_value(vault, vname) == value and vault.owners_copies_hold(vname, value):
+    if previous == value and vault.owners_copies_hold(vname, value):
         return False
     vault.store(vname, value, category="config")
     return True
+
+
+def _put_back_config_secret(vault: Any, vname: str, previous: Any) -> None:
+    """*vname* as it was before a save whose row was not written: the value
+    it held, or no secret (none was there, or a copy that did not open)."""
+    from kazma_core.security.vault import SecretVault, is_install_scoped_secret
+
+    if previous not in (None, ""):
+        _write_config_secret(vault, vname, str(previous), None)
+        return
+    if is_install_scoped_secret(vname) and not isinstance(vault, SecretVault):
+        from kazma_core.tenant_context import tenant_scope
+
+        with tenant_scope(None):
+            vault.delete(vname)
+        return
+    vault.delete(vname)
 
 
 def _held_value(vault: Any, vname: str) -> Any:
@@ -1084,6 +1134,32 @@ _BATCH_KEYS = _announces(
         str(item[0]) for item in (kwargs["items"] if "items" in kwargs else args[0])
     )
 )
+
+
+def _secrets_with_the_row(
+    kept_if: Callable[[Any], bool] = lambda _result: True,
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """A writer whose secrets go to the vault before its row: they are kept
+    only when the row is (``secret_with_row``, 2026-12). The row is written
+    when the method returns and ``kept_if(result)``; a method that raises --
+    a refused pointer, a revision conflict, the store away -- or returns
+    without its row (a lease already held) puts every secret it wrote back
+    as it was. A veto returns before any secret is written."""
+    from kazma_core.security.secret_with_row import secrets_follow_the_row
+
+    def decorate(method: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(method)
+        def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
+            with secrets_follow_the_row() as row:
+                result = method(self, *args, **kwargs)
+                if kept_if(result):
+                    row.kept()
+                return result
+
+        wrapper.__secrets_with_the_row__ = True  # type: ignore[attr-defined]
+        return wrapper
+
+    return decorate
 _ANY_KEY_IF_WRITTEN = _announces(lambda result, _args, _kwargs: None if result else ())
 
 
@@ -2671,6 +2747,7 @@ class ConfigStore(_ChangeNotices):
         return self._resolve_vault_value(key, val)
 
     @_ONE_KEY
+    @_secrets_with_the_row()
     def set(self, key: str, value: Any, category: str = "general") -> None:
         """Set a setting in the DB.
 
@@ -2735,6 +2812,7 @@ class ConfigStore(_ChangeNotices):
         )
 
     @_ONE_KEY_IF_WRITTEN
+    @_secrets_with_the_row(kept_if=bool)
     def set_if_absent(
         self,
         key: str,
@@ -2882,6 +2960,7 @@ class ConfigStore(_ChangeNotices):
                     raise
 
     @_ONE_KEY
+    @_secrets_with_the_row()
     def atomic_update(
         self,
         key: str,
@@ -2994,6 +3073,7 @@ class ConfigStore(_ChangeNotices):
                     raise
 
     @_BATCH_KEYS
+    @_secrets_with_the_row()
     def batch_set(self, items: list[tuple[str, Any, str]], *, expected: tuple[str, int] | None = None) -> int:
         """Atomically set multiple keys in a single transaction.
 

@@ -402,25 +402,37 @@ def _write_everywhere(
     *before* is the stored list (pointers unresolved): a secret posted back
     masked (``****``) or empty keeps what it holds. Returns what was written
     and the YAML error, or ``None``.
+
+    The secrets go to the vault before the list: a list that is not written
+    (a later server refused, the store away) puts every secret it wrote back
+    as it was (``secret_with_row``, 2026-12).
     """
     from kazma_core.mcp.secrets import externalize
+    from kazma_core.security.secret_with_row import secrets_follow_the_row
 
     stored = {str(s.get("name")): s for s in before if isinstance(s, dict)}
-    servers = [_canonical_server(externalize(s, stored.get(str(s.get("name"))))) for s in servers]
-    _cs_set(servers, removed)
+    with secrets_follow_the_row() as row:
+        servers = [_canonical_server(externalize(s, stored.get(str(s.get("name"))))) for s in servers]
+        _cs_set(servers, removed)
+        row.kept()
     _sync_config_raw(config_raw, servers)
     if not rewrite_yaml:
         return servers, None
     written = {str(s.get("name")): s for s in servers}
-    on_disk = [
-        written.get(str(s["name"])) or _canonical_server(externalize(s, None))
-        for s in _read_yaml_servers(yaml_path)
-    ]
-    err = persist_mcp_yaml(
-        on_disk,
-        yaml_path=yaml_path,
-        mcp_section=config_raw.get("mcp") if config_raw else None,
-    )
+    # The servers only kazma.yaml lists: their secrets are kept if the file
+    # is rewritten with the pointers, else it keeps them as typed.
+    with secrets_follow_the_row() as row:
+        on_disk = [
+            written.get(str(s["name"])) or _canonical_server(externalize(s, None))
+            for s in _read_yaml_servers(yaml_path)
+        ]
+        err = persist_mcp_yaml(
+            on_disk,
+            yaml_path=yaml_path,
+            mcp_section=config_raw.get("mcp") if config_raw else None,
+        )
+        if err is None:
+            row.kept()
     return servers, err
 
 
