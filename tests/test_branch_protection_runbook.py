@@ -85,3 +85,40 @@ def test_only_a_job_whose_result_an_aggregate_reads_is_left_out():
     assert ci_check_names(base + aggregate) == {"All"}
     assert ci_check_names(base + aggregate.replace("    if: always()\n", "")) == {"All", "Alpha"}
     assert ci_check_names(base + aggregate.replace("needs.*.result", "needs.b.result")) == {"All", "Alpha"}
+
+
+def test_required_names_survive_selected_and_full_runs():
+    # Job if is evaluated before matrix expansion. Every conditional protected
+    # job must have a literal name even when Actions skips it without a runner.
+    from scripts import prepush
+
+    source = CI.read_text(encoding="utf-8")
+    jobs = yaml.safe_load(source)["jobs"]
+    required = runbook_check_names(RUNBOOK.read_text(encoding="utf-8"))
+    decisions = prepush.full_plan("push")["jobs"]
+    for full in (False, True):
+        flags = dict.fromkeys(decisions, full)
+        reported = set()
+        for key, job in jobs.items():
+            if key in behind_an_aggregate(jobs):
+                continue
+            name = job["name"]
+            condition = job.get("if", "")
+            if condition and condition != "always()":
+                match = re.fullmatch(r"fromJSON\(needs\.plan\.outputs\.selection\)\.jobs\['([\w-]+)'\]", condition)
+                assert match and job["needs"] == ["plan"]
+                group = match[1]
+                assert key == group or key.startswith(group + "-")
+                assert flags[group] is full
+                assert job["steps"] == jobs[group]["steps"]
+                assert "matrix" not in job.get("strategy", {})
+            assert name not in reported
+            reported.add(name)
+        assert reported == required
+    for os_name in ("ubuntu-latest", "windows-latest"):
+        for version in ("3.11", "3.12", "3.13", "3.14"):
+            check = f"Runtime hardening ({os_name}, Python {version})"
+            job = next(j for j in jobs.values() if j.get("name") == check)
+            assert job["runs-on"] == os_name and job["env"]["PYTHON_VERSION"] == version
+    broken = source.replace("    name: Tests (pgvector)", "    name: Other")
+    assert required - ci_check_names(broken) == {"Tests (pgvector)"}

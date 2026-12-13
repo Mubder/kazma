@@ -26,13 +26,13 @@ checks for `.github/workflows/ci.yml`:
 
 | Check | What it holds |
 |---|---|
-| `Tests` | the full suite, in six shards (`scripts/fast_test.py --shard K/6 --chunks 4 --files-per-process 60`), and the README metrics gate: it passes only when every one of them did |
+| `Tests` | the plan, all selected test shards and README metrics. Full runs use six shards with four chunks each and a 60-file process limit |
 | `Tests (Postgres backend)` | every `@pytest.mark.postgres` test on a real Postgres |
 | `Tests (pgvector)` | the Postgres-primary memory benchmark on a real pgvector, pgvector's own search beside the exact comparison; its floors report until they are locked from a named run, and a named test that skips fails it |
 | `Tests (second lock on pgvector)` | Spaces' second lock's arming and rules tests on a Postgres that has pgvector, without and with the lock armed; its pgvector case may not skip |
 | `Document worker container profile (real Docker)` | the worker and broker images build, the container policy attests from inside the image, the container-profile qualification suite passes with no skips, and the compose-shaped broker topology leaves no container behind |
 | `Unified turn lifecycle (GATE)` | the chat turn in real browsers: approvals, reloads, watchers, chunked delivery |
-| `Playwright smoke` | every browser file but the unified turn's, in four shards (`scripts/ci_shards.py e2e`): it passes only when every shard did |
+| `Playwright smoke` | the plan and all selected browser shards. Full runs cover every browser file outside Unified turn lifecycle in four shards |
 | `Windows selector-loop subset` | the Windows event-loop rules (§23) |
 | `Compile Check` | `py_compile` over every `.py` |
 | `Every module imports on its own` | each product module imported alone, in a fresh interpreter (`scripts/check_fresh_imports.py`) |
@@ -66,6 +66,23 @@ is not a check name GitHub will report. The shards (`Tests, shard 1`,
 `Playwright, shard 1`, ...) and `README metrics` are not required themselves:
 their number may change, and the two aggregate checks above fail when any of
 them failed, was cancelled or was skipped (`tests/test_ci_shards.py`).
+
+### Pull requests and main
+
+Preview the PR plan with `python scripts/prepush.py --list`. CI includes every
+nearby test, even those beyond the local time budget, plus source and register
+checks. Specialist jobs run when their paths or test inputs change. Their
+literal check names remain visible when skipped. Shared UI changes expand
+browser coverage independently of unit coverage.
+
+Add the `full-ci` label for every job. Shared test helpers, dependencies, CI
+configuration, Python package initializers, Python removals and broad or
+unclassifiable changes also select the full suite.
+
+Each push to main replaces the previous push run. A separate nightly run at
+01:17 UTC also exercises the full suite. Fix a failing main immediately.
+The reporting workflow maintains a single issue with the failing commit,
+jobs and run link and closes it on recovery.
 
 ## 2. The ruleset
 

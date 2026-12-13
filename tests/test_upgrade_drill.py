@@ -132,7 +132,12 @@ def test_the_release_runs_the_drill_before_it_publishes_and_ci_runs_it_on_both_s
     ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     job = ci[ci.index("  upgrade-drill:"):]
     job = job[:job.index("\n  windows-selector-loop:")]
-    assert "os: [ubuntu-latest, windows-latest]" in job
+    import yaml
+
+    jobs = yaml.safe_load(ci)["jobs"]
+    pair = [jobs["upgrade-drill"], jobs["upgrade-drill-windows"]]
+    assert {j["runs-on"] for j in pair} == {"ubuntu-latest", "windows-latest"}
+    assert pair[0]["steps"] == pair[1]["steps"]
     assert "-o kazma-cli/kazma_cli/locked_versions.txt" in job and "scripts/upgrade_drill.py" in job
 
 
