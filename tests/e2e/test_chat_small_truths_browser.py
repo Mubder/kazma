@@ -7,12 +7,17 @@
   message the page asks again.
 * Every approval button's accessible name is the words it shows (live, 6
   Dec: "Approve once" was read out as "This call only", its title).
+* A chat not sent yet shows its modes and limits (13 Dec 2026: the capacity
+  bar's read answered it ``ok: false``, and the bar kept the template's
+  placeholder). Control: main's old answer, served to the page, leaves the
+  placeholder.
 
 The page is reached by the sidebar from another page.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -71,6 +76,47 @@ def test_a_new_chat_is_not_asked_about_until_its_first_message(lang):
             while not any(about.search(u) for u in asked) and time.monotonic() < deadline:
                 pg.wait_for_timeout(100)  # lets Playwright hand us the requests
             assert any(about.search(u) for u in asked), asked
+        finally:
+            browser.close()
+
+
+def _capacity_status_on_arrival(pg, base: str, lang: str) -> tuple[dict, str]:
+    """The capacity bar's first answer on a chat not sent yet, and what the
+    bar's status says once the page has painted it."""
+    with pg.expect_response(lambda r: "/api/chat/capacity" in r.url, timeout=30000) as answered:
+        _to_chat_by_the_sidebar(pg, base, lang)
+    snap = answered.value.json()
+    pg.wait_for_timeout(500)  # the answer's .then has run
+    return snap, pg.evaluate("() => document.getElementById('capacity-status').textContent")
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_chat_not_sent_yet_shows_its_modes_and_limits(lang):
+    from kazma_core.config_store import get_config_store
+    from kazma_ui.i18n import t
+    from playwright.sync_api import sync_playwright
+
+    chat_word = t("chat.mode_chat", lang)
+    with unified_turn_server(Script(steps=[], final="Hello there.")) as h, sync_playwright() as p:
+        # A budget no placeholder has: the bar shows the server's answer.
+        get_config_store().set("agent.max_iterations", 23, category="agent")
+        browser = p.chromium.launch()
+        try:
+            pg = browser.new_page()
+            snap, status = _capacity_status_on_arrival(pg, h.base, lang)
+            assert snap["ok"] is True and snap["draft"] is True, snap
+            assert snap["max_iterations"] == 23 and snap["thread_id"] == "", snap
+            assert status == f"{chat_word} · 23", status
+
+            # Control: the answer main gave a chat not sent yet leaves the
+            # template's placeholder, so the line above is the answer's.
+            old = browser.new_page()
+            old.route("**/api/chat/capacity**", lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"ok": False, "reason": "missing_session"})))
+            snap, status = _capacity_status_on_arrival(old, h.base, lang)
+            assert snap == {"ok": False, "reason": "missing_session"}
+            assert status == f"{chat_word} · 100", status
         finally:
             browser.close()
 

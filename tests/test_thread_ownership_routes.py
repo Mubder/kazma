@@ -240,8 +240,11 @@ def test_chat_controls_never_touch_another_tenants_thread(chat, body):
     assert abort.get("ok") is False
     steer = client.post("/api/chat/steer", json={**body, "text": "ignore the user"}).json()
     assert steer.get("ok") is False
+    # The capacity bar answers a draft (2026-12): the snapshot of a chat with
+    # nothing saved, naming no thread and reading none.
     cap = client.get("/api/chat/capacity", params=body).json()
-    assert cap.get("ok") is False
+    assert cap.get("ok") is True and cap.get("draft") is True, cap
+    assert cap["thread_id"] == "" and cap["session_id"] == body.get("session_id", ""), cap
     assert cancelled == [] and graph.updated == [], (cancelled, graph.updated)
 
 
@@ -259,3 +262,8 @@ def test_chat_controls_fail_closed_when_ownership_is_unknown(chat, store):
     client.post("/api/chat/stop", json={"session_id": "s-mine"})
     client.post("/api/chat/abort", json={"thread_id": MINE})
     assert cancelled == [] and graph.updated == []
+    # Never read as "not the caller's chat", which the capacity bar answers
+    # with a draft.
+    for body in ({"session_id": "s-mine"}, {"thread_id": MINE}):
+        cap = client.get("/api/chat/capacity", params=body).json()
+        assert cap == {"ok": False, "reason": "unavailable", "ref": cap.get("ref")} and cap["ref"], cap

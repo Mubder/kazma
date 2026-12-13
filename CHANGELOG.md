@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## A new chat shows its modes and limits before its first message (2026-12-13)
+
+- The chat bar's modes and limits (Chat, Long, Plan, YOLO, the turn budget) now show for a chat not sent yet: what every new chat starts with, and the install's budgets. Before, the read answered that it could not check them until the first message.
+- The answer for a chat not sent yet is the same, to the byte, as for another person's or another space's chat, and for an id that exists nowhere: it says nothing of whether a chat exists or whose it is, and the read saves nothing.
+- A read that cannot be answered still says so: no chat id, an id no chat can have, a request tied to no space once Spaces is on, or a chat store or settings that cannot be read.
+
 ## Deploys run no hook of the live checkout on Windows either (2026-12-13)
 
 - The deploy's own git commands on the live install pointed git's hooks at `nul`, which git on Windows reads as a folder inside the checkout, so a hook placed there could be found at a deploy's pull. They now take Kazma's one no-hook setting: the null device by its full name, with every hook event switched off, including hooks a git configuration names.
