@@ -16,10 +16,11 @@ the transparency log recorded it, the log entry and its inclusion proof hold,
 the signature is over the wheel's SHA-256, and the certificate names
 
 * the issuer ``https://token.actions.githubusercontent.com``,
-* the source repository ``https://github.com/Mubder/kazma``, and
-* the workflow ``.github/workflows/release.yml`` of that repository, run from
+* the workflow ``.github/workflows/release.yml`` of ``kazma`` owned by one of
+  :data:`RELEASE_OWNERS` (Mubder, or the KazmaAI organization it moved to), run from
   ``main`` (the workflow is started by hand there: every bundle it made says
-  ``@refs/heads/main``) or from a ``v*`` tag.
+  ``@refs/heads/main``) or from a ``v*`` tag, and
+* that same owner's ``kazma`` as the source repository.
 
 Releases from :data:`SIGNED_FROM` on must carry the bundle. An older one is
 installed on its checksums alone, and ``kazma update`` says so -- unless it
@@ -53,12 +54,20 @@ __all__ = ["SIGNED_FROM", "SignatureRefused", "check_bundle", "must_be_signed", 
 SIGNED_FROM = (0, 21, 2)
 
 OIDC_ISSUER = "https://token.actions.githubusercontent.com"
-SOURCE_REPOSITORY = "https://github.com/Mubder/kazma"
-#: The certificate identity of a run of Kazma's release workflow.
-RELEASE_WORKFLOW = re.compile(
-    r"https://github\.com/Mubder/kazma/\.github/workflows/release\.yml"
-    r"@refs/(?:heads/main|tags/v[0-9][0-9A-Za-z.+-]*)"
-)
+#: The repository's owners: Mubder, and the KazmaAI organization it moves to
+#: (update._RELEASE_OWNERS is the download twin). Releases made before the
+#: move name the first; those made after it, the second. A certificate must
+#: name one owner for both its source repository and its workflow.
+RELEASE_OWNERS = ("Mubder", "KazmaAI")
+
+
+def release_workflow(owner: str) -> re.Pattern[str]:
+    """The certificate identity of a run of *owner*'s Kazma release workflow."""
+    return re.compile(
+        rf"https://github\.com/{re.escape(owner)}/kazma/\.github/workflows/release\.yml"
+        r"@refs/(?:heads/main|tags/v[0-9][0-9A-Za-z.+-]*)"
+    )
+
 
 #: A bundle is a few kilobytes; anything larger is not one.
 MAX_BUNDLE_BYTES = 1_000_000
@@ -101,30 +110,44 @@ def must_be_signed(version: str) -> bool:
         return True
 
 
+def _workflow_owner(cert: Any) -> str:
+    """The owner whose Kazma release workflow the certificate names; refused
+    (naming the signer) unless it names exactly one such run."""
+    from cryptography import x509
+    from sigstore.errors import VerificationError
+
+    try:
+        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except x509.ExtensionNotFound as exc:
+        raise VerificationError("the certificate names no identity") from exc
+    uris = san.get_values_for_type(x509.UniformResourceIdentifier)
+    owner = next((o for o in RELEASE_OWNERS if len(uris) == 1 and release_workflow(o).fullmatch(uris[0])), None)
+    if owner is None:
+        raise VerificationError(f"signed by {', '.join(uris) or 'no workflow'}, not Kazma's release workflow")
+    return owner
+
+
 class _ReleaseWorkflow:
-    """The certificate's identity is a run of Kazma's release workflow."""
+    """The certificate's identity is a run of an owner's Kazma release workflow."""
 
     def verify(self, cert: Any) -> None:
-        from cryptography import x509
-        from sigstore.errors import VerificationError
+        _workflow_owner(cert)
 
-        try:
-            san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-        except x509.ExtensionNotFound as exc:
-            raise VerificationError("the certificate names no identity") from exc
-        uris = san.get_values_for_type(x509.UniformResourceIdentifier)
-        if len(uris) != 1 or not RELEASE_WORKFLOW.fullmatch(uris[0]):
-            raise VerificationError(f"signed by {', '.join(uris) or 'no workflow'}, not Kazma's release workflow")
+
+class _SameOwnerRepository:
+    """The certificate's source repository is the workflow owner's ``kazma``:
+    one owner's repository with the other's workflow is refused."""
+
+    def verify(self, cert: Any) -> None:
+        from sigstore.verify import policy
+
+        policy.OIDCSourceRepositoryURI(f"https://github.com/{_workflow_owner(cert)}/kazma").verify(cert)
 
 
 def _policy() -> Any:
     from sigstore.verify import policy
 
-    return policy.AllOf([
-        policy.OIDCIssuerV2(OIDC_ISSUER),
-        policy.OIDCSourceRepositoryURI(SOURCE_REPOSITORY),
-        _ReleaseWorkflow(),
-    ])
+    return policy.AllOf([policy.OIDCIssuerV2(OIDC_ISSUER), _ReleaseWorkflow(), _SameOwnerRepository()])
 
 
 def _production_verifier() -> Any:
