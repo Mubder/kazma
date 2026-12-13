@@ -337,6 +337,40 @@ def test_the_free_proxies_read_locomos_evidence_ids(locomo, private):
     assert locomo.evidence_ids(["D1:3; D2:1", "D10:4"]) == {"D1:3", "D2:1", "D10:4"}
 
 
+def _empty_store(folder: Path) -> Path:
+    from kazma_core.memory.schema_v2 import ensure_primary_schema
+
+    store = folder / "empty.db"
+    conn = sqlite3.connect(str(store))
+    try:
+        ensure_primary_schema(conn)
+        conn.commit()
+    finally:
+        conn.close()
+    return store
+
+
+def test_a_message_joined_to_a_shown_line_counts_as_shown(locomo, private, monkeypatch):
+    """A follow-up or an answer joined to a recalled line (its
+    ``metadata["joined"]``) is shown inside that line, so the evidence proxy
+    counts it. Control: the line's own message alone is not the evidence."""
+    from kazma_core.memory import recall as recall_module
+    from kazma_core.memory.recall import RecallHit, RecallResult
+
+    conv = _conversation()
+    rows = locomo.history_rows(conv, 0)
+    first, second = rows[0]["row"]["id"], rows[1]["row"]["id"]
+    hit = RecallHit(id=first, content=SARA_HOME, score=1.0, kind="episode",
+                    metadata={"display": f"Sara: {SARA_HOME} -> then: Omar: {OMAR_JOB}", "joined": [second]})
+    monkeypatch.setattr(recall_module, "recall", lambda *_a, **_k: RecallResult(beliefs=[], episodes=[hit]))
+    _block, _shown, ids = locomo.kazma_recall({"question": "What does Omar do?", "conv": 0}, conv,
+                                              _empty_store(private))
+    assert ids == [first, second]
+    omar = {"evidence": ["D1:2"], "original": "dentist"}
+    assert locomo.proxies(omar, [e for e in rows if e["row"]["id"] in ids], "")[0] is True
+    assert locomo.proxies(omar, [e for e in rows if e["row"]["id"] == first], "")[0] is False
+
+
 def test_the_own_turns_sample_is_fixed_drawn_by_category_and_holds_ids_only(locomo):
     sample = json.loads(locomo.TURN_SAMPLE.read_text(encoding="utf-8"))
     assert sample["size"] == len(sample["ids"]) == len(set(sample["ids"])) == 300
