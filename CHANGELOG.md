@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## Memory: "I've", "didn't" and "haven't" are no longer words to look for (2026-12-12)
+
+- Listing memories by words ("List the books you've recommended") no longer demands a memory that also says "I've": an English contraction leaves no fragment ("ve", "didn", "haven") among the words looked for, in the list and search tools, the keyword search and where a long memory is cut. Names with an apostrophe ("O'Brien") read as before.
+- How strongly recall weighs a memory still counts the fragment: dropping it there let two list questions of Kazma's benchmark show one more weak memory each, so that change waits for a measurement of its own.
+- Measured: the dev set held at 140 of 200 (three memories' blocks changed, no answer); the Arabic parallel set and Kazma's own benchmark are unchanged. Counting the fragment out of that weight too was measured at 142 of 200 on the dev set, and is left for its own decision.
+
+## Memory recall: "كل مرة" asks for every memory, as "every time" does (2026-12-12)
+
+- An Arabic question with "كل مرة" (every time), "كل وحدة" (each one), "كل شي" (everything), "كل توصياتك" / "كل كتبها" / "كل رحلاتهم" (all your / her / their ...), "كل هذي" (all these) or "القوائم" (the lists), or one of them behind "و" (and), now gets the list of every matching memory, as its English twin already did. "قبل كل شي" (first of all), "على كل حال" (anyway), "بكل صراحة" (frankly), "لكل" (per) and a frequency ("كل يوم", "كل أسبوع") are no list.
+- No measured question reads differently: the dev set, the Arabic parallel set and Kazma's own benchmark are unchanged.
+
+## Memory recall: "What is the order of ...?" finds every event it names (2026-12-12)
+
+- "What is the order of my trips to Rome and Paris?", "شنو ترتيب رحلاتي لروما وباريس؟" and "ما هو ترتيب ...؟" are now read as a question about events' order, as "in what order" already was: each event's memory is found and shown oldest first. "In which order" and "the order in which" are read too. "The order of the day", "وش ترتيب الحفلة؟" (the party's plan) and a team's place in a league are not.
+- In Arabic, the events such a question names are told apart at "و" (and), as English tells them apart at "and".
+- Measured: on the dev set only the two such questions' memories changed, and the score held at 140 of 200 (gemini-2.5-flash-lite); on the Arabic parallel set one more MSA question finds its answer (MSA 78.5 -> 79.0 %), English and Gulf unchanged, none lost.
+
 ## Wide tables scroll inside their card on a phone (2026-12-12)
 
 - On a narrow phone, the Dashboard's "Spent today, per person" table pushed the whole page sideways once two people had spent: a long name has no break. It now scrolls inside its own card, as do Activity's list, the embedder table in Settings, and the Replay and Research compare tables.

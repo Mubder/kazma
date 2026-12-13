@@ -71,11 +71,34 @@
   71.2 % unchanged (its misses are lost by meaning, step 6's); dev (15
   questions read so) gemini-2.5-flash-lite 137 -> 138 in two runs with no
   flip (+2 -1), gemini-3.8-flash 152/154 -> 154/153, nothing moved the same
-  way in both. Left: "what is the order of ..." / "ما هو ترتيب" is not read
-  (two dev questions; measured with the step, so added only with a run of
-  its own). Gate: `tests/test_recall_two_events.py` (twins true and false in
+  way in both. "What is the order of ..." / "ما هو ترتيب" was left for a run
+  of its own and is read since 2026-12-12 (the next bullet). Gate:
+  `tests/test_recall_two_events.py` (twins true and false in
   all three ways; the parts; both events found through real recall in
   English and Arabic, the shape unread as the control).
+- **"What is the order of ...?" is a question about two events**
+  (2026-12-12, the miss step 4 left). `question_shape._ORDER_OF_EN` /
+  `_ORDER_OF_AR` read the noun after a way to ask for it ("what is / was /
+  tell me the order of", "ما هو / ما / شنو / وش / قولي ترتيب"), only when
+  what it is the order of is more than one thing (`_more_than_one_en` /
+  `_ar`: "and", a list's comma, a count, "these", a plural -- "ات" or a
+  closed list of broken plurals in Arabic): "the order of the day", "وش
+  ترتيب الحفلة؟" (the party's plan), "روتين الترتيب" (tidying) and "ترتيب
+  فريقي" (a team's place) ask no order. Both readers whose patterns name an
+  order read it: `asks_order_or_span` and its sibling `asks_about_time`; "in
+  which order" and "the order in which" are read beside "in what order".
+  `order_parts` divides an Arabic part at the "و" joined to a later word, as
+  English at "and" (`_and_apart`, by the one prefix rule: "روما وباريس" is
+  two, "وصلت" stays). Measured: dev (gemini-2.5-flash-lite, block)
+  140 -> 140 of 200, only the two "order of" questions' blocks changed
+  (one right before and after, one wrong); the parallel set (no model)
+  English 84.5 % and Gulf 82.9 % unchanged, MSA 78.5 -> 79.0 % (its time
+  questions 37 -> 38 of 52), none lost; product measures, Kazma's
+  benchmark and its edges, the speakers set as before. Gate: `tests/test_recall_order_of.py`
+  (twins true and false in all three ways; the parts; every reader of an
+  order found from the module's source reads every twin, the "order of"
+  shape unread as the control; both events found through real recall in
+  English and Arabic).
 - **Lists: a frequency is no list, a list's lines share the room, and
   `memory_list` shows what it found** (2026-12, the consult's step 5).
   "every" before a frequency (morning, day, week, weekend, a weekday, ...)
@@ -92,11 +115,31 @@
   (its noise: 27 flips), across-conversation questions unchanged on both
   (+2 -2, +5 -5). A list's block at 2,200 tokens was tried after even room
   gained no across-conversation answer: 140 -> 138 (two of them lost), not
-  adopted. Left: "كل مرة" is no list where "every time" is one (a list
-  reading of locked rows; for a measured change). Gate:
+  adopted. "كل مرة" was left as no list where "every time" is one, and is
+  read since 2026-12-12 (the next bullet). Gate:
   `tests/test_recall_lists_step5.py` (frequency twins and lists in all
   three ways; even room against the best line's room as the control; a
   listed line at the words and one whose start holds them as before).
+- **Every English list word has its Arabic twin** (2026-12-12, the miss
+  step 5 left). `_ALL_AR` read "كل" only before the article, a word
+  starting with "ا" or one ending in "my" / "our", so "كل مرة" (every / each
+  time), "كل واحد / وحدة" (each one), "كل شي / شيء" (everything; never "قبل
+  كل شي", first of all), "كل" before "your", "her", "their" ("ك"، "كم"،
+  "ها"، "هم") or "these / those" ("هذي"، "هذيك"), and "قوائم" (lists) were
+  no list where English read each as one. "his" is read on a sound plural
+  only ("كل رحلاته"): folded, a bare "ه" is the feminine ending too ("كل
+  عطلة نهاية أسبوع" is every weekend). The list words are read behind
+  "و" / "ف" and the article by the one prefix reader (`_ALL_CLOSED_AR`:
+  "وكل مرة", "القائمة"); "بكل" (with all) and "لكل" (per) keep their
+  preposition. Measured: no question of the dev set, the parallel set,
+  Kazma's benchmark, the speakers set or the product measures reads
+  differently (863 questions). Left: "كل" before any other bare noun ("كل
+  كتاب قريته", where English reads "every book I read" as a list): as often
+  a frequency or "per" in Arabic, and no measured question holds one. Gate:
+  `tests/test_recall_every_time.py` (every word of `_ALL_EN`, read from its
+  pattern with the frequencies aside, stands in a row whose English, Gulf
+  and MSA all read as a list; no-list twins; a planted English word and the
+  reader as it was are the controls).
 - **Arabic: "و/ف" before a memory's word, and a question's "-ات"**
   (2026-12, the consult's step 6, one rule a commit). Word coverage reads a
   memory's word behind "and"/"so" as the word, by the one rule for a
@@ -109,7 +152,10 @@
   Kazma's benchmark and every lock as before. Measured and not adopted: an
   apostrophe inside a word ("I've" one word, so its stopword matches) --
   the scale run's precision fell 0.4384 -> 0.4378 and the question bounds
-  broke (a locked row). An Arabic question's meaning lift, scaled
+  broke (a locked row). Since 2026-12-12 a contraction is written apart
+  before the token rule, for every reader but recall's evidence share,
+  whose drop of the fragment moves that same row in any shape (§15 G (1),
+  "Content words"). An Arabic question's meaning lift, scaled
   (`recall._ARABIC_LIFT_SCALE`), chosen by the threshold sweep's own rule
   (`memory_threshold_sweep.py sweep --arabic`, 0.8 to 1.6): 1.0, today's --
   higher scales gained no answer and lowered precision and MRR, lower ones
