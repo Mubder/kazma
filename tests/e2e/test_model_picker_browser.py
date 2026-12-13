@@ -198,8 +198,18 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                 assert page.locator("#model-selector").count() == 1
                 for selector in ("#chat-memory-choice", "#capacity-status"):
                     assert page.locator(selector).count() == 1
-                assert page.locator("#capacity-bar > #chat-memory-choice").count() == int(not phone)
-                assert page.locator(".session-metrics > #capacity-status").count() == int(not phone)
+                # Option D keeps one live grid and memory choice across the breakpoint.
+                assert page.locator("#capacity-bar > #chat-memory-choice").count() == 1
+                assert page.locator(".session-metrics #capacity-status").count() == 1
+                assert page.locator(".usage-cell .usage-key").count() == 4
+                for metric in page.locator(".usage-cell").all():
+                    assert metric.is_visible()
+                    assert metric.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                if width == 1280:
+                    reset = page.locator(".capacity-reset").bounding_box()
+                    meters = page.locator(".session-metrics").bounding_box()
+                    assert abs((reset["y"] + reset["height"] / 2)
+                               - (meters["y"] + meters["height"] / 2)) <= 1
                 assert page.locator("#read-only-switch").is_visible() == (not phone)
                 if width in (390, 1280):
                     # Presentation fixture only. No save, external request or inferred preference.

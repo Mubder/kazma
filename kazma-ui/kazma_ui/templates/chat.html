@@ -99,8 +99,6 @@
       {# A shared space says its memory is shared, with whom, before anyone
          types something private (Spaces S1-11, N35). #}
       <p class="shared-memory-notice" role="note" data-shared-memory-notice hidden></p>
-      <button id="chat-memory-choice" type="button" class="chat-memory-choice" aria-pressed="false" hidden
-              data-label="{{ t('chat.memory_choice') }}" data-label-set="{{ t('chat.memory_choice_set') }}">{{ t('chat.memory_choice') }}</button>
       <div class="chat-sheet-shade" x-data x-cloak @click="closeOverlay()"
            x-show="overlay === '#chat-add-sheet' || overlay === '#chat-model-sheet'"></div>
       <section class="chat-sheet" id="chat-model-sheet" x-data x-cloak role="dialog" aria-modal="true"
@@ -127,9 +125,10 @@
             <bdi class="mobile-thread-name" translate="no" data-new="{{ t('header.new_chat') }}">{{ t('header.new_chat') }}</bdi>
             <button type="button" id="model-picker-btn" data-error="{{ t('chat.models_read_failed') }}" class="model-picker-btn" aria-haspopup="dialog" x-data @click="openOverlay('#chat-model-sheet', $el)"
                     :aria-expanded="overlay === '#chat-model-sheet'" aria-controls="chat-model-sheet" title="{{ t('chat.model_picker') }}">
+              <span class="ki" data-icon="layers" aria-hidden="true"></span>
               <span class="model-picker-provider" translate="no"></span>
               <bdi class="model-picker-model" translate="no">{{ t('chat.loading_models') }}</bdi>
-              <span class="model-picker-chev" aria-hidden="true">&#9662;</span>
+              <span class="model-picker-chev" aria-hidden="true"><span class="ki" data-icon="chevron-down" aria-hidden="true"></span></span>
             </button>
           </div>
           {# How much the model thinks in this chat (this chat only), shown only
@@ -145,7 +144,7 @@
         <button type="button" class="btn-icon" id="chat-add" x-data aria-haspopup="dialog"
                 aria-label="{{ t('chat.add_actions') }}" aria-controls="chat-add-sheet"
                 :aria-expanded="overlay === '#chat-add-sheet' &amp;&amp; opener === $el" @click="openOverlay('#chat-add-sheet', $el)">
-          <span class="ki" data-icon="plus" aria-hidden="true"></span>
+          <span class="ki" data-icon="plus" aria-hidden="true"></span><span class="ki" data-icon="paperclip" aria-hidden="true"></span>
         </button>
         <textarea
           id="chat-input"
@@ -153,6 +152,7 @@
           aria-label="{{ t('chat.message_label') }}"
           rows="1"
           dir="auto"
+          data-prompt="{{ t('chat.type_message') }}" data-provider-prompt="{{ t('chat.message_provider') }}"
           placeholder="{{ t('chat.type_message') }}"
           spellcheck="true"
         ></textarea>
@@ -165,9 +165,7 @@
           </svg>
         </button>
         <button id="send-btn" class="send-btn" title="{{ t('chat.send') }} (Enter / Ctrl+Enter)" aria-label="{{ t('chat.send') }}" type="button">
-          <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-            <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
-          </svg>
+          <span class="ki" data-icon="arrow-up" aria-hidden="true"></span>
         </button>
       </div>
       <div class="chat-drop-hint" id="chat-drop-hint" hidden aria-hidden="true">{{ t('chat.drop_files') }}</div>
@@ -214,22 +212,23 @@
           </template>
           <span class="memory-off-indicator" role="status">{{ t('chat.memory_off_indicator') }}</span>
           <div id="active-modes" data-off="{{ t('chat.turn_off_mode') }}"></div>
-          <span id="capacity-status" data-budget="{{ t('chat.cap_budget') }}" data-error="{{ t('chat.capacity_unavailable') }}" class="capacity-status" title="{{ t('chat.cap_status_hint') }}">—</span>
-          <div class="capacity-group" role="group" aria-label="{{ t('chat.cap_budget') }}">
-            <button type="button" class="capacity-pill" data-cap="/long on" data-off-command="/long off" aria-pressed="false" title="{{ t('chat.cap_long_hint') }}">{{ t('chat.mode_long') }}</button>
-            <button type="button" class="capacity-pill" data-cap="/long mission" data-off-command="/long off" aria-pressed="false" title="{{ t('chat.cap_mission_hint') }}">{{ t('chat.mode_mission') }}</button>
+          <button id="chat-memory-choice" type="button" class="chat-memory-choice" aria-pressed="false" hidden
+                  data-label="{{ t('chat.memory_choice') }}" data-label-set="{{ t('chat.memory_choice_set') }}">{{ t('chat.memory_choice') }}</button>
+          <div class="capacity-group" role="group" aria-label="{{ t('chat.read_only_switch') }}">
+            <button type="button" id="read-only-switch" class="capacity-pill" aria-pressed="false" title="{{ t('chat.read_only_hint') }}"><span class="ki" data-icon="eye" aria-hidden="true"></span>{{ t('chat.read_only_switch') }}</button>
           </div>
           <div class="capacity-group" role="group" aria-label="{{ t('chat.plan') }}">
-            <button type="button" class="capacity-pill" data-cap="/plan on" data-off-command="/plan off" aria-pressed="false" title="{{ t('chat.cap_plan_hint') }}">{{ t('chat.plan') }}</button>
+            <button type="button" class="capacity-pill" data-cap="/plan on" data-off-command="/plan off" aria-pressed="false" title="{{ t('chat.cap_plan_hint') }}"><span class="ki" data-icon="list" aria-hidden="true"></span>{{ t('chat.plan') }}<span class="ki" data-icon="x" aria-hidden="true"></span></button>
           </div>
-          <div class="capacity-group" role="group" aria-label="{{ t('chat.read_only_switch') }}">
-            <button type="button" id="read-only-switch" class="capacity-pill" aria-pressed="false" title="{{ t('chat.read_only_hint') }}">{{ t('chat.read_only_switch') }}</button>
+          <div class="capacity-group" role="group" aria-label="{{ t('chat.cap_budget') }}">
+            <button type="button" class="capacity-pill" data-cap="/long on" data-off-command="/long off" aria-pressed="false" title="{{ t('chat.cap_long_hint') }}"><span class="ki" data-icon="clock" aria-hidden="true"></span>{{ t('chat.mode_long') }}<span class="ki" data-icon="x" aria-hidden="true"></span></button>
+            <button type="button" class="capacity-pill" data-cap="/long mission" data-off-command="/long off" aria-pressed="false" title="{{ t('chat.cap_mission_hint') }}"><span class="ki" data-icon="compass" aria-hidden="true"></span>{{ t('chat.mode_mission') }}</button>
           </div>
           <div class="capacity-group" role="group" aria-label="{{ t('chat.cap_approvals') }}">
-            <button type="button" class="capacity-pill" data-cap="/yolo" data-off-command="/yolo off" aria-pressed="false" title="{{ t('chat.cap_yolo_hint') }}">YOLO</button>
-            <button type="button" class="capacity-pill" data-cap="/unrestricted" data-off-command="/unrestricted off" aria-pressed="false" title="{{ t('chat.cap_unrestricted_short_hint') }}">{{ t('chat.cap_unrestricted') }}</button>
+            <button type="button" class="capacity-pill" data-cap="/yolo" data-off-command="/yolo off" aria-pressed="false" title="{{ t('chat.cap_yolo_hint') }}"><span class="ki" data-icon="zap" aria-hidden="true"></span>YOLO</button>
+            <button type="button" class="capacity-pill" data-cap="/unrestricted" data-off-command="/unrestricted off" aria-pressed="false" title="{{ t('chat.cap_unrestricted_short_hint') }}"><span class="ki" data-icon="shield" aria-hidden="true"></span>{{ t('chat.cap_unrestricted') }}</button>
           </div>
-          <button type="button" class="capacity-reset" data-cap="/unrestricted off" title="{{ t('chat.cap_reset_hint') }}">{{ t('chat.cap_reset') }}</button>
+          <button type="button" class="capacity-reset" data-cap="/unrestricted off" title="{{ t('chat.cap_reset_hint') }}" aria-label="{{ t('chat.cap_reset') }}"><span class="ki" data-icon="undo" aria-hidden="true"></span></button>
           <div class="composer-ws-status" x-data x-cloak>
             <span class="chat-offline" x-show="$store.agent &amp;&amp; $store.agent.connectionStatus === 'disconnected'">{{ t('chat.ws_disconnected') }}</span>
             <template x-if="$store.agent && $store.agent.activeNode">
@@ -246,9 +245,22 @@
              knows, and one mobile had been hiding anyway. #}
           <div class="capacity-group session-metrics" aria-label="{{ t('chat.session_usage') }}">
             <span id="composer-chars" class="capacity-stat char-badge is-empty" title="{{ t('chat.composer_chars') }}" hidden>0</span>
-            <span id="session-cost" class="capacity-stat cost-badge">{{ t('chat.cost_badge_unknown') }}</span>
-            <span id="session-tokens" class="capacity-stat token-badge">0 {{ t('chat.tok_unit') }}</span>
-            <span id="context-size" class="capacity-stat context-badge" title="{{ t('chat.context_size_hint') }}">—</span>
+            <span class="usage-cell usage-budget">
+              <span class="usage-key"><span class="ki" data-icon="wallet" aria-hidden="true"></span>{{ t('chat.cap_budget') }}</span>
+              <span id="capacity-status" data-error="{{ t('chat.capacity_unavailable') }}" class="capacity-status" title="{{ t('chat.cap_status_hint') }}">—</span>
+            </span>
+            <span class="usage-cell usage-context">
+              <span class="usage-key"><span class="ki" data-icon="trending-up" aria-hidden="true"></span>{{ t('chat.usage_context') }}</span>
+              <span id="context-size" class="capacity-stat context-badge" title="{{ t('chat.context_size_hint') }}">—</span>
+            </span>
+            <span class="usage-cell usage-cost">
+              <span class="usage-key"><span class="ki" data-icon="tag" aria-hidden="true"></span>{{ t('chat.usage_cost') }}</span>
+              <span id="session-cost" class="capacity-stat cost-badge">{{ t('chat.cost_badge_unknown') }}</span>
+            </span>
+            <span class="usage-cell usage-tokens">
+              <span class="usage-key"><span class="ki" data-icon="database" aria-hidden="true"></span>{{ t('chat.usage_tokens') }}</span>
+              <span id="session-tokens" class="capacity-stat token-badge">0</span>
+            </span>
           </div>
         </div>
       </div>

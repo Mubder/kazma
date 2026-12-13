@@ -1,5 +1,7 @@
 # CHANGELOG
 
+- Chat now groups modes and usage under the message field. The active Plan and Long buttons show an × to turn them off, and phones keep active modes in reach below the field.
+
 - Chat keeps the composer steady when you type and switch modes. On phones, the conversation title, sender, plan and actions use a more compact layout.
 
 - Switching chat modes or pressing Reset keeps your draft, selection and attached files ready for Send.

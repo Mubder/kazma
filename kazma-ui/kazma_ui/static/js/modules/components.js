@@ -239,21 +239,7 @@ function installShell(app) {
             const effort = one('#chat-effort');
             const slot = one('.chat-effort-slot');
             if (effort && slot) panels.push(move(effort, slot));
-            if (!media.matches) {
-                const bar = one('#capacity-bar');
-                const memory = one('#chat-memory-choice');
-                const usage = one('.session-metrics');
-                const budget = one('#capacity-status');
-                if (memory && bar) {
-                    panels.push(move(memory, bar));
-                    bar.prepend(memory);
-                }
-                if (budget && usage) {
-                    panels.push(move(budget, usage));
-                    usage.prepend(budget);
-                }
-                return;
-            }
+            if (!media.matches) return;
             const choices = one('.chat-mode-options');
             if (choices) {
                 for (const item of document.querySelectorAll(

@@ -830,6 +830,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تم السماح بالأداة ✓",
         "en": "Tool allowed ✓",
     },
+    "chat.message_provider": {"ar": "راسل {provider}…", "en": "Message {provider}…"},
+    "chat.usage_cost": {"ar": "التكلفة", "en": "Cost"},
+    "chat.usage_tokens": {"ar": "الرموز", "en": "Tokens"},
+    "chat.usage_context": {"ar": "السياق", "en": "Context"},
     "chat.type_message": {
         "ar": "اكتب رسالتك…",
         "en": "Type your message…",

@@ -1708,7 +1708,7 @@
   }
 
   // Original SVG icons for the send button (restored after Stop mode).
-  var _SEND_SVG = '<svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
+  var _SEND_SVG = _msgIcon('arrow-up');
   var _STOP_SVG = '<svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
   /**
    * Single turn-state machine shared by SSE and WebSocket transports.
@@ -2848,6 +2848,11 @@
       var name = opt ? String(opt.model || '') : (chosen ? chosen.textContent : '');
       if (provEl) { provEl.textContent = prov; provEl.hidden = !prov; }
       if (modelEl) modelEl.textContent = name;
+      if (inputEl && inputEl.dataset && inputEl.dataset.providerPrompt) {
+        inputEl.placeholder = prov
+          ? inputEl.dataset.providerPrompt.replace('{provider}', function () { return '\u2068' + prov + '\u2069'; })
+          : inputEl.dataset.prompt;
+      }
     }
     var eff = document.getElementById('chat-effort');
     if (!eff) return;
@@ -8551,8 +8556,8 @@
         return;
       }
       var cap = btn.getAttribute('data-cap') || '';
-      if (cap === '/plan on' && btn.classList.contains('is-on')) {
-        cap = '/plan off';
+      if (btn.getAttribute('aria-pressed') === 'true' && btn.dataset.offCommand) {
+        cap = btn.dataset.offCommand;
       }
       if (!_isInstantCapacitySlash(cap)) return;
       _showOutgoing(cap);
@@ -8737,7 +8742,7 @@
     }
     _paintCostBadge();
     if (tokensBadge) {
-      tokensBadge.textContent = formatCompactCount(_sessionTotals.tokens) + ' ' + ti('tok_unit', 'tok');
+      tokensBadge.textContent = formatCompactCount(_sessionTotals.tokens);
       tokensBadge.title = _tokensText(_sessionTotals.tokens);
     }
   }
@@ -8757,7 +8762,7 @@
     _sessionTotals.costKnown = true;
     _paintCostBadge();
     if (tokensBadge) {
-      tokensBadge.textContent = '0 ' + ti('tok_unit', 'tok');
+      tokensBadge.textContent = '0';
       tokensBadge.title = _tokensText(0);
     }
   }

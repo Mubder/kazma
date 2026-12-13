@@ -1,6 +1,7 @@
 """The Read-only pill in the capacity bar, in English and in Arabic.
 
-It is a capacity pill after Plan, named and tipped from the catalog.
+Option D puts Read-only first, immediately before Plan in visual and keyboard
+order. Its name and hint still come from the catalog.
 Keyboard reaches it and toggles ``aria-pressed``. Pressed, the send
 carries ``read_only``. Released, it does not. Reached by the sidebar.
 """
@@ -118,14 +119,19 @@ def test_the_pill_toggles_and_a_pressed_send_is_read_only(harness: Harness, lang
             assert pill.get_attribute("title") == _HINT[lang]
             assert "capacity-pill" in (pill.get_attribute("class") or "")
             assert pill.get_attribute("aria-pressed") == "false"
-            assert page.evaluate(
-                """() => {
-                  const groups = [...document.querySelectorAll('#capacity-bar > .capacity-group')];
-                  const plan = groups.findIndex(g => g.querySelector('[data-cap="/plan on"]'));
-                  const ro = groups.findIndex(g => g.querySelector('#read-only-switch'));
-                  return plan >= 0 && ro === plan + 1;
-                }"""
-            )
+            order = """() => {
+                const groups = [...document.querySelectorAll('#capacity-bar > .capacity-group')];
+                const plan = groups.findIndex(g => g.querySelector('[data-cap="/plan on"]'));
+                const ro = groups.findIndex(g => g.querySelector('#read-only-switch'));
+                return ro === 0 && plan === ro + 1;
+            }"""
+            assert page.evaluate(order)
+            # Plant the former order, then restore the same nodes and listeners.
+            swap = "el => el.parentElement.before(el.parentElement.nextElementSibling)"
+            pill.evaluate(swap)
+            assert not page.evaluate(order)
+            page.locator('[data-cap="/plan on"]').evaluate(swap)
+            assert page.evaluate(order)
             _hide_wall(page)
             _focus_pill(page)
             page.keyboard.press("Space")
@@ -189,8 +195,13 @@ def test_capacity_commands_leave_the_draft_alone(harness: Harness, lang: str, wi
             page.route("**/api/chat/upload", lambda route: uploads.append(route))
             commands = page.locator("[data-cap]").evaluate_all("els => els.map(el => el.dataset.cap)")
             assert "/plan on" in commands and "/unrestricted off" in commands
-            off = page.locator("[data-off-command]").evaluate_all(
-                "els => [...new Set(els.map(el => el.dataset.offCommand))]") if width <= 820 else []
+            # On desktop the original pressed button is itself the off action.
+            # Phones share one chip for aliases such as Long and Mission.
+            pairs = page.locator("[data-off-command]").evaluate_all(
+                "els => els.map(el => [el.dataset.cap, el.dataset.offCommand])")
+            if width <= 820:
+                pairs = [(None, value) for value in dict.fromkeys(off for _, off in pairs)]
+            off = [value for _, value in pairs]
             snapshot = {"ok": True, "max_iterations": 77}
             page.route("**/api/chat/capacity?*", lambda r: r.fulfill(json=snapshot))
             for index, command in enumerate(commands + off):
@@ -199,7 +210,10 @@ def test_capacity_commands_leave_the_draft_alone(harness: Harness, lang: str, wi
                     snapshot.update(preset="unrestricted" if command == "/unrestricted off" else "long",
                                     long_active=True, plan_active=True, yolo_active=True)
                     page.evaluate("() => KazmaChat.refreshCapacity()")
-                    page.locator(f'#active-modes [data-cap="{command}"]').wait_for()
+                    source = pairs[index - len(commands)][0]
+                    target = (f'#active-modes [data-cap="{command}"]' if source is None
+                              else f'.capacity-pill[data-cap="{source}"][aria-pressed=true]')
+                    page.locator(target).wait_for()
                 field.fill(draft)
                 with page.expect_request("**/api/chat/upload"):
                     page.locator("#file-input").set_input_files([
@@ -218,8 +232,7 @@ def test_capacity_commands_leave_the_draft_alone(harness: Harness, lang: str, wi
                 with page.expect_response("**/api/chat/stream", timeout=5000):
                     if width <= 820 and not chip:
                         page.locator("#chat-add").click()
-                    scope = "#active-modes " if chip else ""
-                    page.locator(f'{scope}[data-cap="{command}"]').click()
+                    page.locator(target if chip else f'[data-cap="{command}"]').click()
                 assert len(sent) == 1
                 body = sent.pop()
                 assert body["message"] == command
