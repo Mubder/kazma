@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from kazma_core.background import spawn_background
+from kazma_core.bounded_cancel import cancel_and_wait
 from kazma_core.swarm import (
     SwarmConfig,
     SwarmTask,
@@ -591,53 +593,51 @@ async def test_dispatch_timeout_zero_means_no_deadline_not_error(empty_config):
 
 
 @pytest.mark.asyncio
-async def test_cancelled_dispatch_releases_worker_busy(empty_config):
-    """A cancelled dispatch (cancel_task / pattern-level wait_for timeout)
-    used to leave worker.busy=True forever — busy is only reset by
-    mark_completed(), which the BaseException handler never called."""
+async def test_cancelled_dispatch_releases_worker_busy(empty_config, monkeypatch):
+    """Caller cancellation releases a running worker without counting a failure."""
     from kazma_core.swarm.engine import SwarmEngine
 
     engine = SwarmEngine(empty_config)
     engine.add_worker(WorkerConfig(name="alpha", type="in_process"))
     worker = engine.get_worker("alpha")
+    assert worker is not None
 
-    release = asyncio.Event()
+    entered = asyncio.Event()
 
     async def slow_dispatch(task: str, context: str = "") -> dict[str, str | None]:
-        await release.wait()
-        return {"worker": "alpha", "status": "success", "output": "late", "error": None}
+        entered.set()
+        await asyncio.Event().wait()  # Only cancellation can end this dispatch.
+        raise AssertionError("dispatch returned without cancellation")
 
-    worker.dispatch = slow_dispatch  # type: ignore[assignment,union-attr]
+    monkeypatch.setattr(worker, "dispatch", slow_dispatch)
 
-    outer = asyncio.create_task(
-        engine.dispatch(SwarmTask(prompt="cancel me", workers=["alpha"], timeout=0))
+    # The breaker is released in a thread. A closed breaker can have no
+    # probe in flight even before that thread starts.
+    breaker = await asyncio.to_thread(engine.get_circuit_breaker, "alpha")
+    release_probe = breaker.release_probe
+    released = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def notify_release():
+        release_probe()
+        loop.call_soon_threadsafe(released.set)
+
+    monkeypatch.setattr(breaker, "release_probe", notify_release)
+    outer = spawn_background(
+        engine.dispatch(SwarmTask(prompt="cancel me", workers=["alpha"], timeout=0)),
+        name="test-cancel-dispatch",
     )
-    await asyncio.sleep(0.05)  # let the dispatch reach the worker await
-    assert worker.busy is True
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        assert worker.busy is True
+        assert worker.in_flight == 1
+    finally:
+        assert await cancel_and_wait(outer, what="test dispatch")
 
-    outer.cancel()
-    # The caller's cancellation stops the work, records the ending, and is
-    # then raised to the caller (Swarm audit SW-E02/SW-E04: it used to be
-    # swallowed as a "Cancelled by user" result, so a caller's own deadline
-    # never raised).
     with pytest.raises(asyncio.CancelledError):
         await outer
-    # Released only after the stop landed. Released in the same tick as the
-    # cancel, the worker finished first on Python 3.11 (its wait_for hands
-    # back a result that is ready when the cancel arrives; 3.12 cancels) and
-    # the task was rightly recorded "success": a race, not this test's
-    # subject (CI on 3.11, 2026-11-09).
-    release.set()
-    result = engine.list_tasks()[0].result
-
-    assert result.status == "cancelled"
-    # Busy flag is released on the cancellation path...
+    assert engine.list_tasks()[0].result.status == "cancelled"
     assert worker.busy is False
-    # ...and a stop the caller asked for is not the worker's failure (Swarm
-    # audit SW-E11: it used to count against the breaker). The breaker's
-    # release runs in a thread (SW-E07): wait for it to a deadline.
-    breaker = engine.get_circuit_breaker("alpha")
-    deadline = asyncio.get_running_loop().time() + 5
-    while breaker._probe_in_flight and asyncio.get_running_loop().time() < deadline:
-        await asyncio.sleep(0.02)
+    assert worker.in_flight == 0
+    await asyncio.wait_for(released.wait(), 5)
     assert breaker.consecutive_failures == 0

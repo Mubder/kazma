@@ -37,6 +37,8 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from kazma_core.background import spawn_background
+from kazma_core.bounded_cancel import cancel_and_wait
 from kazma_core.llm_provider import LLMResponse, ToolCall
 from kazma_core.swarm.autoscaler import AutoScaler, WorkerTemplate
 from kazma_core.swarm.config import SwarmConfig, WorkerConfig
@@ -475,6 +477,10 @@ class _Planned(SwarmWorker):
 
     plan: dict[str, str] = {}
 
+    def __init__(self, name: str):
+        super().__init__(name)
+        self.entered = asyncio.Event()
+
     async def start(self) -> None:
         pass
 
@@ -482,6 +488,7 @@ class _Planned(SwarmWorker):
         pass
 
     async def dispatch(self, task, context=""):
+        self.entered.set()
         step = self.plan.get(self.name, "ok")
         if step == "fail":
             return {"worker": self.name, "status": "error", "output": "", "error": "failed"}
@@ -507,13 +514,21 @@ async def _end(engine: SwarmEngine, ending: str) -> None:
     if ending != "target_cancelled":
         await engine.dispatch(task)
         return
-    run = asyncio.create_task(engine.dispatch(task))
-    for _ in range(200):
-        if engine.get_worker("b").in_flight:
-            break
-        await asyncio.sleep(0.01)
-    assert await engine.cancel_task(task.id)
-    await asyncio.wait_for(run, 15)
+    target = engine.get_worker("b")
+    assert isinstance(target, _Planned)
+    run = spawn_background(engine.dispatch(task), name="test-cancel-handoff")
+    try:
+        await asyncio.wait_for(target.entered.wait(), 5)
+        assert target.busy is True
+        assert target.in_flight == 1
+        assert await engine.cancel_task(task.id)
+        result = await asyncio.wait_for(run, 15)
+        assert result.status == "cancelled"
+        assert target.busy is False
+        assert target.in_flight == 0
+    finally:
+        if not run.done():
+            assert await cancel_and_wait(run, what="test handoff")
 
 
 def _planned_engine(monkeypatch, tmp_path: Path, ending: str) -> SwarmEngine:
