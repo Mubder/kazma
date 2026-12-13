@@ -3445,6 +3445,9 @@ textarea {
 /* The composer around it shows the focus (.input-wrapper:focus-within:
    the accent border and ring); a second outline inside it is noise. */
 .input-wrapper .chat-input:focus-visible { outline: none; }
+/* An empty dir=auto textarea defaults to LTR even for an Arabic prompt.
+   Once there is a draft, syncInputBidi and the text determine its direction. */
+#chat-input:placeholder-shown { direction: inherit; }
 .chat-input::placeholder {
   color: var(--text-muted);
   -webkit-text-fill-color: var(--text-muted);

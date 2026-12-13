@@ -317,7 +317,6 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                     page.screenshot(path=str(_SHOTS / f"sheet-{width}-{lang}-{theme}.png"))
                 page.go_back()
                 page.wait_for_function("() => document.activeElement.id === 'model-picker-btn'")
-                field = page.locator("#chat-input")
                 idle_width = field.bounding_box()["width"]
                 # Single-line drafts and a longer budget must not displace the controls.
                 dock = page.locator(".composer-dock")
@@ -328,6 +327,14 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                     return [Math.round(r.x), Math.round(r.y), Math.round(r.height)];
                 })"""
                 before = dock.evaluate(positions)
+                if width in (390, 1280):
+                    # The empty prompt follows the UI, then typed words set their own direction.
+                    for sample, direction in (("مثال", "rtl"), ("Example", "ltr")):
+                        field.fill(sample)
+                        assert field.evaluate("el => getComputedStyle(el).direction") == direction
+                    field.fill("")
+                    expected = "rtl" if lang == "ar" else "ltr"
+                    assert field.evaluate("el => getComputedStyle(el, '::placeholder').direction") == expected
                 field.fill("١٢٣ Test")
                 if not phone:
                     assert field.bounding_box()["width"] > idle_width
