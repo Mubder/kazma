@@ -93,7 +93,7 @@ def _open(p, harness: Harness, lang: str, viewport: dict):
     pg.on("pageerror", lambda e: errors.append(str(e)))
     pg.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
     open_pages(pg)
-    pg.locator("a.nav-link[href='/memory']").first.click(force=True)
+    pg.locator("a.nav-link[href='/memory']").first.click()
     pg.wait_for_function("location.pathname === '/memory'", timeout=15000)
     return context, pg, errors
 
@@ -172,7 +172,7 @@ def test_a_map_the_server_could_not_read_is_not_an_empty_memory(harness: Harness
             pg = context.new_page()
             pg.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
             open_pages(pg)
-            pg.locator("a.nav-link[href='/memory']").first.click(force=True)
+            pg.locator("a.nav-link[href='/memory']").first.click()
             pg.wait_for_function("location.pathname === '/memory'", timeout=15000)
             pg.locator("#v2g-failed").wait_for(state="visible", timeout=20000)
             assert pg.locator("#v2g-empty").is_hidden()  # never shown
