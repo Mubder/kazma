@@ -188,6 +188,9 @@ _NOT_A_COUNT = frozenset({
     "scanner", "shown", "size", "source", "start", "target", "tool", "user", "v", "when", "x", "y",
     # The copies still on their way, named ("the Postgres dump and the WAL archive"): never a count.
     "what",
+    # How to check a step whose outcome is unknown, a whole sentence
+    # ("{check} أجب بـ: ...", task.effect_uncertain; unknown_outcome.check_line): never a count.
+    "check",
 })
 
 

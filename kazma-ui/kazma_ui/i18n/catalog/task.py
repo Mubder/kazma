@@ -11,14 +11,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Paused: waiting for your approval.",
         "ar": "توقفت المهمة: بانتظار موافقتك.",
     },
+    # A long task's step whose receipt never closed, found after a restart:
+    # {check} is how to check it (agent/unknown_outcome.check_line).
     "task.effect_uncertain": {
         "en": (
             "The outcome of {label} is unknown (interrupted before confirmation), "
-            "so I did not retry it automatically. Reply: retry, mark done, or skip."
+            "so I did not retry it automatically. {check} Reply: retry, mark done, or skip."
         ),
         "ar": (
             "نتيجة الأداة ({label}) غير مؤكدة (توقفت قبل التأكيد)، لذلك لم أعد تنفيذها تلقائياً. "
-            "أجب بـ: أعد المحاولة، أو تم، أو تخطى."
+            "{check} أجب بـ: أعد المحاولة، أو تم، أو تخطى."
         ),
     },
     # A step whose effect is unknown ends its turn on one plain answer
@@ -100,6 +102,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "task.unknown_outcome.check.other": {
         "en": "To check, look yourself at what it would have changed.",
         "ar": "للتحقق، انظر بنفسك إلى ما كان سيغيّره.",
+    },
+    # How to check, with the step named first: an answer that does not name
+    # it (a call whose chat went away after it started, runs.gate_fate.cut).
+    "task.unknown_outcome.check_step": {
+        "en": "The call was {tool}{target}. {check}",
+        "ar": "كان الإجراء {tool}{target}. {check}",
     },
     "task.unknown_outcome.ask_again": {
         "en": "If it did not happen and you still want it, ask me again.",

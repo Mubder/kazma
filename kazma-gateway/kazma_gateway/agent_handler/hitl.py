@@ -85,9 +85,14 @@ def _decided_card_message(gate: Any, lang: str) -> str | None:
     if fate:
         # Its chat went away (chat_runs_end): what became of the call, per
         # decision -- an approval whose call never ran is never "applied".
-        # The fate's words are the gate row's own (runs.gate_fate.<fate>).
+        # The fate's words are the gate row's own (runs.text.gate_fate_word):
+        # a call that may have run is named, with how to check it.
+        from kazma_core.agent.unknown_outcome import step_target
+        from kazma_core.runs.text import gate_fate_word
+
+        target = step_target(gate.tool, getattr(gate, "args_json", "") or "{}")
         return say_key("gateway.hitl.late_chat_gone", lang, when=when,
-                       fate=lambda each: word(f"runs.gate_fate.{fate}", each))
+                       fate=lambda each: gate_fate_word(fate, each, gate.tool, target))
     if expired_unanswered(gate.actor):
         return say_key("gateway.hitl.late_expired", lang, when=when, tool=tool)
     decision = (gate.decision or "").lower()

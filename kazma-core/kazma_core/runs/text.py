@@ -15,7 +15,7 @@ from typing import Any
 from kazma_core.runs.contract import ACTIVE_STATES, Run, RunState, Verdict
 from kazma_core.runs.kinds import KINDS
 
-__all__ = ["ago", "attention", "describe_run", "ended_word", "format_listing", "state_word"]
+__all__ = ["ago", "attention", "describe_run", "ended_word", "format_listing", "gate_fate_word", "state_word"]
 
 _STATE: dict[str, tuple[str, str]] = {
     RunState.QUEUED: ("Queued", "في الانتظار"),
@@ -97,11 +97,31 @@ def action_word(action: str, lang: str = "en") -> str:
     return _w(_ACTION.get(action, (action, action)), lang)
 
 
-def ended_word(reason: str, lang: str = "en", gate: str = "") -> str:
+def gate_fate_word(fate: str, lang: str = "en", tool: str = "", target: str = "") -> str:
+    """What became of an approval whose chat went away (*fate*,
+    ``hitl_gates.CHAT_GONE_FATES``), in *lang*, from the UI's catalog
+    (``runs.gate_fate.<fate>``): the one wording of every reader -- Running
+    work, the gate's own record, a chat app's late press. A call that had
+    started (``cut``: whether it ran is not known) is named, *tool* on
+    *target* (``unknown_outcome.step_target``), with how to check it
+    (``unknown_outcome.step_check``; it said neither, 2026-12). No closing
+    stop: a reader's sentence ends it."""
+    from kazma_ui.i18n import t
+
+    said = t(f"runs.gate_fate.{fate}", lang)
+    if fate != "cut":
+        return said
+    from kazma_core.agent.unknown_outcome import step_check
+
+    return f"{said}. {step_check(tool, target, lang).rstrip('.')}"
+
+
+def ended_word(reason: str, lang: str = "en", gate: str = "", tool: str = "", target: str = "") -> str:
     """Why a run ended (its ``ended_reason``) and what became of the
-    approval it waited on (its ``ended_gate``), in *lang*, from the UI's
-    catalog (``runs.ended.<reason>``, ``runs.gate_fate.<gate>``); the codes
-    themselves where the catalog is not installed (codes a page can word)."""
+    approval it waited on (its ``ended_gate``, on *tool* and *target*:
+    :func:`gate_fate_word`), in *lang*, from the UI's catalog
+    (``runs.ended.<reason>``); the codes themselves where the catalog is
+    not installed (codes a page can word)."""
     if not reason:
         return ""
     try:
@@ -111,7 +131,7 @@ def ended_word(reason: str, lang: str = "en", gate: str = "") -> str:
     said = t(f"runs.ended.{reason}", lang)
     if not gate:
         return said
-    return f"{said}{'؛' if lang == 'ar' else ';'} {t(f'runs.gate_fate.{gate}', lang)}"
+    return f"{said}{'؛' if lang == 'ar' else ';'} {gate_fate_word(gate, lang, tool, target)}"
 
 
 def attention(run: Run) -> bool:
@@ -133,7 +153,7 @@ def _line(run: Run, now: float, lang: str) -> str:
         parts.append(run.detail)
     elif run.ended_reason and run.state not in ACTIVE_STATES:
         # What ended it from outside: "The chat was deleted".
-        parts.append(ended_word(run.ended_reason, lang, run.ended_gate))
+        parts.append(ended_word(run.ended_reason, lang, run.ended_gate, run.ended_tool, run.ended_target))
     elif run.progress_note and run.state in ACTIVE_STATES:
         parts.append(run.progress_note)
     if run.handled:

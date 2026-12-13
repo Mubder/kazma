@@ -16,6 +16,9 @@
 - "What is the order of my trips to Rome and Paris?", "شنو ترتيب رحلاتي لروما وباريس؟" and "ما هو ترتيب ...؟" are now read as a question about events' order, as "in what order" already was: each event's memory is found and shown oldest first. "In which order" and "the order in which" are read too. "The order of the day", "وش ترتيب الحفلة؟" (the party's plan) and a team's place in a league are not.
 - In Arabic, the events such a question names are told apart at "و" (and), as English tells them apart at "and".
 - Measured: on the dev set only the two such questions' memories changed, and the score held at 140 of 200 (gemini-2.5-flash-lite); on the Arabic parallel set one more MSA question finds its answer (MSA 78.5 -> 79.0 %), English and Gulf unchanged, none lost.
+## A step cut part-way says how to check it (2026-12-12)
+
+- When a restart cuts a long task's step, or a chat is deleted while an approved call is running, Kazma now names the step and says how to check whether it happened (the file, the message, the command), in English and Arabic.
 
 ## Wide tables scroll inside their card on a phone (2026-12-12)
 
