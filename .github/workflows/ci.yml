@@ -105,6 +105,12 @@ jobs:
           only-groups: lint
       - name: Run Ruff (blocking rules, GATE)
         run: ruff check kazma-core/kazma_core/ kazma-gateway/kazma_gateway/ kazma-ui/kazma_ui/ kazma-cli/kazma_cli/ kazma-tui/kazma_tui/ kazma-skills/kazma_skills/ tests scripts --select E9,F63,F7,F82,F841,B033,F601,B039,RUF006,PLE2502
+      - name: Check all workflows with actionlint
+        env:
+          GOBIN: ${{ runner.temp }}
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca # v1.7.12
+          "$GOBIN/actionlint"
 
   shipped-install:
     name: Shipped wheel and locked dependencies
@@ -206,13 +212,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libreoffice-writer fonts-noto-core fontconfig \
             tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng ripgrep
-          if ! fc-list | grep -qi "naskh"; then
+          fonts=$(fc-list)
+          if ! grep -qi "naskh" <<< "$fonts"; then
             echo "::error::Noto Naskh Arabic is missing — tests/test_docx_rtl_visual.py would skip silently."
-            fc-list | grep -i noto | head -20
+            grep -im 20 noto <<< "$fonts"
             exit 1
           fi
           echo "Noto Naskh Arabic present:"
-          fc-list | grep -i naskh | head -3
+          grep -im 3 naskh <<< "$fonts"
       - name: Keep the runner from being ended under memory pressure
         # Five Tests runs on 2026-11-22/23 were ended from outside 30-39
         # minutes in ("received a shutdown signal" / "lost communication").
@@ -655,7 +662,7 @@ jobs:
         run: |
           docker run -d --name kazma-drill-pg -e POSTGRES_USER=kazma -e POSTGRES_PASSWORD=kazma \
             -e POSTGRES_DB=kazma_drill -p 5433:5432 postgres:18
-          for i in $(seq 1 30); do docker exec kazma-drill-pg pg_isready -U kazma && break; sleep 2; done
+          for _ in $(seq 1 30); do docker exec kazma-drill-pg pg_isready -U kazma && break; sleep 2; done
       - name: Backup and restore drills (GATE, no skips)
         run: |
           set -o pipefail
@@ -1169,7 +1176,7 @@ jobs:
         run: ./setup.sh --mode express -y -- --without meaning_search --without neural_ocr --no-browser
       - name: Express install (Windows)
         if: runner.os == 'Windows'
-        shell: cmd
+        shell: pwsh
         # No virtualization on a hosted Windows runner: the container parts
         # (Kazma's own engine in WSL) cannot run there, and are left out.
         run: >-

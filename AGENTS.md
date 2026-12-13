@@ -34,7 +34,7 @@ New subjects get a numbered file and a short index entry. Keep the core within 3
 Claude, Codex, Gemini/Antigravity, Cursor and Grok need explicit human approval this turn to change AGENTS.md, docs/agents/, .pre-commit-config.yaml, .git/hooks/, scripts/prepush.py, .github/workflows/ or agent configs.
 Write each rule in its governing section in ≤25 words plus the enforcing gate or code path. Omit history and status.
 Keep mechanical checks in tools and explain failures there.
-Report measured seconds and tier for each new gate or hook. Work exceeding 10 seconds at commit or 90 before handoff belongs in CI.
+Report measured seconds and tier for each new gate or hook. Put slower checks in the deep check or CI (testing-2).
 Merge or remove as many rule lines as you add unless the owner approves growth.
 
 ## Rules that hold for every task
@@ -116,7 +116,7 @@ come from `kazma_core.paths` (§37, §38).
 | a periodic job | `_MAINTENANCE_SWEEPS` or a scheduler started at boot, with its cadence case (§15 A-B) |
 | a kind of running work | `runs/kinds.py` (§52) |
 | a system note per turn | `turn_notes.py` (§43) |
-| a dependency or CI tool | an extra or group in `uv.lock`, pinned (§50, §68) |
+| a dependency or CI tool | Python extras or groups in `uv.lock` (§50, §68), Go installs by full commit SHA (`tests/test_installs_pinned_by_hash.py`) |
 | a documentation page | `docs/website-pages.json` and `docs/sidebars.js` (key-references) |
 | a memory sweep | `sweep_cursors.SWEEPS` (§15 M) |
 | a route, command or loop | `spaces/features.py`, `TOOL_ROUTE_DOORS`/`NOT_A_TOOL_DOOR`, `TOKEN_MAY_ASK_IN_SPACE`, `MEMBER_INSTALL_ROUTES` (§70) |
@@ -129,12 +129,11 @@ come from `kazma_core.paths` (§37, §38).
 
 <!-- piece: test-commands -->
 - **Edit loop** — `python scripts/wt_pytest.py <test_file>` in any checkout.
-- **Tier 1 · every commit (<10 s)** — staged Ruff, JS parsing and `agents_md.py check`.
-- **Tier 2 · before handoff or branch push (~60–90 s)** — `python scripts/prepush.py`
-  runs affected tests and Ruff lock-free across worktrees. Also apply the path table in
-  `docs/agents/testing-2-full-suite.md`. Push-disabled lab builders stop here.
-- **Tier 3 · merge gate** — the integrator pushes a branch and opens a PR to `main`.
-  Merge only after required GitHub CI passes. Agents must never push directly to `main`.
+- **Tier 1 · every commit (≤10 s)** — run pre-commit hooks (`.pre-commit-config.yaml`).
+- **Tier 2 · handoff (≤90 s)** — run `python scripts/prepush.py` and apply the path checks in `docs/agents/testing-2-full-suite.md`.
+- **Tier 3 · deep check** — before pushing a PR branch, run `python scripts/prepush.py --only linux`. For UI changes include browser files selected by `pr_plan`.
+- A sandboxed agent's run never replaces the deep check (`scripts/prepush.py`).
+- **Merge gate** — wait for required GitHub CI checks. Never push directly to `main` (`.github/workflows/ci.yml`).
 <!-- /piece -->
 - A test never touches an install's data, the network, a real provider, the
   real embedder or the running Kazma; stub them (testing-1). Never mark or

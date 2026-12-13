@@ -72,10 +72,12 @@ jobs:
           SHA=$(git rev-parse --short=7 HEAD)
           FULL="${BASE}+g${SHA}"
           TAG="v${BASE}"
-          echo "base=${BASE}" >> "$GITHUB_OUTPUT"
-          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
-          echo "full=${FULL}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          {
+            echo "base=${BASE}"
+            echo "sha=${SHA}"
+            echo "full=${FULL}"
+            echo "tag=${TAG}"
+          } >> "$GITHUB_OUTPUT"
           echo "Resolved display version: ${FULL} (tag ${TAG})"
 
       - name: Configure git identity
