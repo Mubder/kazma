@@ -532,6 +532,7 @@ def test_refresh_and_daily_verification_use_one_snapshot(tmp_path, monkeypatch, 
                     "commit", "-qm", "fixture")
 
     commit()
+    assert refresh.refreshed_days_ago() is None  # no commit has refreshed the figures yet
     untracked = fragment.with_name("untouched.md")
     untracked.write_text("draft", encoding="utf-8")
     fresh = tmp_path / "fresh.md"
@@ -546,6 +547,7 @@ def test_refresh_and_daily_verification_use_one_snapshot(tmp_path, monkeypatch, 
     assert generator.METRICS_FILE.read_text(encoding="utf-8") == fresh.read_text(encoding="utf-8")
     untracked.unlink()
     commit()
+    assert 0 <= refresh.refreshed_days_ago() < 1
     assert refresh.main(verify) == 0
     source.write_text("# new inputs\n", encoding="utf-8")
     assert refresh.main(verify) == 1
@@ -557,3 +559,23 @@ def test_refresh_and_daily_verification_use_one_snapshot(tmp_path, monkeypatch, 
     generator.README_FILE.write_text(_readme(tests="1"), encoding="utf-8")
     assert refresh.main(verify) == 1
     assert "disagrees" in capsys.readouterr().err
+
+
+def test_daily_verification_is_a_note_until_the_refresh_is_due(tmp_path, monkeypatch, capsys):
+    from scripts import refresh_repository as refresh
+
+    def waiting(fresh):
+        raise ValueError("Changelog fragments are waiting\nREADME tests is out of date")
+
+    monkeypatch.setattr(refresh, "verify", waiting)
+    check = ["--verify", str(tmp_path / "fresh.md"), "--grace-days", "4"]
+    monkeypatch.setattr(refresh, "refreshed_days_ago", lambda: 1.5)
+    assert refresh.main(check) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("::notice title=Repository refresh due::Changelog fragments are waiting%0AREADME")
+    assert "1.5 days ago" in out and "within 4 days" in out
+    # Controls: past the window, no refresh on record, and no window at all each fail.
+    for age, argv in ((4.5, check), (None, check), (0.1, check[:2])):
+        monkeypatch.setattr(refresh, "refreshed_days_ago", lambda age=age: age)
+        assert refresh.main(argv) == 1, (age, argv)
+        assert "python scripts/refresh_repository.py" in capsys.readouterr().err

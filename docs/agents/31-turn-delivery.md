@@ -27,7 +27,7 @@
 - Keep one persistent block per turn with integrated header, chronological narration and tools, thinking and one final answer. Preserve approval authority (`docs/plans/UNIFIED_TURN_BLOCK.md`, `tests/test_turn_render_boundary.py`).
 - Update delivery and gate contracts with protocol extensions. Verify release claims against phase evidence including limitations in `docs/plans/UNIFIED_TURN_BLOCK_PHASE5.md` (`tests/e2e/test_unified_turn_app_graph.py`).
 - Require lifecycle and all required checks before merge. Fix red main immediately and retain deletion/force-push protection (`KazmaLatestRule`, `docs/docs/ops/branch-protection.md`).
-- Refresh metrics via `scripts/generate_metrics.py --write`. Synchronize `metrics.json` daily through one verified open site PR using `scripts/sync_site_metrics.py`.
+- Compile changelog fragments and refresh metrics together in one refresh PR (`scripts/refresh_repository.py`). Synchronize `metrics.json` daily through one verified open site PR using `scripts/sync_site_metrics.py`.
 - Derive in-block status solely through pure `modules/turn_presentation.js`. Avoid page-level status or independently supplied phases (`tests/test_turn_render_boundary.py`).
 - Change disclosure only from gestures through `modules/turn_preferences.js`. Promote every keyed map when renaming live turns via `turn_view.js:promote`.
 - Keep one keyed gate region above the answer, preserving ask order across state changes. Count header and group using `turn_presentation.gateRows()`.

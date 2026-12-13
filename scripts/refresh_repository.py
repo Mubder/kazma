@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import tomllib
 from datetime import date
 from pathlib import Path
@@ -181,6 +182,25 @@ def verify(fresh: Path) -> None:
         raise ValueError("\n".join(problems))
 
 
+def refreshed_days_ago() -> float | None:
+    """Days since a commit last refreshed the published figures; None if none did."""
+    stamp = git("log", "-1", "--format=%ct", "--", metrics.COLLECTION_RECEIPT).strip()
+    return (time.time() - int(stamp)) / 86400 if stamp else None
+
+
+def verify_with_grace(fresh: Path, grace_days: float) -> None:
+    """A refresh is due, not urgent, until the last one is *grace_days* old."""
+    try:
+        verify(fresh)
+    except ValueError as exc:
+        age = refreshed_days_ago() if grace_days > 0 else None
+        if age is None or age > grace_days:
+            raise
+        note = str(exc).replace("\n", "%0A")
+        print(f"::notice title=Repository refresh due::{note}%0ALast refresh {age:.1f} days ago. "
+              f"Run {COMMAND} on a branch from main within {grace_days:g} days.")
+
+
 def refresh() -> None:
     pending = fragments_at("HEAD")
     log = ROOT / LOG
@@ -211,12 +231,14 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check-pr", nargs=2, metavar=("BASE", "HEAD"))
     mode.add_argument("--verify", type=Path, metavar="FRESH_METRICS_MD")
+    parser.add_argument("--grace-days", type=float, default=0,
+                        help="with --verify: only a note until the last refresh is this many days old")
     args = parser.parse_args(argv)
     try:
         if args.check_pr:
             check_pr(*args.check_pr)
         elif args.verify:
-            verify(args.verify)
+            verify_with_grace(args.verify, args.grace_days)
         else:
             refresh()
     except (ValueError, KeyError, IndexError, TypeError, OSError, subprocess.CalledProcessError) as exc:
