@@ -113,9 +113,11 @@
   - *Follow-ups* (`memory/question_shape.py`): the supervisor searches a
     follow-up with the user's message before it (`standalone_query`); a
     stored follow-up is joined to its turn's line (`_with_neighbours`:
-    nothing copied, so a forgotten turn leaves its neighbour's line; never
-    in a shared space). The chat's own turns the model reads are left out
-    (`turns_in_context`, `_not_in_context`).
+    nothing copied, so a forgotten turn leaves its neighbour's line). In a
+    shared space each part shows its author, and a question ending "?"/"؟"
+    joins another member's answer within five minutes (`_answered`; gate
+    `tests/test_recall_shared_neighbours.py`). The chat's own turns the
+    model reads are left out (`turns_in_context`, `_not_in_context`).
   - *Lists*: a request for every memory (`asks_for_all`) gets up to
     `limits.LIST_LIMIT` of each, compact, twice the gap, and a rule naming
     `memory_list` (`memory/memory_list.py`, read tier, fenced, the caller's

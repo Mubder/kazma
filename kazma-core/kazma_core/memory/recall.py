@@ -54,6 +54,7 @@ from kazma_core.memory.episode_text import (
     more_note,
 )
 from kazma_core.memory.limits import (
+    ANSWER_WITHIN_S,
     KEYWORD_HIT_CHARS,
     LIST_LIMIT,
     ORDER_LIMIT,
@@ -530,17 +531,28 @@ def _roomy(hit: RecallHit) -> bool:
     (``strength`` weak) keeps the fixed bounds, so the block grows only where
     recall is fairly sure it holds the answer and an ordinary turn whose
     memories are loosely related stays as small as before (the W1a review).
-    Follow-ups joined to their turn and another member's turn of both sides
-    keep the line recall made. One side alone -- the asker's, another
-    member's under their name (finding 23), Kazma's, or a bare one -- gets
-    room by rank, labelled as recall labelled it (:func:`_kept_who`)."""
-    from kazma_core.memory.episode_text import is_two_sided, users_line
-
+    Follow-ups joined to their turn keep the line recall made. Every other
+    line -- the asker's, another member's under their name (finding 23;
+    both sides too since 2026-12, step 7 of the recall build), Kazma's, or a
+    bare one -- gets room by rank, labelled as recall labelled it
+    (:func:`_labelled_again`)."""
     meta = hit.metadata or {}
     if meta.get("joined") or meta.get("strength") == "weak":
         return False
-    shown = str(meta.get("display") or "")
-    return users_line(shown) or not is_two_sided(shown)
+    return _labelled_again(hit)
+
+
+def _labelled_again(hit: RecallHit) -> bool:
+    """Whether room by rank can label *hit*'s line as recall did: the
+    asker's "User:" line, a one-sided or bare one, or one whose labels recall
+    kept (``who``, :func:`_kept_who`) -- another member's turn of both sides
+    under their name. A two-sided line under another name with no labels
+    kept keeps the line recall made: shown again it would read as the
+    asker's."""
+    from kazma_core.memory.episode_text import is_two_sided, users_line
+
+    shown = str((hit.metadata or {}).get("display") or "")
+    return users_line(shown) or not is_two_sided(shown) or _kept_who(hit) is not None
 
 
 def _gathered(hit: RecallHit, result: RecallResult) -> bool:
@@ -552,15 +564,13 @@ def _gathered(hit: RecallHit, result: RecallResult) -> bool:
     the passage that brought it, at the least room
     (``limits.RECALL_OTHER_LEAST``): it shows the instance and the block
     does not grow (W4: such lines cut from their start answered no better).
-    The rest as :func:`_roomy`: follow-ups joined to their turn, and another
-    member's turn of both sides, keep the line recall made."""
-    from kazma_core.memory.episode_text import is_two_sided, users_line
-
+    The rest as :func:`_roomy`: follow-ups joined to their turn keep the
+    line recall made, and every other line is labelled again as recall
+    labelled it (:func:`_labelled_again`)."""
     meta = hit.metadata or {}
     if not result.gathering or meta.get("joined") or meta.get("strength") != "weak":
         return False
-    shown = str(meta.get("display") or "")
-    return users_line(shown) or not is_two_sided(shown)
+    return _labelled_again(hit)
 
 
 def _kept_who(hit: RecallHit) -> tuple[str, str] | None:
@@ -3172,16 +3182,21 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
     forgotten is gone from its neighbour's line too. ``metadata["joined"]``
     names the turns joined; the ids they are read by are on the line.
 
-    Not in a shared space (Spaces S1-11): a joined turn may be another
-    member's, and the line showed it as "User:" (the asker's). Each joined
-    part is now made under its own author (``_who``, finding 23), so that
-    reason is gone; joining there changes which lines a group's block holds,
-    and waits for its own measure."""
-    if not hits or _ENTRY_NAMES.get():
+    In a shared space too (2026-12, step 7 of the recall build): a member's
+    follow-up goes on from another member's turn as often as from their own.
+    Each joined part is made under its own author (``_who``, finding 23):
+    another member's under their name, the asker's as "User:". The turns
+    beside are read in the space recall reads (``narrowed_to``), never in
+    another. There, a member's question is also shown with another member's
+    answer, and an answer with its question (:func:`_answered`): "Where did
+    we put the passports?" -> then: "In the top drawer." A personal space,
+    and any space with Spaces off, joins by the follow-up rule alone."""
+    if not hits:
         return hits
     from kazma_core.memory.question_shape import is_follow_up
     from kazma_core.memory.tenant_view import narrowed_to
 
+    shared = _SHOWN_AUTHOR.get() is not None
     only = narrowed_to(tenant_id)
     ids = [h.id for h in hits if h.id]
     marks = ",".join("?" for _ in ids)
@@ -3203,8 +3218,8 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
         for chunk in _or_chunks(wanted):
             spans = " OR ".join("(session_id = ? AND turn_number BETWEEN ? AND ?)" for _ in chunk)
             for r in conn.execute(
-                f"SELECT id, turn_number, user_text, assistant_text, summary_text, metadata_json, session_id "  # nosec B608 - '?' placeholders only
-                f"FROM episodes WHERE ({spans}) AND tier IN ({tiers}) "
+                f"SELECT id, turn_number, user_text, assistant_text, summary_text, metadata_json, session_id, "  # nosec B608 - '?' placeholders only
+                f"created_at FROM episodes WHERE ({spans}) AND tier IN ({tiers}) "
                 "AND (? IS NULL OR tenant_id = ?) ORDER BY turn_number",
                 (*(p for session, turn in chunk for p in (session, turn - 1, turn + _FOLLOWERS_PER_TURN)),
                  *RECALLABLE_TIERS, only, only),
@@ -3217,10 +3232,16 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
             session, turn, user_text = lead
             by_turn = {t: r for t, r in (around.get(session) or {}).items()
                        if turn - 1 <= t <= turn + _FOLLOWERS_PER_TURN}
+            own = by_turn.get(turn)
             before = by_turn.get(turn - 1) if is_follow_up(user_text) else None
+            if before is None and shared and _answered(by_turn.get(turn - 1), own):
+                before = by_turn.get(turn - 1)  # the question this turn answers
             after = []
             for step in range(1, _FOLLOWERS_PER_TURN + 1):
                 row = by_turn.get(turn + step)
+                if row is not None and step == 1 and shared and _answered(own, row):
+                    after.append(row)  # another member's answer to this question
+                    continue
                 if row is None or not is_follow_up(row[2]):
                     break
                 after.append(row)
@@ -3247,6 +3268,30 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
         logger.warning("[recall] the turns beside the recalled turns could not be read", exc_info=True)
         _beside_unread()
         return hits
+
+
+def _answered(question: Any, answer: Any) -> bool:
+    """Whether *answer*, the turn after *question* in its chat, is another
+    member's answer to it (2026-12, step 7 of the recall build): the
+    question ends on "?" or "؟" (``question_shape.ends_in_question``), the
+    next turn has words of its own, both turns name their author and the
+    authors differ, and it was said within ``limits.ANSWER_WITHIN_S``. Rows
+    as :func:`_with_neighbours` reads them; a turn with no recorded author
+    answers nothing (who said it is not known)."""
+    from kazma_core.memory.episode_text import read_metadata
+    from kazma_core.memory.question_shape import ends_in_question
+
+    if question is None or answer is None or not ends_in_question(question[2]) or not str(answer[2] or "").strip():
+        return False
+    asker = str(read_metadata(question[5]).get("said_by") or "")
+    replier = str(read_metadata(answer[5]).get("said_by") or "")
+    if not asker or not replier or asker == replier:
+        return False
+    try:
+        gap = float(answer[7]) - float(question[7])
+    except (TypeError, ValueError):
+        return False
+    return 0.0 <= gap <= ANSWER_WITHIN_S
 
 
 def _beside_unread() -> None:
