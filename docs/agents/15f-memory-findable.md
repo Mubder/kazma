@@ -22,7 +22,8 @@
 
 **Display and reading**
 
-- Keep `RECALL_FOCUS_READ` characters per side plus remaining lengths in the asker's tenant (`_keep_sides`). Expand only strong, unjoined, own conversations with sides (`_roomy`).
+- Keep `RECALL_FOCUS_READ` characters per side plus remaining lengths in the asker's tenant (`_keep_sides`). Expand only strong conversations with sides; joined lines keep recall's line (`_roomy`).
+- Another member's two-sided turn takes room under the labels recall kept (`_labelled_again`, `tests/test_recall_room_by_rank.py`).
 - Give the lead 1,500 characters and others 500 via `recall._room_by_rank`. Center excerpts on greatest `query_terms.word_term` coverage.
 - Prefix distant excerpts with the opening sentence and ellipsis unless overlapping. Limit opening to 120 characters and half the allowance (`episode_text.display_at`).
 - Shrink others before the lead to their respective minima. Choose widest step retaining minimum-width counts per kind (`tests/test_recall_room_by_rank.py`).

@@ -183,7 +183,11 @@ related or not.
    searched together with your message before it, with no model involved.
    A stored turn that only goes on from the one before it is shown on that
    turn's line ("-> then: ..."), never on a line of its own: stored as
-   typed, its meaning says nothing of what it answers.
+   typed, its meaning says nothing of what it answers. In a shared space
+   the same holds whoever said each turn, each shown under its author's
+   name, and a member's question (ending in "?" or "؟") is shown with the
+   next turn when another member said it within five minutes: its answer
+   ("Where did we put the passports?" -> then: "In the top drawer.").
 8. **What the chat already shows.** The chat's own turns that the model
    reads in the conversation are not recalled into the block a second
    time; older turns of the chat that no longer fit are.
@@ -353,8 +357,8 @@ it, and a text past it keeps its start with a warning in the log.
   memory's first sentence is shown before it (a memory often names who or
   what it is about first). When the block's budget would leave a memory out, the
   others give way first (down to 250 characters each), then the best (down
-  to 500). A follow-up joined to its turn and another member's turn keep
-  their own line. When it leaves part out, the memory ends with how many
+  to 500). A memory with turns joined to it keeps its own line; another
+  member's turn is cut the same way, under their name. When it leaves part out, the memory ends with how many
   characters are not shown and `memory_read("<id>")`, in the memory's
   language. The
   `memory_search` tool and the Memory page's probe show up to 1,500
