@@ -1,207 +1,69 @@
 <!-- AGENTS.md, piece 12-time-travel. The index is in AGENTS.md; scripts/agents_md.py joins the pieces. -->
 ### 12. Time Travel Replay (`kazma-core/kazma_core/time_travel.py`)
 
-The time-travel subsystem saves the `SupervisorState` after supervisor
-iterations to `<data dir>/snapshots.db` (SQLite WAL). Hardened to the
-2026-10-13 audit (TT-01..TT-12, tracker
-`docs/plans/TIME_TRAVEL_INDUSTRIAL_HARDENING_GOAL.md`). Every restore, fork
-and approve test runs on the real graph and saver of `tests/_tt_graph.py`
-(the product SQLite saver; Postgres when a throwaway database is set).
+**A. Recorder wiring**
 
-**A. The recorder must be wired into ALL graph-build sites.**
-- `SnapshotRecorder` is created once per agent (`agent_runner.py` via
-  `create_recorder(config=...)`) and passed to `build_supervisor_graph(...,
-  snapshot_recorder=...)` at all 3 call sites: the run graph
-  (`_ensure_graph`), the streaming graph (`get_streaming_graph`), and
-  child graphs (`build_child_graph`); also the app.py post-startup recompile
-  and `kazma_core/cli/ask.py`. If any site omits the recorder, that path stops
-  capturing snapshots silently. The server registers it as the process's
-  recorder (`set_process_recorder`); the chat apps, the slash resolver and the
-  forget fan-out use `process_recorder()` (they each built their own).
+- Share one recorder per agent across run, streaming, child, startup rebuild and CLI graphs. Register `process_recorder()` for chat, slash and forget paths (`create_recorder`).
+- Use real graph and saver for restore, fork and approval tests (`tests/_tt_graph.py`).
 
-**B. One source of truth, one identity (TT-01).** The database only: no
-in-memory copy (it keyed `(thread_id, iteration)`, disagreed with SQLite and
-kept serving cleared steps). A step is addressed by its snapshot id;
-`iteration` restarts every turn and is a step number inside a turn. Rows carry
-`turn_key` (the turn's `created_at`), `turn_index` (user messages held, the
-memory turn number), `seq` (capture order), `message_count`, `nbytes`,
-`truncated`; an older file is backfilled from its own JSON at open. Restore,
-fork, detail and compare take the id on every surface (the chat apps accept
-its first 8+ characters, `resolve_ref`); listings group turns then steps
-(`replay_routes.group_steps`). Retention evicts by capture order.
+**B. Identity**
 
-**C. Capture (TT-06, TT-11).** `graph_builder._supervisor` calls
-`time_travel.capture_after_supervisor` (one function: the test graph runs the
-same path): off the loop, never failing the turn, thinned in a long turn
-(`_capture_due`: every step to 20, every 10th after, always the last), and
-stamping `snapshot_id` only when the durable write succeeded (`capture`
-returns None on failure; `kazma_time_travel_capture_total{result}`). The
-step's insert and its eviction are ONE write transaction
-(`SnapshotStore.enforce_bounds(record, insert=True)`, the only call
-`capture` makes): a crash or an error leaves the step stored with its
-eviction, or not at all, and None means nothing was stored. As two
-transactions (`save`, then `enforce_bounds`) a kill between them left the
-turn one step over its cap until its next capture (31 of 30, found by the
-TT-G3 soak, 2026-10-15); `save` alone is for seeding a store in tests.
-Gate: `tests/test_time_travel_capture_atomic.py` (a real child killed inside
-and after the transaction; the two transactions as the negative control; no
-product code writes a step any other way). Budgets
-are enforced in SQLite on every capture, oldest first: per step
-(`max_snapshot_bytes`, 2 MB: a larger state is stored cut with
-`_time_travel_truncated` and can be read, never restored or forked), per turn
-(`max_per_turn`, first and newest), per chat (`max_snapshots`,
-`max_thread_bytes`) and in total (`max_global_snapshots`, `max_total_bytes`).
-Read failures raise `SnapshotStoreError`: 503 `store_unavailable` on the
-routes, a plain sentence in the chats -- never "no steps saved".
-`maintain_snapshots` VACUUMs only when a quarter of the file and 8 MB are
-free, then truncates the WAL the VACUUM wrote through (`_truncate_wal`), and
-reports sizes as the file plus its WAL and shared memory (`_disk_bytes`):
-with the recorder's connection open the WAL kept the rewritten file's size,
-and the "reclaimed" it reported was not the disk's (found by the TT-G3 soak,
-2026-10-15). A prune that did not stick is an ops alert
-(`time_travel.prune_not_sticking`); the run has a firing-ledger signature.
-The long soak (TT-G3) is `scripts/time_travel_soak.py`: a restart per cycle
-on private stores, 2,000-iteration turns, every restore/fork/forget path,
-injected faults and kills, these budgets checked after every cycle
-(`tests/test_time_travel_soak_harness.py`, with planted violations). A soak
-reads a process's peak memory through `soak_report.peak_rss_bytes` (its own
-peak: `VmHWM` on Linux), never `ru_maxrss`, which on Linux keeps the parent's
-size from before the child's exec -- a cycle child of a 1 GiB pytest process
-read 1 GiB on Linux CI (2026-11-10; gate in `tests/test_soak_report.py`).
+- Use only data-directory SQLite WAL. Backfill turn key, turn index, sequence, message count, size and truncation from stored JSON (`SnapshotStore`).
+- Address snapshots by ID across surfaces. Accept chat prefixes of eight or more characters. Group by turn then iteration. Evict by capture order (`resolve_ref`).
 
-**D. Restore and fork are one service (`kazma_ui/thread_rewind.py`, TT-02,
-TT-04, TT-G1).** Every surface calls `rewind_thread` / `fork_thread`: the
-page's routes (the TUI uses them), the chat apps' `/replay <step>` and
-`/fork <step>` (`_handle_replay` / `_handle_fork` in gateway `graph.py`; the
-slash resolver answers `list`, `compare`, `clear` and returns None for a
-step). Under the thread's mutation lock a restore refuses 409 `turn_running`
-(a registered turn, or the lock held by another task) and 409
-`approval_pending` naming the cards (registry or live interrupt; decision
-D11: nothing is settled behind the human), writes a turn-boundary state
-(`turn_boundary_payload`: nothing pending, tool chains sanitized,
-`SCRATCHPAD_CLEAR` first, written `as_node="respond"` so `next == ()`), takes
-the later turns back from memory (`rewind_memory`, D2), from the transcript
-(`_transcript_cut`: the chat-store rows after the step, found from the end by
-the step's own time, then by what was said: the state of a trimmed or compacted
-chat holds its newest questions only; None where the place is not known: no row
-is cut, and every surface says so, `transcript_kept`; rows with no time -- a
-chat app's, a fork's -- whose words repeat may keep a turn too many, which is
-not said; gate
-`tests/test_rewind_transcript_cut.py`, the old cut as its control) and from Time Travel
-(the steps saved after it), bumps the thread's rewind generation, journals
-`thread_rewound` (every tab reloads; never replayed) and writes an audit row
-(`kazma_core/time_travel_audit.py`, `time_travel_audit.db`, refusals too). A
-fork records a chat app's owner first, off the loop (`record_thread_owner`
-returns False and logs WARNING; a failure refuses the fork), writes the
-boundary state under the new id, and saves a projected chat row (questions
-and answers only, each question naming its author: `_fork_rows`, below) with
-a catalog title (`replay.fork_title`). Do NOT
-overwrite `active_thread.{sender}` on a fork. Gates in
-`tests/test_time_travel_rewind.py`: only `thread_rewind` calls
-`apply_snapshot_to_thread`; every product function that calls
-`aupdate_state`/`adelete_thread` holds `thread_locks.thread_mutation` or is
-declared.
+**C. Capture**
 
-**A chat's row keeps who asked** (2026-11-25). The checkpoint names no
-author, so rows made from it -- a fork's (`thread_rewind._fork_rows`, of the
-source's rows up to the step), the gateway's sync, the page's hydrate -- take
-them from the row they were in with the one helper,
-`reply_sink.carry_authors`. A question the row does not hold as written takes
-an author only when every question of the source chat is one person's.
-**In doubt it names nobody** (then the mover cannot take it out): a text
-several people asked is told apart only where the rows made begin at the row's
-first question and hold that text as often; the rows up to a step are read by
-its time alone; Kazma's own prompts (`plan_fence.is_graph_nudge`) are
-nobody's, and a fork does not show them. A chat app's pause is named by its
-turn's asker (`at_pause`): the trimmed state named nobody, and the turn passed
-to the chat's opener. A trimmed state's "yes" was given to whoever said it first. A
-fork named nobody: in a shared space it could not be taken out and its turns
-were the opener's. **`/compact` is of the state alone, on every install**: on
-the web it replaced the row with the model's own messages (the base prompt,
-"About me", recalled memory as `system` rows; authors, times and parts lost).
-Rows it wrote stay as they are. It still runs a whole model turn whose answer
-nobody sees (the trim is part of the supervisor's call), and which the page's
-recovery never shows as the next question's reply
-(`_persistence._answers_the_last_question`). Gate:
-`tests/test_chat_authors_carried.py`: every place that sets a session's
-messages as a whole is declared with how it keeps authors (planted rewrites
-and the fork without the helper as the controls).
+- Capture off-loop without failing turns. Record first 20 steps, every tenth thereafter and final step. Count outcomes and stamp IDs only after persistence (`time_travel.capture_after_supervisor`).
+- Insert and evict atomically. Retain first and newest within turn, enforce chat and global count and byte caps oldest first (`SnapshotStore.enforce_bounds`).
+- Mark oversized snapshots `_time_travel_truncated` at 2 MB. Permit inspection only. Reserve standalone saves for tests (`tests/test_time_travel_capture_atomic.py`).
+- Report read failures as 503 `store_unavailable` or explicit chat errors (`SnapshotStoreError`).
+- Vacuum only with 25% and 8 MB free. Truncate WAL. Include WAL and shared memory in sizes. Alert `time_travel.prune_not_sticking` with ledger signature (`maintain_snapshots`).
+- Check budgets after private restart cycles, long turns, restores, forks, forgetting, faults and kills. Measure own peak via `soak_report.peak_rss_bytes` (`scripts/time_travel_soak.py`).
 
-**D2. A rewind rewinds memory** (Memory audit M09, 2026-10-13, decided with
-TT-03: memory is rewound, not kept). `/undo`, `/edit`, a restore
-(`apply_snapshot_to_thread`) and abort call `memory.forget.rewind_memory`
-after they write: the turns they took back -- episodes, the agent's notes,
-facts -- are forgotten under every key that holds them (in every tenant
-while Spaces is not enforced; in the rewind's own space alone once it is,
-`forget.replay_rewind`), journaled, with ledger rows from the old questions (a deferred write, the deep pass and
-turn reconcile from the unchanged transcript do not bring them back); a fork
-touches the original chat's memory not at all. The deep pass applies facts
-only while its turn is still remembered (`_apply_if_still_remembered`). The
-transforms are `agent/rewind.py`. Gate: `tests/test_memory_rewind.py` (each
-rewrite through a real LangGraph graph, recall after; the rewrite alone as
-the negative control; every product function calling `.aupdate_state(`
-calls `rewind_memory` or is declared not a rewind).
+**D. Restore and fork**
 
-**E. One per-thread checkpoint-mutation lock (`kazma_ui/thread_locks.py`,
-TT-04).** Task-reentrant, per loop, bounded. Gateway turns and commands
-(`cmd_lock`), the approve route (`_approve_lock_for`), the web abort, `/reset`
-and chat delete, the dashboard delete, and the start of a web turn take it.
-A web turn reads the checkpoint before its stream starts; it starts the graph
-under the lock only if the thread's rewind generation is unchanged (else it
-answers `replay.turn_after_restore` and runs nothing).
+- Route every surface through `rewind_thread` or `fork_thread`. Under mutation lock refuse running or locked turns and pending approvals with 409 naming cards (`thread_rewind.py`).
+- Sanitize tool chains, clear scratchpad first and remove pending work. Write as respond with empty next state (`turn_boundary_payload`).
+- Locate cuts backwards by step time then content. Keep uncertain transcripts and report `transcript_kept` across surfaces (`_transcript_cut`).
+- Remove later steps, increment generation and journal `thread_rewound` for tab reload without replay. Audit successes and refusals (`thread_rewind.py`).
+- Record chat owner off-loop before forking or refuse. Save new boundary and localized question/answer projection. Preserve active thread and original memory (`_fork_rows`).
+- Carry authors through fork, synchronization and hydration. Use source rows up to step time. Infer unmatched authors only from single-author chats (`reply_sink.carry_authors`).
+- Match repeated text only from aligned starts with equal counts. Leave ambiguity and internal nudges unattributed. Omit nudges on forks. Attribute pauses to askers (`tests/test_chat_authors_carried.py`).
+- Declare whole-session replacements. Compact graph state only. Never recover hidden compaction answers as replies (`tests/test_chat_authors_carried.py`).
 
-**F. The approve route resumes only a live interrupt, keyed (TT-02,
-§30 B2).** `next` without an interrupt is a 409 (it was "still try resume"
-with a gate-less security command: the restored step's denied call ran); a
-card the registry knows as another gate is a 409
-(`hitl_gate_bridge.gate_names_interrupt`); there is no gate-less fallback.
-`build_resume_command(..., interrupt_id=)` keys every approval and deny
-resume by LangGraph's interrupt id (web route, gateway `/hitl`, timeout
-auto-deny, supersede, CLI): a resume whose interrupt is gone resumes nothing.
-Gate: `test_every_approval_resume_is_keyed_by_its_interrupt`.
+**D2. Memory**
 
-**G. Delete and Forget reach the steps (TT-05).** Chat delete
-(`sse_chat` delete route), forgetting a chat (`forget_chat`), a user's Forget
-of a memory (`forget_episode`, by "user": the chat's steps from that turn on,
-under every key) and `/replay clear` on every surface go through
-`forget_thread_snapshots` / `forget_turn_snapshots` (the store deletes only
-threads of the work's space, `threads.keys_of_space`, and a forget names
-its space: 2026-12); a rewind's own
-`forget_episode(by="rewind")` leaves the steps to the restore. Registered in
-`memory_stores.EXTERNAL_STORES`. `snapshots.db` is `machine` in
-`store_registry` (not carried in a bundle) and in `NOT_BACKED_UP` (the
-universal backup leaves it out): a copy elsewhere would bring back deleted or
-forgotten chats. `/reset` keeps the steps (documented).
+- After undo, edit, restore or abort journal and forget reverted episodes, notes and facts under every key. Ledger original questions to block deferred writes (`memory.forget.rewind_memory`).
+- Limit enforced rewinds to their space. Otherwise cover every tenant. Apply deep facts only for remembered turns (`forget.replay_rewind`).
 
-**H. The web chat answers `/replay` and `/fork` without the model**
-(`kazma_ui/sse_chat/_time_travel.py`, 2026-09-28), in the page's language:
-the saved steps (plural forms) and a link, `/replay?thread=<id>`, that
-`replay.js` opens on that chat's timeline; `/replay clear` deletes the steps.
-Before, the text reached the model. `tests/test_web_time_travel_command.py`.
+**E. Mutation lock**
 
-**I. `/api/replay/*` is mounted when the app is built** (2026-10-01), and
-reads the recorder and the graph per request (`create_replay_router(
-recorder_getter=, graph_getter=)`): 503 `time_travel_unavailable` until
-startup makes a recorder. A model switch rebuilds the graph, which a router
-given one at mount time never saw. `tests/test_replay_router_getters.py`.
+- Use bounded task-reentrant per-loop locks for gateway work, approvals, abort, reset, deletes and web starts. Declare exceptions for state updates and deletes (`thread_locks.thread_mutation`).
+- Apply snapshots only through thread_rewind. Recheck generation under lock before streaming. Refuse changed turns with `replay.turn_after_restore` (`tests/test_time_travel_rewind.py`).
 
-**J. Settings reads the live recorder (TT-08):** `max_snapshots`,
-`max_global_snapshots` and `limits` are public properties;
-`/api/settings/time_travel` reports them and the live retention, so "restart
-required" clears after a restart. **Migration (TT-09):** `path_rewrite`
-rewrites JSON-escaped Windows paths (`C:\\Users\\...`) both ways, converts the
-path's rest to the target's separators, and keeps a JSON row whose rewrite
-would not parse. Gates: `tests/test_time_travel_bounds.py`,
-`tests/test_time_travel_identity.py`.
+**F. Approval**
 
-**K. Off the loop, and every surface driven (TT-Q1).** Building a recorder
-(`create_recorder` reads the settings store), the process recorder, the
-fan-out deletes, the owner record, the fork's chat row, the web chat's reply
-and the audit store are loop-stall helpers (`_LOOP_STALL_HELPERS`; Time Travel
-is a `_CROSS_MODULE_AREAS` area). The chat apps' real handler and the TUI's
-commands list, restore and fork on the fixture graph
-(`tests/test_time_travel_surfaces.py`); the page, reached by the sidebar, in
-English and Arabic, a restored chat, and a failed step list shown as an error
-are `tests/e2e/test_time_travel_page.py` (run explicitly: `fast_test` skips
-`tests/e2e`).
+- Require live matching gates and interrupt IDs on all resumes including denials. Return 409 for mismatched cards or next state without interrupt (`test_every_approval_resume_is_keyed_by_its_interrupt`).
+
+**G. Forgetting**
+
+- Scope deletes and clears by space. Forget steps across keys from forgotten turns onward. Defer rewinds to restore. Preserve steps on reset (`forget_thread_snapshots`).
+- Register snapshots as machine-only and `NOT_BACKED_UP`. Exclude from migration (`memory_stores.EXTERNAL_STORES`).
+
+**H. Web commands**
+
+- Handle replay, clear and fork without model calls. Localize plurals and link the thread timeline (`sse_chat/_time_travel.py`).
+
+**I. Routes**
+
+- Mount at app construction. Fetch graph and recorder per request. Return 503 `time_travel_unavailable` before readiness (`create_replay_router`).
+
+**J. Settings and migration**
+
+- Report live recorder limits and retention. Rewrite escaped paths and separators both ways. Preserve JSON rows when replacements invalidate them (`tests/test_time_travel_bounds.py`).
+
+**K. Loop safety and surfaces**
+
+- Offload recorder creation, process recorder, deletes, owner and fork writes, web replies and audit storage. Register cross-module coverage (`_LOOP_STALL_HELPERS`).
+- Drive app and TUI commands on fixture graphs. Run `tests/e2e/test_time_travel_page.py` explicitly for bilingual navigation, restore and errors (`tests/test_time_travel_surfaces.py`).
 
