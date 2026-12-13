@@ -2677,8 +2677,13 @@ def create_sse_chat_router(
             return {"ok": False, "reason": "invalid_session"}
         if _bound_to_no_space():
             return {"ok": False, "reason": "no_space"}
+        import sqlite3
+
         from kazma_core.agent.capacity_commands import draft_capacity, snapshot_capacity
+        from kazma_core.config_availability import ConfigStoreUnavailableError
         from kazma_core.errors import described_error
+
+        from kazma_ui.thread_ownership import OwnershipUnknown
 
         try:
             # strict: an outage is never read as "not the caller's chat",
@@ -2689,7 +2694,9 @@ def create_sse_chat_router(
                 snap = await asyncio.to_thread(snapshot_capacity, tid)
             else:
                 snap = await asyncio.to_thread(draft_capacity)
-        except Exception as exc:
+        except (OwnershipUnknown, ConfigStoreUnavailableError, sqlite3.Error, OSError) as exc:
+            # The chat store (whose chat it is), or the settings (Postgres
+            # away, or the SQLite file), could not be read.
             info = described_error("The capacity bar could not be read", exc, level=logging.WARNING)
             return {"ok": False, "reason": "unavailable", "ref": info.ref}
         snap["ok"] = True

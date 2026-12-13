@@ -341,11 +341,15 @@ def test_a_chat_store_that_cannot_be_read_is_never_a_draft(monkeypatch) -> None:
         assert got == {"ok": False, "reason": "unavailable", "ref": got.get("ref")} and got["ref"], got
 
 
-def test_settings_that_cannot_be_read_are_never_a_draft(monkeypatch) -> None:
+@pytest.mark.parametrize("failure", ["sqlite", "postgres away"])
+def test_settings_that_cannot_be_read_are_never_a_draft(failure: str, monkeypatch) -> None:
+    from kazma_core.config_availability import ConfigStoreUnavailableError
     from kazma_core.config_store import get_config_store
 
     def down(*_a: Any, **_k: Any) -> Any:
-        raise sqlite3.OperationalError("disk I/O error")
+        if failure == "sqlite":
+            raise sqlite3.OperationalError("disk I/O error")
+        raise ConfigStoreUnavailableError()
 
     monkeypatch.setattr(get_config_store(), "get", down)
     got = _app().get(CAP, params={"session_id": "s-any"}).json()
