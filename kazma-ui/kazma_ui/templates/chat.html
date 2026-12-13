@@ -30,10 +30,6 @@
     <a href="/setup" class="btn btn-primary" id="setup-wall-start">{{ t('chat.setup_start') }}</a>
   </div>
 </div>
-  <!-- ── Mobile chat-sidebar backdrop ── -->
-  <div class="sidebar-backdrop" x-data x-show="mobileChatSidebarOpen" x-transition.opacity
-       @click="closeMobileChatSidebar()" x-cloak></div>
-
   <!-- ── Session Sidebar (slide-in drawer on mobile) ── -->
   <aside class="chat-sidebar" x-data tabindex="-1" aria-label="{{ t('chat.sessions') }}" :inert="compactScreen && !mobileChatSidebarOpen" data-col-panel="chat-sessions" :class="{ 'mobile-open': mobileChatSidebarOpen }">
     <div class="chat-sidebar-header">
@@ -144,7 +140,7 @@
         <button type="button" class="btn-icon" id="chat-add" x-data aria-haspopup="dialog"
                 aria-label="{{ t('chat.add_actions') }}" aria-controls="chat-add-sheet"
                 :aria-expanded="overlay === '#chat-add-sheet' &amp;&amp; opener === $el" @click="openOverlay('#chat-add-sheet', $el)">
-          <span class="ki" data-icon="plus" aria-hidden="true"></span><span class="ki" data-icon="paperclip" aria-hidden="true"></span>
+          <span class="ki" data-icon="paperclip" aria-hidden="true"></span>
         </button>
         <textarea
           id="chat-input"

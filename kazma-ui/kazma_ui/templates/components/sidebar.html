@@ -4,7 +4,7 @@
    ─────────────────────────────────────────── #}
 
 {% from "components/col_resizer.html" import col_resizer with context %}
-<aside class="sidebar" :inert="compactScreen && !mobileNavOpen" data-col-panel="shell-sidebar" :class="{ 'collapsed': sidebarCollapsed, 'mobile-open': mobileNavOpen }" x-data="sidebarComponent()">
+<aside class="sidebar" :inert="compactScreen && !mobileNavOpen" data-col-panel="shell-sidebar" :class="{ 'collapsed': sidebarCollapsed, 'mobile-open': mobileNavOpen && !mobileChatSidebarOpen, 'sessions-open': mobileChatSidebarOpen }" x-data="sidebarComponent()" @kazma:shell-leave.window="clearPageFilter(); showDefaults = false" @kazma:spaces.document="readSpaceName()" @kazma:space-leave.window="spaceName = ''; clearPageFilter()">
     {# Header / Logo #}
     <div class="sidebar-header">
         <a href="/chat" class="logo" :inert="sidebarCollapsed" style="text-decoration:none">
@@ -22,7 +22,8 @@
                 {# x-show on real <g> children, NOT <template x-if> — Alpine
                    can't clone template content inside SVG (browser parses it
                    differently) and throws cloneNode/_x_dataStack errors. #}
-                <g x-show="!sidebarCollapsed" x-cloak>
+                <g x-show="compactScreen" x-cloak><path d="M3 3l10 10M13 3L3 13"/></g>
+                <g x-show="!sidebarCollapsed && !compactScreen" x-cloak>
                     <rect x="1" y="2" width="14" height="12" rx="2"/>
                     <line x1="6" y1="2" x2="6" y2="14"/>
                 </g>
@@ -74,17 +75,32 @@
         <button type="button" :aria-pressed="!showChats" @click="chooseView(false)">{{ t('nav.pages') }}</button>
         <button type="button" :aria-pressed="showChats" @click="chooseView(true)">{{ t('nav.chats') }}</button>
     </div>
+    <button type="button" class="rail-chats" x-show="sidebarCollapsed" x-cloak
+            aria-label="{{ t('nav.chats') }}" title="{{ t('nav.chats') }}" @click="toggleSidebar(); chooseView(true)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-7L3 8m0-5v5h5m4-1v5l3 2"/></svg>
+    </button>
+    <div class="page-finder" x-show="!sidebarCollapsed && !editingMenu && (!showChats || compactScreen)" x-cloak>
+        <label x-show="!showChats">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+            <input type="search" dir="auto" autocomplete="off" x-model="pageQuery" @input="filterPages($el.value)"
+                   placeholder="{{ t('nav.find_page') }}" aria-label="{{ t('nav.find_page') }}">
+        </label>
+    </div>
     <nav class="nav-links" :class="{ 'nav-editing': editingMenu }" @dragover.prevent="menuDragOver($event)" @drop.prevent="menuDrop($event)">
         {% for group in menu %}
         {% set default_name = t(group.title_key) %}
         <div class="nav-group{{ ' nav-group-empty' if not (group['items'] | rejectattr('hidden') | list) else '' }}"
              data-nav-group="{{ group.id }}" data-default-name="{{ default_name }}">
-            <span class="nav-section-title" x-show="!editingMenu" data-nav-group-title>{{ group.name or default_name }}</span>
+            <button type="button" class="nav-group-toggle" x-show="!editingMenu && !sidebarCollapsed"
+                    :aria-expanded="String(groupOpen('{{ group.id }}'))" @click="toggleGroup('{{ group.id }}')">
+                <span class="nav-section-title" data-nav-group-title>{{ group.name or default_name }}</span>
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+            </button>
             <input type="text" class="nav-group-name" x-show="editingMenu" x-cloak dir="auto"
                    maxlength="40" data-nav-group-name value="{{ group.name or '' }}"
                    placeholder="{{ default_name }}"
                    aria-label="{{ t('nav.group_name', group=default_name) }}">
-            <div class="nav-group-items" data-nav-group-items>
+            <div class="nav-group-items" data-nav-group-items x-show="groupOpen('{{ group.id }}')">
                 {% for entry in group['items'] %}
                 {% set item = entry.item %}
                 {% set label = t(item.label_key) %}
@@ -133,6 +149,7 @@
         </div>
         {% endfor %}
 
+        <p class="nav-no-match" x-show="noPages && !sidebarCollapsed && !editingMenu" x-cloak role="status">{{ t('nav.no_pages') }}</p>
         {# Arrange the menu: the person's own (PUT /api/nav-menu). Not in the
            collapsed sidebar (icons only); startArrange opens it. #}
         <div class="nav-arrange sidebar-collapsed-hide" x-show="!sidebarCollapsed" x-cloak>
@@ -154,15 +171,16 @@
     </nav>
 
     {# Footer #}
-    <div class="sidebar-footer">
+    <div class="sidebar-footer" @click.outside="showDefaults = false" @keydown.escape="showDefaults = false">
         <div class="drawer-tools"></div>
         <div class="drawer-space"></div>
         {# Model Selector Dropdown: it sets the install's default model, the
            admin's (PUT /api/settings/active_model); a member's page has none. #}
         {% if install_settings_here is not defined or install_settings_here() %}
-        <div class="sidebar-model-selector sidebar-collapsed-hide" x-show="!sidebarCollapsed" x-cloak>
+        <div class="sidebar-model-selector sidebar-collapsed-hide" x-show="!sidebarCollapsed && showDefaults" x-cloak>
             {# Model ids under provider names: names, not interface text. #}
-            <select
+            <label for="install-default-model">{{ t('settings.default_model') }}</label>
+            <select id="install-default-model"
                 x-model="activeModel"
                 @change="onModelChange($event)"
                 translate="no"
@@ -181,8 +199,8 @@
         <div class="sidebar-user" x-data="{ open: false }" @click.outside="open = false">
             <img src="/static/img/kazma-icon-dark-theme.png" alt="Kazma" class="user-avatar-img brand-on-dark"><img src="/static/img/kazma-icon.png" alt="Kazma" class="user-avatar-img brand-on-light">
             <div class="sidebar-footer-info">
-                <div class="user-name">{{ t('common.agent_name') }}</div>
-                <div class="user-role sidebar-collapsed-hide">
+                <div class="user-name" dir="auto"><span x-show="!spaceName">{{ t('common.agent_name') }}</span><bdi x-text="spaceName"></bdi></div>
+                <div class="user-role sidebar-collapsed-hide" x-show="showDefaults" x-cloak>
                     <span class="status-dot status-ok sidebar-status-dot"></span>
                     <span translate="no" x-show="activeModel" x-text="activeModel"></span><span x-show="activeModelLoaded && !activeModel" x-cloak>{{ t('common.no_model_selected') }}</span>
                 </div>
@@ -199,6 +217,10 @@
                     <span class="sidebar-build-since" x-show="upSince" x-text="upSince" x-cloak></span>
                 </div>
             </div>
+            <button class="sidebar-info-toggle sidebar-collapsed-hide" type="button" :aria-expanded="showDefaults"
+                    aria-label="{{ t('nav.agent_details') }}" @click="showDefaults = !showDefaults">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 10l4-4 4 4"/></svg>
+            </button>
         </div>
     </div>
     {# The menu's width: a handle on its inner edge (resizable_columns.js);

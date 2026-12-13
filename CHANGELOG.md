@@ -1,5 +1,7 @@
 # CHANGELOG
 
+- Find pages by name, fold menu groups and switch between Pages and Chats in one drawer. The composer uses a single paperclip and slimmer mode buttons.
+
 - Chat now groups modes and usage under the message field. The active Plan and Long buttons show an × to turn them off, and phones keep active modes in reach below the field.
 
 - Chat keeps the composer steady when you type and switch modes. On phones, the conversation title, sender, plan and actions use a more compact layout.

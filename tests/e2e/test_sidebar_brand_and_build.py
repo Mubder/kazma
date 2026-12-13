@@ -140,6 +140,59 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
             assert after not in ("rgba(0, 0, 0, 0)", "transparent"), after
             assert after != before, (before, after)
             _shot(pg, f"hover-{lang}")
+            for width, height in [(1280, 800), (320, 568), (390, 844), (820, 960), (821, 900)]:
+                pg.set_viewport_size({"width": width, "height": height})
+                mobile = width <= 820
+                pg.set_default_timeout(4500)
+                open_pages(pg)
+                finder = pg.locator(".page-finder input")
+                finder.wait_for()
+                _shot(pg, f"menu-{width}-{lang}")
+                links = pg.locator(".nav-item:not([hidden]) .nav-link")
+                names = links.locator(".nav-label").all_text_contents()
+                assert names
+                # Search filters rendered labels, never the saved visibility flags.
+                before = pg.locator("[data-nav-item][hidden]").count()
+                finder.fill("___missing_page___")
+                assert not pg.locator(".nav-link:visible").count()
+                pg.locator(".nav-no-match").wait_for(timeout=2500)
+                assert pg.locator("[data-nav-item][hidden]").count() == before
+                for name in names:
+                    finder.fill(name)
+                    assert links.get_by_text(name, exact=True).first.is_visible(), name
+                finder.fill("")
+                for group in pg.locator(".nav-group:not(.nav-group-empty)").all():
+                    title = group.locator(".nav-group-toggle")
+                    items = group.locator(".nav-group-items")
+                    if group.get_attribute('data-nav-group') == 'settings' and group.locator('[data-nav-item="settings"]:only-child').count():
+                        assert not title.is_visible()
+                        assert items.is_visible()
+                        continue
+                    title.click()
+                    items.wait_for(state="hidden", timeout=2500)
+                    title.click()
+                    items.wait_for(timeout=2500)
+                assert links.count() == len(names)
+                assert links.evaluate_all("""links => links.every(link => {
+                    const rect = link.querySelector('.nav-icon svg')?.getBoundingClientRect();
+                    return rect?.width > 0 && rect.height > 0;
+                })""")
+                assert card.is_visible()
+                assert pg.locator(".header-new-chat").count() == 1
+                pg.locator(".shell-views button").last.click()
+                pg.locator(".session-list").wait_for()
+                if mobile:
+                    pg.locator(".page-finder .header-search").wait_for()
+                    assert pg.locator(".page-finder .header-new-chat").is_visible()
+                    assert pg.locator(".header-search").count() == 1
+                pg.locator(".nav-links").wait_for(state="hidden", timeout=2500)
+                _shot(pg, f"sessions-{width}-{lang}")
+                if mobile:
+                    assert pg.locator("aside.mobile-open").count() == 1
+                    pg.go_back()
+                    pg.wait_for_function("() => document.activeElement.matches('.hamburger-btn')")
+                else:
+                    pg.locator(".shell-views button").first.click()
             assert not errors, errors
             context.close()
         finally:

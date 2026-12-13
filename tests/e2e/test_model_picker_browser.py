@@ -196,6 +196,24 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                 page.wait_for_function("p => !!document.querySelector('#chat-add-sheet #read-only-switch') === p",
                                        arg=phone)
                 assert page.locator("#model-selector").count() == 1
+                assert page.locator("#model-picker-btn").count() == 1
+                assert page.locator(host + " #model-picker-btn").is_visible()
+                add = page.locator("#chat-add")
+                assert add.locator(".ki").count() == 1
+                assert add.locator('[data-icon="paperclip"]').is_visible()
+                assert add.bounding_box()["width"] == 44
+                if not phone:
+                    compact = """btn => {
+                        const tag = getComputedStyle(btn, '::before');
+                        const r = btn.getBoundingClientRect();
+                        const height = r.height - parseFloat(tag.top) - parseFloat(tag.bottom);
+                        return r.height >= 44 && height > 0 && height <= 28;
+                    }"""
+                    for pill in page.locator("#capacity-bar > .capacity-group .capacity-pill").all():
+                        assert pill.evaluate(compact), (lang, width, pill.inner_text())
+                    thick = page.add_style_tag(content=".capacity-pill::before { inset-block: 0 !important }")
+                    assert not page.locator("#read-only-switch").evaluate(compact)
+                    thick.evaluate("el => el.remove()")
                 for selector in ("#chat-memory-choice", "#capacity-status"):
                     assert page.locator(selector).count() == 1
                 # Option D keeps one live grid and memory choice across the breakpoint.
