@@ -1,9 +1,8 @@
 {#- Settings' section list (2026-12-04, the owner: "organize them in a better
     professional way"). The tabs stand in labelled groups under the three
     areas of Spaces S1-23 -- My account, This space and Install -- and the
-    Install area's sixteen tabs in four groups by what they hold. A wide
-    window shows the list beside the page, a narrower one the same groups in
-    rows above it, a phone one picker with the same groups.
+    Install area's sixteen tabs in four groups by what they hold. Desktop
+    keeps the list beside the form. Phones use a picker with the same groups.
 
     A member is shown exactly what they were before: My account and This
     space (kazma_ui.settings._settings_areas), the features their space has
@@ -63,7 +62,7 @@
   {%- for s in sections %}
   <div class="settings-area" data-area="{{ s.area }}">
     <span class="settings-area-label" id="{{ s.label_id }}">{{ t(s.label) }}</span>
-    <div class="settings-area-tabs" role="tablist" aria-orientation="vertical" :aria-orientation="navOrientation" aria-labelledby="{{ s.label_id }}">
+    <div class="settings-area-tabs" role="tablist" aria-orientation="vertical" aria-labelledby="{{ s.label_id }}">
       {%- for id in s.tabs %}
       {{ tab_button(id) }}
       {%- endfor %}
@@ -76,7 +75,7 @@
     {%- for g in install_groups %}
     <div class="settings-section" data-section="{{ g.id }}">
       <span class="settings-section-label" id="settings-section-{{ g.id }}">{{ t(g.label) }}</span>
-      <div class="settings-area-tabs" role="tablist" aria-orientation="vertical" :aria-orientation="navOrientation" aria-labelledby="settings-section-{{ g.id }}">
+      <div class="settings-area-tabs" role="tablist" aria-orientation="vertical" aria-labelledby="settings-section-{{ g.id }}">
         {%- for id in g.tabs %}
         {{ tab_button(id) }}
         {%- endfor %}
