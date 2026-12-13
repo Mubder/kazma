@@ -54,7 +54,6 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -74,11 +73,20 @@ def _atomic_files():
     standard library only: this script imports nothing of Kazma's package,
     whose ``__init__`` sets git and libpq variables a later ``git push``
     would inherit."""
-    loaded = sys.modules.get("_kazma_atomic_files")
+    return _load_by_path("_kazma_atomic_files", DEV / "kazma-core" / "kazma_core" / "atomic_files.py")
+
+
+def _git_read():
+    """``kazma_core.safety.git_read``, loaded by its file path as
+    :func:`_atomic_files` is (it too imports the standard library only)."""
+    return _load_by_path("_kazma_git_read", DEV / "kazma-core" / "kazma_core" / "safety" / "git_read.py")
+
+
+def _load_by_path(name: str, source: Path):
+    loaded = sys.modules.get(name)
     if loaded is not None:
         return loaded
-    source = DEV / "kazma-core" / "kazma_core" / "atomic_files.py"
-    spec = importlib.util.spec_from_file_location("_kazma_atomic_files", source)
+    spec = importlib.util.spec_from_file_location(name, source)
     if spec is None or spec.loader is None:
         raise OSError(f"cannot load {source}")
     module = importlib.util.module_from_spec(spec)
@@ -146,10 +154,21 @@ def essential(out: str, limit: int = 6) -> str:
     return text[-1200:] + where
 
 
-#: Every git command run on the live checkout runs none of its hooks and no
-#: fsmonitor: a hook or a command its configuration names would run as the
-#: owner at the deploy's pull.
-GIT_PROGRAMS_OFF = ("-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false")
+def _git_programs_off() -> tuple[str, ...]:
+    """The ``-c`` words under which git runs on the live checkout: none of
+    its hooks and no fsmonitor, since a hook or a command its configuration
+    names would run as the owner at the deploy's pull. The hooks part is
+    ``git_read.no_hook_settings()``, the one copy: the null device by its
+    absolute name and every hook event off. ``os.devnull`` is ``nul`` on
+    Windows, which git takes as a folder of the work tree."""
+    words: list[str] = []
+    for key, value in _git_read().no_hook_settings():
+        words += ["-c", f"{key}={value}"]
+    return (*words, "-c", "core.fsmonitor=false")
+
+
+#: Every git command run on the live checkout takes these (above).
+GIT_PROGRAMS_OFF = _git_programs_off()
 
 
 def git(repo: Path, *args: str, check: bool = True) -> str:
