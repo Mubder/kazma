@@ -1493,6 +1493,10 @@
       return liftOpenStretch(next, ev);
     }
     if (type === 'token' || type === 'llm_delta') {
+      // A socket joining mid-stream can deliver done before the POST's
+      // first token. That unseen token would reopen the answer, and the
+      // POST's own done is already in seen. Keep newer output eligible.
+      if (doc.status === 'done' && seq > 0 && seq < doc.seq) return doc;
       // Every stretch is a text part, in the order it was written. A tool
       // below it does not move it. Before the first tool this part is the
       // answer; after it, a later stretch is, and only once the turn ends.
