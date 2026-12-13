@@ -523,3 +523,79 @@ def test_control_a_planted_statement_without_its_filter_is_caught(planted):
     assert planted in source
     cut = "ORDER BY" if planted.endswith("ORDER BY") else ""
     assert _unfenced(source.replace(planted, cut)), f"removing {planted!r} went unseen"
+
+
+# ── Room by rank for another member's two-sided turn ────────────────────────
+
+#: Khalid asked Kazma, and Kazma's long answer says the ferry's time past
+#: the fixed bound a two-sided line kept (``limits.RECALL_SHOW_ANSWER``).
+ROOMY = {
+    "en": SimpleNamespace(
+        asked="What should we pack for the Salalah trip?",
+        answer="We talked about the garden, the weather and the week ahead. " * 8
+        + "The ferry leaves at six from gate two.",
+        fact="The ferry leaves at six from gate two",
+        question="When does the ferry leave?",
+    ),
+    "ar": SimpleNamespace(
+        asked="شنو نجهز لرحلة صلالة؟",
+        answer="تكلمنا عن الحديقة والطقس والأسبوع القادم. " * 8 + "العبارة تطلع الساعة ست من البوابة الثانية.",
+        fact="العبارة تطلع الساعة ست من البوابة الثانية",
+        question="متى تطلع العبارة؟",
+    ),
+}
+
+
+def _roomy_lang(group) -> SimpleNamespace:
+    return ROOMY["en" if group.name[NOURA] == "Noura" else "ar"]
+
+
+def test_another_members_two_sided_turn_gets_room_under_their_name(group):
+    """Khalid's question and Kazma's long answer, asked about by Noura: the
+    line is cut around the asked words, as the asker's own turn always was,
+    so the ferry's time is in the block -- under Khalid's name, never
+    "User:"."""
+    from kazma_core.memory.limits import RECALL_SHOW_ANSWER
+
+    lang = _roomy_lang(group)
+    assert lang.answer.index(lang.fact) > RECALL_SHOW_ANSWER
+    _say(KHALID, "pack", lang.asked, answer=lang.answer)
+    hits, block = _recall(lang.question, NOURA)
+    hit = _line(hits, lang.asked)
+    assert hit.metadata.get("strength") != "weak", hit.metadata
+    line = next(x for x in block.splitlines() if lang.asked[:15] in x)
+    assert lang.fact in line, line
+    assert f"{group.name[KHALID]}: {lang.asked[:15]}" in line and "User:" not in line, line
+
+
+def test_control_the_askers_own_two_sided_turn_had_room_already(group):
+    """The asker's own turn of both sides got room by rank before this
+    change: the same turn, said by Noura and asked about by her."""
+    lang = _roomy_lang(group)
+    _say(NOURA, "pack", lang.asked, answer=lang.answer)
+    _hits, block = _recall(lang.question, NOURA)
+    line = next(x for x in block.splitlines() if lang.asked[:15] in x)
+    assert lang.fact in line and f"User: {lang.asked[:15]}" in line, line
+
+
+def test_a_personal_space_never_takes_room_by_the_kept_labels(group):
+    """In a personal space every two-sided line is the asker's "User:" line,
+    so room by rank is decided there as before: the kept labels
+    (``recall._kept_who``) never decide a personal line. Negative control:
+    in the shared space they decide Khalid's."""
+    from kazma_core.memory.episode_text import is_two_sided, users_line
+    from kazma_core.memory.recall import _labelled_again
+    from kazma_core.spaces.scope import OWNER_SPACE_ID
+
+    def decided_by_labels(hit: Any) -> bool:
+        shown = str(hit.metadata.get("display") or "")
+        return _labelled_again(hit) and not (users_line(shown) or not is_two_sided(shown))
+
+    lang = _roomy_lang(group)
+    _say(OWNER_ACCOUNT_ID, "pack", lang.asked, answer=lang.answer, space=OWNER_SPACE_ID)
+    _say(OWNER_ACCOUNT_ID, "pack", lang.question, n=2, answer=lang.fact, space=OWNER_SPACE_ID)
+    hits, _block = _recall(lang.question, OWNER_ACCOUNT_ID, space=OWNER_SPACE_ID)
+    assert hits and not any(decided_by_labels(h) for h in hits)
+    _say(KHALID, "pack", lang.asked, answer=lang.answer)
+    hits, _block = _recall(lang.question, NOURA)
+    assert any(decided_by_labels(h) for h in hits)
