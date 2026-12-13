@@ -473,6 +473,12 @@ def _asks_for_all(text: str) -> bool:
     return asks_for_all(text)
 
 
+def _ends_in_question(text: str) -> bool:
+    from kazma_core.memory.question_shape import ends_in_question
+
+    return ends_in_question(text)
+
+
 def _asks_order(text: str) -> tuple[bool, bool]:
     """A question about events' order, read by both readers of an order."""
     from kazma_core.memory.question_shape import asks_about_time, asks_order_or_span
@@ -920,6 +926,10 @@ PAIRS: list[Pair] = [
          "Where does my sister work?", "وين تشتغل أختي؟", _follow_up, False),
     Pair("follow_up_when", (M + "memory/question_shape.py",),
          "And when?", "ومتى؟", _follow_up, True),
+    Pair("ends_in_question", (M + "memory/question_shape.py",),
+         "Where did we put the passports?", "وين حطينا الجوازات؟", _ends_in_question, True),
+    Pair("ends_in_no_question", (M + "memory/question_shape.py",),
+         "We put the passports in the drawer.", "حطينا الجوازات في الدرج.", _ends_in_question, False),
     Pair("asks_for_all_of_mine", (M + "memory/question_shape.py",),
          "Give me all my plans", "عطني كل خططي", _asks_for_all, True),
     Pair("asks_for_a_list", (M + "memory/question_shape.py",),

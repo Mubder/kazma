@@ -126,9 +126,10 @@ came up short, and archiving had erased 76 memories.
   as the negative control). Recall
   keeps each conversation's first `RECALL_FOCUS_READ` characters a side
   and how much more it holds (`_keep_sides`, in the asker's tenant); a
-  follow-up joined to its turn and another member's turn keep recall's
-  line (`_roomy`), and a hit with no sides is shown at `RECALL_SHOW_*` as
-  before. Gate: `tests/test_recall_room_by_rank.py` (the fixed bounds, the
+  line with turns joined to it keeps recall's line (`_roomy`), another
+  member's turn takes room under the labels recall kept (`_labelled_again`),
+  and a hit with no sides is shown at `RECALL_SHOW_*` as before. Gate:
+  `tests/test_recall_room_by_rank.py` (the fixed bounds, the
   block without the ladder, a raw word reading, the stretch alone and a
   plain opening rule as negative controls) --
   and, when it leaves some out, a note in the

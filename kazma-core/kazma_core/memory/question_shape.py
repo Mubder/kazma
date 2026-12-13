@@ -121,6 +121,18 @@ def is_follow_up(text: str | None) -> bool:
     return bool(_ANAPHORS_EN.search(said) or _points_back_ar(folded)) and terms <= _ANAPHOR_MAX_TERMS
 
 
+#: The question marks a message can end on: English's and Arabic's.
+_QUESTION_MARKS = ("?", "؟")
+
+
+def ends_in_question(text: str | None) -> bool:
+    """Whether *text* ends on a question mark, "?" or "؟" (space after it
+    aside): "Where did we put the passports?", "وين حطينا الجوازات؟". A
+    shared space's turn so ending is shown with another member's answer
+    (``recall._answered``)."""
+    return str(text or "").rstrip().endswith(_QUESTION_MARKS)
+
+
 def _bounded(text: str) -> str:
     flat = " ".join(text.split())
     return flat if len(flat) <= FOLLOW_UP_EARLIER_CHARS else flat[-FOLLOW_UP_EARLIER_CHARS:]
