@@ -109,10 +109,12 @@ _LIST_STATE_JS = """() => {
               rows: document.querySelectorAll('.pc-row').length} : 'no settings component';
 }"""
 
+#: What each page asked and was told (its open requests, failures and
+#: console errors), kept by ``_at_sidebar`` for ``_open_settings``'s wait.
+_SEEN: dict[object, tuple[dict[object, str], list[str]]] = {}
 
-def _open_settings(browser, base: str, lang: str, errors: list[str]):
-    from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
+def _at_sidebar(browser, base: str, lang: str, errors: list[str]):
     ctx = browser.new_context(viewport={"width": 1280, "height": 900})
     ctx.add_cookies([{"name": "kazma-lang", "value": lang, "domain": base.split("//", 1)[1].split(":", 1)[0], "path": "/"}])
     page = ctx.new_page()
@@ -125,18 +127,66 @@ def _open_settings(browser, base: str, lang: str, errors: list[str]):
     page.on("requestfinished", lambda r: open_asks.pop(r, None))
     page.on("requestfailed", lambda r: said.append(f"failed: {open_asks.pop(r, r.url)} {r.failure}"[:200]))
     page.on("console", lambda m: m.type == "error" and said.append(f"console: {m.text}"[:300]))
+    _SEEN[page] = (open_asks, said)
     page.goto(base + "/", wait_until="domcontentloaded")
     open_pages(page)
+    return page
+
+
+def _open_settings(browser, base: str, lang: str, errors: list[str]):
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    page = _at_sidebar(browser, base, lang, errors)
     page.locator("a.nav-link[href='/settings']").first.click()
     page.wait_for_function("location.pathname === '/settings'", timeout=15000)
     page.locator("#provider-add").wait_for(state="visible", timeout=30000)
     try:
         page.locator(".pc-row").first.wait_for(state="visible", timeout=30000)
     except PlaywrightTimeout:
+        open_asks, said = _SEEN.get(page, ({}, []))
         raise AssertionError(
             f"{lang}: Settings drew no provider row: {page.evaluate(_LIST_STATE_JS)}; still unanswered: "
             f"{sorted(open_asks.values())}; {said}") from None
     return page
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_provider_list_retry(kazma, lang) -> None:  # noqa: F811
+    from kazma_ui.i18n import TRANSLATIONS
+    from playwright.sync_api import expect, sync_playwright
+
+    base, _ = kazma
+    errors: list[str] = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = _at_sidebar(browser, base, lang, errors)
+            url = base + "/api/providers"
+            page.route(url, lambda route: route.abort(), times=1)
+            with page.expect_event("requestfailed", predicate=lambda req: req.url == url) as failure:
+                page.locator("a.nav-link[href='/settings']").first.click()
+            assert failure.value.method == "GET"
+            panel = page.locator('[data-col-panel="settings-providers"]')
+            notice = panel.get_by_role("alert")
+            expect(notice).to_be_visible()
+            expect(notice.locator("span")).to_have_text(TRANSLATIONS["settings.providers_load_failed"][lang])
+            expect(notice).to_have_css("direction", "rtl" if lang == "ar" else "ltr")
+            retry = notice.get_by_role("button", name=TRANSLATIONS["common.retry"][lang], exact=True)
+            expect(retry).to_be_visible()
+            expect(panel.locator(".pc-row")).to_have_count(0)
+            expect(panel.locator(".empty-state")).to_be_hidden()
+            with page.expect_response(url) as response:
+                retry.click()
+            assert response.value.ok and response.value.request.method == "GET"
+            names = {row.get("display_name") or row["name"] for row in response.value.json()}
+            rows = panel.locator(".pc-row .pc-rname > span[translate=no]")
+            expect(rows.first).to_be_visible()
+            assert set(rows.all_inner_texts()) <= names
+            expect(notice).to_be_hidden()
+            expect(panel.locator(".empty-state")).to_be_hidden()
+        finally:
+            browser.close()
+    assert errors == [], errors
 
 
 def _outside(page) -> None:

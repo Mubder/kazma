@@ -21,6 +21,12 @@
 
 Both tests check that the worker has one task in flight before cancellation and is idle afterward. Slow setup could previously fail the direct test or let the handoff test pass without running its target.
 
+## Retry a provider list that failed to load in Settings (2026-12-13)
+
+**Web UI** · Settings now explains when it cannot load the provider list and offers Retry in English and Arabic.
+
+Retry fetches the list again without reloading the page. Provider counts and the empty list message appear only after a successful read. Other affected Settings lists, including saved profiles, connectors, skills and backups, offer the same recovery.
+
 ## A reloaded chat no longer redraws replies that already ended (2026-12-13)
 
 **Chat** · Reloading Chat no longer leaves a finished reply stuck as working or empty; the security report also opens twice as fast.

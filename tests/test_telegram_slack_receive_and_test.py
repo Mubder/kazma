@@ -584,7 +584,11 @@ def test_every_check_of_every_adapter_has_a_title_on_the_card() -> None:
     assert keys == titled, (keys - titled, titled - keys)
 
     html = (REPO / "kazma-ui" / "kazma_ui" / "templates" / "settings.html").read_text(encoding="utf-8")
-    macro = html[html.index("{% macro connector_checks"): html.index("{% endmacro %}")]
+    # The macro's own end: the first "endmacro" after it starts, not the
+    # file's first (a macro earlier in the file emptied this slice).
+    start = html.index("{% macro connector_checks")
+    macro = html[start: html.index("{% endmacro %}", start)]
+    assert macro, "connector_checks macro not found"
     assert "connectorCheckTitle(c.key)" in macro and 'translate="no" x-text="c.detail"' in macro
     assert 'x-if="connectorLinkOk(c.link)"' in macro and 'rel="noopener noreferrer"' in macro
     for card, platform in (("<!-- Telegram main bot -->", "telegram"), ("<!-- Discord -->", "discord"),
