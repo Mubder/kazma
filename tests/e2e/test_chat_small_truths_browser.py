@@ -104,8 +104,14 @@ def test_a_chat_not_sent_yet_shows_its_modes_and_limits(lang):
         try:
             pg = browser.new_page()
             snap, status = _capacity_status_on_arrival(pg, h.base, lang)
-            assert snap["ok"] is True and snap["draft"] is True, snap
-            assert snap["max_iterations"] == 23 and snap["thread_id"] == "", snap
+            # The page may register its empty chat (POST /api/chat/sessions)
+            # before or after this read: before, the chat has a thread and
+            # answers its own snapshot; after, it answers the draft. Either
+            # way the bar shows the server's values, never the error (CI
+            # 2026-12-13 read the registered order in Arabic). The draft's own
+            # contract is held by tests/test_capacity_draft.py.
+            assert snap["ok"] is True and snap["max_iterations"] == 23, snap
+            assert (snap["draft"], snap["thread_id"] == "") in ((True, True), (False, False)), snap
             assert status == f"{chat_word} · 23", status
 
             # Control: the answer main gave a chat not sent yet leaves the
