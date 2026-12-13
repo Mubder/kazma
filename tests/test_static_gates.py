@@ -3363,7 +3363,6 @@ SLEEP_THEN_ASSERT_DEBT: dict[str, int] = {
     "tests/test_hitl_gates.py": 1,
     "tests/test_loop_stall_watchdog.py": 2,
     "tests/test_procedural_recorder_worker.py": 1,
-    "tests/test_swarm_engine_core.py": 1,
     "tests/test_swarm_reliability.py": 3,
     "tests/test_swarm_timeout_validation_concurrency.py": 2,
     "tests/test_typing_keepalive.py": 2,
@@ -3387,6 +3386,44 @@ def _sleep_seconds(node: ast.stmt) -> float | None:
     if not isinstance(raw, (int, float)) or raw == 0:
         return None
     return float(raw) / (1000.0 if name == "wait_for_timeout" else 1.0)
+
+
+def _timed_worker_checks(tree: ast.AST) -> list[str]:
+    """Even a polling loop can end before a handoff target starts."""
+    offenders = []
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.AsyncFunctionDef, ast.FunctionDef)):
+            continue
+        reads_state = sleeps = False
+        for node in _own_nodes([fn]):
+            if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+                reads_state |= node.attr in {"busy", "in_flight"}
+            if isinstance(node, ast.Call):
+                sleeps |= _called_name(node, {}) == "sleep"
+        if reads_state and sleeps:
+            offenders.append(fn.name)
+    return offenders
+
+
+def test_timed_worker_check_detects_both_a_delay_and_polling():
+    tree = ast.parse("""
+async def delayed():
+    await asyncio.sleep(0.05)
+    assert worker.busy
+
+async def polling():
+    for _ in range(200):
+        if target.in_flight:
+            break
+        await asyncio.sleep(0.01)
+
+async def signalled():
+    async def fake():
+        await asyncio.sleep(1)
+    await entered.wait()
+    assert worker.in_flight == 1
+""")
+    assert _timed_worker_checks(tree) == ["delayed", "polling"]
 
 
 def test_no_new_sleep_then_assert_in_tests():
@@ -3413,9 +3450,14 @@ def test_no_new_sleep_then_assert_in_tests():
 
     for path in sorted((REPO_ROOT / "tests").rglob("*.py")):
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+            source = path.read_text(encoding="utf-8", errors="replace")
+            tree = ast.parse(source)
         except (SyntaxError, OSError):
             continue
+
+        if "kazma_core.swarm" in source and (".busy" in source or ".in_flight" in source):
+            timed = _timed_worker_checks(tree)
+            assert not timed, f"{_rel(path)}: wait for dispatch entry instead of sleeping in {timed}"
 
         in_loop: set[int] = set()
         for node in ast.walk(tree):
