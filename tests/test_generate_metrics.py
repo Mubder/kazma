@@ -20,6 +20,8 @@ import subprocess
 import types
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -579,3 +581,39 @@ def test_daily_verification_is_a_note_until_the_refresh_is_due(tmp_path, monkeyp
         monkeypatch.setattr(refresh, "refreshed_days_ago", lambda age=age: age)
         assert refresh.main(argv) == 1, (age, argv)
         assert "python scripts/refresh_repository.py" in capsys.readouterr().err
+
+
+def test_refresh_reads_only_a_ref_and_a_metrics_file_it_can_trust(tmp_path, monkeypatch, capsys):
+    """A command-line ref is never read as a git option, and --verify reads a
+    file only in the checkout or a temporary folder (RUNNER_TEMP in CI)."""
+    import tempfile
+
+    from scripts import refresh_repository as refresh
+
+    repo, temp, runner, elsewhere = (tmp_path / name for name in ("repo", "tmp", "runner", "elsewhere"))
+    for folder in (repo, temp, runner, elsewhere):
+        folder.mkdir()
+    monkeypatch.setattr(refresh, "ROOT", repo)
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.delenv("RUNNER_TEMP", raising=False)
+    refresh.git("init", "-q")
+    (repo / "a.txt").write_text("a", encoding="utf-8")
+    refresh.git("add", "-A")
+    refresh.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+                "commit", "-qm", "fixture")
+    assert len(refresh.commit("HEAD")) == 40
+    for ref in ("--output=x", "-c", "HEAD;x", ""):
+        assert refresh.main(["--check-pr", ref, "HEAD"]) == 1, ref
+        assert "not a git ref" in capsys.readouterr().err
+    files = {}
+    for name, folder in (("repo", repo), ("temp", temp), ("runner", runner), ("elsewhere", elsewhere)):
+        files[name] = folder / "METRICS.md"
+        files[name].write_text("x", encoding="utf-8")
+    assert refresh.metrics_file(files["repo"]) == files["repo"].resolve()
+    assert refresh.metrics_file(files["temp"]) == files["temp"].resolve()
+    # Controls: outside every allowed folder, and the runner's folder until CI names it.
+    for name in ("elsewhere", "runner"):
+        with pytest.raises(ValueError, match="checkout or a temporary folder"):
+            refresh.metrics_file(files[name])
+    monkeypatch.setenv("RUNNER_TEMP", str(runner))
+    assert refresh.metrics_file(files["runner"]) == files["runner"].resolve()

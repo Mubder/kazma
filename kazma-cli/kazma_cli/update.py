@@ -137,14 +137,14 @@ _GITHUB_REPO = "Mubder/kazma"
 # canonical repo's newest release (get_latest_release). Never PyPI.
 _RELEASE_API = f"https://api.github.com/repos/{_GITHUB_REPO}/releases/latest"
 _RELEASE_DOWNLOAD_PREFIX = f"https://github.com/{_GITHUB_REPO}/releases/download/"
-#: The repository's owners: Mubder, and the KazmaAI organization it moves to.
+#: Kazma's repository before and after its move to the KazmaAI organization.
 #: GitHub redirects the old API and git addresses after a transfer, but the
-#: release files are then served from the new owner's address, so an install
-#: accepts both (release_signature.RELEASE_OWNERS is the signing twin). After
+#: release files are then served from the new address, so an install
+#: accepts both (release_signature.RELEASE_REPOSITORIES is the signing twin). After
 #: the move GitHub retires the old name, so no one else can publish there.
-_RELEASE_OWNERS = ("Mubder", "KazmaAI")
+_RELEASE_REPOSITORIES = ("Mubder/kazma", "KazmaAI/kazma")
 _RELEASE_DOWNLOAD_PREFIXES = tuple(
-    f"https://github.com/{owner}/kazma/releases/download/" for owner in _RELEASE_OWNERS
+    f"https://github.com/{repository}/releases/download/" for repository in _RELEASE_REPOSITORIES
 )
 _SERVED_FROM = " or ".join(_RELEASE_DOWNLOAD_PREFIXES)
 # A release wheel is a few MB; anything this large is not one.

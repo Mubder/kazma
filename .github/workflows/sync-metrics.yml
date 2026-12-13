@@ -49,7 +49,7 @@ jobs:
   # standard-library script on a fresh runner.
   generate:
     name: Regenerate the metrics
-    if: github.repository == 'Mubder/kazma'
+    if: contains(fromJSON('["Mubder/kazma", "KazmaAI/kazma"]'), github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -91,7 +91,7 @@ jobs:
   verify:
     name: Check repository refresh on main
     needs: generate
-    if: github.repository == 'Mubder/kazma' && github.ref == 'refs/heads/main'
+    if: contains(fromJSON('["Mubder/kazma", "KazmaAI/kazma"]'), github.repository) && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -112,7 +112,7 @@ jobs:
   sync:
     name: Open site PR
     needs: generate
-    if: github.repository == 'Mubder/kazma'
+    if: contains(fromJSON('["Mubder/kazma", "KazmaAI/kazma"]'), github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

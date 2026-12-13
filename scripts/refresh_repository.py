@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import time
 import tomllib
 from datetime import date
 from pathlib import Path
+import tempfile
 from tempfile import TemporaryDirectory
 
 if __package__:
@@ -103,6 +105,33 @@ def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=ROOT, encoding="utf-8")
 
 
+#: A ref given on the command line: never one that git could read as an option.
+_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/~^-]{0,199}")
+_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def commit(ref: str) -> str:
+    """The full SHA of commit *ref*; refused unless it has a ref's shape."""
+    if not _REF.fullmatch(ref):
+        raise ValueError(f"not a git ref: {ref[:80]!r}")
+    sha = git("rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").strip()
+    if not _SHA.fullmatch(sha):
+        raise ValueError(f"not a commit: {ref[:80]!r}")
+    return sha
+
+
+def metrics_file(path: Path) -> Path:
+    """The fresh METRICS.md to compare with: an existing file in this checkout
+    or a temporary folder (RUNNER_TEMP in CI); any other path is refused."""
+    resolved = path.resolve(strict=True)
+    bases = [ROOT.resolve(), Path(tempfile.gettempdir()).resolve()]
+    if os.environ.get("RUNNER_TEMP"):
+        bases.append(Path(os.environ["RUNNER_TEMP"]).resolve())
+    if not resolved.is_file() or not any(resolved.is_relative_to(base) for base in bases):
+        raise ValueError(f"not a metrics file in the checkout or a temporary folder: {path}")
+    return resolved
+
+
 def fragments_at(ref: str) -> dict[str, str]:
     result = {}
     for item in git("ls-tree", "-rz", ref, "--", PENDING).split("\0"):
@@ -133,6 +162,7 @@ def is_release(base: str, head: str, before: str, after: str) -> bool:
 
 def check_pr(target: str, head: str) -> None:
     """Check the contributor's diff, independent of branch names or merge commits."""
+    target, head = commit(target), commit(head)
     base = git("merge-base", target, head).strip()
     old, new = fragments_at(base), fragments_at(head)
     before = git("show", f"{base}:{LOG}")
@@ -171,7 +201,7 @@ def verify(fresh: Path) -> None:
     if fragments_at("HEAD"):
         raise ValueError("Changelog fragments are waiting")
     snapshot, readme = published()
-    live = metrics.snapshot_metrics(fresh.read_text(encoding="utf-8"))
+    live = metrics.snapshot_metrics(metrics_file(fresh).read_text(encoding="utf-8"))
     problems = metrics.check_readme(live, readme)
     # Commits are a lower bound. Collection varies across OS/dependency sets.
     # All other published figures must be exactly reproducible.
