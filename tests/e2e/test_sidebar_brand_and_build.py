@@ -89,6 +89,29 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
                 assert len(welcome) <= 1 and all(w.endswith(f"kazma-icon{suffix}") for w in welcome), welcome
                 pg.wait_for_timeout(500)  # the colours' own transition
                 _shot(pg, f"sidebar-{lang}-{theme}")
+                toggle = pg.locator(".sidebar-toggle")
+                title = pg.locator(".sidebar-header .logo-text")
+                title.wait_for()
+                toggle.click()
+                title.wait_for(state="hidden")
+                folded = ".sidebar.collapsed .sidebar-header img.logo-img"
+                pg.locator(f"{folded}:visible").wait_for()
+                assert _visible_marks(pg, folded) == logo
+                pg.wait_for_function("""() => {
+                    const mark = [...document.querySelectorAll('.sidebar-header .logo-img')]
+                        .find(el => el.getClientRects().length);
+                    const r = mark.getBoundingClientRect();
+                    return document.elementFromPoint(r.x+r.width/2, r.y+r.height/2)
+                        ?.matches('.sidebar-toggle');
+                }""")
+                _shot(pg, f"folded-{lang}-{theme}")
+                # Control: hiding the logo as the earlier rail did must be detected.
+                planted = pg.add_style_tag(content=".sidebar.collapsed .logo {display:none!important}")
+                assert _visible_marks(pg, folded) != logo
+                planted.evaluate("el => el.remove()")
+                toggle.press("Enter")
+                title.wait_for()
+                assert _visible_marks(pg, ".sidebar-header img.logo-img") == logo
 
             # The card names the release and the build, and when it started.
             card = pg.locator("#sidebar-build")

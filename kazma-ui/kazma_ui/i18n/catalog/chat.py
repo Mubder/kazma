@@ -224,6 +224,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لا تتذكر",
         "en": "Don't remember",
     },
+    "chat.memory_off_indicator": {"ar": "الذاكرة متوقفة", "en": "Memory off"},
     "chat.memory_choice": {"ar": "لا تتذكر هذه المحادثة", "en": "Don't remember this chat"},
     "chat.memory_choice_set": {
         "ar": "لن يتذكر Kazma هذه المحادثة · تذكّرها",

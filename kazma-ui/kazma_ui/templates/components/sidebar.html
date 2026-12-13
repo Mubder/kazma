@@ -7,13 +7,15 @@
 <aside class="sidebar" :inert="compactScreen && !mobileNavOpen" data-col-panel="shell-sidebar" :class="{ 'collapsed': sidebarCollapsed, 'mobile-open': mobileNavOpen }" x-data="sidebarComponent()">
     {# Header / Logo #}
     <div class="sidebar-header">
-        <a href="/chat" class="logo" style="text-decoration:none">
+        <a href="/chat" class="logo" :inert="sidebarCollapsed" style="text-decoration:none">
             <img src="/static/img/kazma-logo-dark-theme.png" alt="Kazma" class="logo-img brand-on-dark"><img src="/static/img/kazma-logo.png" alt="Kazma" class="logo-img brand-on-light">
             <span class="logo-text" x-show="!sidebarCollapsed" x-cloak>Kazma</span>
         </a>
         {# On mobile (≤820px) the sidebar is a drawer — this button closes it
            instead of collapsing (DS v5 single-owner mobile nav). #}
-        <button class="sidebar-toggle"
+        <button class="sidebar-toggle" type="button"
+                :aria-expanded="String(!sidebarCollapsed)"
+                :aria-label="compactScreen ? t('common.close_menu') : (sidebarCollapsed ? t('common.expand_sidebar') : t('common.collapse_sidebar'))"
                 @click="window.innerWidth <= 820 ? closeMobileNav() : toggleSidebar()"
                 :title="window.innerWidth <= 820 ? t('common.close_menu') : (sidebarCollapsed ? t('common.expand_sidebar') : t('common.collapse_sidebar'))">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">

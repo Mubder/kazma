@@ -202,8 +202,9 @@
           <template x-for="alert in chatFallbacks" :key="alert.id">
             <span class="chat-fallback" dir="auto" x-text="alert.title"></span>
           </template>
+          <span class="memory-off-indicator" role="status">{{ t('chat.memory_off_indicator') }}</span>
           <div id="active-modes" data-off="{{ t('chat.turn_off_mode') }}"></div>
-          <span id="capacity-status" data-error="{{ t('chat.capacity_unavailable') }}" class="capacity-status" title="{{ t('chat.cap_status_hint') }}">—</span>
+          <span id="capacity-status" data-budget="{{ t('chat.cap_budget') }}" data-error="{{ t('chat.capacity_unavailable') }}" class="capacity-status" title="{{ t('chat.cap_status_hint') }}">—</span>
           <div class="capacity-group" role="group" aria-label="{{ t('chat.cap_budget') }}">
             <button type="button" class="capacity-pill" data-cap="/long on" data-off-command="/long off" aria-pressed="false" title="{{ t('chat.cap_long_hint') }}">{{ t('chat.mode_long') }}</button>
             <button type="button" class="capacity-pill" data-cap="/long mission" data-off-command="/long off" aria-pressed="false" title="{{ t('chat.cap_mission_hint') }}">{{ t('chat.mode_mission') }}</button>

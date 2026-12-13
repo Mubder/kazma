@@ -120,7 +120,11 @@ def test_the_picker_and_this_chats_effort(harness: Harness, lang: str) -> None:
             page.screenshot(path=str(_SHOTS / f"menu-{lang}.png"))
             page.locator(".model-picker-item[data-ref='qwen:qwen3.7-plus']").click()
             qwen = _state(page)
+            # The thinking selector now lives in the picker at every width.
+            page.locator("#model-picker-btn").click()
             page.locator("#chat-effort").select_option("off")
+            page.go_back()
+            page.wait_for_function("() => document.activeElement.id === 'model-picker-btn'")
             page.locator(".composer-dock").first.screenshot(path=str(_SHOTS / f"qwen-off-{lang}.png"))
             page.locator("#model-picker-btn").click()
             page.locator(".model-picker-item[data-ref='openai:gpt-5']").click()
@@ -184,21 +188,39 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
             for width, height in SIZES:
                 phone = width <= 820
                 page.set_viewport_size({"width": width, "height": height})
-                page.wait_for_function("() => document.querySelector('.header-left .model-picker-model')"
-                                       "?.textContent === 'deepseek-flash'")
+                host = ".header-left" if phone else "#chat-drop-zone"
+                page.wait_for_function("h => document.querySelector(h + ' .model-picker-model')"
+                                       "?.textContent === 'deepseek-flash'", arg=host)
                 page.evaluate("t => window.syncDocumentColorScheme(t)", theme)
                 page.evaluate("() => document.querySelector('#setup-wall')?.remove()")
                 page.wait_for_function("p => !!document.querySelector('#chat-add-sheet #read-only-switch') === p",
                                        arg=phone)
                 assert page.locator("#model-selector").count() == 1
+                for selector in ("#chat-memory-choice", "#capacity-status"):
+                    assert page.locator(selector).count() == 1
+                assert page.locator("#capacity-bar > #chat-memory-choice").count() == int(not phone)
+                assert page.locator(".session-metrics > #capacity-status").count() == int(not phone)
                 assert page.locator("#read-only-switch").is_visible() == (not phone)
+                if width in (390, 1280):
+                    # Presentation fixture only. No save, external request or inferred preference.
+                    choice = page.locator("#chat-memory-choice")
+                    indicator = page.locator(".memory-off-indicator")
+                    assert indicator.is_hidden()
+                    was_hidden = choice.evaluate("el => el.hidden")
+                    for state in ("confirmed-off", "saving", "unknown", "confirmed-on"):
+                        choice.evaluate("(el, s) => { el.hidden = true; el.dataset.chatMemoryState = s; }",
+                                        state)
+                        assert indicator.is_visible() == (state == "confirmed-off")
+                    choice.evaluate("(el, h) => { delete el.dataset.chatMemoryState; el.hidden = h; }",
+                                    was_hidden)
+                    assert indicator.is_hidden()
                 assert page.evaluate(FITS), width
                 button = page.locator("#model-picker-btn")
                 if width == 821:
                     page.screenshot(path=str(_SHOTS / f"edge-{lang}.png"))
                 assert button.is_visible() and button.bounding_box()["width"] >= 44, width
-                if phone:
-                    assert button.bounding_box()["height"] >= 44
+                assert button.bounding_box()["height"] >= 44
+                assert button.count() == 1
                 button.click()
                 page.locator("#chat-model-sheet").wait_for()
                 assert page.locator(".model-picker-group").count() == 3
@@ -207,13 +229,23 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                     page.screenshot(path=str(_SHOTS / f"sheet-{width}-{lang}-{theme}.png"))
                 page.go_back()
                 page.wait_for_function("() => document.activeElement.id === 'model-picker-btn'")
-                page.locator("#chat-input").fill("١٢٣ Test")
+                field = page.locator("#chat-input")
+                idle_width = field.bounding_box()["width"]
+                field.fill("١٢٣ Test")
+                if not phone:
+                    assert field.bounding_box()["width"] > idle_width
+                    field.press("Tab")
+                    page.wait_for_function("() => document.activeElement.id === 'model-picker-btn'")
+                    assert field.input_value() == "١٢٣ Test"
+                    assert button.bounding_box()["width"] >= 44
+                    field.focus()
                 if phone:
                     page.set_viewport_size({"width": width, "height": max(340, height - 280)})
                     page.wait_for_function("() => document.querySelector('#send-btn').getBoundingClientRect()"
                                            ".bottom <= innerHeight")
                 assert page.evaluate(FITS), width
-                page.locator("#chat-input").fill("")
+                field.fill("")
+                field.blur()
                 page.set_viewport_size({"width": width, "height": height})
                 if width in (320, 1280):
                     page.evaluate("document.documentElement.style.fontSize = '200%'")
@@ -223,8 +255,8 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
             assert len(reads) == 1
             reads.clear()
             page.reload(wait_until="domcontentloaded")
-            page.wait_for_function("() => document.querySelector('.header-left .model-picker-model')"
-                                   "?.textContent === 'deepseek-flash'")
+            page.wait_for_function("h => document.querySelector(h + ' .model-picker-model')"
+                                   "?.textContent === 'deepseek-flash'", arg=host)
             assert len(reads) == 1
             assert not errors
         finally:

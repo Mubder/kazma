@@ -201,7 +201,6 @@ function installShell(app) {
     const sidebar = one('.sidebar');
     if (!sidebar) return;
     const media = matchMedia('(max-width: 820px)');
-    const narrowHeader = matchMedia('(max-width: 1100px)');
     const tools = one('.drawer-tools');
     const space = one('.drawer-space');
     const targets = [
@@ -231,13 +230,30 @@ function installShell(app) {
         }
         mutate(() => {
             const model = one('.chat-model-bar');
-            if (model) {
-                panels.push(move(model, one('.header-left')));
-                one('.header-title').after(model);
+            const field = one('#chat-input');
+            const target = media.matches ? one('.header-title') : field;
+            if (model && target) {
+                panels.push(move(model, target.parentElement));
+                target.after(model);
             }
             const effort = one('#chat-effort');
-            if (effort && narrowHeader.matches) panels.push(move(effort, one('.chat-effort-slot')));
-            if (!media.matches) return;
+            const slot = one('.chat-effort-slot');
+            if (effort && slot) panels.push(move(effort, slot));
+            if (!media.matches) {
+                const bar = one('#capacity-bar');
+                const memory = one('#chat-memory-choice');
+                const usage = one('.session-metrics');
+                const budget = one('#capacity-status');
+                if (memory && bar) {
+                    panels.push(move(memory, bar));
+                    bar.prepend(memory);
+                }
+                if (budget && usage) {
+                    panels.push(move(budget, usage));
+                    usage.prepend(budget);
+                }
+                return;
+            }
             const choices = one('.chat-mode-options');
             if (choices) {
                 for (const item of document.querySelectorAll(
@@ -271,7 +287,6 @@ function installShell(app) {
         mount();
     }
     media.addEventListener('change', resize);
-    narrowHeader.addEventListener('change', resize);
     window.addEventListener('kazma:shell-leave', leave);
     window.addEventListener('kazma:shell-enter', mount);
     app.$watch('sidebarCollapsed', () => app.syncView());

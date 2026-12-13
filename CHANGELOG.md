@@ -4,7 +4,7 @@
 
 ## Compact chat (2026-12-12)
 
-- Choose a model beside the chat title, open Add for files and voice, and inspect a turn on desktop. Phones keep active modes and usage in view while the switches live in Add.
+- Choose a model in the desktop message field or beside the chat title on a phone. Open Add for files and voice. The folded sidebar shows the Kazma logo. Phones keep active modes and usage in view while the switches live in Add.
 
 ## Wide tables scroll inside their card on a phone (2026-12-12)
 

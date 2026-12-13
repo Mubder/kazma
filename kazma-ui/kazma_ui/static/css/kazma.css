@@ -581,7 +581,15 @@ html.col-resizing .main-content { transition: none; }
   padding-inline: 0;
   justify-content: center;
 }
-.sidebar.collapsed .logo { display: none; }
+/* In rail mode the existing theme mark sits behind the expand button.
+   Keep the Chat link inert so only one keyboard target owns this spot. */
+.sidebar.collapsed .sidebar-header { position: relative; }
+.sidebar.collapsed .sidebar-toggle {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+}
+.sidebar.collapsed .sidebar-toggle svg { display: none; }
 
 /* Nav */
 .nav-links {
@@ -5792,9 +5800,6 @@ details.kazma-working > summary {
 [dir="rtl"] .agent-progress-header {
   /* pulse | title | meta — natural RTL order */
 }
-[dir="rtl"] .input-wrapper {
-  flex-direction: row-reverse;
-}
 [dir="rtl"] .chat-input-area .capacity-bar {
   flex-direction: row;
 }
@@ -8818,6 +8823,133 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 .is-chat .header-left .header-search { flex-basis: 200px; }
 .chat-input-area .composer-dock-top:empty { display: none; }
 #chat-add { flex: none; width: 44px; height: 44px; }
+.is-chat #chat-drop-zone {
+  align-items: center;
+  padding: 5px;
+  border-radius: 28px;
+  background: var(--surface-card);
+  box-shadow: var(--card-shadow);
+}
+.is-chat #chat-drop-zone :is(#send-btn, #chat-add) {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+.is-chat #chat-drop-zone #chat-add { background: var(--surface-sunken); }
+.is-chat #chat-drop-zone #chat-input { min-inline-size: 0; font-size: 1rem; }
+.is-chat #chat-drop-zone .chat-model-bar { flex: 0 1 auto; max-inline-size: 36%; }
+#chat-drop-zone .model-picker-btn {
+  max-inline-size: 100%;
+  block-size: 44px;
+  background: var(--surface-sunken);
+  border: 0;
+  border-radius: 22px;
+}
+#chat-drop-zone .model-picker-provider { display: none; }
+/* Keep the picker in the Tab sequence. It takes its place again when
+   focus moves from the textarea to the button, without rebuilding either. */
+.is-chat #chat-drop-zone #chat-input:focus + .chat-model-bar {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+/* Temporary display contract until the chat owner publishes confirmed
+   state. A pending choice or an unknown session never implies success. */
+.memory-off-indicator { display: none; }
+.chat-input-area:has(#chat-memory-choice[hidden][data-chat-memory-state="confirmed-off"]) .memory-off-indicator {
+  display: inline-flex;
+  align-items: center;
+  color: var(--warning);
+  font-weight: 600;
+  font-size: .8125rem;
+  padding-inline: 6px;
+}
+/* Desktop keeps the entire toolbar in view. Long budget and memory
+   messages can take another line without changing the phone sheet. */
+@media (min-width: 821px) {
+  .is-chat .chat-main .chat-input-area {
+    padding: 6px var(--sp-2) max(8px, env(safe-area-inset-bottom));
+  }
+  .is-chat .chat-input-area .composer-dock {
+    max-inline-size: 760px;
+    margin-inline: auto;
+    gap: 0;
+    border: 1px solid var(--input-border);
+    border-radius: 22px;
+    background: var(--surface-card);
+    box-shadow: var(--card-shadow);
+  }
+  .is-chat .composer-dock:has(#chat-input:focus) { border-color: var(--accent); }
+  .is-chat .composer-dock #chat-drop-zone {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    gap: 6px;
+  }
+  .is-chat .composer-dock #chat-drop-zone:is(.dragover, :focus-within) { border-color: var(--accent); }
+  .is-chat .composer-chrome { margin-inline: 9px; border-block-start: 1px solid var(--card-hairline); }
+  .is-chat #capacity-bar { gap: 0 2px; justify-content: space-between; }
+  .is-chat #chat-drop-zone #chat-input { min-height: 44px; padding-block: 10px; }
+  .is-chat #capacity-bar .composer-ws-status { margin-inline-start: 0; }
+  #capacity-bar #chat-memory-choice {
+    margin: 0;
+    align-self: center;
+    max-inline-size: 11em;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding: 3px 6px;
+    min-block-size: 44px;
+  }
+  #capacity-bar .capacity-group {
+    border: 0;
+    background: transparent;
+    flex-wrap: wrap;
+    max-inline-size: 100%;
+    overflow: visible;
+  }
+  #capacity-bar :is(.capacity-pill, .capacity-reset) {
+    border: 0;
+    border-radius: 10px;
+    min-height: 44px;
+    min-width: 44px;
+    padding-inline: 4px;
+    font-size: .8125rem;
+  }
+  #capacity-bar .session-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, auto));
+    gap: 1px 12px;
+    align-items: baseline;
+    border-inline-start: 1px solid var(--card-hairline);
+    padding-inline-start: 10px;
+    border-radius: 0;
+    font-variant-numeric: tabular-nums;
+    margin-block: 4px;
+    text-align: end;
+  }
+  #capacity-bar .session-metrics > span {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    line-height: 1.4;
+    font-size: .75rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  #capacity-bar #capacity-status::before {
+    content: attr(data-budget);
+    color: var(--text-secondary);
+    font-weight: 400;
+    margin-inline-end: 6px;
+  }
+  #capacity-bar #context-size { grid-area: 1 / 2; }
+  #capacity-bar #session-cost { grid-area: 2 / 1; }
+  #capacity-bar #session-tokens { grid-area: 2 / 2; }
+  #capacity-bar #composer-chars { grid-row: 3; grid-column: 1 / -1; }
+}
 #active-modes { display: none; }
 .chat-offline { color: var(--warning); font-size: .8rem; }
 @media (max-width: 820px) {
