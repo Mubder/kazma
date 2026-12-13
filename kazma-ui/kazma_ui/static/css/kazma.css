@@ -9014,12 +9014,14 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 }
 #capacity-bar > .session-metrics {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-  flex: 0 0 320px;
-  gap: 3px 10px;
+  /* Reserve room for the normal Plan + Long count in both scripts.
+     Values beyond that still shrink and wrap within their own track. */
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
+  flex: 0 0 336px;
+  gap: 3px 8px;
   align-items: center;
   margin-inline-start: auto;
-  padding-inline-start: 14px;
+  padding-inline-start: 8px;
   border-inline-start: 1px solid var(--input-border);
   border-radius: 0;
   font-variant-numeric: tabular-nums;
