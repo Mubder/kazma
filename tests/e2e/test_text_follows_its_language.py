@@ -225,6 +225,18 @@ def harness() -> Iterator[Harness]:
         yield h
 
 
+def _ask_both(pg) -> None:
+    """Both questions through the page, each waited for until its reply ends."""
+    for n, ask in enumerate(["first question", "second question"]):
+        pg.fill("#chat-input", ask)
+        pg.evaluate("() => window.KazmaChat.sendMessage()")
+        pg.wait_for_function(
+            "(n) => { const b = document.querySelectorAll('.message-assistant');"
+            " return b.length > n && !!b[n].querySelector('.turn-header.is-completed'); }",
+            arg=n, timeout=90000,
+        )
+
+
 def _run(
     harness: Harness,
     lang: str,
@@ -269,14 +281,7 @@ def _run(
             pg.wait_for_function("() => !!window.KazmaChat && !!window.KazmaStream && !!window.KazmaBidi")
             if before_send:
                 pg.evaluate(before_send)
-            for n, ask in enumerate(["first question", "second question"]):
-                pg.fill("#chat-input", ask)
-                pg.evaluate("() => window.KazmaChat.sendMessage()")
-                pg.wait_for_function(
-                    "(n) => { const b = document.querySelectorAll('.message-assistant');"
-                    " return b.length > n && !!b[n].querySelector('.turn-header.is-completed'); }",
-                    arg=n, timeout=90000,
-                )
+            _ask_both(pg)
             pg.wait_for_timeout(1500)  # the post-turn resync and its render pass
             measure(pg, reloaded=False)
             if reload:
@@ -485,3 +490,80 @@ def test_the_replies_are_what_the_controls_need() -> None:
     )
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout.strip()) == [False, True]
+
+
+#: Each reply ended, with its own paragraphs and list items: R1 five, R2 six.
+_BOTH_ENDED_JS = (
+    "() => { const b = [...document.querySelectorAll('.message-assistant')];"
+    " return b.length === 2 && b.every((x) => !!x.querySelector('.turn-header.is-completed'))"
+    " && b[0].querySelectorAll('.message-text p, .message-text li').length === 5"
+    " && b[1].querySelectorAll('.message-text p, .message-text li').length === 6; }"
+)
+
+
+@pytest.mark.parametrize(("lang", "lag_into"), [("en", "first"), ("ar", "second")])
+def test_a_reload_whose_saved_cursor_lagged_draws_each_reply_as_it_ended(
+    harness: Harness, lang: str, lag_into: str,
+) -> None:
+    """CI, 2026-12-13: the reloaded Arabic chat drew its first reply as ended
+    with no answer and no text, though both replies were saved. The socket
+    resumes from the cursor the page saved; when that lagged behind the turns
+    (a socket slower than the stream that drew them), the server replayed the
+    ended turns' frames and they re-ran the replies the page had drawn from
+    /messages: no answer, or "working" for good. The page saves a cursor
+    inside the first turn or the second here; the old resume fails both."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+    from playwright.sync_api import sync_playwright
+
+    host = harness.base.split("//", 1)[1].split(":", 1)[0]
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        context = browser.new_context(viewport={"width": 1280, "height": 900})
+        context.add_cookies([{"name": "kazma-lang", "value": lang, "domain": host, "path": "/"}])
+        try:
+            pg = context.new_page()
+            pg.goto(f"{harness.base}/chat", wait_until="domcontentloaded", timeout=30000)
+            pg.locator("#chat-input").wait_for(state="visible", timeout=20000)
+            pg.wait_for_function("() => !!window.KazmaChat && !!window.KazmaStream")
+            _ask_both(pg)
+            pg.wait_for_function(_BOTH_ENDED_JS, timeout=30000)
+            # Turn one is about forty frames, turn two about twenty-five.
+            pg.evaluate(
+                "(into) => { const sid = localStorage.getItem('kazma.chatSessionId');"
+                " const key = 'kazma.deliveryCursor.' + sid;"
+                " const head = Number(localStorage.getItem(key) || 66);"
+                " localStorage.setItem(key, String(into === 'first' ? 3 : head - 10)); }",
+                lag_into,
+            )
+            # The socket's answer, then the frames it said would follow.
+            seen: dict = {"resumed": None, "after": 0}
+
+            def on_socket(ws) -> None:
+                def frame(payload) -> None:
+                    try:
+                        msg = json.loads(payload)
+                    except (TypeError, ValueError):
+                        return
+                    if msg.get("type") == "resumed":
+                        seen["resumed"], seen["after"] = msg.get("data") or {}, 0
+                    elif seen["resumed"] is not None and msg.get("seq") is not None:
+                        seen["after"] += 1
+
+                ws.on("framereceived", frame)
+
+            pg.on("websocket", on_socket)
+            pg.reload(wait_until="domcontentloaded")
+            for _ in range(300):
+                if seen["resumed"] is not None and seen["after"] >= int(seen["resumed"].get("count") or 0):
+                    break
+                pg.wait_for_timeout(100)
+            assert seen["resumed"] is not None, "the socket never resumed from the saved cursor"
+            try:
+                pg.wait_for_function(_BOTH_ENDED_JS, timeout=15000)
+            except PlaywrightTimeout:
+                raise AssertionError(
+                    f"{lang}: after the resume {seen['resumed']} the replies are not as they "
+                    f"ended: {pg.evaluate(_PAGE_STATE_JS)}") from None
+        finally:
+            context.close()
+            browser.close()

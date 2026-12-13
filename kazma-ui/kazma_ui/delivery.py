@@ -88,6 +88,17 @@ SUBSCRIBER_QUEUE_MAX = 1000
 #: a client that attaches later loads the restored chat from the store.
 REPLAY_SKIP_TYPES = frozenset({"capacity", "steer", "error", "user_message", "thread_rewound"})
 
+#: Frames that end a turn. Once one is journaled, the turn's record is its
+#: stored reply (``/messages``), not its frames (``TurnBroker.catch_up``).
+_TURN_END_TYPES = frozenset({"done", "turn_complete"})
+
+
+def _frame_turn_id(frame: dict[str, Any]) -> str:
+    """The turn a journaled frame names (``data.turn_id``, else its own), or ''."""
+    data = frame.get("data") if isinstance(frame, dict) else None
+    named = data.get("turn_id") if isinstance(data, dict) else None
+    return str(named or (frame.get("turn_id") if isinstance(frame, dict) else "") or "")
+
 
 def _with_turn_id(thread_id: str, frame: dict[str, Any]) -> dict[str, Any]:
     """*frame* with ``data.turn_id`` set: every journaled frame names its turn.
@@ -241,6 +252,14 @@ class TurnJournal:
             if after < first - 1:
                 return [], True
             return [frame for frame in bucket if frame["seq"] > after], False
+
+    def ended_turns(self, thread_id: str) -> frozenset[str]:
+        """The turns of *thread_id* whose end (``_TURN_END_TYPES``) is journaled."""
+        with self._lock:
+            bucket = self._events.get(thread_id or "") or ()
+            ended = {_frame_turn_id(f) for f in bucket if f.get("type") in _TURN_END_TYPES}
+        ended.discard("")
+        return frozenset(ended)
 
     def clear(self, thread_id: str) -> int:
         """Drop *thread_id*'s events, keeping its sequence: its chat moved to
@@ -547,6 +566,25 @@ class TurnBroker:
         except Exception:  # pragma: no cover
             logger.debug("[Delivery] metric recording failed", exc_info=True)
         return frames, gap, head
+
+    def catch_up(
+        self, thread_id: str, last_seq: int
+    ) -> tuple[list[dict[str, Any]], bool, int, int]:
+        """The socket's resume: ``(frames, gap, head, ended)``.
+
+        As :meth:`resume`, without the frames of a turn whose end is
+        journaled; *ended* counts the frames left out. A page reads an ended
+        turn from ``/messages``. Its frames, replayed after a reload whose
+        saved cursor lagged, re-ran that turn over the drawn reply: it showed
+        as still working, or as ended with no answer (CI, 2026-12-13).
+        A frame that names no turn is kept, as before.
+        """
+        frames, gap, head = self.resume(thread_id, last_seq)
+        if not frames:
+            return frames, gap, head, 0
+        ended = self._journal.ended_turns(thread_id)
+        kept = [frame for frame in frames if _frame_turn_id(frame) not in ended]
+        return kept, gap, head, len(frames) - len(kept)
 
     # ── Live subscriber queues (SSE attach, plan P2) ─────────────
 
