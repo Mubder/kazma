@@ -622,6 +622,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "الذاكرة",
         "en": "Memory",
     },
+    "common.unavailable": {"en": "Unavailable", "ar": "غير متاح"},
     "nav.agent_details": {"en": "Agent details", "ar": "تفاصيل الوكيل"},
     "nav.find_page": {"en": "Find a page", "ar": "ابحث عن صفحة"},
     "nav.no_pages": {"en": "No matching pages", "ar": "لا توجد صفحات مطابقة"},

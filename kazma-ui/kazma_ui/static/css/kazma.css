@@ -3238,7 +3238,7 @@ textarea {
   min-height: 32px;
 }
 .capacity-status {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   font-size: 0.72rem;
   font-weight: 600;
   letter-spacing: 0.01em;
@@ -9036,7 +9036,16 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 #capacity-bar .usage-cell { justify-content: space-between; }
 #capacity-bar .usage-key { flex: none; max-inline-size: 100%; overflow-wrap: anywhere; }
 #capacity-bar .usage-key .ki { font-size: 14px; }
+#capacity-notice:not([hidden]) {
+  max-inline-size: 1000px;
+  margin: 0 auto var(--sp-1);
+  overflow-wrap: anywhere;
+  color: var(--warning);
+  text-align: center;
+  font-size: .9rem;
+}
 #capacity-bar .usage-cell :is(.capacity-stat, #capacity-status) {
+  flex: 0 1 auto;
   min-inline-size: 0;
   white-space: normal;
   overflow-wrap: anywhere;

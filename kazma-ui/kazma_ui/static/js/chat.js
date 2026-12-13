@@ -8831,6 +8831,18 @@
   }
 
   var capacityVersion = 0;
+  function showCapacityFailure(status, failed) {
+    var notice = document.getElementById('capacity-notice');
+    if (notice) notice.hidden = !failed;
+    if (failed) {
+      status.textContent = status.dataset.unavailable;
+      status.setAttribute('aria-describedby', 'capacity-notice');
+      status.removeAttribute('title');
+    } else {
+      status.removeAttribute('aria-describedby');
+    }
+  }
+
   function resetCapacity() {
     capacityVersion++;
     var bar = document.getElementById('capacity-bar');
@@ -8841,6 +8853,7 @@
     });
     var status = bar.querySelector('#capacity-status');
     if (!status) return;
+    showCapacityFailure(status, false);
     status.textContent = '—';
     status.removeAttribute('title');
     paintActiveModes(bar);
@@ -8853,16 +8866,18 @@
     var version = ++capacityVersion;
     function unavailable() {
       if (status.isConnected && version === capacityVersion && sid === chatSessionId) {
-        status.textContent = status.title = status.dataset.error;
+        showCapacityFailure(status, true);
       }
     }
     window.kazmaGetJson('/api/chat/capacity?session_id=' + encodeURIComponent(sid)).then(function(snap) {
       if (!status.isConnected || version !== capacityVersion || sid !== chatSessionId) return;
       if (snap && snap.reason === 'missing_session' && _chatUnwritten(sid)) {
+        showCapacityFailure(status, false);
         status.textContent = status.title = ti('mode_chat') + ' · —';
         return;
       }
       if (!snap || !snap.ok) return unavailable();
+      showCapacityFailure(status, false);
       if (status) {
         var bits = [];
         if (snap.plan_active) bits.push(ti('plan', 'Plan'));

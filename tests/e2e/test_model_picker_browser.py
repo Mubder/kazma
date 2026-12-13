@@ -368,3 +368,113 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
             assert not errors
         finally:
             browser.close()
+
+
+def _capacity_page(browser, base: str, lang: str):
+    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    context.add_cookies([{"name": "kazma-lang", "value": lang, "url": base}])
+    page = context.new_page()
+    page.set_default_timeout(6000)
+    page.route("**/api/models/options", lambda r: r.fulfill(json=_OPTIONS))
+    page.route("**/api/models/saved", lambda r: r.fulfill(json=[]))
+    page.route("**/api/voice/voices**", lambda r: r.fulfill(json=[]))
+    page.route("**/api/account/second-factor?*", lambda r: r.fulfill(json={"ok": True, "on": False}))
+    return page
+
+
+def _visit_capacity_page(page, path: str) -> None:
+    open_pages(page)
+    page.locator(f'.nav-links a[href="{path}"]').click()
+    page.wait_for_function("p => location.pathname === p", arg=path)
+    if path == "/chat":
+        page.wait_for_function("() => !!window.KazmaChat?.refreshCapacity && !!document.querySelector('#chat-add')")
+    else:
+        page.wait_for_function("() => document.querySelector('#settings-root')?._x_dataStack?.[0]?.loading === false")
+
+
+def _refresh_with(page, payload: dict) -> None:
+    """Resolve one real refresh with a controlled reply and await its paint."""
+    page.evaluate("""async payload => {
+        const get = window.kazmaGetJson;
+        let calls = 0;
+        window.kazmaGetJson = url => { calls++; return Promise.resolve(payload); };
+        try { window.KazmaChat.refreshCapacity(); }
+        finally { window.kazmaGetJson = get; }
+        if (calls !== 1) throw Error('Expected one capacity read');
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    }""", payload)
+
+
+_METRICS_FIT = """() => {
+  const cells = [...document.querySelectorAll('.session-metrics .usage-cell')];
+  return cells.length === 4 && cells.every(cell => {
+    const box = cell.getBoundingClientRect();
+    const label = cell.querySelector('.usage-key').getBoundingClientRect();
+    const value = cell.lastElementChild;
+    const v = value.getBoundingClientRect();
+    return box.width && v.width && v.height && value.scrollWidth <= value.clientWidth + 1
+        && value.scrollHeight <= value.clientHeight + 1 && cell.scrollWidth <= cell.clientWidth + 1
+        && v.left >= box.left - 1 && v.right <= box.right + 1
+        && v.top >= box.top - 1 && v.bottom <= box.bottom + 1
+        && (v.right <= label.left + 1 || v.left >= label.right - 1);
+  });
+}"""
+_ONE_PICKER = """() => document.querySelectorAll('#model-picker-btn').length === 1"""
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_budget_failure_stays_out_of_the_other_metrics(harness: Harness, lang: str) -> None:
+    """Exercise both sides of the container query, independent of sidebar width."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = _capacity_page(browser, harness.base, lang)
+            page.goto(harness.base + "/settings", wait_until="domcontentloaded")
+            _visit_capacity_page(page, "/chat")
+            page.locator("#chat-memory-choice").wait_for()
+            page.evaluate("document.fonts.ready")
+            budget = page.locator("#capacity-status")
+            from kazma_ui.i18n import t
+
+            reason = t("chat.capacity_unavailable", lang)
+            assert reason
+            dock = page.locator(".composer-chrome")
+            for target in (979, 980):
+                width = page.viewport_size["width"] + target - round(dock.bounding_box()["width"])
+                page.set_viewport_size({"width": width, "height": 900})
+                page.wait_for_function("n => document.querySelector('.composer-chrome').clientWidth === n", arg=target)
+                # Force the original long value even after the normal error path moves it out.
+                budget.evaluate("(el, text) => el.textContent = text", reason)
+                assert page.evaluate(_METRICS_FIT), (lang, target)
+            bad = page.add_style_tag(content=".usage-cell > :last-child { flex: 0 0 2000px !important }")
+            assert not page.evaluate(_METRICS_FIT)
+            bad.evaluate("el => el.remove()")
+            assert page.evaluate(_METRICS_FIT)
+            picker = page.locator("#model-picker-btn")
+            picker.evaluate("btn => btn.after(btn.cloneNode(true))")
+            assert not page.evaluate(_ONE_PICKER)
+            picker.last.evaluate("btn => btn.remove()")
+            for width in (390, 820, 821, 1206, 1280):
+                page.set_viewport_size({"width": width, "height": 900})
+                host = ".header-left" if width <= 820 else "#chat-drop-zone"
+                page.locator(host + " #model-picker-btn").wait_for(state="attached")
+                assert page.evaluate(_ONE_PICKER)
+                # Do not compare different frames of the sidebar's width transition.
+                page.wait_for_function("""() => [...document.getAnimations()].every(a =>
+                    a.effect.getTiming().iterations === Infinity || a.playState !== 'running')""")
+                _refresh_with(page, {"ok": True, "max_iterations": 15})
+                send = page.locator("#send-btn")
+                before = send.bounding_box()
+                _refresh_with(page, {"ok": False, "reason": "unavailable"})
+                notice = page.locator("#capacity-notice")
+                assert notice.is_visible() and notice.inner_text() == reason
+                assert budget.inner_text() == {"en": "Unavailable", "ar": "غير متاح"}[lang]
+                assert page.evaluate(_METRICS_FIT), (lang, width)
+                after = send.bounding_box()
+                assert all(abs(before[k] - after[k]) <= 1 for k in ("x", "y")), (lang, width)
+                _refresh_with(page, {"ok": True, "max_iterations": 15})
+                assert notice.is_hidden()
+        finally:
+            browser.close()

@@ -106,6 +106,7 @@
         <div class="chat-effort-slot"></div>
             <div id="model-picker-menu" class="model-picker-menu" role="listbox" @click="if ($event.target.closest('[role=option]')) closeOverlay()" aria-label="{{ t('chat.model_picker') }}"></div>
       </section>
+      <div id="capacity-notice" role="status" hidden>{{ t('chat.capacity_unavailable') }}</div>
       <div class="composer-dock">
       <div class="composer-dock-top">
         <div class="chat-model-bar">
@@ -243,7 +244,7 @@
             <span id="composer-chars" class="capacity-stat char-badge is-empty" title="{{ t('chat.composer_chars') }}" hidden>0</span>
             <span class="usage-cell usage-budget">
               <span class="usage-key"><span class="ki" data-icon="wallet" aria-hidden="true"></span>{{ t('chat.cap_budget') }}</span>
-              <span id="capacity-status" data-error="{{ t('chat.capacity_unavailable') }}" class="capacity-status" title="{{ t('chat.cap_status_hint') }}">—</span>
+              <span id="capacity-status" data-unavailable="{{ t('common.unavailable') }}" class="capacity-status" title="{{ t('chat.cap_status_hint') }}">—</span>
             </span>
             <span class="usage-cell usage-context">
               <span class="usage-key"><span class="ki" data-icon="trending-up" aria-hidden="true"></span>{{ t('chat.usage_context') }}</span>
