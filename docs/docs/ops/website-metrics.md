@@ -27,13 +27,21 @@ the site one way:
 
 The workflow only reads this repository (`contents: read`): `main` is
 protected ([Branch protection](branch-protection.md)) and gets no bot commits.
-This repository's own `METRICS.md` is refreshed with
-`python scripts/generate_metrics.py --write` before a push. It names the
-commit it was made from, so it always describes the parent of the commit that
-carries it. README's headline numbers are gated in CI (`--check-readme`).
-README's test count is the one pytest collects, the figure the site shows as
-"tests", so the gate collects too (seconds); a collection that fails fails the
-gate with pytest's reason.
+A separate job checks the repository snapshot on main against the same daily
+measurement. Pending changelog entries, a stale collection fingerprint or
+inconsistent README figures fail that job. Website publication still proceeds
+after a successful collection.
+
+On a clean branch from main with the test dependencies installed, run
+`python scripts/refresh_repository.py`. Review the changelog, deleted fragments,
+README, metrics and receipt in one pull request. The command requires a
+successful collection before consuming any entries. The snapshot names the
+commit it measured. The commit count is a lower bound, and the existing
+collection tolerance accounts for platform differences.
+
+Feature PRs leave those numbers alone. CI runs `--check-readme` to collect
+tests, check that the README can be regenerated and compare its published
+figures with the committed snapshot. The receipt must agree with that snapshot.
 
 ## Fresh metrics in Kazma chat and X posts
 
@@ -53,8 +61,8 @@ not a pristine committed release.
 
 The tool returns **`collected_tests`** from the tracked collection receipt
 written by a successful `python scripts/generate_metrics.py --write --require-collected`
-run in development/CI. Its SHA-256 fingerprint must match the current tracked
-source, tests, fixtures and collection configuration. Checkout line endings
+run during refresh. Its SHA-256 fingerprint must match the tracked test paths,
+fixtures, conftest files and collection configuration. Checkout line endings
 and merge-only commits do not invalidate identical inputs. Provenance includes
 the collection time, source commit, Python version and platform. The native
 tool never runs pytest on the live server.
@@ -62,10 +70,8 @@ tool never runs pytest on the live server.
 Use that verified count for the headline, including parameterized cases.
 Source test functions are definitions, not a replacement for collected cases;
 neither count proves tests passed. If the receipt is missing or stale, omit
-the test headline and refresh through the trusted generator. Stage new inputs
-before generation, then commit the receipt with the source changes. The
-pre-commit and CI receipt gate reject mismatched inputs. X publishing still
-uses the normal approval gate.
+the test headline until the refresh PR lands. X publishing still uses the
+normal approval gate.
 
 An old snapshot's commit and the current HEAD can differ because of merge
 history or the commit carrying that snapshot. Counting intervening commits

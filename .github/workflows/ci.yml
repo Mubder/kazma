@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  schedule:
+    - cron: "17 1 * * *"
 
 # Every job here reads the code and runs it; none writes to the repository.
 # Declared so the jobs get a read-only token whatever the repository's own
@@ -12,19 +15,33 @@ on:
 permissions:
   contents: read
 
-# A pull request's newer commit cancels the run of its older one; a push to
-# main is never cancelled (its group is its own commit). On 2026-11-25 the
-# shards of main's run ended at 12 minutes and its two required checks waited
-# 19 more for a runner, behind ten Dependabot pull requests' runs of 36 jobs
-# each (run 45723281289). tests/test_ci_shards.py holds the rule.
+# Only the latest push to main and latest revision of each PR need runners.
+# A scheduled full run has its own group even when testing the same SHA.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
   PYTHON_VERSION: "3.11"
 
 jobs:
+  # Shared with prepush --list. No project install or browser needed here.
+  plan:
+    name: Select affected tests
+    runs-on: ubuntu-latest
+    outputs:
+      selection: ${{ steps.select.outputs.selection }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - id: select
+        run: python scripts/ci_shards.py plan
+
   compile-check:
     name: Compile Check
     runs-on: ubuntu-latest
@@ -127,13 +144,16 @@ jobs:
   # every file runs in exactly one; tests/test_ci_shards.py holds that. Branch
   # protection requires `Tests`, the job after this one.
   tests:
+    needs: [plan]
+    env:
+      CI_SELECTION: ${{ needs.plan.outputs.selection }}
     name: Tests, shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: ${{ fromJSON(needs.plan.outputs.selection).unit_shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -250,7 +270,14 @@ jobs:
           ) &
           monitor=$!
           status=0
-          python scripts/fast_test.py --shard ${{ matrix.shard }}/${{ strategy.job-total }} --chunks 4 --files-per-process 60 --durations-json "$RUNNER_TEMP/test-durations.json" || status=$?
+          files="$RUNNER_TEMP/affected.txt"
+          mode=$(python scripts/ci_shards.py unit --shard ${{ matrix.shard }}/${{ strategy.job-total }} --out "$files")
+          case "$mode" in
+            full) selection=(--shard ${{ matrix.shard }}/${{ strategy.job-total }}) ;;
+            affected) selection=(--files-from "$files") ;;
+            *) exit 1 ;;
+          esac
+          python scripts/fast_test.py "${selection[@]}" --chunks 4 --files-per-process 60 --durations-json "$RUNNER_TEMP/test-durations.json" || status=$?
           kill "$monitor" 2>/dev/null || true
           exit "$status"
         env:
@@ -295,16 +322,15 @@ jobs:
         with:
           extras: test
           groups: ci-light
+      - name: Check changelog entries and allowed writers
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python scripts/refresh_repository.py --check-pr "$BASE_SHA" "$HEAD_SHA"
       - name: README metrics gate
-        # README carries "Metrics auto-verified from METRICS.md" above a
-        # table nothing verified — on 2026-09-16 it advertised 7,346 tests /
-        # ~409K LOC against a real 7,659 / 430K (audit F-7). This compares
-        # README against the repository itself, and it GATES.
-        # There is no METRICS.md gate: the file names the HEAD it was made
-        # from, so no commit can carry its own current copy (`--check` could
-        # never pass here; it ran as `|| true` until 2026-09-27). It is
-        # refreshed with `generate_metrics.py --write` before a push, and the
-        # website gets a fresh copy daily from sync-metrics.yml.
+        # Collect on every PR and validate both the published figures and
+        # regeneration. The daily sync checks freshness against main.
         run: python scripts/generate_metrics.py --check-readme
 
   tests-passed:
@@ -312,15 +338,19 @@ jobs:
     # runs whatever happened before it, and passes only when every shard and
     # the README gate succeeded: failed, cancelled or skipped is not success.
     name: Tests
-    needs: [tests, readme-metrics]
+    needs: [plan, tests, readme-metrics]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every shard passed (GATE)
         env:
+          SUMMARY: ${{ fromJSON(needs.plan.outputs.selection || '{}').reason }}
+          EMPTY: ${{ fromJSON(needs.plan.outputs.selection || '{}').unit_empty }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
+          echo "Plan: $SUMMARY"
+          if [ "$EMPTY" = true ]; then echo "No affected unit files"; fi
           echo "results: $RESULTS"
           [ -n "$RESULTS" ] || exit 1
           for result in $RESULTS; do
@@ -328,6 +358,8 @@ jobs:
           done
 
   document-worker-container:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['document-worker-container']
     name: Document worker container profile (real Docker)
     runs-on: ubuntu-latest
     # KAZMA_DOCUMENT_WORKER_ISOLATION=container: untrusted documents run in
@@ -377,6 +409,8 @@ jobs:
         run: test -z "$(docker ps -aq --filter label=io.kazma.document-worker)"
 
   postgres:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['postgres']
     name: Tests (Postgres backend)
     runs-on: ubuntu-latest
     # Every other job pins KAZMA_DB_BACKEND=sqlite, so until this job existed
@@ -496,6 +530,8 @@ jobs:
           KAZMA_TEST_SECOND_LOCK: armed
 
   second-lock-pgvector:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['second-lock-pgvector']
     name: Tests (second lock on pgvector)
     runs-on: ubuntu-latest
     # Spaces' second lock (S4-01 step 6, the sixth review): its arming and
@@ -546,6 +582,8 @@ jobs:
           KAZMA_TEST_SECOND_LOCK: armed
 
   pgvector:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['pgvector']
     name: Tests (pgvector)
     runs-on: ubuntu-latest
     # The second Postgres service (benchmark audit R7, the owner's decision
@@ -589,6 +627,8 @@ jobs:
           KAZMA_TEST_ALLOW_REAL_DB: "1"
 
   recovery-drills:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['recovery-drills']
     name: Recovery drills (real restic, a real Postgres stopped)
     runs-on: ubuntu-latest
     # Roadmap theme 2 (2026-11): every recovery the docs promise is drilled
@@ -806,23 +846,28 @@ jobs:
   # job's; scripts/ci_shards.py picks this shard's files from it. Branch
   # protection requires `Playwright smoke`, the job after this one.
   playwright-smoke:
+    needs: [plan]
+    env:
+      CI_SELECTION: ${{ needs.plan.outputs.selection }}
     name: Playwright, shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(needs.plan.outputs.selection).e2e_shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Install app
+        if: fromJSON(needs.plan.outputs.selection).e2e_empty == false
         uses: ./.github/actions/install-locked
         with:
           extras: test web
       - name: Install Playwright's Chromium
+        if: fromJSON(needs.plan.outputs.selection).e2e_empty == false
         run: python -m playwright install chromium --with-deps
       - name: This shard's browser files (GATE)
         # scripts/fast_test.py excludes everything under tests/e2e, and this
@@ -1056,7 +1101,7 @@ jobs:
             # A person's profile photo: My account, the header, their messages.
             tests/e2e/test_person_photo_browser.py
           )
-          python scripts/ci_shards.py e2e --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
+          python scripts/ci_shards.py e2e --planned --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
             --durations-json "$RUNNER_TEMP/test-durations.json" "${files[@]}"
         env:
           KAZMA_DB_BACKEND: sqlite
@@ -1073,21 +1118,27 @@ jobs:
   playwright-smoke-passed:
     # The check branch protection requires, by the name it always had.
     name: Playwright smoke
-    needs: [playwright-smoke]
+    needs: [plan, playwright-smoke]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every shard passed (GATE)
         env:
+          SUMMARY: ${{ fromJSON(needs.plan.outputs.selection || '{}').reason }}
+          EMPTY: ${{ fromJSON(needs.plan.outputs.selection || '{}').e2e_empty }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
+          echo "Plan: $SUMMARY"
+          if [ "$EMPTY" = true ]; then echo "No affected e2e files"; fi
           echo "results: $RESULTS"
           [ -n "$RESULTS" ] || exit 1
           for result in $RESULTS; do
             [ "$result" = "success" ] || { echo "::error::a shard ended '$result'"; exit 1; }
           done
 
+  # Conditions run before matrix expansion. Keep each protected name
+  # literal even on a skipped job, and share its steps with YAML aliases.
   fresh-install:
     # A clean machine, installed the way a person installs Kazma (REMAINING
     # 2.2): setup.sh / setup.cmd from a fresh checkout, Express without the
@@ -1095,14 +1146,12 @@ jobs:
     # service included. Every part it chose must then be in place, and Kazma
     # must answer on its port. The drill VM found about ten fresh-install bugs
     # one at a time (2026-11-07); this finds the next one on the next push.
-    name: Fresh install (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['fresh-install']
+    name: Fresh install (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 120
-    steps:
+    steps: &fresh-install-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Let the runner's account keep its own services (Linux)
         if: runner.os == 'Linux'
@@ -1149,7 +1198,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: fresh-install-${{ matrix.os }}
+          name: fresh-install-${{ runner.os }}
           path: |
             .kazma/install.log
             .kazma/guard.log
@@ -1157,18 +1206,24 @@ jobs:
             .kazma/server.stderr.log
           if-no-files-found: warn
 
+  fresh-install-windows:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['fresh-install']
+    name: Fresh install (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps: *fresh-install-steps
+
   upgrade-drill:
     # The upgrade a release must pass (scripts/upgrade_drill.py, REMAINING
     # 2.6), on every push and on both systems: the newest published release
     # upgraded to a wheel built from this commit, with the versions it locks.
-    name: Upgrade from the last release (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['upgrade-drill']
+    name: Upgrade from the last release (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 45
-    steps:
+    steps: &upgrade-drill-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
@@ -1189,7 +1244,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: uv run --frozen python scripts/upgrade_drill.py --wheel "$RUNNER_TEMP/wheel/kazma-*.whl" --any-version
 
+  upgrade-drill-windows:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['upgrade-drill']
+    name: Upgrade from the last release (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps: *upgrade-drill-steps
+
   windows-selector-loop:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['windows-selector-loop']
     name: Windows selector-loop subset
     runs-on: windows-latest
     steps:
@@ -1207,6 +1272,8 @@ jobs:
           KAZMA_DB_BACKEND: sqlite
 
   temporal-recovery-drill:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['temporal-recovery-drill']
     name: Temporal recovery drill
     runs-on: ubuntu-latest
     steps:
@@ -1235,18 +1302,17 @@ jobs:
           if-no-files-found: error
 
   runtime-compatibility:
-    name: Runtime hardening (${{ matrix.os }}, Python ${{ matrix.python }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ["3.11", "3.12", "3.13", "3.14"]
-    runs-on: ${{ matrix.os }}
-    steps:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['runtime-compatibility']
+    name: Runtime hardening (ubuntu-latest, Python 3.11)
+    runs-on: ubuntu-latest
+    env:
+      PYTHON_VERSION: "3.11"
+    steps: &runtime-compatibility-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: ${{ matrix.python }}
+          python-version: ${{ env.PYTHON_VERSION }}
       - name: Install runtime and Temporal SDK
         uses: ./.github/actions/install-locked
         with:
@@ -1275,9 +1341,72 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: runtime-${{ matrix.os }}-${{ matrix.python }}
+          name: runtime-${{ runner.os }}-${{ env.PYTHON_VERSION }}
           path: runtime-results.xml
           if-no-files-found: error
+
+  runtime-compatibility-ubuntu312:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['runtime-compatibility']
+    name: Runtime hardening (ubuntu-latest, Python 3.12)
+    runs-on: ubuntu-latest
+    env:
+      PYTHON_VERSION: "3.12"
+    steps: *runtime-compatibility-steps
+
+  runtime-compatibility-ubuntu313:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['runtime-compatibility']
+    name: Runtime hardening (ubuntu-latest, Python 3.13)
+    runs-on: ubuntu-latest
+    env:
+      PYTHON_VERSION: "3.13"
+    steps: *runtime-compatibility-steps
+
+  runtime-compatibility-ubuntu314:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['runtime-compatibility']
+    name: Runtime hardening (ubuntu-latest, Python 3.14)
+    runs-on: ubuntu-latest
+    env:
+      PYTHON_VERSION: "3.14"
+    steps: *runtime-compatibility-steps
+
+  runtime-compatibility-windows311:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['runtime-compatibility']
+    name: Runtime hardening (windows-latest, Python 3.11)
+    runs-on: windows-latest
+    env:
+      PYTHON_VERSION: "3.11"
+    steps: *runtime-compatibility-steps
+
+  runtime-compatibility-windows312:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['runtime-compatibility']
+    name: Runtime hardening (windows-latest, Python 3.12)
+    runs-on: windows-latest
+    env:
+      PYTHON_VERSION: "3.12"
+    steps: *runtime-compatibility-steps
+
+  runtime-compatibility-windows313:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['runtime-compatibility']
+    name: Runtime hardening (windows-latest, Python 3.13)
+    runs-on: windows-latest
+    env:
+      PYTHON_VERSION: "3.13"
+    steps: *runtime-compatibility-steps
+
+  runtime-compatibility-windows314:
+    needs: [plan]
+    if: fromJSON(needs.plan.outputs.selection).jobs['runtime-compatibility']
+    name: Runtime hardening (windows-latest, Python 3.14)
+    runs-on: windows-latest
+    env:
+      PYTHON_VERSION: "3.14"
+    steps: *runtime-compatibility-steps
 
   js-check:
     name: JS Syntax Check

@@ -1,0 +1,84 @@
+name: Report CI on main
+
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  report:
+    if: >-
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule') &&
+      github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: report-ci-main
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      # No checkout, artifact download or code from the triggering run.
+      - name: Reconcile the CI issue with the current main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          def api(path, method="GET", **data):
+              cmd = ["gh", "api", "--method", method, "repos/" + os.environ["GITHUB_REPOSITORY"] + "/" + path]
+              if data:
+                  cmd += ["--input", "-"]
+              return json.loads(subprocess.check_output(cmd, input=json.dumps(data).encode() if data else None))
+
+          def pages(path, key=None):
+              for page in range(1, 1001):
+                  result = api(f"{path}&per_page=100&page={page}")
+                  rows = result[key] if key else result
+                  yield from rows
+                  if len(rows) < 100:
+                      return
+              raise RuntimeError("incomplete GitHub response")
+
+          run = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["workflow_run"]
+          sha = run["head_sha"]
+          if api("git/ref/heads/main")["object"]["sha"] != sha:
+              print("Superseded main commit")
+              raise SystemExit(0)
+          title = "CI is failing on main"
+          issue = next((item for item in pages("issues?state=all&creator=github-actions%5Bbot%5D")
+                        if "pull_request" not in item and item["title"] == title
+                        and item["user"]["login"] == "github-actions[bot]"), None)
+          # A delayed notification must not undo a newer result on the same SHA.
+          marker = "<!-- CI completed "
+          stamp = run["updated_at"]
+          if issue and (issue["body"] or "").startswith(marker):
+              if issue["body"][len(marker):].split(" ", 1)[0] > stamp:
+                  raise SystemExit(0)
+          link = run["html_url"]
+          body = f"{marker}{stamp} -->\n[CI run]({link}) for `{sha}`"
+          if run["conclusion"] == "success":
+              if issue and issue["state"] == "open":
+                  api(f"issues/{issue['number']}", "PATCH", state="closed",
+                      body=body + " passed.\n\n" + issue["body"].split("\n", 1)[-1][:50000])
+          else:
+              path = f"actions/runs/{run['id']}/jobs?filter=latest"
+              failed = [job["name"] for job in pages(path, "jobs")
+                        if job["conclusion"] not in ("success", "skipped", "neutral")]
+              body += " failed. Please fix main immediately.\n\n" + "\n".join(
+                  "- " + name for name in failed or ["No failed job reported. Check the run log."])
+              if issue:
+                  api(f"issues/{issue['number']}", "PATCH", state="open", body=body)
+              else:
+                  api("issues", "POST", title=title, body=body)
+          PY
