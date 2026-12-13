@@ -237,9 +237,9 @@ def test_the_memory_tools_name_another_members_turn(group):
 
 def test_a_joined_follow_up_is_labelled_by_its_turn(group):
     """A follow-up Kazma did not answer, joined to the turn it goes on from:
-    "User:" too. (Recall joins none in a shared space, where a joined turn
-    may be another member's; the line is made under its author either way,
-    ``recall._who``.)"""
+    "User:" too. (In a shared space a joined turn may be another member's:
+    each part is made under its own author, ``recall._who``;
+    ``tests/test_recall_shared_neighbours.py``.)"""
     from kazma_core.memory.question_shape import is_follow_up
 
     assert is_follow_up(group.lang.follow)

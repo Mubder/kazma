@@ -697,7 +697,8 @@ def kazma_block(q: dict[str, Any], store: Path, now: float) -> tuple[str, dict[s
 
 
 def kazma_recall(q: dict[str, Any], store: Path, now: float) -> tuple[str, dict[str, int], list[str]]:
-    """:func:`kazma_block`, and the ids of the messages recall showed."""
+    """:func:`kazma_block`, and the ids of the messages recall showed: each
+    line's own and those joined to it (``bench.shown_ids``)."""
     from unittest import mock
 
     from kazma_core.db.sqlite_snapshot import snapshot_into
@@ -716,7 +717,7 @@ def kazma_recall(q: dict[str, Any], store: Path, now: float) -> tuple[str, dict[
                             now=now, asker=ASKER)
             block = format_recall_block(result) if not result.empty else ""
         shown = {"turns": len(result.episodes), "facts": len(result.beliefs)}
-        ids = [h.id for h in result.episodes]
+        ids = bench.shown_ids(result)
     finally:
         conn.close()
         for suffix in ("", "-wal", "-shm"):

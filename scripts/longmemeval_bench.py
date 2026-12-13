@@ -463,6 +463,15 @@ def kept_ids(result: Any, block: str) -> list[str]:
     return [h.id for h in result.episodes if h.id and h.id in written]
 
 
+def shown_ids(result: Any) -> list[str]:
+    """The ids of the messages *result* shows, in recall's order: each
+    line's own and the turns joined to it (``metadata["joined"]``: a
+    follow-up, the turn it goes on from), which the line shows beside its
+    own and names in its ids."""
+    return list(dict.fromkeys(
+        i for h in result.episodes if h.id for i in (h.id, *((h.metadata or {}).get("joined") or []))))
+
+
 #: Where the memory of an answer the block cut went (:func:`cut_line`):
 #: its line kept and cut short, or left out of the block; and whether that
 #: line was strong or weak (recall's "possibly related", thin evidence).

@@ -2,6 +2,22 @@
 
 **December 2026**
 
+## Memory in a shared space: a question is shown with the answer another member gave (2026-12-13)
+
+**Memory** · In a shared space, a member's question is now shown with another member's answer, and a follow-up with the message it continues.
+
+<details>
+<summary>Details</summary>
+
+- In a shared space, a member's question ending in "?" or "؟" is now shown with the next message of the chat when another member sent it within five minutes: "Where did we put the passports?" / "وين حطينا الجوازات؟" with "In the top drawer of the desk." under its sender's name. An answer Kazma finds is shown after the question it answers.
+- A short follow-up ("and the hotel is booked", "خلاص احجز الفندق") is joined to the message it goes on from in a shared space too, whoever sent either, each under its sender's name, as in a personal space.
+- Another member's message with Kazma's answer is now cut around what was asked, as your own messages are, under that member's name: an answer past its first 300 characters is no longer cut away.
+- Nothing is copied: a forgotten message leaves the other's line and never comes back with it. A personal space, and every space while Spaces is off, shows memory exactly as before.
+- Measured with no model: on LoCoMo the message holding the answer is shown for 834 of 1,536 questions (668 before), and the answer's words are in the block for 382 of 1,517 (322); the block grows from 712 to 868 tokens at the median (95th percentile 870 to 1,055). With LongMemEval's dev chats read as another member's, the answer is in the block for 57 of 129 (45). The speakers set is unchanged, with no line shown as the wrong person's; GroupMemBench unchanged (8 of 28); LongMemEval's own dev blocks are byte for byte the same.
+
+</details>
+
+
 ## Deploys run no hook of the live checkout on Windows either (2026-12-13)
 
 **Security** · Windows deploys disable every Git hook event, including hooks named in the checkout’s configuration.
