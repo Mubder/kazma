@@ -145,7 +145,7 @@ STRUCTURAL_BASELINE = {
     # 495 since 2026-12-09: the turn-view redesign merged with stage 6.
     "module_local_public_symbols": 491,
     "patched_value_imports": 71,
-    "sleep_then_assert": 51,
+    "sleep_then_assert": 50,
     "bare_module_attr_assignments": 0,
     "shared_temp_names": 0,
     "async_inline_db_calls": 8,
