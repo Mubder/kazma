@@ -139,30 +139,34 @@ def _repo(tmp_path: Path) -> Path:
     return repo
 
 
-def _plant(where: str, repo: Path, mark: Path) -> list[str]:
+def _plant(where: str, repo: Path, mark: Path) -> tuple[list[str], list[str]]:
     """A ``post-commit`` hook written into the folder *where* names, as a
     program of the account could: an absolute folder as named, a relative
     one in the work tree (where git looks for it), and on Windows also
     through a ``\\\\?\\`` path, which takes a reserved name such as ``nul``
-    for a plain folder. The files written."""
+    for a plain folder. The files written, and the folders made for them
+    (a ``nul`` folder made through ``\\\\?\\`` is removed only that way)."""
     # Joined, never os.path.abspath'd: Windows' own path rules turn
     # "<repo>\\nul" into the device, which git's lookup does not do.
     folder = where if os.path.isabs(where) else os.path.join(os.path.abspath(repo), where)
     places = [folder]
     if os.name == "nt" and not folder.startswith("\\\\"):
         places.append("\\\\?\\" + folder)
-    written = []
+    written: list[str] = []
+    made: list[str] = []
     for place in places:
         hook = os.path.join(place, "post-commit")
         try:
-            os.makedirs(place, exist_ok=True)
+            if not os.path.isdir(place):
+                os.makedirs(place)
+                made.append(place)
             with open(hook, "w", encoding="utf-8", newline="\n") as f:
                 f.write(f"#!/bin/sh\necho ran > '{mark.as_posix()}'\n")
             os.chmod(hook, 0o755)
         except OSError:
             continue
         written.append(hook)
-    return written
+    return written, made
 
 
 def _commit(repo: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -177,7 +181,7 @@ def _planted_hook_runs(repo: Path, env: dict[str, str], tmp_path: Path) -> tuple
     ``.git/hooks`` when it sets none) and commit: whether it ran, and what
     git said."""
     mark = tmp_path / "hook-ran"
-    written = _plant(_hooks_path(env) or os.path.join(".git", "hooks"), repo, mark)
+    written, made = _plant(_hooks_path(env) or os.path.join(".git", "hooks"), repo, mark)
     try:
         done = _commit(repo, env)
         assert done.returncode == 0, done.stderr
@@ -187,6 +191,13 @@ def _planted_hook_runs(repo: Path, env: dict[str, str], tmp_path: Path) -> tuple
                 os.remove(hook)
             except OSError:
                 pass  # the null device: nothing was there to remove
+        # A "nul" folder left in the work tree outlives the test: nothing
+        # but a \\?\ path removes it, and the temp folder's cleanup fails.
+        for folder in reversed(made):
+            try:
+                os.rmdir(folder)
+            except OSError:
+                pass  # the same folder by its other name, already removed
     return mark.exists(), done.stderr
 
 
