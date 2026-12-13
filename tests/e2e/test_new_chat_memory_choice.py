@@ -75,6 +75,9 @@ _TONE = """(token) => {
   return {color: st.color, want: want, radius: st.borderTopLeftRadius,
           weight: st.fontWeight, bg: st.backgroundColor};
 }"""
+#: Waits for the memory button's colour to reach *token* once its
+#: transition ends, instead of a fixed pause before the colour checks.
+_SETTLED = "(token) => { const r = (" + _TONE + ")(token); return r.color === r.want; }"
 _CHOICE = """() => {
   const b = document.getElementById('chat-memory-choice');
   return {pressed: b.getAttribute('aria-pressed'), state: b.getAttribute('data-state'),
@@ -347,7 +350,7 @@ def test_an_empty_chat_offers_dont_remember(harness: Harness, language: str) -> 
             "chat.memory_choice", language)
         assert choice.locator('[data-icon="brain"] svg').is_visible()
         page.mouse.move(5, 5)
-        page.wait_for_timeout(400)
+        page.wait_for_function(_SETTLED, arg="--person-violet", timeout=15000)
         dock = page.locator(".composer-dock")
         geometry = dock.bounding_box()
         button_box = choice.bounding_box()
@@ -359,7 +362,7 @@ def test_an_empty_chat_offers_dont_remember(harness: Harness, language: str) -> 
             "() => document.getElementById('chat-memory-choice').getAttribute('aria-pressed') === 'true'",
             timeout=15000)
         page.mouse.move(5, 5)
-        page.wait_for_timeout(400)  # the colour's transition
+        page.wait_for_function(_SETTLED, arg="--warning", timeout=15000)  # the colour's transition
         assert dock.bounding_box() == geometry, "The longer memory label displaced the composer"
         assert choice.bounding_box() == button_box, "Memory off moved the adjacent buttons"
         assert choice.inner_text().strip() == _word("chat.memory_off_indicator", language)

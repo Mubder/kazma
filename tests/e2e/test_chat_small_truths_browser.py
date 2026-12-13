@@ -114,15 +114,17 @@ def test_a_chat_not_sent_yet_shows_its_modes_and_limits(lang):
             assert (snap["draft"], snap["thread_id"] == "") in ((True, True), (False, False)), snap
             assert status == f"{chat_word} · 23", status
 
-            # Control: the answer main gave a chat not sent yet leaves the
-            # template's placeholder, so the line above is the answer's.
+            # Control: the answer main gave a chat not sent yet shows no
+            # server value: the redesigned bar says the read was unavailable,
+            # so the line above is the answer's.
             old = browser.new_page()
             old.route("**/api/chat/capacity**", lambda route: route.fulfill(
                 status=200, content_type="application/json",
                 body=json.dumps({"ok": False, "reason": "missing_session"})))
             snap, status = _capacity_status_on_arrival(old, h.base, lang)
             assert snap == {"ok": False, "reason": "missing_session"}
-            assert status == f"{chat_word} · 100", status
+            assert status == t("common.unavailable", lang), status
+            assert "23" not in status, status
         finally:
             browser.close()
 
