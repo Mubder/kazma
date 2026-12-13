@@ -2,53 +2,6 @@
 
 **December 2026**
 
-## Sort models in narrow Settings panels (2026-12-14)
-
-**Web UI** · When Settings shows models as cards, you can still sort by model name, context window, price or calls over the last 30 days.
-
-## Compact chat (2026-12-12)
-
-**Web UI** · The model picker sits in the message field on desktop and beside the chat title on a phone; files and voice open from Add.
-
-<details>
-<summary>Details</summary>
-
-- Choose a model in the desktop message field or beside the chat title on a phone. Open Add for files and voice. The folded sidebar shows the Kazma logo. Phones keep active modes and usage in view while the switches live in Add.
-
-</details>
-
-## A new chat shows its modes and limits before its first message (2026-12-13)
-
-**Chat** · A chat not sent yet shows the modes and limits a new chat starts with, instead of saying it could not check them.
-
-<details>
-<summary>Details</summary>
-
-- The chat bar's modes and limits (Chat, Long, Plan, YOLO, the turn budget) now show for a chat not sent yet: what every new chat starts with, and the install's budgets. Before, the read answered that it could not check them until the first message.
-- The answer for a chat not sent yet is the same, to the byte, as for another person's or another space's chat, and for an id that exists nowhere: it says nothing of whether a chat exists or whose it is, and the read saves nothing.
-- A read that cannot be answered still says so: no chat id, an id no chat can have, a request tied to no space once Spaces is on, or a chat store or settings that cannot be read.
-
-</details>
-
-## Swarm cancellation tests wait for dispatch to start (2026-12-13)
-
-**Developer** · The direct dispatch and handoff tests now wait for the worker to enter dispatch before cancelling.
-
-Both tests check that the worker has one task in flight before cancellation and is idle afterward. Slow setup could previously fail the direct test or let the handoff test pass without running its target.
-
-## Retry a provider list that failed to load in Settings (2026-12-13)
-
-**Web UI** · Settings now explains when it cannot load the provider list and offers Retry in English and Arabic.
-
-Retry fetches the list again without reloading the page. Provider counts and the empty list message appear only after a successful read. Other affected Settings lists, including saved profiles, connectors, skills and backups, offer the same recovery.
-
-## Instant chat replies stay complete when the socket answers first (2026-12-13)
-
-**Chat** · An older text frame arriving after the answer can no longer send a completed turn back to “thinking”.
-
-- The chat checks the journal sequence for both kinds of text update. A late copy of the answer used to reopen the turn until the next server check.
-- The short swarm soak now waits for an idle worker to be removed within its drain budget. The regex sweep confirms slow samples on the matching thread’s CPU clock before reporting them.
-
 ## A reloaded chat no longer redraws replies that already ended (2026-12-13)
 
 **Chat** · Reloading Chat no longer leaves a finished reply stuck as working or empty; the security report also opens twice as fast.
