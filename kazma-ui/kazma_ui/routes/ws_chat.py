@@ -57,7 +57,9 @@ async def _ws_resume_handshake(socket: Any, thread_id: str, last_seq: int) -> No
     a dead socket aborts the replay silently.
     """
     broker = get_turn_broker()
-    frames, gap, head = await asyncio.to_thread(broker.resume, thread_id, int(last_seq or 0))
+    # A turn that has ended is not replayed (``TurnBroker.catch_up``): the
+    # page reads it from /messages, and ``ended`` tells it to.
+    frames, gap, head, ended = await asyncio.to_thread(broker.catch_up, thread_id, int(last_seq or 0))
     if gap:
         logger.info(
             "[delivery] socket resume cursor not in the journal: thread=%s after=%s "
@@ -72,6 +74,7 @@ async def _ws_resume_handshake(socket: Any, thread_id: str, last_seq: int) -> No
                     "from": int(last_seq or 0),
                     "to": head,
                     "count": len(frames),
+                    "ended": ended,
                     "gap": bool(gap),
                     # Structured replacement for the old prose catch-up frame
                     # ("Reconnected — previous turn still running…") that the

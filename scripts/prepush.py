@@ -298,9 +298,13 @@ def imports_this_checkout(python: Path) -> str:
                          cwd=REPO, capture_output=True, text=True)
     if out.returncode:
         return f"{python} cannot import Kazma: {out.stderr.strip().splitlines()[-1:]}"
-    for line in out.stdout.split("\n"):
-        if line.strip() and not Path(line.strip()).resolve().is_relative_to(REPO):
-            return f"{python} imports {line.strip()}, not this checkout"
+    lines = out.stdout.splitlines()
+    if len(lines) != 2:
+        return f"{python} did not report both package paths"
+    for line, package in zip(lines, ("kazma-core", "kazma-ui"), strict=True):
+        expected = REPO / package / package.replace("-", "_") / "__init__.py"
+        if Path(line).resolve() != expected.resolve():
+            return f"{python} imports {line}, not this checkout"
     return ""
 
 
@@ -431,7 +435,7 @@ def patterns_for(name: str) -> list[re.Pattern[str]]:
     return [re.compile(pattern) for pattern in found]
 
 
-def near_tests(changed: list[str], texts: dict[str, str]) -> list[str]:
+def near_tests(changed: list[str], texts: dict[str, str], *, unmatched: list[str] | None = None) -> list[str]:
     """The test files of *texts* near *changed*, nearest first.
 
     A changed test file comes first. Another is as near as the changed files
@@ -445,6 +449,8 @@ def near_tests(changed: list[str], texts: dict[str, str]) -> list[str]:
         stem = Path(name).parent.name if Path(name).stem == "__init__" else Path(name).stem
         hits = [test for test, text in texts.items()
                 if stem in text and any(pattern.search(text) for pattern in patterns)]
+        if not hits and unmatched is not None:
+            unmatched.append(name)
         for test in hits:
             score[test] = score.get(test, 0.0) + 1.0 / len(hits)
     return sorted(score, key=lambda test: (-score[test], test))
@@ -932,7 +938,10 @@ def _scan(roots: list[str], changed: list[str], gates: bool) -> dict[str, list[s
     texts = read_texts(n for n in names if n and is_test_file(n, roots) and (REPO / n).is_file())
     unit = {n: t for n, t in texts.items() if "e2e" not in Path(n).parts}
     e2e = {n: t for n, t in texts.items() if n.startswith("tests/e2e/")}
-    near = near_tests(changed, unit)
+    no_unit: list[str] = []
+    no_browser: list[str] = []
+    near = near_tests(changed, unit, unmatched=no_unit)
+    browsers = near_tests(changed, e2e, unmatched=no_browser)
     js_suite = "tests/test_js_suites.py"
     if any(n.endswith((".js", ".mjs", ".cjs")) for n in changed) and js_suite in unit and js_suite not in near:
         near.append(js_suite)
@@ -941,7 +950,149 @@ def _scan(roots: list[str], changed: list[str], gates: bool) -> dict[str, list[s
         scripts = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "scripts").split("\0")
         sources = read_texts(n for n in scripts if n.endswith(".py") and (REPO / n).is_file())
         selected = sorted(set(source_gates(unit, sources)) | set(register_gates(unit)))
-    return {"near": near, "gates": selected, "browser": sorted(e2e), "browser near": near_tests(changed, e2e)}
+    unmatched = [n for n in no_unit if n.startswith(tuple(pkg + "/" for pkg in PACKAGES))
+                 and n.endswith(".py") and not is_test_file(n, roots)]
+    unmatched.extend(n for n in no_browser if n.startswith(("kazma-ui/kazma_ui/static/", "kazma-ui/kazma_ui/templates/"))
+                     and n.endswith((".css", ".html", ".js", ".mjs", ".cjs")))
+    return {"near": near, "gates": selected, "browser": sorted(e2e), "browser near": browsers,
+            "unmatched": unmatched}
+
+
+# These contracts must run even when their source reads go through helpers
+# that the automatic source/register scan cannot see.
+MANDATORY = {
+    f"tests/test_{name}.py" for name in (
+        "static_gates", "debt_ratchet", "imports", "fresh_imports", "branch_protection_runbook",
+        "ci_shards", "prepush", "fast_test_runner", "workflow_permissions", "actions_pinned_by_sha",
+        "installs_pinned_by_hash", "audit_2026_09_16_regressions", "js_suites", "changelog_sections_once",
+        "metrics_receipt_current", "metrics_say_what_they_name", "generate_metrics", "repository_metrics",
+        "site_metrics_sync", "agents_md_names", "agents_md_split", "script_stream_errors_gate",
+        "install_edits_refused", "space_matrix", "source_segment", "store_registry", "feature_grants",
+        "shipped_config_defaults", "postgres_suite",
+    )
+}
+_GLOBAL = {"scripts/" + name for name in (
+    "prepush.py", "ci_shards.py", "fast_test.py", "wt_pytest.py", "ci_test_durations.json",
+)}
+_UI = "kazma-ui/kazma_ui/"
+_SHELL = tuple(_UI + p for p in (
+    "templates/base", "templates/chat.html", "templates/components/sidebar",
+    "templates/components/settings_nav", "static/css/", "static/js/modules/nav",
+    "static/js/modules/components.js", "static/js/chat.js", "static/js/settings_core.js",
+))
+_CORE = "kazma-core/kazma_core/"
+_INSTALL = ("setup", "scripts/service/", "scripts/windows_installer/", "kazma-cli/kazma_cli/",
+            "deploy/", "Dockerfile", "docker-compose", "kazma.yaml", _UI + "health", _UI + "app",
+            *(_CORE + n for n in ("install", "system_deps", "host_programs", "container_", "engine_",
+                                  "paths", "data_folder", "windows_", "config_defaults", "startup")))
+_DB = ("scripts/postgres_suite.py", _CORE + "db/", _CORE + "postgres", _CORE + "spaces/",
+       _CORE + "store_registry", _CORE + "memory/vector", _CORE + "memory/state_backend")
+# Broad shared dependencies supplement the actual pytest inputs in ci.yml.
+# A job also runs when any of its tests is near the change, before budgeting.
+SPECIALISTS = {
+    "fresh-install": (*_INSTALL, "scripts/fresh_install_ready.py", "tests/test_fresh_install", "tests/test_setup"),
+    "upgrade-drill": (*_INSTALL, "scripts/upgrade_drill.py", "tests/test_upgrade", _CORE + "migration/",
+                      _CORE + "db/", _CORE + "config_store", _CORE + "settings"),
+    "document-worker-container": (_CORE + "documents/", _CORE + "sandbox/", _CORE + "docker_cli",
+                                  "deploy/document-", "scripts/document_broker_topology.py", ".dockerignore",
+                                  "tests/fixtures/documents/"),
+    "postgres": (*_DB, _CORE + "memory/", _CORE + "stores/", _CORE + "documents/repository",
+                 _CORE + "swarm/task_store", _CORE + "config_store", "tests/fixtures/memory_bench/"),
+    "pgvector": (*_DB, _CORE + "memory/", _CORE + "stores/knowledge", "tests/fixtures/memory_bench/"),
+    "second-lock-pgvector": _DB,
+    "recovery-drills": (_CORE + "backup/", _CORE + "db/", _CORE + "postgres", _CORE + "memory/",
+                        _CORE + "shutdown", _CORE + "config_store", _CORE + "documents/", _UI + "health",
+                        "scripts/service/", "scripts/deploy_live.py", "scripts/postgres_suite.py"),
+    "temporal-recovery-drill": (_CORE + "swarm/", _CORE + "runtime/", _CORE + "sandbox/",
+                                _CORE + "runs/", _CORE + "tools/e2b", _CORE + "agent/effect"),
+    "windows-selector-loop": (_CORE + "swarm/", _CORE + "safety/", _CORE + "mcp/", _CORE + "agent/graph_",
+                              _CORE + "process", _CORE + "windows", _CORE + "web_acquire/",
+                              "kazma-gateway/kazma_gateway/", "kazma-tui/kazma_tui/", "deploy/nginx"),
+    "runtime-compatibility": (_CORE + "runtime", _CORE + "swarm/", _CORE + "mcp/", _CORE + "safety/",
+                              _CORE + "agent/effect", _CORE + "agent/approval", _CORE + "config_store",
+                              _CORE + "sandbox/", _CORE + "shutdown", _CORE + "process", _CORE + "runs/",
+                              _CORE + "evaluation", _UI + "hitl", _UI + "approval", "deploy/k8s/",
+                              "deploy/kubernetes/", "kazma-gateway/kazma_gateway/agent_handler/hitl",
+                              "kazma-cli/kazma_cli/legacy"),
+}
+
+
+def full_plan(reason: str) -> dict:
+    """None means the original unrestricted runner. An empty list means zero files."""
+    return {"reason": reason, "unit": None, "e2e": None, "jobs": dict.fromkeys(SPECIALISTS, True)}
+
+
+def workflow_tests() -> dict[str, set[str]]:
+    """Read the literal job inventories before installing dependencies.
+
+    test_ci_shards compares this small reader to the parsed YAML run steps.
+    """
+    jobs: dict[str, set[str]] = {}
+    job = ""
+    for line in (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8").splitlines():
+        header = re.fullmatch(r"  ([\w-]+):", line)
+        if header:
+            job = header[1]
+            jobs[job] = set()
+        elif job:
+            jobs[job].update(re.findall(r"\btests/(?:e2e/)?test_\w+\.py\b", line.partition("#")[0]))
+    return jobs
+
+
+def specialists(changed: list[str], near: list[str], inputs: dict[str, set[str]]) -> dict[str, bool]:
+    import postgres_suite
+
+    inputs = {job: set(files) for job, files in inputs.items()}
+    inputs["second-lock-pgvector"] = set(postgres_suite.SETS["second_lock"])
+    # Use the same marker reader as the database jobs. Check only the nearby
+    # files, including every changed test, instead of parsing the entire tree.
+    for name in near:
+        source = (REPO / name).read_text(encoding="utf-8")
+        for marker in postgres_suite.MARKERS:
+            if marker in source and postgres_suite.carries_marker(source, marker):
+                inputs[marker].add(name)
+    return {job: bool(inputs[job].intersection(near)) or any(n.startswith(paths) for n in changed)
+            for job, paths in SPECIALISTS.items()}
+
+
+def pr_plan(changed: list[str], *, scan: dict[str, list[str]] | None = None) -> dict:
+    """One PR policy for the local preview and Actions. Never trim to Tier 2 time."""
+    import fast_test
+
+    roots = fast_test.TEST_DIRS
+    if any("\ufffd" in name or name.splitlines() != [name] for name in changed):
+        return full_plan("ambiguous diff")
+    if len(changed) > 50:
+        return full_plan("over 50 changed paths")
+    for name in changed:
+        if (name in _GLOBAL or Path(name).name in {"conftest.py", "__init__.py", "pyproject.toml", "uv.lock"}
+                or name.startswith((".github/workflows/", ".github/actions/"))):
+            return full_plan("shared configuration or CI runner")
+        if name.endswith(".py"):
+            if not (REPO / name).is_file():
+                return full_plan("deleted or renamed Python file")
+            if name.startswith(tuple(d.rstrip("/") + "/" for d in roots)) and not is_test_file(name, roots):
+                return full_plan("shared test helper")
+    if scan is None:
+        scan = _scan(roots, changed, gates=True)
+    if any(n.endswith(".py") for n in scan["unmatched"]):
+        return full_plan("no matching unit test for product code")
+    all_browsers = bool(scan["unmatched"]) or any(n.startswith(_SHELL) for n in changed)
+    inputs = workflow_tests()
+    smoke = inputs["playwright-smoke"]
+    lifecycle = {n for n in inputs["unified-turn-lifecycle"] if n.startswith("tests/e2e/")}
+    if smoke & lifecycle or (smoke | lifecycle) != set(scan["browser"]):
+        raise ValueError("browser inventory differs from ci.yml")
+    changelog = {p.relative_to(REPO).as_posix() for p in (REPO / "tests").glob("test_changelog*.py")}
+    units = sorted(MANDATORY.union(changelog, scan["near"], scan["gates"]))
+    missing = [n for n in units if not (REPO / n).is_file()]
+    if missing:
+        raise ValueError(f"Missing selected tests: {missing}")
+    plan = {"reason": "affected units, all browsers" if all_browsers else "affected",
+            "unit": units, "e2e": None if all_browsers else sorted(smoke.intersection(scan["browser near"])),
+            "jobs": specialists(changed, scan["near"], inputs)}
+    # Keep the single environment value below the Linux argument limit.
+    return full_plan("selection too large to transmit") if len(json.dumps(plan)) > 90000 else plan
 
 
 def plan_files(base: str, near_minutes: float, *, gates: bool = False) -> dict[str, list[str]]:
@@ -962,7 +1113,7 @@ def plan_files(base: str, near_minutes: float, *, gates: bool = False) -> dict[s
     plan = entries.get(key)
     if not isinstance(plan, dict) or not all(
         isinstance(plan.get(k), list) and all(isinstance(n, str) for n in plan[k])
-        for k in ("near", "gates", "browser", "browser near")
+        for k in ("near", "gates", "browser", "browser near", "unmatched")
     ):
         plan = _scan(roots, changed, gates)
         entries[key] = plan
@@ -1064,7 +1215,7 @@ def run_parts(args: argparse.Namespace, parts: list[str]) -> int:
     quiet = quiet_cores(args.cores, os.cpu_count() or 1, "linux" in parts)
     if not args.list:
         quiet = hold(quiet)
-    plan = plan_files(args.base, args.near_minutes, gates="linux" in parts or args.whole)
+    plan = plan_files(args.base, args.near_minutes, gates=args.list or "linux" in parts or args.whole)
     every_browser = args.all_browsers
     browser = plan["browser"] if every_browser else plan["browser near"]
     tests = sorted({*plan["near"], *(plan["gates"] if args.gates_here else [])})
@@ -1086,6 +1237,13 @@ def run_parts(args: argparse.Namespace, parts: list[str]) -> int:
     if any(Path(n).name == "conftest.py" for n in plan["changed"]):
         print("[prepush] a conftest.py changed. CI runs the full suite on the pull request.")
     if args.list:
+        import ci_shards
+
+        preview = pr_plan(plan["changed"], scan={**plan, "near": plan["near"] + plan["left"]})
+        print("[prepush] PR plan: " + ci_shards.describe(preview))
+        for kind in ("unit", "e2e"):
+            if preview[kind] is not None:
+                print(f"PR {kind}: " + ", ".join(preview[kind]))
         for title in ("near", "gates", "left"):
             print(f"\n{title}:\n  " + "\n  ".join(plan[title] or ["none"]))
         print("\nbrowser:\n  " + "\n  ".join(browser or ["none"]))

@@ -271,7 +271,12 @@ def test_a_drive_that_started_first_is_cut_and_its_call_may_have_run(store, web)
     gate = _gate(chat.gate_id)
     assert (gate.state, gate.decision, gate.ended_reason) == ("error", "approve", "chat_deleted"), gate
     assert _fate(chat.gate_id) == "cut"
-    assert gate.message == _both("cut")
+    # Arabic first, then English; a call that may have run is named, with how
+    # to check it (2026-12, tests/test_unknown_outcome_says_how_to_check.py).
+    arabic, english = gate.message.splitlines()
+    assert (arabic, english) != tuple(_both("cut").splitlines()), "the call is named, with how to check it"
+    assert arabic.startswith(t("runs.gate_fate.cut", "ar")) and "python_exec" in arabic, arabic
+    assert english.startswith(t("runs.gate_fate.cut", "en")) and "python_exec" in english, english
     assert hitl_gates.gate_outcomes_since(0) == {"cut": 1}
 
 

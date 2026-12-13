@@ -612,6 +612,16 @@ function registerAgentStore() {
           if (window.KazmaDeliveryCursor && this.sessionId) {
             KazmaDeliveryCursor.persist(this.sessionId, Number(r.to));
           }
+          // Turns that ended after the cursor are not replayed (their frames
+          // re-ran a drawn reply: "working" again, or no answer); the page
+          // reads them from /messages.
+          if (Number(r.ended) > 0) {
+            try {
+              if (window.KazmaChat && typeof window.KazmaChat.resync === 'function') {
+                window.KazmaChat.resync('resume-ended');
+              }
+            } catch (e) { /* ignore */ }
+          }
         }
         if (r.running) {
           this.isThinking = true;

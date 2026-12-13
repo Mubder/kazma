@@ -130,13 +130,106 @@ def write_durations(path: Path, kind: str, seconds: dict[str, float]) -> None:
     path.write_text(text + "\n", encoding="utf-8", newline="\n")
 
 
-def run_e2e(shard: tuple[int, int], files: list[str], durations: Path | None) -> int:
+def plan_shards(plan: dict, kind: str) -> list[int]:
+    """Never schedule a sparse selected matrix with an empty partition."""
+    files = plan[kind]
+    count = 6 if kind == "unit" else 4
+    if files is not None:
+        count = min(3 if kind == "unit" else 4, max(1, len(files)))
+        while count > 1 and not all(assign(files, count, kind)):
+            count -= 1
+    return list(range(1, count + 1))
+
+
+def describe(plan: dict) -> str:
+    counts = [f"{kind}: {'all' if plan[kind] is None else len(plan[kind])} "
+              f"({len(plan_shards(plan, kind))} shards)" for kind in KINDS]
+    return "; ".join([plan["reason"], *counts, "specialists: " + (
+        ", ".join(job for job, run in plan["jobs"].items() if run) or "none")])
+
+
+def event_plan(event: str, payload: dict) -> dict:
+    import prepush
+
+    if event != "pull_request":
+        return prepush.full_plan(event)
+    pr = payload.get("pull_request") or {}
+    if any(label["name"].casefold() == "full-ci" for label in pr.get("labels", [])):
+        return prepush.full_plan("full-ci label")
+    base = pr.get("base", {}).get("sha")
+    if not base:
+        return prepush.full_plan("no base commit")
+    try:
+        changed = prepush.changed_files(base)
+    except (OSError, RuntimeError):
+        return prepush.full_plan("base diff unavailable")
+    return prepush.pr_plan(changed)
+
+
+def publish_plan() -> int:
+    """One compact JSON output, passed as data via env, never as shell source."""
+    event = os.environ["GITHUB_EVENT_NAME"]
+    payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    plan = event_plan(event, payload)
+    plan["sha"] = os.environ["GITHUB_SHA"]
+    for kind in KINDS:
+        plan[kind + "_shards"] = plan_shards(plan, kind)
+        plan[kind + "_empty"] = plan[kind] == []
+    summary = describe(plan)
+    print(summary)
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as stream:
+        print(summary, file=stream)
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
+        print("selection=" + json.dumps(plan, separators=(",", ":")), file=stream)
+    return 0
+
+
+def selected_files(kind: str, shard: tuple[int, int], inventory: list[str]) -> list[str] | None:
+    plan = json.loads(os.environ["CI_SELECTION"])
+    files = plan[kind]
+    if plan["sha"] != os.environ["GITHUB_SHA"]:
+        raise ValueError("selection for another commit")
+    if files is not None and (not isinstance(files, list) or files != sorted(set(files))
+                              or not set(files).issubset(inventory)):
+        raise ValueError("invalid selection")
+    if kind == "unit" and files is not None:
+        import prepush
+
+        if not prepush.MANDATORY.issubset(files):
+            raise ValueError("mandatory gates missing")
+    numbers = plan_shards(plan, kind)
+    if numbers != plan[kind + "_shards"] or len(numbers) != shard[1]:
+        raise ValueError("wrong shard count")
+    return files
+
+
+def prepare_unit(shard: tuple[int, int], path: Path) -> int:
+    files = selected_files("unit", shard, unit_files())
+    if files is None:
+        print("full")
+    else:
+        mine = assign(files, shard[1], "unit")[shard[0] - 1]
+        if not mine:
+            raise ValueError("empty unit partition")
+        contained(path).write_text("".join(n + "\n" for n in mine), encoding="utf-8")
+        print("affected")
+    return 0
+
+
+def run_e2e(shard: tuple[int, int], files: list[str], durations: Path | None, *, planned: bool = False) -> int:
     """Run this shard's browser files as one pytest process; its exit code."""
     missing = [name for name in files if not (REPO / name).is_file()]
     repeated = sorted({name for name in files if files.count(name) > 1})
     if missing or repeated:
         print(f"[ci-shards] files that do not exist: {missing}; named twice: {repeated}")
         return 2
+    if planned:
+        selected = selected_files("e2e", shard, files)
+        if selected == []:
+            print("[ci-shards] no affected Playwright smoke files")
+            return 0
+        if selected is not None:
+            files = [name for name in files if name in selected]
     which, count = shard
     mine = assign(files, count, "e2e")[which - 1]
     print(f"[ci-shards] shard {which} of {count}: {len(mine)} of {len(files)} browser files", flush=True)
@@ -202,9 +295,14 @@ def show(count: int, kind: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
+    sub.add_parser("plan", help="publish the CI plan for this event")
+    unit = sub.add_parser("unit", help="prepare the selected partition for fast_test")
+    unit.add_argument("--shard", type=parse_shard, required=True)
+    unit.add_argument("--out", type=Path, required=True)
     run = sub.add_parser("e2e", help="run this shard of the browser files named")
     run.add_argument("--shard", type=parse_shard, required=True)
     run.add_argument("--durations-json", type=Path, default=None)
+    run.add_argument("--planned", action="store_true")
     run.add_argument("files", nargs="+")
     up = sub.add_parser("update", help="refresh the durations table from a CI run")
     up.add_argument("run_id", type=int)
@@ -212,8 +310,12 @@ def main(argv: list[str] | None = None) -> int:
     listing.add_argument("count", type=int)
     listing.add_argument("--kind", choices=KINDS, default="unit")
     args = ap.parse_args(argv)
+    if args.command == "plan":
+        return publish_plan()
+    if args.command == "unit":
+        return prepare_unit(args.shard, args.out)
     if args.command == "e2e":
-        return run_e2e(args.shard, args.files, args.durations_json)
+        return run_e2e(args.shard, args.files, args.durations_json, planned=args.planned)
     if args.command == "update":
         return update(args.run_id)
     return show(args.count, args.kind)

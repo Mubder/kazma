@@ -337,6 +337,35 @@ def test_each_posters_i_is_their_own_and_the_merged_space_shows_both(gmb, privat
     assert set(built) >= {"kazma", "bge_top10", "bm25_top10"}
 
 
+def test_a_message_joined_to_a_shown_line_is_read_with_the_shown_messages(gmb, private, monkeypatch):
+    """An answer joined to a recalled line (its ``metadata["joined"]``) is
+    shown inside that line: the messages Kazma showed, read whole, hold it.
+    Control: the line's own message alone does not."""
+    from kazma_core.memory import recall as recall_module
+    from kazma_core.memory.recall import RecallHit, RecallResult
+    from kazma_core.memory.schema_v2 import ensure_primary_schema
+
+    channels = _channels()
+    rows = gmb.history_rows(channels)
+    first, second = rows[0]["row"]["id"], rows[1]["row"]["id"]
+    hit = RecallHit(id=first, content="I live in Lisbon these days.", score=1.0, kind="episode",
+                    metadata={"display": "User 1: I live in Lisbon these days.", "joined": [second]})
+    monkeypatch.setattr(recall_module, "recall", lambda *_a, **_k: RecallResult(beliefs=[], episodes=[hit]))
+    store = private / "empty.db"
+    with contextlib.closing(sqlite3.connect(str(store))) as conn:
+        ensure_primary_schema(conn)
+        conn.commit()
+    question = {"id": "multi_hop_1", "category": "multi_hop", "question": "Where does User_2 work?",
+                "answer": "a small clinic", "asking_user_id": "User_1"}
+    _block, _shown, ids = gmb.kazma_recall(question, store, gmb.asked_at(rows))
+    assert ids == [first, second]
+    entries = {"kazma": [e for e in rows if e["row"]["id"] in ids]}
+    ctx = {"entries": entries, **{c: "" for c in gmb.RETRIEVED}}
+    assert gmb.row_proxies(question, ctx)["kazma_answer_in_shown"] is True
+    ctx["entries"] = {"kazma": [e for e in rows if e["row"]["id"] == first]}
+    assert gmb.row_proxies(question, ctx)["kazma_answer_in_shown"] is False
+
+
 def test_control_a_personal_space_files_both_people_as_one_user(gmb, private):
     folder = _write(gmb, private / "personal", shared=False)
     slugs = gmb.channel_slugs(list(_channels()))

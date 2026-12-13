@@ -384,3 +384,28 @@ def test_the_rules_see_each_break(change, problem):
     broken = text.replace(old, new, 1)
     found = workflow_problems(broken, CI.read_text(encoding="utf-8"))
     assert any(problem in p for p in found), found
+
+
+def refresh_gates(sync, ci):
+    jobs = yaml.safe_load(sync)["jobs"]
+    check = jobs["verify"]
+    assert check["needs"] == "generate" and jobs["sync"]["needs"] == "generate"
+    assert "github.ref == 'refs/heads/main'" in check["if"]
+    assert not check.get("continue-on-error")
+    assert any(step.get("run") == 'python scripts/refresh_repository.py --verify "$RUNNER_TEMP/site-metrics/METRICS.md" --grace-days 4'
+               and not step.get("continue-on-error") for step in check["steps"])
+    gate = yaml.safe_load(ci)["jobs"]["readme-metrics"]
+    assert any(step.get("run") == 'python scripts/refresh_repository.py --check-pr "$BASE_SHA" "$HEAD_SHA"'
+               and step.get("if") == "github.event_name == 'pull_request'"
+               and "pull_request.base.sha" in step["env"]["BASE_SHA"]
+               and "pull_request.head.sha" in step["env"]["HEAD_SHA"]
+               and not step.get("continue-on-error") for step in gate["steps"])
+
+
+def test_daily_and_pr_gates_are_wired_and_independent_of_publication():
+    sync, ci = WORKFLOW.read_text(encoding="utf-8"), CI.read_text(encoding="utf-8")
+    refresh_gates(sync, ci)
+    with pytest.raises(AssertionError):
+        refresh_gates(sync.replace("--verify", "--missing"), ci)
+    with pytest.raises(AssertionError):
+        refresh_gates(sync, ci.replace("--check-pr", "--missing"))

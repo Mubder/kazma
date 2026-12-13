@@ -217,6 +217,47 @@ def test_a_reviewed_site_passes_with_its_reason(tmp_path: Path, monkeypatch: pyt
     assert _run(tmp_path, "check_permission_escalation").passed is False
 
 
+#: Calls the word search must still let through to the parse: the function's
+#: name only in its import, a shell flag through an alias, Python's NFKC
+#: reading of a full-width name, the loop's own shell.
+_HIDDEN = {
+    "an imported alias": "from os import system as run_it\n\ndef f(c):\n    run_it(c)\n",
+    "a module alias": "import subprocess as sp\n\ndef f(c):\n    sp.check_output(c, shell=True)\n",
+    "a full-width name": "def f(c):\n    return ｅval(c)\n",
+    "the loop's shell": "async def f(loop, c):\n    await loop.subprocess_shell(object, c)\n",
+    "popen by alias": "from os import popen as p\n\ndef f(c):\n    p(c)\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(_HIDDEN))
+def test_a_call_the_word_search_must_not_skip_is_found(name: str) -> None:
+    """The scan skips the parse of a file holding none of the words; a call
+    named only through an import, an alias or another form is still found."""
+    assert hardening._risky_calls(_HIDDEN[name]), name
+
+
+def test_a_file_without_the_words_is_not_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The report parsed every product file and took 14 s; a file that can
+    hold no such call is not parsed at all."""
+    def no_parse(*_args, **_kwargs):
+        raise AssertionError("parsed a file that holds none of the words")
+
+    monkeypatch.setattr(hardening.ast, "parse", no_parse)
+    for source in (_SAFE["an argument list"], "def f(cursor):\n    cursor.execute('SELECT 1')\n"):
+        assert hardening._risky_calls(source) == []
+
+
+def test_a_call_shaped_word_search_would_skip_the_hidden_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Negative control (§28): a search for the call as written (``name(``,
+    raw text) skips the aliased and full-width calls the cases above find."""
+    import re
+
+    naive = re.compile(r"\b(?:eval|exec|system|popen|shell)\s*\(|shell\s*=")
+    monkeypatch.setattr(hardening, "_may_run_something", lambda source: bool(naive.search(source)))
+    missed = sorted(name for name, source in _HIDDEN.items() if not hardening._risky_calls(source))
+    assert {"an imported alias", "a full-width name", "popen by alias"} <= set(missed), missed
+
+
 def test_the_reviewed_list_matches_the_code() -> None:
     """Each reviewed site still exists, so a stale entry cannot hide a new one."""
     root = Path(__file__).resolve().parents[1]

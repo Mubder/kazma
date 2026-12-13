@@ -946,12 +946,6 @@ def check_readme(m: dict, text: str) -> list[str]:
     """
     problems: list[str] = []
 
-    # Counts drift by a handful on any commit that adds a test, and the
-    # sync-metrics bot only regenerates README AFTER the push — so an exact
-    # match here fails every such commit until the bot lands, i.e. the gate
-    # fights the bot. A gate that cannot be satisfied is a gate someone
-    # disables (this is the second time this check has had that flaw).
-    #
     # The thing worth catching is README being stale enough to MISLEAD: it
     # advertised 7,346 tests against a real 7,659, and ~409K LOC against 430K.
     # A five-test lag is not that. So: bounded drift, and always fail when
@@ -1055,6 +1049,41 @@ def check_readme(m: dict, text: str) -> list[str]:
     return problems
 
 
+def snapshot_metrics(text: str) -> dict:
+    """Read only the published figures that the README repeats."""
+    def number(label: str) -> int:
+        prefix = f"| {label} | "
+        cells = [line[len(prefix):].partition(" ")[0] for line in text.splitlines() if line.startswith(prefix)]
+        if len(cells) != 1:
+            raise ValueError(f"expected one {label} row in METRICS.md")
+        return int(cells[0].strip("*").replace(",", ""))
+
+    packages = re.search(r"^\| Source \((\d+) packages\) \|", text, re.M)
+    if not packages:
+        raise ValueError("missing package count in METRICS.md")
+    return {
+        "python": {"total": number("Total lines"), "pure_code": number("Pure code lines")},
+        "assets": {"js_loc": number("JS LOC (UI static)")},
+        "tests": {"files": number("Test files"), "collected": number("Collected at runtime")},
+        "git": {"commits": number("Commits")},
+        "packages": range(int(packages[1])),  # readme_values only needs the count
+    }
+
+
+def published_problems(snapshot: dict, text: str) -> list[str]:
+    """All published figures must agree exactly, even between refreshes."""
+    values = readme_values(snapshot)
+    row = (
+        f"**~{values['loc_k']} LOC** ({values['code_k']} Python code + {values['js_k']} JS) | "
+        f"**{values['tests']} tests** ({values['test_files']} test files) | "
+        f"**{values['commits']}+ commits** across {values['packages']} packages"
+    )
+    badge = "Tests-" + values["tests"].replace(",", "%2C") + "-10B981"
+    if not values["tests"] or row not in text or badge not in text or sync_readme(snapshot, text) != text:
+        return ["README metrics row or Tests badge disagrees with METRICS.md"]
+    return []
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate Kazma repository metrics.")
     parser.add_argument(
@@ -1070,11 +1099,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check-readme",
         action="store_true",
-        help=(
-            "exit 1 if README.md's headline numbers disagree with the repo. "
-            "Unlike --check this can pass on any commit (README states bounds "
-            "with a tolerance; METRICS.md names its own HEAD), so CI GATES on it."
-        ),
+        help="require working collection, a consistent published snapshot and a valid regenerated README",
     )
     parser.add_argument(
         "--out-dir",
@@ -1128,17 +1153,21 @@ def main(argv: list[str] | None = None) -> int:
             print("error: README.md not found", file=sys.stderr)
             return 1
 
-        problems = check_readme(metrics, existing)
+        # A PR must still be able to regenerate every claim. Compare the published
+        # row with its own snapshot, even when the PR changes thousands of tests.
+        regenerated = sync_readme(metrics, existing)
+        problems = check_readme(metrics, regenerated)
+        if metrics["tests"]["collected"]:
+            problems.extend(published_problems(metrics, regenerated))
+            try:
+                snapshot = snapshot_metrics(METRICS_FILE.read_text(encoding="utf-8"))
+                problems.extend(published_problems(snapshot, existing))
+            except (OSError, ValueError) as exc:
+                problems.append(f"cannot read published metrics: {exc}")
         if problems:
-            print(
-                "README.md's headline metrics disagree with the repository.\n"
-                "It claims to be auto-verified from METRICS.md; make that true:\n"
-                "    python scripts/generate_metrics.py --write\n"
-                + "\n".join(f"  - {p}" for p in problems),
-                file=sys.stderr,
-            )
+            print("\n".join(problems), file=sys.stderr)
             return 1
-        print("README.md metrics agree with the repository.")
+        print("Published README metrics agree and live collection succeeded.")
         return 0
 
     if args.out_dir is not None:
@@ -1163,16 +1192,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.write:
+        existing = README_FILE.read_text(encoding="utf-8")
+        synced = sync_readme(metrics, existing)
+        if args.require_collected:
+            problems = published_problems(metrics, synced) + check_readme(metrics, synced)
+            if problems:
+                print("\n".join(problems), file=sys.stderr)
+                return 1
         METRICS_FILE.write_text(rendered, encoding="utf-8")
         print(f"updated {METRICS_FILE.relative_to(REPO_ROOT)}")
-        try:
-            existing = README_FILE.read_text(encoding="utf-8")
-            synced = sync_readme(metrics, existing)
-            if synced != existing:
-                README_FILE.write_text(synced, encoding="utf-8")
-                print(f"updated {README_FILE.relative_to(REPO_ROOT)} (headline metrics)")
-        except OSError:
-            print("warning: README.md not found; skipped metric sync", file=sys.stderr)
+        if synced != existing:
+            README_FILE.write_text(synced, encoding="utf-8")
+            print(f"updated {README_FILE.relative_to(REPO_ROOT)} (headline metrics)")
         if metrics["tests"]["collected"]:
             receipt_path = REPO_ROOT / COLLECTION_RECEIPT
             receipt_path.parent.mkdir(parents=True, exist_ok=True)

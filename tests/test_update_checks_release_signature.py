@@ -100,7 +100,7 @@ def test_a_bundle_for_another_file_and_a_broken_bundle_are_refused():
         check_bundle(b"\0" * 32, b" " * 1_000_001, verifier=verifier)
 
 
-def _certificate(uri: str) -> Any:
+def _certificate(uri: str, extensions: tuple[Any, ...] = ()) -> Any:
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -109,10 +109,47 @@ def _certificate(uri: str) -> Any:
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test")])
     now = datetime.datetime.now(datetime.UTC)
-    return (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
-            .serial_number(1).not_valid_before(now).not_valid_after(now + datetime.timedelta(minutes=10))
-            .add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier(uri)]), critical=False)
-            .sign(key, hashes.SHA256()))
+    builder = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+               .serial_number(1).not_valid_before(now).not_valid_after(now + datetime.timedelta(minutes=10))
+               .add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier(uri)]), critical=False))
+    for extension in extensions:
+        builder = builder.add_extension(extension, critical=False)
+    return builder.sign(key, hashes.SHA256())
+
+
+def _der_utf8(text: str) -> bytes:
+    raw = text.encode()
+    assert len(raw) < 128
+    return b"\x0c" + bytes([len(raw)]) + raw
+
+
+@pytest.mark.parametrize("repository_owner, workflow_owner, accepted", [
+    ("Mubder", "Mubder", True),     # releases made before the move
+    ("KazmaAI", "KazmaAI", True),   # releases made after it
+    ("KazmaAI", "Mubder", False),   # one owner's repository, the other's workflow
+    ("Mubder", "KazmaAI", False),
+    ("evil", "evil", False),
+])
+def test_a_signature_names_one_owner_of_kazma_for_repository_and_workflow(repository_owner, workflow_owner, accepted):
+    """Fulcio's issuer (OID .1.8) and source repository (.1.12) extensions, as
+    the full policy reads them: either owner, never a mix or a third."""
+    pytest.importorskip("sigstore")
+    from cryptography import x509
+    from sigstore.errors import VerificationError
+
+    from kazma_cli.release_signature import OIDC_ISSUER, _policy
+
+    fulcio = "1.3.6.1.4.1.57264.1."
+    cert = _certificate(
+        f"https://github.com/{workflow_owner}/kazma/.github/workflows/release.yml@refs/heads/main",
+        (x509.UnrecognizedExtension(x509.ObjectIdentifier(fulcio + "8"), _der_utf8(OIDC_ISSUER)),
+         x509.UnrecognizedExtension(x509.ObjectIdentifier(fulcio + "12"),
+                                    _der_utf8(f"https://github.com/{repository_owner}/kazma"))))
+    if accepted:
+        _policy().verify(cert)
+    else:
+        with pytest.raises(VerificationError):
+            _policy().verify(cert)
 
 
 @pytest.mark.parametrize("uri, accepted", [
@@ -269,10 +306,11 @@ class _Resp:
 class SignedRelease:
     """A release whose "wheel" is real signed bytes (v0.11.0's SHA256SUMS)."""
 
-    def __init__(self, version: str = "0.22.0", *, bundle: bytes | None = None, payload: bytes | None = None) -> None:
+    def __init__(self, version: str = "0.22.0", *, bundle: bytes | None = None, payload: bytes | None = None,
+                 owner: str = "Mubder") -> None:
         self.version = version
         self.wheel_name = f"kazma-{version}-py3-none-any.whl"
-        self.base = f"https://github.com/Mubder/kazma/releases/download/v{version}/"
+        self.base = f"https://github.com/{owner}/kazma/releases/download/v{version}/"
         self.payload = SUMS.read_bytes() if payload is None else payload
         self.bundle = bundle
         self.seen: list[str] = []
@@ -371,6 +409,27 @@ def test_the_updater_installs_a_wheel_its_signature_proves(updater):
     assert len(installed) == 1
     assert any(KAZMA_IDENTITY in line for line in printed)
     assert any(u.endswith(".sigstore.json") for u in fake.seen)
+
+
+def test_after_the_move_a_release_served_from_the_new_owner_installs(updater):
+    """After the transfer GitHub serves the release files from KazmaAI's address."""
+    pytest.importorskip("sigstore")
+    from kazma_cli.update import do_pip_update, get_latest_release
+
+    _fake, installed, _printed = updater(SignedRelease(owner="KazmaAI", bundle=SUMS_BUNDLE.read_bytes()))
+    release = get_latest_release()
+    assert release.problem == "" and release.wheel_url.startswith("https://github.com/KazmaAI/kazma/")
+    assert do_pip_update(release) is True
+    assert len(installed) == 1
+
+
+def test_negative_control_a_release_served_from_any_other_owner_is_refused(updater):
+    from kazma_cli.update import get_latest_release
+
+    fake, installed, _printed = updater(SignedRelease(owner="kazma-mirror", bundle=SUMS_BUNDLE.read_bytes()))
+    release = get_latest_release()
+    assert "not served from" in release.problem
+    assert installed == [] and not any("kazma-mirror" in url for url in fake.seen)
 
 
 def test_the_updater_refuses_another_workflows_signature(updater):

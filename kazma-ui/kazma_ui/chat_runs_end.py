@@ -397,18 +397,36 @@ def settle_refused_card(thread_id: str, session_id: str = "", turn_id: str = "")
                  lambda: stamp_waiting_card(thread_id, session_id, turn_id, "settled"), False)
 
 
-def _fate_words() -> dict[str, str]:
-    """Each fate in Arabic and English, from the catalog
-    (``runs.gate_fate.<fate>``): the gate row's message, read by whoever
-    reads the row. Arabic first, a line each: the one order of every text
-    in both languages (``language_lock.in_their_language``, a chat app's
-    approval words); English came first here (the review of 699e2edc6, L3)."""
+def _fate_words(tool: str = "", target: str = "") -> dict[str, str]:
+    """Each fate in Arabic and English (``runs.text.gate_fate_word``): the
+    gate row's message, read by whoever reads the row; a call that may have
+    run (``cut``) named, *tool* on *target*, with how to check it. Arabic
+    first, a line each: the one order of every text in both languages
+    (``language_lock.in_their_language``, a chat app's approval words);
+    English came first here (the review of 699e2edc6, L3)."""
+    from kazma_core.runs.text import gate_fate_word
     from kazma_core.safety.hitl_gates import CHAT_GONE_FATES
 
-    from kazma_ui.i18n import t
-
-    return {fate: "\n".join(t(f"runs.gate_fate.{fate}", lang) for lang in ("ar", "en"))
+    return {fate: "\n".join(gate_fate_word(fate, lang, tool, target) for lang in ("ar", "en"))
             for fate in CHAT_GONE_FATES}
+
+
+@dataclass(frozen=True)
+class _EndedGate:
+    """A gate an end took: what became of its call, and the call, as a card
+    shows it (``unknown_outcome.step_target``)."""
+
+    fate: str
+    tool: str = ""
+    target: str = ""
+
+
+def _called(row: Any) -> tuple[str, str]:
+    """(tool, target) of a gate row's call. No I/O."""
+    from kazma_core.agent.unknown_outcome import step_target
+
+    tool = str(getattr(row, "tool", "") or "")
+    return tool, step_target(tool, getattr(row, "args_json", "") or "{}")
 
 
 def _end_one(row: Any, outcome: str, reason: str, *, waiting_only: bool) -> str:
@@ -428,7 +446,7 @@ def _end_one(row: Any, outcome: str, reason: str, *, waiting_only: bool) -> str:
             return ""
         fate = chat_gone_fate(held.state, held.decision, held.actor, drove=drove)
         if end_gate(held.gate_id, held.state, outcome=outcome, reason=reason, drove=drove,
-                    words=_fate_words()) is not None:
+                    words=_fate_words(*_called(held))) is not None:
             return fate
         again = gate_for(held.gate_id)
         if again is None or not again.is_live:
@@ -444,33 +462,33 @@ def _end_one(row: Any, outcome: str, reason: str, *, waiting_only: bool) -> str:
 
 
 def _end_gates(thread_id: str, outcome: str, reason: str = "", *,
-               waiting_only: bool = False) -> list[str]:
+               waiting_only: bool = False) -> list[_EndedGate]:
     """End the thread's chat gates, each in one compare-and-set
     (``hitl_gates.end_gate``, :func:`_end_one`): a pending one settled
     *outcome*, a decided one keeping the decision a person recorded and
-    saying what became of its call. The fates of the gates THIS call ended;
-    one another writer ended first keeps what it wrote. Blocking (the gate
-    registry)."""
+    saying what became of its call. The gates THIS call ended, each with
+    its fate and call; one another writer ended first keeps what it wrote.
+    Blocking (the gate registry)."""
     from kazma_ui.hitl_gate_bridge import registry_on
 
     if not registry_on():
         return []
     from kazma_core.safety.hitl_gates import live_gates
 
-    fates = []
+    ended = []
     for row in live_gates(thread_id):
         if row.mechanism not in CHAT_MECHANISMS:
             continue
         fate = _end_one(row, outcome, reason, waiting_only=waiting_only)
         if fate:
-            fates.append(fate)
-    return fates
+            ended.append(_EndedGate(fate, *_called(row)))
+    return ended
 
 
-def fate_words() -> dict[str, str]:
+def fate_words(tool: str = "", target: str = "") -> dict[str, str]:
     """Each gate fate in Arabic and English (:func:`_fate_words`): the words
     a gate ended by another writer keeps as its message."""
-    return _fate_words()
+    return _fate_words(tool, target)
 
 
 def end_thread_gates(thread_id: str, *, reason: str, outcome: str = GATE_OUTCOME) -> list[str]:
@@ -479,12 +497,13 @@ def end_thread_gates(thread_id: str, *, reason: str, outcome: str = GATE_OUTCOME
     the cards of a person who may no longer act in its space, closed while
     the chat stays (``kazma_ui.departed_cards``, 2026-12). The fates of the
     gates this call ended. Blocking (the gate registry)."""
-    return _end_gates(thread_id, outcome, _checked(reason))
+    return [gate.fate for gate in _end_gates(thread_id, outcome, _checked(reason))]
 
 
-def _telling(fates: list[str]) -> str:
-    """The fate that tells most about the turn (:data:`_TELLING`)."""
-    return next((fate for fate in _TELLING if fate in fates), "")
+def _telling(ended: list[_EndedGate]) -> _EndedGate:
+    """The ended gate that tells most about the turn (:data:`_TELLING`);
+    one with no fate when there was none."""
+    return next((gate for fate in _TELLING for gate in ended if gate.fate == fate), _EndedGate(""))
 
 
 def _title_of(thread_id: str) -> str:
@@ -589,8 +608,9 @@ def _end_what_is_left(thread_id: str, reason: str, *, session_id: str, title: st
         mark_thread_unpaused(thread_id)
 
     _step("its paused mark", thread_id, unpause, None)
-    fates = _step("ending its approvals", thread_id,
+    ended = _step("ending its approvals", thread_id,
                   lambda: _end_gates(thread_id, gate_outcome, reason, waiting_only=waiting_only), [])
+    fates = [gate.fate for gate in ended]
     gates = len(fates)
     turn_id = take_reply_turn(thread_id)
     cut = forget_cut_turn(thread_id)
@@ -625,7 +645,8 @@ def _end_what_is_left(thread_id: str, reason: str, *, session_id: str, title: st
         # why -- un-archived, nothing else would (review L3).
         _step("saying why its cut turn ended", thread_id,
               lambda: _say_cut_turn_ended(thread_id, session_id), False)
-    approval = _telling(fates)
+    telling = _telling(ended)
+    approval = telling.fate
     if ran:
         # A run the adapter listed (a turn running, open or cut) is recorded
         # ended; gates alone were no chat turn's run.
@@ -635,7 +656,7 @@ def _end_what_is_left(thread_id: str, reason: str, *, session_id: str, title: st
         from kazma_ui.runs_chat_turn import record_ended
 
         record_ended(thread_id, reason=reason, title=title or "", space=space if space is not None else home,
-                     asker=asker, approval=approval)
+                     asker=asker, approval=approval, tool=telling.tool, target=telling.target)
     logger.info("[chat] thread=%s went away (%s): turn cancelled=%s, approvals ended=%d (%s), reply turn=%s, "
                 "cut turn=%s", thread_id[:12], reason, cancelled, gates, ", ".join(fates) or "-", bool(turn_id),
                 cut)

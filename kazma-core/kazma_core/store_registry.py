@@ -2171,7 +2171,7 @@ INSTALL_CODE_ENTRIES: frozenset[str] = frozenset({
     "kazma.yaml", "kazma-permissions.yaml", "kazma.local.yaml.example", ".env.example",
     "swarm_templates.json",
     # Its documents (tracked: a change stops a deploy like any other).
-    "docs", "README.md", "README.ar.md", "SECURITY.md", "SECURITY.ar.md", "CHANGELOG.md",
+    "docs", "README.md", "README.ar.md", "SECURITY.md", "SECURITY.ar.md", "CHANGELOG.md", "changelog.d",
     "CONTRIBUTING.md", "LICENSE", "METRICS.md", "AGENTS.md", "architecture.md",
     "GEMINI.md", ".claude", ".cursor", ".grok",
     # Git, the environment, and what a test or lint run leaves behind.

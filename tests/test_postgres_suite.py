@@ -259,6 +259,8 @@ def test_pytest_alone_calls_a_skip_green(tmp_path):
     0 when the only test it exists for skips; the named check is not."""
     import subprocess
 
+    # Anchor JUnit names to this tiny suite even under a parent checkout.
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     (tmp_path / "test_planted.py").write_text(
         "import pytest\n\ndef test_needs_pgvector():\n    pytest.skip('no pgvector here')\n", encoding="utf-8")
     report = tmp_path / "junit.xml"

@@ -137,6 +137,16 @@ _GITHUB_REPO = "Mubder/kazma"
 # canonical repo's newest release (get_latest_release). Never PyPI.
 _RELEASE_API = f"https://api.github.com/repos/{_GITHUB_REPO}/releases/latest"
 _RELEASE_DOWNLOAD_PREFIX = f"https://github.com/{_GITHUB_REPO}/releases/download/"
+#: Kazma's repository before and after its move to the KazmaAI organization.
+#: GitHub redirects the old API and git addresses after a transfer, but the
+#: release files are then served from the new address, so an install
+#: accepts both (release_signature.RELEASE_REPOSITORIES is the signing twin). After
+#: the move GitHub retires the old name, so no one else can publish there.
+_RELEASE_REPOSITORIES = ("Mubder/kazma", "KazmaAI/kazma")
+_RELEASE_DOWNLOAD_PREFIXES = tuple(
+    f"https://github.com/{repository}/releases/download/" for repository in _RELEASE_REPOSITORIES
+)
+_SERVED_FROM = " or ".join(_RELEASE_DOWNLOAD_PREFIXES)
 # A release wheel is a few MB; anything this large is not one.
 _MAX_WHEEL_BYTES = 256 * 1024 * 1024
 
@@ -163,7 +173,7 @@ EDITS_NOT_RESTORED = "edits_not_restored"
 # execution on every operator who upgrades, refuse to update unless ``origin``
 # points at the canonical Kazma repo. Legitimate forks opt in via the
 # ``KAZMA_UPDATE_REMOTE_ALLOWLIST`` env var (comma-separated substrings).
-_CANONICAL_REMOTE_MARKERS = ("github.com/mubder/kazma",)
+_CANONICAL_REMOTE_MARKERS = ("github.com/mubder/kazma", "github.com/kazmaai/kazma")
 
 
 def _resolve_server_port() -> int:
@@ -538,16 +548,16 @@ def _read_release(api_url: str, *, token: str | None = None) -> ReleaseInfo | No
             # The name becomes a file name below: never a directory.
             name = Path(str(wheel.get("name") or "")).name
             url = str(wheel.get("browser_download_url") or "")
-            if not url.startswith(_RELEASE_DOWNLOAD_PREFIX):
+            if not url.startswith(_RELEASE_DOWNLOAD_PREFIXES):
                 return ReleaseInfo(
                     version=version, page=page,
-                    problem=f"the wheel is not served from {_RELEASE_DOWNLOAD_PREFIX}",
+                    problem=f"the wheel is not served from {_SERVED_FROM}",
                 )
             listed = ""
             all_listed: dict[str, str] = {}
             sums = next((a for a in assets if a.get("name") == "SHA256SUMS"), None)
             sums_url = str((sums or {}).get("browser_download_url") or "")
-            if sums_url.startswith(_RELEASE_DOWNLOAD_PREFIX):
+            if sums_url.startswith(_RELEASE_DOWNLOAD_PREFIXES):
                 sums_resp = client.get(sums_url)
                 if sums_resp.status_code == 200:
                     all_listed = _parse_sha256sums(sums_resp.text)
@@ -567,8 +577,8 @@ def _read_release(api_url: str, *, token: str | None = None) -> ReleaseInfo | No
                 problem = "SHA256SUMS does not list the wheel"
             elif github and github != listed:
                 problem = "SHA256SUMS and GitHub disagree about the wheel's SHA-256"
-            elif bundle_url and not bundle_url.startswith(_RELEASE_DOWNLOAD_PREFIX):
-                problem = f"the wheel's signature is not served from {_RELEASE_DOWNLOAD_PREFIX}"
+            elif bundle_url and not bundle_url.startswith(_RELEASE_DOWNLOAD_PREFIXES):
+                problem = f"the wheel's signature is not served from {_SERVED_FROM}"
             elif not bundle_url and must_be_signed(version):
                 problem = "the release carries no Sigstore signature for its wheel"
             else:
@@ -600,14 +610,14 @@ def _source_archive(assets: list[dict], version: str, listed: dict[str, str]) ->
     sha = listed.get(name, "")
     bundle = next((a for a in assets if a.get("name") == f"{name}.sigstore.json"), None)
     bundle_url = str((bundle or {}).get("browser_download_url") or "")
-    if not url.startswith(_RELEASE_DOWNLOAD_PREFIX):
-        problem = f"the source archive is not served from {_RELEASE_DOWNLOAD_PREFIX}"
+    if not url.startswith(_RELEASE_DOWNLOAD_PREFIXES):
+        problem = f"the source archive is not served from {_SERVED_FROM}"
     elif not _is_sha256(sha):
         problem = "SHA256SUMS does not list the source archive"
     elif _is_sha256(github) and github != sha:
         problem = "SHA256SUMS and GitHub disagree about the source archive's SHA-256"
-    elif bundle_url and not bundle_url.startswith(_RELEASE_DOWNLOAD_PREFIX):
-        problem = f"the source archive's signature is not served from {_RELEASE_DOWNLOAD_PREFIX}"
+    elif bundle_url and not bundle_url.startswith(_RELEASE_DOWNLOAD_PREFIXES):
+        problem = f"the source archive's signature is not served from {_SERVED_FROM}"
     elif not bundle_url and must_be_signed(version):
         problem = "the release carries no Sigstore signature for its source archive"
     else:
@@ -755,15 +765,15 @@ def do_pip_update(
         except ValueError:
             problem = "the release's version is not MAJOR.MINOR.PATCH"
     if not problem and not (
-        release.wheel_url.startswith(_RELEASE_DOWNLOAD_PREFIX)
+        release.wheel_url.startswith(_RELEASE_DOWNLOAD_PREFIXES)
         and _is_sha256(release.wheel_sha256)
         and release.wheel_name.startswith(f"{PACKAGE_NAME}-")
         and release.wheel_name.endswith(".whl")
         and release.wheel_name == Path(release.wheel_name).name
     ):
         problem = "the release gives no wheel with a published SHA-256"
-    if not problem and release.bundle_url and not release.bundle_url.startswith(_RELEASE_DOWNLOAD_PREFIX):
-        problem = f"the wheel's signature is not served from {_RELEASE_DOWNLOAD_PREFIX}"
+    if not problem and release.bundle_url and not release.bundle_url.startswith(_RELEASE_DOWNLOAD_PREFIXES):
+        problem = f"the wheel's signature is not served from {_SERVED_FROM}"
     if not problem and not release.bundle_url and must_be_signed(release.version):
         problem = "the release carries no Sigstore signature for its wheel"
     if problem:

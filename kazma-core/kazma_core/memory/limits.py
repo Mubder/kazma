@@ -188,6 +188,10 @@ LIST_PAGE = 30
 #: (``question_shape.standalone_query``): at most this much of each earlier
 #: message, its end (where the question it went on from usually is).
 FOLLOW_UP_EARLIER_CHARS = 300
+#: In a shared space a member's question is shown with the next turn of its
+#: chat when another member said it within this many seconds: its answer
+#: (``recall._answered``, 2026-12).
+ANSWER_WITHIN_S = 300
 
 #: ``memory_search`` and the Memory page's probe: at most this much of one
 #: memory, then how much more there is and how to read it.
