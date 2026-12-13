@@ -8822,6 +8822,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   max-inline-size: 1000px;
   min-inline-size: 0;
   margin-inline: auto;
+  padding: 0;
   gap: 0;
   background: var(--surface-card);
   border: 1px solid var(--composer-edge);
@@ -9020,6 +9021,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   background: var(--surface-card);
   border: 1px solid var(--input-border);
 }
+#capacity-bar .capacity-reset-label { display: none; }
 #capacity-bar > .capacity-reset::before { inset-inline: 4px; }
 #capacity-bar > .capacity-group .capacity-pill:hover::before,
 #capacity-bar > .capacity-reset:hover::before { border-color: var(--text-muted); }
@@ -9061,6 +9063,19 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 #capacity-bar .usage-cell { justify-content: space-between; }
 #capacity-bar .usage-key { flex: none; max-inline-size: 100%; overflow-wrap: anywhere; }
 #capacity-bar .usage-key .ki { font-size: 14px; }
+/* The live button is the voice module's state, even while Add is closed. */
+.voice-live-status { display: none; }
+#chat-input-area:has(#voice-live-btn.is-live) .voice-live-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  color: var(--danger);
+  font-weight: 600;
+  margin-block-end: var(--sp-1);
+}
+#voice-live-stop { min-block-size: 44px; }
 #capacity-notice:not([hidden]), #memory-choice-notice:not([hidden]) {
   max-inline-size: 1000px;
   margin: 0 auto var(--sp-1);
@@ -9445,6 +9460,8 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
     background: transparent;
     box-shadow: none;
   }
+  #chat-add-sheet.modes-only .capacity-reset-label { display: block; }
+  #chat-add-sheet.modes-only .capacity-reset .ki { display: none; }
   #chat-add-sheet.modes-only button[title]::after {
     content: attr(title);
     grid-row: 2;
@@ -9481,7 +9498,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 /* Shared Pages and Chats drawer. The saved arrangement owns the link order. */
 .sidebar:not(.collapsed) .sidebar-header { padding-inline: 20px 12px; }
 .sidebar .shell-views {
-  background: var(--surface-card);
+  background: var(--surface-chrome);
   border: 1px solid var(--card-hairline);
   border-radius: 13px;
   margin: 0 12px 10px;
@@ -9504,7 +9521,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   min-width: 0;
   padding-inline: 10px 4px;
   min-height: 40px;
-  background: var(--surface-card);
+  background: var(--surface-chrome);
   border: 1px solid var(--card-hairline);
   border-radius: 11px;
   color: var(--text-muted);
@@ -9549,8 +9566,8 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   padding: 4px 12px 8px;
   border-block-start: 1px solid var(--card-hairline);
 }
-.sidebar .sidebar-user { background: var(--surface-card); gap: 8px; border: 1px solid var(--card-hairline); border-radius: 14px; }
-.sidebar:not(.collapsed) .sidebar-user { padding: 6px 2px 6px 9px; }
+.sidebar .sidebar-user { gap: 8px; }
+.sidebar:not(.collapsed) .sidebar-user { padding-block: 6px; padding-inline: 9px 2px; }
 .sidebar .sidebar-user .user-avatar-img { width: 30px; height: 30px; }
 .sidebar .sidebar-footer-info { flex: 1; min-width: 0; }
 .sidebar .sidebar-build { font-size: .8rem; margin-top: 2px; }
@@ -9566,7 +9583,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 .sidebar .rail-chats svg { width: 18px; height: 18px; }
 .sidebar .rail-chats:hover { background: var(--accent-subtle); }
 .sidebar .nav-links:not(.nav-editing) > [data-nav-group="settings"]:not(:has([data-nav-group-name]:not(:placeholder-shown))):has([data-nav-item="settings"]:only-child) {
-  position: sticky; inset-block-end: 0; order: 1; z-index: 1;
+  position: sticky; inset-block-end: 0; z-index: 1;
   background: var(--surface-chrome); margin-top: auto;
 }
 .sidebar .nav-links:not(.nav-editing) > [data-nav-group="settings"]:not(:has([data-nav-group-name]:not(:placeholder-shown))):has([data-nav-item="settings"]:only-child) .nav-group-toggle {

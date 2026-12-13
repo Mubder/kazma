@@ -234,7 +234,7 @@ function installShell(app) {
         composer.toggleAttribute('data-memory-held', choice?.held === true);
     }
     document.addEventListener('kazma:memory-choice', event => paintMemoryChoice(event.detail));
-    function mount() {
+    function mount(event) {
         paintMemoryChoice();
         const list = one('.chat-sidebar');
         if (!list) {
@@ -269,8 +269,13 @@ function installShell(app) {
         });
         app.showChats = !media.matches && app.shellPreference() !== 'pages';
         app.syncView();
+        if (media.matches && event?.detail?.openChats) app.toggleMobileChatSidebar();
     }
-    function resize() {
+    // During a soft swap the incoming controls must stay in the page
+    // body until Alpine has bound them. Apply the latest size on entry.
+    let swapping = false;
+    function resize(event) {
+        if (swapping) return;
         leave();
         app.compactScreen = media.matches;
         app.sidebarCollapsed = !media.matches && localStorage.getItem('kazma-sidebar-collapsed') === 'true';
@@ -283,11 +288,18 @@ function installShell(app) {
                 }
             }
         });
-        mount();
+        mount(event);
     }
     media.addEventListener('change', resize);
-    window.addEventListener('kazma:shell-leave', leave);
-    window.addEventListener('kazma:shell-enter', mount);
+    window.addEventListener('kazma:shell-leave', () => {
+        swapping = true;
+        leave();
+    });
+    window.addEventListener('kazma:shell-enter', event => {
+        swapping = false;
+        if (app.compactScreen !== media.matches) resize(event);
+        else mount(event);
+    });
     app.$watch('sidebarCollapsed', () => app.syncView());
     let restoreNewChat;
     app.$watch('mobileNavOpen', open => mutate(() => {
@@ -308,6 +320,8 @@ function installShell(app) {
         const frame = one(app.overlay);
         if (!frame || !frame.contains(document.activeElement)) return;
         if (event.key === 'Escape') {
+            // Close the nested model controls before the containing drawer.
+            if (event.target.closest('.sidebar-model-selector')) return;
             event.preventDefault();
             event.stopPropagation();
             app.closeOverlay();
@@ -537,14 +551,12 @@ export function kazmaApp() {
         chooseView(chats) {
             if (!this.compactScreen) this.shellPreference(chats ? 'chats' : 'pages');
             if (chats && !document.querySelector('.chat-sidebar')) {
+                const link = document.querySelector('.nav-links a[href="/chat"]');
+                if (!link) return;
                 if (this.compactScreen) {
-                    window.addEventListener('kazma:shell-enter', () => {
-                        if (this.compactScreen && document.querySelector('.chat-sidebar')) {
-                            this.toggleMobileChatSidebar();
-                        }
-                    }, { once: true });
-                }
-                document.querySelector('.nav-links a[href="/chat"]')?.click();
+                    this.closeMobileNav();
+                    document.dispatchEvent(new Event('kazma:request-chat-list'));
+                } else link.click();
                 return;
             }
             this.showChats = chats;
@@ -698,6 +710,7 @@ export function sidebarComponent() {
 
         async init() {
             this.readSpaceName();
+            this._placeArrange();
             this.$watch('sidebarCollapsed', () => this.clearPageFilter());
             this._paintUpSince();
             // Fetch options first so the <select> has the <option>s
@@ -791,9 +804,23 @@ export function sidebarComponent() {
             if (button) button.setAttribute('aria-pressed', hidden ? 'true' : 'false');
         },
 
+        // Settings is the last group. Keep DOM and Tab order together,
+        // including when the person customises or restores the group.
+        _placeArrange() {
+            const nav = this._menuNav();
+            const arrange = nav?.querySelector('.nav-arrange');
+            if (!arrange) return;
+            const settings = nav.querySelector('[data-nav-group="settings"]');
+            const pinned = settings?.querySelector('[data-nav-item="settings"]:only-child')
+                && !settings.querySelector('[data-nav-group-name]').value.trim();
+            if (pinned) settings.before(arrange);
+            else nav.querySelector('.nav-no-match').after(arrange);
+        },
+
         // Each item's group picker names its group; each group's title and
         // the pickers' options carry its name; an empty group says so.
         _menuRefresh() {
+            this._placeArrange();
             const names = {};
             this._menuGroups().forEach((group) => {
                 const input = group.querySelector('[data-nav-group-name]');

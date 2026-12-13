@@ -38,7 +38,7 @@ pytestmark = [pytest.mark.e2e, pytest.mark.slow]
 SHOTS = os.environ.get("KAZMA_TEST_SHOTS_DIR", "")
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def harness() -> Iterator[Harness]:
     with unified_turn_server(Script(steps=[], final="ok")) as h:
         yield h
@@ -165,7 +165,7 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
                     title = group.locator(".nav-group-toggle")
                     items = group.locator(".nav-group-items")
                     if group.get_attribute('data-nav-group') == 'settings' and group.locator('[data-nav-item="settings"]:only-child').count():
-                        assert not title.is_visible()
+                        title.wait_for(state="hidden", timeout=2500)
                         assert items.is_visible()
                         continue
                     title.click()
@@ -195,5 +195,79 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
                     pg.locator(".shell-views button").first.click()
             assert not errors, errors
             context.close()
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("check", ["rail", "escape", "menu", "drawer"])
+def test_sidebar_keyboard_and_navigation(harness, lang, check):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            context = browser.new_context()
+            context.add_cookies([{"name": "kazma-lang", "value": lang, "url": harness.base}])
+            page = context.new_page()
+            page.set_default_timeout(5000)
+            page.goto(harness.base + "/memory", wait_until="domcontentloaded")
+            open_pages(page)
+            chats = page.locator(".shell-views button").last
+            if check == "drawer":
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.evaluate("window.kazmaBeforeNavigate = () => { window.refused = true; return false; }")
+                open_pages(page)
+                chats.click()
+                page.wait_for_function("() => window.refused")
+                page.evaluate("delete window.kazmaBeforeNavigate")
+                open_pages(page)
+                page.locator('a.nav-link[href="/chat"]').click()
+                page.wait_for_function("location.pathname === '/chat'")
+                page.wait_for_function("() => !!document.querySelector('.sidebar .chat-sidebar')")
+                page.wait_for_function("() => document.querySelector('.sidebar').inert")
+                open_pages(page)
+                page.locator('a.nav-link[href="/memory"]').click()
+                page.wait_for_function("location.pathname === '/memory'")
+                open_pages(page)
+                chats.click()
+                page.locator(".sidebar.sessions-open .session-list").wait_for()
+                return
+            page.locator('a.nav-link[href="/chat"]').click()
+            page.wait_for_function("location.pathname === '/chat'")
+            open_pages(page)
+            if check == "rail":
+                page.locator(".sidebar-toggle").click()
+                page.locator(".rail-chats").wait_for()
+                page.locator(".rail-chats").press("Enter")
+                page.locator(".sidebar .session-list").wait_for()
+                expect(chats).to_be_focused()
+            elif check == "escape":
+                toggle = page.locator(".sidebar-info-toggle")
+                for width in (1280, 390):
+                    page.set_viewport_size({"width": width, "height": 844})
+                    open_pages(page)
+                    toggle.click()
+                    select = page.locator("#install-default-model")
+                    select.wait_for()
+                    select.focus()
+                    expect(select).to_be_focused()
+                    page.keyboard.press("Escape")
+                    select.wait_for(state="hidden", timeout=3000)
+                    expect(toggle).to_be_focused()
+            else:
+                for width in (1280, 390):
+                    page.set_viewport_size({"width": width, "height": 844})
+                    open_pages(page)
+                    assert page.locator(".sidebar-user").evaluate("""el => {
+                        const s = getComputedStyle(el);
+                        return s.paddingInlineStart === '9px' && s.paddingInlineEnd === '2px';
+                    }""")
+                    arrange = page.locator("[data-nav-arrange]")
+                    settings = page.locator('a.nav-link[href="/settings"]')
+                    arrange.evaluate("el => el.scrollIntoView({block: 'center'})")
+                    assert arrange.bounding_box()["y"] < settings.bounding_box()["y"]
+                    arrange.press("Tab")
+                    expect(settings).to_be_focused()
         finally:
             browser.close()

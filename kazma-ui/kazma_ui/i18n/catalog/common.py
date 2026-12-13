@@ -622,6 +622,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "الذاكرة",
         "en": "Memory",
     },
+    "common.mic_live": {"en": "Microphone live", "ar": "الميكروفون يعمل الآن"},
+    "common.memory_unknown": {"en": "Unknown", "ar": "غير معروف"},
+    "common.memory_unavailable": {
+        "en": "Could not confirm whether Kazma will remember this chat.",
+        "ar": "تعذّر التأكد مما إذا كانت كاظمه ستتذكّر هذه المحادثة.",
+    },
+    "common.add_files_voice": {"en": "Add files or use voice", "ar": "إضافة ملفات أو استخدام الصوت"},
     "common.message_kazma": {"en": "Message Kazma…", "ar": "راسل كاظمه…"},
     "common.saving": {"en": "Saving…", "ar": "جارٍ الحفظ…"},
     "common.unavailable": {"en": "Unavailable", "ar": "غير متاح"},

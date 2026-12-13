@@ -345,6 +345,11 @@ def test_an_empty_chat_offers_dont_remember(harness: Harness, language: str) -> 
     with _chat(harness, language) as (page, wire, errors):
         wire.hold_writes = False
         choice = page.locator("#chat-memory-choice")
+        from playwright.sync_api import expect
+
+        # Pressed means opting out, so keep the name of that action stable.
+        expect(choice).to_have_accessible_name(_word("chat.memory_choice", language))
+        expect(choice).to_have_attribute("aria-pressed", "false")
         assert choice.inner_text().strip() == _word("nav.memory", language)
         assert choice.get_attribute("aria-description") == choice.get_attribute("title") == _word(
             "chat.memory_choice", language)
@@ -365,6 +370,7 @@ def test_an_empty_chat_offers_dont_remember(harness: Harness, language: str) -> 
         page.wait_for_function(_SETTLED, arg="--warning", timeout=15000)  # the colour's transition
         assert dock.bounding_box() == geometry, "The longer memory label displaced the composer"
         assert choice.bounding_box() == button_box, "Memory off moved the adjacent buttons"
+        expect(choice).to_have_accessible_name(_word("chat.memory_choice", language))
         assert choice.inner_text().strip() == _word("chat.memory_off_indicator", language)
         assert choice.get_attribute("aria-description") == choice.get_attribute("title") == _word(
             "chat.memory_choice_set", language)
@@ -513,7 +519,7 @@ def test_repeated_clicks_send_one_write_and_a_reversal_is_held_too(harness: Harn
         assert shown["state"] == "on" and shown["text"] == _word("nav.memory", language), shown
         assert page.locator("#chat-memory-choice").get_attribute("aria-description") == _word(
             "chat.memory_choice", language)
-        assert page.locator("#memory-choice-notice").is_hidden()
+        page.locator("#memory-choice-notice").wait_for(state="hidden", timeout=5000)
         assert _saved(harness, chat) is True
         assert len(wire.writes()) == 2
         _sends_nothing_more(page, wire, 0, 800)
@@ -639,6 +645,7 @@ def test_a_reload_reads_the_choice_back_and_a_failed_read_is_not_on(harness: Har
             "(sid) => window.KazmaChat && window.KazmaChat.currentSessionId() === sid", arg=a, timeout=20000)
         _until(page, lambda: _choice(page)["state"] == "unknown", "a failed read was taken as an answer")
         unknown = _choice(page)
+        assert unknown["text"] == _word("common.memory_unknown", language)
         assert unknown["pressed"] == "mixed", f"a failed read showed memory on: {unknown}"
         assert _saved(harness, a) is False
         assert errors == [], errors

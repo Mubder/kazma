@@ -164,7 +164,10 @@ def drawer_problems(pg, base: str) -> list[str]:
                 return r.width > 0 && r.left >= -0.5 && r.right <= innerWidth + 0.5; }""",
             arg=drawer, timeout=10000)
         assert pg.locator("aside.mobile-open").count() == 1
-        found += [f"{drawer}: covered at {x}" for x in pg.evaluate(_COVERED_JS, drawer)]
+        # Chats now lives inside the same full-height drawer as Pages.
+        # Probe the list itself AND the outer drawer down to the footer.
+        for surface in dict.fromkeys((drawer, "aside.sidebar")):
+            found += [f"{drawer}: covered at {x} ({surface})" for x in pg.evaluate(_COVERED_JS, surface)]
     return found
 
 

@@ -73,10 +73,10 @@
     {% set menu = nav_menu() if nav_menu is defined else [] %}
     <div class="shell-views" x-show="!sidebarCollapsed && !editingMenu" x-cloak>
         <button type="button" :aria-pressed="!showChats" @click="chooseView(false)">{{ t('nav.pages') }}</button>
-        <button type="button" :aria-pressed="showChats" @click="chooseView(true)">{{ t('nav.chats') }}</button>
+        <button type="button" x-ref="chats" :aria-pressed="showChats" @click="chooseView(true)">{{ t('nav.chats') }}</button>
     </div>
     <button type="button" class="rail-chats" x-show="sidebarCollapsed" x-cloak
-            aria-label="{{ t('nav.chats') }}" title="{{ t('nav.chats') }}" @click="toggleSidebar(); chooseView(true)">
+            aria-label="{{ t('nav.chats') }}" title="{{ t('nav.chats') }}" @click="toggleSidebar(); chooseView(true); $nextTick(() => $refs.chats.focus())">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-7L3 8m0-5v5h5m4-1v5l3 2"/></svg>
     </button>
     <div class="page-finder" x-show="!sidebarCollapsed && !editingMenu && (!showChats || compactScreen)" x-cloak>
@@ -171,7 +171,7 @@
     </nav>
 
     {# Footer #}
-    <div class="sidebar-footer" @click.outside="showDefaults = false" @keydown.escape="showDefaults = false">
+    <div class="sidebar-footer" @click.outside="showDefaults = false" @keydown.escape="if (showDefaults) { showDefaults = false; $el.querySelector('.sidebar-info-toggle').focus() }">
         <div class="drawer-tools"></div>
         <div class="drawer-space"></div>
         {# Model Selector Dropdown: it sets the install's default model, the
@@ -196,7 +196,7 @@
         </div>
         {% endif %}
 
-        <div class="sidebar-user" x-data="{ open: false }" @click.outside="open = false">
+        <div class="sidebar-user card-nested" x-data="{ open: false }" @click.outside="open = false">
             <img src="/static/img/kazma-icon-dark-theme.png" alt="Kazma" class="user-avatar-img brand-on-dark"><img src="/static/img/kazma-icon.png" alt="Kazma" class="user-avatar-img brand-on-light">
             <div class="sidebar-footer-info">
                 <div class="user-name" dir="auto"><span x-show="!spaceName">{{ t('common.agent_name') }}</span><bdi x-text="spaceName"></bdi></div>

@@ -82,6 +82,7 @@ def test_the_picker_and_this_chats_effort(harness: Harness, lang: str) -> None:
         context = browser.new_context(viewport={"width": 1280, "height": 900})
         context.add_cookies([{"name": "kazma-lang", "value": lang, "url": harness.base}])
         page = context.new_page()
+        page.route("**/api/setup/status", lambda route: route.fulfill(json={"ready": True}))
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/api/models/options", lambda r: r.fulfill(
@@ -100,14 +101,12 @@ def test_the_picker_and_this_chats_effort(harness: Harness, lang: str) -> None:
         try:
             page.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
             page.evaluate("(s) => localStorage.setItem('kazma.chatSessionId', s)", "e2e-pick-" + uuid.uuid4().hex[:8])
-            page.evaluate("() => { const w = document.getElementById('setup-wall'); if (w) w.remove(); }")
             open_pages(page)
             page.locator("a.nav-link[href='/chat']").first.click()
             page.wait_for_function("location.pathname === '/chat'", timeout=15000)
             page.wait_for_function(
                 "() => (document.querySelector('#model-picker-btn .model-picker-model') || {}).textContent === 'deepseek-flash'",
                 timeout=20000)
-            page.evaluate("() => { const w = document.getElementById('setup-wall'); if (w) w.remove(); }")
             prompt = "Message Kazma…" if lang == "en" else "راسل كاظمه…"
             field = page.locator("#chat-input")
             first = _state(page)
@@ -168,6 +167,7 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
             context.add_cookies([{"name": "kazma-lang", "value": lang, "url": harness.base}])
             context.add_init_script("localStorage.setItem('kazma.col.chat-details','480')")
             page = context.new_page()
+            page.route("**/api/setup/status", lambda route: route.fulfill(json={"ready": True}))
             page.set_default_timeout(8000)
             errors = []
             reads = []
@@ -183,12 +183,22 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
             page.route("**/api/models/options", options)
             page.goto(harness.base + "/memory", wait_until="domcontentloaded")
             page.wait_for_function("() => !!document.querySelector('.sidebar')._x_dataStack")
-            page.evaluate("() => document.querySelector('#setup-wall')?.remove()")
             open_pages(page)
             # The Memory visit has its own admin default picker in the shell.
             assert len(reads) == 1
             reads.clear()
+            # Cross the breakpoint after the body swap, while the new page
+            # still needs Alpine to bind the picker inside that body.
+            def resize_during_swap(route):
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+                route.continue_()
+
+            page.route("**/static/js/chat.js?*", resize_during_swap, times=1)
             page.locator("a.nav-link[href='/chat']").first.click()
+            page.wait_for_function("location.pathname === '/chat'")
+            assert page.viewport_size["width"] == 390
+            assert page.locator("#model-picker-btn").evaluate("el => !!el._x_dataStack")
             _SHOTS.mkdir(parents=True, exist_ok=True)
             for width, height in SIZES:
                 phone = width <= 820
@@ -197,7 +207,6 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                 page.wait_for_function("h => document.querySelector(h + ' .model-picker-model')"
                                        "?.textContent === 'deepseek-flash'", arg=host)
                 page.evaluate("t => window.syncDocumentColorScheme(t)", theme)
-                page.evaluate("() => document.querySelector('#setup-wall')?.remove()")
                 page.wait_for_function("p => !!document.querySelector('#chat-add-sheet #read-only-switch') === p",
                                        arg=phone)
                 assert page.locator("#model-selector").count() == 1
@@ -264,7 +273,7 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                     # Only the published choice can turn on the indicator. The button
                     # can be visible, hidden after a first turn, or absent altogether.
                     indicator = page.locator(".memory-off-indicator")
-                    assert indicator.is_hidden()
+                    indicator.wait_for(state="hidden", timeout=5000)
                     page.wait_for_function("() => !!window.KazmaChat?.memoryChoiceState?.().chat")
                     seen = page.evaluate("""() => {
                         const choice = document.querySelector('#chat-memory-choice');
@@ -301,7 +310,7 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                                     ["confirmed-off", False, True], ["pending", True, False],
                                     ["unknown", True, False], ["unknown", False, False],
                                     ["confirmed-on", False, False], ["confirmed-on", False, False]], seen
-                    assert indicator.is_hidden()
+                    indicator.wait_for(state="hidden", timeout=5000)
                 assert page.evaluate(FITS), width
                 button = page.locator("#model-picker-btn")
                 if width == 821:
@@ -382,7 +391,7 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                 if width == 390:
                     page.locator("#chat-modes").click()
                     page.locator("#chat-add-sheet.modes-only .capacity-pill").first.wait_for()
-                    assert page.locator("#attach-btn").is_hidden()
+                    page.locator("#attach-btn").wait_for(state="hidden", timeout=5000)
                     assert page.locator(".chat-mode-options [data-cap]").count() > 0
                     page.go_back()
                     page.locator("#chat-add-sheet").wait_for(state="hidden")
@@ -412,6 +421,7 @@ def _capacity_page(browser, base: str, lang: str):
     context = browser.new_context(viewport={"width": 1280, "height": 900})
     context.add_cookies([{"name": "kazma-lang", "value": lang, "url": base}])
     page = context.new_page()
+    page.route("**/api/setup/status", lambda route: route.fulfill(json={"ready": True}))
     page.set_default_timeout(6000)
     page.route("**/api/models/options", lambda r: r.fulfill(json=_OPTIONS))
     page.route("**/api/models/saved", lambda r: r.fulfill(json=[]))
@@ -521,7 +531,7 @@ def test_budget_failure_stays_out_of_the_other_metrics(harness: Harness, lang: s
                 after = send.bounding_box()
                 assert all(abs(before[k] - after[k]) <= 1 for k in ("x", "y")), (lang, width)
                 _refresh_with(page, {"ok": True, "max_iterations": 15})
-                assert notice.is_hidden()
+                notice.wait_for(state="hidden", timeout=5000)
         finally:
             browser.close()
 
@@ -594,5 +604,177 @@ def test_empty_chat_capacity_round_trip(harness: Harness, lang: str) -> None:
             # Plant the stale paint through the same renderer. The oracle must reject it.
             _refresh_with(page, stale)
             assert not _draft_painted(page, label)
+        finally:
+            browser.close()
+
+
+@pytest.fixture
+def composer(harness, lang):
+    """Use the real sidebar and stub provider choices before Chat mounts."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = _capacity_page(browser, harness.base, lang)
+            page.goto(harness.base + "/settings", wait_until="domcontentloaded")
+            _visit_capacity_page(page, "/chat")
+            page.locator("#chat-memory-choice").wait_for()
+            yield page
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_live_microphone_can_be_stopped_after_closing_add(composer, lang):
+    from kazma_ui.i18n import t
+    from playwright.sync_api import expect
+
+    page = composer
+    # No microphone, external socket or audio content. Exercise voice.js itself.
+    page.evaluate("""() => {
+        const Native = window.WebSocket;
+        window.WebSocket = class extends Native {
+            constructor(url, ...args) {
+                if (!url.endsWith('/ws/voice')) return new Native(url, ...args);
+                const socket = {readyState: Native.OPEN, send() {},
+                    close() { socket.readyState = Native.CLOSED; socket.onclose(); }};
+                window.endVoice = () => socket.close();
+                queueMicrotask(() => socket.onopen());
+                return socket;
+            }
+        };
+        navigator.mediaDevices.getUserMedia = async () => {
+            window.trackStopped = false;
+            return {getTracks: () => [{stop() { window.trackStopped = true; }}]};
+        };
+        const node = () => ({connect() {}, disconnect() {}, gain: {}});
+        window.AudioContext = class {
+            createMediaStreamSource() { return node(); }
+            createScriptProcessor() { return node(); }
+            createGain() { return node(); }
+            close() {}
+        };
+    }""")
+    page.route("**/api/voice/livekit**", lambda route: route.fulfill(json={"enabled": False}))
+    for width in (1280, 390):
+        page.set_viewport_size({"width": width, "height": 844})
+        for remote in (False, True):
+            page.locator("#chat-add").click()
+            page.locator("#voice-live-btn").click()
+            page.wait_for_function("() => KazmaVoice.isStreaming() && window.trackStopped === false")
+            page.keyboard.press("Escape")
+            page.locator("#chat-add-sheet").wait_for(state="hidden", timeout=4000)
+            stop = page.locator("#voice-live-stop")
+            expect(stop).to_be_visible()
+            expect(stop).to_have_accessible_name(t("voice.ui.live_stop_title", lang))
+            expect(page.locator("#voice-live-state")).to_have_text(t("common.mic_live", lang))
+            assert stop.bounding_box()["height"] >= 44
+            if remote:
+                page.evaluate("window.endVoice()")
+            else:
+                stop.click()
+            page.wait_for_function("() => !KazmaVoice.isStreaming() && window.trackStopped")
+            stop.wait_for(state="hidden", timeout=4000)
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_modes_keep_focus_and_express_state_without_colour(composer, lang):
+    from playwright.sync_api import expect
+
+    page = composer
+    bar = page.locator("#capacity-bar")
+    read = page.locator("#read-only-switch")
+    read.click()
+    for preset in ("long", "unrestricted"):
+        _refresh_with(page, dict(ok=True, plan_active=True, preset=preset, yolo_active=True))
+        active = bar.locator('.capacity-pill[aria-pressed="true"]')
+        assert active.count() >= 4
+        for pill in active.all():
+            expect(pill.locator('[data-icon="x"] svg')).to_be_visible()
+            pill.locator('.ki').first.wait_for(state="hidden", timeout=2500)
+    page.set_viewport_size({"width": 390, "height": 844})
+    plan = page.locator('#active-modes [data-cap="/plan off"]')
+    plan.focus()
+    _refresh_with(page, dict(ok=True, plan_active=True))
+    expect(plan).to_be_focused()
+    page.locator("#active-modes [data-release-read-only]").press("Enter")
+    expect(plan).to_be_focused()
+    _refresh_with(page, dict(ok=True))
+    expect(page.locator("#chat-modes")).to_be_focused()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_sheet_names_match_the_actions(composer, lang):
+    from kazma_ui.i18n import t
+    from playwright.sync_api import expect
+
+    page = composer
+    for width in (1280, 390):
+        page.set_viewport_size({"width": width, "height": 844})
+        add = page.locator("#chat-add")
+        add.click()
+        sheet = page.locator("#chat-add-sheet")
+        sheet.wait_for()
+        label = "Add files or use voice" if lang == "en" else "إضافة ملفات أو استخدام الصوت"
+        expect(add).to_have_accessible_name(label)
+        expect(sheet).to_have_accessible_name(label)
+        page.keyboard.press("Escape")
+        sheet.wait_for(state="hidden", timeout=4000)
+    page.locator("#chat-modes").click()
+    reset = sheet.locator(".capacity-reset")
+    expect(reset).to_have_accessible_name(t("chat.cap_reset", lang))
+    expect(reset).to_have_text(t("chat.cap_reset", lang))
+    assert reset.inner_text().strip() == t("chat.cap_reset", lang)
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_inspection_content_and_reset(harness, lang):
+    from playwright.sync_api import sync_playwright
+    from tests.e2e.test_memory_row_browser import _open_by_sidebar, _plant
+
+    with sync_playwright() as p:
+        browser, page, _ = _open_by_sidebar(p, harness, lang, _plant())
+        try:
+            page.set_default_timeout(6000)
+            page.locator(".turn-header").first.evaluate("""header => {
+                header._turnRecord.model = 'API هذه جملة عربية طويلة';
+            }""")
+            page.locator(".inspect-turn").first.click()
+            panel = page.locator("#task-details")
+            panel.wait_for()
+            model = page.locator("#details-body bdi").first
+            assert model.get_attribute("dir") == "rtl"
+            assert model.get_attribute("translate") == "no"
+            assert page.locator("#details-body p").evaluate_all("""lines =>
+                lines.some(el => el.translate === false && el.dir === KazmaBidi.blockDir(el.textContent))""")
+            page.locator("#chat-input").fill("/reset")
+            page.locator("#send-btn").click()
+            panel.wait_for(state="hidden", timeout=4000)
+            assert not page.locator("#details-body").text_content()
+            page.locator("#details-latest").wait_for(state="hidden", timeout=4000)
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_open_chat_name_survives_archived_list_and_list_failure(harness, lang):
+    from playwright.sync_api import expect, sync_playwright
+    from tests.e2e.test_memory_row_browser import _open_by_sidebar, _plant
+
+    with sync_playwright() as p:
+        browser, page, _ = _open_by_sidebar(p, harness, lang, _plant())
+        try:
+            page.set_viewport_size({"width": 390, "height": 844})
+            heading = page.locator(".mobile-thread-name")
+            expect(heading).to_have_text("Memory row")
+            page.evaluate("() => KazmaChat.toggleArchivedView()")
+            expect(heading).to_have_text("Memory row")
+            page.route("**/api/chat/sessions", lambda r: r.fulfill(status=503) if r.request.method == "GET"
+                       else r.continue_())
+            page.reload(wait_until="domcontentloaded")
+            page.locator(".turn-memory").first.wait_for(timeout=9000)
+            expect(heading).not_to_have_text(heading.get_attribute("data-new"))
+            assert heading.inner_text().strip()
         finally:
             browser.close()

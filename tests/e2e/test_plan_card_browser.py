@@ -95,6 +95,8 @@ def _open(p, harness: Harness, lang: str):
     context = browser.new_context(viewport={"width": 1280, "height": 900})
     context.add_cookies([{"name": "kazma-lang", "value": lang, "url": harness.base}])
     page = context.new_page()
+    # A late setup answer must not cover the plan in this model-free harness.
+    page.route("**/api/setup/status", lambda route: route.fulfill(json={"ready": True}))
     page.goto(f"{harness.base}/memory", wait_until="domcontentloaded", timeout=30000)
     page.wait_for_function("() => !!window.Alpine", timeout=30000)
     page.evaluate(
@@ -177,10 +179,6 @@ def test_the_plan_card_shows_each_step(harness: Harness, lang: str) -> None:
                 assert (running.first.text_content() or "") == _STATUS[lang]
                 assert "tone-accent" in (running.first.get_attribute("class") or "")
             assert page.locator(".task-plan-card bdi").count() >= 1
-            page.evaluate(
-                "() => { const w = document.getElementById('setup-wall');"
-                " if (w) w.style.display = 'none'; }"
-            )
             for theme in _THEMES:
                 _theme(page, theme)
                 page.locator(".message-assistant").last.screenshot(
@@ -281,6 +279,7 @@ def _plant(lang: str, steps: list[dict], *, waiting: bool, final: str) -> str:
 
 def _open_session(page, harness: Harness, lang: str, sid: str) -> None:
     page.context.add_cookies([{"name": "kazma-lang", "value": lang, "url": harness.base}])
+    page.route("**/api/setup/status", lambda route: route.fulfill(json={"ready": True}))
     page.goto(f"{harness.base}/chat", wait_until="domcontentloaded", timeout=30000)
     page.evaluate("sid => localStorage.setItem('kazma.chatSessionId', sid)", sid)
     page.reload(wait_until="domcontentloaded")
@@ -386,10 +385,6 @@ def test_a_finished_plan_of_four_steps(harness: Harness, lang: str) -> None:
         try:
             page = browser.new_page(viewport={"width": 1100, "height": 900})
             _open_session(page, harness, lang, sid)
-            page.evaluate(
-                "() => { const w = document.getElementById('setup-wall');"
-                " if (w) w.style.display = 'none'; }"
-            )
             assert page.locator(".task-plan-step[data-status='done']").count() == 4
             assert page.locator(".task-plan-mark[data-mark='done']").count() == 4
             assert page.locator(".task-plan-status.tone-success").count() == 4

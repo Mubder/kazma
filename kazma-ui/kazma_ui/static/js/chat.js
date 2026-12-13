@@ -67,6 +67,8 @@
   // every fresh sendMessage(); only the recovery path reads it.
   var lastSentUserText = '';
   var sessions = [];
+  // The open chat outlives the drawer's active/archived list.
+  var openTitle = null;
   // False until /api/chat/sessions first answers. Before that an empty list
   // means "not read yet": opening the page re-rendered it early and showed
   // "No sessions yet / Start a new chat" for a second over 128 chats
@@ -3342,6 +3344,7 @@
     // fast path (SSE) / intercept (WS), which deletes the thread's
     // checkpoints and persists the cleared session. That is the real reset.
     if (text.toLowerCase() === '/reset') {
+      clearInspection();
       messagesEl.innerHTML =
         '<div class="chat-welcome">' +
           '<div class="welcome-icon">' + _kazmaMarkHtml('welcome-logo') + '</div>' +
@@ -7453,6 +7456,9 @@
     ++_sessionsRequestVersion;
     clearTimeout(_sessionsRefreshTimer);
     sessions = [];
+    openTitle = null;
+    var heading = document.querySelector('.mobile-thread-name');
+    if (heading) heading.textContent = heading.dataset.chat;
     if (sessionListEl) sessionListEl.replaceChildren();
   }
   window.addEventListener('kazma:space-leave', invalidateSessionView, {signal: _pageListeners.signal});
@@ -7703,7 +7709,9 @@
     var heading = document.querySelector('.mobile-thread-name');
     if (heading) {
       var current = sessions.find(function (s) { return s.session_id === chatSessionId; });
-      heading.textContent = (current && current.title) || heading.dataset.new;
+      if (!openTitle || openTitle.id !== chatSessionId) openTitle = { id: chatSessionId, title: '' };
+      if (current && current.title) openTitle.title = current.title;
+      heading.textContent = openTitle.title || (_chatUnwritten(chatSessionId) ? heading.dataset.new : heading.dataset.chat);
     }
     // Backend returns sessions sorted newest-first by updated_at. Sort by
     // updated_at descending as belt-and-braces. The active session is NOT
@@ -8151,6 +8159,7 @@
     // navigation this can run before CHAT_I18N is set again.
     var detail = state === 'saving' ? ti('memory_choice_saving', 'Saving your memory choice…')
       : state === 'failed' ? ti('memory_choice_retry', 'Your memory choice was not saved · Try again')
+      : state === 'unknown' ? btn.dataset.unavailable
       : state === 'off' ? btn.dataset.labelSet : btn.dataset.label;
     btn.querySelector('[data-memory-label]').textContent = btn.dataset[state] || btn.dataset.on;
     btn.title = detail;
@@ -8781,8 +8790,21 @@
       if (!names.has(off)) names.set(off, []);
       names.get(off).push(pill.textContent.trim());
     });
-    host.replaceChildren();
+    var focused = document.activeElement;
+    var index = Array.prototype.indexOf.call(host.children, focused);
+    var prior = new Map();
+    Array.from(host.children).forEach(function (chip) {
+      prior.set(chip.dataset.cap || 'read-only-switch', chip);
+    });
+    // Keep a surviving button connected so a refresh cannot steal focus.
+    var anchor = host.firstElementChild;
     names.forEach(function (labels, off) {
+      var existing = prior.get(off);
+      if (existing) {
+        prior.delete(off);
+        anchor = existing.nextElementSibling;
+        return;
+      }
       var chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'active-mode';
@@ -8791,8 +8813,13 @@
       var name = labels.join(' / ');
       chip.textContent = name + ' ×';
       chip.setAttribute('aria-label', host.dataset.off.replace('{mode}', name));
-      host.append(chip);
+      host.insertBefore(chip, anchor);
     });
+    prior.forEach(function (chip) { chip.remove(); });
+    if (index >= 0 && !focused.isConnected) {
+      var next = host.children[index] || host.lastElementChild || $('chat-modes');
+      if (next) next.focus({ preventScroll: true });
+    }
   }
 
   function bindCapacityBar() {
@@ -9748,7 +9775,11 @@
     var body = $('details-body');
     var lines = [];
     function line(tag, text) {
-      if (text) lines.push('<' + tag + ' dir="auto">' + escapeHtml(String(text)) + '</' + tag + '>');
+      if (!text) return;
+      String(text).split(/\r?\n/).forEach(function (value) {
+        var dir = (window.KazmaBidi && KazmaBidi.blockDir(value)) || 'auto';
+        lines.push('<' + tag + ' dir="' + dir + '" translate="no">' + escapeHtml(value) + '</' + tag + '>');
+      });
     }
     line('strong', inspectedHeader.querySelector('.turn-header-label').textContent);
     line('p', inspectedHeader.querySelector('.turn-header-meta').textContent);
