@@ -107,6 +107,24 @@ def _get_routes(app) -> list[str]:
     return paths
 
 
+def _get_or_name_the_route(client, base: str, path: str) -> None:
+    """GET *path*; a timeout fails naming the route and how long it took.
+
+    CI said only ``httpx.ReadTimeout`` twice (2026-12-13), and the route was
+    the security report, which parsed every product file (14 s here, past the
+    client's 30 s on a loaded runner)."""
+    import time
+
+    import httpx
+
+    started = time.monotonic()
+    try:
+        client.get(base + path, follow_redirects=False)
+    except httpx.TimeoutException as exc:
+        pytest.fail(f"GET {path} gave no answer in {time.monotonic() - started:.0f} s "
+                    f"({type(exc).__name__}); that route is too slow for the walk")
+
+
 def test_the_harness_leaves_no_store_in_its_deleted_data_dir() -> None:
     from tests.e2e._unified_turn_harness import api_client, drive_turn, paths_left_in, unified_turn_server
 
@@ -118,7 +136,7 @@ def test_the_harness_leaves_no_store_in_its_deleted_data_dir() -> None:
             routes = _get_routes(h.app)
             assert len(routes) > 100, "the walk found too few routes to mean anything"
             for path in routes:
-                client.get(h.base + path, follow_redirects=False)
+                _get_or_name_the_route(client, h.base, path)
 
     left = paths_left_in(root)
     assert not left, (

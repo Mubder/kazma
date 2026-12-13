@@ -42,8 +42,10 @@ import ast
 import asyncio
 import logging
 import os
+import re
 import sqlite3
 import threading
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -111,6 +113,28 @@ _SUBPROCESS_SHELL_ARG = frozenset({
     "kazma_core.security.process_budget.run_bounded",
     "kazma_core.security.process_budget.run_bounded_async",
 })
+
+
+#: A file holds none of these words, so it has no call ``_call_label`` names:
+#: each label needs its function's own name in the source (an alias is
+#: imported by it) or a literal ``shell=``. Built from the two sets, so a new
+#: entry is searched for. Parsing every product file took most of the
+#: report's 14 s; about one file in four holds one of the words.
+_MAY_RUN = re.compile(
+    r"\b(?:" + "|".join(sorted(
+        {re.escape(name.rsplit(".", 1)[-1]) for name in _ALWAYS_RISKY}
+        | {"shell", "subprocess_shell"}
+    )) + r")\b"
+)
+
+
+def _may_run_something(source: str) -> bool:
+    """False only when *source* cannot hold a call ``_risky_calls`` reports.
+
+    Python reads identifiers in NFKC form (a full-width ``ｅval`` is
+    ``eval``), so the words are looked for in that form.
+    """
+    return bool(_MAY_RUN.search(unicodedata.normalize("NFKC", source)))
 
 
 def _is_product(parts: tuple[str, ...]) -> bool:
@@ -192,6 +216,8 @@ def _call_label(call: ast.Call, names: dict[str, str]) -> str:
 
 def _risky_calls(source: str) -> list[tuple[int, str, str]]:
     """``(line, function, call)`` for every shell or eval call in *source*."""
+    if not _may_run_something(source):
+        return []
     tree = ast.parse(source)
     names = _qualified_names(tree)
     found: list[tuple[int, str, str]] = []
