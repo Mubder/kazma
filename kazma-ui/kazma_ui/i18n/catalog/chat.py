@@ -230,6 +230,28 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لن يتذكر Kazma هذه المحادثة · تذكّرها",
         "en": "Kazma won't remember this chat · Remember it",
     },
+    # While the choice is on its way to the server, and when it did not get there.
+    "chat.memory_choice_saving": {
+        "ar": "جارٍ حفظ اختيارك للذاكرة…",
+        "en": "Saving your memory choice…",
+    },
+    "chat.memory_choice_retry": {
+        "ar": "لم يُحفظ اختيارك للذاكرة · أعد المحاولة",
+        "en": "Your memory choice was not saved · Try again",
+    },
+    "chat.memory_choice_not_saved": {
+        "ar": "تعذّر على Kazma حفظ اختيارك للذاكرة في هذه المحادثة.",
+        "en": "Kazma could not save your memory choice for this chat.",
+    },
+    # A first message held until the choice is saved: said, never sent later.
+    "chat.memory_choice_wait": {
+        "ar": "ما زال اختيارك للذاكرة في هذه المحادثة قيد الحفظ، لذا لم تُرسل رسالتك. أرسلها بعد حفظه.",
+        "en": "Your memory choice for this chat is still being saved, so your message was not sent. Send it once the choice is saved.",
+    },
+    "chat.memory_choice_unsaved": {
+        "ar": "لم يُحفظ اختيارك للذاكرة في هذه المحادثة، لذا لم تُرسل رسالتك. أعد محاولة اختيار الذاكرة ثم أرسلها.",
+        "en": "Your memory choice for this chat was not saved, so your message was not sent. Try the memory choice again, then send.",
+    },
     "chat.memory_off_done": {
         "ar": "لن يتذكر Kazma هذه المحادثة",
         "en": "Kazma won't remember this chat",

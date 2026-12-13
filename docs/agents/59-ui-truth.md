@@ -16,7 +16,24 @@ Each with its test (the old rule as the negative control):
 - **A new, empty chat offers "Don't remember this chat"** (`#chat-memory-choice`,
   `chat.js` `_watchMemoryChoice`), applied to the chat's id at once, so the
   first turn is kept out too. `tests/e2e/test_new_chat_memory_choice.py` (EN/AR,
-  by the sidebar).
+  by the sidebar). **Its answer is the asking chat's, and the first turn
+  waits for it** (2026-12): the handler read `chatSessionId` after its
+  `await`, so a chat opened meanwhile showed the other chat's "off", and
+  nothing held the first turn while the write was out. Each chat keeps its
+  own choice (confirmed, asked, out) for the person and space of the page;
+  an answer is filed under the chat that asked and dropped after leaving
+  the page, a change of person or space, or a newer request; "off" shows
+  only once the server said so, a failed read is "unknown" (never "on"),
+  and an empty chat back on screen or reloaded is read again. While a
+  chat's choice waits, `_memoryChoiceHolds` holds its first turn on every
+  way of sending (Enter, Send, mode buttons, welcome chips through
+  `KazmaChat.sendPrompt`, the slash menu, Retry, live voice), says why in
+  catalog words, keeps the draft, and never sends later on its own. Gates:
+  `tests/test_chat_answers_follow_their_chat.py` (every async handler and
+  promise callback in chat.js reads `chatSessionId` after waiting only to
+  compare it with the id it captured; the old handler planted as the
+  control), `tests/test_first_turn_waits_for_memory_choice.py` (every way
+  of sending asks before it touches the draft; the old paths as controls).
 - **Every answer-quality row links to its chat or says it was deleted**
   (`chat_deleted`). `tests/js/test_quality_rows_name_their_chat.js`.
 - **The Scheduled page's counts come from one place** (`HISTORY_CLASSES`):

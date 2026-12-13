@@ -73,11 +73,11 @@
         <h2>{{ t('chat.welcome_title') }}</h2>
         <p>{{ t('chat.welcome_subtitle') }}</p>
         <div class="welcome-hints">
-          <button class="hint-chip" onclick="document.getElementById('chat-input').value='Explain how Kazma swarms work';KazmaChat.sendMessage()"><span class="ki" data-icon="swarm" aria-hidden="true"></span> {{ t('nav.swarm') }}</button>
-          <button class="hint-chip" onclick="document.getElementById('chat-input').value='Write a Python script to analyze logs';KazmaChat.sendMessage()"><span class="ki" data-icon="code" aria-hidden="true"></span> Python</button>
-          <button class="hint-chip" onclick="document.getElementById('chat-input').value='/yolo';KazmaChat.sendMessage()" title="{{ t('chat.skip_approvals_session') }}"><span class="ki" data-icon="rocket" aria-hidden="true"></span> <span translate="no">/yolo</span></button>
-          <button class="hint-chip" onclick="document.getElementById('chat-input').value='/unrestricted';KazmaChat.sendMessage()" title="{{ t('chat.cap_unrestricted_hint') }}"><span class="ki" data-icon="rocket" aria-hidden="true"></span> {{ t('chat.cap_unrestricted') }}</button>
-          <button class="hint-chip" onclick="document.getElementById('chat-input').value='/help';KazmaChat.sendMessage()">/? {{ t('chat.help_chip') }}</button>
+          <button class="hint-chip" onclick="KazmaChat.sendPrompt('Explain how Kazma swarms work')"><span class="ki" data-icon="swarm" aria-hidden="true"></span> {{ t('nav.swarm') }}</button>
+          <button class="hint-chip" onclick="KazmaChat.sendPrompt('Write a Python script to analyze logs')"><span class="ki" data-icon="code" aria-hidden="true"></span> Python</button>
+          <button class="hint-chip" onclick="KazmaChat.sendPrompt('/yolo')" title="{{ t('chat.skip_approvals_session') }}"><span class="ki" data-icon="rocket" aria-hidden="true"></span> <span translate="no">/yolo</span></button>
+          <button class="hint-chip" onclick="KazmaChat.sendPrompt('/unrestricted')" title="{{ t('chat.cap_unrestricted_hint') }}"><span class="ki" data-icon="rocket" aria-hidden="true"></span> {{ t('chat.cap_unrestricted') }}</button>
+          <button class="hint-chip" onclick="KazmaChat.sendPrompt('/help')">/? {{ t('chat.help_chip') }}</button>
         </div>
       </div>
     </div>
@@ -492,6 +492,11 @@ function setupWall() {
     memory_on_done: {{ t('chat.memory_on_done') | tojson }},
     memory_choice: {{ t('chat.memory_choice') | tojson }},
     memory_choice_set: {{ t('chat.memory_choice_set') | tojson }},
+    memory_choice_saving: {{ t('chat.memory_choice_saving') | tojson }},
+    memory_choice_retry: {{ t('chat.memory_choice_retry') | tojson }},
+    memory_choice_not_saved: {{ t('chat.memory_choice_not_saved') | tojson }},
+    memory_choice_wait: {{ t('chat.memory_choice_wait') | tojson }},
+    memory_choice_unsaved: {{ t('chat.memory_choice_unsaved') | tojson }},
     delete_chat_title: {{ t('chat.delete_chat_title') | tojson }},
     delete_chat_body: {{ t('chat.delete_chat_body') | tojson }},
     delete_chat_confirm: {{ t('chat.delete_chat_confirm') | tojson }},
