@@ -6,12 +6,20 @@
 
 **Chat** · Reloading Chat no longer leaves a finished reply stuck as working or empty; the security report also opens twice as fast.
 
+## A new chat shows its modes and limits before its first message (2026-12-13)
+
+**Chat** · A chat not sent yet shows the modes and limits a new chat starts with, instead of saying it could not check them.
+
 <details>
 <summary>Details</summary>
 
 - Reloading the Chat page while its saved delivery position lagged behind replayed the messages of turns that had already ended over the replies already drawn: a reply could stay "working" for good, or show as no answer. The reconnect now leaves out the messages of ended turns (`TurnBroker.catch_up`), and the page reloads those turns from the chat's saved messages.
 - The security report's check for risky calls read and parsed all of Kazma's own Python files each time; it now skips a file that holds none of the call names, with the same findings (the page took 14.2 s, now 6.3 s).
 - Three tests that failed on a busy CI runner now wait for what they check, or say what they saw when they time out.
+
+- The chat bar's modes and limits (Chat, Long, Plan, YOLO, the turn budget) now show for a chat not sent yet: what every new chat starts with, and the install's budgets. Before, the read answered that it could not check them until the first message.
+- The answer for a chat not sent yet is the same, to the byte, as for another person's or another space's chat, and for an id that exists nowhere: it says nothing of whether a chat exists or whose it is, and the read saves nothing.
+- A read that cannot be answered still says so: no chat id, an id no chat can have, a request tied to no space once Spaces is on, or a chat store or settings that cannot be read.
 
 </details>
 

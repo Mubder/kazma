@@ -1187,6 +1187,9 @@ _LOOP_STALL_HELPERS = frozenset({
     "record_instant_turn", "_persist_instant_turn", "_persist_reply",
     "client_tenant_spoof_allowed", "_per_minute", "snapshot_capacity",
     "stamp_last_platform",
+    # ... and the capacity bar's draft (2026-12): the install's budgets,
+    # read for a chat with nothing saved yet.
+    "draft_capacity",
     # ... and the gate registry's sync API (kazma_core.safety.hitl_gates,
     # SQLite, several BEGIN IMMEDIATE): async code awaits its *_async twins.
     # The journal stamped every HITL and done frame through it on the loop
