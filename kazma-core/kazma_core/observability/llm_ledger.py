@@ -110,11 +110,19 @@ _conn: sqlite3.Connection | None = None
 _lock = threading.Lock()
 
 
-def _get_conn(db_path: str = _DEFAULT_DB) -> sqlite3.Connection:
+def _get_conn(db_path: str | None = None) -> sqlite3.Connection:
+    """The process's ledger connection, opened on first use.
+
+    The file is the one in the data dir in force when it first connects,
+    not when this module loaded (``_DEFAULT_DB``): a test server that moves
+    the data dir and closes the ledger (:func:`close_llm_ledger`) gets its
+    own file (tests/test_harness_releases_kept_connections.py).
+    """
     global _conn
     if _conn is None:
         from pathlib import Path
 
+        db_path = db_path or str(_data_dir() / "llm_calls.db")
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         _conn = sqlite3.connect(db_path, check_same_thread=False)
         from kazma_core.config_store import apply_sqlite_pragmas

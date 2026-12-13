@@ -14,9 +14,30 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import MutableMapping
 from pathlib import Path
 
 os.environ.pop("KAZMA_SECRET", None)
+
+# Keep host credential helpers out of test children. On Windows an environment
+# round trip drops an empty helper reset, leaving Git with a broken numbered
+# list. Preserve unrelated entries (e.g. safe.directory) in the same order.
+def _isolate_git_credentials(env: MutableMapping[str, str]) -> None:
+    count = int(env.get("GIT_CONFIG_COUNT", "0"))
+    kept = 0
+    for index in range(count):
+        key = env.pop(f"GIT_CONFIG_KEY_{index}")
+        value = env.pop(f"GIT_CONFIG_VALUE_{index}")
+        if key.lower().startswith("credential."):
+            continue
+        env[f"GIT_CONFIG_KEY_{kept}"] = key
+        env[f"GIT_CONFIG_VALUE_{kept}"] = value
+        kept += 1
+    if count:
+        env["GIT_CONFIG_COUNT"] = str(kept)
+
+
+_isolate_git_credentials(os.environ)
 
 # The event-loop stall watchdog reports a loop that stopped responding, which
 # only means something for a long-lived service. A test process is entitled to
@@ -755,11 +776,12 @@ def _restore_live_kazma_yaml():
         yield
         return
     yield
-    try:
-        if yaml_path.read_bytes() != snapshot:
-            yaml_path.write_bytes(snapshot)
-    except OSError:
-        pass
+    if not yaml_path.is_file() or yaml_path.read_bytes() != snapshot:
+        yaml_path.write_bytes(snapshot)
+        raise AssertionError(
+            "The test suite modified the checked-in kazma.yaml. It has been restored. "
+            "Give the writer an isolated path."
+        )
 
 
 # ── Process-global singleton isolation (order-dependence cure) ──────────────
@@ -863,6 +885,32 @@ def _isolate_outage_pages(tmp_path, monkeypatch):
 
 
 @_pytest.fixture(autouse=True)
+def _isolated_memory_dbs(tmp_path):
+    """Redirect the V2 memory DBs to a temp location for every test.
+
+    Swarm engine tests (``test_swarm_*.py``) run the real dispatch path,
+    which calls ``swarm_bridge.store_swarm_result``. Without this, those
+    runs wrote ``worker → produced → "Task: …\\nResult: …"`` episodes
+    straight into the production ``kazma-data/memory_state.db`` — the
+    garbage beliefs visible in the Beliefs UI (alpha/beta/w3, "pipeline
+    with fallback", "Vote on the answer", …). The env vars are read live
+    on every call, so setting them per-test is enough.
+    """
+    state = str(tmp_path / "test_memory_state.db")
+    ops = str(tmp_path / "test_memory_ops.db")
+    prev_state = os.environ.get("KAZMA_MEMORY_STATE_DB")
+    prev_ops = os.environ.get("KAZMA_MEMORY_OPS_DB")
+    os.environ["KAZMA_MEMORY_STATE_DB"] = state
+    os.environ["KAZMA_MEMORY_OPS_DB"] = ops
+    yield
+    for key, prev in (("KAZMA_MEMORY_STATE_DB", prev_state), ("KAZMA_MEMORY_OPS_DB", prev_ops)):
+        if prev is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = prev
+
+
+@_pytest.fixture(autouse=True)
 def _isolate_process_singletons(tmp_path):
     import os as _os
 
@@ -910,6 +958,12 @@ def _isolate_process_singletons(tmp_path):
         _prev_cm = None
         _created_cm = None
 
+    # Web sessions cache reads of the store we just replaced.
+    from kazma_core.security import web_sessions
+
+    with web_sessions._cache_lock:
+        web_sessions._cache.clear()
+        web_sessions._revoked.clear()
     # SafetyMiddleware: capture whatever was active BEFORE the test so the
     # teardown can restore it even if the test swapped it via set_safety().
     try:

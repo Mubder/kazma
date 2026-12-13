@@ -1020,8 +1020,8 @@ def _whose_facts(people: Any, asker: str | None, query: str) -> Any:
 #: .ranking_names``), for this recall only. Read through :func:`_entry_names`.
 #: The default is None, never ``{}``: a ContextVar's default is ONE object every
 #: context shares, so a name written into a default dict outside a recall
-#: would be read by every later recall (SonarCloud S8508, 2026-11-21; gate:
-#: ``tests/test_context_var_defaults_immutable.py``).
+#: would be read by every later recall. CI lint and the Tier 1 staged hook
+#: enforce Ruff B039.
 _ENTRY_NAMES: contextvars.ContextVar[Mapping[str, str] | None] = contextvars.ContextVar(
     "kazma_recall_entry_names", default=None)
 _NO_ENTRY_NAMES: Mapping[str, str] = MappingProxyType({})

@@ -841,7 +841,7 @@
               '<td style="text-align:end;padding:8px;border-bottom:1px solid var(--card-hairline);">' + esc(b) + '</td>' +
               '<td style="text-align:end;padding:8px;border-bottom:1px solid var(--card-hairline);font-weight:600;">' + esc(delta) + '</td></tr>';
           }
-          var html = '<table class="data-table" style="width:100%;border-collapse:collapse;font-size:0.9rem;">' +
+          var html = '<div class="table-container"><table class="data-table" style="width:100%;border-collapse:collapse;font-size:0.9rem;">' +
             '<thead><tr><th style="text-align:start;padding:8px;">' + esc(i18n('research.metric')) + '</th>' +
             '<th style="text-align:end;padding:8px;">' + esc(i18n('research.run_a')) + '</th>' +
             '<th style="text-align:end;padding:8px;">' + esc(i18n('research.run_b')) + '</th>' +
@@ -854,7 +854,7 @@
             row(i18n('research.cmp_workers'), d.a_worker_count, d.b_worker_count, arrow(d.worker_count_delta)) +
             row(i18n('research.cmp_output_length'), d.a_output_length, d.b_output_length, arrow(d.output_length_delta)) +
             row(i18n('research.cmp_output_changed'), '', '', i18n(d.output_changed ? 'research.cmp_yes' : 'research.cmp_no')) +
-            '</tbody></table>';
+            '</tbody></table></div>';
           if (d.output_diff) {
             html += '<h4 style="margin-top:1.5rem;">' + esc(i18n('research.text_diff')) + '</h4><pre style="background:var(--surface-sunken);padding:12px;border-radius:var(--radius-sm);font-size:0.8rem;overflow-x:auto;max-height:300px;">' + esc(d.output_diff) + '</pre>';
           }

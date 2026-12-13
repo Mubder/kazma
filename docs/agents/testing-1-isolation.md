@@ -1,5 +1,12 @@
 <!-- AGENTS.md, piece testing-1-isolation. The index is in AGENTS.md; scripts/agents_md.py joins the pieces. -->
-## Testing & Validation
+## Test isolation
+
+Run `python scripts/wt_pytest.py <test_file>` in a checkout, worktree or
+lab clone. The launcher selects the checkout's packages and private temp
+directory. Set `KAZMA_GATE_PYTHON` only to override interpreter discovery.
+The root conftest isolates settings, web sessions and memory databases across
+all test paths and restores a changed kazma.yaml while failing the run.
+See `testing-2-full-suite.md` for the three tiers and path escalations.
 
 **Answer-quality observations (2026-10-09):**
 `observability/answer_quality.py` records at `graph_respond.respond_node`, after
@@ -151,8 +158,6 @@ sent. Gate: `tests/test_answer_quality_monitor.py`.
   wrote in place was read empty, and on Windows a file just renamed can be
   held for a moment by the scanner (`PermissionError`); both failed only on a
   loaded machine.
-- **Every docs diagram parses** with the docs site's own Mermaid
-  (`tests/test_docs_mermaid_diagrams_parse.py`, in a blank Chromium page; it
-  needs `cd docs && npm install`, as building the site does). The site draws
-  diagrams in the browser, so a broken one is only a console error: the
-  Commitment Layer page's had never drawn.
+- CI parses docs diagrams with the locked Mermaid and Chromium in the
+  unified-turn job. Reproduce with `npm ci --prefix docs` and run
+  `tests/test_docs_mermaid_diagrams_parse.py` using the edit-loop launcher.

@@ -7,8 +7,7 @@ SSE parser (§31), the login redirect check (AUD-019), Web Push arming
 the namespace members every page reads, and the MCP page -- ran only when
 someone started node by hand (found 2026-09-30; all 45 passed that day, in
 9 s). This runs each file, enumerated from the tree, so a new one runs
-without being listed; CI's ``js-check`` job runs the same files under the
-node it sets up.
+without being listed. The js-check job separately parses all tracked JavaScript.
 """
 
 from __future__ import annotations
@@ -64,9 +63,3 @@ def test_a_failing_file_fails(tmp_path: Path) -> None:
     thrown.write_text("throw new Error('boom');\n", encoding="utf-8")
     assert run_js(bad).returncode == 3
     assert run_js(thrown).returncode != 0
-
-
-def test_ci_runs_every_javascript_test_file() -> None:
-    """The js-check job runs the same globs, under the node it installs."""
-    ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert "tests/js/test_*.js tests/test_*.js" in ci

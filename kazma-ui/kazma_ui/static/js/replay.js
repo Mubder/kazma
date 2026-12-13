@@ -407,7 +407,7 @@
           var changed = tx('replay.changed', 'changed');
           var same = tx('replay.same', 'same');
           $('replay-diff-result').innerHTML =
-            '<table class="data-table" style="width:100%;border-collapse:collapse;font-size:0.9rem;">' +
+            '<div class="table-container"><table class="data-table" style="width:100%;border-collapse:collapse;font-size:0.9rem;">' +
               '<thead><tr><th style="text-align:start;padding:8px;border-bottom:1px solid var(--border);">' + esc(tx('replay.col_metric', 'Metric')) + '</th>' +
               '<th style="text-align:end;padding:8px;border-bottom:1px solid var(--border);">' + esc(labelA) + '</th>' +
               '<th style="text-align:end;padding:8px;border-bottom:1px solid var(--border);">' + esc(labelB) + '</th>' +
@@ -420,7 +420,7 @@
                 row(tx('replay.row_tool_calls', 'Tool calls'), d.original_tool_calls, d.replayed_tool_calls, arrow(d.tool_calls_delta)) +
                 row(tx('replay.row_next_node', 'Next node'), d.original_next_node || '—', d.replayed_next_node || '—', d.routing_changed ? changed : same) +
               '</tbody>' +
-            '</table>' +
+            '</table></div>' +
             (d.identical ? '<p style="margin-top:1rem;color:var(--success);display:flex;align-items:center;gap:6px;">' +
               KazmaIcons.span('check-circle') + ' ' + esc(tx('replay.identical', 'States are identical.')) + '</p>' : '');
         })

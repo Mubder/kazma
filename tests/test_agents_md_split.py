@@ -38,10 +38,29 @@ def test_the_core_the_index_and_the_pieces_agree():
 
 def test_the_core_stays_under_its_cap():
     size = len((ROOT / "AGENTS.md").read_bytes().replace(b"\r\n", b"\n"))
-    assert size <= agents_md.CORE_CAP <= 40_000, (
+    assert size <= agents_md.CORE_CAP == 30_000, (
         f"AGENTS.md is {size:,} bytes. Every session and subagent loads it on every call: put the text in "
         "the section file under docs/agents/ that governs the code, and at most two lines in the index."
     )
+
+
+POINTERS = {
+    "GEMINI.md": "@./AGENTS.md",
+    ".cursor/rules/kazma.mdc": "---\nalwaysApply: true\n---\nRead and follow the root AGENTS.md.",
+    ".grok/rules/kazma.md": "Read and follow the root AGENTS.md.",
+}
+
+
+def _thin_pointer(path: str, text: str) -> bool:
+    return len(text.splitlines()) < 10 and text.strip() == POINTERS[path]
+
+
+@pytest.mark.parametrize("path", POINTERS)
+def test_adapters_only_point_to_the_root_guide(path):
+    text = (ROOT / path).read_text(encoding="utf-8")
+    assert path in _tracked() and _thin_pointer(path, text)
+    assert not _thin_pointer(path, text + "\nUse a different verification policy.")
+    assert not _thin_pointer(path, text + "\n" * 10)
 
 
 def test_every_piece_is_read_whole():

@@ -228,13 +228,27 @@ class TestSettingsManager:
         assert safety["hitl_enabled"] is False
         assert safety["approval_timeout"] == 120
 
-    def test_save_outbound_allowed_targets(self, sm):
+    def test_save_outbound_allowed_targets(self, sm, monkeypatch):
+        from kazma_core.config_store import get_config_store
+
+        # The process store and this manager's store must never share a database.
+        monkeypatch.delenv("KAZMA_COMMITMENT_SOUL_REQUIRES_CONFIRM", raising=False)
+        shared = get_config_store()
+        key = "agent.commitment.outbound_allowed_targets"
+        shared.set(key, ["elsewhere@example.test"], category="agent")
+        shared.set("agent.commitment.soul_requires_confirm", False, category="agent")
         sm.save_safety_settings({
             "outbound_allowed_targets": "admin@kazma.ai, #ops",
+            "soul_requires_confirm": True,
         })
         safety = sm.get_safety_settings()
         assert "admin@kazma.ai" in safety["outbound_allowed_targets"]
         assert "#ops" in safety["outbound_allowed_targets"]
+        assert "elsewhere@example.test" not in safety["outbound_allowed_targets"]
+        assert shared.get(key) == ["elsewhere@example.test"]
+        assert safety["soul_requires_confirm"] is True
+        monkeypatch.setenv("KAZMA_COMMITMENT_SOUL_REQUIRES_CONFIRM", "0")
+        assert sm.get_safety_settings()["soul_requires_confirm"] is False
 
     # ── Context ──
 

@@ -2022,27 +2022,29 @@
         <div class="settings-group mb-6">
             <h3>{{ t('settings.embedder_db_title') }}</h3>
             <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:10px">{{ t('settings.embedder_db_hint') }}</div>
-            <table class="data-table" style="width:100%">
-                <thead>
-                    <tr>
-                        <th>{{ t('settings.embedder_db_version') }}</th>
-                        <th>{{ t('settings.embedder_db_episodes') }}</th>
-                        <th>{{ t('settings.embedder_db_beliefs') }}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <template x-for="v in embedderDbVersions()" :key="v.version">
+            <div class="table-container">
+                <table class="data-table" style="width:100%">
+                    <thead>
                         <tr>
-                            <td style="font-family:var(--font-mono)" x-text="v.version" :style="{ color: v.version === (embedderStatus.config.model || '') ? 'var(--success)' : 'var(--warning)' }"></td>
-                            <td x-text="v.episodes"></td>
-                            <td x-text="v.beliefs"></td>
+                            <th>{{ t('settings.embedder_db_version') }}</th>
+                            <th>{{ t('settings.embedder_db_episodes') }}</th>
+                            <th>{{ t('settings.embedder_db_beliefs') }}</th>
                         </tr>
-                    </template>
-                    <tr x-show="embedderLoaded && embedderDbVersions().length === 0" x-cloak>
-                        <td colspan="3" style="color:var(--text-muted)">{{ t('settings.embedder_db_empty') }}</td>
-                    </tr>
-                </tbody>
-            </table>
+                    </thead>
+                    <tbody>
+                        <template x-for="v in embedderDbVersions()" :key="v.version">
+                            <tr>
+                                <td style="font-family:var(--font-mono)" x-text="v.version" :style="{ color: v.version === (embedderStatus.config.model || '') ? 'var(--success)' : 'var(--warning)' }"></td>
+                                <td x-text="v.episodes"></td>
+                                <td x-text="v.beliefs"></td>
+                            </tr>
+                        </template>
+                        <tr x-show="embedderLoaded && embedderDbVersions().length === 0" x-cloak>
+                            <td colspan="3" style="color:var(--text-muted)">{{ t('settings.embedder_db_empty') }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
             <div class="notice tone-warning" style="margin-top:12px;">
                 <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('info')"></span>
                 {{ t('settings.embedder_rebuild_hint') }}

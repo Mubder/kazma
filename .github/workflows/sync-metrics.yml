@@ -44,7 +44,7 @@ concurrency:
 
 jobs:
   # Two jobs so the website token never meets anything installed from PyPI:
-  # `generate` installs the test dependencies without a lock and holds no
+  # `generate` installs the test dependencies from uv.lock and holds no
   # secret; `sync` holds WEBSITE_TOKEN, installs nothing and runs a
   # standard-library script on a fresh runner.
   generate:

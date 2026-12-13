@@ -125,7 +125,6 @@ def test_chaos_stuck_processing_reclaim(tmp_path, monkeypatch):
 
     w = _MemoryWorker()
     claimed = w._claim_batch()
-    ids = [t["id"] if isinstance(t, dict) else t.get("id") for t in claimed]
     # claim returns dicts from row
     claimed_ids = []
     for t in claimed:

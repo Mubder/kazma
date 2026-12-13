@@ -6,6 +6,10 @@
 
 - Choose a model beside the chat title, open Add for files and voice, and inspect a turn on desktop. Phones keep active modes and usage in view while the switches live in Add.
 
+## Wide tables scroll inside their card on a phone (2026-12-12)
+
+- On a narrow phone, the Dashboard's "Spent today, per person" table pushed the whole page sideways once two people had spent: a long name has no break. It now scrolls inside its own card, as do Activity's list, the embedder table in Settings, and the Replay and Research compare tables.
+
 ## Compact navigation (2026-12-12)
 
 - Through 820 px, open the menu and chat sessions from the top bar. On larger screens, switch between pages and chats in one resizable sidebar.

@@ -106,8 +106,14 @@ def test_ws_graph_escape_hatch_is_gone():
 
 def test_ci_ruff_syntax_is_a_gate():
     ci = (_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert "--select E9,F63,F7,F82" in ci
-    assert ci.count("--exit-zero") >= 1
+    import yaml
+
+    lint = yaml.safe_load(ci)["jobs"]["lint"]
+    steps = [s for s in lint["steps"] if "ruff check" in s.get("run", "")]
+    assert len(steps) == 1
+    assert "--select E9,F63,F7,F82" in steps[0]["run"]
+    assert "--exit-zero" not in steps[0]["run"]
+    assert not lint.get("continue-on-error") and not steps[0].get("continue-on-error")
 
 
 def test_ha_compose_shares_kazma_data():
