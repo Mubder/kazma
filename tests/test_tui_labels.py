@@ -94,8 +94,17 @@ async def test_ctrl_l_switches_the_language_and_keeps_it(tmp_path, monkeypatch):
     path.write_text("{}", encoding="utf-8")
     monkeypatch.setattr("kazma_core.paths.preferences_path", lambda: path)
     from kazma_tui.app import KazmaTUI
+    from kazma_tui.widgets.toast import Toast
 
     app = KazmaTUI()
+    pushed: list[object] = []
+    real_push = app.push_screen
+
+    def push_screen(screen, *args, **kwargs):
+        pushed.append(screen)
+        return real_push(screen, *args, **kwargs)
+
+    monkeypatch.setattr(app, "push_screen", push_screen)
     async with app.run_test(size=(120, 40)) as pilot:
         main = app.screen
         tab = main.query_one("#main-tabs", TabbedContent).get_tab("dashboard")
@@ -106,9 +115,14 @@ async def test_ctrl_l_switches_the_language_and_keeps_it(tmp_path, monkeypatch):
         assert str(tab.label) == TAB_LABELS["ar"]["dashboard"]
         assert main.has_class("rtl-mode")
         assert json.loads(path.read_text(encoding="utf-8"))["language"] == "ar"
+        assert [s.message for s in pushed if isinstance(s, Toast)] == ["Language: Arabic"]
 
-        # Again with another screen on top -- the toast the switch showed, as
-        # the command palette would be: the main screen changes all the same.
+        # Again with another screen on top, as the command palette would be:
+        # the main screen changes all the same. The switch's own toast goes
+        # by itself after two seconds, and a loaded CI runner took longer than
+        # that to get here (2026-12-13), so the screen on top is one that stays.
+        await real_push(Toast("on top", "info", duration=0))
+        await pilot.pause()
         assert app.screen is not main
         app.action_toggle_language()
         await pilot.pause()

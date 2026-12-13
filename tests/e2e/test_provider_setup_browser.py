@@ -101,17 +101,41 @@ def _shot(page, name: str) -> None:
         page.screenshot(path=os.path.join(folder, name + ".png"))
 
 
+#: What Settings holds of the provider list, for a wait that never ends.
+_LIST_STATE_JS = """() => {
+  const root = document.getElementById('settings-root');
+  const d = root && window.Alpine ? Alpine.$data(root) : null;
+  return d ? {loading: d.loading, loaded: d.hubProvidersLoaded, providers: (d.hubProviders || []).length,
+              rows: document.querySelectorAll('.pc-row').length} : 'no settings component';
+}"""
+
+
 def _open_settings(browser, base: str, lang: str, errors: list[str]):
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
     ctx = browser.new_context(viewport={"width": 1280, "height": 900})
     ctx.add_cookies([{"name": "kazma-lang", "value": lang, "domain": base.split("//", 1)[1].split(":", 1)[0], "path": "/"}])
     page = ctx.new_page()
     page.on("pageerror", lambda exc: errors.append(str(exc)))
+    # What the page asked and was told, for the wait below (CI, 2026-12-13:
+    # the list's first row never came in 30 s, and the timeout said nothing).
+    open_asks: dict[object, str] = {}
+    said: list[str] = []
+    page.on("request", lambda r: open_asks.__setitem__(r, r.url.replace(base, "")))
+    page.on("requestfinished", lambda r: open_asks.pop(r, None))
+    page.on("requestfailed", lambda r: said.append(f"failed: {open_asks.pop(r, r.url)} {r.failure}"[:200]))
+    page.on("console", lambda m: m.type == "error" and said.append(f"console: {m.text}"[:300]))
     page.goto(base + "/", wait_until="domcontentloaded")
     open_pages(page)
     page.locator("a.nav-link[href='/settings']").first.click()
     page.wait_for_function("location.pathname === '/settings'", timeout=15000)
     page.locator("#provider-add").wait_for(state="visible", timeout=30000)
-    page.locator(".pc-row").first.wait_for(state="visible", timeout=30000)
+    try:
+        page.locator(".pc-row").first.wait_for(state="visible", timeout=30000)
+    except PlaywrightTimeout:
+        raise AssertionError(
+            f"{lang}: Settings drew no provider row: {page.evaluate(_LIST_STATE_JS)}; still unanswered: "
+            f"{sorted(open_asks.values())}; {said}") from None
     return page
 
 
