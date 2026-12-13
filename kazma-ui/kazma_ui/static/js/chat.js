@@ -2854,11 +2854,6 @@
       var name = opt ? String(opt.model || '') : (chosen ? chosen.textContent : '');
       if (provEl) { provEl.textContent = prov; provEl.hidden = !prov; }
       if (modelEl) modelEl.textContent = name;
-      if (inputEl && inputEl.dataset && inputEl.dataset.providerPrompt) {
-        inputEl.placeholder = prov
-          ? inputEl.dataset.providerPrompt.replace('{provider}', function () { return '\u2068' + prov + '\u2069'; })
-          : inputEl.dataset.prompt;
-      }
     }
     var eff = document.getElementById('chat-effort');
     if (!eff) return;
@@ -8154,11 +8149,20 @@
     }
     // The page's own words, rendered with the button: after a sidebar
     // navigation this can run before CHAT_I18N is set again.
-    btn.textContent = state === 'saving' ? ti('memory_choice_saving', 'Saving your memory choice…')
+    var detail = state === 'saving' ? ti('memory_choice_saving', 'Saving your memory choice…')
       : state === 'failed' ? ti('memory_choice_retry', 'Your memory choice was not saved · Try again')
-      : state === 'off'
-        ? (btn.getAttribute('data-label-set') || ti('memory_choice_set', "Kazma won't remember this chat · Remember it"))
-        : (btn.getAttribute('data-label') || ti('memory_choice', "Don't remember this chat"));
+      : state === 'off' ? btn.dataset.labelSet : btn.dataset.label;
+    btn.querySelector('[data-memory-label]').textContent = btn.dataset[state] || btn.dataset.on;
+    btn.title = detail;
+    btn.setAttribute('aria-description', detail);
+    // Keep a failed or pending write visible without stretching the toolbar.
+    var notice = document.getElementById('memory-choice-notice');
+    if (notice) {
+      var show = empty && (state === 'saving' || state === 'failed');
+      notice.hidden = !show;
+      var message = show ? detail : '';
+      if (notice.textContent !== message) notice.textContent = message;
+    }
   }
 
   /** What the server holds for *sid*, filed under *sid* if still current. */

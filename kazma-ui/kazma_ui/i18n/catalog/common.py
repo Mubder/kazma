@@ -622,6 +622,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "الذاكرة",
         "en": "Memory",
     },
+    "common.message_kazma": {"en": "Message Kazma…", "ar": "راسل كاظمه…"},
+    "common.saving": {"en": "Saving…", "ar": "جارٍ الحفظ…"},
     "common.unavailable": {"en": "Unavailable", "ar": "غير متاح"},
     "nav.agent_details": {"en": "Agent details", "ar": "تفاصيل الوكيل"},
     "nav.find_page": {"en": "Find a page", "ar": "ابحث عن صفحة"},

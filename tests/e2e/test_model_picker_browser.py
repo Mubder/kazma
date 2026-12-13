@@ -108,7 +108,10 @@ def test_the_picker_and_this_chats_effort(harness: Harness, lang: str) -> None:
                 "() => (document.querySelector('#model-picker-btn .model-picker-model') || {}).textContent === 'deepseek-flash'",
                 timeout=20000)
             page.evaluate("() => { const w = document.getElementById('setup-wall'); if (w) w.remove(); }")
+            prompt = "Message Kazma…" if lang == "en" else "راسل كاظمه…"
+            field = page.locator("#chat-input")
             first = _state(page)
+            assert field.get_attribute("placeholder") == prompt
             page.locator("#model-picker-btn").click()
             menu = page.locator("#model-picker-menu")
             menu.wait_for(state="visible", timeout=5000)
@@ -120,6 +123,7 @@ def test_the_picker_and_this_chats_effort(harness: Harness, lang: str) -> None:
             page.screenshot(path=str(_SHOTS / f"menu-{lang}.png"))
             page.locator(".model-picker-item[data-ref='qwen:qwen3.7-plus']").click()
             qwen = _state(page)
+            assert field.get_attribute("placeholder") == prompt
             # The thinking selector now lives in the picker at every width.
             page.locator("#model-picker-btn").click()
             page.locator("#chat-effort").select_option("off")
@@ -129,6 +133,7 @@ def test_the_picker_and_this_chats_effort(harness: Harness, lang: str) -> None:
             page.locator("#model-picker-btn").click()
             page.locator(".model-picker-item[data-ref='openai:gpt-5']").click()
             openai = _state(page)
+            assert field.get_attribute("placeholder") == prompt
             page.locator("#model-picker-btn").click()
             page.locator(".model-picker-item[data-ref='qwen:qwen3.7-plus']").click()
             back = _state(page)
@@ -202,6 +207,23 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                 assert add.locator(".ki").count() == 1
                 assert add.locator('[data-icon="paperclip"]').is_visible()
                 assert add.bounding_box()["width"] == 44
+                field = page.locator("#chat-input")
+                assert field.get_attribute("placeholder") == ("Message Kazma…" if lang == "en" else "راسل كاظمه…")
+                choice = page.locator("#chat-memory-choice")
+                choice.wait_for()
+                fits_memory = """(btn, expected) => {
+                    const tag = getComputedStyle(btn, '::before');
+                    const r = btn.getBoundingClientRect();
+                    const height = r.height - parseFloat(tag.top) - parseFloat(tag.bottom);
+                    return r.height >= 44 && r.width >= 44 && height === expected &&
+                        btn.scrollWidth <= btn.clientWidth + 1;
+                }"""
+                face = 26 if phone else 28
+                assert choice.evaluate(fits_memory, face), (lang, width)
+                if width in (390, 1280):
+                    thick = page.add_style_tag(content="#chat-memory-choice::before { inset-block: 0 !important }")
+                    assert not choice.evaluate(fits_memory, face)
+                    thick.evaluate("el => el.remove()")
                 if not phone:
                     compact = """btn => {
                         const tag = getComputedStyle(btn, '::before');

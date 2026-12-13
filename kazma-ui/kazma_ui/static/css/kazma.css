@@ -8954,20 +8954,27 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 #capacity-bar #chat-memory-choice {
   align-self: center;
   margin: 0;
-  padding: 1px 4px;
-  min-height: 44px;
-  inline-size: 122px;
-  line-height: 1.15;
-  font-size: 11px;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  padding: 0;
+  /* Keep adjacent controls in place when the longer saved label appears. */
+  min-inline-size: 8.25em;
+  line-height: 1.25;
+  color: var(--tone);
+  font-weight: 600;
 }
-#capacity-bar :is(.capacity-pill,.capacity-reset) .ki { font-size: 16px; }
+#capacity-bar #chat-memory-choice::before {
+  border-radius: 8px;
+  border-color: color-mix(in srgb, var(--tone) 38%, transparent);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+}
+#capacity-bar #chat-memory-choice:hover::before {
+  background: color-mix(in srgb, var(--tone) 22%, transparent);
+}
+#capacity-bar :is(.capacity-pill,.capacity-reset,.chat-memory-choice) .ki { font-size: 16px; }
 #capacity-bar .capacity-pill:not(.is-on) [data-icon=x],
 #capacity-bar .capacity-pill.is-on:has([data-icon=x]) .ki:first-child,
 #capacity-bar .modes-only .capacity-pill .ki { display: none; }
 #capacity-bar > .capacity-group .capacity-pill, #capacity-bar > .capacity-reset,
-#capacity-bar .active-mode {
+#capacity-bar .active-mode, #capacity-bar .chat-memory-choice:not([hidden]) {
   position: relative;
   isolation: isolate;
   display: inline-flex;
@@ -8988,7 +8995,8 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   white-space: nowrap;
 }
 #capacity-bar > .capacity-group .capacity-pill::before,
-#capacity-bar > .capacity-reset::before, #capacity-bar .active-mode::before {
+#capacity-bar > .capacity-reset::before, #capacity-bar .active-mode::before,
+#capacity-bar .chat-memory-choice::before {
   position: absolute;
   z-index: -1;
   inset: 8px 0;
@@ -9038,7 +9046,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 #capacity-bar .usage-cell { justify-content: space-between; }
 #capacity-bar .usage-key { flex: none; max-inline-size: 100%; overflow-wrap: anywhere; }
 #capacity-bar .usage-key .ki { font-size: 14px; }
-#capacity-notice:not([hidden]) {
+#capacity-notice:not([hidden]), #memory-choice-notice:not([hidden]) {
   max-inline-size: 1000px;
   margin: 0 auto var(--sp-1);
   overflow-wrap: anywhere;
@@ -9087,6 +9095,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   .is-chat #capacity-bar:has(> #chat-memory-choice:not([hidden])) { padding-inline: 8px; }
 }
 .is-chat #capacity-bar:has(> #chat-memory-choice:not([hidden])) { --chip-gap: 3px; }
+#capacity-bar #chat-memory-choice,
 #capacity-bar:has(> #chat-memory-choice:not([hidden])) > .capacity-group .capacity-pill {
   gap: 4px;
   padding-inline: 5px;
@@ -9157,7 +9166,8 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
     background: transparent;
     border-radius: 12px;
   }
-  #capacity-bar .active-mode::before { inset-block: 9px; }
+  #capacity-bar .active-mode::before, #capacity-bar .chat-memory-choice::before { inset-block: 9px; }
+  #capacity-bar #chat-memory-choice { padding-inline: 7px; font-size: 13px; }
   .is-chat .chat-main .chat-input-area { padding: 6px 10px max(9px,env(safe-area-inset-bottom)); }
   .is-chat #capacity-bar { padding: 0 10px 7px; gap: 0 4px; }
   #capacity-bar > .session-metrics { flex-basis: 100%; border: 0; padding-inline: 0; }

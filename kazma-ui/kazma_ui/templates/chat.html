@@ -106,6 +106,7 @@
         <div class="chat-effort-slot"></div>
             <div id="model-picker-menu" class="model-picker-menu" role="listbox" @click="if ($event.target.closest('[role=option]')) closeOverlay()" aria-label="{{ t('chat.model_picker') }}"></div>
       </section>
+      <div id="memory-choice-notice" role="status" hidden></div>
       <div id="capacity-notice" role="status" hidden>{{ t('chat.capacity_unavailable') }}</div>
       <div class="composer-dock">
       <div class="composer-dock-top">
@@ -149,8 +150,7 @@
           aria-label="{{ t('chat.message_label') }}"
           rows="1"
           dir="auto"
-          data-prompt="{{ t('chat.type_message') }}" data-provider-prompt="{{ t('chat.message_provider') }}"
-          placeholder="{{ t('chat.type_message') }}"
+          placeholder="{{ t('common.message_kazma') }}"
           spellcheck="true"
         ></textarea>
         <button type="button" id="chat-modes" class="btn-icon" x-data aria-haspopup="dialog"
@@ -210,7 +210,12 @@
           <span class="memory-off-indicator" role="status">{{ t('chat.memory_off_indicator') }}</span>
           <div id="active-modes" data-off="{{ t('chat.turn_off_mode') }}"></div>
           <button id="chat-memory-choice" type="button" class="chat-memory-choice" aria-pressed="false" hidden
-                  data-label="{{ t('chat.memory_choice') }}" data-label-set="{{ t('chat.memory_choice_set') }}">{{ t('chat.memory_choice') }}</button>
+                  data-label="{{ t('chat.memory_choice') }}" data-label-set="{{ t('chat.memory_choice_set') }}"
+                  data-on="{{ t('nav.memory') }}" data-off="{{ t('chat.memory_off_indicator') }}"
+                  data-saving="{{ t('common.saving') }}" data-failed="{{ t('common.retry') }}">
+            <span class="ki" data-icon="brain" aria-hidden="true"></span>
+            <span data-memory-label>{{ t('nav.memory') }}</span>
+          </button>
           <div class="capacity-group" role="group" aria-label="{{ t('chat.read_only_switch') }}">
             <button type="button" id="read-only-switch" class="capacity-pill" aria-pressed="false" title="{{ t('chat.read_only_hint') }}"><span class="ki" data-icon="eye" aria-hidden="true"></span>{{ t('chat.read_only_switch') }}</button>
           </div>
@@ -402,7 +407,7 @@ function setupWall() {
     routing_arrow: {{ t('chat.routing_arrow') | tojson }},
     plan_progress: {{ t('chat.plan_progress') | tojson }},
     thinking_queue: {{ t('chat.thinking_queue') | tojson }},
-    type_message: {{ t('chat.type_message') | tojson }},
+    type_message: {{ t('common.message_kazma') | tojson }},
     drop_files: {{ t('chat.drop_files') | tojson }},
     remove_attachment: {{ t('chat.remove_attachment') | tojson }},
     uploading: {{ t('chat.uploading') | tojson }},

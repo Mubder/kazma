@@ -71,7 +71,7 @@ _TONE = """(token) => {
   document.body.appendChild(probe);
   const want = getComputedStyle(probe).color;
   probe.remove();
-  const st = getComputedStyle(btn);
+  const st = getComputedStyle(btn, '::before');
   return {color: st.color, want: want, radius: st.borderTopLeftRadius,
           weight: st.fontWeight, bg: st.backgroundColor};
 }"""
@@ -342,11 +342,15 @@ def test_an_empty_chat_offers_dont_remember(harness: Harness, language: str) -> 
     with _chat(harness, language) as (page, wire, errors):
         wire.hold_writes = False
         choice = page.locator("#chat-memory-choice")
-        assert choice.inner_text().strip() == _word("chat.memory_choice", language)
+        assert choice.inner_text().strip() == _word("nav.memory", language)
+        assert choice.get_attribute("aria-description") == choice.get_attribute("title") == _word(
+            "chat.memory_choice", language)
+        assert choice.locator('[data-icon="brain"] svg').is_visible()
         page.mouse.move(5, 5)
         page.wait_for_timeout(400)
         dock = page.locator(".composer-dock")
         geometry = dock.bounding_box()
+        button_box = choice.bounding_box()
         on = page.evaluate(_TONE, "--person-violet")
         _SHOTS.mkdir(parents=True, exist_ok=True)
         choice.screenshot(path=str(_SHOTS / f"choice-{language}-on.png"))
@@ -357,6 +361,11 @@ def test_an_empty_chat_offers_dont_remember(harness: Harness, language: str) -> 
         page.mouse.move(5, 5)
         page.wait_for_timeout(400)  # the colour's transition
         assert dock.bounding_box() == geometry, "The longer memory label displaced the composer"
+        assert choice.bounding_box() == button_box, "Memory off moved the adjacent buttons"
+        assert choice.inner_text().strip() == _word("chat.memory_off_indicator", language)
+        assert choice.get_attribute("aria-description") == choice.get_attribute("title") == _word(
+            "chat.memory_choice_set", language)
+        assert choice.locator('[data-icon="brain"] svg').is_visible()
         off = page.evaluate(_TONE, "--warning")
         choice.screenshot(path=str(_SHOTS / f"choice-{language}-off.png"))
         assert on["color"] == on["want"], on
@@ -398,7 +407,9 @@ def test_a_delayed_answer_holds_the_first_turn_on_every_way_of_sending(harness: 
         assert not [s for s in wire.sockets if "/ws/voice" in s], f"live voice started: {wire.sockets}"
         assert _draft(page) == before, f"the draft changed: {_draft(page)} != {before}"
         shown = _choice(page)
-        assert shown["state"] == "saving" and shown["text"] == _word("chat.memory_choice_saving", language), shown
+        assert shown["state"] == "saving" and shown["text"] == _word("common.saving", language), shown
+        notice = page.locator("#memory-choice-notice")
+        assert notice.is_visible() and notice.inner_text() == _word("chat.memory_choice_saving", language)
         assert shown["pressed"] == "false", shown
         # The slash menu's immediate commands (/help answers on the page itself).
         page.locator("#chat-input").fill("/he")
@@ -445,7 +456,9 @@ def test_a_failed_answer_says_so_keeps_holding_and_retries(harness: Harness, lan
         _toast(page, _word("chat.memory_choice_not_saved", language))
         shown = _choice(page)
         assert shown["state"] == "failed" and shown["pressed"] == "false", shown
-        assert shown["text"] == _word("chat.memory_choice_retry", language), shown
+        assert shown["text"] == _word("common.retry", language), shown
+        notice = page.locator("#memory-choice-notice")
+        assert notice.is_visible() and notice.inner_text() == _word("chat.memory_choice_retry", language)
         assert _draft(page) == before
         assert _saved(harness, chat) is True
 
@@ -494,7 +507,10 @@ def test_repeated_clicks_send_one_write_and_a_reversal_is_held_too(harness: Harn
             "() => document.getElementById('chat-memory-choice').getAttribute('aria-pressed') === 'false'",
             timeout=15000)
         shown = _choice(page)
-        assert shown["state"] == "on" and shown["text"] == _word("chat.memory_choice", language), shown
+        assert shown["state"] == "on" and shown["text"] == _word("nav.memory", language), shown
+        assert page.locator("#chat-memory-choice").get_attribute("aria-description") == _word(
+            "chat.memory_choice", language)
+        assert page.locator("#memory-choice-notice").is_hidden()
         assert _saved(harness, chat) is True
         assert len(wire.writes()) == 2
         _sends_nothing_more(page, wire, 0, 800)
