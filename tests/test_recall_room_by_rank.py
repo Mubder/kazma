@@ -254,7 +254,11 @@ def test_a_possibly_related_memory_keeps_the_fixed_bounds(monkeypatch):
     assert len(grown) > len(small) + 400
 
 
-def test_joined_and_another_member_s_lines_keep_recall_s_line():
+def test_joined_lines_keep_recall_s_line_and_another_member_s_take_room_under_their_name():
+    """A line with turns joined to it keeps the line recall made. Another
+    member's turn of both sides gets room by rank under the labels recall
+    kept (2026-12, step 7 of the recall build); with no labels kept it keeps
+    recall's line, since shown again it would read as the asker's."""
     joined = _hit("e_j", "And then?", FILLER_EN * 30, sides=False)
     joined.metadata["joined"] = ["e_x"]
     joined.metadata["display"] = "(before that: User: hi / Assistant: hello) User: And then? / Assistant: ..."
@@ -262,6 +266,8 @@ def test_joined_and_another_member_s_lines_keep_recall_s_line():
     member = _hit("e_m", "Where is Sara's car?", FILLER_EN * 30, sides=False)
     member.metadata["display"] = "Sara: Where is my car? / Assistant: ..."
     assert not recall_module._roomy(member)
+    member.metadata["who"] = ("Sara", "Assistant")
+    assert recall_module._roomy(member)
     assert recall_module._roomy(_hit("e_u", "Where is my car?", FILLER_EN * 30, sides=False))
 
 
