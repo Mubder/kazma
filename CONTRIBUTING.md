@@ -427,9 +427,18 @@ Enterprise deployments use division-based sandboxing. Each division (e.g., `gas_
 
 ## How to write a CHANGELOG entry
 
-Add the newest entry at the top of its month in [CHANGELOG.md](CHANGELOG.md).
-Start a new month with bold text such as `**December 2026**`. The website
-uses each new `##` heading as news, so keep existing headings unchanged.
+Add one file per change in `changelog.d/`, with a unique lowercase slug such
+as `changelog.d/chat-reconnect.md`. Leave [CHANGELOG.md](CHANGELOG.md), the
+README metrics, `METRICS.md` and the collection receipt to the refresh PR.
+The website uses each new level-two heading as news.
+
+```markdown
+## Chat reconnects after a network interruption (2026-12-13)
+
+**Chat** · Replies resume when the connection returns.
+
+The conversation keeps the text that arrived before the interruption.
+```
 
 1. Give the change a unique heading in the form `## What changed (YYYY-MM-DD)`.
 2. On a separate line, write `**Area** · One sentence explaining the change.`
@@ -438,6 +447,13 @@ uses each new `##` heading as news, so keep existing headings unchanged.
 3. Add the details below. Keep exact quotes, measurements and exceptions.
    For long entries, use a `<details>` block with a short `<summary>` and a
    blank line before the Markdown inside.
+
+The maintainer runs `python scripts/refresh_repository.py` in a clean branch
+from main when the daily check reports pending entries or stale numbers.
+The command groups committed entries by month, newest first, and orders ties
+by filename. Review the generated files and fragment deletions together in
+one PR. CI checks that the changelog matches the compiled entries exactly.
+The release script can also insert its version entry below the title.
 
 ## Pull Request Process
 

@@ -148,7 +148,12 @@ def test_the_option_name_does_not_collide_with_the_scripts_own_list() -> None:
 def test_the_fresh_install_job_installs_as_a_person_does_on_both_systems() -> None:
     ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     job = ci[ci.index("  fresh-install:"):ci.index("\n  upgrade-drill:")]
-    assert "os: [ubuntu-latest, windows-latest]" in job
+    import yaml
+
+    jobs = yaml.safe_load(ci)["jobs"]
+    pair = [jobs["fresh-install"], jobs["fresh-install-windows"]]
+    assert {j["runs-on"] for j in pair} == {"ubuntu-latest", "windows-latest"}
+    assert pair[0]["steps"] == pair[1]["steps"]
     assert "./setup.sh --mode express -y -- --without meaning_search --without neural_ocr" in job
     assert ".\\setup.cmd -Mode express -Yes -NoElevate -InstallOptions" in job
     assert "setup install --check" in job and "/health/live" in job

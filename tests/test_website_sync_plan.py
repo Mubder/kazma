@@ -394,3 +394,20 @@ def test_marking_writes_the_record_and_drops_what_left(repos):
     assert set(data["pages"]) == {"docs/docs/guide/alpha.md"}
     assert data["pages"]["docs/docs/guide/alpha.md"]["blob"] == wsp.blob_at(fw, "HEAD", "docs/docs/guide/alpha.md")
     assert b"\r\n" not in record.read_bytes()
+
+
+def test_compiled_fragments_are_news_once(repos):
+    from scripts.refresh_repository import compile_entries
+
+    fw, site, _ = repos
+    wsp.mark_synced(fw, site, ["CHANGELOG.md", "docs/FEATURES.md"])
+    body = (fw / "CHANGELOG.md").read_text(encoding="utf-8")
+    entry = "## New feature (2026-12-13)\n\n**Chat** · New replies.\n\nDetails.\n"
+    result = compile_entries(body, {"changelog.d/feature.md": entry})
+    _write(fw, "CHANGELOG.md", result)
+    _commit(fw, "compiled news")
+    assert [w["new_entries"] for w in _plan(fw, site).watch if w["watch"] == "news"] == [
+        ["## New feature (2026-12-13)"]
+    ]
+    wsp.mark_synced(fw, site, ["CHANGELOG.md"])
+    assert not any(w["watch"] == "news" for w in _plan(fw, site).watch)

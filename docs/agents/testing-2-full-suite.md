@@ -11,7 +11,7 @@
 
 - Run `python scripts/prepush.py` before handoff or branch push against origin/main. Stage new files first. Never edit files under test (`scripts/prepush.py`).
 - Target 60–90 seconds. Select affected tests by 1.5 CI minutes plus blocking Ruff. Inspect --list and .pytest-tmp/prepush logs. Report all failures including successful retries (`scripts/prepush.py`).
-- After collection input changes run `python scripts/generate_metrics.py --write --require-collected` in development environment. Stage receipts for test paths, tests, conftests and pyproject.toml (`scripts/generate_metrics.py`).
+- Add one `changelog.d/<slug>.md` fragment per change and never stage generated metrics. Refresh every 3-4 days through one refresh PR (`scripts/refresh_repository.py`).
 - Allow concurrent Tier 2 checkouts. Respect primary .kazma/fast_test.json CPU schedule. Never overlap full suites. --cores 0 selects all cores (`scripts/prepush.py`).
 - Expect machine locking for Linux, --whole, --all-browsers and --near-minutes above five (`scripts/prepush.py`).
 

@@ -213,7 +213,7 @@ def test_the_running_packages_are_install_code():
     assert is_kazma_install_path(Path(kazma_core.__file__))
 
 
-def test_what_a_program_reaches_by_walking_up(install):
+def test_what_a_program_reaches_by_walking_up(install, monkeypatch):
     from kazma_core.store_registry import install_reached_from
 
     sandbox = _sandbox(install)
@@ -242,6 +242,11 @@ def test_what_a_program_reaches_by_walking_up(install):
     for program in ("pytest", "ruff"):
         assert install_reached_from(program, plain) == install / "pyproject.toml", program
     # pytest takes the nearest pyproject.toml when none configures it.
+    # The real checkout may enclose TMP. Hide only that outer configuration
+    # for this case, leaving the planted install and every child visible.
+    is_file = Path.is_file
+    outer = ROOT / "pyproject.toml"
+    monkeypatch.setattr(Path, "is_file", lambda path: path != outer and is_file(path))
     (install / "pyproject.toml").write_text("[project]\nname = 'kazma'\n", encoding="utf-8")
     assert install_reached_from("pytest", plain) is None
     assert install_reached_from("pytest", sandbox) == install / "pyproject.toml"

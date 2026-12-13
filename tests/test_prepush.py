@@ -156,6 +156,10 @@ def test_the_change_is_the_commits_the_working_tree_and_what_git_does_not_track(
     monkeypatch.setattr(prepush, "REPO", repo)
     assert prepush.changed_files("HEAD~1") == ["committed.py", "edited.py", "new.py", "removed.py"]
     assert prepush.untracked_files() == ["new.py"]
+    assert prepush.pr_plan(prepush.changed_files("HEAD~1"))["reason"] == "deleted or renamed Python file"
+    (repo / "removed.py").write_text("x = 1\n")
+    (repo / "kept.py").rename(repo / "renamed.py")
+    assert prepush.pr_plan(prepush.changed_files("HEAD"))["reason"] == "deleted or renamed Python file"
 
 
 def test_the_container_gets_the_tree_as_it_is_with_its_history_and_nothing_ignored(tmp_path, monkeypatch):
@@ -440,10 +444,15 @@ def test_fast_defaults_never_touch_the_heavy_lock_or_process_table(monkeypatch):
 
 def test_each_worker_owns_the_temp_paths_and_imports_this_tree(tmp_path, monkeypatch):
     wt = prepush.wt_pytest
+    # Model the checkout and its scratch directory as siblings even when
+    # pytest itself was launched with a checkout-local TMP.
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    monkeypatch.setattr(wt, "REPO_ROOT", checkout)
     monkeypatch.setattr(wt, "temp_root", lambda: tmp_path)
     with wt.isolated_env() as env:
         folder = Path(env["TEMP"])
-        assert folder.is_dir() and not folder.is_relative_to(REPO)
+        assert folder.is_dir() and not folder.is_relative_to(checkout)
         with wt.isolated_env() as other:
             assert Path(other["TEMP"]) != folder
         args = ["tests/test_a.py::test_x", "-k", "one or two"]
@@ -453,7 +462,7 @@ def test_each_worker_owns_the_temp_paths_and_imports_this_tree(tmp_path, monkeyp
             with pytest.raises(ValueError):
                 wt.argument_file(env, [bad])
         assert all(env[k] == str(folder) for k in ("TMP", "TMPDIR", "PYTEST_DEBUG_TEMPROOT"))
-        assert env["PYTHONPATH"].split(os.pathsep) == [str(REPO), *(str(REPO / p) for p in prepush.PACKAGES)]
+        assert env["PYTHONPATH"].split(os.pathsep) == [str(checkout), *(str(checkout / p) for p in prepush.PACKAGES)]
     assert not folder.exists()
 
 
@@ -897,3 +906,80 @@ def test_git_config_is_still_complete_without_host_credentials(request):
            "GIT_CONFIG_KEY_2": "safe.directory", "GIT_CONFIG_VALUE_2": "checkout"}
     root._isolate_git_credentials(env)
     assert env == {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "checkout"}
+
+
+def test_pr_keeps_the_matches_outside_the_local_budget_and_mandatory_gates(monkeypatch):
+    import ci_shards
+
+    near = ["tests/test_upgrade_drill.py", "tests/test_fresh_install_ready.py"]
+    assert prepush.cut_to_budget(near, dict.fromkeys(near, 90), 90)[1] == near[1:]
+    scan = {"near": near, "gates": ["tests/test_js_suites.py"], "browser": ci_shards.e2e_files(),
+            "browser near": [], "unmatched": []}
+    monkeypatch.setattr(prepush, "_scan", lambda *args, **kwargs: scan)
+    plan = prepush.pr_plan(["docs/example.md"])
+    assert set(near + scan["gates"]) <= set(plan["unit"])
+    assert {"tests/test_imports.py", "tests/test_changelog_sections_once.py",
+            "tests/test_metrics_receipt_current.py", "tests/test_static_gates.py",
+            "tests/test_debt_ratchet.py", "tests/test_ci_shards.py"} <= set(plan["unit"])
+    assert not any(plan["jobs"].values())
+    assert plan["e2e"] == []
+    assert len(ci_shards.plan_shards(plan, "unit")) == 3
+    assert "tests/test_unrelated.py" not in plan["unit"]
+
+
+def test_pr_full_fallbacks_and_browser_only_shell(monkeypatch):
+    import ci_shards
+
+    for name in ("a/conftest.py", "pyproject.toml", "uv.lock", "a/__init__.py",
+                 ".github/workflows/ci.yml", ".github/actions/a/action.yml", "scripts/ci_shards.py",
+                 "scripts/fast_test.py", "scripts/prepush.py", "scripts/wt_pytest.py",
+                 "tests/e2e/_unified_turn_harness.py", "tests/e2e/_shell_navigation.py"):
+        plan = prepush.pr_plan([name])
+        assert plan["unit"] is None and plan["e2e"] is None and all(plan["jobs"].values()), name
+    monkeypatch.setattr(prepush, "_scan", lambda *args, **kwargs: {
+        "near": [], "gates": [], "browser": ci_shards.e2e_files(), "browser near": [], "unmatched": []})
+    for file in ("templates/base.html", "static/css/kazma.css", "static/js/modules/nav.js", "templates/chat.html"):
+        plan = prepush.pr_plan(["kazma-ui/kazma_ui/" + file])
+        assert plan["unit"] and plan["e2e"] is None and not all(plan["jobs"].values())
+    assert prepush.pr_plan(["docs/a.md"])["e2e"] == []
+
+
+def test_local_preview_passes_every_match_to_the_ci_planner(monkeypatch, capsys):
+    import fast_test
+
+    monkeypatch.setattr(fast_test, "read_schedule", lambda: None)
+    monkeypatch.setattr(prepush, "lower_priority", lambda: None)
+    monkeypatch.setattr(prepush, "untracked_files", list)
+    seen = []
+
+    def near(base, minutes, *, gates):
+        assert gates
+        return {"changed": ["docs/change.md"], "near": ["first"], "left": ["second"],
+                "gates": ["guard"], "browser near": [], "browser": []}
+
+    def preview(changed, *, scan):
+        seen.append((changed, scan["near"], scan["gates"]))
+        return prepush.full_plan("preview")
+
+    monkeypatch.setattr(prepush, "plan_files", near)
+    monkeypatch.setattr(prepush, "pr_plan", preview)
+    args = prepush.parser().parse_args(["--list"])
+    assert prepush.run_parts(args, list(prepush.DEFAULT_PARTS)) == 0
+    assert seen == [(["docs/change.md"], ["first", "second"], ["guard"])]
+    assert "PR plan: preview" in capsys.readouterr().out
+
+
+def test_pr_unmatched_paths_and_missing_gates(monkeypatch):
+    import ci_shards
+
+    scan = {"near": [], "gates": [], "browser": ci_shards.e2e_files(), "browser near": [],
+            "unmatched": ["kazma-core/kazma_core/added.py"]}
+    assert prepush.pr_plan([], scan=scan)["unit"] is None
+    scan["unmatched"] = ["kazma-ui/kazma_ui/templates/added.html"]
+    assert prepush.pr_plan([], scan=scan)["e2e"] is None
+    assert prepush.pr_plan([], scan=scan)["unit"]
+    assert prepush.pr_plan([f"file{i}" for i in range(51)], scan=scan)["unit"] is None
+    assert prepush.pr_plan([f"file{i}" for i in range(50)], scan=scan)["unit"]
+    monkeypatch.setattr(prepush, "MANDATORY", {"tests/test_mandatory_missing.py"})
+    with pytest.raises(ValueError, match="Missing selected"):
+        prepush.pr_plan([], scan=scan)

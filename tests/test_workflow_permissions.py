@@ -24,6 +24,8 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 # (workflow file, "workflow" or the job's id, permission) -> why it writes.
 WRITES: dict[tuple[str, str, str], str] = {
+    ("red-main.yml", "report", "issues"):
+        "maintains the one CI failure issue for main without checking out triggering code",
     ("release.yml", "release", "contents"):
         "creates the version tag and the release, and uploads its files",
     ("release.yml", "release", "id-token"):
@@ -140,3 +142,73 @@ def test_negative_control_a_write_granted_to_the_whole_workflow_is_found():
     )
     problems, _ = _grants("planted.yml", top_level)
     assert any("granted to the whole workflow" in p for p in problems)
+
+
+def test_red_main_has_no_untrusted_checkout_or_pr_trigger():
+    doc = yaml.safe_load((WORKFLOWS / "red-main.yml").read_text(encoding="utf-8"))
+    assert doc[True] == {"workflow_run": {"workflows": ["CI"], "branches": ["main"], "types": ["completed"]}}
+    job = doc["jobs"]["report"]
+    assert job["permissions"] == {"issues": "write", "actions": "read", "contents": "read"}
+    assert "event == 'push'" in job["if"] and "event == 'schedule'" in job["if"]
+    assert "conclusion != 'cancelled'" in job["if"]
+    assert "head_repository.full_name == github.repository" in job["if"]
+    assert len(job["steps"]) == 1 and "uses" not in job["steps"][0]
+    assert "${{" not in job["steps"][0]["run"]
+
+
+def test_red_main_reconciles_one_bot_issue_and_ignores_stale_runs(tmp_path, monkeypatch):
+    import json
+    import subprocess
+
+    import pytest
+
+    job = yaml.safe_load((WORKFLOWS / "red-main.yml").read_text(encoding="utf-8"))["jobs"]["report"]
+    program = job["steps"][0]["run"].split("\n", 1)[1].rsplit("\nPY", 1)[0]
+    event = tmp_path / "event.json"
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "test/repo")
+    run = {"id": 7, "head_sha": "abc", "updated_at": "2026-12-13T12:00:00Z",
+           "html_url": "https://example.test/actions/7", "conclusion": "failure"}
+    issues = [{"title": "CI is failing on main", "user": {"login": "other"}}]
+    writes = []
+
+    def fake(cmd, input):
+        assert cmd[:3] == ["gh", "api", "--method"]
+        path = cmd[4].removeprefix("repos/test/repo/")
+        if cmd[3] != "GET":
+            data = json.loads(input)
+            writes.append((cmd[3], path))
+            if cmd[3] == "POST":
+                issues.append({"number": 42, "user": {"login": "github-actions[bot]"}, "state": "open"})
+            issues[-1].update(data)
+            return "{}"
+        if path == "git/ref/heads/main":
+            return '{"object":{"sha":"abc"}}'
+        if path.startswith("issues?"):
+            return json.dumps(issues)
+        assert path.startswith("actions/runs/7/jobs?")
+        return '{"jobs":[{"name":"Tests","conclusion":"failure"},{"name":"Lint","conclusion":"success"}]}'
+
+    monkeypatch.setattr(subprocess, "check_output", fake)
+
+    def report():
+        event.write_text(json.dumps({"workflow_run": run}), encoding="utf-8")
+        exec(program, {})
+
+    report()
+    report()
+    assert writes == [("POST", "issues"), ("PATCH", "issues/42")]
+    body = issues[-1]["body"]
+    assert "Tests" in body and "Lint" not in body and "abc" in body and run["html_url"] in body
+    run["conclusion"] = "success"
+    report()
+    assert issues[-1]["state"] == "closed"
+    report()
+    assert len(writes) == 3
+    run["conclusion"] = "failure"
+    report()
+    assert issues[-1]["state"] == "open" and writes[-1] == ("PATCH", "issues/42")
+    run["head_sha"] = "old"
+    with pytest.raises(SystemExit):
+        report()
+    assert len(writes) == 4
