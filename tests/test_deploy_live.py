@@ -281,6 +281,52 @@ def test_the_deploys_git_runs_no_hook_of_the_live_checkout(repos, tmp_path):
     assert marker.exists()
 
 
+def test_the_deploys_git_takes_the_one_no_hook_setting():
+    """The deploy's hooks settings are ``git_read.no_hook_settings()``, not
+    a copy of its own: a copy said ``core.hooksPath=nul`` on Windows, a
+    folder of the live work tree to git, and left hooks a configuration
+    names running."""
+    from kazma_core.safety.git_read import no_hook_settings
+
+    words = deploy_live.GIT_PROGRAMS_OFF
+    pairs = {tuple(words[i + 1].split("=", 1)) for i in range(0, len(words), 2) if words[i] == "-c"}
+    assert set(no_hook_settings()) <= pairs
+    assert ("core.fsmonitor", "false") in pairs
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="os.devnull names a work-tree folder only on Windows")
+def test_a_hook_in_the_live_checkouts_nul_folder_is_never_found(repos, tmp_path):
+    """A hook planted in the live checkout's ``nul`` folder (through a
+    ``\\\\?\\`` path) was found by the deploy's git while its hooks path was
+    ``os.devnull``. Control: that old setting finds it."""
+    import os
+
+    from tests.test_git_hooks_null_device import _plant
+
+    _dev, live = repos
+    mark = tmp_path / "hook-ran"
+    written, made = _plant("nul", live, mark)
+    assert written, "the hook could not be planted"
+
+    def commit(*settings: str) -> str:
+        return subprocess.run(["git", "-C", str(live), *settings, "commit", "-q", "--allow-empty", "-m", "x"],
+                              capture_output=True, text=True, check=True).stderr
+
+    try:
+        assert "post-commit" in commit("-c", f"core.hooksPath={os.devnull}") or mark.exists()
+        said = commit(*deploy_live.GIT_PROGRAMS_OFF)
+        assert "post-commit" not in said, said
+    finally:
+        # Only a \\?\ path removes a "nul" folder; left, it fails the temp
+        # folder's cleanup.
+        for hook in written:
+            with contextlib.suppress(OSError):
+                os.remove(hook)
+        for folder in reversed(made):
+            with contextlib.suppress(OSError):
+                os.rmdir(folder)
+
+
 @pytest.mark.parametrize("stray", ["uvicorn.py", "kazma_core/__init__.py", "x.pth"])
 def test_a_module_git_does_not_track_at_the_live_top_stops_the_deploy(repos, recorded, stray):
     """A module a tool wrote at the install's top is imported by the
