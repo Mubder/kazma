@@ -8848,16 +8848,17 @@
 
   function refreshCapacity() {
     var status = document.getElementById('capacity-status');
-    if (!chatSessionId || !status) return;
+    var sid = chatSessionId;
+    if (!sid || !status) return;
     var version = ++capacityVersion;
     function unavailable() {
-      if (status.isConnected && version === capacityVersion) {
+      if (status.isConnected && version === capacityVersion && sid === chatSessionId) {
         status.textContent = status.title = status.dataset.error;
       }
     }
-    window.kazmaGetJson('/api/chat/capacity?session_id=' + encodeURIComponent(chatSessionId)).then(function(snap) {
-      if (!status.isConnected || version !== capacityVersion) return;
-      if (snap && snap.reason === 'missing_session' && _chatUnwritten(chatSessionId)) {
+    window.kazmaGetJson('/api/chat/capacity?session_id=' + encodeURIComponent(sid)).then(function(snap) {
+      if (!status.isConnected || version !== capacityVersion || sid !== chatSessionId) return;
+      if (snap && snap.reason === 'missing_session' && _chatUnwritten(sid)) {
         status.textContent = status.title = ti('mode_chat') + ' · —';
         return;
       }

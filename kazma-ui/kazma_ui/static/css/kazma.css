@@ -8918,7 +8918,8 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   clip-path: inset(50%);
 }
 .memory-off-indicator { display: none; }
-.chat-input-area:has(#chat-memory-choice[hidden][data-chat-memory-state="confirmed-off"]) .memory-off-indicator {
+/* The choice itself already shows the saved preference while visible. */
+.chat-input-area[data-chat-memory-state="confirmed-off"]:not(:has(#chat-memory-choice:not([hidden]))) .memory-off-indicator {
   display: inline-flex;
   color: var(--warning);
   font-weight: 600;

@@ -243,7 +243,15 @@ def _draft(page: Any) -> dict[str, Any]:
 
 def _state(page: Any) -> dict[str, Any]:
     """The open chat's memory state, as the page offers it to other scripts."""
-    return page.evaluate("() => window.KazmaChat.memoryChoiceState()")
+    return page.evaluate("""() => {
+        const choice = window.KazmaChat.memoryChoiceState();
+        const composer = document.getElementById('chat-input-area');
+        if (composer.dataset.chatMemoryState !== choice.state ||
+            composer.hasAttribute('data-memory-held') !== choice.held) {
+            throw new Error('The composer does not match the open chat memory choice');
+        }
+        return choice;
+    }""")
 
 
 def _said(page: Any) -> list[tuple[str, str, bool]]:
@@ -452,6 +460,8 @@ def test_a_failed_answer_says_so_keeps_holding_and_retries(harness: Harness, lan
         _sends_nothing_more(page, wire, 0, 1000)
         page.locator("#chat-input").press("Enter")
         _until(page, lambda: len(wire.sends) == 1, "the message was not sent after the retry saved")
+        page.locator(".memory-off-indicator").wait_for(state="visible")
+        assert page.locator(".memory-off-indicator").inner_text() == _word("chat.memory_off_indicator", language)
         assert wire.sends[0].get("session_id") == chat
         assert errors == [], errors
 

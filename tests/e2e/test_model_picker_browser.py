@@ -212,17 +212,46 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                                - (meters["y"] + meters["height"] / 2)) <= 1
                 assert page.locator("#read-only-switch").is_visible() == (not phone)
                 if width in (390, 1280):
-                    # Presentation fixture only. No save, external request or inferred preference.
-                    choice = page.locator("#chat-memory-choice")
+                    # Only the published choice can turn on the indicator. The button
+                    # can be visible, hidden after a first turn, or absent altogether.
                     indicator = page.locator(".memory-off-indicator")
                     assert indicator.is_hidden()
-                    was_hidden = choice.evaluate("el => el.hidden")
-                    for state in ("confirmed-off", "saving", "unknown", "confirmed-on"):
-                        choice.evaluate("(el, s) => { el.hidden = true; el.dataset.chatMemoryState = s; }",
-                                        state)
-                        assert indicator.is_visible() == (state == "confirmed-off")
-                    choice.evaluate("(el, h) => { delete el.dataset.chatMemoryState; el.hidden = h; }",
-                                    was_hidden)
+                    page.wait_for_function("() => !!window.KazmaChat?.memoryChoiceState?.().chat")
+                    seen = page.evaluate("""() => {
+                        const choice = document.querySelector('#chat-memory-choice');
+                        const composer = document.querySelector('#chat-input-area');
+                        const badge = composer.querySelector('.memory-off-indicator');
+                        const current = window.KazmaChat.memoryChoiceState();
+                        const hidden = choice.hidden;
+                        const marker = document.createComment('memory choice');
+                        const show = detail => {
+                            document.dispatchEvent(new CustomEvent('kazma:memory-choice', {detail}));
+                            return [composer.dataset.chatMemoryState, composer.hasAttribute('data-memory-held'),
+                                    !!badge.getClientRects().length];
+                        };
+                        const off = {...current, state: 'confirmed-off', held: false};
+                        try {
+                            choice.hidden = false;
+                            const visible = show(off);
+                            choice.hidden = true;
+                            const after = show(off);
+                            choice.replaceWith(marker);
+                            return [visible, after, show(off),
+                                    show({...current, state: 'pending', held: true}),
+                                    show({...current, state: 'unknown', held: true}),
+                                    show({...current, state: 'unknown', held: false}),
+                                    show({...current, state: 'confirmed-on', held: false}),
+                                    show({...off, chat: 'another-chat'})];
+                        } finally {
+                            marker.replaceWith(choice);
+                            choice.hidden = hidden;
+                            show(current);
+                        }
+                    }""")
+                    assert seen == [["confirmed-off", False, False], ["confirmed-off", False, True],
+                                    ["confirmed-off", False, True], ["pending", True, False],
+                                    ["unknown", True, False], ["unknown", False, False],
+                                    ["confirmed-on", False, False], ["confirmed-on", False, False]], seen
                     assert indicator.is_hidden()
                 assert page.evaluate(FITS), width
                 button = page.locator("#model-picker-btn")
@@ -300,10 +329,12 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                     assert page.locator("#attach-btn").is_hidden()
                     assert page.locator(".chat-mode-options [data-cap]").count() > 0
                     page.go_back()
+                    page.locator("#chat-add-sheet").wait_for(state="hidden")
                     page.wait_for_function("() => document.activeElement.id === 'chat-modes'")
                     page.locator("#chat-add").click()
                     page.locator("#attach-btn").wait_for()
                     page.go_back()
+                    page.locator("#chat-add-sheet").wait_for(state="hidden")
                     page.wait_for_function("() => document.activeElement.id === 'chat-add'")
                 if width in (320, 1280):
                     page.evaluate("document.documentElement.style.fontSize = '200%'")

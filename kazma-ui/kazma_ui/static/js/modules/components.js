@@ -222,7 +222,20 @@ function installShell(app) {
         mutate(() => panels.splice(0).forEach(restore => restore()));
         document.documentElement.classList.remove('sessions-view');
     }
+    // chat.js owns saving and holding the first turn. The shell only mirrors
+    // the open chat, including when the choice button is absent or moves.
+    function paintMemoryChoice(detail) {
+        const composer = one('#chat-input-area');
+        if (!composer) return;
+        const current = window.KazmaChat?.memoryChoiceState?.();
+        if (detail && current && detail.chat !== current.chat) return;
+        const choice = detail ?? current;
+        composer.dataset.chatMemoryState = choice?.state ?? 'unknown';
+        composer.toggleAttribute('data-memory-held', choice?.held === true);
+    }
+    document.addEventListener('kazma:memory-choice', event => paintMemoryChoice(event.detail));
     function mount() {
+        paintMemoryChoice();
         const list = one('.chat-sidebar');
         if (!list) {
             app.showChats = false;
