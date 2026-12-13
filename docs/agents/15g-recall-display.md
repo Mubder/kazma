@@ -43,3 +43,5 @@
 
 - Compare identical-build runs on shared questions per condition. Record scores and IDs whose verdicts changed (`longmemeval_bench.noise`, `tests/test_longmemeval_harness.py`).
 - Report per-question gains and losses alongside the net change for paired blocks (`longmemeval_bench.pair_changes`).
+- Keep a change only with two gains per loss. Prove time steps on the cheap reader once and gemini-3.8-flash twice per arm (`longmemeval_bench.pair_changes`).
+- Count a question moved only when both runs agree against both baselines. Revert only when losses exceed noise on untouched questions (`longmemeval_bench.noise`).
