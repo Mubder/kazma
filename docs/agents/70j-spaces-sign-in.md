@@ -1,111 +1,29 @@
 <!-- AGENTS.md, piece 70j-spaces-sign-in. The index is in AGENTS.md; scripts/agents_md.py joins the pieces. -->
-- **Once a second account exists, no switch opens the install (S4-03,
-  2026-11-23).** The boot refuses sign-in off (`KAZMA_AUTH_DISABLED`,
-  `KAZMA_DEV_WS_BYPASS`, `KAZMA_LOOPBACK_AUTOLOGIN`, `KAZMA_TRUST_LAN`:
-  the last two hand a peer the owner's auto-login, refused though S4-02's
-  rule already ends it, so a lab is told at start), demo mode
-  (`KAZMA_DEMO_MODE`) and the chat apps' open switch
-  (`KAZMA_GATEWAY_OPEN_TO_EVERYONE`, unless
-  `KAZMA_GATEWAY_STRICT_ALLOWLIST` overrides it) and the open season
-  take-over (`KAZMA_SESSION_OPEN_TAKEOVER`). One list,
-  `boot_guard.OPEN_SWITCHES`, read through `boot_guard.open_switches_on`
-  (the strict override is there) by this refusal and by the cloud profile
-  (S4-08) alike: a new switch that lets anyone in goes there. `boot_guard.open_switches_refusal` is asked by
-  `KazmaAppBuilder._bootstrap_services` once the settings store answers:
-  exit 1 before anything serves, the refusal on stderr and in the log,
-  naming the accounts it counted. It counts accounts, not Spaces: an install
-  still on the older multi-user mode refuses too. With no switch on it reads
-  nothing; an identity store that cannot answer refuses. Gate:
-  `tests/test_open_switches_refused_with_members.py` (each switch through
-  the real `create_app`; the boot guard without the rule as the control).
-- **Stronger sign-in (S4-02, 2026-11-23).**
-  - **A second factor** (`kazma_core/security/totp.py`, RFC 6238 on the
-    standard library; `kazma_core/security/second_factor.py`): turned on in
-    My account (`kazma_ui/sign_in_api.py`, `static/js/sign_in_settings.js`),
-    in every mode. The secret and the recovery codes' digests are kept in
-    the vault, install-scoped (`account.2fa.<account id>`: sign-in reads it
-    before any space is bound), never in settings. A right password -- or,
-    for the owner, the install's secret -- answers 401
-    `second_factor_required` for an account with one
-    (`routes_direct.auth._second_factor_verdict`), and the sign-in page
-    asks for the code; a code is taken once (the last step kept per
-    account, `second_factor.STEPS_KEY`), a recovery code used once. No API
-    token, whatever its role, turns it on or off. Whether an account has
-    one is `second_factor.factor_on`: a plain marker in settings
-    (`second_factor.ON_KEY`, no secret), or the vault's copy when the
-    marker is off (a settings restore from before the factor took the
-    marker away; the marker is put back). With the marker on, a vault that
-    cannot be read refuses (503); with it off, an unreadable vault is no
-    factor, so a vault that failed to open stops no account without one. An
-    install with no vault at all has none (`vault.vault_disabled`). Turning
-    it on ends the account's other sessions (this one stays). **Wrong codes
-    pause** an account's code checks in every mode, from every address, a
-    known one too: `second_factor.WRONG_CODES` in a row, then `PAUSE_S`,
-    doubling to `PAUSE_MAX_S` (`PAUSES_KEY`), counted under
-    `second_factor._lock` so wrong codes at once make one pause; sign-in answers 429
-    `second_factor_paused`, My account shows it, and the person is told
-    where Spaces is enforced. The admin resets a person's from People
-    (told), only from a signed-in admin's session (never the install's
-    secret or a token: `session_only`) and never their own
-    (`own_in_my_account`); deleting a person forgets it. **The way back
-    with no code** is on the machine only: `kazma account second-factor off
-    --account <id>` (`kazma_cli/account.py`, `second_factor.break_glass`)
-    holds the runtime lock (refused while a server holds it), reads the
-    vault itself, takes the factor off even when the vault lost it, and is
-    an event of the People record.
-  - **The install's secret is a key for programs once the owner has a
-    second factor** (`auth._owner_second_factor_on`): it never mints a
-    browser session (`auth._auto_cookie_via`), and a browser-style request
-    that sends it (`Accept: text/html` or `Sec-Fetch-*`, or the legacy
-    secret cookie) is refused 401 `secret_in_browser`
-    (`auth._secret_refused_in_a_browser`), and so is the legacy
-    `kazma-secret` cookie on a chat socket (`auth.get_websocket_principal`).
-    The CLI (`local_api`), the guard and `scripts/deploy_live.py` keep it.
-    The local network's auto-login (`KAZMA_TRUST_LAN`) ends then too
-    (`auth._lan_auto_login`); this computer keeps its own. My account says
-    the second factor does not cover the secret, and that the auto-login on
-    this computer asks no code (by design, before Spaces or with one
-    account).
-  - **Sign-in limits per account** (only where Spaces is enforced): wrong
-    passwords for one name from every address together, past
-    `routes_direct.auth.ACCOUNT_MAX_FAILS` in `ACCOUNT_WINDOW_S`, pause
-    sign-ins to it, but from an address it signed in from in the last 30
-    days (`KNOWN_ADDRESSES_KEY`, hashed); the person is told
-    (`sign_in_paused`).
-  - **Invitation links that expire** (`kazma_core/spaces/invitations.py`):
-    the admin makes one on People (one use, at most `invitations.HOURS`
-    hours, only its digest kept). The link is `/invite#<token>`: the token
-    after the '#' never reaches a server or its log (the page reads it,
-    takes it out of the address bar and asks `POST /api/invitations/lookup`);
-    the access log cuts any `/invite/<x>` path
-    (`observability.log_noise.NoTokensInPaths`). `/invite`, the lookup and
-    `POST /api/invitations/accept` are open before sign-in and make the
-    account through `people.create_person` (S1-33's preconditions too),
-    claiming the link first so it makes one account. Revoked at will.
-  - **Each person's sessions**: People lists a person's and ends one
-    (`web_sessions.end_one_session`, told); My account ends one of one's
-    own. The owner's are every kind it has (`web_sessions.sessions_of_account`:
-    a sign-in with the secret, the auto-login, a browser that sent the
-    secret's header), each named by how it came (the session's `via`).
-  - **No auto-login once a second person has an account**
-    (`auth.everyone_signs_in`, asked by `_peer_trust_allowed`): with Spaces
-    enforced and an account besides the owner's, the peer address is no
-    credential, so this machine gets no session for nothing and its sockets
-    are refused; the owner signs in like anyone and the session lasts as any
-    does. The same rule ends `KAZMA_TRUST_LAN`'s auto-login for a private
-    network peer (a Docker bridge included): it is peer trust too, on HTTP
-    and on sockets. The sign-in page says why (`#everyone-signs-in`). When
-    the rule first holds -- `people.create_person` while enforced, and
-    `preconditions.switch_on` with an account besides the owner's -- the
-    auto-login sessions already made end
-    (`web_sessions.end_peer_trust_sessions`: those of `via`
-    `this_computer` or `local_network`; one signed in with the secret
-    stays). Before Spaces, or with one account, nothing changes. The root conftest keeps today's
-    auto-login for other tests; a test of sign-in is marked `real_sign_in`.
-  - Gates: `tests/test_sign_in_hardening.py` (a password alone signing in,
-    a link spent never, and today's auto-login as controls),
-    `tests/test_sign_in_review_fixes.py` (the review's eight items, each with
-    today's behaviour as its control), `tests/test_sign_in_recheck.py` (the
-    re-check's seven, each with today's behaviour as its control),
-    `tests/e2e/test_sign_in_hardening_browser.py` (by the sidebar, EN/AR).
+**Boot and peer trust**
+
+- Share OPEN_SWITCHES and `open_switches_on` with cloud profile. Include sign-in bypasses, peer trust, demo, gateway openness and takeover. Honor strict gateway override (`tests/test_open_switches_refused_with_members.py`).
+- Skip identity reads without open switches. Otherwise check accounts including legacy users after settings startup. Refuse additional accounts or unreadable identity before serving (`tests/test_open_switches_refused_with_members.py`).
+- Exit 1 and explain counted accounts and offending switches on stderr and in logs (`tests/test_open_switches_refused_with_members.py`).
+- Require sign-in under enforcement with additional accounts. Refuse peer trust including loopback and bridges on HTTP and sockets. Explain on sign-in page (`tests/test_sign_in_hardening.py`).
+- Expire existing peer-trust sessions on qualifying account creation or switch-on. Preserve secret sessions. Mark sign-in tests `real_sign_in` (`tests/test_sign_in_hardening.py`).
+
+**Second factors**
+
+- Offer RFC 6238 in My account in every mode. Store secret and recovery digests as install-scoped vault entries. Keep only nonsecret settings markers (`security/second_factor.py`).
+- Require second factor after correct password or owner secret with 401 `second_factor_required`. Consume each step and recovery code once. Deny token-based changes (`security/second_factor.py`).
+- Check vault when marker absent and repair recovered markers. Return 503 for unreadable marked factors. Treat unreadable unmarked or disabled vaults as absent (`security/second_factor.py`).
+- End other sessions on enablement. Serialize consecutive failures across all addresses, including known ones. Double pauses from PAUSE_S through PAUSE_MAX_S after WRONG_CODES (`security/second_factor.py`).
+- Return 429 `second_factor_paused` and show pause in My account. Notify under enforcement. Forget factors on deletion (`security/second_factor.py`).
+- Require authenticated admin session to reset another person's factor through People and notify them. Use My account for self (`tests/test_sign_in_review_fixes.py`).
+- Restrict no-code recovery to local `break_glass` holding runtime lock. Read vault directly, handle missing factors and audit removal (`kazma_cli/account.py`).
+- With owner second factor, never mint browser sessions from install secret. Reject HTML, browser headers and legacy secret cookies including sockets with 401 `secret_in_browser` (`tests/test_sign_in_recheck.py`).
+- Preserve CLI, guard and deployment access. Disable LAN auto-login. Explain secret and eligible local-machine exceptions (`tests/test_sign_in_recheck.py`).
+- Under enforcement aggregate password failures per account across addresses. Pause at ACCOUNT_MAX_FAILS within ACCOUNT_WINDOW_S. Exempt hashed successful addresses from prior 30 days. Notify account (`routes_direct/auth.py`).
+
+**Invitations and sessions**
+
+- Let admins issue revocable, single-use invitations expiring within HOURS. Store only digests. Keep tokens in URL fragments and remove before POST lookup (`spaces/invitations.py`).
+- Strip invitation tokens from logged paths. Keep invitation page, lookup and acceptance open before sign-in (`observability/log_noise.py`).
+- Claim invitations before account creation through `people.create_person` including preconditions (`spaces/invitations.py`).
+- List sessions by origin including every owner credential type. Allow individual termination through People with notice or personal My account. Test both languages (`tests/e2e/test_sign_in_hardening_browser.py`).
 

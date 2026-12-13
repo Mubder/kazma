@@ -1,82 +1,27 @@
 <!-- AGENTS.md, piece 24c-csrf-research-sessions-ci. The index is in AGENTS.md; scripts/agents_md.py joins the pieces. -->
-**C. CSRF + rate limiting (`kazma_ui`).**
-- `csrf.py` middleware: a non-GET `/api/*` whose Origin (else Referer) is
-  not the origin the request was served on or one of
-  `browser_origins.configured_browser_origins()` (`KAZMA_PUBLIC_URL`,
-  `KAZMA_CORS_ORIGINS`) → 403; whole origins are compared (scheme, host,
-  port) and forwarded headers never add to the trusted set (§45).
-  `Authorization`-header requests and origin-less clients
-  (curl/CLI/webhooks) are exempt. **Starlette's URL has no `.host`** (the
-  2026-08-14 every-browser-POST-500 crash). Tests must build REAL ASGI-scope
-  Requests (`tests/test_csrf.py`) — MagicMock auto-attributes and hides
-  exactly that bug class.
-- `rate_limit.py`: per-principal sliding window (cookie > Authorization > IP),
-  one bucket per `rate_limit("<bucket>", n)` dependency: chat, chat uploads,
-  voice, research, swarm dispatch, approvals, scheduled jobs, runs,
-  documents, IDE exec, skill installs, backups and admin operations (the
-  system flush route it also covered was removed 2026-09-30, AUD-015).
-  Active ONLY when auth is enabled (never demo mode); live ConfigStore
-  `api.rate_limit.<bucket>_per_minute`; env `KAZMA_RATE_LIMIT_ENABLED=0`.
-- **Before sign-in, by address** (2026-12): a route `auth.is_always_open`
-  lets through keys by the client address alone (`per_address=True`):
-  before sign-in a cookie is whatever the caller sends, and the invitation
-  routes were limited per made-up cookie, so never. An address is grouped
-  by `rate_limit.address_key` (IPv6 by its /64), the one copy, which the
-  login throttle uses too. People's and spaces' windows live in their own
-  map (`_people_windows`): 10,000 anonymous keys used to evict every
-  person's window, a member's own fairness limit included; a live one is
-  never dropped there. Tests reset both with `rate_limit.clear()`. Gates:
-  `tests/test_open_routes_rate_limit_per_address.py` (the built app's open
-  routes; one /64 rule), `tests/test_rate_limit_before_sign_in.py`.
+**C. CSRF and rate limiting**
 
-**D. Research sessions.**
-- Cancellation is a request, not cleanup proof (2026-10-11). Active sessions enter
-  `cancelling`; terminal `cancelled` follows joined pipeline workers. Delete must
-  retain the row/subscribers/owner and return typed 409 while `_RUNNING` owns it.
-  `update_session` reads and writes under one SQLite writer transaction, preserving
-  cancelling/terminal states against late progress. Pre-first-step cancellation
-  transfers its lease to a joined terminal writer; never cancel that writer from
-  Delete. UI keeps/reconnects progress while cancelling. Gates:
-  `tests/test_research_cancel_truth.py`, `tests/js/test_research_cancel.js`.
-  Dead process owners reconcile to interrupted; explicit resume links the original
-  durable pipeline. Verified terminal output is restored without effects. History
-  is bounded to 256 rows/128MiB; archive does not release that allowance.
-- `suppress_chat_recording()` (ContextVar, research_session.py): the deep
-  pipeline wraps BOTH its search gathers in it — sub-queries must NOT mint
-  standalone `record_chat_research` rows (the panel flood: one deep run
-  showed 10+ "1 sources" rows). Chat-initiated searches still record.
-- Sessions support delete + archive (idempotent `archived` column via ALTER
-  TABLE; `list_sessions` EXCLUDES archived by default — pass
-  `archived=True`/`None` explicitly for the Archived tab / everything).
-  The panel routes `session:`-prefixed ids to `/api/research/sessions/*`
-  mutation endpoints — sessions live in `research_sessions.db`, NOT the
-  swarm TaskStore.
-- Chat-tool snapshots persist up to `_CHAT_RESULT_MAX` (200K — the old
-  [:500] cap discarded full output at write time); a longer re-query
-  refreshes the stored summary, a shorter one never clobbers it.
-- **asyncio objects are touched on their own loop only** (2026-10-01). The
-  pipeline writes progress through `asyncio.to_thread(update_session, ...)`
-  and the Research routes are plain `def`s, so `update_session`,
-  `cancel_session` and `delete_session` run in worker threads; they used to
-  `put_nowait` onto the SSE readers' `asyncio.Queue` and `cancel()` the run's
-  task right there (asyncio's debug mode refuses both). A subscriber is
-  registered with its loop (`_SUBS`, under `_SUBS_LOCK`); `_deliver` and
-  `_cancel_on_its_loop` hand over with `call_soon_threadsafe`.
-  `tests/test_research_session_threads.py` records the thread of every put
-  and cancel (the old calls as negative controls). Any sync function that may
-  run in a thread and holds an asyncio Queue, Event, Future or Task follows
-  the same rule.
+- For non-GET `/api/*`, compare Origin then Referer against served or configured scheme, host and port. Ignore forwarded headers (`csrf.py`, `browser_origins.configured_browser_origins()`).
+- Return 403 on mismatch. Exempt Authorization and origin-less clients. Exercise real ASGI Requests (`tests/test_csrf.py`).
+- Apply sliding windows per `rate_limit` bucket by cookie, Authorization then IP. Require enabled auth, honor `KAZMA_RATE_LIMIT_ENABLED=0` and live `api.rate_limit.<bucket>_per_minute` (`rate_limit.py`).
+- Limit chat, uploads, voice, research, dispatch, approvals, schedules, runs, documents, IDE execution, skill installs, backups and administration (`rate_limit.py`).
+- Key always-open routes solely by address. Share `rate_limit.address_key` with login, grouping IPv6 /64 (`tests/test_open_routes_rate_limit_per_address.py`).
+- Isolate `_people_windows` from anonymous eviction, preserving live people and space windows. Reset both maps with `rate_limit.clear()` (`tests/test_rate_limit_before_sign_in.py`).
 
-**E. Deep canary + CI gate.**
-- `GET /health/deep` (kazma_ui/health.py): one REAL roundtrip per critical
-  path — ConfigStore write→read→delete, a real `recall()`, workspace
-  binding, research-stack readiness, brain entry-point imports, DB ping.
-  503 when any check fails; TTL-cached 30s (aggressive polling is free).
-  Poll it in ops dashboards — it exists to catch SILENT no-ops (the
-  recall-NameError class), which structural checks cannot see.
-- Tier 3 blocks merges until required PR checks pass. CI runs six unit shards,
-  four Playwright smoke shards and unified-turn acceptance with Mermaid.
-  Unit shards include `tests/test_js_suites.py`. The JS job parses every
-  tracked JS file with `scripts/check_js_syntax.py`. Python compilation,
-  blocking Ruff and Bandit HIGH at MEDIUM or higher confidence are gates.
-  Keep failures visible. See testing-2.
+**D. Research sessions**
+
+- Keep sessions cancelling until workers join. Return typed 409 on owned deletion without losing rows, owners or subscribers (`tests/test_research_cancel_truth.py`).
+- Preserve cancelling and terminal states inside one `update_session` writer transaction. Transfer pre-start leases to joined terminal writers protected from deletion (`tests/test_research_cancel_truth.py`).
+- Maintain and reconnect progress while cancelling (`tests/js/test_research_cancel.js`). Reconcile dead owners to interrupted and restore verified output on explicit linked resume (`tests/test_research_pipeline_recovery.py`).
+- Count archives within 256 sessions/128 MiB. Reserve separate 1,024 rows/32 MiB for chat snapshots (`research_session.py`).
+- Wrap both deep search gathers in `suppress_chat_recording()`. Retain chat searches, updating summaries only with longer snapshots up to `_CHAT_RESULT_MAX` (200K).
+- Add `archived` idempotently. Exclude archives from `list_sessions` by default, using True for archived and None for all.
+- Route `session:` deletes and archives to `/api/research/sessions/*` backed by `research_sessions.db` (`research_session.py`).
+- Run synchronous routes and offload pipeline progress writes via `asyncio.to_thread`. Register subscriber loops under `_SUBS_LOCK` (`tests/test_research_session_threads.py`).
+- Touch asyncio objects only on owning loops. Use `call_soon_threadsafe` across threads through `_deliver` and `_cancel_on_its_loop` (`tests/test_research_session_threads.py`).
+
+**E. Deep canary and CI**
+
+- Poll `/health/deep` for actual ConfigStore write/read/delete, recall, workspace binding, research readiness, brain imports and database ping. Cache 30 seconds, failing 503 (`kazma_ui/health.py`).
+- Block merges pending required checks. Run six unit and four Playwright smoke shards plus unified-turn acceptance with Mermaid (`.github/workflows/ci.yml`).
+- Gate tracked JavaScript with `scripts/check_js_syntax.py` and `tests/test_js_suites.py`. Require Python compilation, blocking Ruff and Bandit HIGH at MEDIUM confidence or above (`.github/workflows/ci.yml`).
