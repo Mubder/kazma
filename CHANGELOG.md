@@ -2,6 +2,10 @@
 
 **December 2026**
 
+## Sort models in narrow Settings panels (2026-12-14)
+
+**Web UI** · When Settings shows models as cards, you can still sort by model name, context window, price or calls over the last 30 days.
+
 ## Compact chat (2026-12-12)
 
 **Web UI** · The model picker sits in the message field on desktop and beside the chat title on a phone; files and voice open from Add.

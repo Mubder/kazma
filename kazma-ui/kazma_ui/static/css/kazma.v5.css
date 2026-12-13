@@ -813,3 +813,35 @@ html[data-theme="light"] { color-scheme: only light; }
   gap: 10px;
   margin-top: var(--sp-5);
 }
+
+/* Settings → Models. Card rows label their own values, but sorting still
+   belongs to the column headers. Keep the same buttons and aria-sort. */
+@container (max-width: 760px) {
+  .mc-table .mc-thead {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--sp-1);
+    padding: var(--sp-1);
+    font-size: 0.78rem;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+  /* Keep the other column names available to table navigation. */
+  .mc-thead [role="columnheader"]:not([aria-sort]) {
+    position: absolute;
+    clip-path: inset(50%);
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+  }
+  .mc-thead button {
+    inline-size: 100%;
+    min-block-size: 44px;
+    overflow-wrap: anywhere;
+    border-radius: var(--radius-sm);
+    background: var(--tint);
+  }
+}
+@container (max-width: 520px) {
+  .mc-table .mc-thead { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
