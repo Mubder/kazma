@@ -5,6 +5,14 @@
 {% block title %}Kazma — {{ t('settings.title') }}{% endblock %}
 {% block page_title %}{{ t('settings.title') }}{% endblock %}
 
+{% macro list_retry(key, message, loader) %}
+<div class="notice tone-danger" role="alert" x-show="listFailed.{{ key }}" x-cloak>
+    <span>{{ t(message) }}</span>
+    <button type="button" class="btn btn-secondary btn-sm" @click="{{ loader }}()"
+            :disabled="!!listRequests.{{ key }}" x-text="listRequests.{{ key }} ? t('common.loading') : t('common.retry')"></button>
+</div>
+{% endmacro %}
+
 {% block content %}
 {# data-tab: the tab this page was asked for. A soft navigation runs the
    page script before it pushes the new address (settings_core.js).
@@ -54,7 +62,7 @@
                         <h3>{{ t('settings.llm_providers') }}</h3>
                         <p>{{ t('settings.providers_lede') }}</p>
                     </div>
-                    <div class="pc-states">
+                    <div class="pc-states" x-show="hubProvidersLoaded" x-cloak>
                         <span class="pc-stat"><span class="state-dot dot-working"></span>{{ t('settings.state_working') }} <b x-text="providerStateCounts().working"></b></span>
                         <span class="pc-stat"><span class="state-dot dot-chat_failing"></span>{{ t('settings.state_chat_failing') }} <b x-text="providerStateCounts().chat_failing"></b></span>
                         <span class="pc-stat"><span class="state-dot dot-unreachable"></span>{{ t('settings.state_unreachable') }} <b x-text="providerStateCounts().unreachable"></b></span>
@@ -67,12 +75,13 @@
                     <!-- ── master: every configured provider, one row each ── -->
                     <section class="pc-panel" data-col-panel="settings-providers" aria-label="{{ t('settings.llm_providers') }}">
                         <div class="pc-phead">
-                            <span class="pc-ptitle" x-text="'{{ t('settings.configured') }} · ' + hubProviders.length"></span>
-                            <button class="btn btn-primary btn-sm" id="provider-add" @click="openProviderSetup()">+ {{ t('settings.add_provider') }}</button>
+                            <span class="pc-ptitle" x-show="hubProvidersLoaded" x-cloak x-text="'{{ t('settings.configured') }} · ' + hubProviders.length"></span>
+                            <button class="btn btn-primary btn-sm" id="provider-add" :disabled="!hubProvidersLoaded" @click="openProviderSetup()">+ {{ t('settings.add_provider') }}</button>
                         </div>
-                        <button type="button" class="pc-fold pc-tidy" id="provider-tidy-open" x-show="tidyCount() > 0" x-cloak
+                        <button type="button" class="pc-fold pc-tidy" id="provider-tidy-open" x-show="hubProvidersLoaded && tidyCount() > 0" x-cloak
                                 @click="tidy.open = true" x-text="tidyLabel()"></button>
 
+                        {{ list_retry('hubProviders', 'settings.providers_load_failed', 'loadHubProviders') }}
                         <div x-show="hubProvidersLoaded && hubProviders.length === 0" class="empty-state" x-cloak>
                             {{ t('settings.no_providers') }}
                         </div>
@@ -112,7 +121,7 @@
                              (2026-11-08: 20 of live's 26 rows). -->
                         <button type="button" class="pc-fold" id="provider-show-off"
                                 :aria-expanded="hubShowOffProviders ? 'true' : 'false'"
-                                x-show="hubShowOffProviders || foldedProviderCount() > 0" x-cloak
+                                x-show="hubProvidersLoaded && (hubShowOffProviders || foldedProviderCount() > 0)" x-cloak
                                 @click="hubShowOffProviders = !hubShowOffProviders"
                                 x-text="foldedProvidersLabel()"></button>
                     </section>
@@ -120,7 +129,7 @@
 
                     <!-- ── detail: the open provider ── -->
                     <section class="pc-panel" aria-live="polite">
-                        <div x-show="!selectedHubProvider()" class="empty-state" x-cloak>
+                        <div x-show="hubProvidersLoaded && !selectedHubProvider()" class="empty-state" x-cloak>
                             {{ t('settings.select_a_provider') }}
                         </div>
 
@@ -505,6 +514,7 @@
                         <button type="button" class="btn btn-primary btn-sm" @click="openHubProfileModal()">+ {{ t('settings.save_profile') }}</button>
                     </div>
                     <div class="mc-body">
+                        {{ list_retry('hubProfiles', 'settings.profiles_load_failed', 'loadHubProfiles') }}
                         <div x-show="hubProfilesLoaded && hubProfiles.length === 0" class="empty-state" style="padding:12px" x-cloak>
                             {{ t('settings.no_saved_profiles') }}
                         </div>
@@ -919,6 +929,7 @@
                         </div>
                         <button class="btn btn-primary btn-sm" @click="openHubConnectorModal()">+ {{ t('settings.add_connector') }}</button>
                     </div>
+                    {{ list_retry('hubConnectors', 'settings.connectors_load_failed', 'loadHubConnectors') }}
                     <template x-for="c in hubConnectors.filter(x => x.name === 'email' || x.name === 'webhook')" :key="c.name">
                         <div class="card-nested" style="display:flex;align-items:center;gap:12px;padding:12px 16px;margin-bottom:8px">
                             <div style="flex:1">
@@ -2093,6 +2104,7 @@
                 <button class="btn btn-primary btn-sm" @click="openAddMcpServer()">+ {{ t('settings.add_server') }}</button>
             </div>
 
+            {{ list_retry('mcpServers', 'settings.mcp_servers_load_failed', 'loadMcpServers') }}
             <template x-for="s in mcpServers" :key="s.name">
                 <div class="card-nested mb-3" style="padding:16px">
                     <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
@@ -2178,6 +2190,7 @@
                 <input type="text" class="form-input" x-model="skillFilter" aria-label="{{ t('settings.search_skills') }}" placeholder="{{ t('settings.search_skills') }}">
             </div>
 
+            {{ list_retry('skills', 'settings.skills_load_failed', 'loadSkills') }}
             <div class="skills-grid">
                 <template x-for="skill in filteredSkills" :key="skill.id">
                     <div class="skill-card">
@@ -2499,6 +2512,7 @@
               </div>
             </div>
             <!-- Column-aligned token table (not free-form flex rows) -->
+            {{ list_retry('apiTokens', 'settings.api_tokens_load_failed', 'loadApiTokens') }}
             <div class="account-list-table account-tokens-table" x-show="apiTokens.length > 0" x-cloak>
               <div class="account-list-head">
                 <span>{{ t('settings.token_name') }}</span>
@@ -2552,6 +2566,7 @@
         <div class="settings-group mb-6" id="account-sessions">
             <h3>{{ t('settings.active_sessions') }}</h3>
             <p class="form-hint">{{ t('settings.sessions_help') }}</p>
+            {{ list_retry('sessions', 'settings.sessions_load_failed', 'loadSessions') }}
             <ul class="session-list" id="account-sessions-list" x-show="sessions.length > 0" x-cloak>
               <template x-for="s in shownSessions()" :key="s.id || s.platform">
                 <li class="session-row" :class="{ 'is-current': !!s.current }" :data-session-row="s.id" :data-session-current="s.current ? 'true' : 'false'">
@@ -2600,6 +2615,7 @@
                 </select>
                 <button class="btn btn-primary" type="button" @click="createPlatformUser()">{{ t('settings.add_user') }}</button>
             </div>
+            {{ list_retry('platformUsers', 'settings.platform_users_load_failed', 'loadPlatformUsers') }}
             <div class="account-list-table" x-show="platformUsers.length > 0" x-cloak>
               <div class="account-list-head">
                 <span>{{ t('settings.username') }}</span>
@@ -2640,7 +2656,8 @@
                 <input type="text" class="form-input" x-model="newTenant.name" aria-label="{{ t('settings.display_name_tenant') }}" placeholder="{{ t('settings.display_name_tenant') }}" style="flex:1;min-width:100px">
                 <button class="btn btn-primary" type="button" @click="createTenant()">{{ t('settings.add_tenant') }}</button>
             </div>
-            <ul style="margin:0;padding-inline-start:18px;color:var(--text-secondary);font-size:0.85rem;">
+            {{ list_retry('tenants', 'settings.tenants_load_failed', 'loadTenants') }}
+            <ul x-show="tenantsLoaded" x-cloak style="margin:0;padding-inline-start:18px;color:var(--text-secondary);font-size:0.85rem;">
               <template x-for="t in tenants" :key="t.id">
                 <li translate="no"><strong x-text="t.id"></strong> — <span x-text="t.name"></span></li>
               </template>
@@ -3256,6 +3273,7 @@
                 </template>
             </div>
 
+            {{ list_retry('tools', 'settings.tools_load_failed', 'loadTools') }}
             <div x-show="toolsLoaded && tools.length === 0" class="empty-state" x-cloak>
                 {{ t('settings.no_tools') }}
             </div>
@@ -3889,6 +3907,7 @@
                     <button class="btn btn-secondary btn-sm" @click="loadLogs()">{{ t('dashboard.refresh') }}</button>
                 </div>
             </div>
+            {{ list_retry('logs', 'settings.logs_load_failed', 'loadLogs') }}
             <div style="background:var(--surface-sunken);border:1px solid var(--border);border-radius:var(--radius);padding:12px;max-height:400px;overflow-y:auto;font-family:var(--font-mono);font-size:0.8rem;line-height:1.6">
                 <template x-for="(line, i) in logs" :key="i">
                     <div translate="no" x-text="line" :style="{ color: line.includes('ERROR') || line.includes('error') ? 'var(--danger)' : line.includes('WARNING') ? 'var(--warning)' : 'var(--text-secondary)' }"></div>
@@ -3934,8 +3953,10 @@
          TAB 12: PACKAGES & DEPENDENCIES
          ═══════════════════════════════════════════════════════════════ -->
     <div x-show="tab === 'packages'" x-transition x-cloak class="pkg-tab">
+        {{ list_retry('pkg', 'settings.packages_load_failed', 'loadPackages') }}
+        <div x-show="pkgLoaded || pkgLoading" x-cloak>
         <!-- Summary -->
-        <div class="settings-group mb-6 pkg-summary">
+        <div class="settings-group mb-6 pkg-summary" x-show="pkgLoaded" x-cloak>
             <div class="pkg-summary-text">
                 <h3>{{ t('packages.title') }}</h3>
                 <p class="pkg-muted">
@@ -4101,7 +4122,7 @@
         <div class="settings-group mb-6 pkg-panel">
             <div class="pkg-panel-head pkg-panel-head-row">
                 <h4 class="pkg-h4">{{ t('packages.core_deps') }}</h4>
-                <span class="pkg-muted" x-text="'(' + pkgCore.length + ')'"></span>
+                <span class="pkg-muted" x-show="pkgLoaded" x-cloak x-text="'(' + pkgCore.length + ')'"></span>
             </div>
             <div class="pkg-search-wrap">
                 <input type="text" class="form-input" :aria-label="t('packages.search_ph')" :placeholder="t('packages.search_ph')" x-model="pkgSearch">
@@ -4127,6 +4148,8 @@
                 </table>
                 <div x-show="pkgLoaded && filteredPkgCore.length === 0 && !pkgLoading" x-cloak class="pkg-loading">{{ t('packages.no_match') }}</div>
             </div>
+        </div>
+
         </div>
 
         <!-- Install all -->
@@ -4600,6 +4623,7 @@
             <div class="card-nested" style="margin-top:16px;">
                 <h4 style="margin:0 0 8px 0;">{{ t('settings.email_accounts_title') }}</h4>
                 <p style="font-size:0.85rem;color:var(--text-muted);margin:0 0 12px 0;">{{ t('settings.email_accounts_hint') }}</p>
+                {{ list_retry('emailAccounts', 'settings.email_accounts_load_failed', 'loadEmailAccounts') }}
                 <template x-for="a in otherEmailAccounts()" :key="a.alias">
                     <div class="email-account-row" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--border-subtle);">
                         <strong translate="no" style="min-width:7rem;" x-text="a.alias"></strong>
@@ -5646,6 +5670,7 @@
                         </h4>
 
                         <div class="form-group">
+                            {{ list_retry('voiceModels', 'settings.voices_load_failed', 'loadVoiceModels') }}
                             <label for="f-voice-form-tts-provider">{{ t('voice.tts_provider') }}</label>
                             <select id="f-voice-form-tts-provider" class="form-select" x-model="voiceForm.tts_provider" @change="saveVoiceSettings(); loadVoiceModels()">
                                 <template x-for="provider in voiceProviders.tts" :key="provider">
@@ -5925,6 +5950,7 @@
         </div>
         <div class="settings-group mb-6">
             <h3>{{ t('settings.backup_history') }}</h3>
+            {{ list_retry('backupList', 'settings.backups_load_failed', 'loadBackupList') }}
             <div x-show="backupListLoaded && backupList.length === 0 && !backupRunning" class="empty-state" x-cloak>
                 <p>{{ t('settings.backup_none') }}</p>
             </div>

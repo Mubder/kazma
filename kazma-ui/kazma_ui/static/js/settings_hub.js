@@ -197,19 +197,39 @@
             this.saving = false;
         },
 
+        // The timed fetch returns null for an abort, a refused response or
+        // unreadable JSON. Only an array can establish a count (including 0).
+        listFailed: {},
+        listRequests: {},
+        async _loadList(key, request, setLoaded, select = data => data) {
+            // A tab change or a save can start another read before this one ends.
+            this.listRequests[key] = request;
+            const data = await request;
+            if (this.listRequests[key] !== request) return;
+            this.listRequests[key] = null;
+            const rows = data && select(data);
+            const loaded = Array.isArray(rows);
+            if (loaded) this[key] = rows;
+            // Drop obsolete rows after a failed refresh. A cleared buffer is
+            // never a successful empty result.
+            else if (this[key].length) this[key] = [];
+            setLoaded(loaded);
+            this.listFailed[key] = !loaded;
+        },
+
         async loadHubProviders() {
-            try {
-                const raw = await this._fetch('/api/providers');
-                if (!raw) throw new Error('providers unavailable');
+            await this._loadList('hubProviders', this._fetch('/api/providers'),
+                loaded => { this.hubProvidersLoaded = loaded; }, raw => {
+                if (!Array.isArray(raw) || !raw.every(p => p && typeof p.name === 'string' && p.name.trim())) return null;
                 // Carry test results across the reload that Toggle/Discover
                 // trigger — otherwise pressing any other button on the card
                 // erases the answer the operator just asked for.
-                const previous = {};
+                const previous = Object.create(null);
                 (this.hubProviders || []).forEach(function (p) {
                     if (p && p._test) previous[p.name] = p._test;
                 });
                 // Normalize so Alpine x-for always gets string arrays
-                this.hubProviders = (Array.isArray(raw) ? raw : []).map(function (p) {
+                return raw.map(function (p) {
                     if (previous[p.name]) p._test = previous[p.name];
                     var disc = p.discovered_models;
                     if (!Array.isArray(disc)) disc = [];
@@ -221,25 +241,12 @@
                     if (p._modelQuery === undefined) p._modelQuery = '';
                     return p;
                 });
-                this.hubProvidersLoaded = true;
-            } catch (e) {
-                console.error('[Hub] Failed to load providers:', e);
-                this.hubProviders = [];
-                this.hubProvidersLoaded = false;
-            }
+            });
         },
 
         async loadHubConnectors() {
-            try {
-                const data = await this._fetch('/api/connectors');
-                if (!data) throw new Error('connectors unavailable');
-                this.hubConnectors = data;
-                this.hubConnectorsLoaded = true;
-            } catch (e) {
-                console.error('[Hub] Failed to load connectors:', e);
-                this.hubConnectors = [];
-                this.hubConnectorsLoaded = false;
-            }
+            await this._loadList('hubConnectors', this._fetch('/api/connectors'),
+                loaded => { this.hubConnectorsLoaded = loaded; });
         },
 
         async loadAdapterRouting() {
@@ -952,16 +959,8 @@
         },
 
         async loadHubProfiles() {
-            try {
-                const data = await this._fetch('/api/models/profiles');
-                if (!data) throw new Error('profiles unavailable');
-                this.hubProfiles = data;
-                this.hubProfilesLoaded = true;
-            } catch (e) {
-                console.error('[Hub] Failed to load profiles:', e);
-                this.hubProfiles = [];
-                this.hubProfilesLoaded = false;
-            }
+            await this._loadList('hubProfiles', this._fetch('/api/models/profiles'),
+                loaded => { this.hubProfilesLoaded = loaded; });
         },
 
         _defaultConnectorExtras(name) {
