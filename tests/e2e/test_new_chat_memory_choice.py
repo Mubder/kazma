@@ -31,6 +31,14 @@ handler:
 * an older read answering after a newer write changes nothing;
 * a reload, and leaving the page and coming back, read the choice back from
   the server; a failed read is never taken as "on".
+
+The open chat's state, for the page's other scripts (the redesign draws the
+choice its own way): ``KazmaChat.memoryChoiceState()`` returns ``{chat,
+state, held}`` and ``document`` fires ``kazma:memory-choice`` with the same
+object on each change. The tests below read both: the state follows the open
+chat (A -> B -> A), says "confirmed-off" only once the server saved it, is
+"unknown" after a failed write or read (never "on"), files the chat menu's
+Memory... answers too, and each event differs from the one before.
 """
 
 from __future__ import annotations
@@ -83,6 +91,13 @@ _TOASTS = """(() => {
     if (text && !done.has(el)) { done.add(el); window.__toastsSeen.push(text); }
   });
   new MutationObserver(keep).observe(document, {childList: true, subtree: true, characterData: true});
+})()"""
+#: Every ``kazma:memory-choice`` event's detail, in order, from page load.
+_STATES = """(() => {
+  window.__memoryStates = [];
+  document.addEventListener('kazma:memory-choice', (e) => {
+    window.__memoryStates.push(Object.assign({}, e.detail));
+  });
 })()"""
 _DRAFT = """() => {
   const i = document.getElementById('chat-input');
@@ -196,6 +211,7 @@ def _chat(h: Harness, language: str) -> Iterator[tuple[Any, Wire, list[str]]]:
             context = browser.new_context()
             context.add_cookies([dict(name="kazma-lang", value=language, url=h.base)])
             context.add_init_script(_TOASTS)
+            context.add_init_script(_STATES)
             page = context.new_page()
             errors: list[str] = []
             page.on("pageerror", lambda e: errors.append(str(e)))
@@ -223,6 +239,31 @@ def _choice(page: Any) -> dict[str, Any]:
 
 def _draft(page: Any) -> dict[str, Any]:
     return page.evaluate(_DRAFT)
+
+
+def _state(page: Any) -> dict[str, Any]:
+    """The open chat's memory state, as the page offers it to other scripts."""
+    return page.evaluate("() => window.KazmaChat.memoryChoiceState()")
+
+
+def _said(page: Any) -> list[tuple[str, str, bool]]:
+    """Every ``kazma:memory-choice`` event so far: (chat, state, held)."""
+    return [(e["chat"], e["state"], e["held"]) for e in page.evaluate("() => window.__memoryStates || []")]
+
+
+def _is(chat: str, state: str, held: bool) -> dict[str, Any]:
+    return {"chat": chat, "state": state, "held": held}
+
+
+def _in_order(said: list[tuple[str, str, bool]], *wanted: tuple[str, str, bool]) -> bool:
+    """Whether *wanted* were said in this order (others may come between)."""
+    at = 0
+    for item in wanted:
+        try:
+            at = said.index(item, at) + 1
+        except ValueError:
+            return False
+    return True
 
 
 def _saved(h: Harness, chat: str) -> Any:
@@ -589,4 +630,89 @@ def test_leaving_the_page_drops_the_answer_and_coming_back_reads_it(harness: Har
                     if _word("chat.memory_choice_not_saved", language) in t]
         assert [w["chat"] for w in wire.writes()] == [a]
         assert wire.sends == []
+        assert errors == [], errors
+
+
+@pytest.mark.parametrize("language", LANGS)
+def test_the_state_follows_the_open_chat_and_says_off_only_once_saved(harness: Harness, language: str) -> None:
+    a = _plant_empty_chat("Memory state A")
+    b = _plant_empty_chat("Memory state B")
+    with _chat(harness, language) as (page, wire, errors):
+        minted = _state(page)
+        assert minted["chat"] and minted["state"] == "confirmed-on" and not minted["held"], (
+            f"a chat the page minted, never written: {minted}")
+        _open_listed(page, a)
+        _until(page, lambda: _state(page) == _is(a, "confirmed-on", False), f"A was never read: {_state(page)}")
+        page.locator("#chat-memory-choice").click()
+        _until(page, lambda: len(wire.held_writes) == 1, "the page never wrote A's choice")
+        assert _state(page) == _is(a, "pending", True), _state(page)
+
+        _open_listed(page, b)
+        _until(page, lambda: _state(page) == _is(b, "confirmed-on", False), f"B was never read: {_state(page)}")
+        _open_listed(page, a)
+        _until(page, lambda: _state(page)["chat"] == a, "the state never came back to A")
+        assert _state(page) == _is(a, "pending", True), f"A lost its pending choice: {_state(page)}"
+        assert not [s for s in _said(page) if s[1] == "confirmed-off"], (
+            f"'off' said before the server saved it: {_said(page)}")
+
+        wire.held_writes.pop(0).continue_()
+        _until(page, lambda: _state(page) == _is(a, "confirmed-off", False), f"A's saved choice: {_state(page)}")
+        said = _said(page)
+        assert said[-1] == (a, "confirmed-off", False), said
+        assert all(x != y for x, y in zip(said, said[1:])), f"an event said no change: {said}"
+        assert _in_order(said, (minted["chat"], "confirmed-on", False), (a, "confirmed-on", False),
+                         (a, "pending", True), (b, "confirmed-on", False), (a, "pending", True),
+                         (a, "confirmed-off", False)), said
+        assert _saved(harness, a) is False and _saved(harness, b) is True
+        assert errors == [], errors
+
+
+@pytest.mark.parametrize("language", LANGS)
+def test_the_state_is_unknown_after_a_failed_write_or_read(harness: Harness, language: str) -> None:
+    c = _plant_empty_chat("Memory state unread")
+    with _chat(harness, language) as (page, wire, errors):
+        chat = _state(page)["chat"]
+        assert _state(page) == _is(chat, "confirmed-on", False), _state(page)
+        page.locator("#chat-memory-choice").click()
+        _until(page, lambda: len(wire.held_writes) == 1, "the page never wrote the memory choice")
+        wire.held_writes.pop(0).fulfill(status=503, content_type="application/json",
+                                        body=json.dumps({"ok": False, "error": "unavailable"}))
+        _until(page, lambda: _state(page)["state"] != "pending", "the failed write still pending")
+        # It may have landed: not known, and the first turn still waits.
+        assert _state(page) == _is(chat, "unknown", True), _state(page)
+        assert _said(page)[-1] == (chat, "unknown", True)
+
+        wire.fail_reads = True
+        _open_listed(page, c)
+        _until(page, lambda: ("GET", c) in wire.answered, "C was never read")
+        _stays(page, lambda: _state(page) == _is(c, "unknown", False), 800,
+               lambda: f"a failed read was taken as an answer: {_state(page)}")
+        assert not [s for s in _said(page) if s[0] == c and s[1] != "unknown"], _said(page)
+        assert errors == [], errors
+
+
+@pytest.mark.parametrize("language", LANGS)
+def test_the_chat_menus_answers_are_the_chats_state_too(harness: Harness, language: str) -> None:
+    a = _plant_empty_chat("Memory state menu")
+    with _chat(harness, language) as (page, wire, errors):
+        wire.hold_writes = False
+        _open_listed(page, a)
+        _until(page, lambda: _state(page) == _is(a, "confirmed-on", False), f"A was never read: {_state(page)}")
+        # The dialog is not under test here: the person says yes.
+        page.evaluate("() => { window.kazmaConfirm = () => Promise.resolve(true); }")
+        item = page.locator(f'.session-item[data-session-id="{a}"]')
+
+        def from_menu() -> None:
+            item.hover()
+            item.locator(".session-more").click()
+            page.locator(f'.session-menu[data-menu="{a}"] [data-menu-action="memory"]').click()
+
+        from_menu()
+        _until(page, lambda: _state(page) == _is(a, "confirmed-off", False), f"the menu's 'off': {_state(page)}")
+        assert wire.writes()[-1] == {"method": "PUT", "chat": a, "body": {"remember": False, "forget_past": True}}
+        assert _saved(harness, a) is False
+        from_menu()
+        _until(page, lambda: _state(page) == _is(a, "confirmed-on", False), f"the menu's 'on': {_state(page)}")
+        assert wire.writes()[-1] == {"method": "PUT", "chat": a, "body": {"remember": True}}
+        assert _saved(harness, a) is True
         assert errors == [], errors

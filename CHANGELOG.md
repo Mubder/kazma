@@ -22,9 +22,11 @@
 ## Git with hooks off finds no hook anywhere (2026-12-12)
 
 - When Kazma runs git for a tool with hooks off, the hooks path is now the null device, where no program can plant a hook. Before, it was an empty temporary folder any program could write into, or on Windows a `nul` folder inside the project; a clone outside the owner's space now runs no hook either.
+
 ## A new chat's "Don't remember this chat" waits for the server (2026-12-12)
 
 - Choosing "Don't remember this chat" in a new chat now holds that chat's first message until Kazma has saved the choice, says why, and keeps the draft; a chat opened meanwhile no longer shows the other chat's choice, and a reload reads the choice back.
+- The chat page now keeps one memory state for the open chat, which the chat menu's Memory... also updates: remembered, not remembered, being saved, or not known. A failed read or write leaves it as not known, never as remembered. Other parts of the page read it from `KazmaChat.memoryChoiceState()` and the `kazma:memory-choice` event.
 
 ## Wide tables scroll inside their card on a phone (2026-12-12)
 

@@ -237,6 +237,11 @@
     // where crypto.randomUUID does not exist.
     var id = window.kazmaRandomId ? window.kazmaRandomId() : crypto.randomUUID();
     _unwrittenChatId = id;
+    // The server keeps no mark for a chat it has never seen, and answers
+    // "remembered" for it: what this page files for the chat it mints, so
+    // its memory state stays known after its first message.
+    var st = _memoryChoiceOf(id, true);
+    if (st.remembered === null) st.remembered = true;
     return id;
   }
 
@@ -7993,12 +7998,21 @@
   // chat's choice waits on the server its first turn is held
   // (_memoryChoiceHolds): the turn could reach the memory writer first.
   // The chat menu's Memory... (chatMemory) stays the way to change an
-  // existing chat, with its own confirmation.
+  // existing chat, with its own confirmation; its answers are filed in the
+  // same map (_fileMemoryChoice).
+  //
+  // The open chat's state is offered to the page's other scripts (Codex's
+  // redesign shows it): KazmaChat.memoryChoiceState() returns
+  // {chat, state, held} (_memoryChoiceStateOf), and `document` fires
+  // `kazma:memory-choice` with the same object as its detail whenever the
+  // open chat, its state or its hold changes, and once on each arrival on
+  // the page. The button stays as it is (#chat-memory-choice, data-state).
   var _memoryChoice = null;
   var _memoryChoices = Object.create(null);
   var _memoryChoicesFor = null;
   var _memoryChoiceShown = null;
   var _memoryChoiceLeft = false;
+  var _memoryChoiceSaid = '';
 
   /** *sid*'s choice in the map of the person and space open now. */
   function _memoryChoiceOf(sid, make) {
@@ -8010,10 +8024,77 @@
     }
     if (!sid) return null;
     if (make && !_memoryChoices[sid]) {
+      // `doubt`: a write failed and may have landed all the same, so what
+      // the server holds is not known until it answers again. `recheck`: the
+      // chat menu wrote while this page's own write was out; read again
+      // once that write has answered.
       _memoryChoices[sid] = { remembered: null, want: null, busy: false, failed: false,
-                              unread: false, reading: 0, seq: 0 };
+                              doubt: false, recheck: false, unread: false, reading: 0, seq: 0 };
     }
     return _memoryChoices[sid] || null;
+  }
+
+  /** Chat *sid*'s memory state, for the page's other scripts
+   *  (KazmaChat.memoryChoiceState, the `kazma:memory-choice` event).
+   *  `state`: 'pending' while this page's write is out; 'confirmed-off' or
+   *  'confirmed-on' as the server last answered (a write, a read, or the
+   *  chat menu's Memory...; a chat this page minted is 'confirmed-on', as
+   *  the server answers for a chat it has never seen); 'unknown' before any
+   *  answer, after a failed read, and after a failed write, which may have
+   *  landed. A failed read is never taken as "on". `held`: the chat's first
+   *  turn waits for its choice (_memoryChoiceHolds). */
+  function _memoryChoiceStateOf(sid) {
+    var st = _memoryChoiceOf(sid, false);
+    var state = !st ? (sid && _chatUnwritten(sid) ? 'confirmed-on' : 'unknown')
+      : st.busy ? 'pending'
+      : st.doubt ? 'unknown'
+      : st.remembered === false ? 'confirmed-off'
+      : st.remembered === true ? 'confirmed-on'
+      : 'unknown';
+    return { chat: sid || '', state: state, held: _memoryChoiceOpen(st) };
+  }
+
+  /** Fire `kazma:memory-choice` on `document` when the open chat's state
+   *  differs from the last one fired; its detail is a fresh object. */
+  function _sayMemoryChoice() {
+    var now = _memoryChoiceStateOf(chatSessionId);
+    var said = now.chat + '|' + now.state + '|' + now.held;
+    if (said === _memoryChoiceSaid) return;
+    _memoryChoiceSaid = said;
+    document.dispatchEvent(new CustomEvent('kazma:memory-choice', { detail: now }));
+  }
+
+  /** File what the server answered the chat menu's Memory... about *sid*:
+   *  a read (*written* false) or a saved write (*written* true), asked for
+   *  the person and space *who*; *remembered* null when the write failed
+   *  and may have landed, so the chat is read again. Dropped after leaving
+   *  the page or a change of person or space. Newer than any read still
+   *  out: that read is dropped when it lands. While this page's own write
+   *  for the chat is out, the chat is read again once that write answered. */
+  function _fileMemoryChoice(sid, who, remembered, written) {
+    if (!sid || _memoryChoiceLeft || _sessionLsKey() !== who) return;
+    var st = _memoryChoiceOf(sid, true);
+    if (st.busy) {
+      st.recheck = true;
+      return;
+    }
+    st.seq++;
+    st.reading = 0;
+    if (remembered === null) {
+      st.doubt = true;
+      if (sid === chatSessionId) _memoryChoiceShown = null;
+    } else {
+      st.remembered = remembered;
+      st.unread = false;
+      st.doubt = false;
+      // A saved write is the person's latest choice; a read only settles a
+      // choice it matches.
+      if (written || st.want === remembered) {
+        st.want = null;
+        st.failed = false;
+      }
+    }
+    _paintMemoryChoice();
   }
 
   /** Whether *st* holds a choice the server has not confirmed yet. */
@@ -8028,25 +8109,25 @@
   }
 
   function _paintMemoryChoice() {
-    var btn = _memoryChoice || (_memoryChoice = document.getElementById('chat-memory-choice'));
-    if (!btn) return;
     var sid = chatSessionId;
     // A chat still loading shows a welcome too; it is not an empty chat.
+    var loaded = !!sid && _loadInFlightFor !== sid;
     var empty = !(sid && _loadInFlightFor === sid)
       && !!(messagesEl && messagesEl.querySelector('.chat-welcome'));
     var st = _memoryChoiceOf(sid, false);
-    if (!empty) {
-      _memoryChoiceShown = null;
-    } else if (sid && _memoryChoiceShown !== sid) {
-      // An empty chat on screen again, or after a reload: read what the
-      // server holds (the read chatMemory makes), unless a write for it is
-      // out or this page minted it and has asked nothing about it.
+    if (loaded && _memoryChoiceShown !== sid) {
+      // A chat on screen again, or after a reload, once it has loaded: read
+      // what the server holds (the read chatMemory makes), unless a write
+      // for it is out, or this page minted it and its choice did not fail.
       _memoryChoiceShown = sid;
-      if (!(st && st.busy) && (st || !_chatUnwritten(sid))) {
+      if (!(st && st.busy) && (!_chatUnwritten(sid) || (st && st.failed))) {
         _readMemoryChoice(sid);
         st = _memoryChoiceOf(sid, false);
       }
     }
+    _sayMemoryChoice();
+    var btn = _memoryChoice || (_memoryChoice = document.getElementById('chat-memory-choice'));
+    if (!btn) return;
     var unknown = !!st && st.remembered === null && !!(st.unread || st.reading);
     var state = !st ? 'on' : st.busy ? 'saving' : st.failed ? 'failed'
       : st.remembered === false ? 'off' : unknown ? 'unknown' : 'on';
@@ -8084,12 +8165,16 @@
     if (data && data.ok === true && typeof data.remembered === 'boolean') {
       st.remembered = data.remembered;
       st.unread = false;
+      st.doubt = false;
       // A write that failed on its way may have landed after all.
       if (st.want === data.remembered) {
         st.want = null;
         st.failed = false;
       }
     } else {
+      // Not known now: an earlier answer may be out of date, and a failed
+      // read is never taken as "on".
+      st.remembered = null;
       st.unread = true;
     }
     _paintMemoryChoice();
@@ -8127,10 +8212,18 @@
     st.busy = false;
     if (err) {
       st.failed = true;
+      st.doubt = true; // it may have landed all the same
     } else {
       st.remembered = remember;
       st.want = null;
       st.unread = false;
+      st.doubt = false;
+    }
+    if (st.recheck) {
+      // The chat menu wrote while this write was out: read the chat again
+      // when it is next painted on screen.
+      st.recheck = false;
+      if (sid === chatSessionId) _memoryChoiceShown = null;
     }
     _paintMemoryChoice();
     // Said in the chat that asked; another chat shows it when it is back.
@@ -8157,10 +8250,17 @@
   }
 
   function _watchMemoryChoice() {
+    // The state is kept and said with or without the button: a page that
+    // draws the choice its own way reads it (KazmaChat.memoryChoiceState).
+    if (!messagesEl || messagesEl.__kazmaMemoryChoice) return;
+    messagesEl.__kazmaMemoryChoice = true;
     var btn = document.getElementById('chat-memory-choice');
-    if (!btn || !messagesEl || btn.__kazmaWired) return;
-    btn.__kazmaWired = true;
-    btn.addEventListener('click', _toggleMemoryChoice);
+    if (btn && !btn.__kazmaWired) {
+      btn.__kazmaWired = true;
+      btn.addEventListener('click', _toggleMemoryChoice);
+    }
+    // Each arrival on the page says the state once, even unchanged.
+    _memoryChoiceSaid = '';
     if (typeof MutationObserver === 'function') {
       new MutationObserver(_paintMemoryChoice).observe(messagesEl, { childList: true });
     }
@@ -8178,8 +8278,15 @@
   // this chat" means. The chat itself is never touched.
   async function chatMemory(sessionId) {
     var url = '/api/memory/v2/chats/' + encodeURIComponent(sessionId) + '/memory';
+    // Its answers are the chat's memory state too, filed under the chat
+    // asked about, for the person and space of the page when it asked.
+    var who = _sessionLsKey();
+    var wrote = false;
     try {
       var state = await window.kazmaSave(url);
+      if (state && state.ok !== false && typeof state.remembered === 'boolean') {
+        _fileMemoryChoice(sessionId, who, state.remembered, false);
+      }
       var remembered = !(state && state.remembered === false);
       var ok = await window.kazmaConfirm(remembered ? {
         title: ti('memory_off_title', "Don't remember this chat?"),
@@ -8192,14 +8299,18 @@
         confirmText: ti('memory_on_confirm', 'Remember'),
       });
       if (!ok) return;
+      wrote = true;
       var r = await window.kazmaSave(url, {
         method: 'PUT',
         body: remembered ? { remember: false, forget_past: true } : { remember: true },
       });
       if (!r || !r.ok) throw new Error((r && r.error) || 'failed');
+      _fileMemoryChoice(sessionId, who, !remembered, true);
       KS.toast(remembered ? ti('memory_off_done', "Kazma won't remember this chat")
                           : ti('memory_on_done', 'Kazma remembers this chat again'), 'success', 2500);
     } catch (e) {
+      // A write that failed may have landed: not known until read again.
+      if (wrote) _fileMemoryChoice(sessionId, who, null, true);
       KS.toast(_refusalText(e && e.body, (e && e.message) || ti('memory_setting_failed', 'Memory setting failed')), 'error', 3000);
     }
   }
@@ -10800,6 +10911,11 @@
     },
     /** Whether this chat's first turn waits for its memory choice (voice.js). */
     holdsFirstTurn: _memoryChoiceHolds,
+    /** The open chat's memory state, {chat, state, held}: state is
+     *  'confirmed-off' | 'confirmed-on' | 'pending' | 'unknown', held whether
+     *  its first turn waits (_memoryChoiceStateOf). `document` fires
+     *  `kazma:memory-choice` with the same object on each change. */
+    memoryChoiceState: function () { return _memoryChoiceStateOf(chatSessionId); },
     /** The chat open now (the problem report's "include this chat"). */
     currentSessionId: function () { return chatSessionId || ''; },
     newSession: newSession,
