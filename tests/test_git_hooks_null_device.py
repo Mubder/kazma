@@ -346,6 +346,9 @@ def _sets_hooks_path(node: ast.AST) -> bool:
     if isinstance(node, ast.Tuple) and len(node.elts) == 2:
         first = node.elts[0]
         return isinstance(first, ast.Constant) and first.value == "core.hooksPath"
+    if isinstance(node, ast.JoinedStr) and node.values:
+        first = node.values[0]
+        return isinstance(first, ast.Constant) and str(first.value).startswith("core.hooksPath=")
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value.startswith("core.hooksPath=")
     return False
@@ -353,13 +356,24 @@ def _sets_hooks_path(node: ast.AST) -> bool:
 
 def hooks_path_settings(sources: dict[str, str]) -> list[str]:
     """``file:line`` of each place that sets git's hooks path: an argument,
-    a ``(key, value)`` pair, a ``-c`` word."""
+    a ``(key, value)`` pair, a ``-c`` word, an f-string ``-c`` word."""
     found = []
     for path, source in sources.items():
         for node in ast.walk(ast.parse(source)):
-            if _sets_hooks_path(node):
-                found.append(f"{path}:{node.lineno}")
+            line = getattr(node, "lineno", None)
+            if line is not None and _sets_hooks_path(node):
+                found.append(f"{path}:{line}")
     return sorted(set(found))
+
+
+def _script_sources() -> dict[str, str]:
+    """The operator scripts: they run git on the dev checkout and on the
+    live one (``scripts/deploy_live.py``), so a hooks path of their own is
+    the same hole (13 Dec 2026: ``core.hooksPath={os.devnull}`` there)."""
+    repo = Path(__file__).resolve().parents[1]
+    listed = subprocess.run(["git", "ls-files", "-z", "--", "scripts"], cwd=str(repo), capture_output=True,
+                            text=True, check=True).stdout.split("\0")
+    return {path: (repo / path).read_text(encoding="utf-8") for path in listed if path.endswith(".py")}
 
 
 def test_every_git_a_tool_runs_takes_the_no_hook_settings_or_is_declared() -> None:
@@ -380,9 +394,17 @@ def test_every_declaration_names_a_real_git_start() -> None:
 
 
 def test_only_git_read_sets_a_hooks_path() -> None:
-    found = hooks_path_settings(_sources())
+    sources = {**_sources(), **_script_sources()}
+    assert "scripts/deploy_live.py" in sources, "the scripts are not read"
+    found = hooks_path_settings(sources)
     assert [where.split(":")[0] for where in found] == [_C + "safety/git_read.py"], (
         "set no hooks path of your own: take git_read.no_hook_settings(): " + ", ".join(found))
+
+
+def test_control_a_scripts_f_string_hooks_path_is_found() -> None:
+    """The shape ``scripts/deploy_live.py`` had until 13 Dec 2026."""
+    planted = 'import os\nGIT_PROGRAMS_OFF = ("-c", f"core.hooksPath={os.devnull}")\n'
+    assert hooks_path_settings({"scripts/planted.py": planted}) == ["scripts/planted.py:2"]
 
 
 def test_control_a_git_start_with_no_builder_is_found() -> None:

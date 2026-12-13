@@ -8,6 +8,11 @@
 - Nothing is copied: a forgotten message leaves the other's line and never comes back with it. A personal space, and every space while Spaces is off, shows memory exactly as before.
 - Measured with no model: on LoCoMo the message holding the answer is shown for 834 of 1,536 questions (668 before), and the answer's words are in the block for 382 of 1,517 (322); the block grows from 712 to 868 tokens at the median (95th percentile 870 to 1,055). With LongMemEval's dev chats read as another member's, the answer is in the block for 57 of 129 (45). The speakers set is unchanged, with no line shown as the wrong person's; GroupMemBench unchanged (8 of 28); LongMemEval's own dev blocks are byte for byte the same.
 
+## Deploys run no hook of the live checkout on Windows either (2026-12-13)
+
+- The deploy's own git commands on the live install pointed git's hooks at `nul`, which git on Windows reads as a folder inside the checkout, so a hook placed there could be found at a deploy's pull. They now take Kazma's one no-hook setting: the null device by its full name, with every hook event switched off, including hooks a git configuration names.
+- The check that only one place in Kazma sets git's hooks path now reads the operator scripts too, so a script cannot keep a hooks path of its own.
+
 ## Memory: "I've", "didn't" and "haven't" are no longer words to look for (2026-12-12)
 
 - Listing memories by words ("List the books you've recommended") no longer demands a memory that also says "I've": an English contraction leaves no fragment ("ve", "didn", "haven") among the words looked for, in the list and search tools, the keyword search and where a long memory is cut. Names with an apostrophe ("O'Brien") read as before.
