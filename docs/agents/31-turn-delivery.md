@@ -14,6 +14,7 @@
 **C. Catch-up**
 
 - Resume from journal cursor and gate status on reconnect or refresh. Avoid replaying appended content (`tests/test_delivery_cursor_gap.py`).
+- Leave ended turns out of a socket resume; their record is /messages (`TurnBroker.catch_up`, `tests/test_ws_delivery_v2.py`, `tests/e2e/test_text_follows_its_language.py`).
 
 **D. Transports**
 
