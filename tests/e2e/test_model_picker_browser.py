@@ -215,8 +215,17 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                     const tag = getComputedStyle(btn, '::before');
                     const r = btn.getBoundingClientRect();
                     const height = r.height - parseFloat(tag.top) - parseFloat(tag.bottom);
-                    return r.height >= 44 && r.width >= 44 && height === expected &&
-                        btn.scrollWidth <= btn.clientWidth + 1;
+                    const label = btn.querySelector('[data-memory-label]');
+                    const original = label.textContent;
+                    try {
+                        return r.height >= 44 && r.width >= 44 && height === expected &&
+                            [btn.dataset.on, btn.dataset.off, btn.dataset.saving, btn.dataset.failed].every(text => {
+                                label.textContent = text;
+                                const next = btn.getBoundingClientRect();
+                                return next.width === r.width && next.height === r.height &&
+                                    btn.scrollWidth <= btn.clientWidth + 1;
+                            });
+                    } finally { label.textContent = original; }
                 }"""
                 face = 26 if phone else 28
                 assert choice.evaluate(fits_memory, face), (lang, width)

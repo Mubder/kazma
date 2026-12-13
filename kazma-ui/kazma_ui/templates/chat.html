@@ -213,8 +213,10 @@
                   data-label="{{ t('chat.memory_choice') }}" data-label-set="{{ t('chat.memory_choice_set') }}"
                   data-on="{{ t('nav.memory') }}" data-off="{{ t('chat.memory_off_indicator') }}"
                   data-saving="{{ t('common.saving') }}" data-failed="{{ t('common.retry') }}">
-            <span class="ki" data-icon="brain" aria-hidden="true"></span>
-            <span data-memory-label>{{ t('nav.memory') }}</span>
+            <span>
+              <span class="ki" data-icon="brain" aria-hidden="true"></span>
+              <span data-memory-label>{{ t('nav.memory') }}</span>
+            </span>
           </button>
           <div class="capacity-group" role="group" aria-label="{{ t('chat.read_only_switch') }}">
             <button type="button" id="read-only-switch" class="capacity-pill" aria-pressed="false" title="{{ t('chat.read_only_hint') }}"><span class="ki" data-icon="eye" aria-hidden="true"></span>{{ t('chat.read_only_switch') }}</button>

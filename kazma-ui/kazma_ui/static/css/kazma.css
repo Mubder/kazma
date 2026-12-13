@@ -8955,11 +8955,23 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   align-self: center;
   margin: 0;
   padding: 0;
-  /* Keep adjacent controls in place when the longer saved label appears. */
-  min-inline-size: 8.25em;
   line-height: 1.25;
   color: var(--tone);
   font-weight: 600;
+}
+/* Size the chip to its translated off label, including the icon and gap. */
+#capacity-bar #chat-memory-choice:not([hidden]) { display: inline-grid; }
+#chat-memory-choice > span, #chat-memory-choice::after { grid-area: 1 / 1; }
+#chat-memory-choice > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: inherit;
+}
+#chat-memory-choice::after {
+  content: attr(data-off);
+  visibility: hidden;
+  padding-inline-start: 20px;
 }
 #capacity-bar #chat-memory-choice::before {
   border-radius: 8px;
