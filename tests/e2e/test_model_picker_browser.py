@@ -108,7 +108,10 @@ def test_the_picker_and_this_chats_effort(harness: Harness, lang: str) -> None:
                 "() => (document.querySelector('#model-picker-btn .model-picker-model') || {}).textContent === 'deepseek-flash'",
                 timeout=20000)
             page.evaluate("() => { const w = document.getElementById('setup-wall'); if (w) w.remove(); }")
+            prompt = "Message Kazma…" if lang == "en" else "راسل كاظمه…"
+            field = page.locator("#chat-input")
             first = _state(page)
+            assert field.get_attribute("placeholder") == prompt
             page.locator("#model-picker-btn").click()
             menu = page.locator("#model-picker-menu")
             menu.wait_for(state="visible", timeout=5000)
@@ -120,11 +123,17 @@ def test_the_picker_and_this_chats_effort(harness: Harness, lang: str) -> None:
             page.screenshot(path=str(_SHOTS / f"menu-{lang}.png"))
             page.locator(".model-picker-item[data-ref='qwen:qwen3.7-plus']").click()
             qwen = _state(page)
+            assert field.get_attribute("placeholder") == prompt
+            # The thinking selector now lives in the picker at every width.
+            page.locator("#model-picker-btn").click()
             page.locator("#chat-effort").select_option("off")
+            page.go_back()
+            page.wait_for_function("() => document.activeElement.id === 'model-picker-btn'")
             page.locator(".composer-dock").first.screenshot(path=str(_SHOTS / f"qwen-off-{lang}.png"))
             page.locator("#model-picker-btn").click()
             page.locator(".model-picker-item[data-ref='openai:gpt-5']").click()
             openai = _state(page)
+            assert field.get_attribute("placeholder") == prompt
             page.locator("#model-picker-btn").click()
             page.locator(".model-picker-item[data-ref='qwen:qwen3.7-plus']").click()
             back = _state(page)
@@ -142,3 +151,448 @@ def test_the_picker_and_this_chats_effort(harness: Harness, lang: str) -> None:
     # The chat's own pick is kept, and goes with its next turn.
     assert back["efforts"] == ["default", "off"], back
     assert sent and sent[-1].get("reasoning") == "off" and sent[-1].get("model") == "qwen:qwen3.7-plus", sent
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
+    """One picker per visit across the boundary, including keyboard-sized viewports."""
+    from playwright.sync_api import sync_playwright
+
+    from tests.e2e.test_mobile_tour import FITS, SIZES
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            context = browser.new_context()
+            context.add_cookies([{"name": "kazma-lang", "value": lang, "url": harness.base}])
+            context.add_init_script("localStorage.setItem('kazma.col.chat-details','480')")
+            page = context.new_page()
+            page.set_default_timeout(8000)
+            errors = []
+            reads = []
+            page.on("pageerror", lambda error: errors.append(error.stack or str(error)))
+            page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+            page.route("**/api/account/second-factor?*", lambda route: route.fulfill(json={"ok": True, "on": False}))
+            page.route("**/api/models/saved", lambda route: route.fulfill(json=[]))
+
+            def options(route):
+                reads.append(route.request.url)
+                route.fulfill(json=_OPTIONS)
+
+            page.route("**/api/models/options", options)
+            page.goto(harness.base + "/memory", wait_until="domcontentloaded")
+            page.wait_for_function("() => !!document.querySelector('.sidebar')._x_dataStack")
+            page.evaluate("() => document.querySelector('#setup-wall')?.remove()")
+            open_pages(page)
+            # The Memory visit has its own admin default picker in the shell.
+            assert len(reads) == 1
+            reads.clear()
+            page.locator("a.nav-link[href='/chat']").first.click()
+            _SHOTS.mkdir(parents=True, exist_ok=True)
+            for width, height in SIZES:
+                phone = width <= 820
+                page.set_viewport_size({"width": width, "height": height})
+                host = ".header-left" if phone else "#chat-drop-zone"
+                page.wait_for_function("h => document.querySelector(h + ' .model-picker-model')"
+                                       "?.textContent === 'deepseek-flash'", arg=host)
+                page.evaluate("t => window.syncDocumentColorScheme(t)", theme)
+                page.evaluate("() => document.querySelector('#setup-wall')?.remove()")
+                page.wait_for_function("p => !!document.querySelector('#chat-add-sheet #read-only-switch') === p",
+                                       arg=phone)
+                assert page.locator("#model-selector").count() == 1
+                assert page.locator("#model-picker-btn").count() == 1
+                assert page.locator(host + " #model-picker-btn").is_visible()
+                add = page.locator("#chat-add")
+                assert add.locator(".ki").count() == 1
+                assert add.locator('[data-icon="paperclip"]').is_visible()
+                assert add.bounding_box()["width"] == 44
+                field = page.locator("#chat-input")
+                assert field.get_attribute("placeholder") == ("Message Kazma…" if lang == "en" else "راسل كاظمه…")
+                choice = page.locator("#chat-memory-choice")
+                choice.wait_for()
+                fits_memory = """(btn, expected) => {
+                    const tag = getComputedStyle(btn, '::before');
+                    const r = btn.getBoundingClientRect();
+                    const height = r.height - parseFloat(tag.top) - parseFloat(tag.bottom);
+                    const label = btn.querySelector('[data-memory-label]');
+                    const original = label.textContent;
+                    try {
+                        return r.height >= 44 && r.width >= 44 && height === expected &&
+                            [btn.dataset.on, btn.dataset.off, btn.dataset.saving, btn.dataset.failed].every(text => {
+                                label.textContent = text;
+                                const next = btn.getBoundingClientRect();
+                                return next.width === r.width && next.height === r.height &&
+                                    btn.scrollWidth <= btn.clientWidth + 1;
+                            });
+                    } finally { label.textContent = original; }
+                }"""
+                face = 26 if phone else 28
+                assert choice.evaluate(fits_memory, face), (lang, width)
+                if width in (390, 1280):
+                    thick = page.add_style_tag(content="#chat-memory-choice::before { inset-block: 0 !important }")
+                    assert not choice.evaluate(fits_memory, face)
+                    thick.evaluate("el => el.remove()")
+                if not phone:
+                    compact = """btn => {
+                        const tag = getComputedStyle(btn, '::before');
+                        const r = btn.getBoundingClientRect();
+                        const height = r.height - parseFloat(tag.top) - parseFloat(tag.bottom);
+                        return r.height >= 44 && height > 0 && height <= 28;
+                    }"""
+                    for pill in page.locator("#capacity-bar > .capacity-group .capacity-pill").all():
+                        assert pill.evaluate(compact), (lang, width, pill.inner_text())
+                    thick = page.add_style_tag(content=".capacity-pill::before { inset-block: 0 !important }")
+                    assert not page.locator("#read-only-switch").evaluate(compact)
+                    thick.evaluate("el => el.remove()")
+                for selector in ("#chat-memory-choice", "#capacity-status"):
+                    assert page.locator(selector).count() == 1
+                # Option D keeps one live grid and memory choice across the breakpoint.
+                assert page.locator("#capacity-bar > #chat-memory-choice").count() == 1
+                assert page.locator(".session-metrics #capacity-status").count() == 1
+                assert page.locator(".usage-cell .usage-key").count() == 4
+                for metric in page.locator(".usage-cell").all():
+                    assert metric.is_visible()
+                    assert metric.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                if width == 1280:
+                    reset = page.locator(".capacity-reset").bounding_box()
+                    meters = page.locator(".session-metrics").bounding_box()
+                    assert abs((reset["y"] + reset["height"] / 2)
+                               - (meters["y"] + meters["height"] / 2)) <= 1
+                assert page.locator("#read-only-switch").is_visible() == (not phone)
+                if width in (390, 1280):
+                    # Only the published choice can turn on the indicator. The button
+                    # can be visible, hidden after a first turn, or absent altogether.
+                    indicator = page.locator(".memory-off-indicator")
+                    assert indicator.is_hidden()
+                    page.wait_for_function("() => !!window.KazmaChat?.memoryChoiceState?.().chat")
+                    seen = page.evaluate("""() => {
+                        const choice = document.querySelector('#chat-memory-choice');
+                        const composer = document.querySelector('#chat-input-area');
+                        const badge = composer.querySelector('.memory-off-indicator');
+                        const current = window.KazmaChat.memoryChoiceState();
+                        const hidden = choice.hidden;
+                        const marker = document.createComment('memory choice');
+                        const show = detail => {
+                            document.dispatchEvent(new CustomEvent('kazma:memory-choice', {detail}));
+                            return [composer.dataset.chatMemoryState, composer.hasAttribute('data-memory-held'),
+                                    !!badge.getClientRects().length];
+                        };
+                        const off = {...current, state: 'confirmed-off', held: false};
+                        try {
+                            choice.hidden = false;
+                            const visible = show(off);
+                            choice.hidden = true;
+                            const after = show(off);
+                            choice.replaceWith(marker);
+                            return [visible, after, show(off),
+                                    show({...current, state: 'pending', held: true}),
+                                    show({...current, state: 'unknown', held: true}),
+                                    show({...current, state: 'unknown', held: false}),
+                                    show({...current, state: 'confirmed-on', held: false}),
+                                    show({...off, chat: 'another-chat'})];
+                        } finally {
+                            marker.replaceWith(choice);
+                            choice.hidden = hidden;
+                            show(current);
+                        }
+                    }""")
+                    assert seen == [["confirmed-off", False, False], ["confirmed-off", False, True],
+                                    ["confirmed-off", False, True], ["pending", True, False],
+                                    ["unknown", True, False], ["unknown", False, False],
+                                    ["confirmed-on", False, False], ["confirmed-on", False, False]], seen
+                    assert indicator.is_hidden()
+                assert page.evaluate(FITS), width
+                button = page.locator("#model-picker-btn")
+                if width == 821:
+                    page.screenshot(path=str(_SHOTS / f"edge-{lang}.png"))
+                assert button.is_visible() and button.bounding_box()["width"] >= 44, width
+                assert button.bounding_box()["height"] >= 44
+                assert button.count() == 1
+                button.click()
+                page.locator("#chat-model-sheet").wait_for()
+                assert page.locator(".model-picker-group").count() == 3
+                assert page.locator("#chat-effort").is_visible()
+                if width in (320, 1280):
+                    page.screenshot(path=str(_SHOTS / f"sheet-{width}-{lang}-{theme}.png"))
+                page.go_back()
+                page.wait_for_function("() => document.activeElement.id === 'model-picker-btn'")
+                idle_width = field.bounding_box()["width"]
+                # Single-line drafts and a longer budget must not displace the controls.
+                dock = page.locator(".composer-dock")
+                positions = """dock => [dock, ...dock.querySelectorAll(
+                    '#chat-add, #send-btn, #read-only-switch, [data-cap]'
+                )].filter(el => el.getClientRects().length).map(el => {
+                    const r = el.getBoundingClientRect();
+                    return [Math.round(r.x), Math.round(r.y), Math.round(r.height)];
+                })"""
+                before = dock.evaluate(positions)
+                if width in (390, 1280):
+                    # The empty prompt follows the UI, then typed words set their own direction.
+                    for sample, direction in (("مثال", "rtl"), ("Example", "ltr")):
+                        field.fill(sample)
+                        assert field.evaluate("el => getComputedStyle(el).direction") == direction
+                    field.fill("")
+                    expected = "rtl" if lang == "ar" else "ltr"
+                    assert field.evaluate("el => getComputedStyle(el, '::placeholder').direction") == expected
+                field.fill("١٢٣ Test")
+                if not phone:
+                    assert field.bounding_box()["width"] > idle_width
+                    assert dock.evaluate(positions) == before, (lang, width, "draft")
+                    status = page.locator("#capacity-status")
+                    original = status.text_content()
+                    status.evaluate("el => el.textContent = 'Plan · Long · 10/120'")
+                    assert dock.evaluate(positions) == before, (lang, width, "budget")
+                    # The row itself can fit while a shrinking key disappears behind a value.
+                    readable = """cell => {
+                        const key = cell.querySelector('.usage-key');
+                        const a = key.getBoundingClientRect();
+                        const b = cell.lastElementChild.getBoundingClientRect();
+                        return key.scrollWidth <= key.clientWidth + 1 &&
+                            (a.right <= b.left || b.right <= a.left);
+                    }"""
+                    for cell in page.locator(".usage-cell").all():
+                        assert cell.evaluate(readable), (lang, width, cell.inner_text())
+                    planted = page.add_style_tag(content=".usage-key { width: 1px !important }")
+                    assert not page.locator(".usage-budget").evaluate(readable)
+                    planted.evaluate("el => el.remove()")
+                    status.evaluate("(el, s) => el.textContent = s", original)
+                    read_only = page.locator("#read-only-switch")
+                    read_only.click()
+                    assert dock.evaluate(positions) == before, (lang, width, "read only")
+                    read_only.click()
+                    field.focus()
+                    if width == 1280:
+                        gap = page.add_style_tag(content="#capacity-bar { padding-block: 12px !important }")
+                        assert dock.evaluate(positions) != before
+                        gap.evaluate("el => el.remove()")
+                    field.press("Tab")
+                    page.wait_for_function("() => document.activeElement.id === 'model-picker-btn'")
+                    assert field.input_value() == "١٢٣ Test"
+                    assert button.bounding_box()["width"] >= 44
+                    field.focus()
+                if phone:
+                    page.set_viewport_size({"width": width, "height": max(340, height - 280)})
+                    page.wait_for_function("() => document.querySelector('#send-btn').getBoundingClientRect()"
+                                           ".bottom <= innerHeight")
+                assert page.evaluate(FITS), width
+                field.fill("")
+                field.blur()
+                page.set_viewport_size({"width": width, "height": height})
+                if width == 390:
+                    page.locator("#chat-modes").click()
+                    page.locator("#chat-add-sheet.modes-only .capacity-pill").first.wait_for()
+                    assert page.locator("#attach-btn").is_hidden()
+                    assert page.locator(".chat-mode-options [data-cap]").count() > 0
+                    page.go_back()
+                    page.locator("#chat-add-sheet").wait_for(state="hidden")
+                    page.wait_for_function("() => document.activeElement.id === 'chat-modes'")
+                    page.locator("#chat-add").click()
+                    page.locator("#attach-btn").wait_for()
+                    page.go_back()
+                    page.locator("#chat-add-sheet").wait_for(state="hidden")
+                    page.wait_for_function("() => document.activeElement.id === 'chat-add'")
+                if width in (320, 1280):
+                    page.evaluate("document.documentElement.style.fontSize = '200%'")
+                    assert page.evaluate(FITS)
+                    page.evaluate("document.documentElement.style.removeProperty('font-size')")
+                    page.screenshot(path=str(_SHOTS / f"composer-{width}-{lang}-{theme}.png"))
+            assert len(reads) == 1
+            reads.clear()
+            page.reload(wait_until="domcontentloaded")
+            page.wait_for_function("h => document.querySelector(h + ' .model-picker-model')"
+                                   "?.textContent === 'deepseek-flash'", arg=host)
+            assert len(reads) == 1
+            assert not errors
+        finally:
+            browser.close()
+
+
+def _capacity_page(browser, base: str, lang: str):
+    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    context.add_cookies([{"name": "kazma-lang", "value": lang, "url": base}])
+    page = context.new_page()
+    page.set_default_timeout(6000)
+    page.route("**/api/models/options", lambda r: r.fulfill(json=_OPTIONS))
+    page.route("**/api/models/saved", lambda r: r.fulfill(json=[]))
+    page.route("**/api/voice/voices**", lambda r: r.fulfill(json=[]))
+    page.route("**/api/account/second-factor?*", lambda r: r.fulfill(json={"ok": True, "on": False}))
+    return page
+
+
+def _visit_capacity_page(page, path: str) -> None:
+    open_pages(page)
+    page.locator(f'.nav-links a[href="{path}"]').click()
+    page.wait_for_function("p => location.pathname === p", arg=path)
+    if path == "/chat":
+        page.wait_for_function("() => !!window.KazmaChat?.refreshCapacity && !!document.querySelector('#chat-add')")
+    else:
+        page.wait_for_function("() => document.querySelector('#settings-root')?._x_dataStack?.[0]?.loading === false")
+
+
+def _refresh_with(page, payload: dict) -> None:
+    """Resolve one real refresh with a controlled reply and await its paint."""
+    page.evaluate("""async payload => {
+        const get = window.kazmaGetJson;
+        let calls = 0;
+        window.kazmaGetJson = url => { calls++; return Promise.resolve(payload); };
+        try { window.KazmaChat.refreshCapacity(); }
+        finally { window.kazmaGetJson = get; }
+        if (calls !== 1) throw Error('Expected one capacity read');
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    }""", payload)
+
+
+_METRICS_FIT = """() => {
+  const cells = [...document.querySelectorAll('.session-metrics .usage-cell')];
+  return cells.length === 4 && cells.every(cell => {
+    const box = cell.getBoundingClientRect();
+    const label = cell.querySelector('.usage-key').getBoundingClientRect();
+    const value = cell.lastElementChild;
+    const v = value.getBoundingClientRect();
+    return box.width && v.width && v.height && value.scrollWidth <= value.clientWidth + 1
+        && value.scrollHeight <= value.clientHeight + 1 && cell.scrollWidth <= cell.clientWidth + 1
+        && v.left >= box.left - 1 && v.right <= box.right + 1
+        && v.top >= box.top - 1 && v.bottom <= box.bottom + 1
+        && (v.right <= label.left + 1 || v.left >= label.right - 1);
+  });
+}"""
+_ONE_PICKER = """() => document.querySelectorAll('#model-picker-btn').length === 1"""
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_budget_failure_stays_out_of_the_other_metrics(harness: Harness, lang: str) -> None:
+    """Exercise both sides of the container query, independent of sidebar width."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = _capacity_page(browser, harness.base, lang)
+            page.goto(harness.base + "/settings", wait_until="domcontentloaded")
+            _visit_capacity_page(page, "/chat")
+            page.locator("#chat-memory-choice").wait_for()
+            page.evaluate("document.fonts.ready")
+            budget = page.locator("#capacity-status")
+            from kazma_ui.i18n import t
+
+            reason = t("chat.capacity_unavailable", lang)
+            assert reason
+            dock = page.locator(".composer-chrome")
+            for target in (979, 980):
+                width = page.viewport_size["width"] + target - round(dock.bounding_box()["width"])
+                page.set_viewport_size({"width": width, "height": 900})
+                page.wait_for_function("n => document.querySelector('.composer-chrome').clientWidth === n", arg=target)
+                _refresh_with(page, {"ok": True, "plan_active": True, "long_active": True,
+                                     "preset": "long", "iteration": 10, "max_iterations": 120})
+                reset = page.locator(".capacity-reset").bounding_box()
+                metrics = page.locator(".session-metrics").bounding_box()
+                if target == 979:
+                    assert metrics["y"] >= reset["y"] + reset["height"] - 1
+                else:
+                    assert abs(reset["y"] + reset["height"] / 2 - metrics["y"] - metrics["height"] / 2) <= 1
+                # Force the original long value even after the normal error path moves it out.
+                budget.evaluate("(el, text) => el.textContent = text", reason)
+                assert page.evaluate(_METRICS_FIT), (lang, target)
+            bad = page.add_style_tag(content=".usage-cell > :last-child { flex: 0 0 2000px !important }")
+            assert not page.evaluate(_METRICS_FIT)
+            bad.evaluate("el => el.remove()")
+            assert page.evaluate(_METRICS_FIT)
+            picker = page.locator("#model-picker-btn")
+            picker.evaluate("btn => btn.after(btn.cloneNode(true))")
+            assert not page.evaluate(_ONE_PICKER)
+            picker.last.evaluate("btn => btn.remove()")
+            for width in (390, 820, 821, 1206, 1280):
+                page.set_viewport_size({"width": width, "height": 900})
+                host = ".header-left" if width <= 820 else "#chat-drop-zone"
+                page.locator(host + " #model-picker-btn").wait_for(state="attached")
+                assert page.evaluate(_ONE_PICKER)
+                # Do not compare different frames of the sidebar's width transition.
+                page.wait_for_function("""() => [...document.getAnimations()].every(a =>
+                    a.effect.getTiming().iterations === Infinity || a.playState !== 'running')""")
+                _refresh_with(page, {"ok": True, "max_iterations": 15})
+                send = page.locator("#send-btn")
+                before = send.bounding_box()
+                _refresh_with(page, {"ok": False, "reason": "unavailable"})
+                notice = page.locator("#capacity-notice")
+                assert notice.is_visible() and notice.inner_text() == reason
+                assert budget.inner_text() == {"en": "Unavailable", "ar": "غير متاح"}[lang]
+                assert page.evaluate(_METRICS_FIT), (lang, width)
+                after = send.bounding_box()
+                assert all(abs(before[k] - after[k]) <= 1 for k in ("x", "y")), (lang, width)
+                _refresh_with(page, {"ok": True, "max_iterations": 15})
+                assert notice.is_hidden()
+        finally:
+            browser.close()
+
+_DRAFT_CAPACITY = {
+    "ok": True, "draft": True, "preset": "standard", "mode": "budget",
+    "max_iterations": 15, "recursion_limit": 100, "mission_hard_rounds": 0,
+    "long_active": False, "plan_active": False, "yolo_active": False,
+    "remaining_turns": None, "remaining_seconds": None, "yolo_remaining_seconds": None,
+}
+
+
+def _draft_painted(page, label: str) -> bool:
+    return page.evaluate("""label => {
+        const bar = document.querySelector('#capacity-bar');
+        return document.querySelector('#capacity-status').textContent === label
+            && document.querySelector('#capacity-notice').hidden
+            && !bar.querySelector('[data-cap][aria-pressed=true]')
+            && !document.querySelector('#chat-add-sheet [data-cap][aria-pressed=true]')
+            && !bar.querySelector('.active-mode');
+    }""", label)
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_empty_chat_capacity_round_trip(harness: Harness, lang: str) -> None:
+    """The server supplies the budget. The UI must never infer it from a saved ID."""
+    from playwright.sync_api import sync_playwright
+
+    from kazma_ui.i18n import t
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = _capacity_page(browser, harness.base, lang)
+            page.route("**/api/chat/capacity?*", lambda r: r.fulfill(json=_DRAFT_CAPACITY))
+            page.route("**/api/chat/sessions/*/messages?*", lambda r: r.fulfill(json=[]))
+            label = t("chat.mode_chat", lang) + " · 15"
+            for opening in ("fresh", "return"):
+                if opening == "return":
+                    _visit_capacity_page(page, "/settings")
+                with page.expect_response("**/api/chat/capacity?*"):
+                    if opening == "fresh":
+                        page.goto(harness.base + "/chat", wait_until="domcontentloaded")
+                    else:
+                        _visit_capacity_page(page, "/chat")
+                page.wait_for_function("s => document.querySelector('#capacity-status')?.textContent === s", arg=label)
+                assert _draft_painted(page, label)
+                # Even a locally minted ID cannot turn a failed read into a normal budget.
+                _refresh_with(page, {"ok": False, "reason": "missing_session"})
+                assert page.locator("#capacity-notice").is_visible(), (lang, opening)
+                _refresh_with(page, _DRAFT_CAPACITY)
+                assert _draft_painted(page, label)
+
+            # Hold a read, complete the next one, then release the stale response.
+            stale = {"ok": True, "max_iterations": 77, "plan_active": True}
+            for late in (stale, {"ok": False}):
+                page.evaluate("""async ([late, fresh]) => {
+                    const get = window.kazmaGetJson;
+                    let release;
+                    try {
+                        window.kazmaGetJson = () => new Promise(resolve => { release = resolve; });
+                        window.KazmaChat.refreshCapacity();
+                        window.kazmaGetJson = () => Promise.resolve(fresh);
+                        window.KazmaChat.refreshCapacity();
+                        await Promise.resolve();
+                        release(late);
+                        await Promise.resolve();
+                    } finally { window.kazmaGetJson = get; }
+                }""", [late, _DRAFT_CAPACITY])
+                assert _draft_painted(page, label)
+            # Plant the stale paint through the same renderer. The oracle must reject it.
+            _refresh_with(page, stale)
+            assert not _draft_painted(page, label)
+        finally:
+            browser.close()
