@@ -155,6 +155,43 @@ class TestResumeHandshake:
         assert sock.frames[0]["data"]["gap"] is True
         assert sock.frames[0]["data"]["count"] == 0
 
+    @staticmethod
+    async def _two_turns_and_a_third_running(broker: TurnBroker) -> None:
+        for turn in ("turn-1", "turn-2"):
+            for kind in ("token", "status_update", "done", "turn_complete", "snapshot"):
+                await broker.emit("tEnd", {"type": kind, "data": {"turn_id": turn, "content": turn}})
+        await broker.emit("tEnd", {"type": "status_update", "data": {}})  # between turns: no turn
+        await broker.emit("tEnd", {"type": "token", "data": {"turn_id": "turn-3", "content": "so far"}})
+
+    @pytest.mark.asyncio
+    async def test_handshake_leaves_out_the_turns_that_ended(self) -> None:
+        """A reload whose saved cursor lagged replayed the chat's ended turns
+        over the replies the page had drawn from /messages: the first showed
+        as ended with no answer, or both as still working (CI, 2026-12-13).
+        The running turn and an unnamed frame still replay; ``ended`` says how
+        many frames were left for the page to read from /messages."""
+        broker = get_turn_broker()
+        await self._two_turns_and_a_third_running(broker)
+        sock = _FakeSocket()
+        await _ws_resume_handshake(sock, "tEnd", 3)  # inside turn 1
+        resumed, *replayed = sock.frames
+        assert resumed["data"]["to"] == 12 and resumed["data"]["gap"] is False
+        assert resumed["data"]["ended"] == 7 and resumed["data"]["count"] == 2
+        assert [(f["type"], f["data"].get("turn_id")) for f in replayed] == [
+            ("status_update", None), ("token", "turn-3")]
+
+    @pytest.mark.asyncio
+    async def test_the_old_resume_replays_the_ended_turns(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Negative control (§28): the handshake as it was (every frame after
+        the cursor) hands the page turn 1's and turn 2's frames again."""
+        broker = get_turn_broker()
+        await self._two_turns_and_a_third_running(broker)
+        monkeypatch.setattr(broker, "catch_up", lambda tid, seq: (*broker.resume(tid, seq), 0))
+        sock = _FakeSocket()
+        await _ws_resume_handshake(sock, "tEnd", 3)
+        turns = {f["data"].get("turn_id") for f in sock.frames[1:]}
+        assert {"turn-1", "turn-2"} <= turns
+
     @pytest.mark.asyncio
     async def test_handshake_survives_dead_socket(self) -> None:
         broker = get_turn_broker()

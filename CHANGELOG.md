@@ -2,6 +2,19 @@
 
 **December 2026**
 
+## A reloaded chat no longer redraws replies that already ended (2026-12-13)
+
+**Chat** · Reloading Chat no longer leaves a finished reply stuck as working or empty; the security report also opens twice as fast.
+
+<details>
+<summary>Details</summary>
+
+- Reloading the Chat page while its saved delivery position lagged behind replayed the messages of turns that had already ended over the replies already drawn: a reply could stay "working" for good, or show as no answer. The reconnect now leaves out the messages of ended turns (`TurnBroker.catch_up`), and the page reloads those turns from the chat's saved messages.
+- The security report's check for risky calls read and parsed all of Kazma's own Python files each time; it now skips a file that holds none of the call names, with the same findings (the page took 14.2 s, now 6.3 s).
+- Three tests that failed on a busy CI runner now wait for what they check, or say what they saw when they time out.
+
+</details>
+
 ## Memory in a shared space: a question is shown with the answer another member gave (2026-12-13)
 
 **Memory** · In a shared space, a member's question is now shown with another member's answer, and a follow-up with the message it continues.

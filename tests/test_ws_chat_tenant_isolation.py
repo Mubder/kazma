@@ -28,7 +28,7 @@ def boundary(monkeypatch, tmp_path):
     store = SessionManager(db_path=str(tmp_path / "sessions.db"))
     monkeypatch.setattr(ws_chat, "get_session_manager", lambda: store)
     broker = MagicMock()
-    broker.resume.side_effect = lambda tid, seq: ([], False, seq)
+    broker.catch_up.side_effect = lambda tid, seq: ([], False, seq, 0)
     broker.register_socket.return_value = "registration"
     monkeypatch.setattr(ws_chat, "get_turn_broker", lambda: broker)
     clear = MagicMock()
@@ -78,9 +78,9 @@ def test_two_tenants_keep_context_for_replay_resume_and_cleanup(boundary):
 
     def resume(tid, seq):
         observed.append((get_current_tenant_id(), tid))
-        return [], False, seq
+        return [], False, seq, 0
 
-    broker.resume.side_effect = resume
+    broker.catch_up.side_effect = resume
     with client.websocket_connect("/ws/chat/same-browser-id?last_seq=0", headers=headers("a")) as a:
         assert a.receive_json()["thread_id"] == "thread-a"
         with client.websocket_connect("/ws/chat/same-browser-id?last_seq=0", headers=headers("b")) as b:
