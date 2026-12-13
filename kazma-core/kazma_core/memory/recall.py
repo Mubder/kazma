@@ -3172,12 +3172,13 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
     forgotten is gone from its neighbour's line too. ``metadata["joined"]``
     names the turns joined; the ids they are read by are on the line.
 
-    Not in a shared space (Spaces S1-11): a joined turn may be another
-    member's, and the line showed it as "User:" (the asker's). Each joined
-    part is now made under its own author (``_who``, finding 23), so that
-    reason is gone; joining there changes which lines a group's block holds,
-    and waits for its own measure."""
-    if not hits or _ENTRY_NAMES.get():
+    In a shared space too (2026-12, step 7 of the recall build): a member's
+    follow-up goes on from another member's turn as often as from their own.
+    Each joined part is made under its own author (``_who``, finding 23):
+    another member's under their name, the asker's as "User:". The turns
+    beside are read in the space recall reads (``narrowed_to``), never in
+    another."""
+    if not hits:
         return hits
     from kazma_core.memory.question_shape import is_follow_up
     from kazma_core.memory.tenant_view import narrowed_to
