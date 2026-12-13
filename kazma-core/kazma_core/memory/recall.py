@@ -54,6 +54,7 @@ from kazma_core.memory.episode_text import (
     more_note,
 )
 from kazma_core.memory.limits import (
+    ANSWER_WITHIN_S,
     KEYWORD_HIT_CHARS,
     LIST_LIMIT,
     ORDER_LIMIT,
@@ -3177,12 +3178,16 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
     Each joined part is made under its own author (``_who``, finding 23):
     another member's under their name, the asker's as "User:". The turns
     beside are read in the space recall reads (``narrowed_to``), never in
-    another."""
+    another. There, a member's question is also shown with another member's
+    answer, and an answer with its question (:func:`_answered`): "Where did
+    we put the passports?" -> then: "In the top drawer." A personal space,
+    and any space with Spaces off, joins by the follow-up rule alone."""
     if not hits:
         return hits
     from kazma_core.memory.question_shape import is_follow_up
     from kazma_core.memory.tenant_view import narrowed_to
 
+    shared = _SHOWN_AUTHOR.get() is not None
     only = narrowed_to(tenant_id)
     ids = [h.id for h in hits if h.id]
     marks = ",".join("?" for _ in ids)
@@ -3204,8 +3209,8 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
         for chunk in _or_chunks(wanted):
             spans = " OR ".join("(session_id = ? AND turn_number BETWEEN ? AND ?)" for _ in chunk)
             for r in conn.execute(
-                f"SELECT id, turn_number, user_text, assistant_text, summary_text, metadata_json, session_id "  # nosec B608 - '?' placeholders only
-                f"FROM episodes WHERE ({spans}) AND tier IN ({tiers}) "
+                f"SELECT id, turn_number, user_text, assistant_text, summary_text, metadata_json, session_id, "  # nosec B608 - '?' placeholders only
+                f"created_at FROM episodes WHERE ({spans}) AND tier IN ({tiers}) "
                 "AND (? IS NULL OR tenant_id = ?) ORDER BY turn_number",
                 (*(p for session, turn in chunk for p in (session, turn - 1, turn + _FOLLOWERS_PER_TURN)),
                  *RECALLABLE_TIERS, only, only),
@@ -3218,10 +3223,16 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
             session, turn, user_text = lead
             by_turn = {t: r for t, r in (around.get(session) or {}).items()
                        if turn - 1 <= t <= turn + _FOLLOWERS_PER_TURN}
+            own = by_turn.get(turn)
             before = by_turn.get(turn - 1) if is_follow_up(user_text) else None
+            if before is None and shared and _answered(by_turn.get(turn - 1), own):
+                before = by_turn.get(turn - 1)  # the question this turn answers
             after = []
             for step in range(1, _FOLLOWERS_PER_TURN + 1):
                 row = by_turn.get(turn + step)
+                if row is not None and step == 1 and shared and _answered(own, row):
+                    after.append(row)  # another member's answer to this question
+                    continue
                 if row is None or not is_follow_up(row[2]):
                     break
                 after.append(row)
@@ -3248,6 +3259,30 @@ def _with_neighbours(conn: sqlite3.Connection, hits: list[RecallHit], tenant_id:
         logger.warning("[recall] the turns beside the recalled turns could not be read", exc_info=True)
         _beside_unread()
         return hits
+
+
+def _answered(question: Any, answer: Any) -> bool:
+    """Whether *answer*, the turn after *question* in its chat, is another
+    member's answer to it (2026-12, step 7 of the recall build): the
+    question ends on "?" or "؟" (``question_shape.ends_in_question``), the
+    next turn has words of its own, both turns name their author and the
+    authors differ, and it was said within ``limits.ANSWER_WITHIN_S``. Rows
+    as :func:`_with_neighbours` reads them; a turn with no recorded author
+    answers nothing (who said it is not known)."""
+    from kazma_core.memory.episode_text import read_metadata
+    from kazma_core.memory.question_shape import ends_in_question
+
+    if question is None or answer is None or not ends_in_question(question[2]) or not str(answer[2] or "").strip():
+        return False
+    asker = str(read_metadata(question[5]).get("said_by") or "")
+    replier = str(read_metadata(answer[5]).get("said_by") or "")
+    if not asker or not replier or asker == replier:
+        return False
+    try:
+        gap = float(answer[7]) - float(question[7])
+    except (TypeError, ValueError):
+        return False
+    return 0.0 <= gap <= ANSWER_WITHIN_S
 
 
 def _beside_unread() -> None:

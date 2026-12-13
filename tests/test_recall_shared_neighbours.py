@@ -12,14 +12,24 @@ named in English and in Arabic:
 
 * a follow-up is joined to the turn it goes on from, by the follow-up rule,
   whoever said either: the turn's follow-up after it, and the turn before a
-  follow-up recall found, each part under its own author.
+  follow-up recall found, each part under its own author;
+* a member's question (ending on "?" or "؟") is shown with the next turn
+  when another member said it within five minutes -- its answer -- and an
+  answer recall found with its question: "Where did we put the passports?" /
+  "وين حطينا الجوازات؟", then "In the top drawer of the desk."
 
 The rules, each tested:
 
 * a joined turn is read in the asker's space, never another space's;
 * the outside-text stamp of a joined turn marks the line;
-* nothing is copied: a forgotten turn leaves its neighbour's line;
-* with Spaces off a space reads as one person's, joined as before.
+* nothing is copied: a forgotten turn leaves its neighbour's line, and never
+  comes back through the pairing;
+* with Spaces off a space reads as one person's, joined as before;
+* a personal space's block, and any block with Spaces off, is made as
+  before: the pairing is never asked there.
+
+Gate, with its negative controls: every statement the join runs reads the
+asker's space, and the rows it joins only from the tiers recall reads.
 """
 
 from __future__ import annotations
@@ -50,6 +60,11 @@ GROUPS = {
         follow="and the hotel is booked",
         asked="When does the Salalah trip leave?",
         asked_follow="Is the hotel booked?",
+        question="Where did we put the passports?",
+        reply="In the top drawer of the desk.",
+        asked_question="Where are the passports?",
+        asked_reply="What is in the top drawer?",
+        statement="We put the passports somewhere safe",
     ),
     "ar": SimpleNamespace(
         names={NOURA: "نورة", KHALID: "خالد"},
@@ -57,6 +72,11 @@ GROUPS = {
         follow="خلاص احجز الفندق",
         asked="متى تطلع رحلة صلالة؟",
         asked_follow="هل حجزنا الفندق؟",
+        question="وين حطينا الجوازات؟",
+        reply="في الدرج الفوق حق المكتب.",
+        asked_question="وين الجوازات؟",
+        asked_reply="شنو في الدرج الفوق؟",
+        statement="حطينا الجوازات في مكان آمن",
     ),
 }
 
@@ -259,3 +279,247 @@ def test_with_spaces_off_the_space_is_one_persons_joined_as_before(group, monkey
     shown = str(_line(hits, group.lang.trip).metadata["display"])
     assert f"-> then: User: {group.lang.follow}" in shown, shown
     assert not any(name in block for name in group.name.values()), block
+
+
+# ── A question and its answer ──────────────────────────────────────────────
+
+
+def _pair(group, *, after: float = 60.0, replier: str | None = KHALID, question: str | None = None,
+          space: str = TEAM) -> tuple[str, str]:
+    """Noura's question, then the next turn of the chat (*replier*'s reply),
+    *after* seconds apart. Their ids."""
+    from kazma_core.memory.question_shape import is_follow_up
+
+    assert not is_follow_up(group.lang.reply), "the reply must be joined by the pairing, not as a follow-up"
+    asked = _say(NOURA, "papers", question or group.lang.question, after=after, space=space)
+    return asked, _say(replier, "papers", group.lang.reply, n=2, after=after, space=space)
+
+
+def test_a_members_question_is_shown_with_another_members_answer(group):
+    asked, reply = _pair(group)
+    hits, block = _recall(group.lang.asked_question, NOURA)
+    hit = _line(hits, group.lang.question)
+    assert hit.id == asked and hit.metadata.get("joined") == [reply], hit.metadata
+    shown = str(hit.metadata["display"])
+    assert shown.startswith(f"User: {group.lang.question}"), shown
+    assert f"-> then: {group.name[KHALID]}: {group.lang.reply}" in shown, shown
+    assert f"-> then: {group.name[KHALID]}: {group.lang.reply}" in block
+
+
+def test_an_answer_is_shown_with_the_question_it_answers(group):
+    asked, reply = _pair(group)
+    hits, _block = _recall(group.lang.asked_reply, KHALID)
+    hit = _line(hits, group.lang.reply)
+    assert hit.id == reply and hit.metadata.get("joined") == [asked], hit.metadata
+    shown = str(hit.metadata["display"])
+    assert shown.startswith(f"(before that: {group.name[NOURA]}: {group.lang.question}) User: {group.lang.reply}"), \
+        shown
+
+
+@pytest.mark.parametrize(("after", "joined"), [(300.0, True), (301.0, False)])
+def test_an_answer_is_one_said_within_five_minutes(group, after, joined):
+    """The window is ``limits.ANSWER_WITHIN_S``: 300 seconds after the
+    question is an answer, 301 is not."""
+    _asked, reply = _pair(group, after=after)
+    hits, _block = _recall(group.lang.asked_question, NOURA)
+    assert (_line(hits, group.lang.question).metadata.get("joined") == [reply]) is joined
+
+
+def test_an_answer_is_another_members(group):
+    """Noura going on after her own question is no answer to it; a reply
+    whose author was not recorded answers nothing either. Control: Khalid's
+    reply is (the first test)."""
+    for replier, session in ((NOURA, "own"), (None, "nobody")):
+        _say(NOURA, session, group.lang.question)
+        _say(replier, session, group.lang.reply, n=2)
+    hits, block = _recall(group.lang.asked_question, NOURA)
+    assert all(not h.metadata.get("joined") for h in hits), [h.metadata.get("display") for h in hits]
+    assert group.lang.reply not in block
+
+
+def test_a_turn_that_asks_nothing_has_no_answer(group):
+    """The pairing reads a question by its mark: the same words said, not
+    asked, are shown alone. Control: asked with "?" / "؟" (the first
+    test)."""
+    _pair(group, question=group.lang.statement)
+    hits, block = _recall(group.lang.asked_question, NOURA)
+    assert not _line(hits, group.lang.statement).metadata.get("joined")
+    assert group.lang.reply not in block
+
+
+@pytest.mark.parametrize(("text", "asks"), [
+    ("Where did we put the passports?", True), ("وين حطينا الجوازات؟", True),
+    ("Where did we put the passports?  ", True), ("We put the passports away.", False),
+    ("حطينا الجوازات في الدرج.", False), ("", False), (None, False)])
+def test_a_question_is_read_by_its_mark_in_both_languages(text, asks):
+    from kazma_core.memory.question_shape import ends_in_question
+
+    assert ends_in_question(text) is asks
+
+
+def test_the_answer_is_read_in_the_askers_space(group):
+    """The same chat's next turn in another space is never its answer.
+    Control: the same reply in the asker's own space is (the first test)."""
+    _say(NOURA, "papers", group.lang.question)
+    _say(KHALID, "papers", group.lang.reply, n=2, space=OTHER)
+    hits, block = _recall(group.lang.asked_question, NOURA)
+    assert not _line(hits, group.lang.question).metadata.get("joined")
+    assert group.lang.reply not in block
+
+
+def test_an_answers_outside_stamp_marks_the_questions_line(group):
+    """The answer read outside text: the question's line is marked, as by a
+    joined follow-up (``_mark_outside`` reads the joined ids)."""
+    _asked, reply = _pair(group)
+    meta = json.loads(group.db.execute("SELECT metadata_json FROM episodes WHERE id = ?",
+                                       (reply,)).fetchone()[0] or "{}")
+    with group.db:
+        group.db.execute("UPDATE episodes SET metadata_json = ? WHERE id = ?",
+                         (json.dumps({**meta, "outside": ["web"]}), reply))
+    hits, _block = _recall(group.lang.asked_question, NOURA)
+    hit = _line(hits, group.lang.question)
+    assert hit.metadata.get("joined") == [reply] and hit.metadata.get("outside") is True, hit.metadata
+
+
+def test_a_forgotten_answer_never_comes_back_through_the_pairing(group):
+    """Forgetting is final: once Khalid's answer is forgotten, Noura's
+    question is shown alone and nothing of the answer is in the block; once
+    her question is forgotten, his answer is shown alone. Controls: each was
+    joined before its forget."""
+    from kazma_core.memory.forget import forget_episode
+
+    asked, reply = _pair(group)
+    hits, _block = _recall(group.lang.asked_question, NOURA)
+    assert _line(hits, group.lang.question).metadata.get("joined") == [reply]
+    hits, _block = _recall(group.lang.asked_reply, KHALID)
+    assert _line(hits, group.lang.reply).metadata.get("joined") == [asked]
+    assert forget_episode(reply, tenant_id=TEAM)["ok"]
+    hits, block = _recall(group.lang.asked_question, NOURA)
+    assert not _line(hits, group.lang.question).metadata.get("joined")
+    assert group.lang.reply not in block and "-> then:" not in block, block
+    _say(NOURA, "keys", group.lang.question)
+    other = _say(KHALID, "keys", group.lang.reply, n=2)
+    keys_question = str(group.db.execute("SELECT id FROM episodes WHERE session_id = 'keys' AND turn_number = 1")
+                        .fetchone()[0])
+    assert forget_episode(keys_question, tenant_id=TEAM)["ok"]
+    hits, block = _recall(group.lang.asked_reply, KHALID)
+    hit = next(h for h in hits if h.id == other)
+    assert not hit.metadata.get("joined") and "before that:" not in str(hit.metadata["display"]), hit.metadata
+
+
+def test_with_spaces_off_a_question_has_no_answer_joined(group, monkeypatch):
+    """Spaces not enforced: the space is one person's, so there is no
+    other member to answer; the question is shown as before, alone."""
+    _pair(group)
+    monkeypatch.setattr(scope, "_enforced", False)
+    hits, block = _recall(group.lang.asked_question, NOURA)
+    assert not _line(hits, group.lang.question).metadata.get("joined")
+    assert group.lang.reply not in block
+
+
+def _spied(monkeypatch, verdict: bool) -> list[Any]:
+    """``recall._answered`` replaced by one that answers *verdict* for any
+    two turns, recording each call."""
+    from kazma_core.memory import recall as recall_module
+
+    calls: list[Any] = []
+
+    def spy(question: Any, answer: Any) -> bool:
+        calls.append((question, answer))
+        return verdict
+
+    monkeypatch.setattr(recall_module, "_answered", spy)
+    return calls
+
+
+@pytest.mark.parametrize("where", ["personal", "spaces off"])
+def test_a_personal_space_and_spaces_off_never_ask_the_pairing(group, monkeypatch, where):
+    """A personal space's block, and every block with Spaces off, is made as
+    before: the pairing is never asked, so a block cannot change by it --
+    byte for byte the same whether it would say yes or no. Negative control:
+    the shared space asks it, and its block changes with the answer."""
+    from kazma_core.spaces.scope import OWNER_SPACE_ID
+
+    if where == "personal":
+        space, asker = OWNER_SPACE_ID, OWNER_ACCOUNT_ID
+        _say(OWNER_ACCOUNT_ID, "papers", group.lang.question, space=space)
+        _say(OWNER_ACCOUNT_ID, "papers", group.lang.reply, n=2, space=space)
+    else:
+        space, asker = TEAM, NOURA
+        _pair(group)
+        monkeypatch.setattr(scope, "_enforced", False)
+    blocks = []
+    for verdict in (True, False):
+        calls = _spied(monkeypatch, verdict)
+        _hits, block = _recall(group.lang.asked_question, asker, space=space)
+        assert calls == [], f"the pairing was asked in a {where} space"
+        blocks.append(block)
+    assert blocks[0] == blocks[1]
+
+
+def test_control_the_shared_space_asks_the_pairing(group, monkeypatch):
+    _pair(group)
+    blocks = []
+    for verdict in (True, False):
+        calls = _spied(monkeypatch, verdict)
+        _hits, block = _recall(group.lang.asked_question, NOURA)
+        assert calls, "the shared space's recall did not ask the pairing"
+        blocks.append(block)
+    assert blocks[0] != blocks[1] and group.lang.reply in blocks[0] and group.lang.reply not in blocks[1]
+
+
+# ── Gate: the join reads the asker's space and recallable rows only ─────────
+
+
+def _statements(source: str) -> list[str]:
+    """Each SQL statement *source* runs (``conn.execute``'s first argument),
+    its f-string parts written as ``{}``."""
+    import ast
+    import textwrap
+
+    def flat(node: ast.AST) -> str:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.JoinedStr):
+            return "".join(flat(v) if isinstance(v, ast.Constant) else "{}" for v in node.values)
+        if isinstance(node, ast.BinOp):
+            return flat(node.left) + flat(node.right)
+        return "{}"
+
+    tree = ast.parse(textwrap.dedent(source))
+    return [flat(n.args[0]) for n in ast.walk(tree)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "execute" and n.args]
+
+
+def _unfenced(source: str) -> list[str]:
+    """The statements of *source* that read outside the asker's space, or
+    read rows to join with no tier filter (a forgotten turn's tombstone)."""
+    out = []
+    for sql in _statements(source):
+        if "(? IS NULL OR tenant_id = ?)" not in sql:
+            out.append(f"no space filter: {sql}")
+        if "user_text, assistant_text" in sql and "tier IN" not in sql:
+            out.append(f"joins rows of any tier: {sql}")
+    return out
+
+
+def _join_source() -> str:
+    import inspect
+
+    from kazma_core.memory import recall as recall_module
+
+    return inspect.getsource(recall_module._with_neighbours)
+
+
+def test_every_statement_of_the_join_reads_the_askers_space_and_recallable_rows():
+    source = _join_source()
+    assert len(_statements(source)) >= 2, "the gate reads no statement of the join"
+    assert _unfenced(source) == []
+
+
+@pytest.mark.parametrize("planted", ["AND (? IS NULL OR tenant_id = ?) ORDER BY", "AND tier IN ({tiers}) "])
+def test_control_a_planted_statement_without_its_filter_is_caught(planted):
+    source = _join_source()
+    assert planted in source
+    cut = "ORDER BY" if planted.endswith("ORDER BY") else ""
+    assert _unfenced(source.replace(planted, cut)), f"removing {planted!r} went unseen"
