@@ -61,6 +61,8 @@ def test_an_empty_chat_offers_dont_remember(language: str) -> None:
                 assert choice.inner_text().strip() == TRANSLATIONS["chat.memory_choice"][language]
                 page.mouse.move(5, 5)
                 page.wait_for_timeout(400)
+                dock = page.locator(".composer-dock")
+                geometry = dock.bounding_box()
                 on = page.evaluate(_TONE, "--person-violet")
                 _SHOTS.mkdir(parents=True, exist_ok=True)
                 choice.screenshot(path=str(_SHOTS / f"choice-{language}-on.png"))
@@ -71,6 +73,7 @@ def test_an_empty_chat_offers_dont_remember(language: str) -> None:
                 page.mouse.move(5, 5)
                 page.wait_for_timeout(400)  # the colour's transition
                 off = page.evaluate(_TONE, "--warning")
+                assert dock.bounding_box() == geometry, "The longer memory label displaced the composer"
                 choice.screenshot(path=str(_SHOTS / f"choice-{language}-off.png"))
                 assert on["color"] == on["want"], on
                 assert on["radius"] == "8px" and on["weight"] == "600", on

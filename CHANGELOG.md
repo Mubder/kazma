@@ -1,5 +1,7 @@
 # CHANGELOG
 
+- Chat keeps the composer steady when you type and switch modes. On phones, the conversation title, sender, plan and actions use a more compact layout.
+
 - Switching chat modes or pressing Reset keeps your draft, selection and attached files ready for Send.
 
 ## Compact chat (2026-12-12)

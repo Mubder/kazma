@@ -1018,6 +1018,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "محادثة صوتية مباشرة (قاطع متى شئت)",
         "en": "Live duplex voice (interrupt anytime)",
     },
+    "chat.modes": {"ar": "الأوضاع", "en": "Modes"},
     "chat.cap_toolbar": {
         "ar": "ميزانية الدور والموافقات",
         "en": "Turn budget and HITL",

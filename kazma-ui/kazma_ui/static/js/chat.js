@@ -7687,6 +7687,11 @@
   function renderSessionList() {
     if (_sessionsLeft) return;
     if (!sessionListEl) return;
+    var heading = document.querySelector('.mobile-thread-name');
+    if (heading) {
+      var current = sessions.find(function (s) { return s.session_id === chatSessionId; });
+      heading.textContent = (current && current.title) || heading.dataset.new;
+    }
     // Backend returns sessions sorted newest-first by updated_at. Sort by
     // updated_at descending as belt-and-braces. The active session is NOT
     // pinned to the top: clicking a season must not reorder the list —
@@ -9528,6 +9533,7 @@
   function _buildTurnHeader(turnId) {
     var el = document.createElement('div');
     el.className = 'turn-header';
+    if (messagesEl) el.dataset.agent = messagesEl.getAttribute('data-agent') || '';
     el.setAttribute('data-turn-id', String(turnId || ''));
     el.innerHTML =
       '<span class="turn-header-phase" aria-hidden="true"></span>' +

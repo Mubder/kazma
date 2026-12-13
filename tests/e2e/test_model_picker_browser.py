@@ -231,9 +231,33 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                 page.wait_for_function("() => document.activeElement.id === 'model-picker-btn'")
                 field = page.locator("#chat-input")
                 idle_width = field.bounding_box()["width"]
+                # Single-line drafts and a longer budget must not displace the controls.
+                dock = page.locator(".composer-dock")
+                positions = """dock => [dock, ...dock.querySelectorAll(
+                    '#chat-add, #send-btn, #read-only-switch, [data-cap]'
+                )].filter(el => el.getClientRects().length).map(el => {
+                    const r = el.getBoundingClientRect();
+                    return [Math.round(r.x), Math.round(r.y), Math.round(r.height)];
+                })"""
+                before = dock.evaluate(positions)
                 field.fill("١٢٣ Test")
                 if not phone:
                     assert field.bounding_box()["width"] > idle_width
+                    assert dock.evaluate(positions) == before, (lang, width, "draft")
+                    status = page.locator("#capacity-status")
+                    original = status.text_content()
+                    status.evaluate("el => el.textContent = 'Plan · Long · 10/120'")
+                    assert dock.evaluate(positions) == before, (lang, width, "budget")
+                    status.evaluate("(el, s) => el.textContent = s", original)
+                    read_only = page.locator("#read-only-switch")
+                    read_only.click()
+                    assert dock.evaluate(positions) == before, (lang, width, "read only")
+                    read_only.click()
+                    field.focus()
+                    if width == 1280:
+                        gap = page.add_style_tag(content="#capacity-bar { padding-block: 12px !important }")
+                        assert dock.evaluate(positions) != before
+                        gap.evaluate("el => el.remove()")
                     field.press("Tab")
                     page.wait_for_function("() => document.activeElement.id === 'model-picker-btn'")
                     assert field.input_value() == "١٢٣ Test"
@@ -247,6 +271,17 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                 field.fill("")
                 field.blur()
                 page.set_viewport_size({"width": width, "height": height})
+                if width == 390:
+                    page.locator("#chat-modes").click()
+                    page.locator("#chat-add-sheet.modes-only .capacity-pill").first.wait_for()
+                    assert page.locator("#attach-btn").is_hidden()
+                    assert page.locator(".chat-mode-options [data-cap]").count() > 0
+                    page.go_back()
+                    page.wait_for_function("() => document.activeElement.id === 'chat-modes'")
+                    page.locator("#chat-add").click()
+                    page.locator("#attach-btn").wait_for()
+                    page.go_back()
+                    page.wait_for_function("() => document.activeElement.id === 'chat-add'")
                 if width in (320, 1280):
                     page.evaluate("document.documentElement.style.fontSize = '200%'")
                     assert page.evaluate(FITS)

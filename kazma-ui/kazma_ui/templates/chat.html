@@ -67,7 +67,7 @@
   <!-- ── Chat Main ── -->
   <main class="chat-main">
     <!-- Chat Messages Transcript -->
-    <div id="chat-messages" class="chat-messages">
+    <div id="chat-messages" class="chat-messages" data-agent="{{ t('chat.welcome_title') }}">
       <div class="chat-welcome">
         <div class="welcome-icon"><img src="/static/img/kazma-icon-dark-theme.png" alt="Kazma" class="welcome-logo brand-on-dark"><img src="/static/img/kazma-icon.png" alt="Kazma" class="welcome-logo brand-on-light"></div>
         <h2>{{ t('chat.welcome_title') }}</h2>
@@ -124,6 +124,7 @@
             <option value="">{{ t('chat.loading_models') }}</option>
           </select>
           <div class="model-picker">
+            <bdi class="mobile-thread-name" translate="no" data-new="{{ t('header.new_chat') }}">{{ t('header.new_chat') }}</bdi>
             <button type="button" id="model-picker-btn" data-error="{{ t('chat.models_read_failed') }}" class="model-picker-btn" aria-haspopup="dialog" x-data @click="openOverlay('#chat-model-sheet', $el)"
                     :aria-expanded="overlay === '#chat-model-sheet'" aria-controls="chat-model-sheet" title="{{ t('chat.model_picker') }}">
               <span class="model-picker-provider" translate="no"></span>
@@ -143,7 +144,7 @@
       <div class="input-wrapper" id="chat-drop-zone">
         <button type="button" class="btn-icon" id="chat-add" x-data aria-haspopup="dialog"
                 aria-label="{{ t('chat.add_actions') }}" aria-controls="chat-add-sheet"
-                :aria-expanded="overlay === '#chat-add-sheet'" @click="openOverlay('#chat-add-sheet', $el)">
+                :aria-expanded="overlay === '#chat-add-sheet' &amp;&amp; opener === $el" @click="openOverlay('#chat-add-sheet', $el)">
           <span class="ki" data-icon="plus" aria-hidden="true"></span>
         </button>
         <textarea
@@ -155,6 +156,14 @@
           placeholder="{{ t('chat.type_message') }}"
           spellcheck="true"
         ></textarea>
+        <button type="button" id="chat-modes" class="btn-icon" x-data aria-haspopup="dialog"
+                aria-controls="chat-add-sheet" aria-label="{{ t('chat.modes') }}"
+                :aria-expanded="overlay === '#chat-add-sheet' &amp;&amp; opener === $el"
+                @click="openOverlay('#chat-add-sheet', $el)">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <path d="M5 3v5m0 4v9M12 3v11m0 4v3M19 3v3m0 4v11M2 10h6m1 6h6m1-8h6"/>
+          </svg>
+        </button>
         <button id="send-btn" class="send-btn" title="{{ t('chat.send') }} (Enter / Ctrl+Enter)" aria-label="{{ t('chat.send') }}" type="button">
           <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
             <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
@@ -166,10 +175,11 @@
         {# Through 820 px only switches move into Add. Status, active
            restrictions and usage remain in the visible toolbar. #}
         <div id="capacity-bar" class="capacity-bar" x-data role="toolbar" aria-label="{{ t('chat.cap_toolbar') }}">
-          <section class="chat-sheet" id="chat-add-sheet" x-data x-cloak role="dialog" aria-modal="true"
-                   aria-label="{{ t('chat.add_actions') }}" x-show="overlay === '#chat-add-sheet'">
+          <section class="chat-sheet" id="chat-add-sheet" x-data x-cloak role="dialog"
+                   :class="{ 'modes-only': opener?.id === 'chat-modes' }" aria-modal="true"
+                   aria-labelledby="chat-sheet-heading" x-show="overlay === '#chat-add-sheet'">
             <div class="chat-sheet-title">
-              <strong>{{ t('chat.add_actions') }}</strong>
+              <strong id="chat-sheet-heading"><span x-show="opener?.id !== 'chat-modes'">{{ t('chat.add_actions') }}</span><span x-show="opener?.id === 'chat-modes'">{{ t('chat.modes') }}</span></strong>
               <button type="button" class="btn-icon" @click="closeOverlay()" aria-label="{{ t('common.close') }}">×</button>
             </div>
             <div class="chat-add-actions" @click="if ($event.target.closest('#attach-btn')) closeOverlay()">

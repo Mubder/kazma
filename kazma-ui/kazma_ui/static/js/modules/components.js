@@ -541,7 +541,9 @@ export function kazmaApp() {
             this.$nextTick(() => {
                 if (this.overlay !== selector) return;
                 const frame = document.querySelector(selector);
-                const selected = frame?.querySelector('.model-picker-item.is-on:not(:disabled)');
+                const selected = trigger?.id === 'chat-modes'
+                    ? frame?.querySelector('.chat-mode-options button:not(:disabled)')
+                    : frame?.querySelector('.model-picker-item.is-on:not(:disabled)');
                 if (selected) selected.focus();
                 else frame?.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
             });
