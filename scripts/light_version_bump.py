@@ -26,6 +26,7 @@ import argparse
 import re
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,13 +145,16 @@ def write_version_files(full_version: str) -> None:
 def prepend_changelog(public: str, full: str, level: str) -> None:
     if not CHANGELOG.is_file():
         return
-    from datetime import date
+    body = CHANGELOG.read_text(encoding="utf-8")
+    CHANGELOG.write_text(release_text(body, public, full, level, date.today()), encoding="utf-8")
 
+
+def release_text(body: str, public: str, full: str, level: str, day: date) -> str:
+    """The exact insertion accepted by the changelog gate."""
     entry = (
-        f"## v{public} ({date.today().isoformat()})\n\n"
+        f"## v{public} ({day.isoformat()})\n\n"
         f"- Release **{full}** (level={level}; auto light bump / confirmed)\n\n"
     )
-    body = CHANGELOG.read_text(encoding="utf-8")
     # Insert after first H1 if present, else at top
     if body.startswith("#"):
         lines = body.splitlines(keepends=True)
@@ -165,7 +169,7 @@ def prepend_changelog(public: str, full: str, level: str) -> None:
         new_body = "".join(lines[:insert_at]) + entry + "".join(lines[insert_at:])
     else:
         new_body = entry + body
-    CHANGELOG.write_text(new_body, encoding="utf-8")
+    return new_body
 
 
 def last_public_tag() -> str | None:

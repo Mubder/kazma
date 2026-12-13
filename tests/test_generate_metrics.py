@@ -473,6 +473,24 @@ def test_the_readme_gate_collects_and_fails_when_it_cannot(monkeypatch, tmp_path
     assert "cannot check README's test count" in err and "exited 4" in err
 
 
+def test_pr_collects_but_checks_the_published_numbers_together(monkeypatch, tmp_path):
+    published = _sample()
+    current = _sample(collected=15_000)
+    current["tests"]["files"] += 100
+    current["python"]["total"] += 30_000
+    current["git"]["commits"] += 300
+    monkeypatch.setattr(gm, "collect", lambda runtime_tests: current)
+    monkeypatch.setattr(gm, "METRICS_FILE", tmp_path / "METRICS.md")
+    monkeypatch.setattr(gm, "README_FILE", tmp_path / "README.md")
+    gm.METRICS_FILE.write_text(gm.render(published), encoding="utf-8")
+    gm.README_FILE.write_text(_readme(), encoding="utf-8")
+    assert gm.main(["--check-readme"]) == 0
+    for broken in (_readme(tests="11,377"), _readme(badge="2"), _readme().splitlines()[1],
+                   _readme().replace("405K", "123K"), _readme().replace("40K JS", "wrong")):
+        gm.README_FILE.write_text(broken, encoding="utf-8")
+        assert gm.main(["--check-readme"]) == 1
+
+
 def test_the_collection_leaves_the_browser_tests_out(monkeypatch):
     """The count is what the main suite runs, measured the same everywhere:
     CI's test job has no Playwright and cannot collect tests/e2e, so counting
@@ -487,3 +505,55 @@ def test_the_collection_leaves_the_browser_tests_out(monkeypatch):
     assert gm.count_collected_tests() == (11_471, "")
     assert f"--ignore={gm.E2E_DIR}" in seen[0]
     assert (REPO / gm.E2E_DIR).is_dir(), "the excluded folder must exist"
+
+
+def test_refresh_and_daily_verification_use_one_snapshot(tmp_path, monkeypatch, capsys):
+    from scripts import refresh_repository as refresh
+
+    generator = refresh.metrics
+    monkeypatch.setattr(refresh, "ROOT", tmp_path)
+    monkeypatch.setattr(generator, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(generator, "README_FILE", tmp_path / "README.md")
+    monkeypatch.setattr(generator, "METRICS_FILE", tmp_path / "METRICS.md")
+    monkeypatch.setattr(generator, "collect", lambda runtime_tests: _sample())
+    refresh.git("init", "-q")
+    fragment = tmp_path / "changelog.d" / "entry.md"
+    fragment.parent.mkdir()
+    fragment.write_text("## Title (2026-12-13)\n\n**Chat** · Summary.\n\nDetails.\n", encoding="utf-8")
+    log = tmp_path / "CHANGELOG.md"
+    log.write_text("# CHANGELOG\n\n", encoding="utf-8")
+    generator.README_FILE.write_text(_readme(tests="1"), encoding="utf-8")
+    source = tmp_path / "conftest.py"
+    source.write_text("", encoding="utf-8")
+
+    def commit():
+        refresh.git("add", "-A")
+        refresh.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+                    "commit", "-qm", "fixture")
+
+    commit()
+    untracked = fragment.with_name("untouched.md")
+    untracked.write_text("draft", encoding="utf-8")
+    fresh = tmp_path / "fresh.md"
+    fresh.write_text(generator.render(_sample()), encoding="utf-8")
+    verify = ["--verify", str(fresh)]
+    assert refresh.main(verify) == 1
+    assert "fragments" in capsys.readouterr().err
+    assert refresh.main([]) == 0
+    assert not fragment.exists() and untracked.read_text(encoding="utf-8") == "draft"
+    assert log.read_text(encoding="utf-8").count("## Title") == 1
+    assert "11,376 tests" in generator.README_FILE.read_text(encoding="utf-8")
+    assert generator.METRICS_FILE.read_text(encoding="utf-8") == fresh.read_text(encoding="utf-8")
+    untracked.unlink()
+    commit()
+    assert refresh.main(verify) == 0
+    source.write_text("# new inputs\n", encoding="utf-8")
+    assert refresh.main(verify) == 1
+    assert "python scripts/refresh_repository.py" in capsys.readouterr().err
+    source.write_text("", encoding="utf-8")
+    fresh.write_text(generator.render(_sample(collected=15_000)), encoding="utf-8")
+    assert refresh.main(verify) == 1
+    assert "pytest collects" in capsys.readouterr().err
+    generator.README_FILE.write_text(_readme(tests="1"), encoding="utf-8")
+    assert refresh.main(verify) == 1
+    assert "disagrees" in capsys.readouterr().err
