@@ -82,7 +82,7 @@ __all__ = [
 #: The wrangler release this setup was tested with: the one the Worker's
 #: package.json and package-lock.json name (tests/test_watch_setup.py holds
 #: the three equal).
-WRANGLER_VERSION = "4.158.0"
+WRANGLER_VERSION = "4.172.1"
 #: The Worker's npm files the work folder installs from.
 _NPM_FILES = ("package.json", "package-lock.json")
 #: Kazma's vault name for the watch's pairing token (install-scoped: the CLI
