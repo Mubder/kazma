@@ -445,6 +445,14 @@ def test_budget_failure_stays_out_of_the_other_metrics(harness: Harness, lang: s
                 width = page.viewport_size["width"] + target - round(dock.bounding_box()["width"])
                 page.set_viewport_size({"width": width, "height": 900})
                 page.wait_for_function("n => document.querySelector('.composer-chrome').clientWidth === n", arg=target)
+                _refresh_with(page, {"ok": True, "plan_active": True, "long_active": True,
+                                     "preset": "long", "iteration": 10, "max_iterations": 120})
+                reset = page.locator(".capacity-reset").bounding_box()
+                metrics = page.locator(".session-metrics").bounding_box()
+                if target == 979:
+                    assert metrics["y"] >= reset["y"] + reset["height"] - 1
+                else:
+                    assert abs(reset["y"] + reset["height"] / 2 - metrics["y"] - metrics["height"] / 2) <= 1
                 # Force the original long value even after the normal error path moves it out.
                 budget.evaluate("(el, text) => el.textContent = text", reason)
                 assert page.evaluate(_METRICS_FIT), (lang, target)

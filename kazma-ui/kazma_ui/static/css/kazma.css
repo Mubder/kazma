@@ -9017,7 +9017,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   /* Reserve room for the normal Plan + Long count in both scripts.
      Values beyond that still shrink and wrap within their own track. */
   grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
-  flex: 0 0 336px;
+  flex: 0 0 332px;
   gap: 3px 8px;
   align-items: center;
   margin-inline-start: auto;
@@ -9083,6 +9083,9 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 #active-modes { display: none; }
 .chat-offline { color: var(--warning); font-size: .8rem; }
 /* Keep room for the new-chat memory choice without forcing usage to wrap. */
+@container (min-width: 980px) {
+  .is-chat #capacity-bar:has(> #chat-memory-choice:not([hidden])) { padding-inline: 8px; }
+}
 .is-chat #capacity-bar:has(> #chat-memory-choice:not([hidden])) { --chip-gap: 3px; }
 #capacity-bar:has(> #chat-memory-choice:not([hidden])) > .capacity-group .capacity-pill {
   gap: 4px;
