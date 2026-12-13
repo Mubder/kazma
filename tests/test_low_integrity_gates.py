@@ -499,7 +499,7 @@ def test_the_hook_events_are_one_list():
     """The install guard's shell children and Kazma's hardened git switch off
     the same events (2 Dec 2026: both branches had written the list)."""
     found = hook_event_lists({rel: text for rel, text in _sources().items() if rel != _HOOK_LIST_HOME})
-    assert found == [], "take the events from git_read.HOOK_EVENTS (hook_events_off): " + ", ".join(found)
+    assert found == [], "take the events from git_read.HOOK_EVENTS (no_hook_settings): " + ", ".join(found)
     assert hook_event_lists({_HOOK_LIST_HOME: (REPO / _HOOK_LIST_HOME).read_text(encoding="utf-8")})
 
 

@@ -19,6 +19,9 @@
 ## A step cut part-way says how to check it (2026-12-12)
 
 - When a restart cuts a long task's step, or a chat is deleted while an approved call is running, Kazma now names the step and says how to check whether it happened (the file, the message, the command), in English and Arabic.
+## Git with hooks off finds no hook anywhere (2026-12-12)
+
+- When Kazma runs git for a tool with hooks off, the hooks path is now the null device, where no program can plant a hook. Before, it was an empty temporary folder any program could write into, or on Windows a `nul` folder inside the project; a clone outside the owner's space now runs no hook either.
 
 ## Wide tables scroll inside their card on a phone (2026-12-12)
 

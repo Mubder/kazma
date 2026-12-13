@@ -726,12 +726,11 @@ print("PLANTED")
 
 @WINDOWS
 def test_route_b_a_hook_the_repository_config_names_is_refused_and_switched_off(repo_in_low_workspace,
-                                                                               monkeypatch):
+                                                                               monkeypatch, tmp_path):
     """git 2.5x runs a hook a configuration names (``hook.<name>.command`` on
     its ``hook.<name>.event``) past an empty ``core.hooksPath`` and
     ``--no-verify``: a Low child could plant one in ``.git/config`` for the
     admin's next commit (found 2 Dec 2026, after the review)."""
-    from kazma_core.safety.git_read import no_hooks_dir
     from kazma_core.security import git_auth
     from kazma_core.security.child_env import tool_child_env
     from kazma_skills.native.git_github_manager.tools import git_commit
@@ -764,8 +763,10 @@ print("PLANTED")
     # leave such a hook running, where this git has them.
     names_hooks = "planted" in subprocess.run(["git", "hook", "list", "post-commit"], cwd=str(workspace),
                                               capture_output=True, text=True).stdout
+    empty = tmp_path / "no-hooks"
+    empty.mkdir()
     old = dict(tool_child_env(), GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath",
-               GIT_CONFIG_VALUE_0=no_hooks_dir())
+               GIT_CONFIG_VALUE_0=str(empty))
     (workspace / "c.txt").write_text("c\n", encoding="utf-8")
     subprocess.run(["git", "add", "c.txt"], cwd=str(workspace), env=env, capture_output=True, check=True)
     assert not mark.exists()
