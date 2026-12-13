@@ -545,16 +545,24 @@ def test_negative_control_the_gate_sees_a_lone_word_on_the_approval_path():
 
 _KEY = re.compile(r"^(gateway\.(hitl|press|admin_hint)|chat|runs)\.[a-z0-9_.]+$")
 _WORDING = ("say_key", "word", "count", "t", "t_plural", "install_word")
+#: Helpers that word one catalog family themselves, by the family's head: a
+#: gate's fate whose chat went away (``runs.text.gate_fate_word``, the one
+#: wording of every reader of a fate, 2026-12).
+_FAMILY_WORDERS = {"gate_fate_word": "runs.gate_fate."}
 
 
 def _keys_named(source: str) -> tuple[set[str], set[str]]:
     """(keys, key prefixes) *source* passes to a wording helper: a plain key,
-    or an f-string's constant head (``f"runs.gate_fate.{fate}"``)."""
+    or an f-string's constant head (``f"runs.gate_fate.{fate}"``), or the
+    family a helper of one family words (:data:`_FAMILY_WORDERS`)."""
     keys, heads = set(), set()
     for node in ast.walk(ast.parse(source)):
         if not (isinstance(node, ast.Call) and node.args):
             continue
         name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+        if name in _FAMILY_WORDERS:
+            heads.add(_FAMILY_WORDERS[name])
+            continue
         if name not in _WORDING:
             continue
         for arg in node.args[:2]:

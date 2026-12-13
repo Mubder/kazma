@@ -351,8 +351,9 @@ location rule, migration exporter, importer) — the bundle silently left
   entry in `INSTALL_CODE_ENTRIES`; the graph's `user_text`; each with a
   planted negative control, and the check turned off as the control that the
   live edit goes through; the walk-up, pytest-run and python-writer gates
-  likewise). A `shell_exec` child runs git with no hooks (`core.hooksPath`
-  at the null device, and every event of `git_read.HOOK_EVENTS` off with
+  likewise). A `shell_exec` child runs git with no hooks
+  (`git_read.no_hook_settings`: `core.hooksPath` at the null device by its
+  absolute name, and every event of `git_read.HOOK_EVENTS` off with
   `hook.<event>.enabled`, which also stops a hook the repository's
   configuration names; the card names no hook file, since none runs -- an
   LFS repository's `pre-push` upload included, which `git lfs push` does by
@@ -398,10 +399,25 @@ location rule, migration exporter, importer) — the bundle silently left
   config names a program (`MEMBER_REFUSED_SETTINGS`, now with ssh commands,
   credential helpers, upload/receive-pack and alternate refs commands, and a
   hook the config names, `hook.<name>.command`). No hook runs there: the
-  empty hooks folder, `--no-verify`, and every event of
+  null device as the hooks path, `--no-verify`, and every event of
   `git_read.HOOK_EVENTS` off (`hook.<event>.enabled=false`,
   `git_read.no_hook_settings`): git 2.5x runs a config-named hook past the
   first two. The gate holds `HOOK_EVENTS` to git's own githooks(5).
+  Every git Kazma runs for a tool with no hook (a read, a git tool's
+  command of a member or at Low, a clone outside the owner's space, a shell
+  child) takes `git_read.no_hook_settings`, the one copy; only `git_read`
+  sets a hooks path. The hooks path is `git_read.NO_HOOKS_PATH`, the null
+  device by its absolute name (`\\.\nul` on Windows): until 12 Dec 2026 an
+  empty folder in the system temp folder, which any program of the account
+  could find by name and plant a hook in, and for a shell child
+  `os.devnull`, which on Windows is `nul`, a folder of the work tree to git
+  (it found a hook planted there through `\\?\`). The owner's own git tool
+  commands and clones keep their hooks (the repository's are the owner's: a
+  secret-scanning pre-commit, an LFS pre-push). Gate
+  `tests/test_git_hooks_null_device.py`: every git start in the product
+  takes a builder that carries the setting, or is declared (Kazma's own
+  install; a `git config` or `git init` that runs no hook), with a planted
+  hook as the behaviour and planted controls.
   `install_python_packages` (Kazma's own venv) runs from the system's temp
   with `--no-config` / `--isolated`. Gate `tests/test_low_integrity_gates.py`
   reads every process start in the product and requires a runner whose start

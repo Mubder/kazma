@@ -33,12 +33,45 @@ from kazma_core.documents.arabic import fold_for_search
 
 __all__ = ["PREFIX_LEAVES", "any_word_match", "asked_forms", "closed_word", "closed_words_apart", "content_terms",
            "coverage", "mentions", "normalised_once", "normalised_word", "search_terms", "without_prefix",
-           "word_term"]
+           "text_words", "word_term"]
 
 #: A word: letters and digits, hyphen-joined ("wi-fi", "zx4-91q") -- an
 #: underscore separates, as it does in the full-text index, so a slug like
 #: "platform_team" is the words "platform" and "team".
 _TOKEN = re.compile(r"[^\W_]+(?:-[^\W_]+)*", re.UNICODE)
+#: An English contraction, written apart before a text is split (2026-12):
+#: its ending after a letter and an apostrophe -- straight, curly or the
+#: modifier letter -- comes off ("I've", "you're", "we'll", "she'd", "I'm",
+#: "Sara's"), and "n't" is "not" beside its word ("didn't" is "did not";
+#: "can't", "won't", "shan't", "ain't" their verb's). The token rule splits
+#: at the apostrophe, so "List every flight number I've given you." asked
+#: for "ve", and "didn", "don", "haven" were a question's words (an outside
+#: review). Never in the token rule itself: an earlier fix joined a word
+#: across its apostrophe there -- "O'Brien" one word, two in the keyword
+#: index -- and a locked row fell and the question bounds broke.
+_CLITIC = re.compile(r"(?<=[A-Za-z])['’ʼ](?:ve|re|ll|d|m|s)\b", re.IGNORECASE)
+_NOT = re.compile(r"\b([A-Za-z]+?)n['’ʼ]t\b", re.IGNORECASE)
+_NOT_VERBS = MappingProxyType({"ca": "can", "wo": "will", "sha": "shall", "ai": "is"})
+
+
+def _not_apart(m: re.Match[str]) -> str:
+    stem = m.group(1)
+    return f"{_NOT_VERBS.get(stem.lower(), stem)} not"
+
+
+def text_words(text: str) -> list[str]:
+    """The words of *text* by the token rule (:data:`_TOKEN`), an English
+    contraction written apart first (:data:`_CLITIC`, :data:`_NOT`): "I've
+    read" is "I", "read"; "didn't" is "did", "not". The one split of a text
+    into words -- the keyword index's words, the words a long memory is cut
+    around, the list tools' asked words (``word_search``) and an event's
+    forms -- but for :func:`content_terms`, recall's evidence share, which
+    keeps the token rule as it was (see there;
+    ``tests/test_memory_contractions.py`` finds every other). A text with no
+    apostrophe reads exactly as the token rule reads it, at its cost."""
+    if "'" in text or "’" in text or "ʼ" in text:
+        text = _CLITIC.sub("", _NOT.sub(_not_apart, text))
+    return _TOKEN.findall(text)
 
 _EN_STOPWORDS = frozenset(
     """a an the and or but if then so of to in on at by for from with about as into over under
@@ -173,6 +206,14 @@ def content_terms(text: str, *, digits: bool = False) -> list[str]:
 def _content_terms(text: str, digits: bool) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
+    # The token rule as it was, a contraction's fragment and all (declared in
+    # ``tests/test_memory_contractions.py``): these words are recall's
+    # evidence share (``coverage``), and without the fragment the scale
+    # lock's list questions each showed one more weak line ("...books
+    # you've recommended": a turn holding only "book"; "List everything I've
+    # told you...": one holding only "list"), precision 0.4384 -> 0.4378.
+    # The fragment raised the bar it should not; lowering it is a measured
+    # change of its own (2026-12-12), never a side effect of this split.
     for raw in _TOKEN.findall(fold_for_search(text or "")):
         if raw in _EN_STOPWORDS or raw in _AR_STOPWORDS:
             continue
@@ -210,7 +251,7 @@ def search_terms(text: str, *, asked: str = "", names: Collection[str] = ()) -> 
     forms = _asked_forms(asked, frozenset(names)) if asked else {}
     spelled: list[str] = []
     then_forms: list[str] = []
-    for raw in _TOKEN.findall((text or "").lower()):
+    for raw in text_words((text or "").lower()):
         folded = fold_for_search(raw)
         if folded in _EN_STOPWORDS or folded in _AR_STOPWORDS:
             continue
@@ -241,7 +282,7 @@ def any_word_match(text: str, *, together: bool = True) -> str:
     "grok_admin" too, the named id first (the things search, 2026-10-03)."""
     words: list[str] = []
     for piece in (text or "").split():
-        joined = _TOKEN.findall(piece.lower())
+        joined = text_words(piece.lower())
         if together and "_" in piece and len(joined) > 1:
             words.append(" ".join(joined))
         else:
@@ -354,7 +395,7 @@ def word_spans(text: str, terms: frozenset[str],
     for m in re.finditer(r"\S+", text):
         chunk = m.group()
         folded = chunk.casefold() if chunk.isascii() else fold_for_search(chunk)
-        for token in _TOKEN.findall(folded):
+        for token in text_words(folded):
             if token in _EN_STOPWORDS or token in _AR_STOPWORDS:
                 continue
             term = word_term(token, terms)
@@ -589,7 +630,7 @@ def _asked_forms(question: str, names: frozenset[str] = frozenset()) -> Mapping[
 
     name_terms = frozenset(term for name in names for term in content_terms(name))
     out: dict[str, frozenset[str]] = {}
-    for written in _TOKEN.findall(unmarked(question or "")):
+    for written in text_words(unmarked(question or "")):
         for term in content_terms(written):
             if term.isascii():
                 continue

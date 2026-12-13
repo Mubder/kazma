@@ -473,6 +473,20 @@ def _asks_for_all(text: str) -> bool:
     return asks_for_all(text)
 
 
+def _asks_order(text: str) -> tuple[bool, bool]:
+    """A question about events' order, read by both readers of an order."""
+    from kazma_core.memory.question_shape import asks_about_time, asks_order_or_span
+
+    return asks_order_or_span(text), asks_about_time(text)
+
+
+def _asked_word_count(text: str) -> int:
+    """How many words a list tool asks for (``word_search.Asked``)."""
+    from kazma_core.memory.word_search import Asked
+
+    return len(Asked.of(text).terms)
+
+
 def _asks_how_many(text: str) -> bool:
     from kazma_core.memory.question_shape import asks_how_many
 
@@ -912,8 +926,19 @@ PAIRS: list[Pair] = [
          "List the plans", "عطني قائمة الخطط", _asks_for_all, True),
     Pair("not_asks_for_all", (M + "memory/question_shape.py",),
          "I run daily", "أركض كل يوم", _asks_for_all, False),
+    Pair("every_time_is_a_list", (M + "memory/question_shape.py",),
+         "What did I order every time?", "شنو طلبت كل مرة؟", _asks_for_all, True),
+    Pair("first_of_all_is_no_list", (M + "memory/question_shape.py",),
+         "First of all, what car do I drive?", "قبل كل شي، شنو سيارتي؟", _asks_for_all, False),
     Pair("asks_for_all", (M + "memory/question_shape.py",),
          "How many times did I go to the gym?", "كم مرة رحت النادي؟", _asks_for_all, True),
+    Pair("asks_the_order_of", (M + "memory/question_shape.py",),
+         "What is the order of my trips to Rome and Paris?", "شنو ترتيب رحلاتي لروما وباريس؟", _asks_order,
+         (True, True)),
+    Pair("the_order_of_a_plan_is_none", (M + "memory/question_shape.py",),
+         "What is the order of the day?", "شنو ترتيب اليوم؟", _asks_order, (False, False)),
+    Pair("a_contraction_is_no_asked_word", (M + "memory/word_search.py", M + "memory/query_terms.py"),
+         "What books haven't I read?", "شنو الكتب اللي ما قريتها؟", _asked_word_count, 2),
     Pair("asks_how_many", (M + "memory/question_shape.py",),
          "How many recipes have I tried?", "كم وصفة جربت؟", _asks_how_many, True),
     Pair("asks_for_a_total", (M + "memory/question_shape.py",),

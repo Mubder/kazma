@@ -214,14 +214,14 @@ class Asked:
         """*whole*: a word is found as a whole word (a list that answers
         with any of the words), else from its start (a list that wants all).
         *words*: the most words that are looked for."""
-        from kazma_core.memory.query_terms import _TOKEN, content_terms
+        from kazma_core.memory.query_terms import content_terms, text_words
 
         terms: list[str] = []
         read: list[_Word] = []
         together: list[tuple[int, ...]] = []
         for piece in (query or "").split():
             here: list[int] = []
-            for written in _TOKEN.findall(unmarked(piece)):
+            for written in text_words(unmarked(piece)):
                 for term in content_terms(written):
                     term = term[:_WORD_CHARS]
                     if term not in terms:
