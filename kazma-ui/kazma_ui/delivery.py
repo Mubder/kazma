@@ -90,10 +90,10 @@ REPLAY_SKIP_TYPES = frozenset({"capacity", "steer", "error", "user_message", "th
 
 #: Frames that end a turn. Once one is journaled, the turn's record is its
 #: stored reply (``/messages``), not its frames (``TurnBroker.catch_up``).
-TURN_END_TYPES = frozenset({"done", "turn_complete"})
+_TURN_END_TYPES = frozenset({"done", "turn_complete"})
 
 
-def frame_turn_id(frame: dict[str, Any]) -> str:
+def _frame_turn_id(frame: dict[str, Any]) -> str:
     """The turn a journaled frame names (``data.turn_id``, else its own), or ''."""
     data = frame.get("data") if isinstance(frame, dict) else None
     named = data.get("turn_id") if isinstance(data, dict) else None
@@ -254,10 +254,10 @@ class TurnJournal:
             return [frame for frame in bucket if frame["seq"] > after], False
 
     def ended_turns(self, thread_id: str) -> frozenset[str]:
-        """The turns of *thread_id* whose end (``TURN_END_TYPES``) is journaled."""
+        """The turns of *thread_id* whose end (``_TURN_END_TYPES``) is journaled."""
         with self._lock:
             bucket = self._events.get(thread_id or "") or ()
-            ended = {frame_turn_id(f) for f in bucket if f.get("type") in TURN_END_TYPES}
+            ended = {_frame_turn_id(f) for f in bucket if f.get("type") in _TURN_END_TYPES}
         ended.discard("")
         return frozenset(ended)
 
@@ -583,7 +583,7 @@ class TurnBroker:
         if not frames:
             return frames, gap, head, 0
         ended = self._journal.ended_turns(thread_id)
-        kept = [frame for frame in frames if frame_turn_id(frame) not in ended]
+        kept = [frame for frame in frames if _frame_turn_id(frame) not in ended]
         return kept, gap, head, len(frames) - len(kept)
 
     # ── Live subscriber queues (SSE attach, plan P2) ─────────────
