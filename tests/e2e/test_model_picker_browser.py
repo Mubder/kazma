@@ -478,3 +478,75 @@ def test_budget_failure_stays_out_of_the_other_metrics(harness: Harness, lang: s
                 assert notice.is_hidden()
         finally:
             browser.close()
+
+_DRAFT_CAPACITY = {
+    "ok": True, "draft": True, "preset": "standard", "mode": "budget",
+    "max_iterations": 15, "recursion_limit": 100, "mission_hard_rounds": 0,
+    "long_active": False, "plan_active": False, "yolo_active": False,
+    "remaining_turns": None, "remaining_seconds": None, "yolo_remaining_seconds": None,
+}
+
+
+def _draft_painted(page, label: str) -> bool:
+    return page.evaluate("""label => {
+        const bar = document.querySelector('#capacity-bar');
+        return document.querySelector('#capacity-status').textContent === label
+            && document.querySelector('#capacity-notice').hidden
+            && !bar.querySelector('[data-cap][aria-pressed=true]')
+            && !document.querySelector('#chat-add-sheet [data-cap][aria-pressed=true]')
+            && !bar.querySelector('.active-mode');
+    }""", label)
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_empty_chat_capacity_round_trip(harness: Harness, lang: str) -> None:
+    """The server supplies the budget. The UI must never infer it from a saved ID."""
+    from playwright.sync_api import sync_playwright
+
+    from kazma_ui.i18n import t
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = _capacity_page(browser, harness.base, lang)
+            page.route("**/api/chat/capacity?*", lambda r: r.fulfill(json=_DRAFT_CAPACITY))
+            page.route("**/api/chat/sessions/*/messages?*", lambda r: r.fulfill(json=[]))
+            label = t("chat.mode_chat", lang) + " · 15"
+            for opening in ("fresh", "return"):
+                if opening == "return":
+                    _visit_capacity_page(page, "/settings")
+                with page.expect_response("**/api/chat/capacity?*"):
+                    if opening == "fresh":
+                        page.goto(harness.base + "/chat", wait_until="domcontentloaded")
+                    else:
+                        _visit_capacity_page(page, "/chat")
+                page.wait_for_function("s => document.querySelector('#capacity-status')?.textContent === s", arg=label)
+                assert _draft_painted(page, label)
+                # Even a locally minted ID cannot turn a failed read into a normal budget.
+                _refresh_with(page, {"ok": False, "reason": "missing_session"})
+                assert page.locator("#capacity-notice").is_visible(), (lang, opening)
+                _refresh_with(page, _DRAFT_CAPACITY)
+                assert _draft_painted(page, label)
+
+            # Hold a read, complete the next one, then release the stale response.
+            stale = {"ok": True, "max_iterations": 77, "plan_active": True}
+            for late in (stale, {"ok": False}):
+                page.evaluate("""async ([late, fresh]) => {
+                    const get = window.kazmaGetJson;
+                    let release;
+                    try {
+                        window.kazmaGetJson = () => new Promise(resolve => { release = resolve; });
+                        window.KazmaChat.refreshCapacity();
+                        window.kazmaGetJson = () => Promise.resolve(fresh);
+                        window.KazmaChat.refreshCapacity();
+                        await Promise.resolve();
+                        release(late);
+                        await Promise.resolve();
+                    } finally { window.kazmaGetJson = get; }
+                }""", [late, _DRAFT_CAPACITY])
+                assert _draft_painted(page, label)
+            # Plant the stale paint through the same renderer. The oracle must reject it.
+            _refresh_with(page, stale)
+            assert not _draft_painted(page, label)
+        finally:
+            browser.close()

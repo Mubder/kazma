@@ -8871,11 +8871,8 @@
     }
     window.kazmaGetJson('/api/chat/capacity?session_id=' + encodeURIComponent(sid)).then(function(snap) {
       if (!status.isConnected || version !== capacityVersion || sid !== chatSessionId) return;
-      if (snap && snap.reason === 'missing_session' && _chatUnwritten(sid)) {
-        showCapacityFailure(status, false);
-        status.textContent = status.title = ti('mode_chat') + ' · —';
-        return;
-      }
+      // Draft and saved snapshots carry the same budget fields. A failed
+      // read says nothing about whether this page created the chat.
       if (!snap || !snap.ok) return unavailable();
       showCapacityFailure(status, false);
       if (status) {
