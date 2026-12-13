@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## 0.22.1 — Updates keep working when Kazma moves to the KazmaAI organization (2026-12-13)
+
+A maintenance release of 0.22.0 with one change. Kazma's repository moves
+from the Mubder account to the KazmaAI organization on GitHub. After the
+move GitHub serves release files from the new address, and new releases are
+signed by the organization's release workflow. `kazma update` now accepts
+files from either address, and a signature from either owner's release
+workflow when the certificate names that same owner's repository. A release
+from any other owner is refused before anything is downloaded. Install this
+release before the move, so later updates keep arriving.
+
 ## "Rows to tidy" ticks the rows that do nothing (2026-12-04)
 
 - Settings → Providers → **rows to tidy** listed rows that are off and have
