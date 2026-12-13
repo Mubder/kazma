@@ -603,8 +603,11 @@ def test_refresh_reads_only_a_ref_and_a_metrics_file_it_can_trust(tmp_path, monk
                 "commit", "-qm", "fixture")
     assert len(refresh.commit("HEAD")) == 40
     for ref in ("--output=x", "-c", "HEAD;x", ""):
-        assert refresh.main(["--check-pr", ref, "HEAD"]) == 1, ref
-        assert "not a git ref" in capsys.readouterr().err
+        with pytest.raises(ValueError, match="not a git ref"):
+            refresh.commit(ref)
+    # On the command line too (argparse itself refuses an option-shaped value).
+    assert refresh.main(["--check-pr", "HEAD;x", "HEAD"]) == 1
+    assert "not a git ref" in capsys.readouterr().err
     files = {}
     for name, folder in (("repo", repo), ("temp", temp), ("runner", runner), ("elsewhere", elsewhere)):
         files[name] = folder / "METRICS.md"

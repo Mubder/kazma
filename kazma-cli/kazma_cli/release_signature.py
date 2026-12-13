@@ -61,7 +61,7 @@ OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 RELEASE_REPOSITORIES = ("Mubder/kazma", "KazmaAI/kazma")
 
 
-def release_workflow(repository: str) -> re.Pattern[str]:
+def _release_workflow(repository: str) -> re.Pattern[str]:
     """The certificate identity of a run of *repository*'s release workflow."""
     return re.compile(
         rf"https://github\.com/{re.escape(repository)}/\.github/workflows/release\.yml"
@@ -121,7 +121,7 @@ def _workflow_repository(cert: Any) -> str:
     except x509.ExtensionNotFound as exc:
         raise VerificationError("the certificate names no identity") from exc
     uris = san.get_values_for_type(x509.UniformResourceIdentifier)
-    repository = next((r for r in RELEASE_REPOSITORIES if len(uris) == 1 and release_workflow(r).fullmatch(uris[0])), None)
+    repository = next((r for r in RELEASE_REPOSITORIES if len(uris) == 1 and _release_workflow(r).fullmatch(uris[0])), None)
     if repository is None:
         raise VerificationError(f"signed by {', '.join(uris) or 'no workflow'}, not Kazma's release workflow")
     return repository
