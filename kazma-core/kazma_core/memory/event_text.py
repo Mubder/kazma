@@ -70,7 +70,6 @@ def is_event_name(predicate: str) -> bool:
 
 # ── Words ────────────────────────────────────────────────────────────────
 
-_WORD = re.compile(r"[^\W_]+(?:-[^\W_]+)*", re.UNICODE)
 #: What Arabic writes onto a word's end: "my car" is one word.
 _AR_SUFFIX = re.compile(r"(?:ت?(?:هما|كما|نا|كم|هم|ها|ي|ك)|ه|ت)$")
 _EN_SUFFIX = re.compile(r"(?:ing|ed|es|s|e)$")
@@ -90,10 +89,10 @@ def _forms(text: str) -> frozenset[str]:
     its stem, its hyphened parts, and -- Arabic -- what follows a letter
     written onto its front ("لدبي": "دبي")."""
     from kazma_core.documents.arabic import fold_for_search
-    from kazma_core.memory.query_terms import normalised_word
+    from kazma_core.memory.query_terms import normalised_word, text_words
 
     out: set[str] = set()
-    for token in _WORD.findall(fold_for_search((text or "").replace("_", " "))):
+    for token in text_words(fold_for_search((text or "").replace("_", " "))):
         for part in {token, *token.split("-")}:
             if not part:
                 continue
@@ -113,9 +112,9 @@ def value_words(value: str) -> list[str]:
     """The words *value* is known by: its content words, or every word when it
     has none (the name "علي" folds to "on")."""
     from kazma_core.documents.arabic import fold_for_search
-    from kazma_core.memory.query_terms import content_terms
+    from kazma_core.memory.query_terms import content_terms, text_words
 
-    return content_terms(value) or _WORD.findall(fold_for_search(value or ""))
+    return content_terms(value) or text_words(fold_for_search(value or ""))
 
 
 @lru_cache(maxsize=512)

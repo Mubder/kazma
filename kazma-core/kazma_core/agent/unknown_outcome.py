@@ -18,6 +18,14 @@ catalog's (``task.unknown_outcome.*``, English and Arabic).
 
 The answer never retries and never asks the model to: it is the turn's last
 word, and the effect journal still refuses a repeat of the same call.
+
+How to check is said the same way wherever an outcome is not known
+(2026-12): :func:`check_line` is the sentence for a step already named
+(the long task's question after a restart), :func:`step_check` names the
+step first (a call whose chat went away after it started:
+``runs.text.gate_fate_word``). ``tests/test_unknown_outcome_says_how_to_check.py``
+reads the catalog: every entry that says an outcome is not known says how
+to check, in its own words or through these.
 """
 
 from __future__ import annotations
@@ -28,7 +36,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["CHECKS", "unknown_outcome_answer"]
+__all__ = ["CHECKS", "check_line", "step_check", "step_target", "unknown_outcome_answer"]
 
 #: The longest target an answer shows, in characters.
 _TARGET_MAX = 80
@@ -53,12 +61,18 @@ CHECKS: dict[str, str] = {
 }
 
 
-def _target(tool: str, arguments: Any) -> str:
+def step_target(tool: str, arguments: Any) -> str:
     """What the call acts on, as an approval card may show it: secrets
-    hidden, invisible characters marked, one line, bounded. "" when no
-    argument names it."""
+    hidden, invisible characters marked, one line, bounded. *arguments* is a
+    dict or its JSON (a gate row's ``args_json``). "" when no argument names
+    it."""
     from kazma_core.security.approval_args import redact_arguments, visible_marks
 
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments or "{}")
+        except ValueError:
+            return ""
     shown = redact_arguments(tool, arguments if isinstance(arguments, dict) else {})
     if not isinstance(shown, dict):
         return ""
@@ -83,7 +97,29 @@ def _check(tool: str) -> str:
     return CHECKS.get(effect, "other")
 
 
-def _words(lang: str, tool: str, target: str, kind: str, check: str, reason: str) -> str:
+def check_line(tool: str, lang: str) -> str:
+    """How the person checks whether *tool*'s step happened, in *lang*: one
+    catalog sentence by the step's effect (``task.unknown_outcome.check.<key>``),
+    for an answer that already names the step."""
+    from kazma_ui.i18n import t
+
+    return t(f"task.unknown_outcome.check.{_check(tool)}", lang)
+
+
+def step_check(tool: str, target: str, lang: str) -> str:
+    """:func:`check_line` with the step named first, *target* as
+    :func:`step_target` shows it ("The call was file_write (report.md). To
+    check, ..."), for an answer that does not name it. With no tool, only
+    the sentence for any step."""
+    from kazma_ui.i18n import t
+
+    if not tool:
+        return check_line("", lang)
+    shown = f" ({target})" if target else ""
+    return t("task.unknown_outcome.check_step", lang, tool=tool, target=shown, check=check_line(tool, lang))
+
+
+def _words(lang: str, tool: str, target: str, kind: str, reason: str) -> str:
     from kazma_ui.i18n import t
 
     shown = f" ({target})" if target else ""
@@ -96,7 +132,7 @@ def _words(lang: str, tool: str, target: str, kind: str, check: str, reason: str
         t("task.unknown_outcome.tried", lang, tool=name, target=shown, cause=cause),
         *said,
         t("task.unknown_outcome.unknown", lang),
-        t(f"task.unknown_outcome.check.{check}", lang),
+        check_line(tool, lang),
         t("task.unknown_outcome.ask_again", lang),
     ))
 
@@ -112,8 +148,7 @@ def unknown_outcome_answer(tool: str, arguments: Any, kind: str, *, user_text: s
     from kazma_core.agent.effect_journal import OUTCOME_KINDS
 
     kind = kind if kind in OUTCOME_KINDS else "dispatch"
-    target = _target(tool, arguments)
-    check = _check(tool)
+    target = step_target(tool, arguments)
     line = " ".join(str(reason or "").split())[:300].rstrip(" .")
     return language_lock.in_their_language(
-        user_text, _words("en", tool, target, kind, check, line), _words("ar", tool, target, kind, check, line))
+        user_text, _words("en", tool, target, kind, line), _words("ar", tool, target, kind, line))

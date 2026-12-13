@@ -25,7 +25,40 @@ four injected were noise.
   Arabic folded (`documents.arabic.fold_for_search`) with the article and
   one-letter prefixes handled, light plurals, whole-word prefix matching
   (`mentions`: "out" is not in "about"), an underscore separates words (as
-  in FTS5). The FTS query, the mirror searches, the past-chats fallback and
+  in FTS5). **A contraction is no word asked for** (2026-12-12, an outside
+  review's bug): the token rule splits at the apostrophe, so "I've",
+  "didn't", "haven't" gave a question "ve", "didn", "haven" -- and
+  `memory_list`, which lists what holds every asked word, listed nothing
+  for "the books you've recommended" that did not also say "I've".
+  `query_terms.text_words` is the one split of a text into words: an English
+  contraction is written apart first (its ending "'ve", "'re", "'ll", "'d",
+  "'m", "'s" after a letter and a straight, curly or modifier apostrophe
+  comes off; "n't" is "not" beside its word, "can't", "won't", "shan't",
+  "ain't" their verb's), and the token rule is unchanged ("O'Brien",
+  "rock'n'roll", "the 90's" as before; a text with no apostrophe at the same
+  cost). The keyword index's words (`search_terms`), the list tools' asked
+  words (`word_search.Asked`), the words a long memory is cut around
+  (`word_spans`) and an event's forms (`event_text`) read through it.
+  **Recall's evidence share does not yet** (`content_terms` keeps the token
+  rule, declared): without the fragment the scale lock's two list questions
+  with a contraction (q1203 "...books you've recommended", q1204 "List
+  everything I've told you...") each showed one more weak line -- a turn
+  holding only "book", one holding only "list" -- and its precision fell
+  0.4384 -> 0.4378, the very fall that reverted step 6c (whose shape, a word
+  joined across its apostrophe, was not the cause: every shape that drops
+  the fragment from the share moves those rows). The fragment raised a bar
+  it should not; lowering it is a measured change of its own -- measured
+  (dev, gemini-2.5-flash-lite, block): 140 -> 142 of 200, +2 -0. As
+  built: dev 140 -> 140 (three blocks changed, no answer moved), the
+  parallel set, product measures, Kazma's benchmark, its scale run and
+  edges, the speakers set and the question bounds as before.
+  Gate: `tests/test_memory_contractions.py` (no fragment among the asked
+  words or the keyword words; words that are no contraction as before; the
+  list tool lists the recommendation in English and Arabic, the old split
+  as the control; every call of the token rule or a copy of it, in every
+  package, is inside `text_words` or declared -- `held_facts` indexes where a
+  turn's words stand, `_content_terms` is the share above -- with a planted
+  call as the control). The FTS query, the mirror searches, the past-chats fallback and
   coverage all use it. A words-only search needs half the question: the
   mirror top-up (which also never re-adds a row the local database holds --
   local recall already judged it) and the past-chats fallback (more than

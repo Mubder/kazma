@@ -7,8 +7,8 @@ Both take the machine's own credentials away outside the owner's space once
 Spaces is enforced: the machine's SSH agent and askpass programs are the
 owner's (S2-12 review, finding 2). :func:`git_command_env` also runs a git
 command of a person other than the admin in a shared space with every
-program the repository could name switched off (finding 1): an empty hooks
-folder, no fsmonitor, pager, editor, signing, ``ext::`` or ``file://``
+program the repository could name switched off (finding 1): no hook
+(``git_read.no_hook_settings``), no fsmonitor, pager, editor, signing, ``ext::`` or ``file://``
 transport; and refuses before anything runs when the repository's own
 configuration names a program no setting can switch off (a filter or merge
 driver, a configuration include).
@@ -44,12 +44,19 @@ def clone_env(token: str | None) -> dict[str, str]:
     once Spaces is enforced (S1-20) -- none of the machine's own credentials:
     no SSH agent, no askpass program, every credential helper reset. The
     machine's are the owner's, and a clone there signs in with the space's
-    own account or with none."""
+    own account or with none. There it runs no hook either
+    (``git_read.no_hook_settings``): a new clone holds none of its own, so a
+    hook that runs is the machine's (its global hooks path, a hook its
+    configuration names), the owner's, on a repository someone else chose."""
     from kazma_core.security.child_env import tool_child_env
 
     env = tool_child_env(clone_auth_env(token))
     if not machine_credentials_kept():
         drop_machine_credentials(env)
+        from kazma_core.safety.git_read import no_hook_settings
+
+        for key, value in no_hook_settings():
+            _add_config(env, key, value)
     return env
 
 
@@ -193,9 +200,10 @@ def git_command_env(env: dict[str, str], cwd: str | os.PathLike[str]) -> dict[st
     other than the admin's command in a shared space, and every command
     while Kazma's tools run at Low integrity (they can write the project's
     ``.git``: review of the trial, 2 Dec 2026, H1 -- a planted hook ran in
-    the admin's ``git_commit``), is hardened: no hook (an empty hooks folder,
-    every hook event switched off, which also stops a hook a configuration
-    names, and ``--no-verify``: :func:`no_verify`), no pager, editor or signing
+    the admin's ``git_commit``), is hardened: no hook (``git_read.no_hook_settings``:
+    the null device as the hooks path, every hook event switched off, which
+    also stops a hook a configuration names; and ``--no-verify``:
+    :func:`no_verify`), no pager, editor or signing
     program, no transport that runs a program here, and a repository whose
     own configuration names a program is refused.
 
@@ -248,12 +256,12 @@ def git_command_env(env: dict[str, str], cwd: str | os.PathLike[str]) -> dict[st
 def no_verify(env: dict[str, str]) -> list[str]:
     """``["--no-verify"]`` for a command whose environment switches hooks off
     (:func:`git_command_env`'s, for a person other than the admin), else
-    nothing: the flag and the empty hooks folder go together."""
-    from kazma_core.safety.git_read import no_hooks_dir
+    nothing: the flag and the no-hook hooks path go together."""
+    from kazma_core.safety.git_read import NO_HOOKS_PATH
 
     for index in range(int(env.get("GIT_CONFIG_COUNT") or 0)):
         if (env.get(f"GIT_CONFIG_KEY_{index}") == "core.hooksPath"
-                and env.get(f"GIT_CONFIG_VALUE_{index}") == no_hooks_dir()):
+                and env.get(f"GIT_CONFIG_VALUE_{index}") == NO_HOOKS_PATH):
             return ["--no-verify"]
     return []
 

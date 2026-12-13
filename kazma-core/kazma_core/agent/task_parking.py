@@ -100,10 +100,20 @@ def _format_approval_paused_note(ledger: TaskLedger) -> str:
 
 
 def _format_effect_uncertain_question(ledger: TaskLedger, *, tool_name: str = "", effect_id: str = "") -> str:
-    """EN/AR question when a side-effecting call has an unknown outcome (§30 G)."""
-    label = tool_name or effect_id or "the previous action"
-    en, ar = _catalog_pair("task.effect_uncertain", label=label)
-    return language_lock.in_their_language(ledger.goal or "", en, ar)
+    """EN/AR question when a side-effecting call has an unknown outcome (§30 G):
+    the step, that it was not run again, how to check what it did (by its
+    effect, ``unknown_outcome.check_line``; it gave none, 2026-12), and
+    retry, done or skip. A step with no name reads "a step" in the
+    question's own language (it read "the previous action" in Arabic too)."""
+    from kazma_ui.i18n import t
+
+    from kazma_core.agent.unknown_outcome import check_line
+
+    def asked(lang: str) -> str:
+        label = tool_name or effect_id or t("task.unknown_outcome.a_step", lang)
+        return t("task.effect_uncertain", lang, label=label, check=check_line(tool_name, lang))
+
+    return language_lock.in_their_language(ledger.goal or "", asked("en"), asked("ar"))
 
 
 def record_active_seconds(thread_id: str, elapsed_s: float) -> float:

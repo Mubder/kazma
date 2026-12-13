@@ -807,11 +807,13 @@ def test_park_and_end_notes_come_from_the_catalog_in_both_languages():
     bare = TaskLedger(thread_id="t-bare", goal="Deploy the release")
     assert _format_approval_paused_note(bare) == t("task.approval_paused", "en")
 
+    # With how to check the step, by its effect (a send: where it would have
+    # arrived), 2026-12.
     assert _format_effect_uncertain_question(english, tool_name="email_send") == t(
-        "task.effect_uncertain", "en", label="email_send",
+        "task.effect_uncertain", "en", label="email_send", check=t("task.unknown_outcome.check.outbound", "en"),
     )
     assert _format_effect_uncertain_question(arabic, tool_name="email_send") == t(
-        "task.effect_uncertain", "ar", label="email_send",
+        "task.effect_uncertain", "ar", label="email_send", check=t("task.unknown_outcome.check.outbound", "ar"),
     )
 
     ended = _format_child_end_note("Ship it", "research", "c1", "error", summary="disk full")
