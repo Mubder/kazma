@@ -11,6 +11,7 @@ Thank you for your interest in contributing to Kazma! This guide covers everythi
 - [Testing](#testing)
 - [Skill Development](#skill-development)
 - [Security Policy](#security-policy)
+- [How to write a CHANGELOG entry](#how-to-write-a-changelog-entry)
 - [Pull Request Process](#pull-request-process)
 
 ---
@@ -423,6 +424,20 @@ Certified skills are recorded in `kazma-skills/kazma_skills/certified_servers.ya
 ### Division Isolation
 
 Enterprise deployments use division-based sandboxing. Each division (e.g., `gas_oil`, `tourism`, `general_trading`) has its own allowed MCP servers and denied servers. See `kazma-permissions.yaml` for the configuration format.
+
+## How to write a CHANGELOG entry
+
+Add the newest entry at the top of its month in [CHANGELOG.md](CHANGELOG.md).
+Start a new month with bold text such as `**December 2026**`. The website
+uses each new `##` heading as news, so keep existing headings unchanged.
+
+1. Give the change a unique heading in the form `## What changed (YYYY-MM-DD)`.
+2. On a separate line, write `**Area** · One sentence explaining the change.`
+   Choose Memory, Chat, Chat apps, Spaces, Documents, Research, Swarm, Security,
+   Install, Web UI or Developer.
+3. Add the details below. Keep exact quotes, measurements and exceptions.
+   For long entries, use a `<details>` block with a short `<summary>` and a
+   blank line before the Markdown inside.
 
 ## Pull Request Process
 
