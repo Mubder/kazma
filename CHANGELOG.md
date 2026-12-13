@@ -27,6 +27,13 @@ Both tests check that the worker has one task in flight before cancellation and 
 
 Retry fetches the list again without reloading the page. Provider counts and the empty list message appear only after a successful read. Other affected Settings lists, including saved profiles, connectors, skills and backups, offer the same recovery.
 
+## Instant chat replies stay complete when the socket answers first (2026-12-13)
+
+**Chat** · An older text frame arriving after the answer can no longer send a completed turn back to “thinking”.
+
+- The chat checks the journal sequence for both kinds of text update. A late copy of the answer used to reopen the turn until the next server check.
+- The short swarm soak now waits for an idle worker to be removed within its drain budget. The regex sweep confirms slow samples on the matching thread’s CPU clock before reporting them.
+
 ## A reloaded chat no longer redraws replies that already ended (2026-12-13)
 
 **Chat** · Reloading Chat no longer leaves a finished reply stuck as working or empty; the security report also opens twice as fast.

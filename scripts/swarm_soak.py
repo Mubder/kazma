@@ -637,14 +637,14 @@ class _Planner:
         self.recent: collections.deque[_Spec] = collections.deque(maxlen=100)
         self.seq = 0
 
-    def next(self, open_ids: Any) -> tuple[_Spec, bool]:
+    def next(self, open_ids: Any, *, auto: bool = False) -> tuple[_Spec, bool]:
         rng = self.rng
         again = [s for s in self.recent if s.id in open_ids]
-        if again and rng.random() < self.args.duplicate_rate:
+        if not auto and again and rng.random() < self.args.duplicate_rate:
             return rng.choice(again), True
         self.seq += 1
         kinds = [k for k, w in self.mix.items() if w > 0]
-        kind = rng.choices(kinds, weights=[self.mix[k] for k in kinds])[0]
+        kind = "auto" if auto else rng.choices(kinds, weights=[self.mix[k] for k in kinds])[0]
         tid = f"soak-{self.seq:07d}-{rng.getrandbits(32):08x}"
         work = rng.uniform(self.args.work_min_ms, self.args.work_max_ms) / 1000.0
         task_type, workers, fallback, timeout, words = "dispatch", [], [], 30.0, "steady work"
@@ -835,6 +835,7 @@ class _Soak:
         self.breakers: collections.Counter[str] = collections.Counter()
         self.breaker_by_worker: dict[str, collections.Counter[str]] = {}
         self.scaler_stats: collections.Counter[str] = collections.Counter()
+        self._reaped = asyncio.Event()
         self.scaler_most: dict[str, int] = {}
         self.restart_stats: collections.Counter[str] = collections.Counter()
         self._breaker_lock = threading.Lock()  # outcomes are recorded in threads
@@ -980,8 +981,8 @@ class _Soak:
         task.add_done_callback(self._helpers.discard)
         return task
 
-    def submit_next(self) -> None:
-        spec, duplicate = self.planner.next(self.recs)
+    def submit_next(self, *, auto: bool = False) -> None:
+        spec, duplicate = self.planner.next(self.recs, auto=auto)
         rec = self.recs.get(spec.id)
         if rec is None:
             rec = self.recs[spec.id] = _Rec(spec)
@@ -1445,6 +1446,32 @@ class _Soak:
     async def _drain(self) -> None:
         """Let everything submitted end; sweep the watchdog each second."""
         until = time.monotonic() + self.args.drain
+        await self._drain_tasks(until)
+        if not self.args.wait_for_reap or self._reaped.is_set() or self.violations:
+            return
+        # A short epoch can end before maintenance's first sweep. Reuse
+        # resets the idle clock, and there may be no later auto request
+        # to run the opportunistic sweep. With submissions stopped, sweep
+        # once now, then let real maintenance signal the first removal.
+        if not self.scaler.get_instance_info() and self.bodies["auto"]:
+            # A restart discarded the last pool. Run one more auto task,
+            # counted like the others, only if the mix already ran one.
+            self.submit_next(auto=True)
+            await self._drain_tasks(until)
+        if self.violations or self._reaped.is_set():
+            return
+        if not self.scaler.get_instance_info():
+            self.violation("autoscaler: no worker available for an idle reap")
+            return
+        self.scaler.reap_idle()
+        if not self._reaped.is_set():
+            try:
+                async with asyncio.timeout(max(0.0, until - time.monotonic())):
+                    await self._reaped.wait()
+            except TimeoutError:
+                self.violation("autoscaler: no idle reap within the drain")
+
+    async def _drain_tasks(self, until: float) -> None:
         while self._dispatches and time.monotonic() < until:
             await self.engine.reap_stale_tasks_async()
             await asyncio.wait(list(self._dispatches), timeout=1.0)
@@ -1679,6 +1706,7 @@ def _instrumented_classes(soak: _Soak) -> dict[str, Any]:
         def _reap_instance(self, name: str) -> None:
             soak.scaler_reaping(name, self._engine.get_worker(name))
             super()._reap_instance(name)
+            soak._reaped.set()
 
     return {"engine": SoakEngine, "worker": ScriptedWorker, "breaker": CountingBreaker,
             "scaler": SoakScaler, "running": TaskStatus.RUNNING, "paused": TaskStatus.PAUSED}
@@ -1718,6 +1746,8 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--outage-every", type=float, default=60.0, help="the flaky worker's outage cycle")
     parser.add_argument("--outage-seconds", type=float, default=20.0)
     parser.add_argument("--idle-ttl", type=float, default=10.0, help="the autoscaler's idle reap")
+    parser.add_argument("--wait-for-reap", action="store_true",
+                        help="require an idle reap within the drain, repeating auto after a restart if needed")
     parser.add_argument("--pool-max", type=int, default=3, help="the catch-all template's bound")
     parser.add_argument("--local-breakers", action="store_true",
                         help="breakers kept in memory only (default: shared through the settings store)")

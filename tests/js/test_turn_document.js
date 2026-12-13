@@ -75,6 +75,22 @@ var d3 = TD.applyEvent(d2, {
 });
 assert("done keeps reasoning", d3.parts.some(function (p) { return p.type === "reasoning"; }));
 assert("done text wins", TD.textOf(d3.parts) === "Everything checks out.");
+
+// A socket joining between the token and done can deliver the answer
+// before the POST stream. Its duplicate done will be deduped either way.
+for (const type of ["token", "llm_delta"]) {
+  for (const terminal of ["done", "turn_complete"]) {
+    const answer = { type: terminal, seq: 2, content: "Usage: /research" };
+    const closed = TD.applyEvent(TD.empty("live"), answer);
+    const late = TD.applyEvent(closed, { type, seq: 1, content: answer.content });
+    const end = TD.applyEvent(late, answer);
+    assert(terminal + " survives an unseen older " + type,
+      end === closed && end.status === "done" && TD.textOf(end.parts) === answer.content);
+    const resume = TD.applyEvent(closed, { type, seq: 3, content: "More" });
+    assert("a newer " + type + " still streams after " + terminal, resume.status === "streaming");
+  }
+}
+
 const requestedJson = '{"path":"reports/release.txt"}';
 const repeatedJson = TD.partsFromStream(requestedJson + requestedJson, requestedJson);
 assert("terminal JSON beats duplicate streamed completion", TD.textOf(repeatedJson) === requestedJson);
