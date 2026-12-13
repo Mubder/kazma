@@ -258,6 +258,19 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                     original = status.text_content()
                     status.evaluate("el => el.textContent = 'Plan · Long · 10/120'")
                     assert dock.evaluate(positions) == before, (lang, width, "budget")
+                    # The row itself can fit while a shrinking key disappears behind a value.
+                    readable = """cell => {
+                        const key = cell.querySelector('.usage-key');
+                        const a = key.getBoundingClientRect();
+                        const b = cell.lastElementChild.getBoundingClientRect();
+                        return key.scrollWidth <= key.clientWidth + 1 &&
+                            (a.right <= b.left || b.right <= a.left);
+                    }"""
+                    for cell in page.locator(".usage-cell").all():
+                        assert cell.evaluate(readable), (lang, width, cell.inner_text())
+                    planted = page.add_style_tag(content=".usage-key { width: 1px !important }")
+                    assert not page.locator(".usage-budget").evaluate(readable)
+                    planted.evaluate("el => el.remove()")
                     status.evaluate("(el, s) => el.textContent = s", original)
                     read_only = page.locator("#read-only-switch")
                     read_only.click()

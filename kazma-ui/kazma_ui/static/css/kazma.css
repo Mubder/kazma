@@ -8960,7 +8960,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   margin: 0;
   padding: 1px 4px;
   min-height: 44px;
-  inline-size: 128px;
+  inline-size: 122px;
   line-height: 1.15;
   font-size: 11px;
   white-space: normal;
@@ -9018,9 +9018,9 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 }
 #capacity-bar > .session-metrics {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0,1fr));
-  flex: 0 0 300px;
-  gap: 3px 14px;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  flex: 0 0 320px;
+  gap: 3px 10px;
   align-items: center;
   margin-inline-start: auto;
   padding-inline-start: 14px;
@@ -9038,6 +9038,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   line-height: 1.4;
 }
 #capacity-bar .usage-cell { justify-content: space-between; }
+#capacity-bar .usage-key { flex: none; max-inline-size: 100%; overflow-wrap: anywhere; }
 #capacity-bar .usage-key .ki { font-size: 14px; }
 #capacity-bar .usage-cell :is(.capacity-stat, #capacity-status) {
   min-inline-size: 0;
@@ -9085,7 +9086,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   .is-chat #capacity-bar { --chip-gap: 3px; }
   #capacity-bar > .capacity-group .capacity-pill { padding-inline: 6px; gap: 4px; }
 }
-@container (max-width: 955px) {
+@container (max-width: 979px) {
   #capacity-bar > .session-metrics {
     flex-basis: 100%;
     grid-template-columns: repeat(4, auto);
@@ -9096,8 +9097,8 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   }
   #capacity-bar .usage-cell { gap: 7px; }
 }
-@container (max-width: 590px) {
-  #capacity-bar > .session-metrics { grid-template-columns: repeat(2, minmax(0,1fr)); }
+@container (max-width: 610px) {
+  #capacity-bar > .session-metrics { grid-template-columns: minmax(0,1.17fr) minmax(0,1fr); }
   #capacity-bar .usage-cell { gap: 3px; }
 }
 @container (max-width: 345px) {
