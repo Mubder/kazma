@@ -395,7 +395,7 @@ If you discover a security vulnerability, please report it responsibly.
 
 1. **Do NOT** open a public GitHub issue
 2. Use GitHub's private form first
-   ([Report a vulnerability](https://github.com/Mubder/kazma/security/advisories/new));
+   ([Report a vulnerability](https://github.com/KazmaAI/kazma/security/advisories/new));
    write to **admin@kazma.ai** if you cannot use GitHub
 3. Include: description, steps to reproduce, potential impact, affected version
 4. Public disclosure is agreed with the reporter, at most 90 days after the
@@ -530,6 +530,6 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 
 ## Questions?
 
-Open a [GitHub Discussion](https://github.com/Mubder/kazma/discussions) for questions, ideas, or help. For bugs, use [GitHub Issues](https://github.com/Mubder/kazma/issues).
+Open a [GitHub Discussion](https://github.com/KazmaAI/kazma/discussions) for questions, ideas, or help. For bugs, use [GitHub Issues](https://github.com/KazmaAI/kazma/issues).
 
 Thank you for contributing to Kazma! 🚀

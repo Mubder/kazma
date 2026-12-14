@@ -10,10 +10,10 @@ description: Go-live checklist for single-node and multi-user Kazma deployments
 > This page is published at [kazma.ai/docs/production-checklist/](https://kazma.ai/docs/production-checklist/) ([Arabic](https://kazma.ai/ar/docs/production-checklist/)).
 
 Use this before exposing Kazma beyond loopback. Aligns with
-[`AUDIT_DEEP_2026-09-01_EXEC.md`](https://github.com/Mubder/kazma/blob/main/docs/audits/AUDIT_DEEP_2026-09-01_EXEC.md)
+[`AUDIT_DEEP_2026-09-01_EXEC.md`](https://github.com/KazmaAI/kazma/blob/main/docs/audits/AUDIT_DEEP_2026-09-01_EXEC.md)
 (waves 0–8 shipped) and the historical
-[`REMEDIATION_PLAN_2026-07-21.md`](https://github.com/Mubder/kazma/blob/main/docs/audits/archive/REMEDIATION_PLAN_2026-07-21.md)
-(Phases 0–4). Invariants: [`AGENTS.md`](https://github.com/Mubder/kazma/blob/main/AGENTS.md).
+[`REMEDIATION_PLAN_2026-07-21.md`](https://github.com/KazmaAI/kazma/blob/main/docs/audits/archive/REMEDIATION_PLAN_2026-07-21.md)
+(Phases 0–4). Invariants: [`AGENTS.md`](https://github.com/KazmaAI/kazma/blob/main/AGENTS.md).
 
 **Feature smoke (research / KB / proxy / memory explain):** see [Smoke test matrix](./smoke-matrix) — run after related deploys.
 
@@ -182,4 +182,4 @@ Also run document rows in the [Smoke matrix](./smoke-matrix).
 - [ ] **Chat step history** retention is what you want (Settings → System; default 30 days, 0 keeps every checkpoint). An install upgrading with years of history: set it before the upgrade if you want to keep them
 - [ ] Universal backup **checks** PG dump freshness — a missing/stale dump is not `"ok": true`
 - [ ] `ops_alerts` reach Telegram (and FanOut if Discord/Slack configured): Settings → Alerts → **Send a test alert** names each route that took it, and **Send a test page** under the guard's pager proves the guard's own path; kill-switch `KAZMA_OPS_ALERTS=0` only during a noisy incident
-- [ ] Guard Telegram is separate (child-down). 503 cause-quality (`database: …` vs `Service Unavailable`) is **deferred**: [`GUARD_OPS_ALERTING_CAUSE_QUALITY.md`](https://github.com/Mubder/kazma/blob/main/docs/plans/GUARD_OPS_ALERTING_CAUSE_QUALITY.md)
+- [ ] Guard Telegram is separate (child-down). 503 cause-quality (`database: …` vs `Service Unavailable`) is **deferred**: [`GUARD_OPS_ALERTING_CAUSE_QUALITY.md`](https://github.com/KazmaAI/kazma/blob/main/docs/plans/GUARD_OPS_ALERTING_CAUSE_QUALITY.md)

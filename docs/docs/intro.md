@@ -9,12 +9,12 @@ description: Map of all Kazma documentation — start here
 # Kazma documentation
 
 **Single source of truth** for the Kazma agent framework (v0.11+).  
-Everything user-facing lives under this Docusaurus site (`docs/docs/`). Historical audits live in [`docs/audits/archive/`](https://github.com/Mubder/kazma/tree/main/docs/audits/archive).
+Everything user-facing lives under this Docusaurus site (`docs/docs/`). Historical audits live in [`docs/audits/archive/`](https://github.com/KazmaAI/kazma/tree/main/docs/audits/archive).
 
 **One operator per install.** Kazma is software you run for yourself: whoever
 runs an install has full control of it and answers for what its agent does.
 The safeguards protect the operator from the agent, not an install from its
-operator. What that means: [Who Kazma is for](https://github.com/Mubder/kazma/blob/main/docs/THREAT_MODEL.md#who-kazma-is-for-one-operator-per-install-and-the-people-they-let-in).
+operator. What that means: [Who Kazma is for](https://github.com/KazmaAI/kazma/blob/main/docs/THREAT_MODEL.md#who-kazma-is-for-one-operator-per-install-and-the-people-they-let-in).
 
 Dated updates are in [Release notes](guide/release-notes). For an upgrade, follow
 [Kazma Update](ops/kazma-update) and check the relevant smoke tests.
@@ -55,7 +55,7 @@ Dated updates are in [Release notes](guide/release-notes). For an upgrade, follo
 - [Swarm](guide/swarm-orchestration) · [Memory & RAG](guide/memory-and-rag) · [Memory best path](guide/memory-best-path) · [Security](guide/security-and-safety) · [Commitment Layer](guide/commitment-layer)
 - [Web research](guide/web-research) · [Knowledge Library](guide/knowledge-library) · [**Document Intelligence**](guide/document-intelligence) · [Document phases](guide/document-phases) · [**Recent features**](guide/recent-features) · [Email](guide/email-integration) · [X publisher](guide/x-publisher) · [X auto-reply](guide/x-auto-reply)
 - [Arabic & cultural](guide/arabic-cultural-features) · [How Kazma handles Arabic](guide/arabic-engineering) · [Deployment](guide/deployment) · [Development](guide/development)
-- [Troubleshooting](guide/troubleshooting-and-workarounds) · [FAQ](guide/faq) · [Glossary](guide/glossary) · [Roadmap](guide/roadmap-and-future) · [What Kazma does — a plain list](https://github.com/Mubder/kazma/blob/main/docs/FEATURES.md)
+- [Troubleshooting](guide/troubleshooting-and-workarounds) · [FAQ](guide/faq) · [Glossary](guide/glossary) · [Roadmap](guide/roadmap-and-future) · [What Kazma does — a plain list](https://github.com/KazmaAI/kazma/blob/main/docs/FEATURES.md)
 
 ### Products (UI surfaces)
 
@@ -84,8 +84,8 @@ Dated updates are in [Release notes](guide/release-notes). For an upgrade, follo
 
 | Path | Purpose |
 |------|---------|
-| `docs/audits/` | Security & architecture audits ([**2026-09-01 industrial exec**](https://github.com/Mubder/kazma/blob/main/docs/audits/AUDIT_DEEP_2026-09-01_EXEC.md) — waves 0–8 shipped; [industry stack 2026-08-25](https://github.com/Mubder/kazma/blob/main/docs/audits/AUDIT_INDUSTRY_STACK_2026-08-25.md); [memory system 2026-08-24](https://github.com/Mubder/kazma/blob/main/docs/audits/AUDIT_MEMORY_SYSTEM_2026-08-24.md) — M-01..M-17 closed) |
-| `docs/plans/` | Implementation plans (email, [KB + research](https://github.com/Mubder/kazma/blob/main/docs/plans/KB_AND_RESEARCH_DEPTH_PLAN.md), [**Memory remaining**](https://github.com/Mubder/kazma/blob/main/docs/plans/MEMORY_REMAINING.md), [**Post-industry leftovers GOAL**](https://github.com/Mubder/kazma/blob/main/docs/plans/POST_INDUSTRY_NON_SAAS_GOAL.md) (done 2026-08-25; SaaS still parked), [**Chat as the product UI**](https://github.com/Mubder/kazma/blob/main/docs/plans/CHAT_AS_PRODUCT_UI_GOAL.md) (done 2026-08-26), [Document docs goal](https://github.com/Mubder/kazma/blob/main/docs/plans/DOCUMENT_DOCS_REMEDIATION_GOAL.md), [Document residuals](https://github.com/Mubder/kazma/blob/main/docs/plans/DOCUMENT_RESIDUALS_GOAL.md), [**Guard / ops alerting (deferred sprint)**](https://github.com/Mubder/kazma/blob/main/docs/plans/GUARD_OPS_ALERTING_CAUSE_QUALITY.md)) |
+| `docs/audits/` | Security & architecture audits ([**2026-09-01 industrial exec**](https://github.com/KazmaAI/kazma/blob/main/docs/audits/AUDIT_DEEP_2026-09-01_EXEC.md) — waves 0–8 shipped; [industry stack 2026-08-25](https://github.com/KazmaAI/kazma/blob/main/docs/audits/AUDIT_INDUSTRY_STACK_2026-08-25.md); [memory system 2026-08-24](https://github.com/KazmaAI/kazma/blob/main/docs/audits/AUDIT_MEMORY_SYSTEM_2026-08-24.md) — M-01..M-17 closed) |
+| `docs/plans/` | Implementation plans (email, [KB + research](https://github.com/KazmaAI/kazma/blob/main/docs/plans/KB_AND_RESEARCH_DEPTH_PLAN.md), [**Memory remaining**](https://github.com/KazmaAI/kazma/blob/main/docs/plans/MEMORY_REMAINING.md), [**Post-industry leftovers GOAL**](https://github.com/KazmaAI/kazma/blob/main/docs/plans/POST_INDUSTRY_NON_SAAS_GOAL.md) (done 2026-08-25; SaaS still parked), [**Chat as the product UI**](https://github.com/KazmaAI/kazma/blob/main/docs/plans/CHAT_AS_PRODUCT_UI_GOAL.md) (done 2026-08-26), [Document docs goal](https://github.com/KazmaAI/kazma/blob/main/docs/plans/DOCUMENT_DOCS_REMEDIATION_GOAL.md), [Document residuals](https://github.com/KazmaAI/kazma/blob/main/docs/plans/DOCUMENT_RESIDUALS_GOAL.md), [**Guard / ops alerting (deferred sprint)**](https://github.com/KazmaAI/kazma/blob/main/docs/plans/GUARD_OPS_ALERTING_CAUSE_QUALITY.md)) |
 | `docs/audits/AUDIT_DOCUMENT_CERTIFICATION.md` | Document Intelligence certification report (historical, 2026-08-11; not a current qualification) |
 | `docs/plans/DOCUMENTS_INDUSTRIAL_HARDENING_GOAL.md` | Documents hardening tracker (2026-10-13): what is implemented with evidence, and what is still open — a soak on the container profile and Postgres, multi-replica qualification, OCR on more real scans (the 48-hour soak on the default profile passed 2026-10-19; the independent review closed 2026-10-15) |
 | `docs/ARCHITECTURE_AND_SYSTEM_MAP.md` | Full monorepo map (linked from [System map](reference/system-map)) |
@@ -96,4 +96,4 @@ Dated updates are in [Release notes](guide/release-notes). For an upgrade, follo
 
 ## Honesty policy
 
-Docs distinguish **what the code does today** from **planned / library-only** features. Retired/unwired code is tracked in the audits [`UNWIRED_INVENTORY.md`](https://github.com/Mubder/kazma/blob/main/docs/audits/UNWIRED_INVENTORY.md) — see [Roadmap](guide/roadmap-and-future).
+Docs distinguish **what the code does today** from **planned / library-only** features. Retired/unwired code is tracked in the audits [`UNWIRED_INVENTORY.md`](https://github.com/KazmaAI/kazma/blob/main/docs/audits/UNWIRED_INVENTORY.md) — see [Roadmap](guide/roadmap-and-future).

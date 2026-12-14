@@ -1,6 +1,6 @@
 # Full-repository audit — 2026-09-30
 
-Audit of `Mubder/kazma` at `b06fece5` (live install on the same build,
+Audit of `KazmaAI/kazma` at `b06fece5` (live install on the same build,
 `0e14e177` merge). Five categories, evidence-first. Every finding below was
 verified in the code; the ones marked **reproduced** were also run.
 

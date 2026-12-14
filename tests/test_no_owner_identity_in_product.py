@@ -12,7 +12,7 @@ The gate reads every string literal in the product packages -- comments are
 not code, docstrings are: none names the author, and none outside a
 docstring names the author's projects (a docstring may record where a
 measurement or an incident came from). The repository's own address
-(``Mubder/kazma``) is the product's, not its owner's.
+(``KazmaAI/kazma``) is the product's, not its owner's.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ _PROJECTS = re.compile(
     re.IGNORECASE,
 )
 # The repository's address in links, the updater and the release check.
-_REPOSITORY = re.compile(r"mubder/kazma", re.IGNORECASE)
+_REPOSITORY = re.compile(r"mubder/(?:kazmaai|kazma)\b", re.IGNORECASE)
 
 
 def _docstring_nodes(tree: ast.AST) -> set[int]:
@@ -109,8 +109,8 @@ def test_the_gate_sees_the_shapes_it_replaced() -> None:
 
     allowed = (
         '"""Measured on the live install: ShipX held 264 turns."""\n'
-        '_GITHUB_REPO = "Mubder/kazma"\n'
-        'URL = "https://github.com/Mubder/kazma/issues/20"\n'
+        'LEGACY_REPO = "Mubder/kazma"\n'
+        'URL = "https://github.com/KazmaAI/kazma/issues/20"\n'
         'SITE = "https://github.com/Mubder/KazmaAI"\n'
         "# the author's mubder -> user merge, in a comment\n"
         'WORDS = "kcal and shipxyz are other words"\n'

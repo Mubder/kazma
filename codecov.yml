@@ -1,4 +1,4 @@
-# Codecov's settings (app.codecov.io/gh/Mubder/kazma).
+# Codecov's settings (app.codecov.io/gh/KazmaAI/kazma).
 #
 # .github/workflows/coverage.yml uploads one report per suite, and the suites
 # finish hours apart. Without a count, Codecov reported each commit as soon as

@@ -1,4 +1,4 @@
-# Test coverage, published to Codecov (app.codecov.io/gh/Mubder/kazma).
+# Test coverage, published to Codecov (app.codecov.io/gh/KazmaAI/kazma).
 #
 # Each job runs one of CI's suites again under coverage.py, and uploads it to
 # Codecov under its own flag, which Codecov merges into one report: the unit
@@ -168,7 +168,7 @@ jobs:
         run: |
           docker run -d --name kazma-drill-pg -e POSTGRES_USER=kazma -e POSTGRES_PASSWORD=kazma \
             -e POSTGRES_DB=kazma_drill -p 5433:5432 postgres:18
-          for i in $(seq 1 30); do docker exec kazma-drill-pg pg_isready -U kazma && break; sleep 2; done
+          for _ in $(seq 1 30); do docker exec kazma-drill-pg pg_isready -U kazma && break; sleep 2; done
       - name: Backup and restore drills
         continue-on-error: true
         run: |

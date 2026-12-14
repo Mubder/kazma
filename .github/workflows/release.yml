@@ -72,10 +72,12 @@ jobs:
           SHA=$(git rev-parse --short=7 HEAD)
           FULL="${BASE}+g${SHA}"
           TAG="v${BASE}"
-          echo "base=${BASE}" >> "$GITHUB_OUTPUT"
-          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
-          echo "full=${FULL}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          {
+            echo "base=${BASE}"
+            echo "sha=${SHA}"
+            echo "full=${FULL}"
+            echo "tag=${TAG}"
+          } >> "$GITHUB_OUTPUT"
           echo "Resolved display version: ${FULL} (tag ${TAG})"
 
       - name: Configure git identity
@@ -328,8 +330,8 @@ jobs:
           sha256sum -c build-artifacts.sha256
           (cd dist && sha256sum -c SHA256SUMS)
 
-      # Answers "was this really built from Mubder/kazma at this commit?".
-      # Verify with: gh attestation verify <file> --repo Mubder/kazma
+      # Answers "was this really built from KazmaAI/kazma at this commit?".
+      # Verify with: gh attestation verify <file> --repo KazmaAI/kazma
       - name: Attest build provenance (SLSA)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -399,10 +401,10 @@ jobs:
           ### Verifying this release
 
           Every artifact is signed with Sigstore (keyless — no key to leak) and
-          carries SLSA build provenance. See [docs/SUPPLY_CHAIN.md](https://github.com/Mubder/kazma/blob/main/docs/SUPPLY_CHAIN.md).
+          carries SLSA build provenance. See [docs/SUPPLY_CHAIN.md](https://github.com/KazmaAI/kazma/blob/main/docs/SUPPLY_CHAIN.md).
 
           \`\`\`bash
-          gh attestation verify kazma-${BASE}-py3-none-any.whl --repo Mubder/kazma
+          gh attestation verify kazma-${BASE}-py3-none-any.whl --repo KazmaAI/kazma
           sha256sum -c SHA256SUMS
           \`\`\`
 

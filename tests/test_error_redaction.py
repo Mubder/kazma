@@ -32,7 +32,7 @@ def test_secrets_and_paths_are_redacted(raw, gone, kept):
 @pytest.mark.parametrize("url", [
     "https://docs.example.com/guide",
     "http://127.0.0.1:9090/health/ready",
-    "see https://github.com/Mubder/kazma/actions for the run",
+    "see https://github.com/KazmaAI/kazma/actions for the run",
 ])
 def test_a_url_without_credentials_survives(url):
     assert validation_error(RuntimeError(url)) == url

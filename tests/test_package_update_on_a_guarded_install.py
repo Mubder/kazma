@@ -224,7 +224,7 @@ def git_update(cli, monkeypatch):
         return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
 
     monkeypatch.setattr(update, "_find_git_root", lambda: REPO)
-    monkeypatch.setattr(update, "_origin_is_trusted", lambda cwd: (True, "github.com/mubder/kazma"))
+    monkeypatch.setattr(update, "_origin_is_trusted", lambda cwd: (True, "github.com/kazmaai/kazma"))
     monkeypatch.setattr(update, "_preflight_git", lambda cwd, **kw: (True, "main"))
     monkeypatch.setattr(update, "_git_status_porcelain", lambda cwd: "")
     monkeypatch.setattr(update, "_commits_ahead_of_origin", lambda cwd: 0)

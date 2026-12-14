@@ -422,7 +422,7 @@ per-request charges remain unavailable. A configured monetary ceiling refuses
 remote requests without a provable upper bound. Cached English/Arabic Web, chat,
 CLI and TUI inspection shares saved errors, reservations, usage and credit
 freshness. Measured release outcomes and platform limits are recorded in the
-[implementation report](https://github.com/Mubder/kazma/blob/main/docs/audits/WEB_ACQUISITION_IMPLEMENTATION_2026-10-10.md).
+[implementation report](https://github.com/KazmaAI/kazma/blob/main/docs/audits/WEB_ACQUISITION_IMPLEMENTATION_2026-10-10.md).
 
 Playwright (optional install): `pip install -e ".[web]"` and `playwright install chromium`.
 

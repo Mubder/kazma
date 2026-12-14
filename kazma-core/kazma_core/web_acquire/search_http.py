@@ -14,7 +14,7 @@ _OUTPUT = 512 * 1024
 # A User-Agent that names who to contact. Wikimedia refuses one that does
 # not ("Please respect our robot policy", 403): with "KazmaSearch/0.6" the
 # Wikipedia fallback answered 403 to every query (found 2026-10-31).
-USER_AGENT = 'KazmaSearch/0.7 (+https://github.com/Mubder/kazma; web search)'
+USER_AGENT = 'KazmaSearch/0.7 (+https://github.com/KazmaAI/kazma; web search)'
 
 
 #: Tavily's search API (resilience plan F1): a remote provider, used only when

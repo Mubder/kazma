@@ -10,7 +10,7 @@
 ## 1. أبلغ عنها بشكل خاص
 
 استخدم أولًا نموذج GitHub الخاص:
-**[Report a vulnerability](https://github.com/Mubder/kazma/security/advisories/new)**
+**[Report a vulnerability](https://github.com/KazmaAI/kazma/security/advisories/new)**
 (الإبلاغ عن ثغرة). لا يرى ما تكتبه فيه سواك وسوى القائمين على المشروع. وإن
 تعذّر عليك استخدام GitHub فاكتب إلى **admin@kazma.ai**. ولا تفتح بلاغًا عامًا
 (issue) ولا نقاشًا ولا طلب دمج (pull request) بشأن مشكلة أمنية.
@@ -181,7 +181,7 @@ AgentDojo، تفاوتت نتائجه بمقدار 5.7 نقاط. ونموذجا�
 
 | الإصدار | يتلقى الإصلاحات الأمنية |
 |---|---|
-| أحدث إصدار على [GitHub Releases](https://github.com/Mubder/kazma/releases) | نعم |
+| أحدث إصدار على [GitHub Releases](https://github.com/KazmaAI/kazma/releases) | نعم |
 | `main` | نعم: يصل الإصلاح إليه أولًا |
 | أي إصدار أقدم | لا: حدّث إلى الأحدث |
 
@@ -202,7 +202,7 @@ AgentDojo، تفاوتت نتائجه بمقدار 5.7 نقاط. ونموذجا�
 أمر واحد:
 
 ```bash
-gh attestation verify kazma-<version>-py3-none-any.whl --repo Mubder/kazma
+gh attestation verify kazma-<version>-py3-none-any.whl --repo KazmaAI/kazma
 ```
 
 تثبت هذه أين بُني الملف ومن أي التزام. لكنها لا تجعل البناء قابلًا لإعادة
@@ -270,9 +270,9 @@ gh attestation verify kazma-<version>-py3-none-any.whl --repo Mubder/kazma
 
 ## 11. التواصل
 
-- بلاغ خاص: [نموذج GitHub](https://github.com/Mubder/kazma/security/advisories/new)،
+- بلاغ خاص: [نموذج GitHub](https://github.com/KazmaAI/kazma/security/advisories/new)،
   أو **admin@kazma.ai**
-- ما ليس حساسًا: [البلاغات العامة (Issues)](https://github.com/Mubder/kazma/issues)
+- ما ليس حساسًا: [البلاغات العامة (Issues)](https://github.com/KazmaAI/kazma/issues)
 - هذه السياسة على الموقع: [العربية](https://kazma.ai/ar/docs/security/security-policy/)
   · [English](https://kazma.ai/docs/security/security-policy/)
 

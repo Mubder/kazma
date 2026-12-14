@@ -173,7 +173,7 @@ public AgentDojo benchmark it clearly beats no defense, but it cannot be told
 apart from a four-character delimiter. Both results are published.
 
 **Where.** `kazma_core/safety/prompt_fence.py`, `scripts/injection_report.py`,
-[Prompt injection: the numbers](https://github.com/Mubder/kazma/blob/main/docs/INJECTION.md).
+[Prompt injection: the numbers](https://github.com/KazmaAI/kazma/blob/main/docs/INJECTION.md).
 
 **Proof.** `tests/test_injection_containment.py`,
 `test_no_unfenced_web_tool_output` in `tests/test_static_gates.py`.
@@ -292,7 +292,7 @@ stop, waits for chat turns to finish (`--when-idle`), and starts the new code.
 It writes a heartbeat, so Kazma pages the operator if its guard ever dies, and
 it keeps the server's last words when it crashes.
 
-**Where.** [scripts/service/kazma_guard.py](https://github.com/Mubder/kazma/blob/main/scripts/service/kazma_guard.py).
+**Where.** [scripts/service/kazma_guard.py](https://github.com/KazmaAI/kazma/blob/main/scripts/service/kazma_guard.py).
 
 **Proof.** `tests/test_guard_integration.py` (the real guard against a fake
 server: graceful reload, a database outage ridden out, a crash's last lines
@@ -306,5 +306,5 @@ source itself (every tool, every store, every route), so the next one cannot
 repeat the mistake. A *negative control* runs that gate against the old code to
 show it fails there. `tests/test_store_registry.py`, `tests/test_static_gates.py`
 and `tests/test_child_env.py` are examples. The full list of open weaknesses is
-[Known gaps](https://github.com/Mubder/kazma/blob/main/docs/KNOWN_GAPS.md),
+[Known gaps](https://github.com/KazmaAI/kazma/blob/main/docs/KNOWN_GAPS.md),
 dated.

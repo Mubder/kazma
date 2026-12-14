@@ -180,7 +180,7 @@ regression fixtures never qualify automatic publishing.
   The explicit worker above fixes that finding without a baseline exception.
 - Release acceptance requires the full repository and PostgreSQL suites,
   blocking bilingual browser check, wheel/import checks and all other checks
-  for the release commit in [CI](https://github.com/Mubder/kazma/actions/workflows/ci.yml).
+  for the release commit in [CI](https://github.com/KazmaAI/kazma/actions/workflows/ci.yml).
   The newly added PostgreSQL race test runs against CI's isolated real service.
 - Release candidate `3f25172f` passed the full CI unit run (**12,904 passed,
   112 skipped**), real PostgreSQL suite (**300 passed, 4 skipped**) and all

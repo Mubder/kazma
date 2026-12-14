@@ -132,6 +132,6 @@ Dashboard: **Run reconsolidation**, queue **retry** / **Clear failed**, componen
 
 - [Memory and RAG](./memory-and-rag.md)  
 - [Knowledge Library](./knowledge-library.md)  
-- Plan: [`docs/plans/MEMORY_REMAINING.md`](https://github.com/Mubder/kazma/blob/main/docs/plans/MEMORY_REMAINING.md)  
-- Audit: [`AUDIT_MEMORY_SYSTEM_2026-08-24.md`](https://github.com/Mubder/kazma/blob/main/docs/audits/AUDIT_MEMORY_SYSTEM_2026-08-24.md) (M-01..M-17 closed)  
-- Scale: [#76](https://github.com/Mubder/kazma/issues/76) · [#77](https://github.com/Mubder/kazma/issues/77) · [#78](https://github.com/Mubder/kazma/issues/78)
+- Plan: [`docs/plans/MEMORY_REMAINING.md`](https://github.com/KazmaAI/kazma/blob/main/docs/plans/MEMORY_REMAINING.md)\
+- Audit: [`AUDIT_MEMORY_SYSTEM_2026-08-24.md`](https://github.com/KazmaAI/kazma/blob/main/docs/audits/AUDIT_MEMORY_SYSTEM_2026-08-24.md) (M-01..M-17 closed)\
+- Scale: [#76](https://github.com/KazmaAI/kazma/issues/76) · [#77](https://github.com/KazmaAI/kazma/issues/77) · [#78](https://github.com/KazmaAI/kazma/issues/78)

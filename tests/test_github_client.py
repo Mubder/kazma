@@ -40,10 +40,10 @@ def _resp(
 
 class TestSlugParsing(unittest.TestCase):
     def test_https(self):
-        self.assertEqual(parse_github_slug("https://github.com/Mubder/kazma.git"), ("Mubder", "kazma"))
+        self.assertEqual(parse_github_slug("https://github.com/KazmaAI/kazma.git"), ("KazmaAI", "kazma"))
 
     def test_https_no_git_suffix(self):
-        self.assertEqual(parse_github_slug("https://github.com/Mubder/kazma"), ("Mubder", "kazma"))
+        self.assertEqual(parse_github_slug("https://github.com/KazmaAI/kazma"), ("KazmaAI", "kazma"))
 
     def test_authenticated_https(self):
         self.assertEqual(
@@ -56,7 +56,7 @@ class TestSlugParsing(unittest.TestCase):
         )
 
     def test_ssh(self):
-        self.assertEqual(parse_github_slug("git@github.com:Mubder/kazma.git"), ("Mubder", "kazma"))
+        self.assertEqual(parse_github_slug("git@github.com:KazmaAI/kazma.git"), ("KazmaAI", "kazma"))
 
     def test_non_github(self):
         self.assertIsNone(parse_github_slug("https://gitlab.com/foo/bar.git"))

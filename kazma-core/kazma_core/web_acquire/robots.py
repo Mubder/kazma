@@ -33,7 +33,7 @@ from kazma_core.web_acquire.result import AcquisitionError, FetchErrorCode
 
 #: Who is asking, with where to read about it (Wikimedia refuses a bot that
 #: names no contact; live corpus 2026-10-31).
-USER_AGENT = 'KazmaBot/1.0 (+https://github.com/Mubder/kazma; local research crawler)'
+USER_AGENT = 'KazmaBot/1.0 (+https://github.com/KazmaAI/kazma; local research crawler)'
 _AUTOMATED = {'crawl', 'kb', 'kb_discovery', 'research', 'research_save'}
 _UNRESERVED = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~')
 _HEX = frozenset('0123456789abcdefABCDEF')

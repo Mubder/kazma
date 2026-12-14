@@ -1,6 +1,6 @@
 """The GitHub issue list never says "none" when GitHub did not show them all.
 
-Live 2026-09-28: asked for the open issues of Mubder/kazma, the agent's tool
+Live 2026-09-28: asked for the open issues of KazmaAI/kazma, the agent's tool
 answered "No open issues found." while issue #20 was open, and the agent
 reported it as fact. The live install's token got an empty list where an
 anonymous request gets #20 -- GitHub filters the endpoint to what a token may
@@ -90,21 +90,21 @@ class _FakeGitHub:
 
 async def test_the_tool_asks_the_repository_when_github_lists_nothing(monkeypatch):
     gh = _FakeGitHub({
-        "/repos/Mubder/kazma/issues": [],
-        "/repos/Mubder/kazma": {"open_issues_count": 1},
+        "/repos/KazmaAI/kazma/issues": [],
+        "/repos/KazmaAI/kazma": {"open_issues_count": 1},
     })
     monkeypatch.setattr(tools, "_get_shared_client", lambda: gh)
-    out = await tools.github_list_issues(repo="Mubder/kazma", state="open")
+    out = await tools.github_list_issues(repo="KazmaAI/kazma", state="open")
     assert "Issues: Read" in out and "No open issues found" not in out
-    assert gh.calls[0] == ("/repos/Mubder/kazma/issues", {"state": "open", "per_page": 100})
+    assert gh.calls[0] == ("/repos/KazmaAI/kazma/issues", {"state": "open", "per_page": 100})
 
 
 async def test_the_tool_lists_issues_without_a_second_request(monkeypatch):
-    gh = _FakeGitHub({"/repos/Mubder/kazma/issues": [_issue(20)]})
+    gh = _FakeGitHub({"/repos/KazmaAI/kazma/issues": [_issue(20)]})
     monkeypatch.setattr(tools, "_get_shared_client", lambda: gh)
-    out = await tools.github_list_issues(repo="Mubder/kazma", state="open")
+    out = await tools.github_list_issues(repo="KazmaAI/kazma", state="open")
     assert "#20: issue 20" in out
-    assert [c[0] for c in gh.calls] == ["/repos/Mubder/kazma/issues"]
+    assert [c[0] for c in gh.calls] == ["/repos/KazmaAI/kazma/issues"]
 
 
 @pytest.mark.parametrize("bad", [None, {"message": "Not Found"}, "text"])

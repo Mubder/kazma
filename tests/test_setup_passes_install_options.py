@@ -157,3 +157,33 @@ def test_the_fresh_install_job_installs_as_a_person_does_on_both_systems() -> No
     assert "./setup.sh --mode express -y -- --without meaning_search --without neural_ocr" in job
     assert ".\\setup.cmd -Mode express -Yes -NoElevate -InstallOptions" in job
     assert "setup install --check" in job and "/health/live" in job
+
+
+def _pwsh_starts_windows_powershell_unclean(step: dict) -> bool:
+    """A pwsh step that starts Windows PowerShell 5.1 (setup.cmd or
+    powershell.exe) without first clearing PowerShell 7's PSModulePath: 5.1
+    then cannot load its own Microsoft.PowerShell.Security (14 Dec 2026)."""
+    run = str(step.get("run") or "")
+    starts = re.search(r"setup\.cmd|\bpowershell(\.exe)?\b", run, re.I)
+    if step.get("shell") != "pwsh" or not starts:
+        return False
+    cleared = re.search(r"Remove-Item\s+Env:\\?PSModulePath|\$env:PSModulePath\s*=", run[:starts.start()], re.I)
+    return cleared is None
+
+
+def test_no_pwsh_step_starts_windows_powershell_with_powershell_7s_module_path() -> None:
+    import yaml
+
+    for name in sorted((REPO / ".github" / "workflows").glob("*.yml")):
+        jobs = (yaml.safe_load(name.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+        for job_id, job in jobs.items():
+            for step in job.get("steps") or []:
+                assert not _pwsh_starts_windows_powershell_unclean(step), (name.name, job_id, step.get("name"))
+
+
+def test_control_the_step_as_it_failed_is_caught() -> None:
+    failed = {"shell": "pwsh", "run": '.\\setup.cmd -Mode express -Yes -NoElevate -InstallOptions "--no-browser"'}
+    fixed = {"shell": "pwsh", "run": "Remove-Item Env:\\PSModulePath -ErrorAction SilentlyContinue\n" + failed["run"]}
+    assert _pwsh_starts_windows_powershell_unclean(failed)
+    assert not _pwsh_starts_windows_powershell_unclean(fixed)
+    assert not _pwsh_starts_windows_powershell_unclean({**failed, "shell": "cmd"})

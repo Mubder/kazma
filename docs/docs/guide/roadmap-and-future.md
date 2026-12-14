@@ -42,7 +42,7 @@ Items are marked:
 ## 3. Memory & RAG
 
 > **Updated 2026-09-27** — every memory findable, evidence-ranked recall, weekly summaries, About me, forgetting, the Postgres mirror kept whole.  
-> Backlog: [`docs/plans/MEMORY_REMAINING.md`](https://github.com/Mubder/kazma/blob/main/docs/plans/MEMORY_REMAINING.md). Full guide: [Memory & RAG](memory-and-rag).
+> Backlog: [`docs/plans/MEMORY_REMAINING.md`](https://github.com/KazmaAI/kazma/blob/main/docs/plans/MEMORY_REMAINING.md). Full guide: [Memory & RAG](memory-and-rag).
 
 | Capability | Status | Notes |
 |---|---|---|
@@ -153,7 +153,7 @@ Items are marked:
 ## 9. Suggested next steps
 
 Memory (2026-07): strengthen + L2 graph + consolidator + graph UI are **done**.  
-Remaining memory polish/scale only in [`MEMORY_REMAINING.md`](https://github.com/Mubder/kazma/blob/main/docs/plans/MEMORY_REMAINING.md).
+Remaining memory polish/scale only in [`MEMORY_REMAINING.md`](https://github.com/KazmaAI/kazma/blob/main/docs/plans/MEMORY_REMAINING.md).
 
 Other open items:
 

@@ -969,7 +969,7 @@ class TestLatestReleaseFetch:
         assert result is not None and result.version == "0.5.0"
         # No wheel to verify: the version is known, installing is refused.
         assert result.problem == "the release has no wheel"
-        assert client.get.call_args[0][0] == "https://api.github.com/repos/Mubder/kazma/releases/latest"
+        assert client.get.call_args[0][0] == "https://api.github.com/repos/KazmaAI/kazma/releases/latest"
 
     def test_returns_none_on_network_error(self) -> None:
         import httpx

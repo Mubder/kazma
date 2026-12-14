@@ -54,11 +54,10 @@ __all__ = ["SIGNED_FROM", "SignatureRefused", "check_bundle", "must_be_signed", 
 SIGNED_FROM = (0, 21, 2)
 
 OIDC_ISSUER = "https://token.actions.githubusercontent.com"
-#: Kazma's repository before and after its move to the KazmaAI organization
-#: (update._RELEASE_REPOSITORIES is the download twin). Releases made before the
-#: move name the first; those made after it, the second. A certificate must
+#: Current repository first, followed by the signer through v0.22.1
+#: (update._RELEASE_REPOSITORIES is the download twin). A certificate must
 #: name one repository for both its source repository and its workflow.
-RELEASE_REPOSITORIES = ("Mubder/kazma", "KazmaAI/kazma")
+RELEASE_REPOSITORIES = ("KazmaAI/kazma", "Mubder/kazma")
 
 
 def _release_workflow(repository: str) -> re.Pattern[str]:

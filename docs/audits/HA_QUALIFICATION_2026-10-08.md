@@ -29,7 +29,7 @@ verification took 284.438 seconds. These are observations, not availability or
 zero-data-loss guarantees. The fault retained Kubernetes connectivity; complete
 control-plane partition, region loss and long soak were not tested. Database
 primary failover passed on the earlier trial image, not on the follow-up image.
-The source subsequently merged through [PR 100](https://github.com/Mubder/kazma/pull/100).
+The source subsequently merged through [PR 100](https://github.com/KazmaAI/kazma/pull/100).
 
 ## Candidate trial acceptance
 

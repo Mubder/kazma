@@ -16,7 +16,7 @@ description: The policy gate between the LLM and durable mutations — Kazma res
 > (0–8) are shipped. The **layer kill-switch and import-unavailable
 > degradation are fail-open** (treated as layer-off). Authorization-engine
 > **exceptions on semantic tools fail CLOSED** at both chokes — a broken
-> policy engine must not free-fire remind/exec. Invariants: [`AGENTS.md`](https://github.com/Mubder/kazma/blob/main/AGENTS.md) §20.
+> policy engine must not free-fire remind/exec. Invariants: [`AGENTS.md`](https://github.com/KazmaAI/kazma/blob/main/AGENTS.md) §20.
 
 **Related:** [Security & Safety](./security-and-safety) (three HITL execution paths + registry),
 [Memory & RAG](./memory-and-rag) (the belief store the gate reads),

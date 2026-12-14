@@ -285,7 +285,7 @@ def test_a_reservation_installs_nothing_and_points_at_the_releases(tmp_path):
         assert "dependencies" not in meta["project"]
         assert meta["tool"]["hatch"]["build"]["targets"]["wheel"]["bypass-selection"] is True
         assert set(p.name for p in project.iterdir()) == {"README.md", "pyproject.toml"}
-        assert "https://github.com/Mubder/kazma/releases" in readme
+        assert "https://github.com/KazmaAI/kazma/releases" in readme
         assert not _INSTALL_VERB.search(readme), "a reservation never says how to install by name"
     with pytest.raises(ValueError):
         reserve.write_project("kazma-extra", tmp_path / "extra")
@@ -297,13 +297,13 @@ def test_both_update_checks_read_one_release():
     from kazma_core import settings_manager
 
     assert update._RELEASE_API == settings_manager._RELEASE_API
-    assert update._RELEASE_API == "https://api.github.com/repos/Mubder/kazma/releases/latest"
+    assert update._RELEASE_API == "https://api.github.com/repos/KazmaAI/kazma/releases/latest"
 
 
 # ── a fake GitHub ───────────────────────────────────────────────────────────
 
 _WHEEL = "kazma-0.12.0-py3-none-any.whl"
-_DOWNLOAD = "https://github.com/Mubder/kazma/releases/download/v0.12.0/"
+_DOWNLOAD = "https://github.com/KazmaAI/kazma/releases/download/v0.12.0/"
 
 
 class _Resp:
@@ -395,10 +395,13 @@ def github(monkeypatch):
     # Never this machine's server: the installers refuse while one answers on
     # the port, and a live install may (as on the owner's machine).
     monkeypatch.setattr(update, "_is_server_running", lambda port=9090: False)
+    # The fake install owns no launchers. Never probe the host's executables
+    # for write access (covered separately by test_update_not_from_its_launcher).
+    monkeypatch.setattr(update, "_launchers_in_use", lambda: [])
     # The stand-in wheel has no real signature: the Sigstore check itself is
     # held by tests/test_update_checks_release_signature.py on recorded bundles.
     monkeypatch.setattr(update, "check_bundle", lambda sha256, bundle, verifier=None: (
-        "https://github.com/Mubder/kazma/.github/workflows/release.yml@refs/heads/main"))
+        "https://github.com/KazmaAI/kazma/.github/workflows/release.yml@refs/heads/main"))
     # Nor any METADATA: the wheel's own version is the release's. The check
     # itself is held by tests/test_update_checks_release_signature.py.
     monkeypatch.setattr(update, "_wheel_version", lambda wheel: "0.12.0")
@@ -427,7 +430,7 @@ def test_the_latest_release_names_its_wheel_and_hash(github):
     assert (rel.version, rel.wheel_name, rel.wheel_url) == ("0.12.0", _WHEEL, _DOWNLOAD + _WHEEL)
     assert rel.wheel_sha256 == hashlib.sha256(b"wheel-bytes").hexdigest()
     assert rel.problem == ""
-    assert rel.page == "https://github.com/Mubder/kazma/releases/tag/v0.12.0"
+    assert rel.page == "https://github.com/KazmaAI/kazma/releases/tag/v0.12.0"
     _never_pypi(fake)
 
 
@@ -631,8 +634,8 @@ def test_settings_reports_a_newer_release(settings_github):
     assert info["update_available"] is True
     assert info["latest_version"] == "99.0.0"
     assert info["current_version"] == get_version()
-    assert info["release_url"] == "https://github.com/Mubder/kazma/releases/tag/v99.0.0"
-    assert seen == ["https://api.github.com/repos/Mubder/kazma/releases/latest"]
+    assert info["release_url"] == "https://github.com/KazmaAI/kazma/releases/tag/v99.0.0"
+    assert seen == ["https://api.github.com/repos/KazmaAI/kazma/releases/latest"]
 
 
 def test_settings_current_when_the_release_is_not_newer(settings_github):
