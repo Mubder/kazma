@@ -402,7 +402,7 @@ Two cross-cutting subsystems sit across the supervisor and the tools:
   active profile). A durable **LLM Call Ledger** (`kazma-data/llm_calls.db`)
   records every call; stranded swarm tasks are requeued on startup; and a
   watchdog auto-denies stale HITL approvals after
-  `safety.hitl.approval_timeout_seconds`. Details: [Recent features → Non-Stop](./recent-features#4d-non-stop-execution--self-healing-engine-2026-08).
+  `safety.hitl.approval_timeout_seconds`. Details: [Web UI → Non-Stop](../products/web-ui#non-stop-execution).
 - **Commitment Layer (resolve-before-act).** A policy gate between the LLM and
   durable mutations. Before scheduling/sending/executing/config-changing,
   `authorize_effect` resolves intent against memory and policy; ambiguous acts
