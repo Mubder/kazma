@@ -196,7 +196,9 @@ def test_control_go_install_refuses_even_one_unpinned_package(suffix):
 # `uv run --frozen` alone still installs Kazma itself into its environment,
 # building it with a backend resolved fresh (2026-12-14, the release job's
 # upgrade drill): a run either installs no project (`--no-project`), only a
-# group (`--only-group`), or builds nothing (`--no-build`).
+# group (`--only-group`), builds nothing (`--no-build`) or syncs nothing
+# (`--no-sync`, after a `uv sync` held to the same rule). `uv sync` is locked
+# and installs no project (`--no-install-project`) or builds nothing.
 
 
 def uv_problems(words: list[str]) -> list[str]:
@@ -217,10 +219,15 @@ def uv_problems(words: list[str]) -> list[str]:
         if not no_project and "--frozen" not in rest and "--locked" not in rest:
             problems.append("uv run without --frozen or --locked")
         only_group = any(w == "--only-group" or w.startswith("--only-group=") for w in rest)
-        if not (no_project or only_group or "--no-build" in rest):
+        if not (no_project or only_group or "--no-build" in rest or "--no-sync" in rest):
             problems.append("uv run builds the project with an unpinned build backend")
         if any(w == "--with" or w.startswith("--with=") or w == "--with-requirements" for w in rest):
             problems.append("uv run --with resolves fresh")
+    if sub == "sync":
+        if "--frozen" not in rest and "--locked" not in rest:
+            problems.append("uv sync without --frozen or --locked")
+        if "--no-install-project" not in rest and "--no-build" not in rest:
+            problems.append("uv sync builds the project with an unpinned build backend")
     if sub == "build":
         if not any(w in ("--build-constraints", "-b") or w.startswith("--build-constraints=")
                    for w in rest):
@@ -248,6 +255,8 @@ def test_every_uv_tool_run_and_build_in_ci_is_locked():
     "uv build --out-dir dist",
     "uv build --wheel --out-dir dist",
     "uv run --frozen python scripts/upgrade_drill.py --wheel x.whl",
+    "uv sync",
+    "uv sync --frozen",
 ])
 def test_control_the_old_release_lines_are_unlocked(old):
     assert uv_problems(shlex.split(old))
@@ -257,6 +266,8 @@ def test_control_the_old_release_lines_are_unlocked(old):
     "uv run --frozen --only-group sign sigstore sign dist/kazma-*.whl",
     "uv run --frozen --only-group sbom cyclonedx-py requirements r.txt",
     "uv run --no-project python scripts/upgrade_drill.py --wheel x.whl",
+    "uv sync --frozen --no-install-project --no-build",
+    "uv run --frozen --no-sync python scripts/upgrade_drill.py --wheel x.whl",
     "uv run --frozen --no-build --only-group sign python scripts/verify_release_signatures.py dist",
     'uv build --build-constraints "$RUNNER_TEMP/b.txt" --require-hashes --out-dir dist',
 ])

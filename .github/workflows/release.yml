@@ -375,7 +375,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          uv run --no-project python scripts/upgrade_drill.py --wheel "dist/kazma-*.whl"
+          # Locked, hash-checked dependencies only: Kazma itself is never
+          # built here (the drill imports it from the checkout).
+          uv sync --frozen --no-install-project --no-build
+          uv run --frozen --no-sync python scripts/upgrade_drill.py --wheel "dist/kazma-*.whl"
           sha256sum -c build-artifacts.sha256
 
       - name: Publish the GitHub Release
