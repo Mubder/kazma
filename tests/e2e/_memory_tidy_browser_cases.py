@@ -1,5 +1,7 @@
 """The memory tidy-up's review on the Memory page, in English and Arabic, on
-a phone (390 px) and a desktop (1280 px).
+a phone (390 px) and a desktop (1280 px). Run from
+``tests/e2e/test_memory_changes_browser.py`` (the page's other review card),
+which the browser CI job names.
 
 A synthetic graph and a finished review's proposals are written through the
 tidy-up's own store; the page is reached by the sidebar. The proposals show
@@ -44,7 +46,7 @@ WORDS = {
 
 
 @pytest.fixture
-def harness() -> Iterator[Harness]:
+def tidy_harness() -> Iterator[Harness]:
     with unified_turn_server(Script(steps=[], final="ok")) as h:
         yield h
 
@@ -179,9 +181,9 @@ def _entity_type(eid: str) -> str:
 
 @pytest.mark.parametrize("width", [390, 1280])
 @pytest.mark.parametrize("lang", ["en", "ar"])
-def test_the_person_reviews_accepts_rejects_and_applies(harness: Harness, lang: str, width: int) -> None:
+def test_the_person_reviews_accepts_rejects_and_applies(tidy_harness: Harness, lang: str, width: int) -> None:
     ids = _seed()
-    out = _review_on_the_page(harness, lang, width, ids)
+    out = _review_on_the_page(tidy_harness, lang, width, ids)
     words = WORDS[lang]
     assert out["errors"] == []
     assert out["fits"] and out["page_fits"], "the section lays out within the screen"
@@ -203,7 +205,7 @@ def test_the_person_reviews_accepts_rejects_and_applies(harness: Harness, lang: 
     assert out["type_after"] == "project"
 
 
-def test_review_my_memory_runs_against_the_scripted_model(harness: Harness) -> None:
+def test_review_my_memory_runs_against_the_scripted_model(tidy_harness: Harness) -> None:
     from playwright.sync_api import sync_playwright
 
     _seed()
@@ -214,7 +216,7 @@ def test_review_my_memory_runs_against_the_scripted_model(harness: Harness) -> N
             pg = context.new_page()
             errors: list[str] = []
             pg.on("pageerror", lambda e: errors.append(str(e)))
-            pg.goto(f"{harness.base}/", wait_until="domcontentloaded", timeout=30000)
+            pg.goto(f"{tidy_harness.base}/", wait_until="domcontentloaded", timeout=30000)
             open_pages(pg)
             pg.locator("a.nav-link[href='/memory']").first.click()
             pg.wait_for_function("location.pathname === '/memory'", timeout=15000)

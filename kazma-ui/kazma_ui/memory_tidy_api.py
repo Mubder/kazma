@@ -83,10 +83,13 @@ def _fact_rows(conn: sqlite3.Connection, tenant: str, ids: list[str]) -> dict[st
     the proposal was made is simply not there."""
     if not ids:
         return {}
+    from kazma_core.memory.tenant_view import narrowed_to
+
     marks = ",".join("?" * len(ids))
+    only = narrowed_to(tenant)  # the caller's own facts, sought by id (Spaces S1-35)
     rows = conn.execute(
-        f"SELECT id, subject, predicate, object FROM beliefs WHERE tenant_id = ? AND id IN ({marks}) "  # nosec B608 - placeholders only
-        "AND valid_until IS NULL AND invalidated_at IS NULL", (tenant, *ids),
+        f"SELECT id, subject, predicate, object FROM beliefs WHERE id IN ({marks}) "  # nosec B608 - placeholders only
+        "AND (? IS NULL OR tenant_id = ?) AND valid_until IS NULL AND invalidated_at IS NULL", (*ids, only, only),
     ).fetchall()
     return {str(r[0]): {"subject": str(r[1] or ""), "predicate": str(r[2] or ""), "object": str(r[3] or "")}
             for r in rows}
@@ -275,16 +278,35 @@ def _the_person(conn: sqlite3.Connection, tenant: str, eid: str) -> bool:
 
 
 def _apply_link(conn: sqlite3.Connection, tenant: str, p: dict[str, Any]) -> tuple[str, str]:
+    """A proposed link, written as a model reading of how two stored things
+    relate: the names Kazma files facts under (``fact_names.users_names``),
+    filed and labelled as this space files a write of the person bound now
+    (``speakers.Room.writing``), only where they may change a fact of the
+    thing (``speakers.may_change_fact``), and never touching the person."""
     from kazma_core.memory.belief_mutation import mutate_belief
+    from kazma_core.memory.fact_names import users_names
     from kazma_core.memory.schema_v2 import ensure_ops_schema
+    from kazma_core.memory.speakers import may_change_fact, room
     from kazma_core.memory.tidy_store import LINK_PREDICATES
     from kazma_core.paths import memory_ops_db
+    from kazma_core.spaces.identity import IdentityUnavailable
+    from kazma_core.spaces.scope import bound_asker
 
-    eid, target, pred = p["entity_id"], p["target"], p["predicate"]
+    eid, target = p["entity_id"], p["target"]
+    subject, pred = users_names(eid, p["predicate"])
     if pred not in LINK_PREDICATES:
         return "failed", "unknown_predicate"
-    if _the_person(conn, tenant, eid) or _the_person(conn, tenant, target):
+    if subject != eid or _the_person(conn, tenant, eid) or _the_person(conn, tenant, target):
         return "failed", "touches_the_person"
+    asker = bound_asker()
+    try:
+        if not may_change_fact(tenant, asker, eid):
+            return "failed", "not_theirs"
+        writing = room(tenant).writing(eid, target, extraction_method="llm_inferred", speaker=asker)
+    except IdentityUnavailable:
+        return "failed", "identity_unavailable"
+    if writing is None or (writing.subject, writing.obj) != (eid, target):
+        return "failed", "no_member"
     if not (_entity_here(conn, tenant, eid) and _entity_here(conn, tenant, target)):
         return "stale", "thing_gone"
     if not _fact_rows(conn, tenant, list(p["fact_ids"])):
@@ -300,7 +322,8 @@ def _apply_link(conn: sqlite3.Connection, tenant: str, p: dict[str, Any]) -> tup
         # A model's reading of how two stored things relate (§15 H): never the
         # person's own statement, never about the person.
         result = mutate_belief(conn, eid, pred, target, ops_conn=ops, predicate_type="set", confidence=0.6,
-                               importance=2, extraction_method="llm_inferred", tenant_id=tenant, subject_id=eid)
+                               importance=2, extraction_method=writing.method, tenant_id=tenant, subject_id=eid,
+                               said_by=writing.said_by)
     finally:
         ops.close()
     bid = str((result or {}).get("belief_id") or "") if isinstance(result, dict) else ""

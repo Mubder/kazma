@@ -557,7 +557,7 @@ async def _drive(run_id: str, tenant: str, asker: str, client: Any, caps: Caps, 
     status, reason = "failed", "error"
     with bind_scope(tenant, asker):
         try:
-            status, reason = await _propose(run_id, tenant, client, caps, language, spend)
+            status, reason = await _propose(run_id, tenant, asker, client, caps, language, spend)
         except _Stop as stop:
             status, reason = stop.status, stop.reason
         except asyncio.CancelledError:
@@ -572,9 +572,10 @@ async def _drive(run_id: str, tenant: str, asker: str, client: Any, caps: Caps, 
         return status
 
 
-async def _propose(run_id: str, tenant: str, client: Any, caps: Caps, language: str,
+async def _propose(run_id: str, tenant: str, asker: str, client: Any, caps: Caps, language: str,
                    spend: Spend) -> tuple[str, str]:
     from kazma_core.observability.llm_ledger import ledgered_chat
+    from kazma_core.spaces.daily_limits import call_refusal
 
     started = time.monotonic()
     seq, g = await asyncio.to_thread(read_space, tenant)
@@ -604,6 +605,10 @@ async def _propose(run_id: str, tenant: str, client: Any, caps: Caps, language: 
         why = _cap_reached(spend, caps, estimate_tokens(messages[0]["content"] + messages[1]["content"]))
         if why:
             return "capped", why
+        # The person's daily limit (Spaces S2-02), as every model call
+        # outside a turn asks it: a review over it stops, what it found kept.
+        if await asyncio.to_thread(call_refusal, asker or None):
+            return "capped", "daily_limit"
         try:
             response = await ledgered_chat(client, messages, work="memory_tidy", max_tokens=ANSWER_MAX_TOKENS)
         except _CALL_FAILURES as exc:  # one call failing is said; the run goes on

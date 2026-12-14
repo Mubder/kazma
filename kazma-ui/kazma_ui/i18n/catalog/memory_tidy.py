@@ -48,6 +48,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "memory.tidy.why_token_cap": {"en": "It reached its limit of tokens.", "ar": "بلغت حدّها من الرموز."},
     "memory.tidy.why_cost_cap": {"en": "It reached the spend limit.", "ar": "بلغت حدّ الإنفاق."},
+    "memory.tidy.why_daily_limit": {
+        "en": "It reached your daily limit for today.",
+        "ar": "بلغت حدّك اليومي لهذا اليوم.",
+    },
     "memory.tidy.why_time": {"en": "It reached its time limit.", "ar": "بلغت حدّها من الوقت."},
     "memory.tidy.why_truncated": {
         "en": "Your memory is larger than one review reads: it read the newest part.",

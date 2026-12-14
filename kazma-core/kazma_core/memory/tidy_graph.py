@@ -159,7 +159,7 @@ def read_graph(conn: sqlite3.Connection, tenant: str) -> Graph:
 _CREDENTIAL_WORDS = re.compile(
     r"(?i)(?:\b(?:token|api[\s_\-]?key|secret|password|passwd|passphrase|credential|client[\s_\-]?secret|"
     r"access[\s_\-]?key|private[\s_\-]?key|app[\s_\-]?id|bot[\s_\-]?id)s?\b|"
-    r"رمز|كلمة\s?(?:ال)?سر|كلمة\s?(?:ال)?مرور|مفتاح|توكن)")
+    r"رمز|(?:كلمة|كلمه)\s?(?:ال)?سر|(?:كلمة|كلمه)\s?(?:ال)?مرور|مفتاح|توكن)")
 #: An id-shaped value: eight or more letters, digits or - _ with a digit in
 #: it, or six digits. Possessive, so a long run is read once.
 _ID_SHAPE = re.compile(r"(?<![\w\-])(?=[\w\-]*\d)[\w\-]{8,}+|(?<!\d)\d{6,}+")
