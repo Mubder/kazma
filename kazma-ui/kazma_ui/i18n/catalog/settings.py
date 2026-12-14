@@ -7900,18 +7900,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "يُحفظ كلاهما مشفّرًا في الخزنة ويظهران هكذا <code>********</code> بعد التعيين.",
         "en": "Both are stored encrypted in the vault and shown as <code>********</code> once set.",
     },
-    "settings.role_viewer": {
-        "ar": "مشاهد",
-        "en": "viewer",
-    },
-    "settings.role_operator": {
-        "ar": "مشغّل",
-        "en": "operator",
-    },
-    "settings.role_admin": {
-        "ar": "مشرف",
-        "en": "admin",
-    },
     "settings.tts_voice_auto": {
         "ar": "تلقائي — بلغة الرسالة",
         "en": "Auto — match the message language",

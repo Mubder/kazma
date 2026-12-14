@@ -224,8 +224,7 @@ def other_authors(authors: Iterable[str], viewer: str | None) -> dict[str, str]:
     wanted = {str(a) for a in authors if a and a != viewer}
     if not wanted or not spaces_enforced():
         return {}
-    names = {a["id"]: str(a.get("display_name") or a.get("name") or a["id"])
-             for a in identity.list_accounts()}
+    names = {a["id"]: identity.display_name(a, a["id"]) for a in identity.list_accounts()}
     return {a: names.get(a, a) for a in wanted}
 
 

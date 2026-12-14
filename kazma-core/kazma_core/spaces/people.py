@@ -238,6 +238,9 @@ def list_people() -> list[dict[str, Any]]:
         {
             "id": account_id,
             "name": str(account.get("name") or ""),
+            # The name they are shown by (``identity.display_name``); the
+            # sign-in name stays ``name``.
+            "display_name": identity.display_name(account),
             "role": str(account.get("role") or "member"),
             "enabled": bool(account.get("enabled", True)),
             "created_at": str(account.get("created_at") or ""),
@@ -449,7 +452,7 @@ def list_shared_spaces() -> list[dict[str, Any]]:
     the folder it works in. Never a word of what it holds."""
     reg = identity.read_registry()
     roots = _project_roots()
-    names = {account_id: str(account.get("name") or "") for account_id, account in reg["accounts"].items()}
+    names = {account_id: identity.display_name(account) for account_id, account in reg["accounts"].items()}
     spaces = []
     for space_id, space in reg["spaces"].items():
         if space.get("personal_of") or space_id == OWNER_SPACE_ID or space.get("erasing_at"):
@@ -1177,7 +1180,7 @@ def spaces_usage() -> dict[str, Any]:
     from kazma_core.spaces.space_limits import SHIPPED, limits_for_spaces, usage_of
 
     reg = identity.read_registry()
-    names = {account_id: str(account.get("name") or "") for account_id, account in reg["accounts"].items()}
+    names = {account_id: identity.display_name(account) for account_id, account in reg["accounts"].items()}
     out = []
     for space_id, space in reg["spaces"].items():
         if space.get("erasing_at") or (space.get("personal_of") and space.get("account_deleted_at")):

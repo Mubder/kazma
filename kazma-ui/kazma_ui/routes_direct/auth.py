@@ -732,7 +732,11 @@ def register_auth_routes(self: Any) -> None:
         if secret and not is_authenticated(request, secret):
             return _JSONResponse({"authenticated": False}, status_code=401)
         principal = get_request_principal(request) or {}
-        return _JSONResponse({"authenticated": True, **principal})
+        from kazma_ui.account_name_api import caller_name
+
+        # The name the account button shows: the person's display name, else
+        # their account's name, else the sign-in id (identity.display_name).
+        return _JSONResponse({"authenticated": True, **principal, "display_name": caller_name(request)})
     @self.app.post("/api/auth/logout")
     async def _auth_logout(request: Request) -> Response:
         """Clear auth cookies and revoke opaque session."""

@@ -85,6 +85,47 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لا يستطيع هذا التثبيت قراءة الصور (مكتبة الصور غير مثبّتة).",
     },
     "photo.alt": {"en": "Your photo", "ar": "صورتك"},
+    # My account -> Your name (account_name_api, identity.set_display_name).
+    "account_name.title": {"en": "Your name", "ar": "اسمك"},
+    "account_name.intro": {
+        "en": "The name Kazma shows for you: at the foot of the menu, beside your messages, and to the people "
+              "who share a space with you.",
+        "ar": "الاسم الذي يُظهره Kazma لك: أسفل القائمة، وبجانب رسائلك، ولمن يشاركك مساحة.",
+    },
+    "account_name.label": {"en": "Display name", "ar": "الاسم المعروض"},
+    "account_name.empty_note": {
+        "en": "Leave it empty to show your username.",
+        "ar": "اتركه فارغًا ليظهر اسم المستخدم.",
+    },
+    "account_name.username": {"en": "Username", "ar": "اسم المستخدم"},
+    "account_name.username_note": {
+        "en": "You sign in with it. It does not change here.",
+        "ar": "تسجّل الدخول به، ولا يتغيّر من هنا.",
+    },
+    "account_name.save": {"en": "Save name", "ar": "احفظ الاسم"},
+    "account_name.saved": {"en": "Your name is saved.", "ar": "حُفظ اسمك."},
+    "account_name.load_failed": {"en": "Your name could not be read.", "ar": "تعذّرت قراءة اسمك."},
+    "account_name.err_save": {
+        "en": "Your name could not be saved. Try again.",
+        "ar": "تعذّر حفظ اسمك. حاول مرة أخرى.",
+    },
+    "account_name.err_display_name_too_long": {"en": "That name is too long.", "ar": "هذا الاسم طويل جدًا."},
+    "account_name.err_bad_display_name": {
+        "en": "That name has a character that cannot be shown. Type it again.",
+        "ar": "في هذا الاسم حرف لا يمكن عرضه. اكتبه مرة أخرى.",
+    },
+    "account_name.err_display_name_taken": {
+        "en": "Someone on this Kazma already goes by that name. Choose another.",
+        "ar": "هناك من يحمل هذا الاسم على Kazma هذا. اختر اسمًا آخر.",
+    },
+    "account_name.err_own_sign_in_only": {
+        "en": "Only your own sign-in can change your name.",
+        "ar": "لا يغيّر اسمك إلا تسجيل دخولك أنت.",
+    },
+    "account_name.err_no_account": {
+        "en": "This sign-in has no Kazma account, so it has no name to change.",
+        "ar": "لا حساب في Kazma لتسجيل الدخول هذا، فلا اسم له يتغيّر.",
+    },
     # How many people a shared space has, after its kind in the header's
     # space chip ("Shared · 2 people").
     "spaces.people_count.zero": {"en": "No people", "ar": "لا أحد"},

@@ -28,21 +28,24 @@
 
 {% macro account() %}
 <div class="sidebar-footer">
-    <div class="shell-account" x-data="{ me: null, photo: '' }" x-init="
+    <div class="shell-account" x-data="{ me: null, photo: '',
+            shown() { return (this.me && (this.me.display_name || this.me.username)) || ''; } }" x-init="
         window.kazmaGetJson('/api/auth/me').then(d => { me = d; });
         window.kazmaGetJson('/api/account/photo').then(d => {
             photo = (d && d.version) ? '/api/account/photos/' + encodeURIComponent(d.account) + '?v=' + encodeURIComponent(d.version) : '';
         })
-    " @kazma:photo-changed.window="photo = ($event.detail && $event.detail.version) ? '/api/account/photos/' + encodeURIComponent($event.detail.account) + '?v=' + encodeURIComponent($event.detail.version) : ''">
+    " @kazma:photo-changed.window="photo = ($event.detail && $event.detail.version) ? '/api/account/photos/' + encodeURIComponent($event.detail.account) + '?v=' + encodeURIComponent($event.detail.version) : ''"
+       @kazma:name-changed.window="if (me && $event.detail) me = Object.assign({}, me, { display_name: $event.detail.display_name })">
         <button type="button" class="shell-identity user-menu-btn" aria-controls="account-menu"
                 aria-haspopup="menu" aria-expanded="false" aria-labelledby="account-name account-role" title="{{ t('common.account') }}">
             <span class="user-avatar" translate="no">
                 <img x-show="!!photo" x-cloak :src="photo" alt="" class="avatar-photo" data-header-photo>
-                <span x-show="!photo" x-cloak x-text="(me && me.username) ? me.username.slice(0,1).toUpperCase() : t('shell.brand').slice(0,1)"></span>
+                <span x-show="!photo" x-cloak dir="auto" x-text="shown() ? Array.from(shown())[0].toUpperCase() : t('shell.brand').slice(0,1)"></span>
             </span>
             <span class="identity-label">
-                <bdi id="account-name" translate="no" x-text="me?.username || t('common.account')"></bdi>
-                <small id="account-role" x-text="me?.role ? tOr('common.role_' + me.role, me.role) : ''"></small>
+                <bdi id="account-name" translate="no" dir="auto" x-text="shown() || t('common.account')"></bdi>
+                <small id="account-role" class="badge role-badge" :data-role="me?.role || ''" x-show="!!me?.role" x-cloak
+                       x-text="me?.role ? tOr('common.role_' + me.role, me.role) : ''"></small>
             </span>
             <span class="ki" data-icon="chevron-up" aria-hidden="true"></span>
         </button>
