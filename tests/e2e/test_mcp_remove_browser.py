@@ -120,14 +120,17 @@ def test_remove_asks_and_says_a_failure(lang, monkeypatch):
             assert pg.locator("[hx-delete], [hx-post], [hx-get]").count() == 0
 
             # Declined: the question names the server; nothing is sent.
+            pg.evaluate("""() => { const real = window.kazmaSave; window.__saves = 0;
+                window.kazmaSave = (...a) => { window.__saves += 1; return real(...a); }; }""")
             pg.locator(".mcp-card", has_text=NAME).locator("button.btn-danger").click()
             modal = pg.locator(".modal-overlay:has(#modal-title)")
             modal.wait_for(state="visible", timeout=5000)
             assert words["ask"] in modal.locator("#modal-title").inner_text()
             modal.locator(".modal-footer .btn").first.click()
             modal.wait_for(state="detached", timeout=5000)
-            pg.wait_for_timeout(300)
-            assert deletes == [] and card.count() == 1
+            # Declining settles the question at once: a frame later, nothing went.
+            pg.evaluate("new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)))")
+            assert pg.evaluate("window.__saves") == 0 and deletes == [] and card.count() == 1
 
             # Refused (200 {"status": "error"}) and failed (500, no JSON):
             # said as an error, never "removed"; the card stays.
