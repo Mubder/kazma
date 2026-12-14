@@ -565,7 +565,7 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
         pages=("/chat", "/replay", "/dashboard", "/agents"),
         routes=("/chat$", "/api/chat", "/ws/chat", "/api/approve", "/api/pending-approvals", "/replay$",
                 "/api/replay", "/api/sessions", "/api/commitment", "/api/runs", "/api/a2a$",
-                "/dashboard$", "/ws/dashboard$", "/agents$", "/api/agents"),
+                "/dashboard$", "/api/dashboard/status$", "/ws/dashboard$", "/agents$", "/api/agents"),
         tools=frozenset({
             "current_datetime", "use_tools", "context_info", "read_my_chats", "export_session", "hijri_convert", "insert_diacritics",
             "arabic_translate", "task_plan", "wait_for_child_run", "update_scratchpad", "list_runs", "run_status",

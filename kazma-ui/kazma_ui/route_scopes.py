@@ -193,6 +193,11 @@ ROUTE_SCOPE_RULES: tuple[tuple[Pattern, str], ...] = (
     ("/docs", INSTALL),
     ("/redoc$", INSTALL),
     ("/openapi.json$", INSTALL),
+    # The Dashboard's refresh: the bound space's counts and the head of each
+    # of its newest model and tool calls (a person's words, what a tool
+    # read), as the page and its socket below. Classed install until
+    # 2026-12, it answered an API token below admin with the owner's.
+    ("/api/dashboard/status$", SPACE),
     # Spend, usage and answer-quality counts for the whole install.
     ("/api/dashboard", INSTALL),
     # Mounted only with KAZMA_CHAOS_ENABLED.

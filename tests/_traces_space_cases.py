@@ -2,10 +2,10 @@
 
 Every case runs with Spaces enforced, as person A in ``matrix-a`` against
 person B's ``matrix-b``. The trace feed -- the Agents page and its API, and
-the Dashboard's live socket -- holds a turn's tool and model calls, the start
-of its prompt in each model call's details. A trace of each space is planted
-through the product's trace store, in that space's own scope; A is shown A's
-traces and totals and never B's.
+the Dashboard's live socket and refresh -- holds a turn's tool and model
+calls, the start of its prompt in each model call's details. A trace of each
+space is planted through the product's trace store, in that space's own
+scope; A is shown A's traces and totals and never B's.
 
 Nothing here builds the app or decides the vault while pytest imports it.
 """
@@ -49,6 +49,7 @@ def traces(matrix: Matrix) -> Iterator[SimpleNamespace]:
     from kazma_core.tracing import TraceEntry, TraceStore
 
     from kazma_ui.agents import create_agents_router
+    from kazma_ui.dashboard import dashboard_status
     from kazma_ui.routes_direct import misc
 
     people = {"a": matrix.principal_a, "b": matrix.principal_b}
@@ -75,6 +76,7 @@ def traces(matrix: Matrix) -> Iterator[SimpleNamespace]:
         Matrix.role_checked(app)
         app.middleware("http")(auth.create_tenant_middleware())
         app.include_router(create_agents_router(SimpleNamespace(), _PageData()))
+        app.add_api_route("/api/dashboard/status", dashboard_status, methods=["GET"])
         holder = SimpleNamespace(app=app, templates=None, agent=None, gateway=None, chat_adapters=None,
                                  _init_errors=[], session_store=None, _graph_holder={}, _hitl_state={})
         misc.register_misc_routes(holder)
@@ -91,7 +93,7 @@ def _metrics(path: str, body: dict[str, Any]) -> dict[str, Any] | None:
     """The totals a route answers, or None for one that answers none."""
     if path == "/api/agents":
         return body["agents"][0]["metrics"]
-    if path in ("/agents", "/api/agents/status"):
+    if path in ("/agents", "/api/agents/status", "/api/dashboard/status"):
         return body["metrics"]
     return None
 
@@ -112,7 +114,7 @@ def _route(path: str) -> None:
     case(f"GET {path}", ITEM)(run)
 
 
-for _path in ("/agents", "/api/agents", "/api/agents/status", "/api/agents/reasoning"):
+for _path in ("/agents", "/api/agents", "/api/agents/status", "/api/agents/reasoning", "/api/dashboard/status"):
     _route(_path)
 
 

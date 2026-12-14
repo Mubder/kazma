@@ -1548,7 +1548,6 @@ MEMBER_INSTALL_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/models/options"): "the chat's and the swarm's model picker: the models this person may use",
     ("GET", "/api/voice/livekit/status"): "the chat's voice button asks whether live voice is on (no secret) "
     "before it asks its own room's token",
-    ("GET", "/api/dashboard/status"): "the Dashboard page: its counts and traces are the bound space's own (S1-22)",
     ("GET", "/api/telemetry/stream"): "the Dashboard page's machine load: two numbers, CPU and memory",
     ("GET", "/api/documents/health"): "the Documents page: which engines read and render a document",
     ("GET", "/api/documents/ops/readiness"): "the Documents page's storage status",
