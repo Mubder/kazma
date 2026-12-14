@@ -64,18 +64,14 @@ active_turns = _turns
 
 
 def running_turn_count() -> int:
-    """How many registered turns are still running, on every transport.
+    """Count in-flight threads once, including a boot wait for a child.
 
-    SSE, WebSocket and the chat-platform gateway all register here, so this
-    is the one answer to "would a restart interrupt someone right now?"
-    (``/health/activity``, read by ``kazma_guard.py --reload --when-idle``).
+    A reattachment holds the drive until the continuation registers. Read
+    drives first so a handoff between these two snapshots cannot look idle.
     """
-    with _lock:
-        tasks = list(_turns.values())
-    return sum(
-        1 for task in tasks
-        if not (callable(getattr(task, "done", None)) and task.done())
-    )
+    from kazma_core.agent.task_liveness import driven_threads
+
+    return len(driven_threads().union(running_turns()))
 
 
 def register_turn(thread_id: str, task: Any) -> None:

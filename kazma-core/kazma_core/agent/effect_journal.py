@@ -16,6 +16,7 @@ import sqlite3
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import closing
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -370,6 +371,24 @@ def _note_host_change(name: str) -> None:
                        exc_info=True)
 
 
+# The watchdog may lose the checkpoint just after dispatch. Capture the
+# actual receipt at the fence, even for a graph with no UI turn id. The
+# attempt's child tasks inherit the same mapping, scoped by thread.
+watched_effects: ContextVar[dict[str, tuple[str, str]] | None] = ContextVar("watched_effects", default=None)
+
+
+def checkpoint_has_effect(values: dict[str, Any], receipt: str) -> bool:
+    """The same call is pending for fenced replay, or has a durable result."""
+    for call in values.get("tool_calls_pending") or ():
+        if _effect_identity(values, call) == receipt:
+            return True
+    for cid, result in (values.get("tool_results") or {}).items():
+        state = {**values, "iteration": result.get("iteration")}
+        if _effect_identity(state, {"id": cid, "name": result.get("name")}) == receipt:
+            return True
+    return False
+
+
 async def execute_effect(
     executor: Any, state: dict[str, Any], call: dict[str, Any], arguments: dict[str, Any],
 ) -> dict[str, Any]:
@@ -412,6 +431,9 @@ async def execute_effect(
     except (sqlite3.Error, OSError, TypeError, ValueError, OverflowError) as exc:
         raise EffectUncertain("The effect receipt is unavailable; dispatch was withheld.",
                               kind="withheld").for_call(name, arguments) from exc
+    watched = watched_effects.get()
+    if watched is not None:
+        watched[str(state["thread_id"])] = (identity, name)
     if cached is not None:
         logger.info("[effects] using recorded result tool=%s effect=%s", name, identity[:12])
         if cached.get("effect_uncertain"):

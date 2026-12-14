@@ -80,7 +80,10 @@ switched away from.
 The turn also records the workspace it starts in. If it later pauses for
 approval, it resumes in that same folder even if someone switches repositories
 in between. An optional time limit (Settings → System) bounds each running part
-of the turn. Time spent waiting for you is not counted.
+of the turn. Once Kazma creates a tracked plan, its task budget takes over,
+even in the first part of the turn. Selecting `/long` alone keeps the turn
+limit in place. Time spent waiting for approval or offline does not count
+toward the task’s active time.
 
 **Where:** `kazma_core/agent/turn_input.py` (`build_turn_messages`),
 `kazma_core/turn_notes.py`, `kazma_core/agent/turn_workspace.py`,
@@ -194,5 +197,15 @@ The run supervisor watches the turn like any other work. A chat turn with no
 step for 10 minutes gets an incident card in the chat, with buttons to close it
 or ask Kazma to diagnose it ([Running work](running-work.md)). Above all of
 this, `kazma_guard.py` watches the server itself. It restarts it only when it
-stops answering, and a reload with `--when-idle` waits until no turn is
-running.
+stops answering. A reload with `--when-idle` waits for turns, scheduled work
+and tasks waiting on children during startup. If the server answers health
+checks but cannot report activity, the guard retries until the deadline and
+then skips the reload. A server that does not answer health checks can reload.
+
+**Steer now** pauses the supervisor before its next model call. If a tool is
+still busy, the instruction can go to the running task’s inbox for its next
+step. **Stop** keeps the plan but prevents automatic continuation at startup.
+
+When non-stop recovery is enabled, Kazma resumes from the saved checkpoint.
+If it cannot read the checkpoint after a tool call, it asks you to check the
+outcome before proceeding. Check the destination before requesting a retry.
