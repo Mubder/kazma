@@ -551,7 +551,18 @@ html.col-resizing .main-content { transition: none; }
   color: var(--text-primary);
   white-space: nowrap;
 }
+/* The release beside the name: quiet, one line, never pushes the name. */
+.logo-version {
+  margin-inline-start: -4px;
+  padding-top: 4px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .sidebar.collapsed .logo-text,
+.sidebar.collapsed .logo-version,
 .sidebar.collapsed .nav-label,
 .sidebar.collapsed .nav-kbd,
 .sidebar.collapsed .nav-section-title,

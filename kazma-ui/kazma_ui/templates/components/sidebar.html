@@ -8,9 +8,13 @@
 <aside class="sidebar" :inert="compactScreen && !mobileNavOpen" data-col-panel="shell-sidebar" :class="{ 'collapsed': sidebarCollapsed, 'mobile-open': mobileNavOpen && !mobileChatSidebarOpen, 'sessions-open': mobileChatSidebarOpen }" x-data="sidebarComponent()" @kazma:shell-leave.window="clearPageFilter()" @kazma:space-leave.window="clearPageFilter()">
     {# Header / Logo #}
     <div class="sidebar-header">
-        <a href="/chat" class="logo" aria-label="{{ t('shell.brand') }}" style="text-decoration:none">
+        {% set release = kazma_version() if kazma_version is defined else '' %}
+        <a href="/chat" class="logo" aria-label="{{ t('shell.brand') }}{{ ' ' ~ release if release }}" style="text-decoration:none">
             <img src="/static/img/kazma-logo-dark-theme.png" alt="" class="logo-img brand-on-dark"><img src="/static/img/kazma-logo.png" alt="" class="logo-img brand-on-light">
             <span class="logo-text" x-show="!sidebarCollapsed" x-cloak>{{ t('shell.brand') }}</span>
+            {#- The release beside the name, always in view; the build in its
+                hint. The About dialog keeps the full card (build, up since). #}
+            {% if release %}<span class="logo-version" x-show="!sidebarCollapsed" x-cloak dir="ltr" translate="no" title="{{ t('nav.build_word') }} {{ (build_commit() if build_commit is defined else '') or '?' }}">{{ release }}</span>{% endif %}
         </a>
         <button class="sidebar-toggle" type="button" aria-label="{{ t('common.close_menu') }}" @click="closeMobileNav()">
             <span class="ki" data-icon="x" aria-hidden="true"></span>

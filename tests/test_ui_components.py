@@ -800,3 +800,40 @@ class TestConsistency:
         for cls in key_classes:
             assert f".{cls}" in css, f"CSS missing class .{cls}"
             assert cls in sidebar, f"Sidebar missing class {cls}"
+
+
+# -- the release beside the name ---------------------------------------------
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_sidebar_names_the_release_beside_kazma(lang):
+    """The version is always in view beside the name (the footer card that
+    showed it is gone; the About dialog is two clicks deep). It is an LTR
+    isolate in both languages, the build is in its hint in the page's own
+    word, and a reader of the logo link hears it."""
+    from kazma_ui.i18n import t
+
+    from tests._sidebar_markup import rendered_sidebar
+
+    html = rendered_sidebar(lang=lang, extra={
+        "kazma_version": lambda: "0.22.1", "build_commit": lambda: "6de1b5c0d"})
+    header = html.split('<div class="sidebar-header">', 1)[1].split("</a>", 1)[0]
+    tag = re.search(r'<span class="logo-version"[^>]*>([^<]*)</span>', header)
+    assert tag and tag.group(1) == "0.22.1", header
+    assert 'dir="ltr"' in tag.group(0) and 'translate="no"' in tag.group(0)
+    assert f'title="{t("nav.build_word", lang)} 6de1b5c0d"' in tag.group(0)
+    assert f'aria-label="{t("shell.brand", lang)} 0.22.1"' in header
+    # The name comes first, then the release.
+    assert header.index('class="logo-text"') < header.index('class="logo-version"')
+
+
+def test_no_release_known_draws_no_tag():
+    """Negative control: without a release there is no empty tag and the
+    link's name is the brand alone."""
+    from kazma_ui.i18n import t
+
+    from tests._sidebar_markup import rendered_sidebar
+
+    html = rendered_sidebar(extra={"kazma_version": lambda: ""})
+    assert "logo-version" not in html
+    assert f'aria-label="{t("shell.brand", "en")}"' in html
