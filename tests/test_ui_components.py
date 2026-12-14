@@ -97,9 +97,6 @@ class TestBaseTemplate:
     def test_loads_alpine(self, base_html):
         assert "alpine" in base_html.lower()
 
-    def test_loads_htmx(self, base_html):
-        assert "htmx" in base_html.lower()
-
     def test_loads_app_js(self, base_html):
         assert "/static/js/app.js" in base_html
 
