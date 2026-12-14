@@ -32,8 +32,8 @@ const TABLES = [
   ["merges", "loadMerges", "memory.console.merges_load_failed"],
 ];
 
-function page(code, answer) {
-  const window = { __MEM_STRINGS: {}, KazmaFormat: null };
+function page(code, answer, showToast) {
+  const window = { showToast, kazmaT: key => key, __MEM_STRINGS: {}, KazmaFormat: null };
   vm.runInNewContext(code, {
     window,
     document: { getElementById: () => null, querySelector: () => null },
@@ -92,4 +92,22 @@ test("negative control: the loaders before this change never mark a table failed
     await p[loader]();
     assert.notEqual(p[name + "Failed"], true, `${name}: the control marked the table failed`);
   }
+});
+
+for (const [name, , key] of TABLES) {
+  test(name + ": tab reports a rejected read", async () => {
+    const errors = [];
+    const p = page(source, offline, (...args) => errors.push(args));
+    p.tab = name;
+    await p.onTab();
+    assert.equal(p[name + "Failed"], true);
+    assert.deepEqual(errors, [[key, "error"]]);
+  });
+}
+
+test("a rejected edit shows the save failure", async () => {
+  const errors = [];
+  const p = page(source, offline, (...args) => errors.push(args));
+  await p._submitBeliefEdit({id: "b"}, "user", "project", "updated");
+  assert.deepEqual(errors, [["memory.console.edit_failed", "error"]]);
 });

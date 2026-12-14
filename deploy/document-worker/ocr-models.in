@@ -10,7 +10,7 @@
 #     --emit-index-url -o deploy/document-worker/ocr-models.txt
 numpy==2.4.6
 onnx==1.23.2
-onnxruntime==1.31.1
+onnxruntime==1.32.0
 # At or above pyproject.toml's security floor (84.1.0 fixes the latest
 # setuptools advisory; the CPU index's own copy, 78.1.0, carries older ones).
 setuptools==84.2.1
@@ -19,7 +19,7 @@ setuptools==84.2.1
 # An exact pin, the one ocr-models.txt holds: GitHub's dependency graph kept
 # reading a stale 4.2.10 for the range ">=4.3.0" and held 30 Dependabot
 # alerts open (2026-12-07).
-filelock==4.3.3
-# The CPU index resolves packaging to 24.1; Kazma requires 26.3 (pyproject.toml).
-packaging>=26.3
+filelock==4.4.1
+# The CPU index resolves packaging to 24.1; Kazma requires 26.4 (pyproject.toml).
+packaging>=26.4
 torch==2.14.1+cpu

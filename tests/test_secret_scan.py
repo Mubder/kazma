@@ -144,3 +144,16 @@ def test_the_old_keyword_patterns_flagged_the_stand_ins() -> None:
     ]
     assert {"serve.py's known-bad default", "a demo placeholder", "a mask"} <= set(flagged)
     assert all(_kinds(NOT_FOUND[n][0], bare=NOT_FOUND[n][1]) == [] for n in flagged)
+
+
+@pytest.mark.parametrize("bare", [False, True])
+def test_assignment_name_variants(bare):
+    names = {"secret", "token", "credential", "credentials"}
+    names.update(prefix + sep + "key" for prefix in ("api", "private", "access", "auth")
+                 for sep in ("", "_", "-", "."))
+    passwords = {"password", "passwd", "pwd"}
+    value = _random(32)
+    for name in names | passwords | {"passw"}:
+        text = f"{name}={value}" if bare else f'{name}="{value}"'
+        expected = "password" if name in passwords else "credential"
+        assert _kinds(text, bare=bare) == ([] if name == "passw" else [expected]), name

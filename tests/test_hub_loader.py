@@ -299,3 +299,22 @@ class TestExceptions:
             raise SkillNotFoundError("missing")
         with pytest.raises(SkillError):
             raise SkillLoadError("broken")
+
+
+@pytest.mark.asyncio
+async def test_manifest_reads_off_loop(skills_dir, monkeypatch):
+    import threading
+
+    loader = SkillLoader(str(skills_dir))
+    loop_thread = threading.get_ident()
+    reads = []
+    parse = yaml.safe_load
+
+    def record(stream):
+        reads.append(threading.get_ident())
+        return parse(stream)
+
+    monkeypatch.setattr(yaml, "safe_load", record)
+    assert "test-skill" in await loader.list_available()
+    await loader.load_skill("test-skill")
+    assert len(reads) >= 2 and loop_thread not in reads

@@ -108,7 +108,7 @@ class Literal:
 #: A pattern on outside text that is not contained is fixed, never declared.
 DECLARED: dict[tuple[str, str], str] = {
     ('kazma-core/kazma_core/security/secret_scan.py',
-     '(?ix)\n    (?P<name>[a-z0-9_.-]{0,40}?\n        (?:api[_.-]?key|apikey|secret|token|passw(?:or)?d|passwd|pwd\n          |private[_.-]?key|access[_.-]?key|auth[_.-]?key|credentials?)\n        [a-z0-9_.-]{0,40})\n    ["\']?\\s*(?::=|=>|:|=)\\s*\n    [rbuf]{0,2}(?P<q>["\'])(?P<value>[^"\'\\s]{8,512})(?P=q)\n    '):
+     '(?ix)\n    (?P<name>[a-z0-9_.-]{0,40}?\n        (?:api[_.-]?key|secret|token|passw(?:or)?d|pwd\n          |private[_.-]?key|access[_.-]?key|auth[_.-]?key|credentials?)\n        [a-z0-9_.-]{0,40})\n    ["\']?\\s*(?::=|=>|:|=)\\s*\n    [rbuf]{0,2}(?P<q>["\'])(?P<value>[^"\'\\s]{8,512})(?P=q)\n    '):
         "Linear: every repeat is bounded ({0,40}, {0,2}, {8,512}), so the work per position is "
         "bounded; measured: four times the input took 3.7 times as long (2026-11-27). Its constant "
         "is large, so on a slow CI runner the sweep's own clock ran out before its inputs did.",

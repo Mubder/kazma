@@ -529,12 +529,17 @@ def _resolve_remind_act(
                     "'count N'); it fires at that time in the operator's zone."),
             profile=profile, audit=audit)
 
+    # A model-supplied timing cannot choose between conflicting dates
+    # for the event the user wants to count back from.
+    # strict widens the relevance window (more clarifies); others use default.
+    window = timedelta(days=30) if mode == "strict" else None
+    res = _resolve(user_text, request_at=request_at, memory_beliefs=memory_beliefs,
+                   relevance_window=window, zone=zone)
+
     # ── PR4 (Class C): structured args first ──────────────────────────
     # If the model already put an ABSOLUTE ISO time in args.timing, validate it
-    # against memory (CoPilot guard) and allow when consistent — instead of
-    # re-parsing the chat text, which fails on a bare "yes" and caused the
-    # over-clarify loop (incident 2026-08-12). Only relative/absent timing
-    # falls through to chat-text resolution.
+    # against memory and allow when consistent unless the named event
+    # has conflicting dates. A bare "yes" still accepts a validated time.
     _timing_arg = str((args or {}).get("timing") or "").strip()
     _consistency = "not_absolute"
 
@@ -550,7 +555,7 @@ def _resolve_remind_act(
     # the nearby-belief CoPilot check and denies (live 2026-09-02: five
     # compact allows, then five denies after Approve). `schedule_task`
     # already parses Nm/Nh. Keep the native string so resume re-allows.
-    if _timing_arg and mode != "strict":
+    if _timing_arg and mode != "strict" and not res.conflicts:
         _delta = compact_relative_delta(_timing_arg)
         if _delta is None:
             _abs_from_now = parse_absolute_timing(_timing_arg, zone=zone)
@@ -617,7 +622,7 @@ def _resolve_remind_act(
     _consistency = "not_absolute"
     _matched = None
 
-    if _timing_arg and mode != "strict":
+    if _timing_arg and mode != "strict" and not res.conflicts:
         _consistency, _matched = validate_timing_against_memory(
             _timing_arg, memory_beliefs,
             user_text=user_text, request_at=request_at, zone=zone,
@@ -658,15 +663,10 @@ def _resolve_remind_act(
         # (possible CoPilot overwrite): fall through to chat resolver, which
         # clarifies. "not_absolute" → relative timing: also fall through.
 
-    # strict widens the relevance window (more clarifies); others use default.
-    window = timedelta(days=30) if mode == "strict" else None
-    res = _resolve(user_text, request_at=request_at, memory_beliefs=memory_beliefs,
-                   relevance_window=window, zone=zone)
-
     # Chat text often has no time words on agent-initiated retries (the time
     # lives in args.timing) — fall back to resolving the timing arg itself
     # before reporting "no time expression found" (incident 2026-08-16).
-    if res.decision == "clarify" and _timing_arg:
+    if res.decision == "clarify" and _timing_arg and not res.conflicts:
         _res_t = _resolve(_timing_arg, request_at=request_at,
                           memory_beliefs=memory_beliefs, relevance_window=window, zone=zone)
         _adopt = False
@@ -743,7 +743,9 @@ def _resolve_remind_act(
                 "[commitment] deny (no actionable clarify options) %s cid=%s — %s",
                 tool_name, cid, res.reason,
             )
-            if _consistency == "conflict":
+            if res.conflicts:
+                _reason = res.reason
+            elif _consistency == "conflict":
                 # Say the true thing. The timing parsed; it was refused because
                 # it is more than two days from every dated belief in memory,
                 # which is the CoPilot-overwrite guard doing its job -- or a

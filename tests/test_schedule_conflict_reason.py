@@ -336,3 +336,22 @@ def test_the_original_markers_are_still_there():
         "input is too long",
     ):
         assert marker in src, f"lost pre-existing marker {marker!r}"
+
+
+@pytest.mark.parametrize("text", [
+    "Remind me 5 days before the Copilot reset",
+    "ذكرني قبل ٥ أيام من تجديد copilot",
+])
+def test_event_lead_checks_the_event_date(text):
+    from kazma_core.safety.commitment.relative_time import resolve_remind
+
+    event = {"predicate": "copilot_next_reset", "object": "2026-10-12"}
+    unrelated = {"predicate": "other_date", "object": "2026-10-24"}
+    matching = resolve_remind(text, request_at=NOW, memory_beliefs=[event, unrelated, event.copy()])
+    assert matching.decision == "allow" and matching.fire_at.day == 7
+    assert not matching.conflicts
+    other = dict(event, object="2026-10-13")
+    for beliefs in ([event, other], [other, event]):
+        result = resolve_remind(text, request_at=NOW, memory_beliefs=beliefs)
+        assert result.conflicts and result.decision == "clarify"
+        assert result.fire_at is None and result.candidate_fire_at is None
