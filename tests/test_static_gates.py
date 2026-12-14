@@ -80,6 +80,7 @@ def _dotted(func: ast.expr) -> str | None:
 #: scanned by this very gate, and waved straight through (audit 2026-09-16
 #: F-4). The rule is about *blocking the loop*, so it names every way we do it.
 BLOCKING_CALLS = {
+    "input", "open", "subprocess.Popen", "mkdir",
     "sqlite3.connect",
     "_sqlite3.connect",
     # Waits for a child process. Use kazma_skills.native._subprocess.run_off_loop
@@ -111,51 +112,73 @@ BLOCKING_HELPERS = {"_conn", "_connect_sqlite"}
 BLOCKING_ALLOWLIST: dict[tuple[str, str], str] = {}
 
 
+def _blocking_calls(path: Path, tree: ast.AST) -> list[str]:
+    offenders: list[str] = []
+    stack: list[str | None] = []
+
+    class Visitor(ast.NodeVisitor):
+        def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+            stack.append(node.name)
+            self.generic_visit(node)
+            stack.pop()
+
+        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+            stack.append(None)  # a sync def re-enters the threadpool
+            self.generic_visit(node)
+            stack.pop()
+
+        def visit_Lambda(self, node: ast.Lambda) -> None:
+            stack.append(None)
+            self.generic_visit(node)
+            stack.pop()
+
+        def visit_Call(self, node: ast.Call) -> None:
+            if stack and stack[-1] is not None:
+                name = _dotted(node.func)
+                if (isinstance(node.func, ast.Attribute) and node.func.attr == "mkdir"
+                        and path.is_relative_to(REPO_ROOT / "kazma-ui")):
+                    name = "mkdir"
+                if name in BLOCKING_CALLS or (
+                    isinstance(node.func, ast.Name)
+                    and node.func.id in BLOCKING_HELPERS
+                ):
+                    key = (_rel(path), stack[-1])
+                    if key not in BLOCKING_ALLOWLIST:
+                        offenders.append(
+                            f"{_rel(path)}:{node.lineno} async def "
+                            f"{stack[-1]} calls {name or getattr(node.func, 'id', '?')}"
+                        )
+            self.generic_visit(node)
+
+    Visitor().visit(tree)
+
+    return offenders
+
+
+def test_async_io_negative_control():
+    tree = ast.parse("""async def bad():
+    input()
+    open(path)
+    path.parent.mkdir()
+    subprocess.Popen(args)
+    await asyncio.to_thread(open, path)
+""")
+    calls = _blocking_calls(REPO_ROOT / "kazma-ui" / "example.py", tree)
+    assert [line.split(" calls ")[1] for line in calls] == ["input", "open", "mkdir", "subprocess.Popen"]
+
+
 def test_no_blocking_db_driver_in_async():
-    """Synchronous DB drivers must not run on the event loop (audit F-06)."""
+    """Synchronous I/O must run outside the event loop."""
     offenders: list[str] = []
     for path in _product_files():
         try:
             tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
         except SyntaxError:
             continue
-        stack: list[str | None] = []
-
-        class Visitor(ast.NodeVisitor):
-            def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-                stack.append(node.name)
-                self.generic_visit(node)
-                stack.pop()
-
-            def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-                stack.append(None)  # a sync def re-enters the threadpool
-                self.generic_visit(node)
-                stack.pop()
-
-            def visit_Lambda(self, node: ast.Lambda) -> None:
-                stack.append(None)
-                self.generic_visit(node)
-                stack.pop()
-
-            def visit_Call(self, node: ast.Call) -> None:
-                if stack and stack[-1] is not None:
-                    name = _dotted(node.func)
-                    if name in BLOCKING_CALLS or (
-                        isinstance(node.func, ast.Name)
-                        and node.func.id in BLOCKING_HELPERS
-                    ):
-                        key = (_rel(path), stack[-1])
-                        if key not in BLOCKING_ALLOWLIST:
-                            offenders.append(
-                                f"{_rel(path)}:{node.lineno} async def "
-                                f"{stack[-1]} calls {name or getattr(node.func, 'id', '?')}"
-                            )
-                self.generic_visit(node)
-
-        Visitor().visit(tree)
+        offenders.extend(_blocking_calls(path, tree))
 
     assert not offenders, (
-        "Blocking DB call inside async def — this stalls the event loop shared "
+        "Blocking call inside async def — this stalls the event loop shared "
         "by every SSE/WebSocket stream (audit F-06).\n"
         "Fix: drop `async` (FastAPI threadpools sync handlers), or wrap the "
         "blocking section in `await asyncio.to_thread(...)`.\n  "

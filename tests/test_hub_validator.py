@@ -258,3 +258,23 @@ class TestScoreCalculation:
         result = await validator.validate(tmp_path)
         # Should have significant deductions
         assert result.score < 50.0
+
+
+@pytest.mark.asyncio
+async def test_validation_reads_once_off_loop(tmp_path, monkeypatch):
+    import threading
+
+    from kazma_core.hub.validator import SkillValidator
+
+    _write_manifest(tmp_path, _valid_manifest_dict())
+    loop_thread = threading.get_ident()
+    reads = []
+    parse = yaml.safe_load
+
+    def record(stream):
+        reads.append(threading.get_ident())
+        return parse(stream)
+
+    monkeypatch.setattr(yaml, "safe_load", record)
+    assert (await SkillValidator().validate(tmp_path)).passed
+    assert len(reads) == 1 and loop_thread not in reads

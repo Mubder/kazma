@@ -460,3 +460,30 @@ class TestRunSync:
         wizard.STEPS = []  # Override to skip all steps
         # We need to run the actual STEPS list, so test differently
         assert len(SkillInstallationWizard.STEPS) == 8
+
+
+@pytest.mark.asyncio
+async def test_registry_setup_and_both_prompts_run_off_loop(tmp_path):
+    import threading
+
+    wizard = SkillInstallationWizard(registry_path=str(tmp_path / "registry.db"))
+    hub = AsyncMock()
+    hub.search.return_value = [MagicMock(data={"name": "demo", "author": "a", "version": "1"})]
+    loop_thread = threading.get_ident()
+    threads = []
+    answers = iter(("1", "y"))
+
+    def connect(**kwargs):
+        threads.append(threading.get_ident())
+        return hub
+
+    def prompt(message):
+        threads.append(threading.get_ident())
+        return next(answers)
+
+    with patch("kazma_core.hub.registry.KazmaHub", connect), patch("builtins.input", prompt):
+        assert await wizard._step_select_skill() is None
+        assert await wizard._step_confirm_install() is None
+        await wizard._step_install()
+        await wizard._step_verify()
+    assert len(threads) == 5 and loop_thread not in threads
