@@ -583,6 +583,8 @@ async def _resume_runtime_tasks(
             await _stop_task_of_one_who_left(tid, whose, led)
             continue
         if led.task_state != "running":
+            if handled is not None:
+                handled.add(tid)  # the legacy scan must not bypass a person's decision
             continue                      # waits for its own person's answer
         identity_unread = bool(refusal)
         # Check active-time budget (no 30-minute window for runtime tasks).

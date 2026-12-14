@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -147,7 +148,10 @@ def test_the_guard_gives_up_when_still_busy(monkeypatch):
 
 def test_a_build_without_the_route_is_reloaded_and_says_so(monkeypatch):
     guard = _guard()
-    monkeypatch.setattr(guard, "_activity", lambda url: None)
+    def missing(request, timeout):
+        raise guard.urllib.error.HTTPError(request.full_url, 404, "missing", {}, None)
+
+    monkeypatch.setattr(guard.urllib.request, "urlopen", missing)
     log = _Log()
     assert guard._wait_until_idle("http://127.0.0.1:9090/health/ready", 60, log, poll_s=0) is True
     assert log.events == ["reload.idle_unknown"]
@@ -188,3 +192,82 @@ def test_the_activity_url_is_derived_from_the_health_url(monkeypatch):
     monkeypatch.setattr(guard.urllib.request, "urlopen", _open)
     assert guard._activity("http://127.0.0.1:9090/health/ready") == {"active_turns": 0}
     assert seen == ["http://127.0.0.1:9090/health/activity"]
+
+
+def test_an_activity_timeout_never_authorizes_reload(monkeypatch):
+    guard = _guard()
+
+    def slow(request, timeout):
+        raise TimeoutError("activity check timed out")
+
+    monkeypatch.setattr(guard.urllib.request, "urlopen", slow)
+    monkeypatch.setattr(guard, "probe", lambda url, timeout: guard.ProbeResult(True, "ready"))
+    log = _Log()
+    assert not guard._wait_until_idle("http://127.0.0.1/health/ready", 0, log, poll_s=0)
+    assert "reload.idle_unknown" in log.events
+
+
+def test_a_down_server_allows_reload(monkeypatch):
+    guard = _guard()
+    seen = []
+
+    def down(request, timeout):
+        seen.append(request.full_url)
+        raise guard.urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(guard.urllib.request, "urlopen", down)
+    health = "http://127.0.0.1/health/ready"
+    assert guard._wait_until_idle(health, 0, _Log())
+    assert health in seen
+
+
+def test_an_inconclusive_poll_restarts_the_quiet_pair(monkeypatch):
+    guard = _guard()
+    idle = {"active_turns": 0}
+    answers = iter([idle, None, idle, idle])
+    monkeypatch.setattr(guard, "_activity", lambda url: next(answers))
+    # Even a 503 is an answer. It does not prove that no work is running.
+    monkeypatch.setattr(guard, "probe", lambda url, timeout: guard.ProbeResult(False, "503", answered=True))
+    log = _Log()
+    assert guard._wait_until_idle("http://127.0.0.1/health/ready", 60, log, poll_s=0)
+    assert list(answers) == []
+    assert "reload.idle_unknown" not in log.events
+
+
+def test_inconclusive_activity_skips_only_at_the_deadline(monkeypatch, capsys):
+    guard = _guard()
+    now = 0.0
+    polls = []
+    log = _Log()
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+
+    def malformed(url):
+        assert not log.events
+        polls.append(now)
+        return {"active_turns": 0, "active_fires": "unknown"}
+
+    monkeypatch.setattr(guard, "time", SimpleNamespace(monotonic=lambda: now, sleep=advance))
+    monkeypatch.setattr(guard, "_activity", malformed)
+    monkeypatch.setattr(guard, "probe", lambda url, timeout: guard.ProbeResult(True, "ready"))
+    assert not guard._wait_until_idle("http://127.0.0.1/health/ready", 7, log,
+                                      action="stopping", event="maintenance")
+    assert polls == [0, 5, 7]
+    assert log.events == ["maintenance.idle_unknown"]
+    assert capsys.readouterr().out == "Could not verify server activity. Skipping stopping.\n"
+
+
+def test_reattaching_work_counts_once_even_during_handoff(monkeypatch):
+    from kazma_core.agent.task_liveness import driving
+
+    _no_pending(monkeypatch)
+    client = _client(LOCAL)
+    with driving("recover"):
+        body = client.get("/health/activity").json()
+        assert body["active_turns"] == 1 and not body["idle"]
+        register_turn("recover", _Task(done=False))
+        assert running_turn_count() == 1
+    unregister_turn("recover")
+    assert client.get("/health/activity").json()["idle"]

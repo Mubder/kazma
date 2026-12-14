@@ -264,6 +264,9 @@ async def supervised_invoke(
     coeff = float(nonstop_config.healing.backoff_coefficient)
     cap = float(nonstop_config.healing.backoff_max_seconds)
 
+    from kazma_core.agent.effect_journal import checkpoint_has_effect, watched_effects
+
+    effects: dict[str, tuple[str, str]] = {}
     state_input: dict[str, Any] | None = initial_state
     last_exc: BaseException | None = None
 
@@ -284,10 +287,14 @@ async def supervised_invoke(
         # Poll granularity: fine enough to catch stalls near the threshold,
         # coarse enough to stay cheap on healthy turns.
         poll_s = 5.0 if stall_s <= 0 else max(0.1, min(5.0, stall_s / 2.0))
-        invoke_task: asyncio.Task = asyncio.create_task(
-            invoke_fn(graph, state_input, config),
-            name=f"supervised-invoke-{thread_id[:8]}",
-        )
+        token = watched_effects.set(effects)
+        try:
+            invoke_task: asyncio.Task = asyncio.create_task(
+                invoke_fn(graph, state_input, config),
+                name=f"supervised-invoke-{thread_id[:8]}",
+            )
+        finally:
+            watched_effects.reset(token)
         try:
             while True:
                 done, _ = await asyncio.wait({invoke_task}, timeout=poll_s)
@@ -354,46 +361,60 @@ async def supervised_invoke(
             from kazma_core.summarizer import _normalize_msg
             from kazma_core.turn_notes import note_kind
 
-            msgs: list[dict[str, Any]] = []
-            try:
-                snap = await graph.aget_state(config)
-                vals = getattr(snap, "values", None) if snap is not None else None
-                if isinstance(vals, dict):
-                    msgs = [_normalize_msg(m) for m in vals.get("messages", [])]
-            except Exception:
-                logger.debug("[Watchdog] aget_state failed — retrying with fresh input", exc_info=True)
-                msgs = []
-            if msgs:
-                msgs = sanitize_tool_chains(msgs)
-                # One recovery note at a time: the previous attempt's note
-                # describes an attempt that is over (audit 2026-10-26
-                # AUD-122). The next fresh turn strips this one too (it is
-                # a registered turn note, ``turn_notes.TURN_NOTE_KINDS``).
-                msgs = [m for m in msgs if note_kind(m) != "recovery"]
-                msgs = msgs + [
-                    {
-                        "role": "system",
-                        "content": _reflection_text(incident, attempt + 1, max_attempts),
-                    }
-                ]
-                await graph.aupdate_state(config, {"messages": msgs})
-                state_input = None  # resume from the (patched) checkpoint
-            else:
-                # No checkpoint survived (crash before first superstep) —
-                # re-run the original input with the reflection appended.
-                retry_state = dict(initial_state)
-                retry_msgs = [_normalize_msg(m) for m in retry_state.get("messages", [])]
-                retry_msgs.append(
-                    {
-                        "role": "system",
-                        "content": _reflection_text(incident, attempt + 1, max_attempts),
-                    }
-                )
-                retry_state["messages"] = retry_msgs
-                state_input = retry_state
+            snap = await graph.aget_state(config)
+            vals = getattr(snap, "values", None) or {}
+            msgs = [_normalize_msg(m) for m in vals.get("messages", [])]
+            # The previous turn can still be the latest readable checkpoint
+            # when the first write of this one failed.
+            ref, _ = effects.get(thread_id, ("", ""))
+            if ref and not checkpoint_has_effect(vals, ref):
+                raise ValueError("checkpoint predates the last operation")
+            if not msgs or any(
+                (initial_state or {}).get(key) and vals.get(key) != initial_state[key]
+                for key in ("turn_uid", "created_at")
+            ):
+                raise ValueError("no checkpoint for this turn")
         except Exception:
-            logger.debug("[Watchdog] rollback/patch failed — resuming from checkpoint as-is", exc_info=True)
-            state_input = None
+            logger.warning("[Watchdog] cannot establish a resume point, no automatic retry", exc_info=True)
+            from kazma_core.agent.task_parking import _park_task_effect_uncertain
+            from kazma_core.agent.unknown_outcome import check_line
+            from kazma_core.language_lock import in_their_language
+            from kazma_ui.i18n import t
+            from kazma_core.agent.turn_input import extract_latest_user_text
+
+            ref, tool = effects.get(thread_id, ("", ""))
+            _, question = await asyncio.to_thread(_park_task_effect_uncertain, thread_id, ref, tool_name=tool)
+            if not question:
+                if not tool:
+                    break
+                asked = extract_latest_user_text((initial_state or {}).get("messages", []), image_marker=False)
+                question = in_their_language(
+                    asked,
+                    t("task.checkpoint_unavailable", "en", tool=tool, check=check_line(tool, "en")),
+                    t("task.checkpoint_unavailable", "ar", tool=tool, check=check_line(tool, "ar")),
+                )
+            return {"turn_failed": True, "error_message": question,
+                    "messages": [{"role": "assistant", "content": question}]}
+
+        if vals.get("task_status") == "abandoned" or vals.get("turn_failed"):
+            return vals
+        # A saver can expose pending writes (a tool result, no next node)
+        # after a failed put. Only a final answer is already complete.
+        if getattr(snap, "next", None) == () and msgs[-1].get("role") == "assistant" and not vals.get("tool_calls_pending"):
+            return vals
+        if any(getattr(task, "interrupts", ()) for task in getattr(snap, "tasks", ())):
+            return vals
+        # A pending call must retain its original node, arguments, iteration
+        # and call id. Patching history can rewind the graph to a new decision.
+        state_input = None
+        if vals.get("tool_calls_pending"):
+            continue
+        try:
+            msgs = [m for m in sanitize_tool_chains(msgs) if note_kind(m) != "recovery"]
+            msgs.append({"role": "system", "content": _reflection_text(incident, attempt + 1, max_attempts)})
+            await graph.aupdate_state(config, {"messages": msgs})
+        except Exception:
+            logger.warning("[Watchdog] reflection unavailable, keeping the checkpoint", exc_info=True)
 
     assert last_exc is not None
     raise last_exc
