@@ -222,23 +222,60 @@ function installShell(app) {
         mutate(() => panels.splice(0).forEach(restore => restore()));
         document.documentElement.classList.remove('sessions-view');
     }
-    function mount() {
+    // chat.js owns saving and holding the first turn. The shell only mirrors
+    // the open chat, including when the choice button is absent or moves.
+    function paintMemoryChoice(detail) {
+        const composer = one('#chat-input-area');
+        if (!composer) return;
+        const current = window.KazmaChat?.memoryChoiceState?.();
+        if (detail && current && detail.chat !== current.chat) return;
+        const choice = detail ?? current;
+        composer.dataset.chatMemoryState = choice?.state ?? 'unknown';
+        composer.toggleAttribute('data-memory-held', choice?.held === true);
+    }
+    document.addEventListener('kazma:memory-choice', event => paintMemoryChoice(event.detail));
+    function mount(event) {
+        paintMemoryChoice();
         const list = one('.chat-sidebar');
         if (!list) {
             app.showChats = false;
             return;
         }
-        if (!media.matches) {
-            mutate(() => {
-                const handle = one('[data-col="chat-sessions"]');
-                panels.push(move(list, sidebar), move(handle, sidebar));
-                one('.sidebar-footer').before(list);
-            });
-        }
-        app.showChats = app.shellPreference() !== 'pages';
+        mutate(() => {
+            const model = one('.chat-model-bar');
+            const field = one('#chat-input');
+            const target = media.matches ? one('.header-title') : field;
+            if (model && target) {
+                panels.push(move(model, target.parentElement));
+                target.after(model);
+            }
+            const effort = one('#chat-effort');
+            const slot = one('.chat-effort-slot');
+            if (effort && slot) panels.push(move(effort, slot));
+            if (!media.matches) return;
+            const choices = one('.chat-mode-options');
+            if (choices) {
+                for (const item of document.querySelectorAll(
+                    '#capacity-bar > .capacity-group:not(.session-metrics), #capacity-bar > .capacity-reset'
+                )) panels.push(move(item, choices));
+            }
+        });
+        // Both tabs use the same session list. Restore it before soft navigation
+        // tears down Chat, keeping its Alpine scope and Space-bound data intact.
+        mutate(() => {
+            panels.push(move(list, sidebar));
+            if (!media.matches) panels.push(move(one('[data-col="chat-sessions"]'), sidebar));
+            one('.sidebar-footer').before(list);
+        });
+        app.showChats = !media.matches && app.shellPreference() !== 'pages';
         app.syncView();
+        if (media.matches && event?.detail?.openChats) app.toggleMobileChatSidebar();
     }
-    function resize() {
+    // During a soft swap the incoming controls must stay in the page
+    // body until Alpine has bound them. Apply the latest size on entry.
+    let swapping = false;
+    function resize(event) {
+        if (swapping) return;
         leave();
         app.compactScreen = media.matches;
         app.sidebarCollapsed = !media.matches && localStorage.getItem('kazma-sidebar-collapsed') === 'true';
@@ -251,18 +288,40 @@ function installShell(app) {
                 }
             }
         });
-        mount();
+        mount(event);
     }
     media.addEventListener('change', resize);
-    window.addEventListener('kazma:shell-leave', leave);
-    window.addEventListener('kazma:shell-enter', mount);
+    window.addEventListener('kazma:shell-leave', () => {
+        swapping = true;
+        leave();
+    });
+    window.addEventListener('kazma:shell-enter', event => {
+        swapping = false;
+        if (app.compactScreen !== media.matches) resize(event);
+        else mount(event);
+    });
     app.$watch('sidebarCollapsed', () => app.syncView());
+    let restoreNewChat;
+    app.$watch('mobileNavOpen', open => mutate(() => {
+        restoreNewChat?.();
+        restoreNewChat = null;
+        const button = one('.header-new-chat');
+        if (open && button) restoreNewChat = move(button, one('.page-finder'));
+    }));
+    app.$watch('mobileChatSidebarOpen', open => mutate(() => {
+        const search = one('.header-search');
+        if (!search || !media.matches) return;
+        if (open) one('.page-finder').prepend(search);
+        else tools.append(search);
+    }));
     window.addEventListener('kazma:overlay-back', () => app.closeOverlay(true));
     document.addEventListener('keydown', event => {
         if (!app.overlay) return;
         const frame = one(app.overlay);
         if (!frame || !frame.contains(document.activeElement)) return;
         if (event.key === 'Escape') {
+            // Close the nested model controls before the containing drawer.
+            if (event.target.closest('.sidebar-model-selector')) return;
             event.preventDefault();
             event.stopPropagation();
             app.closeOverlay();
@@ -277,7 +336,7 @@ function installShell(app) {
         }
     }, true);
     document.addEventListener('click', event => {
-        if (app.overlay && event.target.closest('.session-item, .header-search, #report-problem')) {
+        if (app.overlay && event.target.closest('.session-item, .header-search, .header-new-chat, #report-problem')) {
             app.closeOverlay();
         }
     });
@@ -295,8 +354,14 @@ export function kazmaApp() {
         opener: null,
         compactScreen: false,
         showChats: false,
+        get chatFallbacks() {
+            if (!this.compactScreen) return [];
+            const store = alertsStore();
+            return ((store && store.items) || []).filter(item =>
+                /^llm-(fallback|failover):/.test(item.subsystem || '') && needsAttention(item));
+        },
         get mobileNavOpen() { return this.overlay === '.sidebar'; },
-        get mobileChatSidebarOpen() { return this.overlay === '.chat-sidebar'; },
+        get mobileChatSidebarOpen() { return this.mobileNavOpen && this.showChats; },
         fontSize: 14,
 
         // Same default for EN and AR. The Settings slider is the
@@ -484,9 +549,14 @@ export function kazmaApp() {
                 !!document.querySelector('.sidebar .chat-sidebar') && this.showChats && !this.sidebarCollapsed);
         },
         chooseView(chats) {
-            this.shellPreference(chats ? 'chats' : 'pages');
+            if (!this.compactScreen) this.shellPreference(chats ? 'chats' : 'pages');
             if (chats && !document.querySelector('.chat-sidebar')) {
-                document.querySelector('.nav-links a[href="/chat"]')?.click();
+                const link = document.querySelector('.nav-links a[href="/chat"]');
+                if (!link) return;
+                if (this.compactScreen) {
+                    this.closeMobileNav();
+                    document.dispatchEvent(new Event('kazma:request-chat-list'));
+                } else link.click();
                 return;
             }
             this.showChats = chats;
@@ -502,7 +572,11 @@ export function kazmaApp() {
             this.$nextTick(() => {
                 if (this.overlay !== selector) return;
                 const frame = document.querySelector(selector);
-                frame?.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+                const selected = trigger?.id === 'chat-modes'
+                    ? frame?.querySelector('.chat-mode-options button:not(:disabled)')
+                    : frame?.querySelector('.model-picker-item.is-on:not(:disabled)');
+                if (selected) selected.focus();
+                else frame?.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
             });
         },
         closeOverlay(fromBack = false) {
@@ -524,14 +598,20 @@ export function kazmaApp() {
         },
         toggleMobileNav() {
             if (this.mobileNavOpen) this.closeOverlay();
-            else this.openOverlay('.sidebar');
+            else {
+                this.chooseView(false);
+                this.openOverlay('.sidebar');
+            }
         },
         closeMobileNav() {
             if (this.mobileNavOpen) this.closeOverlay();
         },
         toggleMobileChatSidebar() {
             if (this.mobileChatSidebarOpen) this.closeOverlay();
-            else this.openOverlay('.chat-sidebar', document.querySelector('.chat-sessions-btn'));
+            else {
+                this.chooseView(true);
+                this.openOverlay('.sidebar', document.querySelector('.chat-sessions-btn'));
+            }
         },
         closeMobileChatSidebar() {
             if (this.mobileChatSidebarOpen) this.closeOverlay();
@@ -582,11 +662,56 @@ export function sidebarComponent() {
         // moves items between groups and inside one, names a group, hides
         // an item, and saves it as their own (PUT /api/nav-menu).
         editingMenu: false,
+        showDefaults: false,
+        spaceName: '',
+        pageQuery: '',
+        noPages: false,
+        foldedGroups: [],
+        readSpaceName() {
+            const scope = window.kazmaSpace;
+            const current = scope?.spaces?.find(space => space.id === scope.id);
+            this.spaceName = current ? scope.label(current) : '';
+        },
+        groupOpen(id) {
+            return this.editingMenu || this.sidebarCollapsed || !!this.pageQuery.trim()
+                || !this.foldedGroups.includes(id);
+        },
+        toggleGroup(id) {
+            const open = this.groupOpen(id);
+            this.clearPageFilter();
+            this.foldedGroups = this.foldedGroups.filter(key => key !== id);
+            if (open) this.foldedGroups.push(id);
+        },
+        clearPageFilter() {
+            this.pageQuery = '';
+            this.filterPages('');
+        },
+        filterPages(text) {
+            const query = text.trim().toLowerCase();
+            let found = false;
+            // Keep hidden for the saved arrangement alone. Filtering never
+            // changes what Arrange reads or what the person can access.
+            for (const group of this._menuGroups()) {
+                let any = false;
+                for (const item of this._menuItemsOf(group)) {
+                    const label = item.querySelector('.nav-label').textContent.toLowerCase();
+                    const matches = label.includes(query);
+                    item.classList.toggle('nav-filtered', !matches);
+                    if (matches && !item.hidden) any = true;
+                }
+                group.classList.toggle('nav-filtered', !!query && !any);
+                if (any) found = true;
+            }
+            this.noPages = !!query && !found;
+        },
         menuSaving: false,
         _menuBefore: null,
         _menuDragged: null,
 
         async init() {
+            this.readSpaceName();
+            this._placeArrange();
+            this.$watch('sidebarCollapsed', () => this.clearPageFilter());
             this._paintUpSince();
             // Fetch options first so the <select> has the <option>s
             // before we set activeModel, then fetch+set the active model.
@@ -679,9 +804,23 @@ export function sidebarComponent() {
             if (button) button.setAttribute('aria-pressed', hidden ? 'true' : 'false');
         },
 
+        // Settings is the last group. Keep DOM and Tab order together,
+        // including when the person customises or restores the group.
+        _placeArrange() {
+            const nav = this._menuNav();
+            const arrange = nav?.querySelector('.nav-arrange');
+            if (!arrange) return;
+            const settings = nav.querySelector('[data-nav-group="settings"]');
+            const pinned = settings?.querySelector('[data-nav-item="settings"]:only-child')
+                && !settings.querySelector('[data-nav-group-name]').value.trim();
+            if (pinned) settings.before(arrange);
+            else nav.querySelector('.nav-no-match').after(arrange);
+        },
+
         // Each item's group picker names its group; each group's title and
         // the pickers' options carry its name; an empty group says so.
         _menuRefresh() {
+            this._placeArrange();
             const names = {};
             this._menuGroups().forEach((group) => {
                 const input = group.querySelector('[data-nav-group-name]');
@@ -702,6 +841,7 @@ export function sidebarComponent() {
         },
 
         startArrange() {
+            this.clearPageFilter();
             // The collapsed sidebar is icons only: open it to arrange.
             if (this.sidebarCollapsed) this.sidebarCollapsed = false;
             this._menuBefore = this._menuArrangement();
@@ -931,9 +1071,8 @@ export function sidebarComponent() {
             // picker sets the install's default; a chat's own picker sets
             // that chat's model.
             try {
-                const res = await fetch('/api/models/options');
-                if (!res.ok) return;
-                const data = await res.json();
+                const data = await window.kazmaModelOptions();
+                if (!data) return;
                 const options = Array.isArray(data && data.options) ? data.options : [];
                 const groups = [];
                 const byProvider = {};

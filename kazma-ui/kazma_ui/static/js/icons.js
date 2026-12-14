@@ -17,6 +17,11 @@ var KazmaIcons = (function () {
   }
 
   var icons = {
+    'paperclip': function (o) { return wrap('<path d="M20 11 12 19a6 6 0 0 1-8-8l8-8a4 4 0 0 1 6 6l-8 8a2 2 0 0 1-3-3l8-8"/>', o); },
+    'compass': function (o) { return wrap('<circle cx="12" cy="12" r="10"/><path d="M16 8l-2.5 5.5L8 16l2.5-5.5zM12 2v2m10 8h-2M12 22v-2M2 12h2"/>', o); },
+    'undo': function (o) { return wrap('<path d="M3 5v6h6M3 11a9 9 0 1 1 2 7"/>', o); },
+    'wallet': function (o) { return wrap('<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20m-6 6h2"/>', o); },
+    'tag': function (o) { return wrap('<path d="M3 4h10l9 9-9 9-10-10z"/><circle cx="8" cy="8" r="1"/>', o); },
     // ── File operations ──
     save: function (o) { return wrap('<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>', o); },
     'file-plus': function (o) { return wrap('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6"/><path d="M9 15h6"/>', o); },

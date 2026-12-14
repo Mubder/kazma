@@ -94,7 +94,10 @@ def test_the_providers_panel_does_not_overflow(harness: Harness) -> None:
                                  timeout=15000)
             assert pg.evaluate(overflow) <= 1
 
-            pg.add_style_tag(content=".pc-scope " + NO_CONTAINER)
+            # The unnamed query falls back to the Settings form when the
+            # provider scope is disabled. Remove both to exercise the real
+            # window-only two-column layout with the sidebar still open.
+            pg.add_style_tag(content=".settings-content, .pc-scope " + NO_CONTAINER)
             assert pg.evaluate(overflow) > 1, "control: the old layout overflowed"
         finally:
             context.close()

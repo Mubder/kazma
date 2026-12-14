@@ -67,6 +67,8 @@ def _settings_loaded(pg) -> None:
 
 
 def _open_by_sidebar(pg, base: str) -> None:
+    # The Voice tab requests the provider's catalog. Layout tests stay local.
+    pg.route("**/api/voice/voices**", lambda route: route.fulfill(json=[]))
     pg.goto(f"{base}/chat", wait_until="domcontentloaded")
     pg.wait_for_function("() => !!window.Alpine", timeout=20000)
     _soft_nav(pg, "/settings")
@@ -143,31 +145,71 @@ def test_every_tab_is_in_its_group_and_opens(lang):
 
 @pytest.mark.parametrize("lang", ["en", "ar"])
 def test_the_tab_groups_say_how_they_are_laid_out(lang):
-    """A column beside the page is "vertical"; the rows of pills above it
-    under 1360px are "horizontal", and it follows a resize (4 Dec review:
-    both said "vertical")."""
+    """13 Dec owner decision: every desktop keeps a vertical list beside the form.
+
+    The old 4 Dec layout jumped above the form at 1359px. Check physical position,
+    all tab groups and the selected section on both sides of both boundaries.
+    """
     from playwright.sync_api import sync_playwright
 
+    layout = """() => {
+        const nav = document.querySelector('nav.settings-nav');
+        const form = document.querySelector('.settings-content');
+        const tabs = [...nav.querySelectorAll('[role=tablist]')];
+        const box = nav.getBoundingClientRect(), panel = form.getBoundingClientRect();
+        const beside = document.dir === 'rtl' ? box.left >= panel.right : box.right <= panel.left;
+        return {
+            beside: beside && box.width > 0 && panel.width > 0 && Math.abs(box.y - panel.y) < 2,
+            vertical: tabs.length > 0 && tabs.every(t => t.getAttribute('aria-orientation') === 'vertical'
+                && getComputedStyle(t).flexDirection === 'column'),
+            fits: nav.scrollWidth <= nav.clientWidth + 1 && form.scrollWidth <= form.clientWidth + 1
+                && document.querySelector('.page-body').scrollWidth <= document.querySelector('.page-body').clientWidth + 1,
+            sticky: getComputedStyle(nav).position === 'sticky' && getComputedStyle(nav).overflowY === 'auto'
+        };
+    }"""
     errors: list[str] = []
-    orientations = "() => [...document.querySelectorAll('nav.settings-nav [role=tablist]')]" \
-                   ".map((l) => l.getAttribute('aria-orientation'))"
     with unified_turn_server(Script(steps=[], final="ok")) as h, sync_playwright() as p:
         browser = p.chromium.launch()
         try:
-            context = browser.new_context(viewport={"width": 1366, "height": 900})
+            context = browser.new_context(viewport={"width": 1440, "height": 900})
             context.add_cookies([{"name": "kazma-lang", "value": lang, "url": h.base}])
+            context.add_init_script("localStorage.setItem('kazma.col.settings-nav', '420')")
             pg = context.new_page()
             pg.on("pageerror", lambda exc: errors.append(str(exc)))
             _open_by_sidebar(pg, h.base)
-            wide = pg.evaluate(orientations)
-            assert len(wide) == len(GROUPS) and set(wide) == {"vertical"}, wide
-            pg.set_viewport_size({"width": 1200, "height": 900})
-            pg.wait_for_function(f"() => ({orientations})().every((o) => o === 'horizontal')", timeout=5000)
-            # Laid out as rows, indeed.
-            assert pg.evaluate("() => getComputedStyle(document.querySelector("
-                               "'nav.settings-nav .settings-area-tabs')).flexDirection") == "row"
-            pg.set_viewport_size({"width": 1366, "height": 900})
-            pg.wait_for_function(f"() => ({orientations})().every((o) => o === 'vertical')", timeout=5000)
+            pg.locator('[data-settings-tab="account"]').first.click()
+            pg.wait_for_function(f"() => {ROOT_JS}.tab === 'account'")
+            nav = pg.locator("nav.settings-nav")
+            picker = pg.locator("#settings-nav-select")
+            handle = pg.locator('.col-resizer[data-col="settings-nav"]')
+            for width in (1440, 1360, 1359, 1200, 1024, 821, 820, 821, 1280, 1440):
+                pg.set_viewport_size({"width": width, "height": 900})
+                pg.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))")
+                assert _tab(pg) == "account"
+                assert picker.is_visible() == (width <= 820)
+                assert nav.is_visible() == handle.is_visible() == (width > 820)
+                if width == 820:
+                    assert picker.input_value() == "account"
+                    continue
+                state = pg.evaluate(layout)
+                assert all(state.values()), (lang, width, state)
+                if width == 1440:
+                    assert nav.bounding_box()["width"] == 420
+            # Check every permitted section with the least desktop room.
+            pg.set_viewport_size({"width": 821, "height": 900})
+            for button in nav.locator("[data-settings-tab]").all():
+                button.click()
+                pg.wait_for_function("""() => document.getAnimations().every(a =>
+                    !a.effect?.target?.closest('.settings-content') ||
+                    a.effect.getTiming().iterations === Infinity || a.playState !== 'running'
+                )""", timeout=5000)
+                state = pg.evaluate(layout)
+                assert all(state.values()), (lang, button.get_attribute("data-settings-tab"), state)
+            # A regression that leaves the accessible name intact but moves the list must fail.
+            planted = pg.add_style_tag(content=".settings-shell { display:block !important }")
+            assert not pg.evaluate(layout)["beside"]
+            planted.evaluate("el => el.remove()")
+            assert pg.evaluate(layout)["beside"]
         finally:
             browser.close()
     assert errors == [], errors

@@ -112,6 +112,8 @@ POLICY: dict[tuple[str, str, str], tuple[str, str]] = {
     ("POST", "/api/chat/stop", SSE): ("owner", ""),
     ("POST", "/api/chat/steer", SSE): ("owner", ""),
     ("POST", "/api/chat/abort", SSE): ("owner", ""),
+    # The caller's own chat answers its snapshot; any other id a draft that
+    # reads no chat, the same for another's chat as for none (2026-12-13).
     ("GET", "/api/chat/capacity", SSE): ("owner", ""),
     ("GET", "/api/chat/sessions/{session_id}/messages", SSE): ("owner", ""),
     # HITL approvals.

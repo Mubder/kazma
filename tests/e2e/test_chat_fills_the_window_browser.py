@@ -93,7 +93,11 @@ STOP = "() => { clearInterval(window.__fillTimer); return window.__fill; }"
 
 #: The old layout: the chat a fixed share of the body, its column free to
 #: outgrow it, boxes that hide (and so can be scrolled) instead of clipping.
+#: The old composer also had a 30px model row plus the dock gap. The
+#: picker moved to the header on 12 Dec. Restore its footprint only in
+#: the planted old layout, or the short approval case can now fit.
 OLD_LAYOUT = """
+.app-layout.is-chat .composer-dock-top { display: flex !important; min-height: 30px; }
 .app-layout, .main-content, .chat-container, .app-layout.is-chat .page-body { overflow: hidden !important; }
 .app-layout.is-chat .chat-container { height: 100% !important; max-height: 100% !important; }
 .app-layout.is-chat .chat-main { min-height: auto !important; }
