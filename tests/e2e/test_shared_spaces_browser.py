@@ -218,10 +218,13 @@ def test_the_header_says_which_space_and_opens_a_private_chat(lang):
 
             _modal_action(page, _t("common.ok", lang))
             kind = page.locator("#space-kind")
+            page.wait_for_function("() => !!document.querySelector('#space-kind').dataset.kind && !!window.kazmaSpace.spaces.length")
             kind.wait_for(state="visible", timeout=20000)
             assert kind.inner_text().strip() == _t("spaces.kind_shared", lang)
             assert page.locator("#space-switcher").is_visible()  # two spaces: the switcher names it
+            page.locator("#space-switcher").click()
             private = page.locator("#new-private-chat")
+            private.wait_for()
             assert private.is_visible() and private.inner_text().strip() == _t("spaces.new_private_chat", lang)
 
             with page.expect_navigation():
@@ -230,8 +233,12 @@ def test_the_header_says_which_space_and_opens_a_private_chat(lang):
             assert page.evaluate("() => window.kazmaSpace.id") == person["personal_space"]
             # The chat page opened its new chat (it takes ?new=1 off the address).
             assert page.evaluate("() => location.pathname") == "/chat"
+            page.wait_for_function("() => !!document.querySelector('#space-kind').dataset.kind && !!window.kazmaSpace.spaces.length")
             kind.wait_for(state="visible", timeout=20000)
             assert kind.inner_text().strip() == _t("spaces.kind_personal", lang)
+            page.locator("#space-switcher").click()
+            assert page.locator("#new-private-chat").get_attribute("hidden") is not None
+            page.keyboard.press("Escape")
             assert not page.locator("#new-private-chat").is_visible()  # never shown
 
             # A message there is a chat of the person's own space, recorded

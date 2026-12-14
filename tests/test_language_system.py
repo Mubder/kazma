@@ -19,7 +19,7 @@ import pytest
 from kazma_ui.i18n import TRANSLATIONS, make_translator, t
 
 _UI = Path(__file__).resolve().parent.parent / "kazma-ui" / "kazma_ui"
-_HEADER_HTML = _UI / "templates" / "components" / "header.html"
+_HEADER_HTML = _UI / "templates" / "components" / "shell_menus.html"
 _DASHBOARD_HTML = _UI / "templates" / "dashboard.html"
 _SETTINGS_HTML = _UI / "templates" / "settings.html"
 _BASE_HTML = _UI / "templates" / "base.html"
@@ -76,31 +76,15 @@ def dashboard_py_text() -> str:
 
 
 class TestLanguageToggleButton:
-    """The header must contain a language toggle button."""
+    """The account menu offers both languages as an explicit choice."""
 
-    def test_toggle_button_exists(self, header_text: str) -> None:
-        """A language toggle button is present in header.html."""
-        assert "lang-toggle" in header_text or "toggleLanguage" in header_text, (
-            "No language toggle button found in header.html"
-        )
-
-    def test_toggle_calls_toggle_language(self, header_text: str) -> None:
-        """The toggle button calls toggleLanguage()."""
-        assert "toggleLanguage" in header_text, (
-            "Language toggle must call toggleLanguage()"
-        )
-
-    def test_toggle_shows_en_when_arabic(self, header_text: str) -> None:
-        """Shows 'EN' when in Arabic mode (lang === 'ar')."""
-        assert "EN" in header_text, (
-            "Language toggle should show 'EN' when in Arabic mode"
-        )
-
-    def test_toggle_shows_ayn_when_english(self, header_text: str) -> None:
-        """Shows 'ع' when in English mode."""
-        assert "ع" in header_text, (
-            "Language toggle should show 'ع' when in English mode"
-        )
+    def test_account_languages(self, header_text: str) -> None:
+        assert 'role="menuitemradio"' in header_text
+        assert "toggleLanguage()" in header_text
+        assert "('en', 'shell.english')" in header_text
+        assert "('ar', 'shell.arabic')" in header_text
+        assert 'data-language="{{ code }}"' in header_text
+        assert "String(lang === '{{ code }}')" in header_text
 
     def test_toggle_js_function_exists(self, app_js_text: str) -> None:
         """toggleLanguage() function exists in app.js."""

@@ -158,10 +158,10 @@ def _open(ctx, base: str):
     pg = ctx.new_page()
     pg.goto(f"{base}/chat?space={TEAM}", wait_until="domcontentloaded")
     _open_chat_by_sidebar(pg, base)
-    # The header holds its longest content: the space chooser, the kind, the people count.
-    pg.wait_for_function("() => !!document.querySelector('#space-people')"
-                         " && getComputedStyle(document.querySelector('#space-people')).display !== 'none'",
-                         timeout=20000)
+    pg.locator("#chat-details-trigger .shared-chat-chip").wait_for()
+    pg.locator("#chat-details-trigger").click()
+    pg.locator("#space-people").wait_for()
+    pg.keyboard.press("Escape")
     pg.evaluate(SAMPLER)
     return pg
 

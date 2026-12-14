@@ -1,16 +1,4 @@
-"""Tests for VAL-SIDEBAR-001: Sidebar shows currently selected model.
-
-Validates that the sidebar fetches the active model from
-``/api/provider/active`` on page load instead of displaying a hardcoded
-``gpt-4o-mini`` string.
-
-Checks performed:
-  - ``sidebarComponent()`` in ``app.js`` calls ``/api/provider/active`` on init
-  - ``sidebar.html`` uses ``x-text`` for reactive model display (no hardcoded
-    bare Jinja-only rendering of the model name)
-  - ``/api/provider/active`` returns a ``model`` key
-  - The SSE chat router (which mounts ``/api/provider/active``) is registered
-"""
+"""The chat owns the model picker. Settings owns the default."""
 
 from __future__ import annotations
 
@@ -83,72 +71,29 @@ class TestStartupLlmHydration:
 # ══════════════════════════════════════════════════════════════════════════
 
 
-class TestSidebarSourceHasDynamicModel:
-    """sidebar.html and app.js must fetch + display the active model dynamically."""
+def _template_owned(source: str) -> bool:
+    import re
 
-    def test_sidebar_html_uses_x_text_for_model(self) -> None:
-        """sidebar.html must use Alpine x-text bound to activeModel."""
-        sidebar = (_TEMPLATES_DIR / "components" / "sidebar.html").read_text(encoding="utf-8")
-        assert "x-text" in sidebar, "sidebar.html must use x-text for reactive model display"
-        assert "activeModel" in sidebar, (
-            "sidebar.html must reference activeModel from sidebarComponent()"
-        )
-
-    def test_sidebar_html_model_badge_not_bare_hardcoded(self) -> None:
-        """The model display must not contain a bare hardcoded model string.
-
-        The model text must be wrapped in an x-text binding so Alpine.js
-        replaces it with the fetched value. We verify the model display
-        section contains x-text (not just a Jinja expression alone).
-        """
-        sidebar = (_TEMPLATES_DIR / "components" / "sidebar.html").read_text(encoding="utf-8")
-        # The template uses sidebar-model-selector for the model display.
-        badge_idx = sidebar.find("sidebar-model-selector")
-        assert badge_idx != -1, "sidebar-model-selector section not found in sidebar.html"
-        badge_section = sidebar[badge_idx:]
-        # The section should contain x-text with activeModel.
-        assert "x-text" in badge_section, (
-            "model display must use x-text for reactive model display"
-        )
-        assert "activeModel" in badge_section, (
-            "model display must reference activeModel"
-        )
-
-    def test_app_js_sidebar_component_has_fetch(self) -> None:
-        """sidebarComponent() in app.js must fetch /api/provider/active."""
-        js = (_JS_DIR / "modules" / "components.js").read_text(encoding="utf-8")
-        # Find the sidebarComponent function (moved out of app.js during the
-        # JS modularization; app.js now only imports/re-exports it)
-        idx = js.find("function sidebarComponent()")
-        assert idx != -1, "sidebarComponent() not found in modules/components.js"
-        section = js[idx:]
-        assert "/api/provider/active" in section, (
-            "sidebarComponent() must fetch /api/provider/active"
-        )
-
-    def test_app_js_sidebar_component_has_init(self) -> None:
-        """sidebarComponent() must have an init() that triggers the fetch."""
-        js = (_JS_DIR / "modules" / "components.js").read_text(encoding="utf-8")
-        idx = js.find("function sidebarComponent()")
-        section = js[idx:]
-        assert "init()" in section, "sidebarComponent() must define init()"
-        assert "_fetchActiveModel" in section, (
-            "sidebarComponent() must call _fetchActiveModel()"
-        )
-
-    def test_app_js_sidebar_component_has_active_model_state(self) -> None:
-        """sidebarComponent() must have activeModel state property."""
-        js = (_JS_DIR / "modules" / "components.js").read_text(encoding="utf-8")
-        idx = js.find("function sidebarComponent()")
-        section = js[idx:]
-        assert "activeModel" in section, (
-            "sidebarComponent() must expose activeModel reactive property"
-        )
+    shell = source.split("function installShell(app) {", 1)[1].split("export function kazmaApp", 1)[0]
+    assert "function mount(" in shell
+    return not re.search(r"\b(?:move|append|prepend|appendChild|insertBefore|replaceWith)\s*\(", shell)
 
 
-# ══════════════════════════════════════════════════════════════════════════
-# API-level check: /api/provider/active returns a model field
-# ══════════════════════════════════════════════════════════════════════════
+def test_mount_never_reparents_controls():
+    source = (_JS_DIR / "modules/components.js").read_text(encoding="utf-8")
+    assert _template_owned(source)
+    for operation in ("panels.push(move(model, target));", "target.appendChild(model);"):
+        assert not _template_owned(source.replace("function mount(event) {", "function mount(event) {" + operation))
+
+
+def test_model_ownership():
+    sidebar = (_TEMPLATES_DIR / "components/sidebar.html").read_text(encoding="utf-8")
+    chat = (_TEMPLATES_DIR / "chat.html").read_text(encoding="utf-8")
+    source = (_JS_DIR / "modules/components.js").read_text(encoding="utf-8")
+    assert "sidebar-model" not in sidebar and "install-default-model" not in sidebar
+    assert "/api/provider/active" not in source and "/api/models/options" not in source
+    assert chat.count('id="model-selector"') == chat.count('id="model-picker-btn"') == 1
+    assert "model-picker-model" in chat and "is-backing" in chat
 
 
 class TestProviderActiveEndpoint:

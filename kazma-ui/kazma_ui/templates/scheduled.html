@@ -6,7 +6,7 @@
 {% block head %}
 <style>
   [x-cloak] { display: none !important; }
-  .sched-wrap { max-width: 1100px; margin: 0 auto; padding: 0 1rem; box-sizing: border-box; }
+  .sched-wrap { max-width: 1100px; margin: 0 auto; box-sizing: border-box; }
 
   /* ── overview: what needs attention, before the table (the shared
      .stat-tile; the tone says what kind of count it is) ── */
@@ -88,11 +88,9 @@
   <div id="scheduled-single-operator" role="alert" class="notice tone-warning sched-banner"><span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert')"></span><span>{{ t('scheduled.single_operator') }}</span></div>
   {% endif %}
 
-  <div class="page-banner" style="margin-bottom:1rem;">
-    <div>
-      <h2 class="page-banner-title" style="margin:0;">{{ t('nav.scheduled') }}</h2>
-      <p class="page-banner-crumb" style="margin:4px 0 0;">{{ t('scheduled.hint') }}</p>
-    </div>
+  <div class="page-introduction">
+    <h2 class="sr-only">{{ t('nav.scheduled') }}</h2>
+    <p>{{ t('scheduled.hint') }}</p>
     <div class="page-banner-actions">
       <button class="btn btn-secondary btn-sm" @click="refreshAll()">{{ t('scheduled.refresh') }}</button>
       <button class="btn btn-secondary btn-sm" @click="openCreateX()">{{ t('scheduled.new_x') }}</button>

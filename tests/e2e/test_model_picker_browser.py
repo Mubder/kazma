@@ -152,6 +152,38 @@ def test_the_picker_and_this_chats_effort(harness: Harness, lang: str) -> None:
     assert sent and sent[-1].get("reasoning") == "off" and sent[-1].get("model") == "qwen:qwen3.7-plus", sent
 
 
+def _open_memory(page, base):
+    # The first render can compile the templates and initialize stores. Pay
+    # that cost before timing browser navigation, including in a cold shard.
+    url = base + "/memory"
+    warm = page.context.request.get(url)
+    assert warm.ok and warm.url == url and "page-header" in warm.text()
+    warm.dispose()
+    page.goto(url, wait_until="domcontentloaded")
+
+
+def test_matrix_cold_start(harness: Harness) -> None:
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_page()
+            page.set_default_timeout(8000)
+            # Observe both requests, including the context API request.
+            from unittest.mock import patch
+
+            request = page.context.request
+            order = []
+            with patch.object(request, "get", wraps=request.get) as get:
+                page.on("request", lambda req: order.append(get.call_count) if req.is_navigation_request() else None)
+                _open_memory(page, harness.base)
+                get.assert_called_once_with(harness.base + "/memory")
+            assert order == [1]
+        finally:
+            browser.close()
+
+
 @pytest.mark.parametrize("lang", ["en", "ar"])
 @pytest.mark.parametrize("theme", ["dark", "light"])
 def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
@@ -181,12 +213,10 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                 route.fulfill(json=_OPTIONS)
 
             page.route("**/api/models/options", options)
-            page.goto(harness.base + "/memory", wait_until="domcontentloaded")
+            _open_memory(page, harness.base)
             page.wait_for_function("() => !!document.querySelector('.sidebar')._x_dataStack")
             open_pages(page)
-            # The Memory visit has its own admin default picker in the shell.
-            assert len(reads) == 1
-            reads.clear()
+            assert not reads, "the shell must not fetch a second model list"
             # Cross the breakpoint after the body swap, while the new page
             # still needs Alpine to bind the picker inside that body.
             def resize_during_swap(route):
@@ -203,12 +233,13 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
             for width, height in SIZES:
                 phone = width <= 820
                 page.set_viewport_size({"width": width, "height": height})
-                host = ".header-left" if phone else "#chat-drop-zone"
+                host = "#chat-drop-zone"
                 page.wait_for_function("h => document.querySelector(h + ' .model-picker-model')"
                                        "?.textContent === 'deepseek-flash'", arg=host)
                 page.evaluate("t => window.syncDocumentColorScheme(t)", theme)
-                page.wait_for_function("p => !!document.querySelector('#chat-add-sheet #read-only-switch') === p",
+                page.wait_for_function("p => document.querySelector('#chat-add-sheet').classList.contains('chat-sheet') === p",
                                        arg=phone)
+                assert page.locator('#chat-add-sheet #read-only-switch').count() == 1
                 assert page.locator("#model-selector").count() == 1
                 assert page.locator("#model-picker-btn").count() == 1
                 assert page.locator(host + " #model-picker-btn").is_visible()
@@ -249,7 +280,7 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                         const height = r.height - parseFloat(tag.top) - parseFloat(tag.bottom);
                         return r.height >= 44 && height > 0 && height <= 28;
                     }"""
-                    for pill in page.locator("#capacity-bar > .capacity-group .capacity-pill").all():
+                    for pill in page.locator("#capacity-bar .chat-mode-options > .capacity-group .capacity-pill").all():
                         assert pill.evaluate(compact), (lang, width, pill.inner_text())
                     thick = page.add_style_tag(content=".capacity-pill::before { inset-block: 0 !important }")
                     assert not page.locator("#read-only-switch").evaluate(compact)
@@ -346,7 +377,8 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                     assert field.evaluate("el => getComputedStyle(el, '::placeholder').direction") == expected
                 field.fill("١٢٣ Test")
                 if not phone:
-                    assert field.bounding_box()["width"] > idle_width
+                    assert field.bounding_box()["width"] == idle_width
+                    assert button.is_visible()
                     assert dock.evaluate(positions) == before, (lang, width, "draft")
                     status = page.locator("#capacity-status")
                     original = status.text_content()
@@ -394,12 +426,12 @@ def test_composer_matrix(harness: Harness, lang: str, theme: str) -> None:
                     page.locator("#attach-btn").wait_for(state="hidden", timeout=5000)
                     assert page.locator(".chat-mode-options [data-cap]").count() > 0
                     page.go_back()
-                    page.locator("#chat-add-sheet").wait_for(state="hidden")
+                    page.locator("#chat-add-sheet.chat-sheet, #chat-add-sheet > .chat-add-panel.chat-sheet").wait_for(state="hidden")
                     page.wait_for_function("() => document.activeElement.id === 'chat-modes'")
                     page.locator("#chat-add").click()
                     page.locator("#attach-btn").wait_for()
                     page.go_back()
-                    page.locator("#chat-add-sheet").wait_for(state="hidden")
+                    page.locator("#chat-add-sheet.chat-sheet, #chat-add-sheet > .chat-add-panel.chat-sheet").wait_for(state="hidden")
                     page.wait_for_function("() => document.activeElement.id === 'chat-add'")
                 if width in (320, 1280):
                     page.evaluate("document.documentElement.style.fontSize = '200%'")
@@ -514,7 +546,7 @@ def test_budget_failure_stays_out_of_the_other_metrics(harness: Harness, lang: s
             picker.last.evaluate("btn => btn.remove()")
             for width in (390, 820, 821, 1206, 1280):
                 page.set_viewport_size({"width": width, "height": 900})
-                host = ".header-left" if width <= 820 else "#chat-drop-zone"
+                host = "#chat-drop-zone"
                 page.locator(host + " #model-picker-btn").wait_for(state="attached")
                 assert page.evaluate(_ONE_PICKER)
                 # Do not compare different frames of the sidebar's width transition.
@@ -664,7 +696,7 @@ def test_live_microphone_can_be_stopped_after_closing_add(composer, lang):
             page.locator("#voice-live-btn").click()
             page.wait_for_function("() => KazmaVoice.isStreaming() && window.trackStopped === false")
             page.keyboard.press("Escape")
-            page.locator("#chat-add-sheet").wait_for(state="hidden", timeout=4000)
+            page.locator("#chat-add-sheet.chat-sheet, #chat-add-sheet > .chat-add-panel.chat-sheet").wait_for(state="hidden", timeout=4000)
             stop = page.locator("#voice-live-stop")
             expect(stop).to_be_visible()
             expect(stop).to_have_accessible_name(t("voice.ui.live_stop_title", lang))
@@ -714,7 +746,7 @@ def test_sheet_names_match_the_actions(composer, lang):
         page.set_viewport_size({"width": width, "height": 844})
         add = page.locator("#chat-add")
         add.click()
-        sheet = page.locator("#chat-add-sheet")
+        sheet = page.locator("#chat-add-sheet.chat-sheet, #chat-add-sheet > .chat-add-panel.chat-sheet")
         sheet.wait_for()
         label = "Add files or use voice" if lang == "en" else "إضافة ملفات أو استخدام الصوت"
         expect(add).to_have_accessible_name(label)

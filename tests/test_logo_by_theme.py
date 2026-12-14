@@ -76,7 +76,9 @@ def test_every_template_shows_both_faces():
             problems[path.relative_to(ROOT).as_posix()] = found
     assert not problems, problems
     sidebar = (TEMPLATES / "components" / "sidebar.html").read_text(encoding="utf-8")
-    assert len(_mark_imgs(sidebar)) == 4  # the logo and the agent's avatar
+    assert len(_mark_imgs(sidebar)) == 2  # the brand, with no second agent avatar
+    menu = (TEMPLATES / "components" / "shell_menus.html").read_text(encoding="utf-8")
+    assert "data-header-photo" in menu and not _mark_imgs(menu)
 
 
 def test_a_lone_mark_is_caught():

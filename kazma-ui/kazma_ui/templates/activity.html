@@ -13,7 +13,7 @@
    route: kazma_ui/activity.py (/api/activity). Ids and routes only, never
    what was sent. #}
 {% block content %}
-<div class="activity-page" id="activity-root" x-data="activityPage()" style="max-width:1040px;margin:0 auto;padding:0 0.75rem 2.5rem;">
+<div class="activity-page" id="activity-root" x-data="activityPage()" style="max-width:1040px;margin:0 auto;padding-block-end:2.5rem;">
   <p class="form-hint" style="margin:0 0 1rem;">{{ t('activity.intro') }}</p>
 
   <p class="notice tone-info" role="status" id="activity-loading" x-show="!loaded && !failed">{{ t('activity.loading') }}</p>
@@ -24,7 +24,7 @@
 
   <div class="card" id="activity-list" x-show="loaded && actions.length > 0" x-cloak>
     <div class="table-container">
-      <table class="data-table">
+      <table class="data-table" role="table">
         <thead>
           <tr>
             <th scope="col">{{ t('activity.when') }}</th>

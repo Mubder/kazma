@@ -147,7 +147,7 @@ _COVERED_JS = r"""(sel) => {
 
 #: Each phone drawer on the chat page, opened by the control a person taps.
 _DRAWERS = (
-    ("aside.chat-sidebar", "button.chat-sessions-btn"),
+    ("aside.chat-sidebar", '.shell-views [x-ref="chats"]'),
     ("aside.sidebar", "button.hamburger-btn"),
 )
 
@@ -157,6 +157,8 @@ def drawer_problems(pg, base: str) -> list[str]:
     for drawer, opener in _DRAWERS:
         pg.goto(f"{base}/chat", wait_until="domcontentloaded", timeout=30000)
         _settle(pg)
+        if drawer == "aside.chat-sidebar":
+            pg.locator(".hamburger-btn").click()
         pg.locator(opener).first.click()
         # Open: the drawer has slid fully into view (its transform is done).
         pg.wait_for_function(

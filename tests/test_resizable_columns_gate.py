@@ -318,7 +318,7 @@ def test_the_gate_finds_the_layouts_it_holds() -> None:
         found += [signature(name, n) for n in parser.found if n["handles"] or n["tag"] == "aside"]
     for expected in ("ide.html: div.ide-layout", "documents.html: div.col-split",
                      "swarm.html: div.col-split", "partials/x_datasets.html: aside.card.xs-card",
-                     "components/sidebar.html: aside.sidebar", "chat.html: aside.chat-sidebar",
+                     "components/sidebar.html: aside.sidebar", "components/sidebar.html: aside.chat-sidebar",
                      "settings.html: div.settings-shell", "settings.html: div.pc-grid"):
         assert expected in found, (expected, found)
     assert len(registry()) >= 16

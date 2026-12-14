@@ -70,12 +70,13 @@ def test_mobile_tour(lang: str, theme: str) -> None:
                     _visit(page, path, mobile, theme)
                     assert requests == [urlsplit(path).path], requests
                     if path == "/chat" and mobile:
-                        page.locator(".chat-sessions-btn").click()
+                        page.locator(".hamburger-btn").click()
+                        page.locator('.shell-views [x-ref="chats"]').click()
                         page.wait_for_function("() => document.querySelector('.chat-sidebar.mobile-open')")
                         assert page.locator("aside.mobile-open").count() == 1
                         page.go_back()
                         page.wait_for_function("() => !document.querySelector('aside.mobile-open')", timeout=3500)
-                        page.wait_for_function("() => document.activeElement.matches('.chat-sessions-btn')", timeout=3500)
+                        page.wait_for_function("() => document.activeElement.matches('.hamburger-btn')", timeout=3500)
                         assert requests == ["/chat"], requests
                         page.evaluate("document.documentElement.style.fontSize = '200%'")
                         assert page.evaluate(FITS), width

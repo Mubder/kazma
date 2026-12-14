@@ -43,7 +43,8 @@ def test_composer_survives_reload_and_mobile_bilingual_layout():
                     for theme in ("dark", "light"):
                         if page.evaluate("() => document.documentElement.dataset.theme") != theme:
                             open_pages(page)
-                            page.locator(".theme-toggle:not(.lang-toggle)").click()
+                            page.locator(".user-menu-btn").click()
+                            page.locator(f'[data-theme-choice="{theme}"]').click()
                             page.locator(".sidebar-toggle").click()
                             page.wait_for_function("() => !history.state?.kazmaOverlay && "
                                                    "document.activeElement.matches('.hamburger-btn')")
@@ -124,7 +125,8 @@ def test_composer_survives_reload_and_mobile_bilingual_layout():
                     for theme in ("dark", "light"):
                         if page.evaluate("() => document.documentElement.dataset.theme") != theme:
                             open_pages(page)
-                            page.locator(".theme-toggle:not(.lang-toggle)").click()
+                            page.locator(".user-menu-btn").click()
+                            page.locator(f'[data-theme-choice="{theme}"]').click()
                             page.locator(".sidebar-toggle").click()
                             page.wait_for_function("() => !history.state?.kazmaOverlay && "
                                                    "document.activeElement.matches('.hamburger-btn')")

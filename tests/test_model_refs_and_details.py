@@ -226,8 +226,9 @@ def test_no_picker_builds_a_list_of_its_own():
     chat = (root / "kazma-ui/kazma_ui/static/js/chat.js").read_text(encoding="utf-8")
     side = (root / "kazma-ui/kazma_ui/static/js/modules/components.js").read_text(encoding="utf-8")
     tui = (root / "kazma-tui/kazma_tui/widgets/model_picker.py").read_text(encoding="utf-8")
-    for src in (chat, side):
-        assert "/api/models/options" in src
+    assert "/api/models/options" in chat
+    # One picker, in the composer: the sidebar offers no list at all.
+    assert "/api/models/options" not in side and "/api/settings/active_model" not in side
     assert "model_options" in tui and "get_universal_models" not in tui
     # The chat's picker sets this chat's model, never the install's.
     picker = chat[chat.index("function onModelChange()"):chat.index("// ── Send message via SSE")]

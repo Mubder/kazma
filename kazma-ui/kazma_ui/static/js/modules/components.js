@@ -194,32 +194,14 @@ async function saveLanguage(lang) {
 }
 window.kazmaSaveLanguage = saveLanguage;
 
-// Keep the original controls and their Alpine scopes when the layout changes.
-// Return the Chat nodes before nav.js destroys the page that owns them.
+// Templates own the layout. Mount only synchronizes the active view.
 function installShell(app) {
     const one = selector => document.querySelector(selector);
     const sidebar = one('.sidebar');
     if (!sidebar) return;
     const media = matchMedia('(max-width: 820px)');
-    const tools = one('.drawer-tools');
-    const space = one('.drawer-space');
-    const targets = [
-        ['.lang-toggle', tools], ['.theme-toggle:not(.lang-toggle)', tools],
-        ['#report-problem', tools], ['.shell-account', tools], ['.header-search', tools],
-        ['#space-switcher', space], ['#new-private-chat', space],
-    ];
-    const move = (node, target) => {
-        const anchor = document.createComment('shell');
-        node.before(anchor);
-        target.append(node);
-        return () => anchor.replaceWith(node);
-    };
-    let controls = [];
-    let panels = [];
-    const mutate = fn => window.Alpine.mutateDom(fn);
     function leave() {
         app.closeOverlay();
-        mutate(() => panels.splice(0).forEach(restore => restore()));
         document.documentElement.classList.remove('sessions-view');
     }
     // chat.js owns saving and holding the first turn. The shell only mirrors
@@ -241,53 +223,16 @@ function installShell(app) {
             app.showChats = false;
             return;
         }
-        mutate(() => {
-            const model = one('.chat-model-bar');
-            const field = one('#chat-input');
-            const target = media.matches ? one('.header-title') : field;
-            if (model && target) {
-                panels.push(move(model, target.parentElement));
-                target.after(model);
-            }
-            const effort = one('#chat-effort');
-            const slot = one('.chat-effort-slot');
-            if (effort && slot) panels.push(move(effort, slot));
-            if (!media.matches) return;
-            const choices = one('.chat-mode-options');
-            if (choices) {
-                for (const item of document.querySelectorAll(
-                    '#capacity-bar > .capacity-group:not(.session-metrics), #capacity-bar > .capacity-reset'
-                )) panels.push(move(item, choices));
-            }
-        });
-        // Both tabs use the same session list. Restore it before soft navigation
-        // tears down Chat, keeping its Alpine scope and Space-bound data intact.
-        mutate(() => {
-            panels.push(move(list, sidebar));
-            if (!media.matches) panels.push(move(one('[data-col="chat-sessions"]'), sidebar));
-            one('.sidebar-footer').before(list);
-        });
         app.showChats = !media.matches && app.shellPreference() !== 'pages';
         app.syncView();
         if (media.matches && event?.detail?.openChats) app.toggleMobileChatSidebar();
     }
-    // During a soft swap the incoming controls must stay in the page
-    // body until Alpine has bound them. Apply the latest size on entry.
     let swapping = false;
     function resize(event) {
         if (swapping) return;
         leave();
         app.compactScreen = media.matches;
         app.sidebarCollapsed = !media.matches && localStorage.getItem('kazma-sidebar-collapsed') === 'true';
-        mutate(() => {
-            controls.splice(0).forEach(restore => restore());
-            if (media.matches) {
-                for (const [selector, target] of targets) {
-                    const el = one(selector);
-                    if (el) controls.push(move(el, target));
-                }
-            }
-        });
         mount(event);
     }
     media.addEventListener('change', resize);
@@ -301,27 +246,13 @@ function installShell(app) {
         else mount(event);
     });
     app.$watch('sidebarCollapsed', () => app.syncView());
-    let restoreNewChat;
-    app.$watch('mobileNavOpen', open => mutate(() => {
-        restoreNewChat?.();
-        restoreNewChat = null;
-        const button = one('.header-new-chat');
-        if (open && button) restoreNewChat = move(button, one('.page-finder'));
-    }));
-    app.$watch('mobileChatSidebarOpen', open => mutate(() => {
-        const search = one('.header-search');
-        if (!search || !media.matches) return;
-        if (open) one('.page-finder').prepend(search);
-        else tools.append(search);
-    }));
     window.addEventListener('kazma:overlay-back', () => app.closeOverlay(true));
     document.addEventListener('keydown', event => {
-        if (!app.overlay) return;
-        const frame = one(app.overlay);
+        if (!app.overlay || event.target.closest('dialog[open]')) return;
+        const frame = app.overlay === '#chat-add-sheet' && !app.compactScreen
+            ? one('.chat-add-panel') : one(app.overlay);
         if (!frame || !frame.contains(document.activeElement)) return;
         if (event.key === 'Escape') {
-            // Close the nested model controls before the containing drawer.
-            if (event.target.closest('.sidebar-model-selector')) return;
             event.preventDefault();
             event.stopPropagation();
             app.closeOverlay();
@@ -417,6 +348,13 @@ export function kazmaApp() {
             // server value is authoritative — browser localStorage is legacy.
             const ssrTheme = document.documentElement.getAttribute('data-theme');
             this.theme = (ssrTheme === 'light' || ssrTheme === 'dark') ? ssrTheme : 'light';
+            if (!_installSettingsHere()) {
+                const saved = localStorage.getItem('kazma-theme');
+                if (['auto', 'light', 'dark'].includes(saved)) {
+                    this.themePreference = saved;
+                    this.theme = saved === 'auto' ? (_systemTheme() || this.theme) : saved;
+                }
+            }
             this._applyTheme();
 
             // Read current language from <html lang="..."> attribute (set server-side)
@@ -470,22 +408,21 @@ export function kazmaApp() {
         },
 
         toggleTheme() {
-            this.theme = this.theme === 'dark' ? 'light' : 'dark';
-            this.themePreference = this.theme;
-            localStorage.setItem('kazma-theme', this.theme);
+            this.setTheme(this.theme === 'dark' ? 'light' : 'dark');
+        },
+        setTheme(choice) {
+            this.themePreference = choice;
+            this.theme = choice === 'auto' ? (_systemTheme() || this.theme) : choice;
+            localStorage.setItem('kazma-theme', choice);
             this._applyTheme();
-            // Persist to the account (server) so the choice travels across
-            // every device/browser, not just this one. Fire-and-forget; the
-            // local apply above already gives instant feedback. A member's
-            // choice stays in this browser: the install's is the admin's.
             if (!_installSettingsHere()) return;
-            try {
-                fetch('/api/settings/appearance', {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-                    body: JSON.stringify({ theme: this.theme }),
-                }).catch(() => {});
-            } catch (_) { /* theme still works locally */ }
+            fetch('/api/settings/appearance', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                body: JSON.stringify({ theme: choice }),
+            }).then(response => {
+                if (!response.ok) throw new Error();
+            }).catch(() => window.showToast?.(window.kazmaT('shell.theme_failed'), 'warning'));
         },
 
         toggleLanguage() {
@@ -536,6 +473,7 @@ export function kazmaApp() {
         toggleSidebar() {
             this.sidebarCollapsed = !this.sidebarCollapsed;
             localStorage.setItem('kazma-sidebar-collapsed', this.sidebarCollapsed);
+            document.dispatchEvent(new CustomEvent('kazma:toggle-sidebar'));
         },
 
         shellPreference(value) {
@@ -610,7 +548,7 @@ export function kazmaApp() {
             if (this.mobileChatSidebarOpen) this.closeOverlay();
             else {
                 this.chooseView(true);
-                this.openOverlay('.sidebar', document.querySelector('.chat-sessions-btn'));
+                this.openOverlay('.sidebar', document.querySelector('.hamburger-btn'));
             }
         },
         closeMobileChatSidebar() {
@@ -650,11 +588,6 @@ export function kazmaApp() {
 
 export function sidebarComponent() {
     return {
-        activeModel: '',
-        // "No model selected" only once /api/provider/active answered: it
-        // was on every page for as long as the two reads took.
-        activeModelLoaded: false,
-        modelOptions: [],
         // "up since 20/11/2026, 2:58 AM": when this server started, in the
         // page's language (the card's data-started, epoch seconds).
         upSince: '',
@@ -662,16 +595,9 @@ export function sidebarComponent() {
         // moves items between groups and inside one, names a group, hides
         // an item, and saves it as their own (PUT /api/nav-menu).
         editingMenu: false,
-        showDefaults: false,
-        spaceName: '',
         pageQuery: '',
         noPages: false,
         foldedGroups: [],
-        readSpaceName() {
-            const scope = window.kazmaSpace;
-            const current = scope?.spaces?.find(space => space.id === scope.id);
-            this.spaceName = current ? scope.label(current) : '';
-        },
         groupOpen(id) {
             return this.editingMenu || this.sidebarCollapsed || !!this.pageQuery.trim()
                 || !this.foldedGroups.includes(id);
@@ -709,31 +635,9 @@ export function sidebarComponent() {
         _menuDragged: null,
 
         async init() {
-            this.readSpaceName();
             this._placeArrange();
             this.$watch('sidebarCollapsed', () => this.clearPageFilter());
             this._paintUpSince();
-            // Fetch options first so the <select> has the <option>s
-            // before we set activeModel, then fetch+set the active model.
-            await this._fetchModelOptions();
-            await this._fetchActiveModel();
-            // Force Alpine to re-sync the <select> value now that
-            // both options and activeModel are populated.
-            this.$nextTick(() => {
-                const sel = this.$el.querySelector('.sidebar-model-dropdown');
-                if (sel && this.activeModel) sel.value = this.activeModel;
-            });
-            // Listen for model changes from chat or other components
-            document.addEventListener('model-changed', (e) => {
-                const model = e.detail || (e.target && e.target.value);
-                if (model) {
-                    this.activeModel = model;
-                    this.$nextTick(() => {
-                        const sel = this.$el.querySelector('.sidebar-model-dropdown');
-                        if (sel) sel.value = model;
-                    });
-                }
-            });
         },
 
         // ── the side menu, arranged by the person ─────────────────────
@@ -1043,161 +947,6 @@ export function sidebarComponent() {
                 ? window.kazmaT('nav.up_since', 'up since {when}', { when: when })
                 : 'up since ' + when;
         },
-
-        async _fetchActiveModel() {
-            // The install's active model is the admin's to read: a member's
-            // picker shows their own default (/api/models/options).
-            if (!_installSettingsHere()) return;
-            try {
-                const res = await fetch('/api/provider/active', {
-                    headers: { 'Accept': 'application/json' },
-                    credentials: 'same-origin',
-                });
-                if (!res.ok) return;
-                const data = await res.json();
-                if (data && data.model) {
-                    // provider:model, as the picker's values are (stage 3).
-                    this.activeModel = data.provider ? data.provider + ':' + data.model : data.model;
-                    const store = Alpine.store('settings');
-                    if (store) store.appearance.active_chat_model = data.model;
-                }
-                this.activeModelLoaded = true;
-            } catch (e) { /* keep default */ }
-        },
-
-        async _fetchModelOptions() {
-            // The one model list (/api/models/options, providers stage 3):
-            // ``provider:model`` values, and the default it names. This
-            // picker sets the install's default; a chat's own picker sets
-            // that chat's model.
-            try {
-                const data = await window.kazmaModelOptions();
-                if (!data) return;
-                const options = Array.isArray(data && data.options) ? data.options : [];
-                const groups = [];
-                const byProvider = {};
-                options.forEach(o => {
-                    if (!byProvider[o.provider]) {
-                        byProvider[o.provider] = { label: o.provider_label || o.provider, models: [] };
-                        groups.push(byProvider[o.provider]);
-                    }
-                    // The default kept although its provider's location does
-                    // not serve it (models/options.py `served`) is marked.
-                    function wordFor(key, fallback) {
-                        return typeof window.kazmaT === 'function' ? window.kazmaT(key, fallback) : fallback;
-                    }
-                    let mark = o.served === false
-                        ? ' · ' + wordFor('common.ui.model_not_served_here', "not served at this provider's location")
-                        : '';
-                    // Its provider's last check failed (models/options.py
-                    // `failing`): unavailable, and why; the default stays
-                    // choosable (live, 6 Dec: Qwen read "Chat failing").
-                    if (o.failing === 'down') {
-                        mark += ' · ' + wordFor('common.ui.model_provider_down', 'unavailable: its provider could not be reached at the last check');
-                    } else if (o.failing) {
-                        mark += ' · ' + wordFor('common.ui.model_provider_chat_failing', "unavailable: its provider's last check failed to chat");
-                    }
-                    const off = !!o.failing && o.ref !== (data && data.default);
-                    byProvider[o.provider].models.push({ ref: o.ref, model: o.model, label: o.model + mark, off });
-                });
-                this.modelOptions = groups;
-                if (data && data.default) {
-                    this.activeModel = data.default;
-                    this.activeModelLoaded = true;
-                }
-            } catch (e) { /* keep empty */ }
-        },
-
-        async onModelChange(event) {
-            const model = event.target ? event.target.value : (event.detail || '');
-            if (!model) return;
-            const previous = this.activeModel;
-            this.activeModel = model;
-            const store = Alpine.store('settings');
-            if (store) store.appearance.active_chat_model = model;
-            // Notify other components immediately (optimistic)
-            document.dispatchEvent(new CustomEvent('model-changed', { detail: model }));
-            try {
-                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
-                const res = await fetch('/api/settings/active_model', {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ active_model: model }),
-                });
-                const data = await res.json();
-                if (data && (data.status === 'error' || data.ok === false)) {
-                    this.activeModel = previous;
-                    if (store) store.appearance.active_chat_model = previous;
-                    document.dispatchEvent(new CustomEvent('model-changed', { detail: previous || '' }));
-                    const msg = data.error || data.error_code || 'Model switch failed';
-                    if (window.showToast) window.showToast(msg, 'error', 4000);
-                    else console.warn('[sidebar]', msg);
-                    return;
-                }
-                // The value sent (provider:model) stays selected: the
-                // answer names the model without its provider.
-            } catch (e) {
-                console.warn('[sidebar] Failed to sync model:', e);
-                this.activeModel = previous;
-            }
-        },
-
-        toggleSidebar() {
-            // Robust root lookup: the old `[x-data*="kazmaApp"]` substring
-            // selector broke if any template mentioned the name elsewhere
-            // (UI audit P2). The app root is the <html> element itself.
-            const appEl = document.documentElement.hasAttribute('x-data')
-                ? document.documentElement
-                : document.querySelector('html[x-data], body [x-data]');
-            if (appEl && window.Alpine) {
-                const data = Alpine.$data(appEl);
-                if (data) {
-                    data.sidebarCollapsed = !data.sidebarCollapsed;
-                    localStorage.setItem('kazma-sidebar-collapsed', data.sidebarCollapsed);
-                }
-            }
-            document.dispatchEvent(new CustomEvent('kazma:toggle-sidebar'));
-        },
-    };
-}
-
-export function sidebarModel() {
-    return {
-        selectedModel: '',
-        providers: [],
-        async init() {
-            if (!_installSettingsHere()) return;
-            try {
-                const resp = await fetch('/api/providers');
-                const data = await resp.json();
-                this.providers = Array.isArray(data) ? data : (data.providers || []);
-            } catch (e) { console.error('Failed to load providers', e); }
-            // Load saved model
-            try {
-                const r = await fetch('/api/settings');
-                const s = await r.json();
-                if (s && s.model && s.model.default) this.selectedModel = s.model.default;
-            } catch (e) { }
-        },
-        async saveModel() {
-            if (!this.selectedModel) return;
-            try {
-                if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
-                await window.kazmaSave('/api/settings/active_model', {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ model: this.selectedModel })
-                });
-                window.dispatchEvent(new CustomEvent('model-changed', { detail: { model: this.selectedModel } }));
-            } catch (e) {
-                // The server kept its model: show that, and say why.
-                console.error('Failed to save model', e);
-                if (typeof window.showToast === 'function') {
-                    window.showToast(window.kazmaT('common.ui.model_not_switched', 'Model not switched: {error}', { error: e.message }), 'error');
-                }
-                if (typeof this._fetchActiveModel === 'function') this._fetchActiveModel();
-            }
-        }
     };
 }
 

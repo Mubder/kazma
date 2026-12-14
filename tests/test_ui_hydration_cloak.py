@@ -26,7 +26,12 @@ def test_known_initially_hidden_panels_are_cloaked() -> None:
             'x-show="treeLoaded && tree.length === 0 && !busy" x-cloak',
         ),
         "components/header.html": (
-            'class="user-menu-dropdown" x-show="open" x-transition x-cloak',
+            'class="user-menu-dropdown notif-dropdown" x-show="$store.notifications.open" x-cloak',
+        ),
+        "components/shell_menus.html": (
+            'id="account-menu" role="menu" popover="auto"',
+            'id="space-menu" role="menu" popover="auto"',
+            'x-show="!!photo" x-cloak',
         ),
     }
 
