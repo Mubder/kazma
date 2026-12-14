@@ -261,8 +261,11 @@ the graph export or `kazma.yaml`.
 python -m kazma_core.backup.restore --list
 ```
 
-Lists every recoverable generation with its snapshot and the Postgres dump
-that accompanies it.
+Lists file generations and snapshots, including dumps with the same timestamp.
+During restore, the manifest identifies the precise dump for that generation.
+An earlier dump qualifies only when the manifest names it. A newer dump,
+a missing match or an unexpected archive filename fails the Postgres step.
+SQLite-only backups need no dump.
 
 > **Never use `restic restore latest`.** It selects the newest snapshot by
 > the time the SNAPSHOT was taken, which is not the newest DATA. Generations
@@ -317,7 +320,8 @@ commands are printed at the end of step 2 with paths filled in.
 
 ```powershell
 # Postgres
-pg_restore --clean --if-exists -d "$env:KAZMA_DATABASE_URL" "D:\fresh-kazma\pg\…\pg_shared_….dump"
+python scripts/pg_backup.py restore --file "D:\fresh-kazma\pg\pg_shared_….dump"
+if ($LASTEXITCODE -ne 0) { throw "Postgres restore failed" }
 
 # Graph memory, into an EMPTY Neo4j (it refuses a populated one)
 python -c "from kazma_core.backup.neo4j_backup import restore_graph; print(restore_graph(r'D:\fresh-kazma\neo4j_graph.jsonl'))"
@@ -434,7 +438,7 @@ Use your platform standard:
   ```
 - Restore:
   ```bash
-  pg_restore -d "$KAZMA_DATABASE_URL" --clean --if-exists kazma-YYYYMMDD.dump
+  python scripts/pg_backup.py restore --file "$PWD/kazma-YYYYMMDD.dump"
   ```
 
 **Rule:** Never run multiple replicas against a shared SQLite file.

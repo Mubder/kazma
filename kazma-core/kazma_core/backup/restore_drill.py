@@ -45,6 +45,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from kazma_core.language_lock import operator_message
+
 logger = logging.getLogger(__name__)
 
 __all__ = ["DrillResult", "verify_backup", "run_drill", "drill_scheduler",
@@ -895,21 +897,21 @@ def _cloud_drill(res: DrillResult, scratch: Path) -> None:
     # with the backup's own key, completeness against the manifest.
     _merge(res, verify_backup(root, scratch_dir=scratch / "verify"), "cloud:")
 
-    if point.pg_snapshot_id:
+    snapshot, expected = restore_mod._paired_dump(point, root)
+    if snapshot:
         pg_dir = scratch / "pg"
-        pg_got = restic_repo.restore(repo, password, str(pg_dir), snapshot=point.pg_snapshot_id)
-        dumps = sorted(pg_dir.rglob("pg_shared_*.dump")) if pg_got.ok else []
-        if dumps:
-            inner = DrillResult(backup_dir=str(dumps[-1]))
-            _check_pg_dump(dumps[-1], inner)
+        pg_got = restic_repo.restore(repo, password, str(pg_dir), snapshot=snapshot)
+        dump = restore_mod._matching_dump(pg_dir, expected) if pg_got.ok else None
+        if dump:
+            inner = DrillResult(backup_dir=str(dump))
+            _check_pg_dump(dump, inner)
             _merge(res, inner, "cloud:")
         else:
-            res.add("cloud:postgres", False, (pg_got.error or "")[:200] or "the dump's snapshot held no dump")
+            res.add("cloud:postgres", False, (pg_got.error or "")[:200] or operator_message("settings.restore.expected", name=expected))
     elif restore_mod._postgres_not_used(root):
         res.add("cloud:postgres", True, "not used by this install")
     else:
-        # No dump in the copy at all (every point is paired with one when
-        # any is there): Back Up Now queues the dump beside the backup.
+        # Back Up Now queues the dump beside the backup.
         _missing_copy(res, "cloud:postgres", "no Postgres dump in the encrypted cloud copy",
                       copy_window.pg_dump_copying(0))
 

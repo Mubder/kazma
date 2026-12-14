@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 
 from kazma_core.english_count import count_noun
+from kazma_core.language_lock import operator_message
 
 logger = logging.getLogger(__name__)
 
@@ -319,8 +320,9 @@ def _cmd_import(args: list[str]) -> None:
             server_stopped=bool(hold is not None and hold.held),
         )
     except Exception as exc:
-        print(f"\n  [ERROR] import failed: {exc}\n")
-        logger.exception("[migrate:import]")
+        from kazma_core.errors import described_error
+
+        print(described_error(operator_message("settings.migrate.failed"), exc))
         if hold is not None and hold.held:
             _resume(hold)
         sys.exit(1)
@@ -346,7 +348,7 @@ def _cmd_import(args: list[str]) -> None:
         for w in report.warnings:
             print(f"    - {w}")
 
-    if report.errors:
+    if report.errors or not report.ok:
         _print_errors(report)
         if report.staging_path:
             print(f"\n  staging dir preserved for inspection: {report.staging_path}")
@@ -360,8 +362,12 @@ def _cmd_import(args: list[str]) -> None:
     else:
         print("\n  ✅ Import complete.")
         if report.backup_path:
-            print(f"     pre-import backup: {report.backup_path}")
-            print(f"     (to roll back: copy the .db files from there back over the live ones)")
+            print(operator_message("settings.migrate.backup_path", path=report.backup_path))
+            print(operator_message("settings.migrate.stop"))
+            saved = Path(report.backup_path) / "postgres.dump"
+            if saved.is_file():
+                print(f'     python scripts/pg_backup.py restore --file "{saved.resolve()}"')
+            print(operator_message("settings.migrate.files"))
         print()
         if hold is not None and hold.held:
             _resume(hold)

@@ -35,6 +35,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from kazma_core.language_lock import operator_message
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -53,7 +55,7 @@ _PG_RE = re.compile(r"pg_shared_(\d{10})\.dump")
 
 @dataclass
 class RestorePoint:
-    """One recoverable moment: a universal generation and its nearest dump."""
+    """One file generation and the available Postgres snapshots."""
 
     generation: int
     snapshot_id: str
@@ -61,6 +63,7 @@ class RestorePoint:
     repo: str
     pg_snapshot_id: str = ""
     pg_generation: int = 0
+    pg_snapshots: dict[int, str] = field(default_factory=dict, repr=False)
 
     @property
     def label(self) -> str:
@@ -77,6 +80,7 @@ class RestoreResult:
     generation: int = 0
     steps: list[dict[str, Any]] = field(default_factory=list)
     error: str = ""
+    pg_dump: str = ""
 
     def add(self, name: str, ok: bool, detail: str = "") -> None:
         self.steps.append({"step": name, "ok": bool(ok), "detail": detail})
@@ -132,16 +136,10 @@ def _snapshots(repo: str, password: str) -> list[dict[str, Any]]:
 
 
 def list_restore_points(repo: str, password: str) -> list[RestorePoint]:
-    """Every recoverable generation, oldest first, each paired with a dump.
-
-    The pairing takes the newest Postgres dump at or before the generation.
-    A dump taken AFTER the file backup describes a database that has moved
-    on from the files it would sit beside -- close enough to look right and
-    wrong in exactly the way that is hard to notice later.
-    """
+    """Index snapshots by generation. Only the manifest can pair an earlier dump."""
     snaps = _snapshots(repo, password)
     gens: dict[int, RestorePoint] = {}
-    pg: list[tuple[int, str]] = []
+    pg: dict[int, str] = {}
 
     for s in snaps:
         for p in s.get("paths", []):
@@ -157,17 +155,51 @@ def list_restore_points(repo: str, password: str) -> list[RestorePoint]:
                         taken_at=s["time"][:19], repo=repo,
                     )
                 continue
-            mp = _PG_RE.search(p)
+            mp = _PG_RE.fullmatch(p.replace("\\", "/").split("/")[-1])
             if mp:
-                pg.append((int(mp.group(1)), s["short_id"]))
+                pg[int(mp.group(1))] = s["short_id"]
 
-    pg.sort()
     for point in gens.values():
-        candidates = [x for x in pg if x[0] <= point.generation]
-        chosen = candidates[-1] if candidates else (pg[0] if pg else None)
-        if chosen:
-            point.pg_generation, point.pg_snapshot_id = chosen
+        point.pg_snapshots = pg
+        if point.generation in pg:
+            point.pg_generation = point.generation
+            point.pg_snapshot_id = pg[point.generation]
     return [gens[g] for g in sorted(gens)]
+
+
+def _paired_dump(point: RestorePoint, root: Path) -> tuple[str, str]:
+    """Return (snapshot, exact filename) for this generation, or refuse.
+
+    The two backups run independently. The generation records its own
+    dump name. Without a name only an identical epoch is evidence.
+    """
+    try:
+        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "", ""
+    if not isinstance(manifest, dict) or manifest.get("timestamp", point.generation) != point.generation:
+        return "", ""
+    pg = manifest.get("postgres") or {}
+    if not isinstance(pg, dict) or pg.get("skipped"):
+        return "", ""
+    name = pg.get("dump", f"pg_shared_{point.generation}.dump")
+    match = _PG_RE.fullmatch(name) if isinstance(name, str) else None
+    if not match or int(match[1]) > point.generation:
+        return "", ""
+    epoch = int(match[1])
+    snapshot = point.pg_snapshots.get(epoch, "")
+    if not snapshot and point.pg_generation == epoch:
+        snapshot = point.pg_snapshot_id
+    return snapshot, name
+
+
+def _matching_dump(folder: Path, name: str) -> Path | None:
+    from kazma_core.workspace.real_paths import own_files
+
+    dumps = [path for path in own_files(folder) if path.match("pg_shared_*.dump")]
+    if len(dumps) == 1 and dumps[0].name == name:
+        return dumps[0]
+    return None
 
 
 def select_point(points: list[RestorePoint],
@@ -313,18 +345,26 @@ def restore_files(
     # staging folder of its own: restic rebuilds the source's absolute path
     # with its original permissions, and a ``pg/C/Users/...`` left in the
     # target could not be deleted without icacls (FA-270).
-    if point.pg_snapshot_id:
+    snapshot, expected = _paired_dump(point, root)
+    if snapshot:
         pg_staging = dest / ".restic-pg-staging"
-        ok, err = _restic_restore(repo, password, point.pg_snapshot_id, pg_staging)
-        dumps = sorted(pg_staging.rglob("pg_shared_*.dump")) if ok else []
-        if dumps:
-            pg_dir = dest / "pg"
-            pg_dir.mkdir(exist_ok=True)
-            for dump in dumps:
-                shutil.copy2(dump, pg_dir / dump.name)
-        _force_rmtree(pg_staging)
-        res.add("postgres dump", bool(dumps),
-                dumps[0].name if dumps else (err[:200] or "not found"))
+        try:
+            ok, err = _restic_restore(repo, password, snapshot, pg_staging)
+            dump = _matching_dump(pg_staging, expected) if ok else None
+            if dump:
+                pg_dir = dest / "pg"
+                pg_dir.mkdir(exist_ok=True)
+                shutil.copy2(dump, pg_dir / expected)
+                res.pg_dump = expected
+                res.add("postgres dump", True, expected)
+            else:
+                res.add("postgres dump", False, err[:200] or operator_message("settings.restore.expected", name=expected))
+        except OSError as exc:
+            from kazma_core.errors import described_error
+
+            res.add("postgres dump", False, described_error(operator_message("settings.restore.copy_failed"), exc))
+        finally:
+            _force_rmtree(pg_staging)
     elif _postgres_not_used(root):
         # A SQLite install has no Postgres to dump (the backup's manifest
         # says so, ``universal._pg_dump_state``): no dump is the right
@@ -333,8 +373,7 @@ def restore_files(
         res.add("postgres dump", True, "not used by this install")
     else:
         res.add("postgres dump", False,
-                "no Postgres dump in this repository -- the database cannot "
-                "be recovered from it")
+                operator_message("settings.restore.no_match", generation=expected or point.generation))
 
     res.add(*_verify_databases(data_dir, restored_dbs))
     res.add(*_check_layout(dest, data_dir))
@@ -631,9 +670,9 @@ def _check_layout(dest: Path, data_dir: Path) -> tuple[str, bool, str]:
 
 
 def _next_steps(res: RestoreResult) -> str:
-    """What a human still has to do, printed rather than performed."""
+    """Show the operator how to run the checked restore command."""
     d = Path(res.target)
-    dump = next((p for p in (d / "pg").rglob("pg_shared_*.dump")), None)
+    dump = (d / "pg" / res.pg_dump).resolve() if res.ok and res.pg_dump else None
     lines = [
         "",
         "Files are restored. The databases are NOT loaded -- that overwrites",
@@ -646,7 +685,7 @@ def _next_steps(res: RestoreResult) -> str:
         lines += [
             "",
             "  2. Postgres:",
-            f"       pg_restore --clean --if-exists -d <dsn> \"{dump}\"",
+            f"       python scripts/pg_backup.py restore --file \"{dump}\"",
         ]
     if (d / "neo4j_graph.jsonl").is_file():
         lines += [
@@ -720,6 +759,7 @@ def main(argv: list[str] | None = None) -> int:
         for p in points:
             print(f"  {p.label:<28} {p.snapshot_id:<10} "
                   f"{(p.pg_snapshot_id or '-'):<10} {p.taken_at}")
+        print(operator_message("settings.restore.manifest"))
         print("\nNewest DATA:", points[-1].label)
         print("Restore with:  --target <empty dir> [--generation N]")
         return 0 if args.list else 1

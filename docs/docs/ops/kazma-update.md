@@ -132,12 +132,21 @@ the files of a release's source archive, with no `.git`, and a marker,
 2. **Named stash** — tracked + untracked local files (`git stash push -u` with a
    unique `kazma-update-…` message). Ignored files (`.env`, secrets) stay put.
 3. **Fetch + hard reset** to `origin/main` (no merge commit prompts).
-4. **Restore stash by name** (conflicts keep the stash for manual recovery).
+4. **Apply the saved object ID** with `git stash apply --index`. The copy remains
+   available through reinstall, verification and server restart. If the guard
+   refuses to stop or reinstall fails, Kazma checks the previous commit and
+   restores the staged and working copies from that same object. A conflict
+   leaves the edits in the stash and the command exits with status 3.
 5. **Reinstall** editable package with preserved extras (fresh Python process).
    A running server is stopped for this step alone, through its guard (see
    [below](#the-server-is-stopped-and-started-for-you)), and started again after.
 6. **Postflight** — HEAD matches `origin/main` and `kazma_cli` / `kazma_core`
    import. Failure is reported; the CLI will not claim “complete” if broken.
+
+If rollback fails, review `git status` and copy any additional edits first.
+Resolve file locks, then use the printed reset and stash commands with their
+exact IDs. Repair packages with `python -m kazma_cli update --reinstall -y`.
+A verified checkout alone does not establish that installation finished.
 
 State while running: `kazma-data/update-state.json` (cleared on success).
 
