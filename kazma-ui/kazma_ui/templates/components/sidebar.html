@@ -159,7 +159,7 @@
 
     <div class="session-slot">
     {% if active_page == 'chat' %}
-        <aside class="chat-sidebar" x-data tabindex="-1" aria-label="{{ t('chat.sessions') }}" :inert="compactScreen && !mobileChatSidebarOpen" data-col-panel="chat-sessions" :class="{ 'mobile-open': mobileChatSidebarOpen }">
+        <aside class="chat-sidebar" x-data tabindex="-1" aria-label="{{ t('chat.sessions') }}" :inert="compactScreen && !mobileChatSidebarOpen" :class="{ 'mobile-open': mobileChatSidebarOpen }">
           <div class="chat-sidebar-header">
             <h3 class="sessions-heading"><span id="sessions-title">{{ t('chat.sessions') }}</span>
               <span id="session-count" class="session-count"></span>
@@ -185,11 +185,10 @@
             </span>
           </div>
         </aside>
-        {{ col_resizer('chat-sessions', 'col-resizer-edge') }}
     {% endif %}
     </div>
     {{ account() }}
     {# The menu's width: a handle on its inner edge (resizable_columns.js);
-       the folded menu has none. #}
+       the folded menu has none. Pages and Chats share it: one column. #}
     {{ col_resizer('shell-sidebar') }}
 </aside>

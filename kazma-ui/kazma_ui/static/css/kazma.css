@@ -510,8 +510,7 @@ button { cursor: pointer; font-family: inherit; }
 }
 /* The side menu's handle: on its inner edge, over its hairline. The folded
    menu is icons only and keeps its fixed width: no handle. */
-.sidebar > .col-resizer,
-.sidebar > .session-slot > .col-resizer {
+.sidebar > .col-resizer {
   position: absolute;
   inset-block: 0;
   inset-inline-end: 0;
@@ -2689,7 +2688,7 @@ tbody tr:last-child td {
   /* The session list is chrome, like the main menu: the page's colour, and
      a hairline on the edge facing the chat (the menu side already has the
      menu's own). It was the card colour, a lighter column in the page. */
-  width: var(--col-chat-sessions, 240px);
+  width: 240px;
   flex: 0 0 auto;
   background: var(--surface-chrome);
   border-inline-end: 1px solid var(--card-hairline);
@@ -8605,21 +8604,15 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 @media (min-width: 821px) {
   /* Switching which column owns the edge must not leave a moving handle. */
   .app-layout.is-chat > :is(.sidebar, .main-content) { transition: none; }
-  :root.sessions-view { --sidebar-width: var(--col-chat-sessions, 248px); }
-  /* Keep the registered width equal to the visible panel including its edge. */
-  .sessions-view .sidebar { border-inline-end: 0; }
-  .sessions-view .sidebar::after {
-    content: ""; position: absolute; inset-block: 0; inset-inline-end: 0;
-    width: 1px; background: var(--card-hairline); z-index: 36; pointer-events: none;
-  }
-  .sidebar .chat-sidebar, .sidebar [data-col="chat-sessions"],
-  .sessions-view .sidebar > .nav-links, .sessions-view .sidebar > [data-col="shell-sidebar"] { display: none; }
+  /* Pages and Chats are one column: the sidebar keeps its own width and
+     its one handle in both (a second width for Chats changed the column on
+     every switch). */
+  .sidebar .chat-sidebar, .sessions-view .sidebar > .nav-links { display: none; }
   .sessions-view .sidebar:not(.collapsed) .chat-sidebar {
     display: flex; flex: 1 1 auto; min-height: 0; width: 100%; border: 0;
   }
-  .sessions-view .sidebar:not(.collapsed) [data-col="chat-sessions"] {
-    display: block; z-index: 36; margin: 0;
-  }
+  /* The menu's handle stays above the chat list it now also sizes. */
+  .sessions-view .sidebar:not(.collapsed) > [data-col="shell-sidebar"] { z-index: 36; }
   .sidebar > .sidebar-footer { max-height: 34%; overflow: auto; flex-shrink: 0; }
 }
 @media (max-width: 820px) {
