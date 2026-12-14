@@ -10316,6 +10316,14 @@
   }
 
   function _paintNarration(el, part) {
+    // A tool turns the first answer slot into narration in place. A queued
+    // paint or terminal flush would put the next stretch into this same node.
+    if (_liveRenderEl === el) {
+      if (_liveRenderTimer) clearTimeout(_liveRenderTimer);
+      _liveRenderTimer = null;
+      _liveRenderEl = null;
+      _liveRenderDirty = false;
+    }
     var text = String((part && part.text) || '').trim();
     if (el.className !== 'turn-narration') el.className = 'turn-narration';
     try { el.setAttribute('dir', 'auto'); } catch (e) { /* ignore */ }

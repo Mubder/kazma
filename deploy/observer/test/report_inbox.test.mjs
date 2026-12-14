@@ -361,14 +361,26 @@ test("cleaning a report's text grows with its length, not its square", () => {
   }
 });
 
+// With no "://" the search tries every start. Count the characters the
+// greedy scheme consumes before testing the delimiter at each one. A
+// sticky match keeps a failed start from silently searching further.
+function schemeWork(scheme, size) {
+  const text = HOSTILE_RUNS.scheme(size);
+  assert.equal(new RegExp(scheme.source + "://", "iu").test(text), false);
+  let work = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    scheme.lastIndex = i;
+    if (scheme.test(text)) work += scheme.lastIndex - i;
+  }
+  return work;
+}
+
 test("negative control: the old scheme pattern was quadratic on the same text", () => {
-  const old = (text) => text.replace(/([a-z][a-z0-9+.-]*):\/\//giu, "$1[:]//");
-  // Warm up, then a median of 7: a median of 3 read 8.5x on a noisy CI
-  // runner (6 Dec), under the 9x a quadratic pattern clears (16x expected).
-  old("a".repeat(4 * 1024));
-  const a = median(() => old("a".repeat(4 * 1024)), 7);
-  const b = median(() => old("a".repeat(16 * 1024)), 7);
-  assert.ok(b > a * 9, `4 KB took ${a} ns, 16 KB took ${b} ns`);
+  const old = /[a-z][a-z0-9+.-]*/iyu;
+  const bounded = /[a-z][a-z0-9+.-]{0,30}/iyu;
+  const quadratic = (scheme) => schemeWork(scheme, 16 * 1024) > 9 * schemeWork(scheme, 4 * 1024);
+  assert.ok(quadratic(old));
+  assert.ok(!quadratic(bounded));
 });
 
 test("invisible characters a note can hide behind are all taken out", () => {
