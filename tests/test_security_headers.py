@@ -179,22 +179,27 @@ def test_connect_src_is_this_server_and_the_configured_livekit_server() -> None:
 
 def test_the_livekit_server_is_read_off_the_loop_and_kept(monkeypatch) -> None:
     """The settings read runs in a thread, and once per TTL."""
-    import threading
+    import asyncio
 
     from kazma_core.voice import livekit
 
-    reads: list[int] = []
-    loop_thread: list[int] = []
+    # Whether each read had a running event loop. Thread ids were compared
+    # before; TestClient runs each request on a short-lived thread, and a
+    # worker's id can be reused by the next request's loop thread.
+    reads: list[bool] = []
 
     def config():
-        reads.append(threading.get_ident())
+        try:
+            asyncio.get_running_loop()
+            reads.append(True)
+        except RuntimeError:
+            reads.append(False)
         return livekit.LiveKitConfig(enabled=True, url="wss://lk.example.com", api_key="k", api_secret="s")
 
     monkeypatch.setattr(livekit, "get_livekit_config", config)
     security_headers._LIVEKIT.forget()
 
     async def page(request):
-        loop_thread.append(threading.get_ident())
         return PlainTextResponse("ok")
 
     app = Starlette(routes=[Route("/p", page)])
@@ -205,7 +210,7 @@ def test_the_livekit_server_is_read_off_the_loop_and_kept(monkeypatch) -> None:
         second = client.get("/p").headers["content-security-policy"]
         assert "wss://lk.example.com https://lk.example.com" in first and first == second
         assert len(reads) == 1, "kept between responses"
-        assert reads[0] not in loop_thread, "read off the loop"
+        assert reads == [False], "read off the loop"
         # Duplex off: no host but this server's.
         monkeypatch.setattr(livekit, "get_livekit_config", lambda: livekit.LiveKitConfig(
             enabled=False, url="wss://lk.example.com", api_key="", api_secret=""))
