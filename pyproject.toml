@@ -74,7 +74,6 @@ dependencies = [
     "langgraph-sdk>=0.4.17",
     "langsmith>=0.16.12",
     "multidict>=7.2.1",
-    "werkzeug>=3.1.9",
     # 2026-12-04: GHSA-5gvf-7wqf-r4cv and GHSA-vfhw-gfwp-vxfj. The HTML
     # cleaner for outside pages (trafilatura -> justext -> lxml[html-clean]).
     "lxml-html-clean>=0.4.7",
@@ -88,7 +87,6 @@ dev = [
     "kazma[test]",
     "ruff>=0.17.6",
     "mypy>=2.4.1",
-    "locust>=2.48.0",
     # Runs .pre-commit-config.yaml: the import gates (every module imports,
     # no dangling kazma_* refs) and the static gates (no blocking DB call on
     # the event loop, no fire-and-forget task, every tool tiered for HITL,
@@ -96,10 +94,8 @@ dev = [
     # `pre-commit install`; until you do, the hooks never fire.
     "pre-commit>=4.7.0",
     "virtualenv>=21.17.1",  # security floor (see the base list): pre-commit brings it
-    # Security floors (see the base list) for what locust and pre-commit bring
-    # in: OSV advisories fixed in these releases (tests/test_dependency_floors.py).
-    "brotli>=1.2.1",
-    "msgpack>=1.2.3",
+    # Security floor (see the base list) for what pre-commit brings in: OSV
+    # advisories fixed in this release (tests/test_dependency_floors.py).
     "filelock>=4.4.1",
 ]
 test = [
@@ -109,7 +105,6 @@ test = [
     "pytest-cov>=5.0.0",
     "pytest-mock>=3.17.0",
     "pytest-timeout>=2.3.0",
-    "fakeredis>=2.41.0",
     "httpx>=0.29.0",
 ]
 push = [
@@ -170,8 +165,6 @@ document = [
 # the oldest versions its tests passed on (onnxruntime 1.27.0, OpenCV
 # 4.12.0.88 with numpy 2.2), not security floors: no advisory names them.
 ocr = [
-    "pytesseract>=0.3.10",
-    "pdf2image>=1.17.1",
     "pillow>=13.0.0",  # security floor: OSV advisories fixed in 13.0.0
     "onnxruntime>=1.32.0",
     "opencv-python-headless>=5.1.0.95",
@@ -181,6 +174,7 @@ ocr = [
 # Document format conversion (HTML→PDF, Markdown→PDF)
 convert = [
     "weasyprint>=70.0",
+    "brotli>=1.2.1",  # security floor (see the base list): weasyprint brings it (fonttools[woff])
 ]
 # Full Document Intelligence platform engines (parse/redact/render)
 # System deps still needed: Tesseract (OCR), LibreOffice (some conversions),

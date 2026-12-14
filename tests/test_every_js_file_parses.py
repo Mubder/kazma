@@ -2,7 +2,8 @@
 
 CI checked the web UI's scripts only, and ``loadtests/k6_swarm.js`` began with
 eight lines of Python imports: k6 could not run it, and CodeQL reported it as a
-file it could not read on every analysis (2026-11-14).
+file it could not read on every analysis (2026-11-14). The load tests left the
+repository with locust (2026-12-14); the control keeps that file's broken shape.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ def test_every_tracked_javascript_file_parses():
 
 def test_the_enumeration_reaches_beyond_the_web_ui():
     names = {p.relative_to(REPO).as_posix() for p in _module().tracked_js()}
-    assert "loadtests/k6_swarm.js" in names
+    assert "docs/sidebars.js" in names
     assert any(n.startswith("deploy/observer/") for n in names)
     assert not any("node_modules/" in n for n in names)
 
@@ -41,9 +42,9 @@ def test_the_enumeration_reaches_beyond_the_web_ui():
 def test_control_the_old_k6_script_does_not_parse(tmp_path):
     old_head = ("import http\nimport ws\nimport json\nimport time\nimport random\n"
                 "from k6 import check, sleep, fail\n")
-    body = (REPO / "loadtests" / "k6_swarm.js").read_text(encoding="utf-8")
+    body = "import { check } from 'k6';\nexport default function () { check(1, {}); }\n"
     old = tmp_path / "k6_swarm.js"
-    old.write_text(old_head + body.split("\n", 3)[3], encoding="utf-8")
+    old.write_text(old_head + body, encoding="utf-8")
     assert _module().parse_error(NODE, old)
 
 

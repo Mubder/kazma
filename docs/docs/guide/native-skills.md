@@ -110,8 +110,8 @@ like an unknown one.
 
 The coordinator runs on the base install (pypdf, pdfplumber, python-docx,
 openpyxl and python-pptx are base dependencies). The `[document-platform]`
-extra adds PyMuPDF (the first PDF parser, and redaction), pypdfium2, OCR
-(pytesseract, pdf2image, Pillow) and WeasyPrint (HTML/Markdown → PDF);
+extra adds PyMuPDF (the first PDF parser, and redaction), pypdfium2, the neural
+OCR engine (ONNX Runtime, OpenCV, Pillow) and WeasyPrint (HTML/Markdown → PDF);
 Tesseract, LibreOffice and ClamAV are system packages. What is ready is live:
 `/documents health` or `GET /api/documents/health` (in the container worker
 profile, the worker image's own report).

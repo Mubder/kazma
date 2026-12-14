@@ -89,8 +89,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Extra DB drivers",
     },
     "packages.extra.dev.desc": {
-        "ar": "أدوات التطوير — اختبار (pytest) وفحص (ruff) وأنواع (mypy) وتحميل (locust) وخطافات Git (pre-commit).",
-        "en": "Development tools — testing (pytest), linting (ruff), type checking (mypy), load testing (locust), git hooks (pre-commit).",
+        "ar": "أدوات التطوير — اختبار (pytest) وفحص (ruff) وأنواع (mypy) وخطافات Git (pre-commit).",
+        "en": "Development tools — testing (pytest), linting (ruff), type checking (mypy), git hooks (pre-commit).",
     },
     "packages.extra.dev.title": {
         "ar": "التطوير",
@@ -193,8 +193,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "E2B sandbox",
     },
     "packages.extra.test.desc": {
-        "ar": "تبعيات الاختبار (أخف من dev). تشمل pytest و fakeredis.",
-        "en": "Test-specific dependencies (lighter than dev). Includes pytest + fakeredis.",
+        "ar": "تبعيات الاختبار (أخف من dev). تشمل pytest و pytest-timeout.",
+        "en": "Test-specific dependencies (lighter than dev). Includes pytest + pytest-timeout.",
     },
     "packages.extra.test.title": {
         "ar": "اختبار",

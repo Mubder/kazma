@@ -961,7 +961,6 @@
   "tests/test_llm_stream.py": 3.1,
   "tests/test_llm_tool_count_limit.py": 0.9,
   "tests/test_load_by_path_registers_module.py": 0.4,
-  "tests/test_loadtest_routes.py": 1.4,
   "tests/test_local_voice_providers_stay_off_the_loop.py": 0.4,
   "tests/test_log_format_without_settings_store.py": 0.2,
   "tests/test_log_level_applies_now.py": 0.2,
