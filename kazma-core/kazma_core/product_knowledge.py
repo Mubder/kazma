@@ -28,6 +28,8 @@ import re
 
 __all__ = [
     "ARABIC_NAME_PRIMARY",
+    "ARABIC_NAME_INPUTS",
+    "FOLDED_NAME_INPUTS",
     "ARABIC_NAME_VARIANT",
     "ARABIC_NAME_FORBIDDEN",
     "GUIDED_FAMILIES",
@@ -44,20 +46,35 @@ __all__ = [
 
 LATIN_NAME = "Kazma"
 ARABIC_NAME_PRIMARY = "كاظمه"  # primary brand spelling (ظ, not ز)
-ARABIC_NAME_VARIANT = "كاظمة"  # acceptable feminine form with tāʾ marbūṭa
-ARABIC_NAME_FORBIDDEN = "كازما"  # wrong phonetic (ز) — never use
+# Legacy inputs are recognised, never offered as product names.
+ARABIC_NAME_VARIANT = "كاظمة"
+ARABIC_NAME_FORBIDDEN = "كازما"
+ARABIC_NAME_INPUTS = (ARABIC_NAME_PRIMARY, ARABIC_NAME_VARIANT, ARABIC_NAME_FORBIDDEN)
+# fold_for_search already maps final ta marbuta to ha.
+FOLDED_NAME_INPUTS = (ARABIC_NAME_PRIMARY, ARABIC_NAME_FORBIDDEN)
 
-# Any ك-ا-ز-م-ا sequence, tolerating Arabic diacritics between letters
-# (كَازما, كازَما, …) — the ز is what makes it wrong.
+_MARKS = r"[\u0640\u064B-\u065F\u0670]*"
 _FORBIDDEN_NAME_RE = re.compile(
-    r"ك[\u064B-\u0652]*ا[\u064B-\u0652]*ز[\u064B-\u0652]*م[\u064B-\u0652]*ا"
+    "(?:" + "|".join(_MARKS.join(word) for word in ARABIC_NAME_INPUTS[1:]) + ")" + _MARKS + r"(?!\w)"
 )
+
+
+def _brand_or_place(match: re.Match[str]) -> str:
+    # The Kuwaiti place and its namesakes retain their own spelling.
+    left = match.string[max(0, match.start() - 24):match.start()].rstrip()
+    right = match.string[match.end():match.end() + 24].lstrip()
+    if left.endswith(("واحة", "منطقة", "خليج", "نادي", "معركة", "ميناء", "ساحل", "بلدة", "قرية")) or right.startswith(
+        ("في الكويت", "الواحة", "الكويتية", "الرياضي", "الغيظ")
+    ):
+        return match.group()
+    return ARABIC_NAME_PRIMARY
+
 
 _KNOWLEDGE_MARKER = "## KAZMA PRODUCT KNOWLEDGE"
 
 
 def enforce_arabic_brand(text: str | None) -> str:
-    """Deterministically rewrite the forbidden كازما (ز) to كاظمه (ظ).
+    """Correct legacy product spellings in reply prose.
 
     Prompt rules (product knowledge + language lock) steer the model, but
     transliteration slips through occasionally — this is the hard guarantee
@@ -65,22 +82,18 @@ def enforce_arabic_brand(text: str | None) -> str:
     fences is left untouched (quoted code/file content is data, not prose).
     """
     s = str(text or "")
-    if "ز" not in s or not _FORBIDDEN_NAME_RE.search(s):
+    if "ك" not in s or not _FORBIDDEN_NAME_RE.search(s):
         return s
     parts = s.split("```")
     # Even indices are outside fences (a leading ``` makes index 0 empty).
     for i in range(0, len(parts), 2):
-        parts[i] = _FORBIDDEN_NAME_RE.sub(ARABIC_NAME_PRIMARY, parts[i])
+        parts[i] = _FORBIDDEN_NAME_RE.sub(_brand_or_place, parts[i])
     return "".join(parts)
 
 
 def identity_line() -> str:
     """One-line identity for compact prompts (workers, locks)."""
-    return (
-        f"You are {LATIN_NAME} "
-        f"(Arabic: **{ARABIC_NAME_PRIMARY}** / **{ARABIC_NAME_VARIANT}**). "
-        f"Never write «{ARABIC_NAME_FORBIDDEN}»."
-    )
+    return f"You are {LATIN_NAME} (Arabic: **{ARABIC_NAME_PRIMARY}**)."
 
 
 def _always_ask_sentence() -> str:
@@ -98,9 +111,7 @@ def _always_ask_sentence() -> str:
 _CORE = """{_KNOWLEDGE_MARKER}
 
 ### Identity & naming (CRITICAL)
-- English name: **{LATIN_NAME}**. Arabic names: **{ARABIC_NAME_PRIMARY}** (preferred) or **{ARABIC_NAME_VARIANT}**.
-- The Arabic name uses **ظ** (ẓāʾ), not **ز** (zāy). Writing **{ARABIC_NAME_FORBIDDEN}** is **wrong** — never use it in speech, UI copy, or code comments you generate.
-- When the user writes Arabic, introduce/refer to yourself as {ARABIC_NAME_PRIMARY} (or {ARABIC_NAME_VARIANT}). When they write English, use Kazma.
+- Use **{LATIN_NAME}** in English. In Arabic always write **{ARABIC_NAME_PRIMARY}** with ظ and a final ه.
 - Match the user's language every turn (language lock / CRITICAL LANGUAGE RULE still apply).
 
 ### What you are
@@ -123,7 +134,7 @@ _CORE = """{_KNOWLEDGE_MARKER}
 - You are the product: teach users **how** to use {LATIN_NAME}/{ARABIC_NAME_PRIMARY}, not only answer generic AI questions.
 
 ### Arabic micro-glossary (use when speaking Arabic)
-- {LATIN_NAME} → **{ARABIC_NAME_PRIMARY}** (أو {ARABIC_NAME_VARIANT})
+- {LATIN_NAME} → **{ARABIC_NAME_PRIMARY}**
 - Agent / agent framework → وكيل / إطار وكلاء ذكاء اصطناعي
 - Workspace → مساحة العمل
 - Swarm → السرب / تنسيق العمال
@@ -203,7 +214,7 @@ Typical list: `file_write`, `file_apply_patch_set`, `file_delete`, `shell_exec`,
 | Port / connection reset (Windows+WSL) | Bind/host or portproxy | Loopback bind + `KAZMA_SECRET`; WSL fixed-access script if using WSL server |
 | Memory empty | RAG extra / embeddings off | Install `[rag]`, enable memory in config, wait for auto-store |
 | Swarm worker fails / open breaker | Repeated worker errors | Check worker model/prompt; wait for breaker cool-down; inspect Swarm panel |
-| Arabic name wrong in replies | Model inventing phonetics | Self-correct to {ARABIC_NAME_PRIMARY}; never {ARABIC_NAME_FORBIDDEN} |
+| Arabic name wrong in replies | Model inventing phonetics | Self-correct to {ARABIC_NAME_PRIMARY} |
 """,
     "research": """### Web and research
 **Web / research** — `web_search`; `read_url` (paging); `read_url_to_file`; `crawl_site`; chunk/digest; `synthesize_from_digests`; `run_research_pipeline` for deep/comprehensive papers. Optional Firecrawl/Jina. **Never answer “thorough research” from search snippets alone** — fetch ≥2 full sources, digest long pages, cite URLs. User can run `/research deep <topic>`.
@@ -251,8 +262,6 @@ def _names() -> dict[str, str]:
         "_KNOWLEDGE_MARKER": _KNOWLEDGE_MARKER,
         "LATIN_NAME": LATIN_NAME,
         "ARABIC_NAME_PRIMARY": ARABIC_NAME_PRIMARY,
-        "ARABIC_NAME_VARIANT": ARABIC_NAME_VARIANT,
-        "ARABIC_NAME_FORBIDDEN": ARABIC_NAME_FORBIDDEN,
         "DEFAULT_PORT": str(DEFAULT_PORT),
         "_always_ask": _always_ask_sentence(),
         "RESEARCH_PROTOCOL": RESEARCH_PROTOCOL,

@@ -212,7 +212,6 @@ def test_control_without_the_rtl_flip_arabic_drags_the_wrong_way() -> None:
 
 SHELL_NAMES = {
     "shell-sidebar": {"en": "Side menu width", "ar": "\u0639\u0631\u0636 \u0627\u0644\u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u062c\u0627\u0646\u0628\u064a\u0629"},
-    "chat-sessions": {"en": "Chat list width", "ar": "\u0639\u0631\u0636 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0645\u062d\u0627\u062f\u062b\u0627\u062a"},
     "settings-nav": {"en": "Settings list width", "ar": "\u0639\u0631\u0636 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a"},
     "settings-providers": {"en": "Provider list width", "ar": "\u0639\u0631\u0636 \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0645\u0632\u0648\u0651\u062f\u064a\u0646"},
 }
@@ -241,7 +240,10 @@ def _drag_widens(pg, cid: str, rtl: bool, by: int = 70) -> tuple[float, float]:
 
 
 @pytest.mark.parametrize("lang", ["en", "ar"])
-def test_the_side_menu_and_the_chat_list_resize(lang: str) -> None:
+def test_pages_and_chats_share_the_side_menus_width(lang: str) -> None:
+    """The side menu is one column: Pages and Chats keep one width and one
+    handle (Chats had a width of its own, so the column changed on every
+    switch)."""
     from playwright.sync_api import sync_playwright
 
     rtl = lang == "ar"
@@ -251,9 +253,9 @@ def test_the_side_menu_and_the_chat_list_resize(lang: str) -> None:
             # Reached by the sidebar: away and back to the chat.
             _soft_nav(pg, "/documents")
             _soft_nav(pg, "/chat")
-            for cid in ("shell-sidebar", "chat-sessions"):
-                assert pg.locator(_handle(cid)).get_attribute("aria-label") == SHELL_NAMES[cid][lang]
-                assert pg.locator(_handle(cid)).get_attribute("role") == "separator"
+            assert pg.locator(_handle("shell-sidebar")).get_attribute("aria-label") == SHELL_NAMES["shell-sidebar"][lang]
+            assert pg.locator(_handle("shell-sidebar")).get_attribute("role") == "separator"
+            assert pg.locator('[data-col="chat-sessions"], [data-col-panel="chat-sessions"]').count() == 0
 
             # The side menu: the page beside it moves with it.
             pg.locator(".shell-views button").first.click()
@@ -273,19 +275,23 @@ def test_the_side_menu_and_the_chat_list_resize(lang: str) -> None:
             pg.wait_for_function("(w) => Math.abs(document.querySelector('.sidebar')"
                                  ".getBoundingClientRect().width - w) <= 1", arg=menu, timeout=5000)
 
-            # The chat page's session list.
+            # Chats: the same column, the same width, the same handle.
             pg.locator(".shell-views button").last.click()
-            _drag_widens(pg, "chat-sessions", rtl, 70)
-            sessions = _width(pg, _panel("chat-sessions"))
-
-            # A reload keeps both.
-            pg.reload(wait_until="domcontentloaded")
-            pg.locator(_panel("chat-sessions")).wait_for(state="visible", timeout=20000)
-            assert abs(_width(pg, _panel("chat-sessions")) - sessions) <= 1
+            pg.locator(".sidebar .chat-sidebar").wait_for(state="visible", timeout=20000)
+            assert abs(_width(pg, ".sidebar") - menu) <= 1, (_width(pg, ".sidebar"), menu)
+            _start, chats = _drag_widens(pg, "shell-sidebar", rtl, 70)
             pg.locator(".shell-views button").first.click()
             pg.wait_for_function("(w) => Math.abs(document.querySelector('.sidebar')"
-                                 ".getBoundingClientRect().width - w) <= 1", arg=menu, timeout=5000)
-            assert abs(_width(pg, ".sidebar") - menu) <= 1
+                                 ".getBoundingClientRect().width - w) <= 1", arg=chats, timeout=5000)
+
+            # A reload keeps it, in both views.
+            pg.reload(wait_until="domcontentloaded")
+            pg.wait_for_function("(w) => Math.abs(document.querySelector('.sidebar')"
+                                 ".getBoundingClientRect().width - w) <= 1", arg=chats, timeout=20000)
+            pg.locator(".shell-views button").last.click()
+            pg.locator(".sidebar .chat-sidebar").wait_for(state="visible", timeout=20000)
+            assert abs(_width(pg, ".sidebar") - chats) <= 1, (_width(pg, ".sidebar"), chats)
+            pg.locator(".shell-views button").first.click()
 
             # Keys on the menu: Home is its minimum (the menu eases there).
             pg.locator(_handle("shell-sidebar")).focus()
@@ -336,10 +342,9 @@ def test_a_phone_keeps_the_drawers_own_widths(lang: str) -> None:
             pg.wait_for_function("() => !!window.KazmaColumns", timeout=30000)
             # The stored widths stay (they are the desktop's); the drawers ignore them.
             assert pg.evaluate("() => localStorage.getItem('kazma.col.shell-sidebar')") == "450"
-            assert pg.evaluate("() => localStorage.getItem('kazma.col.chat-sessions')") == "420"
+            assert pg.evaluate("() => localStorage.getItem('kazma.col.chat-sessions')") == "420"  # an old key
             stored = (_width(pg, ".sidebar"), _width(pg, ".chat-sidebar"))
-            for cid in ("shell-sidebar", "chat-sessions"):
-                assert not pg.locator(_handle(cid)).is_visible(), cid  # never shown
+            assert not pg.locator(_handle("shell-sidebar")).is_visible()  # never shown
             # The drawers' own widths: the same page with nothing stored.
             pg.evaluate("() => localStorage.clear()")
             pg.reload(wait_until="domcontentloaded")
@@ -385,10 +390,11 @@ def _drag_held(pg, cid: str, dx: float) -> tuple[list[int], int]:
     return held, writes
 
 
-def _three_drags(pg, cid: str, rtl: bool) -> None:
+def _three_drags(pg, cid: str, rtl: bool, sign: int = 1) -> None:
+    """Three drags (wider, wider, narrower; *sign* -1 mirrors them)."""
     pg.locator(_handle(cid)).wait_for(state="visible", timeout=20000)
     pg.evaluate(_COUNT_WRITES)
-    for by in (40, 50, -30):
+    for by in (40 * sign, 50 * sign, -30 * sign):
         start = _width(pg, _panel(cid))
         held, writes = _drag_held(pg, cid, -by if rtl else by)
         assert abs(held[0] - (start + by)) <= 4, (cid, by, start, held)
@@ -415,15 +421,17 @@ def test_later_drags_take_and_settle(lang: str) -> None:
         try:
             _soft_nav(pg, "/documents")
             _soft_nav(pg, "/chat")
-            for cid in ("shell-sidebar", "chat-sessions"):
-                pg.locator(".shell-views button").nth(int(cid == "chat-sessions")).click()
-                _three_drags(pg, cid, rtl)
-            # With the widths stored, a reload, and three more each.
+            # Pages widens, Chats narrows back: one width, so the drags add up
+            # and stay inside the menu's range.
+            for view in (0, 1):  # the one side-menu handle in each view
+                pg.locator(".shell-views button").nth(view).click()
+                _three_drags(pg, "shell-sidebar", rtl, 1 - 2 * view)
+            # With the width stored, a reload, and three more in each view.
             pg.reload(wait_until="domcontentloaded")
             pg.wait_for_function("() => !!window.KazmaColumns", timeout=30000)
-            for cid in ("shell-sidebar", "chat-sessions"):
-                pg.locator(".shell-views button").nth(int(cid == "chat-sessions")).click()
-                _three_drags(pg, cid, rtl)
+            for view in (0, 1):
+                pg.locator(".shell-views button").nth(view).click()
+                _three_drags(pg, "shell-sidebar", rtl, 1 - 2 * view)
 
             _soft_nav(pg, "/settings")
             _three_drags(pg, "settings-nav", rtl)

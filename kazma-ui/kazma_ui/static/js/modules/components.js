@@ -510,6 +510,9 @@ export function kazmaApp() {
             this.$nextTick(() => {
                 if (this.overlay !== selector) return;
                 const frame = document.querySelector(selector);
+                // A keyboard user can already be inside the sheet by this tick.
+                // Moving focus again would blur (and release) the microphone.
+                if (frame?.contains(document.activeElement)) return;
                 const selected = trigger?.id === 'chat-modes'
                     ? frame?.querySelector('.chat-mode-options button:not(:disabled)')
                     : frame?.querySelector('.model-picker-item.is-on:not(:disabled)');

@@ -6,11 +6,8 @@ WebP files; skipped unless ``KAZMA_SITE_SHOTS_DIR`` names where to write.
 Boots the real app on the unified-turn harness (isolated temp data dir, a
 scripted model at the provider boundary) with a small demo repository
 (tasks-api) as the active workspace, demo memories written through the
-product's own writers and test connector values (never sent anywhere: no
-adapter starts under pytest), then drives real turns through the browser and
-saves 1440x900 captures at 2x: chat-answer, chat-approval, ide, connectors
-and memory. Never from a live install. ``SHOT_WIDTH`` / ``SHOT_HEIGHT``
-change the window (the README's are taller, so the whole menu shows).
+product's own writers and chat adapters disabled. Captures at device scale 2
+use 1600x1260 on desktop and 390x844 on phones. Never from a live install.
 
 One language and one theme per process (``SHOT_LANG`` en|ar, ``SHOT_THEME``
 dark|light): a harness per process, so no singleton carries one run's data
@@ -44,9 +41,8 @@ from tests.e2e._unified_turn_harness import Step, unified_turn_server  # noqa: E
 SHOT_DIR = Path(os.environ["KAZMA_SITE_SHOTS_DIR"])
 LANG = os.environ.get("SHOT_LANG", "en")
 THEME = os.environ.get("SHOT_THEME", "dark")
-# The window: the website's 1440x900, or taller for the README (the whole menu).
-WIDTH = int(os.environ.get("SHOT_WIDTH", "1440"))
-HEIGHT = int(os.environ.get("SHOT_HEIGHT", "900"))
+WIDTH = int(os.environ.get("SHOT_WIDTH", "1600"))
+HEIGHT = int(os.environ.get("SHOT_HEIGHT", "1260"))
 SUFFIX = "" if THEME == "dark" else "-" + THEME
 AR = LANG == "ar"
 MODEL = "deepseek-chat"
@@ -129,7 +125,7 @@ API_PY = textwrap.dedent(
 # ── What each language says ──────────────────────────────────────────────
 
 if not AR:
-    Q_ANSWER = "What's still open for the tasks-api release, and when does it go out?"
+    Q_ANSWER = "What’s left for tasks-api and when is it due?"
     Q_APPROVAL = "Email the team the release notes for v0.4."
     Q_IDE = "What does add_task do?"
     QUICK = [
@@ -172,7 +168,7 @@ if not AR:
         "Want me to skip the reminder in that case?"
     )
 else:
-    Q_ANSWER = "ما الذي ما زال مفتوحاً في إصدار tasks-api، ومتى يصدر؟"
+    Q_ANSWER = "ماذا تبقّى لإصدار tasks-api ومتى يصدر؟"
     Q_APPROVAL = "أرسل ملاحظات إصدار v0.4 إلى الفريق بالبريد."
     Q_IDE = "ماذا تفعل الدالة add_task؟"
     QUICK = [
@@ -269,15 +265,15 @@ class SiteScript:
             return LLMResponse(content=IDE_ANSWER, finish_reason="stop", model=MODEL, **usage(120))
         key = next((q for q in self.scenarios if q in text), None)
         if key is None:
-            self.calls.append("other:" + text[:40].replace("\n", " "))
+            self.calls.append("other")
             return LLMResponse(content="[]", finish_reason="stop", model=MODEL, **usage(2))
         steps, final = self.scenarios[key]
         done = sum(1 for m in msgs[last_user + 1:] if _role(m) == "tool")
         if done >= len(steps):
-            self.calls.append(f"{key[:20]}:final")
+            self.calls.append("final")
             return LLMResponse(content=final, finish_reason="stop", model=MODEL, **usage(len(final) // 3))
         step = steps[done]
-        self.calls.append(f"{key[:20]}:{step.tool}")
+        self.calls.append(step.tool)
         return LLMResponse(
             content=step.narration,
             tool_calls=[ToolCall(id=f"call_{abs(hash(key)) % 10**8}_{done + 1}", name=step.tool, arguments=dict(step.args))],
@@ -305,45 +301,23 @@ def _make_repo(root: Path) -> Path:
     return repo
 
 
-def _seed_connectors() -> None:
-    # Placeholders, never token-shaped: the page shows a saved token as dots,
-    # and realistic fakes trip secret scanning.
-    from kazma_core.config_store import get_config_store
-
-    get_config_store().batch_set([
-        ("connectors.telegram.token", "demo-telegram-bot-token", "connectors"),
-        ("connectors.telegram.enabled", True, "connectors"),
-        ("connectors.telegram.allowed_users", "412093856", "connectors"),
-        ("connectors.telegram.swarm_chat_id", "412093856", "connectors"),
-        ("connectors.discord.token", "demo-discord-bot-token", "connectors"),
-        ("connectors.discord.enabled", True, "connectors"),
-        ("connectors.discord.guild_id", "1187654321098765432", "connectors"),
-        ("connectors.discord.allowed_users", "923456789012345678", "connectors"),
-        ("connectors.discord.swarm_channel_id", "1187654321098769001", "connectors"),
-        ("connectors.slack.token", "demo-slack-bot-token", "connectors"),
-        ("connectors.slack.enabled", True, "connectors"),
-        ("connectors.slack.app_token", "demo-slack-app-token", "connectors"),
-        ("connectors.slack.workspace", "tasks-team", "connectors"),
-        ("connectors.slack.allowed_users", "U07ABCD1234", "connectors"),
-        ("connectors.slack.swarm_channel_id", "C07TASKS001", "connectors"),
-    ])
-
-
+# Memory displays the first twelve characters of the source conversation.
+# Use short topic names so no opaque identifiers appear in the demo.
 if not AR:
     EPISODES = [
-        ("3f2a9c1e-7b4d-4e21", 14, 1, "Remember that tasks-api releases go out on Fridays, never on a Monday.",
+        ("Releases", 14, 1, "Remember that tasks-api releases go out on Fridays, never on a Monday.",
          "Noted: tasks-api releases go out on Fridays. I'll plan release work around that."),
-        ("3f2a9c1e-7b4d-4e21", 14, 2, "Who usually reviews the search changes?",
+        ("Releases", 14, 2, "Who usually reviews the search changes?",
          "Sara reviewed the last three search pull requests, so she's the natural reviewer for the new index."),
-        ("8c41d0b2-19ae-4f07", 11, 1, "Why did listing tasks get slow?",
+        ("Search", 11, 1, "Why did listing tasks get slow?",
          "The /tasks list scanned every row on each request. An index on (owner, created_at) brings 10,000 tasks from 1.8 s to about 0.2 s."),
-        ("b7e3a5f9-2c68-4d93", 7, 1, "Set a reminder an hour before each task is due.",
+        ("Tasks", 7, 1, "Set a reminder an hour before each task is due.",
          "Done: a task with a due date now books a reminder one hour before it."),
-        ("b7e3a5f9-2c68-4d93", 7, 2, "Can Arabic task titles sort properly?",
+        ("Tasks", 7, 2, "Can Arabic task titles sort properly?",
          "Yes. Sorting now uses a locale-aware collation, so Arabic titles sort alphabetically and search ignores diacritics."),
-        ("e05f6d2a-8b17-4c5e", 4, 1, "What's left before v0.4?",
+        ("Roadmap", 4, 1, "What's left before v0.4?",
          "Two items: rate limiting on /tasks (in review) and CSV export (not started). The support team asked for the export."),
-        ("51c8b9e7-0d34-4a6f", 2, 1, "I prefer short bullet-point summaries, not long paragraphs.",
+        ("Summaries", 2, 1, "I prefer short bullet-point summaries, not long paragraphs.",
          "Got it. I'll keep summaries short and in bullets."),
     ]
     FACTS = [
@@ -368,19 +342,19 @@ if not AR:
     ]
 else:
     EPISODES = [
-        ("3f2a9c1e-7b4d-4e21", 14, 1, "تذكّر أن إصدارات tasks-api تكون يوم الجمعة، وليس يوم الاثنين أبداً.",
+        ("الإصدارات", 14, 1, "تذكّر أن إصدارات tasks-api تكون يوم الجمعة، وليس يوم الاثنين أبداً.",
          "تم: إصدارات tasks-api تكون يوم الجمعة، وسأخطط لأعمال الإصدار على هذا الأساس."),
-        ("3f2a9c1e-7b4d-4e21", 14, 2, "من يراجع عادةً تغييرات البحث؟",
+        ("الإصدارات", 14, 2, "من يراجع عادةً تغييرات البحث؟",
          "راجعت سارة آخر ثلاثة طلبات دمج للبحث، فهي المراجِعة الأنسب للفهرس الجديد."),
-        ("8c41d0b2-19ae-4f07", 11, 1, "لماذا أصبح عرض المهام بطيئاً؟",
+        ("البحث", 11, 1, "لماذا أصبح عرض المهام بطيئاً؟",
          "كانت قائمة /tasks تمر على كل الصفوف في كل طلب. فهرس على (owner, created_at) يخفض عرض 10,000 مهمة من 1.8 ثانية إلى نحو 0.2 ثانية."),
-        ("b7e3a5f9-2c68-4d93", 7, 1, "اضبط تذكيراً قبل موعد كل مهمة بساعة.",
+        ("المهام", 7, 1, "اضبط تذكيراً قبل موعد كل مهمة بساعة.",
          "تم: المهمة التي لها موعد تحجز الآن تذكيراً قبله بساعة."),
-        ("b7e3a5f9-2c68-4d93", 7, 2, "هل يمكن ترتيب عناوين المهام العربية بشكل صحيح؟",
+        ("المهام", 7, 2, "هل يمكن ترتيب عناوين المهام العربية بشكل صحيح؟",
          "نعم. الترتيب يستخدم الآن مقارنة تراعي اللغة، فتُرتَّب العناوين العربية أبجدياً ويتجاهل البحث التشكيل."),
-        ("e05f6d2a-8b17-4c5e", 4, 1, "ما الذي بقي قبل إصدار v0.4؟",
+        ("خطة الإصدار", 4, 1, "ما الذي بقي قبل إصدار v0.4؟",
          "بندان: تحديد المعدّل على /tasks (قيد المراجعة) والتصدير إلى CSV (لم يبدأ). فريق الدعم طلب التصدير."),
-        ("51c8b9e7-0d34-4a6f", 2, 1, "أفضّل الملخصات القصيرة في نقاط، لا الفقرات الطويلة.",
+        ("الملخصات", 2, 1, "أفضّل الملخصات القصيرة في نقاط، لا الفقرات الطويلة.",
          "فهمت. سأجعل الملخصات قصيرة وفي نقاط."),
     ]
     FACTS = [
@@ -472,17 +446,67 @@ def _seed_memory() -> None:
 # ── Driving the page ─────────────────────────────────────────────────────
 
 
+DEMO_NAME = "ليلى سالم" if AR else "Layla Salem"
+
+
+def _settle(pg: Any) -> None:
+    pg.evaluate("document.fonts.ready")
+    pg.wait_for_function("""() => document.getAnimations().every(a =>
+        !(a instanceof CSSTransition) || a.playState !== 'running')""")
+
+
 def _shot(pg: Any, name: str) -> None:
+    phone = name.endswith("-phone")
+    pg.wait_for_function("n => document.querySelector('#account-name')?.textContent === n", arg=DEMO_NAME)
+    if not phone:
+        pages = pg.locator(".shell-views button").first
+        pages.wait_for()
+        if pages.get_attribute("aria-pressed") != "true":
+            pages.click()
+        for toggle in pg.locator('.nav-group-toggle[aria-expanded="false"]:visible').all():
+            toggle.click()
+        pg.locator(".nav-links").evaluate("el => el.scrollTop = 0")
+        _settle(pg)
+        assert pages.get_attribute("aria-pressed") == "true"
+        assert pg.locator('.nav-group-toggle[aria-expanded="true"]:visible').count() >= 4
+        assert pg.locator(".nav-links").evaluate("""el => !el.scrollTop && el.scrollHeight <= el.clientHeight + 1""")
+        for selector in (".nav-arrange-start", '.nav-links a[href="/settings"]', ".user-menu-btn"):
+            assert pg.locator(selector).evaluate("""el => {
+                const r = el.getBoundingClientRect();
+                return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight;
+            }""")
+    if name.startswith("nav-account"):
+        if phone:
+            pg.locator(".hamburger-btn").click()
+        pg.locator(".user-menu-btn").click()
+        pg.locator("#account-menu:popover-open").wait_for()
+    elif name.startswith("nav-chat"):
+        pg.locator("#chat-details-trigger").click()
+        pg.locator("#chat-details[open]").wait_for()
+    _settle(pg)
+    assert pg.locator("html").get_attribute("data-theme") == THEME
+    assert pg.locator("html").get_attribute("lang") == LANG
+    if name == "memory":
+        pg.wait_for_function("""() => document.querySelectorAll('#v2-summaries-list .mem-row').length > 0""")
+    text = pg.locator("body").inner_text().lower()
+    for marker in ("harness", "auto-cookie", "not sent to the model"):
+        assert marker not in text, f"{name}: unexpected demo label or error"
     SHOT_DIR.mkdir(parents=True, exist_ok=True)
-    pg.wait_for_timeout(800)
-    pg.screenshot(path=str(SHOT_DIR / f"{name}{SUFFIX}.png"))
+    pg.screenshot(path=str(SHOT_DIR / f"{name}-{LANG}{SUFFIX}.png"), animations="disabled")
     print("SHOT", name, flush=True)
+    if name.startswith("nav-"):
+        pg.keyboard.press("Escape")
+        pg.locator("#account-menu:popover-open, #chat-details[open]").wait_for(state="hidden")
+        if phone and name.startswith("nav-account"):
+            pg.locator(".sidebar-toggle").click()
+        _settle(pg)
 
 
 def _new_chat(pg: Any, base: str) -> None:
     pg.goto(f"{base}/chat?new=1", wait_until="domcontentloaded", timeout=30000)
-    pg.locator("#chat-input").wait_for(state="visible", timeout=30000)
-    pg.wait_for_timeout(900)
+    pg.locator('#capacity-bar[data-bound="1"]').wait_for()
+    pg.wait_for_function("() => !!window.KazmaChat?.memoryChoiceState?.().chat")
+    pg.locator("#model-picker-btn .model-picker-model").filter(has_text=MODEL).wait_for()
 
 
 def _send(pg: Any, text: str) -> None:
@@ -495,35 +519,23 @@ def _wait_completed(pg: Any, n: int) -> None:
         "(n) => document.querySelectorAll('.turn-header.is-completed').length >= n",
         arg=n, timeout=120000,
     )
-    pg.wait_for_timeout(1200)
 
 
-def _panel_to_top(pg: Any, element_id: str) -> None:
-    pg.evaluate(
-        """(id) => {
-            const e = document.getElementById(id);
-            if (!e) return;
-            const box = e.closest('div[style*="border-radius"]') || e;
-            box.scrollIntoView({ block: 'start' });
-        }""",
-        element_id,
-    )
-
-
-# The memory seed embeds with the local model, so the memory probe shows real
-# recall (scripts/site_screenshots.py sets KAZMA_TEST_REAL_MODEL=1).
-@pytest.mark.real_model
 def test_site_shots(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from kazma_core.mcp.manager import AsyncMCPManager
+    from kazma_gateway import chat_adapters
     from playwright.sync_api import sync_playwright
 
-    # The memory seed embeds with the local model: two threads, so a live
-    # install on the same machine keeps its CPU.
-    try:
-        import torch
-    except ImportError:
-        torch = None
-    if torch is not None:
-        torch.set_num_threads(2)
+    # Boot and live settings reload share this reader. No credentials or
+    # adapter can escape the demo even if the shipping defaults change.
+    def disabled(store, platform):
+        return chat_adapters._PlatformSettings(platform=platform, enabled=False)
+
+    monkeypatch.setattr(chat_adapters, "_read_platform_settings", disabled)
+    # Do not launch npx for the workspace's optional filesystem server.
+    monkeypatch.setattr(AsyncMCPManager, "connect_from_config", AsyncMock(return_value=0))
     monkeypatch.setattr(harness, "HARNESS_MODEL", MODEL)
     work = SHOT_DIR / f"demo-{LANG}-{THEME}"
     repo = _make_repo(work)
@@ -536,10 +548,17 @@ def test_site_shots(monkeypatch: pytest.MonkeyPatch) -> None:
         harness.seed_provider_config()
         cs = get_config_store()
         cs.set("appearance.theme", THEME, category="appearance")
+        providers = cs.get("providers.list")
+        providers[0]["display_name"] = "DeepSeek"
+        cs.set("providers.list", providers, category="providers")
+        cs.batch_set([(f"connectors.{platform}.enabled", False, "connectors")
+                      for platform in chat_adapters.CHAT_PLATFORMS])
         ws = get_workspace_store()
         created = ws.create_workspace("tasks-api", str(repo))
         ws.set_active_workspace(created["id"])
-        _seed_connectors()
+        for platform in chat_adapters.CHAT_PLATFORMS:
+            settings = chat_adapters._read_platform_settings(cs, platform)
+            assert not settings.enabled and chat_adapters._build_chat_adapter(settings, cs) is None
         _seed_memory()
         print("SEEDED", flush=True)
 
@@ -548,8 +567,23 @@ def test_site_shots(monkeypatch: pytest.MonkeyPatch) -> None:
             ctx = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}, device_scale_factor=2, color_scheme=THEME)
             ctx.add_init_script(f"try {{ localStorage.setItem('kazma-lang', '{LANG}'); }} catch (e) {{}}")
             ctx.add_cookies([{"name": "kazma-lang", "value": LANG, "url": h.base}])
+            ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(h.base + "/") else r.abort())
             pg = ctx.new_page()
+            pg.route("**/api/auth/me", lambda r: r.fulfill(json={"username": DEMO_NAME, "role": "admin"}))
+            pg.route("**/api/setup/status", lambda r: r.fulfill(json={"ready": True}))
             try:
+                # Search the seeded conversations before demo turns add markup to the results.
+                pg.goto(f"{h.base}/memory", wait_until="domcontentloaded", timeout=30000)
+                pg.fill("#v2-probe-input", "When do releases go out?" if not AR else "متى تكون الإصدارات؟")
+                pg.click("#v2-probe-btn")
+                pg.wait_for_function(
+                    "() => document.querySelectorAll('#v2-probe-results > *').length > 0", timeout=60000
+                )
+                pg.locator("#memory-conversations").evaluate(
+                    "el => el.scrollIntoView({block:'start', behavior:'instant'})"
+                )
+                _shot(pg, "memory")
+
                 # Two earlier chats, so the list looks like a used install.
                 for q, _a in QUICK:
                     _new_chat(pg, h.base)
@@ -560,9 +594,15 @@ def test_site_shots(monkeypatch: pytest.MonkeyPatch) -> None:
                 _new_chat(pg, h.base)
                 _send(pg, Q_ANSWER)
                 _wait_completed(pg, 1)
-                pg.locator(".agent-progress-header").last.click(timeout=4000)
-                pg.wait_for_timeout(900)
-                _shot(pg, f"chat-answer-{LANG}")
+                pg.locator(".turn-tool-toggle").first.click()
+                pg.locator(".turn-tool.is-open").first.wait_for()
+                _shot(pg, "chat-answer")
+                _shot(pg, "nav-account-menu")
+                _shot(pg, "nav-chat-details")
+                pg.set_viewport_size({"width": 390, "height": 844})
+                _shot(pg, "nav-account-menu-phone")
+                _shot(pg, "nav-chat-details-phone")
+                pg.set_viewport_size({"width": WIDTH, "height": HEIGHT})
 
                 # 2. The hero: a turn waiting for approval to send an email.
                 _new_chat(pg, h.base)
@@ -571,45 +611,28 @@ def test_site_shots(monkeypatch: pytest.MonkeyPatch) -> None:
                     "() => !!document.querySelector('.turn-approvals-rows .hitl-approval-card button:not([disabled])')",
                     timeout=120000,
                 )
-                pg.wait_for_timeout(1500)
-                _shot(pg, f"chat-approval-{LANG}")
+                _shot(pg, "chat-approval")
 
                 # 3. The IDE: a file open and a question about it.
                 pg.goto(f"{h.base}/ide", wait_until="domcontentloaded", timeout=30000)
-                pg.wait_for_timeout(2500)
                 for name in ("src", "tasks_api", "api.py"):
                     pg.get_by_text(name, exact=True).first.click(timeout=4000)
-                    pg.wait_for_timeout(700)
                 pg.fill("#ide-chat-input", Q_IDE)
                 pg.keyboard.press("Enter")
                 pg.wait_for_function(
-                    "() => { const t = document.body.innerText; return t.indexOf('schedule_reminder') >= 0 && t.indexOf('201') >= 0; }",
+                    """() => [...document.querySelectorAll('.chat-bubble.assistant')].some(el =>
+                        el.innerText.includes('schedule_reminder') && el.innerText.includes('201'))""",
                     timeout=60000,
                 )
-                pg.wait_for_timeout(1500)
-                _shot(pg, f"ide-{LANG}")
+                _shot(pg, "ide")
 
-                # 4. Chat apps: the Platform Connectors sub-tab.
-                pg.goto(f"{h.base}/settings", wait_until="domcontentloaded", timeout=30000)
-                pg.wait_for_timeout(2000)
-                pg.get_by_role("button", name="موصلات المنصات" if AR else "Platform Connectors", exact=True).first.click(timeout=4000)
-                pg.wait_for_timeout(1800)
-                _shot(pg, f"connectors-{LANG}")
+                # 4. The Connectors tab under Providers and Connectors.
+                pg.goto(f"{h.base}/settings?tab=providers_connectors", wait_until="domcontentloaded")
+                pg.locator("#hub-subtab-connectors").click()
+                pg.locator('#hub-subtab-connectors[aria-selected="true"]').wait_for()
+                _shot(pg, "connectors")
 
-                # 5. Memory: a question to the memory probe, with the
-                # conversations list (and its Forget buttons) below it.
-                pg.goto(f"{h.base}/memory", wait_until="domcontentloaded", timeout=30000)
-                pg.wait_for_timeout(4500)
-                pg.fill("#v2-probe-input", "When do releases go out?" if not AR else "متى تكون الإصدارات؟")
-                pg.click("#v2-probe-btn")
-                pg.wait_for_function(
-                    "() => document.querySelectorAll('#v2-probe-results > *').length > 0", timeout=60000
-                )
-                pg.wait_for_timeout(1000)
-                _panel_to_top(pg, "v2-probe-input")
-                pg.wait_for_timeout(800)
-                _shot(pg, f"memory-{LANG}")
             finally:
                 ctx.close()
                 browser.close()
-    print("CALLS", script.calls, flush=True)
+    print("Scripted calls:", len(script.calls), flush=True)

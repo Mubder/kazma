@@ -110,7 +110,7 @@ def test_a_converted_pdf_has_the_house_header_and_footer():
     page number at the bottom, on the reading-start side."""
     out = _house_style_html(AGENT_HTML)
     assert '@top-right { content: "كاظمه";' in out
-    assert '@bottom-right { content: "منظومة كاظمة للذكاء الاصطناعي    —    صفحة " counter(page);' in out
+    assert '@bottom-right { content: "منظومة كاظمه للذكاء الاصطناعي    —    صفحة " counter(page);' in out
     english = _house_style_html("<html dir='ltr'><body><p>Kuwait has a hot climate.</p></body></html>")
     assert '@top-left { content: "Kazma";' in english
     assert '@bottom-left { content: "Kazma AI Platform    —    Page " counter(page);' in english

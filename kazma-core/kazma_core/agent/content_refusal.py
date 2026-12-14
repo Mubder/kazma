@@ -103,7 +103,7 @@ def refusal_failed_text(user_text: str | None, model: str, *, backup_tried: bool
         then_en = "Put it another way, choose another model, or set a backup model from another vendor " \
                   "(Settings > System): Kazma asks it when this happens."
         then_ar = "أعد صياغتها، أو اختر نموذجًا آخر، أو حدّد نموذجًا احتياطيًا من مزوّد آخر " \
-                  "(الإعدادات > النظام): يسأله كاظمة حين يحدث هذا."
+                  "(الإعدادات > النظام): يسأله كاظمه حين يحدث هذا."
     return "⚠️ " + in_their_language(
         user_text,
         f"The content filter of the model's provider{where} refused this message, so it was not answered. {then_en}",

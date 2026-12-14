@@ -15,7 +15,7 @@ A **Knowledge Library** is a named, managed corpus of ingested documentation —
 
 This is RAG (Retrieval-Augmented Generation) over a curated, updatable corpus — not live scraping, and not fine-tuning. Library text reaches a turn as fenced, untrusted data; it is never written into chat memory.
 
-> **Arabic brand:** product name is **Kazma** / **كاظمه** (or **كاظمة**). Never **كازما**.
+> **Arabic brand:** product name is **Kazma** / **كاظمه**.
 
 ## When to use it
 
