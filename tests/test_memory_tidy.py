@@ -393,17 +393,21 @@ def test_control_without_the_drop_the_reason_outlives_the_forget(mem) -> None:
     assert reason in held
 
 
-def test_a_forget_of_a_secret_no_model_saw_keeps_the_rest(mem) -> None:
+def test_every_forget_clears_the_review_and_the_page_says_why(mem) -> None:
+    """Even a secret the rule found, which no model read: a reason elsewhere
+    may still quote the batch it was read in, so every forget clears it all."""
     from kazma_core.memory.forget import forget_fact
+    from kazma_ui.memory_tidy_api import _overview_sync
 
     _seed(mem.db, OWNER_SPACE_ID, "en")
     _review(StubModel(ANSWERS["en"]))
-    before = {k: len(v) for k, v in _open().items()}
-    # The rule-found secret: kept out of every prompt, so no reason quotes it.
-    assert forget_fact(f"b_{OWNER_SPACE_ID}_en_10", tenant_id=OWNER_SPACE_ID)["ok"]
-    after = {k: len(v) for k, v in _open().items()}
-    assert after["link"] == before["link"] and after["merge"] == before["merge"]
-    assert after.get("forget", 0) == before["forget"] - 1
+    held = sum(len(v) for v in _open().values())
+    with scope.bind_scope(OWNER_SPACE_ID, OWNER_ACCOUNT_ID):
+        assert _overview_sync()["cleared"] == 0
+    assert forget_fact(f"b_{OWNER_SPACE_ID}_en_10", tenant_id=OWNER_SPACE_ID)["ok"]  # the rule-found secret
+    assert _open() == {}
+    with scope.bind_scope(OWNER_SPACE_ID, OWNER_ACCOUNT_ID):
+        assert _overview_sync()["cleared"] == held
 
 
 def test_a_run_that_read_before_a_forget_keeps_nothing(mem) -> None:

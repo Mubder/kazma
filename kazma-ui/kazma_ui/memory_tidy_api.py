@@ -143,9 +143,16 @@ def _overview_sync() -> dict[str, Any]:
         }
         groups.setdefault(r["kind"], []).append(item)
     accepted = [r for r in rows if r["state"] == "accepted"]
+    # What forgets dropped of the newest finished run's proposals (every
+    # forget drops a space's open ones: tidy_store.drop_after_forget), so the
+    # page says why its review emptied rather than "proposed nothing".
+    cleared = 0
+    if run and run["status"] not in ("running", "outdated") and int(run.get("proposed") or 0):
+        cleared = max(0, int(run["proposed"]) - tidy_store.remaining_of_run(tenant, str(run["id"])))
     return {
         "ok": True,
         "run": _run_view(run),
+        "cleared": cleared,
         "groups": [{"kind": k, "items": groups[k]} for k in tidy_store.KINDS if groups.get(k)],
         "counts": tidy_store.state_counts(tenant),
         "numbers": {"now": metrics(g), "accepted": metrics(project(g, accepted)), "all": metrics(project(g, rows))},

@@ -62,6 +62,7 @@ __all__ = [
     "list_proposals",
     "open_state",
     "prune",
+    "remaining_of_run",
     "write_proposals",
 ]
 
@@ -569,42 +570,27 @@ def supersede_open(tenant: str) -> int:
 def drop_after_forget(conn: sqlite3.Connection, seq: int | None) -> int:
     """Inside the transaction of a forget's effect on *conn* (the memory
     database; ``forget_journal.mark_applied`` calls it): drop the forgetting
-    space's open and accepted proposals, their reasons with them. The space
-    is read from the journal entry *seq*; when it cannot be, every space's
-    go (a forget is never let through on a guess). How many went.
-
-    One narrower case: a forget of facts by id (``forget.forget_fact``) whose
-    every fact a rule proposal names (``source = 'rule'``: a credential-shaped
-    fact, which no model was ever shown -- ``tidy_propose.rule_proposals``
-    keeps it out of every batch). No reason anywhere was written from it, so
-    only the open proposals naming those facts go."""
+    space's open and accepted proposals, their reasons with them -- every
+    forget, whatever it took: a reason the model wrote may quote any fact of
+    the batch it read, so no narrower drop is safe. The space is read from
+    the journal entry *seq*; when it cannot be, every space's go (a forget
+    is never let through on a guess). How many went."""
     tenant: str | None = None
-    entry: tuple[str, str] | None = None
     if seq is not None:
         try:
             from kazma_core.memory import forget_journal
 
             jconn = forget_journal._connect()
             try:
-                row = jconn.execute("SELECT tenant_id, kind, detail FROM forget_journal WHERE seq = ?",
-                                    (int(seq),)).fetchone()
+                row = jconn.execute("SELECT tenant_id FROM forget_journal WHERE seq = ?", (int(seq),)).fetchone()
             finally:
                 jconn.close()
             tenant = str(row[0]) if row is not None and row[0] else None
-            entry = (str(row[1] or ""), str(row[2] or "")) if row is not None else None
         except sqlite3.Error:
             logger.warning("[memory_tidy] the forget journal could not be read: every space's open "
                            "tidy-up proposals are dropped", exc_info=True)
             tenant = None
     try:
-        unseen = _facts_no_model_saw(conn, tenant, entry) if tenant is not None and entry else None
-        if unseen:
-            n = 0
-            for fid in unseen:
-                n += int(conn.execute(
-                    "DELETE FROM memory_tidy_proposals WHERE tenant_id = ? AND state = 'open' AND EXISTS "
-                    "(SELECT 1 FROM json_each(fact_ids) WHERE value = ?)", (tenant, fid)).rowcount or 0)
-            return n
         if tenant is None:
             cur = conn.execute("DELETE FROM memory_tidy_proposals WHERE state IN ('open', 'accepted')")
         else:
@@ -620,29 +606,16 @@ def drop_after_forget(conn: sqlite3.Connection, seq: int | None) -> int:
     return n
 
 
-def _facts_no_model_saw(conn: sqlite3.Connection, tenant: str, entry: tuple[str, str]) -> list[str]:
-    """The fact ids a forget by id took, when it took nothing else and a
-    rule proposal names every one of them (:func:`drop_after_forget`);
-    else []."""
-    kind, detail = entry
-    if kind != "mentions":
-        return []
+def remaining_of_run(tenant: str, run_id: str) -> int:
+    """How many proposals of run *run_id* are still held, in any state: a
+    finished run's ``proposed`` less this is what forgets dropped since (the
+    newest run's rows go no other way until the next run starts). Blocking."""
+    conn = open_state()
     try:
-        data = json.loads(detail or "{}")
-    except ValueError:
-        return []
-    if not isinstance(data, dict):
-        return []
-    facts = [str(f) for f in data.get("facts") or [] if f]
-    others = {k: v for k, v in data.items() if k not in ("facts", "archived")}
-    if not facts or any(v for v in others.values()):
-        return []
-    for fid in facts:
-        if conn.execute(
-                "SELECT 1 FROM memory_tidy_proposals WHERE tenant_id = ? AND source = 'rule' AND EXISTS "
-                "(SELECT 1 FROM json_each(fact_ids) WHERE value = ?) LIMIT 1", (tenant, fid)).fetchone() is None:
-            return []
-    return facts
+        return int(conn.execute("SELECT COUNT(*) FROM memory_tidy_proposals WHERE tenant_id = ? AND run_id = ?",
+                                (tenant, run_id)).fetchone()[0])
+    finally:
+        conn.close()
 
 
 # ── retention ──────────────────────────────────────────────────────────────

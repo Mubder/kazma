@@ -190,6 +190,28 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.tidy.apply_n.few": {"en": "Apply {n} accepted", "ar": "طبّق {n} اقتراحات مقبولة"},
     "memory.tidy.apply_n.many": {"en": "Apply {n} accepted", "ar": "طبّق {n} اقتراحًا مقبولًا"},
     "memory.tidy.apply_n.other": {"en": "Apply {n} accepted", "ar": "طبّق {n} اقتراح مقبول"},
+    "memory.tidy.cleared_n.zero": {"en": "No forget has cleared this review's proposals.",
+                                   "ar": "لم يمسح أي نسيان اقتراحات هذه المراجعة."},
+    "memory.tidy.cleared_n.one": {
+        "en": "A forget since this review cleared 1 of its proposals; review again for it.",
+        "ar": "مسح نسيانٌ بعد هذه المراجعة اقتراحًا واحدًا منها؛ راجع مجددًا للحصول عليه.",
+    },
+    "memory.tidy.cleared_n.two": {
+        "en": "A forget since this review cleared {n} of its proposals; review again for them.",
+        "ar": "مسح نسيانٌ بعد هذه المراجعة اقتراحين منها؛ راجع مجددًا للحصول عليهما.",
+    },
+    "memory.tidy.cleared_n.few": {
+        "en": "A forget since this review cleared {n} of its proposals; review again for them.",
+        "ar": "مسح نسيانٌ بعد هذه المراجعة {n} اقتراحات منها؛ راجع مجددًا للحصول عليها.",
+    },
+    "memory.tidy.cleared_n.many": {
+        "en": "A forget since this review cleared {n} of its proposals; review again for them.",
+        "ar": "مسح نسيانٌ بعد هذه المراجعة {n} اقتراحًا منها؛ راجع مجددًا للحصول عليها.",
+    },
+    "memory.tidy.cleared_n.other": {
+        "en": "A forget since this review cleared {n} of its proposals; review again for them.",
+        "ar": "مسح نسيانٌ بعد هذه المراجعة {n} اقتراح منها؛ راجع مجددًا للحصول عليها.",
+    },
     "memory.tidy.calls_n.zero": {"en": "no model calls", "ar": "لا استدعاءات للنموذج"},
     "memory.tidy.calls_n.one": {"en": "1 model call", "ar": "استدعاء واحد للنموذج"},
     "memory.tidy.calls_n.two": {"en": "{n} model calls", "ar": "استدعاءان للنموذج"},

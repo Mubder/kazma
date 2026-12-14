@@ -94,7 +94,7 @@ def _seed() -> dict[str, str]:
                   sensitive=True),
     ], journal_seq=seq)
     assert added == 4
-    tidy_store.end_run(run_id, "done", calls=2, tokens=2400, cost_usd=0.0031)
+    tidy_store.end_run(run_id, "done", calls=2, tokens=2400, cost_usd=0.0031, proposed=added)
     return {p["kind"]: p["id"] for p in tidy_store.list_proposals(SPACE)}
 
 
@@ -231,6 +231,44 @@ def test_review_my_memory_runs_against_the_scripted_model(tidy_harness: Harness)
             # The scripted model answered no JSON: the rule still found the secret.
             pg.wait_for_function("document.querySelectorAll('#memory-tidy .mem-tidy-item').length === 1",
                                  timeout=15000)
+            assert errors == []
+        finally:
+            context.close()
+            browser.close()
+
+
+CLEARED = {"en": "A forget since this review cleared 4 of its proposals; review again for them.",
+           "ar": "مسح نسيانٌ بعد هذه المراجعة 4 اقتراحات منها؛ راجع مجددًا للحصول عليها."}
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_forget_clears_the_review_and_the_page_says_why(tidy_harness: Harness, lang: str) -> None:
+    from kazma_core.memory.forget import forget_fact
+    from playwright.sync_api import sync_playwright
+
+    _seed()
+    assert forget_fact("bt_0", tenant_id=SPACE)["ok"]
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        host = tidy_harness.base.split("//", 1)[1].split(":", 1)[0]
+        context = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US")
+        context.add_cookies([{"name": "kazma-lang", "value": lang, "domain": host, "path": "/"}])
+        try:
+            pg = context.new_page()
+            errors: list[str] = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.goto(f"{tidy_harness.base}/", wait_until="domcontentloaded", timeout=30000)
+            open_pages(pg)
+            pg.locator("a.nav-link[href='/memory']").first.click()
+            pg.wait_for_function("location.pathname === '/memory'", timeout=15000)
+            pg.locator("#memory-cleanup > summary").click()
+            pg.locator("#mem-tab-hygiene").click()
+            pg.locator("#memory-tidy").scroll_into_view_if_needed()
+            notice = pg.locator("#memory-tidy .mem-tidy-cleared")
+            notice.wait_for(state="visible", timeout=20000)
+            assert notice.inner_text() == CLEARED[lang]
+            assert pg.locator("#memory-tidy .mem-tidy-empty").is_hidden()  # never shown: no "proposed nothing"
+            assert pg.locator("#memory-tidy .mem-tidy-item").count() == 0
             assert errors == []
         finally:
             context.close()

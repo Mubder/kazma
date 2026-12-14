@@ -51,7 +51,10 @@
     </table>
   </div>
 
-  <p class="mem-tidy-empty" x-show="loaded && !failed && !hasProposals()" x-cloak
+  <p class="notice tone-info mem-tidy-cleared" role="status" x-show="loaded && clearedText() !== ''" x-cloak
+     x-text="clearedText()"></p>
+
+  <p class="mem-tidy-empty" x-show="loaded && !failed && !hasProposals() && emptyText() !== ''" x-cloak
      x-text="emptyText()"></p>
 
   <div class="mem-tidy-apply" x-show="acceptedCount() > 0" x-cloak>

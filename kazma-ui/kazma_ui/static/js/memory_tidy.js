@@ -64,6 +64,7 @@ function memoryTidy() {
     numbers: null,
     partial: false,
     maxCost: 1,
+    cleared: 0,
     _timer: null,
     _seen: null,
 
@@ -106,6 +107,7 @@ function memoryTidy() {
       this.counts = d.counts || {};
       this.numbers = d.numbers || null;
       this.partial = d.partial === true;
+      this.cleared = Number(d.cleared || 0);
       if (first && d.caps && d.caps.max_cost_usd) this.maxCost = d.caps.max_cost_usd;
       this.loaded = true;
       if (this.isRunning()) this.startPolling();
@@ -318,7 +320,11 @@ function memoryTidy() {
         ? tx("memory.tidy.again", "Review again")
         : tx("memory.tidy.start", "Review my memory");
     },
+    clearedText() {
+      return this.cleared > 0 ? window.kazmaCount("memory.tidy.cleared_n", this.cleared) : "";
+    },
     emptyText() {
+      if (this.cleared > 0) return "";  // the notice above says why it emptied
       return this.run && this.run.status !== "running"
         ? tx("memory.tidy.none_found", "Nothing to tidy: the review proposed nothing.")
         : tx("memory.tidy.empty", "No proposals yet. Review your memory to get some.");
