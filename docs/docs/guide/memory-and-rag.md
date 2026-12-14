@@ -1143,7 +1143,7 @@ accepts a proposal and applies it.
 |------|------------------|-----------------|
 | What kind of thing | person, place (`location`), project, tool, organization, event or concept | `entity_kind.set_type` |
 | Main things | the things the person's life is organised around | the Major flag |
-| Links to add | a thing hanging only off the person that belongs to another, citing the stored facts that show it | `mutate_belief` as `llm_inferred` with `via: memory_tidy`: Kazma's reading, never the person's statement, never touching the person |
+| Links to add | a thing hanging only off the person that belongs to another, citing the stored facts that show it | `mutate_belief` as `llm_inferred` with `via: memory_tidy`, filed as the space files a person's write (`speakers.Room.writing`): Kazma's reading, never the person's statement, never touching the person |
 | Duplicates to join | two names of one thing, an English and an Arabic spelling included | the page's merge (cannot be undone) |
 | Clutter to retire | sentence pieces, work items, operational records | ending their facts (`hygiene.invalidate_belief`) |
 | To forget | secrets, and what the person would not want kept | `forget.forget_fact` (cannot be undone) |
@@ -1158,8 +1158,9 @@ accepts a proposal and applies it.
   shown, the fixed types and link predicates, and a one-line reason.
 - **Spend.** Each call goes through `llm_ledger.ledgered_chat` (work
   `memory_tidy`). A review has a dollar cap (default US$1, at most US$10) and
-  a token cap; it stops before a call it cannot afford and keeps what it
-  found. About 750 things take about 15 calls. A review can be stopped, and it
+  a token cap, and each call asks the person's daily limit
+  (`daily_limits.call_refusal`); it stops before a call it cannot afford and
+  keeps what it found. About 750 things take about 15 calls. A review can be stopped, and it
   is a run the supervisor watches (`runs/kinds.py`, `memory_tidy`).
 - **Forgetting is final.** A proposal holds ids and the model's reason,
   never a fact's text (the page reads facts by id). Every journaled forget
