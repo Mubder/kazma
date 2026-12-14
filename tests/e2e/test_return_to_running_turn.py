@@ -101,7 +101,13 @@ def test_a_turn_left_and_returned_to_stays_live(how, running, stale):
                 pg.fill("#chat-input", "please write the file")
                 pg.evaluate("() => window.KazmaChat.sendMessage()")
                 if running:
-                    pg.wait_for_timeout(1500)   # mid model call
+                    # Mid model call: the turn has streamed its first events
+                    # (so its delivery cursor is saved) while the slow model
+                    # still holds the answer back. A fixed 1.5 s sleep left a
+                    # busy CI runner before any event, with no cursor to plant.
+                    pg.wait_for_function(
+                        "() => Object.keys(localStorage).some(k => k.startsWith('kazma.deliveryCursor.'))",
+                        timeout=int(DELAY_S * 1000))
                 else:
                     pg.wait_for_function(LIVE_APPROVE, timeout=60000)
 
