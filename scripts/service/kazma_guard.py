@@ -7340,18 +7340,22 @@ def _live_commit(health_url: str) -> str:
         return ""
 
 
-def _activity(health_url: str) -> dict | None:
-    """The server's /health/activity answer, or None when it cannot give one.
+class _NoActivityRoute(Exception):
+    """An older server explicitly reported that it lacks this endpoint."""
 
-    None covers a build from before the route existed (404) and a server
-    that is down; the caller decides what not knowing means.
-    """
+
+def _activity(health_url: str) -> dict | None:
+    """Activity counts, or None on an inconclusive probe. Only a 404 is legacy."""
     base = health_url.rstrip("/").rsplit("/", 1)[0]
     url = base + "/activity" if base.endswith("/health") else _local_base() + "/health/activity"
     try:
         with urllib.request.urlopen(_request(url), timeout=5) as resp:
             data = json.loads(resp.read().decode("utf-8") or "{}")
         return data if isinstance(data, dict) else None
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise _NoActivityRoute from exc
+        return None
     except (urllib.error.URLError, OSError, ValueError):
         return None
 
@@ -7361,17 +7365,16 @@ def _wait_until_idle(health_url: str, max_wait_s: float, log: GuardLog, *,
                      event: str = "reload") -> bool:
     """Wait until no turn is running (two quiet polls in a row).
 
-    True when idle -- or when this build cannot say, which is reported and
-    then treated as idle, since the operator asked for the reload (or the
-    stop: *action* and *event* name which). False when still busy at the
-    deadline: nothing happens.
+    A down server or a legacy build without the endpoint need not wait.
+    If health answers but activity is unknown, retry until the deadline.
     """
     deadline = time.monotonic() + max_wait_s
     quiet = 0
     told = False
     while True:
-        act = _activity(health_url)
-        if act is None:
+        try:
+            act = _activity(health_url)
+        except _NoActivityRoute:
             print("This build cannot report activity (no /health/activity); "
                   f"{action} without waiting.")
             log("warn", f"{event}.idle_unknown")
@@ -7379,8 +7382,15 @@ def _wait_until_idle(health_url: str, max_wait_s: float, log: GuardLog, *,
         # A scheduled reminder or task firing counts as a running turn: a
         # reload would interrupt it too (Scheduled audit SCH-E04). An older
         # server reports no active_fires (0).
-        running = int(act.get("active_turns") or 0) + int(act.get("active_fires") or 0)
-        if running == 0:
+        counts = ((act or {}).get("active_turns"), (act or {}).get("active_fires", 0))
+        running = sum(counts) if all(type(n) is int and n >= 0 for n in counts) else None
+        if running is None:
+            # Even an unhealthy server can be serving a turn. Only an
+            # unanswered health probe lets us proceed without counts.
+            if not probe(health_url, 5.0).answered:
+                return True
+            quiet = 0
+        elif running == 0:
             quiet += 1
             if quiet >= 2:
                 return True
@@ -7390,11 +7400,16 @@ def _wait_until_idle(health_url: str, max_wait_s: float, log: GuardLog, *,
                 print(f"Waiting for {running} running turn(s) to finish before {action}…")
                 log("info", f"{event}.waiting_for_idle", running=running)
                 told = True
-        if time.monotonic() >= deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            if running is None:
+                print(f"Could not verify server activity. Skipping {action}.")
+                log("warn", f"{event}.idle_unknown")
+                return False
             print(f"Still busy after {max_wait_s:.0f}s ({running} turn(s) running); not {action}.")
             log("warn", f"{event}.busy_gave_up", running=running)
             return False
-        time.sleep(poll_s)
+        time.sleep(min(poll_s, remaining))
 
 
 def _wait_until_down(health_url: str, timeout_s: float) -> bool:

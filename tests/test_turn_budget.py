@@ -349,6 +349,46 @@ def test_a_restored_backup_goes_through_the_same_check():
     assert classify(KEY) == "setting"
 
 
+def test_task_created_during_segment_takes_over_the_clock(monkeypatch, alerts):
+    from kazma_core.agent.task_plan_tool import _execute_task_plan_sync
+    from kazma_core.agent.task_preset import set_chat_preset
+    from kazma_core.agent.turn_budget import turn_segment_budget
+
+    tid = uuid.uuid4().hex
+    monkeypatch.setenv(ENV, "1800")
+    set_chat_preset(tid, "long", actor="test")
+
+    async def go():
+        loop = asyncio.get_running_loop()
+        from kazma_core import background
+
+        clock = loop.time
+        crossed = asyncio.Event()
+        spawn = background.spawn_background
+
+        def observe_check(*args, **kwargs):
+            task = spawn(*args, **kwargs)
+            if kwargs["name"] == "turn-budget-check":
+                task.add_done_callback(lambda _: crossed.set())
+            return task
+
+        monkeypatch.setattr(background, "spawn_background", observe_check)
+        async with turn_segment_budget(None, _config(tid)) as segment:
+            assert segment.budget.seconds == 1800
+            await asyncio.to_thread(
+                _execute_task_plan_sync, thread_id=tid, action="create",
+                steps=[{"title": "Research", "kind": "read"}, {"title": "Write", "kind": "synthesis"}],
+            )
+            # Cross the armed deadline while the first segment is still running.
+            monkeypatch.setattr(loop, "time", lambda: clock() + 1801)
+            async with asyncio.timeout(5):
+                await crossed.wait()
+        assert not segment.expired and not alerts
+        assert segment.budget is None
+
+    run(go())
+
+
 def test_the_reply_says_where_to_raise_the_limit():
     from kazma_core.agent.turn_budget import TurnBudget, _timed_out_text
 
@@ -356,7 +396,9 @@ def test_the_reply_says_where_to_raise_the_limit():
     from_setting = _timed_out_text(TurnBudget(30, "setting"))
     assert from_env.startswith("⚠️ Turn timed out after 30s") and ENV in from_env
     assert "Settings > System" in from_setting and ENV not in from_setting
-    assert "/long" in from_setting
+    assert "/long" in from_setting and "lifts" not in from_setting
+    arabic = _timed_out_text(TurnBudget(30, "setting"), "اكتب التقرير")
+    assert "الإعدادات" in arabic and "/long" in arabic and "30" in arabic
 
 
 # ══ 2. the chat apps, the CLI, reminders: run_agent_turn ═════════════════════

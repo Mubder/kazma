@@ -410,7 +410,7 @@ class _Page:
 
 def _browser_case(tool_name: str, **kwargs: Any) -> None:
     def run(w: World) -> None:
-        from kazma_core.web_acquire import interactive
+        from kazma_core.web_acquire import dns_worker, interactive
         from kazma_skills.native.browser_automation import tools as browser
 
         pages: list[_Page] = []
@@ -422,6 +422,13 @@ def _browser_case(tool_name: str, **kwargs: Any) -> None:
         async def launchable() -> None:
             return None
 
+        # The page is local to this test. Keep URL validation, but never
+        # start an external DNS lookup for its example hostname.
+        def resolve(_budget: Any, host: str) -> list[str]:
+            assert host == "example.org"
+            return ["93.184.216.34"]
+
+        w.patch.setattr(dns_worker._DnsBudget, "resolve", resolve)
         w.patch.setattr(interactive, "open_page", open_page)
         w.patch.setattr(browser, "_refuse_if_unlaunchable", launchable)
         w.patch.setitem(browser._state, "page", None)

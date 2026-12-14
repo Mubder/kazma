@@ -290,6 +290,9 @@ async def test_the_start_pass_holds_a_task_it_waits_to_continue(tmp_path, monkey
     seen: list[bool] = []
 
     async def _wait(kind: str, cid: str, timeout_s: float) -> str:
+        from kazma_ui.active_turns import running_turn_count
+
+        assert running_turn_count() >= 1
         seen.append(task_is_driven("t-reattach"))
         return "done"
 
@@ -364,6 +367,10 @@ LIVE_INSIDE_A_TURN: dict[tuple[str, str], str] = {
         "read as the turn starts (its budgets), after the opening ended a task no turn drove",
     ("kazma-core/kazma_core/agent/task_parking.py", "park_task_for_approval"):
         "drive_turn parks the task its own graph paused, holding the thread",
+    ("kazma-core/kazma_core/agent/task_parking.py", "resume_parked_task"):
+        "the driver holds the thread and resets the clock before resuming its checkpoint",
+    ("kazma-core/kazma_core/agent/task_parking.py", "_park_task_effect_uncertain"):
+        "boot recovery or a failed drive parks the task for its person without starting any work",
     ("kazma-core/kazma_core/agent/task_parking.py", "record_active_seconds"):
         "drive_turn adds its own run's time while it holds the thread; an ended task is left as it is",
     ("kazma-core/kazma_core/agent/graph_respond.py", "_say_this_turns_task"):
