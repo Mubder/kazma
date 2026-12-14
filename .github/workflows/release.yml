@@ -375,7 +375,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          uv run --frozen python scripts/upgrade_drill.py --wheel "dist/kazma-*.whl"
+          uv run --no-project python scripts/upgrade_drill.py --wheel "dist/kazma-*.whl"
           sha256sum -c build-artifacts.sha256
 
       - name: Publish the GitHub Release

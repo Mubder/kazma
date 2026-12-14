@@ -1257,7 +1257,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: uv run --frozen python scripts/upgrade_drill.py --wheel "$RUNNER_TEMP/wheel/kazma-*.whl" --any-version
+        run: uv run --no-project python scripts/upgrade_drill.py --wheel "$RUNNER_TEMP/wheel/kazma-*.whl" --any-version
 
   upgrade-drill-windows:
     needs: [plan]
