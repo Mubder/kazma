@@ -91,7 +91,6 @@ __all__ = [
     "add_member",
     "create_space",
     "display_name",
-    "display_name_value",
     "enforcement_enabled",
     "is_member",
     "left_here",
@@ -926,7 +925,7 @@ def display_name(account_: Mapping[str, Any] | None, fallback: str = "") -> str:
     return str(found.get("display_name") or found.get("name") or fallback)
 
 
-def display_name_value(raw: object) -> str:
+def _display_name_value(raw: object) -> str:
     """*raw* as an account keeps it: trimmed, "" for none (the account's name
     shows). Text, never markup: any letters, Arabic, English or mixed.
     Refused (``IdentityError``): longer than :data:`MAX_DISPLAY_NAME_CHARS`
@@ -941,12 +940,12 @@ def display_name_value(raw: object) -> str:
 
 
 def set_display_name(account_id: str, raw: object) -> str:
-    """Keep the name *account_id* is shown by (:func:`display_name_value`);
+    """Keep the name *account_id* is shown by (:func:`_display_name_value`);
     "" takes it away, and the account's name shows again. Refused
-    (``IdentityError``): what :func:`display_name_value` refuses, a name
+    (``IdentityError``): what :func:`_display_name_value` refuses, a name
     another account signs in with or is shown by (``display_name_taken``),
     an account that does not exist. Returns what was kept."""
-    kept = display_name_value(raw)
+    kept = _display_name_value(raw)
 
     def _change(reg: dict[str, Any]) -> None:
         account_ = reg["accounts"].get(account_id)

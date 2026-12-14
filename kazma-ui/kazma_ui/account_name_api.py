@@ -33,7 +33,7 @@ __all__ = ["create_account_name_router"]
 logger = logging.getLogger(__name__)
 
 
-def shown_name(account: str | None, username: str) -> str:
+def _shown_name(account: str | None, username: str) -> str:
     """The name the account button shows for *account*, signed in as
     *username* (``identity.display_name``, the sign-in id last). Raises
     ``IdentityUnavailable``. Blocking."""
@@ -43,13 +43,13 @@ def shown_name(account: str | None, username: str) -> str:
 
 
 def caller_name(request: Request) -> str:
-    """:func:`shown_name` of the caller (``GET /api/auth/me``). An identity
+    """:func:`_shown_name` of the caller (``GET /api/auth/me``). An identity
     store that cannot answer shows the sign-in id, and says so. Blocking."""
     from kazma_ui import auth
 
     username = str((auth.get_request_principal(request) or {}).get("username") or "")
     try:
-        return shown_name(_caller(request, writing=False), username)
+        return _shown_name(_caller(request, writing=False), username)
     except IdentityUnavailable:
         logger.warning("[account] the display name could not be read; the sign-in id shows", exc_info=True)
         return username
