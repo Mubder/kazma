@@ -471,6 +471,24 @@
             <button type="button" id="v2g-zoom-in" class="btn btn-secondary btn-sm" aria-label="{{ t('memory.page.map_zoom_in') }}" title="{{ t('memory.page.map_zoom_in') }}">+</button>
             <button type="button" id="v2g-fit" class="btn btn-secondary btn-sm" title="{{ t('memory.page.map_fit_hint') }}">{{ t('memory.page.map_fit') }}</button>
           </span>
+          <span class="segmented mem-map-layouts" role="group" aria-label="{{ t('memory.page.map_layout') }}">
+            <button type="button" data-v2g-layout="rings" aria-pressed="true" title="{{ t('memory.page.map_rings_hint') }}">{{ t('memory.page.map_rings') }}</button>
+            <button type="button" data-v2g-layout="organic" aria-pressed="false" title="{{ t('memory.page.map_organic_hint') }}">{{ t('memory.page.map_organic') }}</button>
+          </span>
+          {# The eight effects the owner chose, each with its switch (memory_map.js). #}
+          <details class="mem-menu" id="v2g-fx-menu">
+            <summary class="btn btn-secondary btn-sm"><span class="ki" data-icon="sparkles" aria-hidden="true"></span> {{ t('memory.page.map_effects') }}</summary>
+            <div class="dropdown mem-fx-list" role="group" aria-label="{{ t('memory.page.map_effects') }}">
+              <label class="mem-fx-item"><input type="checkbox" data-fx="bloom" checked> <span>{{ t('memory.page.map_fx_bloom') }}</span></label>
+              <label class="mem-fx-item"><input type="checkbox" data-fx="lift" checked> <span>{{ t('memory.page.map_fx_lift') }}</span></label>
+              <label class="mem-fx-item"><input type="checkbox" data-fx="turn" checked> <span>{{ t('memory.page.map_fx_turn') }}</span></label>
+              <label class="mem-fx-item"><input type="checkbox" data-fx="pulse" checked> <span>{{ t('memory.page.map_fx_pulse') }}</span></label>
+              <label class="mem-fx-item"><input type="checkbox" data-fx="path"> <span>{{ t('memory.page.map_fx_path') }}</span></label>
+              <label class="mem-fx-item"><input type="checkbox" data-fx="guides" checked> <span>{{ t('memory.page.map_fx_guides') }}</span></label>
+              <label class="mem-fx-item"><input type="checkbox" data-fx="photo" checked> <span>{{ t('memory.page.map_fx_photo') }}</span></label>
+              <button type="button" id="v2g-fx-grow" class="btn btn-secondary btn-sm mem-fx-grow">{{ t('memory.page.map_fx_grow') }}</button>
+            </div>
+          </details>
           <label class="mem-switch" title="{{ t('memory.page.map_show_conversations_hint') }}">
             <input type="checkbox" id="v2g-episode-overlay" style="accent-color:var(--accent);"> {{ t('memory.page.map_show_conversations') }}
           </label>
@@ -496,7 +514,11 @@
         </div>
         <div id="v2g-legend" class="mem-legend" aria-label="{{ t('memory.page.map_legend') }}"></div>
         <div id="v2g-canvas-wrap" class="mem-canvas-wrap" style="position:relative;flex:1;min-height:min(64vh,640px);height:min(64vh,640px);width:100%;border-radius:0;overflow:hidden;">
-          <canvas id="v2g-canvas" width="1200" height="700" tabindex="0" role="img" aria-label="{{ t('memory.page.map_aria') }}" style="width:100%;height:100%;display:block;cursor:grab;touch-action:none;outline:none;"></canvas>
+          {# Ring guides under the map (7.), then the map (Cytoscape draws into it). #}
+          <canvas id="v2g-guides" class="mem-map-guides" aria-hidden="true"></canvas>
+          <div id="v2g-map" class="mem-map" tabindex="0" role="img" aria-label="{{ t('memory.page.map_aria') }}"></div>
+          <div id="v2g-grow-badge" class="mem-map-badge" hidden></div>
+          <div id="v2g-path-hint" class="mem-map-path-hint" role="status" hidden></div>
           <div id="v2g-loading">{{ t('memory.page.map_loading') }}</div>
           <div id="v2g-tooltip" style="display:none;position:absolute;z-index:5;pointer-events:none;max-width:280px;padding:8px 12px;border-radius:8px;font-size:0.78rem;line-height:1.45;"></div>
           <div id="v2g-empty" class="mem-muted" style="display:none;position:absolute;inset:0;flex-direction:column;align-items:center;justify-content:center;font-size:0.9rem;text-align:center;padding:20px;gap:12px;">

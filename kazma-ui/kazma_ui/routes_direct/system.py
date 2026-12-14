@@ -785,9 +785,16 @@ def register_system_routes(self: Any) -> None:
             advisories = []
             described_error("The advisory list could not be read", exc, level=logging.WARNING)
 
+        # The browser libraries the pages load, from their records
+        # (static/vendor/*/vendored.json): name, version, licence, use.
+        from kazma_ui.browser_libraries import library_rows
+
+        browser = await asyncio.to_thread(library_rows, lang)
+
         return {
             "core": core_list,
             "extras": extras_list,
+            "browser": browser,
             "total_installed": total_installed,
             "python_version": __import__("sys").version.split()[0],
             "db_backend": _db_backend,

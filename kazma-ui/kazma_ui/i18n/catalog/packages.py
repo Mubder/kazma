@@ -72,6 +72,35 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تُحفظ التعديلات المحلية على الملفات المتتبَّعة وغير المتتبَّعة تلقائيًا ثم تُستعاد بالمعرّف.",
         "en": "Local edits (tracked and untracked) are saved automatically and restored by ID.",
     },
+    "packages.browser": {"en": "Browser libraries", "ar": "مكتبات المتصفح"},
+    "packages.browser_hint": {
+        "en": "Shipped with Kazma and served from this server, each pinned to the file its record names.",
+        "ar": "تأتي مع كاظمه ويقدّمها هذا الخادم، وكل منها مثبّت على الملف الذي يسمّيه سجله.",
+    },
+    "packages.browser.changed": {
+        "en": "A file is not the one recorded",
+        "ar": "أحد الملفات ليس الملف المسجّل",
+    },
+    "packages.browser.purpose_alpine": {
+        "en": "Makes every page respond: buttons, menus, forms",
+        "ar": "يجعل كل صفحة تستجيب: الأزرار والقوائم والنماذج",
+    },
+    "packages.browser.purpose_codemirror": {
+        "en": "The code editor in the Workspace",
+        "ar": "محرر الشيفرة في مساحة العمل",
+    },
+    "packages.browser.purpose_cytoscape": {
+        "en": "Draws the memory map",
+        "ar": "يرسم خريطة الذاكرة",
+    },
+    "packages.browser.purpose_livekit": {
+        "en": "Live voice conversations",
+        "ar": "المحادثات الصوتية المباشرة",
+    },
+    "packages.browser.purpose_mermaid": {
+        "en": "Draws the Swarm's diagrams",
+        "ar": "يرسم مخططات السرب",
+    },
     "packages.advisories": {
         "ar": "تنبيهات أمنية",
         "en": "Security advisories",

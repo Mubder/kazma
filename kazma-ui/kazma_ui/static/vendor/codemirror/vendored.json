@@ -1,0 +1,15 @@
+{
+  "package": "codemirror",
+  "version": "5.65.16",
+  "license": "MIT",
+  "source": "https://registry.npmjs.org/codemirror/-/codemirror-5.65.16.tgz",
+  "integrity": "sha512-br21LjYmSlVL0vFCPWPfhzUCT34FM/pAdK7rRIZwa0rrtrIdotvP4Oh4GUHsu2E3IrQMCfRkL/fN3ytMNxVQvg==",
+  "from": "bundled from the package's lib/, mode/ and addon/ files by scripts/vendor_codemirror.py",
+  "sha256": {
+    "codemirror.bundle.js": "81b51cfbc52d69b629982611bc400ad0888add5eba7108d9219fed714fc35023",
+    "codemirror.bundle.css": "b4c92e664e8176badffe7ba3ade6d2d7f07c8987241906253ddc2d80cecc7e2d",
+    "LICENSE": "168a4becc968f5001e2ee2e0291b6e4daabafc1894a11ade1e11d56e96096e07",
+    "VERSION": "39ef019cf82a14ce33f36a6b651931e4cd1771a79f6c483c2be0191fcfde3079"
+  },
+  "rebuild": "python scripts/vendor_codemirror.py"
+}

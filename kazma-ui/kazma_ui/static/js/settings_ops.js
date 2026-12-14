@@ -2056,6 +2056,7 @@
                     this.pkgDbUrlSet = !!data.db_url_set;
                     this.pkgMemory = data.memory || { status: '', summary: '', headline: '', layers: {}, issues: [] };
                     this.pkgAdvisories = Array.isArray(data.advisories) ? data.advisories : [];
+                    this.pkgBrowser = Array.isArray(data.browser) ? data.browser : [];
                     this.pkgInstall = data.install || { mode: null, at: null, chosen: 0, total: 0 };
                 }
             } finally {

@@ -10,6 +10,10 @@
   {{ t('memory.title') }}
 {% endblock %}
 
+{% block head %}
+<link rel="stylesheet" href="/static/css/memory_map.css?v={{ css_version() }}">
+{% endblock %}
+
 {% block content %}
 <script>
   window.__MEM_STRINGS = {
@@ -513,6 +517,7 @@
 {% block scripts %}
 <script src="/static/js/search_fold.js?v={{ js_version() }}"></script>
 <script src="/static/js/memory.js?v={{ js_version() }}"></script>
+<script src="/static/js/memory_map.js?v={{ js_version() }}"></script>
 <script src="/static/js/memory_console.js?v={{ js_version() }}"></script>
 <script src="/static/js/memory_tidy.js?v={{ js_version() }}"></script>
 <script src="/static/js/shared_memory_notice.js?v={{ js_version() }}"></script>

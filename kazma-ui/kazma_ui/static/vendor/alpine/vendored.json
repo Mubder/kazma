@@ -1,0 +1,13 @@
+{
+  "package": "alpinejs",
+  "version": "3.14.8",
+  "license": "MIT",
+  "license_note": "The npm package ships no LICENSE file; its package.json declares MIT (author Caleb Porzio).",
+  "source": "https://registry.npmjs.org/alpinejs/-/alpinejs-3.14.8.tgz",
+  "integrity": "sha512-wT2fuP2DXpGk/jKaglwy7S/IJpm1FD+b7U6zUrhwErjoq5h27S4dxkJEXVvhbdwyPv9U+3OkUuNLkZT4h2Kfrg==",
+  "from": "dist/cdn.min.js",
+  "sha256": {
+    "/static/js/alpine.min.js": "b600e363d99d95444db54acbfb2deffec9ae792aa99a09229bcda078e5b55643"
+  },
+  "rebuild": "npm pack alpinejs@<version>; copy dist/cdn.min.js to static/js/alpine.min.js; update this record"
+}

@@ -4033,6 +4033,28 @@
             </ul>
         </div>
 
+        {# The browser libraries the pages load (kazma_ui.browser_libraries):
+           each from its record, static/vendor/*/vendored.json. #}
+        <div class="settings-group mb-6" id="pkg-browser" x-show="pkgBrowser.length" x-cloak>
+            <div class="pkg-section-head">
+                <div class="pkg-section-head-text">
+                    <h4 class="pkg-h4">{{ t('packages.browser') }}</h4>
+                    <p class="pkg-muted">{{ t('packages.browser_hint') }}</p>
+                </div>
+            </div>
+            <ul class="pkg-issues pkg-browser-list">
+                <template x-for="lib in pkgBrowser" :key="lib.package">
+                    <li class="pkg-browser-lib">
+                        <div><strong><bdi translate="no" dir="ltr" x-text="lib.package + ' ' + lib.version"></bdi></strong>
+                            · <bdi translate="no" dir="ltr" x-text="lib.license"></bdi></div>
+                        <div class="pkg-muted" x-text="lib.purpose"></div>
+                        <div class="pkg-muted" translate="no" dir="ltr" x-text="lib.files.join(' · ')"></div>
+                        <div class="badge badge-danger" x-show="!lib.intact" x-cloak>{{ t('packages.browser.changed') }}</div>
+                    </li>
+                </template>
+            </ul>
+        </div>
+
         <!-- Memory stack health (from live probe) -->
         <div class="settings-group mb-6" x-show="pkgMemory && pkgMemory.status" x-cloak>
             <div class="pkg-section-head">
