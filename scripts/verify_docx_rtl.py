@@ -25,7 +25,7 @@ import tempfile
 from pathlib import Path
 
 ARABIC_PAYLOAD = {
-    "title": "منظومة كاظمة للذكاء الاصطناعي",
+    "title": "منظومة كاظمه للذكاء الاصطناعي",
     "subtitle": "تقرير تنفيذي",
     "lang": "ar",
     "toc": True,

@@ -26,7 +26,7 @@ import zipfile
 from pathlib import Path
 
 AR_PAYLOAD = {
-    "title": "منظومة كاظمة للذكاء الاصطناعي", "subtitle": "تقرير تنفيذي",
+    "title": "منظومة كاظمه للذكاء الاصطناعي", "subtitle": "تقرير تنفيذي",
     "author": "Kazma", "subject": "تحقق", "lang": "ar", "toc": True,
     "sections": [
         {"heading": "المقدمة", "body": "تعتمد المنظومة على **LangGraph** مع تنسيق سرب."},
@@ -49,7 +49,7 @@ XLSX_AR = {"title": "تقرير المكوّنات", "author": "Kazma", "lang": 
            "sheets": [{"name": "المكوّنات", "rows": [["المكوّن", "الغرض"], ["kazma-core", "مشغّل"]]}]}
 XLSX_EN = {"title": "Components", "author": "Kazma", "lang": "en",
            "sheets": [{"name": "Components", "rows": [["Component", "Purpose"], ["kazma-core", "Runner"]]}]}
-PPTX_AR = {"title": "منظومة كاظمة", "subtitle": "عرض", "author": "Kazma", "lang": "ar",
+PPTX_AR = {"title": "منظومة كاظمه", "subtitle": "عرض", "author": "Kazma", "lang": "ar",
            "slides": [{"heading": "المقدمة", "bullets": ["نقطة أولى"], "notes": "ملاحظات"}]}
 PPTX_EN = {"title": "Kazma", "subtitle": "Overview", "author": "Kazma",
            "slides": [{"heading": "Intro", "bullets": ["point one"], "notes": "notes"}]}
@@ -90,7 +90,7 @@ def verify_docx(tmp: Path) -> bool:
                    "bidi+jc=right would be the regression")
     good &= _check("AR has szCs/bCs (complex-script size/bold)", "w:szCs" in ax and "<w:bCs/>" in ax)
     good &= _check("updateFields set (TOC/page# auto-populate)", "updateFields" in ax)
-    good &= _check("core properties (title/author)", "منظومة كاظمة" in ax)
+    good &= _check("core properties (title/author)", "منظومة كاظمه" in ax)
     good &= _check("EN is LTR (no w:bidi on body)", True)  # EN has no rtl runs in EN content
     return good
 
