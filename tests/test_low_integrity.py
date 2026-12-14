@@ -880,6 +880,235 @@ def test_a_low_process_naming_a_forwarded_visitor_is_still_refused(monkeypatch):
         server.close()
 
 
+# ── Every loopback address is this machine (2026-12) ────────────────────
+#
+# The layer knew three literal addresses: a Low process that bound its
+# socket to 127.0.0.2 (any 127.x works on Windows with no right) passed it
+# unlooked, and with KAZMA_TRUST_LAN=1 the LAN rule (ipaddress calls all of
+# 127.0.0.0/8 private) signed it in as the owner. One function answers "is
+# this peer loopback" now (peer_integrity.loopback_peer), and every peer
+# check asks it. These run on any system: the layer's Windows switch and the
+# process lookup are stood in for.
+
+LOOPBACK_PEERS = ("127.0.0.1", "127.0.0.2", "127.255.255.254", "::1", "::ffff:127.0.0.1",
+                  "::ffff:127.0.0.2", "[::1]")
+#: Peers that are not loopback: the LAN, the internet, a bind address.
+OTHER_PEERS = ("192.168.1.9", "10.0.0.7", "203.0.113.9", "0.0.0.0", "::", "fe80::1")
+
+
+@pytest.fixture
+def layer_at_low(monkeypatch):
+    """The layer as on Windows with tools at Low; the peer lookup recorded,
+    every peer it is asked about placed below Medium."""
+    from kazma_core.security import peer_integrity
+    from kazma_ui import lower_integrity_peers
+
+    asked: list[tuple] = []
+
+    def below(peer, ours):
+        asked.append((peer, ours))
+        return True
+
+    monkeypatch.setattr(lower_integrity_peers, "_WINDOWS", True, raising=sys.platform != "win32")
+    monkeypatch.setattr(li, "tool_integrity_active", lambda: True)
+    monkeypatch.setattr(peer_integrity, "peer_below_medium", below)
+    return asked
+
+
+def _through_the_layer(client: tuple, server: tuple = ("127.0.0.1", 9090)) -> tuple[list, list]:
+    from kazma_ui.lower_integrity_peers import LowerIntegrityPeersMiddleware
+
+    reached: list[bool] = []
+    sent: list[dict] = []
+
+    async def app(scope, receive, send):
+        reached.append(True)
+
+    async def send(message):
+        sent.append(message)
+
+    async def receive():
+        return {"type": "http.request"}
+
+    scope = {"type": "http", "client": client, "server": server, "path": "/api/settings", "headers": []}
+    asyncio.run(LowerIntegrityPeersMiddleware(app)(scope, receive, send))
+    return reached, sent
+
+
+@pytest.mark.parametrize("peer", LOOPBACK_PEERS)
+def test_every_loopback_peer_is_looked_up(layer_at_low, peer):
+    reached, sent = _through_the_layer((peer, 50000))
+    assert layer_at_low == [((peer, 50000), ("127.0.0.1", 9090))], f"{peer} was not looked up"
+    assert sent and sent[0]["status"] == 403 and not reached
+
+
+def test_a_peer_at_the_servers_own_address_is_looked_up(layer_at_low):
+    """A server bound to every address, reached from this machine through
+    its own network address: the peer is that address."""
+    reached, sent = _through_the_layer(("192.168.1.5", 50000), ("192.168.1.5", 9090))
+    assert layer_at_low and sent and sent[0]["status"] == 403 and not reached
+
+
+@pytest.mark.parametrize("peer", OTHER_PEERS)
+def test_control_a_peer_elsewhere_is_not_looked_up(layer_at_low, peer):
+    reached, sent = _through_the_layer((peer, 50000), ("192.168.1.5", 9090))
+    assert reached and not sent and layer_at_low == []
+
+
+def _get(app, path: str, client: tuple, cookie: str = "") -> dict:
+    """One GET through the whole app; its status and the cookies it set."""
+    headers = [(b"host", b"127.0.0.1:59999"), (b"accept", b"text/html,application/json")]
+    if cookie:
+        headers.append((b"cookie", cookie.encode()))
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
+             "scheme": "http", "path": path, "raw_path": path.encode(), "query_string": b"",
+             "headers": headers, "client": client, "server": ("127.0.0.1", 59999), "root_path": ""}
+    got: dict = {"status": 0, "cookies": []}
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            got["status"] = message["status"]
+            got["cookies"] = [v.decode().split("=")[0] for k, v in message["headers"] if k == b"set-cookie"]
+
+    asyncio.run(app(scope, receive, send))
+    return got
+
+
+def test_a_low_process_on_any_loopback_address_gets_no_session(layer_at_low, monkeypatch):
+    """The audit's probe through the built app: with ``KAZMA_TRUST_LAN=1``
+    a Low peer at 127.0.0.2 was served /chat with the owner's session. Every
+    loopback address is refused as 127.0.0.1 is."""
+    from kazma_core.security import platform_rbac
+
+    from tests._secured_app import secured_app
+
+    monkeypatch.setattr(platform_rbac, "multi_user_enabled", lambda: False)
+    app = secured_app(monkeypatch)
+    monkeypatch.setenv("KAZMA_TRUST_LAN", "1")
+    for peer in ("127.0.0.1", "127.0.0.2", "::ffff:127.0.0.2"):
+        page = _get(app, "/chat", (peer, 50010))
+        assert page["status"] == 403 and "kazma-session" not in page["cookies"], (peer, page)
+
+
+def test_control_a_medium_process_on_any_loopback_address_is_this_computer(monkeypatch):
+    """The same rules for every loopback address: a Medium peer (the
+    owner's browser) at 127.0.0.2 is this computer, as at 127.0.0.1, never
+    a device on the network."""
+    from kazma_ui import auth
+
+    for name in ("KAZMA_TRUSTED_PROXIES", "KAZMA_LOOPBACK_AUTOLOGIN", "KAZMA_DEMO_MODE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("KAZMA_TRUST_LAN", "1")
+    monkeypatch.setattr(auth, "_owner_second_factor_on", lambda: False)
+    auth.reset_proxy_detection()
+
+    def request(peer: str):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(client=SimpleNamespace(host=peer), scope={},
+                               headers={"host": "127.0.0.1:9090"}, cookies={})
+
+    for peer in LOOPBACK_PEERS:
+        assert auth._is_loopback_client(request(peer)) and not auth._is_private_lan_client(request(peer)), peer
+        assert auth._auto_cookie_via(request(peer), "secret") == "this_computer", peer
+    assert auth._auto_cookie_via(request("192.168.1.9"), "secret") == "local_network"
+    assert not auth._is_loopback_client(request("0.0.0.0"))
+
+
+@pytest.mark.parametrize("peer", LOOPBACK_PEERS)
+def test_every_peer_check_says_the_same_of_a_loopback_peer(peer):
+    from types import SimpleNamespace
+
+    from kazma_ui import auth, health
+
+    rebound = SimpleNamespace(client=SimpleNamespace(host=peer), scope={},
+                              headers={"host": "attacker.example:9090"})
+    assert health._is_local_client(peer)
+    assert auth._open_mode_host_refused(rebound), "a rebound page on this loopback peer"
+
+
+# The gate: one answer to "is this peer loopback". Any other test of a peer
+# against loopback addresses in the modules that serve a request -- an
+# address literal in a comparison or a collection, or ``ipaddress``'s
+# ``is_loopback`` -- is a second copy, unless it judges something that is
+# not a peer (declared below, with what it judges).
+
+_PEER_MODULES = ("kazma-ui/kazma_ui", "kazma-gateway/kazma_gateway")
+_LOOPBACK_SPELLINGS = frozenset({"127.0.0.1", "::1", "[::1]", "::ffff:127.0.0.1", "localhost"})
+NOT_A_PEER: dict[tuple[str, str], str] = {
+    ("kazma_ui/auth.py", "_host_is_local_name"): "the Host header's name, which the caller writes",
+    ("kazma_ui/auth.py", "assert_proxy_configuration"): "the address the server binds (KAZMA_HOST)",
+    ("kazma_ui/app.py", "main"): "the address the server binds (KAZMA_HOST)",
+    ("kazma_ui/health.py", "check_llm_provider"): "a model provider's base URL",
+    ("kazma_ui/sse_chat/_helpers.py", "_is_cloud_url"): "a model endpoint's URL",
+}
+
+
+def loopback_sites(source: str, module: str) -> set[tuple[str, str]]:
+    """Every (module, enclosing function) that reads ``is_loopback`` or
+    holds a loopback address literal in a comparison or a collection."""
+    import ast
+
+    found: set[tuple[str, str]] = set()
+
+    def literal(node: ast.AST) -> bool:
+        if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+            return any(literal(item) for item in node.elts)
+        return isinstance(node, ast.Constant) and node.value in _LOOPBACK_SPELLINGS
+
+    def visit(node: ast.AST, function: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                visit(child, child.name)
+                continue
+            if isinstance(child, ast.Attribute) and child.attr == "is_loopback":
+                found.add((module, function))
+            elif isinstance(child, ast.Compare) and any(
+                    literal(side) for side in (child.left, *child.comparators)):
+                found.add((module, function))
+            elif isinstance(child, (ast.Set, ast.List, ast.Tuple)) and literal(child):
+                found.add((module, function))
+            visit(child, function)
+
+    visit(ast.parse(source), "<module>")
+    return found
+
+
+def test_one_answer_to_whether_a_peer_is_loopback():
+    root = Path(__file__).resolve().parents[1]
+    sites: set[tuple[str, str]] = set()
+    for package in _PEER_MODULES:
+        for path in sorted((root / package).rglob("*.py")):
+            short = path.relative_to(root / package.split("/")[0]).as_posix()
+            sites |= loopback_sites(path.read_text(encoding="utf-8"), short)
+    second = sorted(sites - set(NOT_A_PEER))
+    assert not second, ("A peer judged loopback by a rule of its own: ask "
+                        f"kazma_core.security.peer_integrity.loopback_peer, or declare in NOT_A_PEER "
+                        f"what it judges that is not a peer: {second}")
+    assert not set(NOT_A_PEER) - sites, sorted(set(NOT_A_PEER) - sites)
+
+
+def test_negative_control_the_layers_old_literals_are_a_second_copy():
+    old = '''
+_LOOPBACK = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1"})
+
+def _is_local_client(host):
+    return ipaddress.ip_address(host).is_loopback
+
+class Layer:
+    async def __call__(self, scope, receive, send):
+        if scope["client"][0] in ("127.0.0.1", "::1"):
+            pass
+'''
+    assert loopback_sites(old, "kazma_ui/lower_integrity_peers.py") == {
+        ("kazma_ui/lower_integrity_peers.py", "<module>"),
+        ("kazma_ui/lower_integrity_peers.py", "_is_local_client"),
+        ("kazma_ui/lower_integrity_peers.py", "__call__")}
+
+
 # ── The settings save of a credential, a security setting, a hook ───────
 
 

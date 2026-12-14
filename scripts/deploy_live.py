@@ -179,25 +179,22 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
     return done.stdout.strip()
 
 
-#: Endings that make a file at the live checkout's top importable by an
-#: interpreter that starts there (store_registry.IMPORTABLE_SUFFIXES).
-IMPORTABLE_SUFFIXES = (".py", ".pyc", ".pyd", ".pyw", ".so", ".pth")
+def _store_registry():
+    """``kazma_core.store_registry``, loaded by its file path as
+    :func:`_atomic_files` is (it imports the standard library only when it
+    loads)."""
+    return _load_by_path("_kazma_store_registry", DEV / "kazma-core" / "kazma_core" / "store_registry.py")
 
 
 def untracked_importables(live: Path) -> list[str]:
     """Entries at the live checkout's top that an interpreter started there
-    would import and git does not track: a module a tool wrote beside
-    serve.py (uvicorn.py) would be the server's own once it restarts, and a
-    pull leaves an untracked file where it is."""
-    tracked = set(git(live, "ls-tree", "--name-only", "HEAD").splitlines())
-    found = []
-    for entry in sorted(live.iterdir(), key=lambda p: p.name):
-        if entry.name in tracked:
-            continue
-        if (entry.is_file() and entry.name.lower().endswith(IMPORTABLE_SUFFIXES)) or (
-                entry.is_dir() and (entry / "__init__.py").is_file()):
-            found.append(entry.name)
-    return found
+    would import and git does not track, by the install check's own rule
+    (``store_registry.untracked_code_at_top``): a module a tool wrote beside
+    serve.py (uvicorn.py), or in a new folder named as a package the server
+    imports (neo4j/GraphDatabase.py), would be the server's own once it
+    restarts, and a pull leaves an untracked file where it is."""
+    tracked = git(live, "ls-tree", "--name-only", "HEAD").splitlines()
+    return _store_registry().untracked_code_at_top(live, tracked)
 
 
 def live_python(live: Path) -> str:

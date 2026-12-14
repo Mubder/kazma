@@ -25,6 +25,13 @@ on, the tokens made by its own route.
 Negative controls: today's rule taken out lets an operator token list the
 owner's chats, the route walk finds that route, and the socket walk finds a
 socket that binds the token as the owner.
+
+A route that answers from the bound space is a space's whatever its name
+(2026-12): the Dashboard's refresh, classed install, read the owner's newest
+messages and tool results to a viewer token. Every row a member's own
+sign-in reaches among the install's routes is walked with a token below
+admin and the owner's words planted in a trace; the old class is the
+negative control.
 """
 
 from __future__ import annotations
@@ -204,3 +211,84 @@ def test_negative_control_the_socket_walk_finds_a_socket_that_binds_a_token(app,
     _rule_taken_out(monkeypatch)
     bound = _sockets_binding_a_token(app, ["/ws/dashboard"])
     assert bound and "as owner" in bound[0], bound
+
+
+# ── what answers from the bound space is a space's route (2026-12) ──────
+#
+# ``GET /api/dashboard/status`` was classed install, so the token rule never
+# judged it, and its row of ``auth.MEMBER_INSTALL_ROUTES`` (written for a
+# member's own sign-in) let every principal below admin through: a viewer or
+# operator token read the head of the owner's newest messages and tool
+# results there, while the socket that streams the same entries refused it.
+# It is a space's route now, as its socket. The walk below asks every member
+# row with a token below admin, the owner's words planted in a trace.
+
+MARKER = "OWNER-PRIVATE-7Q: my bank PIN and the offer to Dana"
+
+
+@pytest.fixture
+def owners_trace(monkeypatch):
+    """A model call of the owner's turn, in the owner's space, its prompt's
+    head in the trace's details as the supervisor writes it."""
+    import time
+
+    import kazma_core.tracing as tracing
+    from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, OWNER_SPACE_ID
+    from kazma_core.tracing import TraceEntry, TraceStore
+
+    store = TraceStore()
+    monkeypatch.setattr(tracing, "_trace_store", store)
+    entry = TraceEntry(timestamp=time.time(), trace_type="llm", label="llm model",
+                       status="success", duration_ms=1.0, tokens=10, cost=0.0, details=MARKER)
+    entry.space, entry.asker = OWNER_SPACE_ID, OWNER_ACCOUNT_ID
+    store.add(entry)
+    return MARKER
+
+
+def _rows_that_show(app, token: str, marker: str) -> list[str]:
+    """``METHOD path`` of each member row whose answer to *token* holds *marker*."""
+    from kazma_ui.auth import MEMBER_INSTALL_ROUTES
+
+    out = []
+    for method, path in sorted(MEMBER_INSTALL_ROUTES):
+        answer = call(app, method, _filled(path), body=b"{}" if method != "GET" else b"",
+                      headers={**JSON, "x-api-token": token})
+        if marker in answer.body.decode("utf-8", "replace"):
+            out.append(f"{method} {path} -> {answer.status}")
+    return out
+
+
+@pytest.mark.parametrize("role", ["operator", "viewer"])
+def test_a_token_below_admin_never_reads_the_owner_s_dashboard(app, owners_trace, role) -> None:
+    answer = call(app, "GET", "/api/dashboard/status", headers={"x-api-token": _token(app, role)})
+    assert answer.status == 403 and answer.json().get("error") == "own_sign_in_only", (
+        f"a {role} token read the Dashboard: {answer.status} {answer.body[:200]!r}")
+    assert owners_trace not in answer.body.decode("utf-8", "replace")
+
+
+@pytest.mark.parametrize("who", ["secret", "admin"])
+def test_control_the_secret_and_an_admin_token_see_the_owner_s_trace(app, owners_trace, who) -> None:
+    headers = {"x-kazma-secret": SECRET} if who == "secret" else {"x-api-token": _token(app, "admin")}
+    answer = call(app, "GET", "/api/dashboard/status", headers=headers)
+    assert answer.status == 200 and owners_trace in answer.body.decode("utf-8"), answer.body[:300]
+
+
+@pytest.mark.parametrize("role", ["operator", "viewer"])
+def test_no_member_row_shows_a_token_the_owner_s_space(app, owners_trace, role) -> None:
+    shown = _rows_that_show(app, _token(app, role), owners_trace)
+    assert not shown, (
+        "A route a token below admin reaches answered from the owner's space: class it a space's "
+        "(route_scopes SPACE), so auth.token_acts_for_the_owner refuses the token:\n  " + "\n  ".join(shown))
+
+
+def test_negative_control_the_old_class_shows_the_owner_s_trace(app, owners_trace, monkeypatch) -> None:
+    from kazma_ui import auth, route_scopes
+
+    rules = tuple(rule for rule in route_scopes.ROUTE_SCOPE_RULES if rule[0] != "/api/dashboard/status$")
+    monkeypatch.setattr(route_scopes, "_RULES", route_scopes.compile_rules(rules))
+    old_rows = {**auth.MEMBER_INSTALL_ROUTES, ("GET", "/api/dashboard/status"): "the Dashboard page"}
+    monkeypatch.setattr(auth, "MEMBER_INSTALL_ROUTES", old_rows)
+    compiled = route_scopes.compile_rules(((verb, route + "$"), route_scopes.INSTALL) for verb, route in old_rows)
+    monkeypatch.setattr(auth, "_member_install_rules", lambda: compiled)
+    assert _rows_that_show(app, _token(app, "viewer"), owners_trace) == [
+        "GET /api/dashboard/status -> 200"]

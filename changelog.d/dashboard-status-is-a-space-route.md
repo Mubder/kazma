@@ -1,0 +1,5 @@
+## The Dashboard's refresh answers a space's own sign-ins only (2026-12-14)
+
+**Security** · An API token below admin no longer reads the start of the owner's latest messages and tool results from the Dashboard.
+
+The Dashboard's refresh (`GET /api/dashboard/status`) answers with the bound space's totals and the first 200 characters of each of its newest model and tool calls. It was classed as one of the install's routes, so the rule that keeps a viewer or operator token out of a space's routes never judged it, and such a token read the owner's own words and what their tools read there, while the Dashboard's live feed refused the same token. The route is now a space's route, like its page and its live feed: a person's own sign-in sees their space's entries, the install's secret and an admin token see them as before, and a token below admin is refused with `own_sign_in_only`. The test of every route a member reaches among the install's routes now also asks each one with a token, the owner's words planted in a trace.
