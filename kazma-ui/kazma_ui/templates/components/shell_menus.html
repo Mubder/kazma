@@ -1,0 +1,98 @@
+{% macro spaces() %}
+<div class="shell-spaces">
+    <button type="button" id="space-switcher" class="shell-identity" aria-controls="space-menu"
+            aria-expanded="false" aria-haspopup="menu" data-unavailable="{{ t('common.unavailable') }}" data-personal-label="{{ t('spaces.personal') }}"
+            aria-labelledby="space-name space-kind" title="{{ t('spaces.switcher') }}">
+        <span class="person-dot" data-current-colour aria-hidden="true"></span>
+        <span class="identity-label">
+            <bdi id="space-name" translate="no">{{ t('common.loading') }}</bdi>
+            <small id="space-kind" data-personal="{{ t('spaces.kind_personal') }}"
+                   data-shared="{{ t('spaces.kind_shared') }}" data-project="{{ t('spaces.kind_project') }}"></small>
+        </span>
+        <span class="ki" data-icon="chevron-down" aria-hidden="true"></span>
+    </button>
+    <div class="shell-menu" id="space-menu" role="menu" popover="auto" aria-label="{{ t('spaces.switcher') }}">
+        <div role="group" id="space-options" aria-label="{{ t('spaces.switcher') }}"></div>
+        <button id="new-private-chat" role="menuitem" tabindex="-1" type="button" hidden
+                title="{{ t('spaces.new_private_chat_title') }}" @click="window.kazmaSpace.newPrivateChat()">
+            <span class="ki" data-icon="lock" aria-hidden="true"></span>{{ t('spaces.new_private_chat') }}
+        </button>
+        {% if install_settings_here is not defined or install_settings_here() %}
+        <a href="/settings?tab=people" role="menuitem" tabindex="-1">
+            <span class="ki" data-icon="users" aria-hidden="true"></span>{{ t('shell.manage_spaces') }}
+        </a>
+        {% endif %}
+    </div>
+</div>
+{% endmacro %}
+
+{% macro account() %}
+<div class="sidebar-footer">
+    <div class="shell-account" x-data="{ me: null, photo: '' }" x-init="
+        window.kazmaGetJson('/api/auth/me').then(d => { me = d; });
+        window.kazmaGetJson('/api/account/photo').then(d => {
+            photo = (d && d.version) ? '/api/account/photos/' + encodeURIComponent(d.account) + '?v=' + encodeURIComponent(d.version) : '';
+        })
+    " @kazma:photo-changed.window="photo = ($event.detail && $event.detail.version) ? '/api/account/photos/' + encodeURIComponent($event.detail.account) + '?v=' + encodeURIComponent($event.detail.version) : ''">
+        <button type="button" class="shell-identity user-menu-btn" aria-controls="account-menu"
+                aria-haspopup="menu" aria-expanded="false" aria-labelledby="account-name account-role" title="{{ t('common.account') }}">
+            <span class="user-avatar" translate="no">
+                <img x-show="!!photo" x-cloak :src="photo" alt="" class="avatar-photo" data-header-photo>
+                <span x-show="!photo" x-cloak x-text="(me && me.username) ? me.username.slice(0,1).toUpperCase() : t('shell.brand').slice(0,1)"></span>
+            </span>
+            <span class="identity-label">
+                <bdi id="account-name" translate="no" x-text="me?.username || t('common.account')"></bdi>
+                <small id="account-role" x-text="me?.role ? tOr('common.role_' + me.role, me.role) : ''"></small>
+            </span>
+            <span class="ki" data-icon="chevron-up" aria-hidden="true"></span>
+        </button>
+    </div>
+    <div class="shell-menu" id="account-menu" role="menu" popover="auto" aria-label="{{ t('common.account') }}">
+        <a role="menuitem" tabindex="-1" href="/settings?tab=account">
+            <span class="ki" data-icon="user" aria-hidden="true"></span>{{ t('shell.my_account') }}
+        </a>
+        <div role="group" aria-labelledby="shell-language" class="shell-radio">
+            <span id="shell-language">{{ t('shell.language') }}</span>
+            {% for code, label in [('en', 'shell.english'), ('ar', 'shell.arabic')] %}
+            <button role="menuitemradio" tabindex="-1" type="button" :aria-checked="String(lang === '{{ code }}')"
+                    data-language="{{ code }}" lang="{{ code }}" dir="auto" translate="no"
+                    @click="if (lang !== '{{ code }}') toggleLanguage()">{{ t(label) }}</button>
+            {% endfor %}
+        </div>
+        <div role="group" aria-labelledby="shell-theme" class="shell-radio">
+            <span id="shell-theme">{{ t('shell.theme') }}</span>
+            {% for mode, label in [('light', 'shell.light'), ('dark', 'shell.dark'), ('auto', 'shell.auto')] %}
+            <button role="menuitemradio" tabindex="-1" type="button" data-theme-choice="{{ mode }}"
+                    :aria-checked="String((themePreference || theme) === '{{ mode }}')"
+                    @click="setTheme('{{ mode }}')">{{ t(label) }}</button>
+            {% endfor %}
+        </div>
+        <a role="menuitem" tabindex="-1" href="/settings?tab=shortcuts">
+            <span class="ki" data-icon="key" aria-hidden="true"></span>{{ t('settings.keyboard_shortcuts') }}
+        </a>
+        {% if install_settings_here is not defined or install_settings_here() %}
+        <button role="menuitem" tabindex="-1" type="button" id="report-problem" @click="window.kazmaReportProblem({})">
+            <span class="ki" data-icon="flag" aria-hidden="true"></span>{{ t('support.report_title') }}
+        </button>
+        {% endif %}
+        <button role="menuitem" tabindex="-1" type="button" aria-haspopup="dialog" aria-controls="about-kazma">
+            <span class="ki" data-icon="info" aria-hidden="true"></span>{{ t('shell.about') }}
+        </button>
+        <button role="menuitem" tabindex="-1" type="button" class="shell-signout" @click="
+            window.kazmaSpace && window.kazmaSpace.forget();
+            fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
+                .finally(() => { window.location.href = '/login'; })
+        "><span class="ki" data-icon="log-out" aria-hidden="true"></span>{{ t('shell.sign_out') }}</button>
+    </div>
+    <dialog id="about-kazma" class="shell-dialog" aria-labelledby="about-heading">
+        <form method="dialog">
+            <h2 id="about-heading">{{ t('shell.about') }}</h2>
+            <button class="btn-icon" aria-label="{{ t('common.close') }}"><span class="ki" data-icon="x" aria-hidden="true"></span></button>
+        </form>
+        <div id="sidebar-build" title="{{ t('nav.build_hint') }}" data-started="{{ build_started() if build_started is defined else '' }}">
+            <span class="sidebar-build-id"><bdi dir="ltr" translate="no">{{ kazma_version() if kazma_version is defined else '' }}</bdi> · {{ t('nav.build_word') }} <bdi dir="ltr" translate="no">{{ (build_commit() if build_commit is defined else '') or '?' }}</bdi></span>
+            <span class="sidebar-build-since" x-show="upSince" x-text="upSince" x-cloak></span>
+        </div>
+    </dialog>
+</div>
+{% endmacro %}

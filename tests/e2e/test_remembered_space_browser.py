@@ -129,9 +129,10 @@ def test_a_member_signing_in_where_the_owner_was_lands_in_their_own_space(lang):
                 ".then(r => r.json().then(b => [r.status, b.code]))", OWNER_SPACE_ID)
             assert api == [403, "not_a_member"], api
 
-            # Signing out (the header's menu entry) forgets the tab's space.
+            # Signing out from the account menu forgets the tab's space.
             assert tab.evaluate("() => sessionStorage.getItem('kazma.space')") is not None
-            tab.evaluate("() => document.querySelector('header .dropdown-item.danger').click()")
+            tab.locator(".user-menu-btn").click()
+            tab.locator("#account-menu .shell-signout").click()
             tab.wait_for_url("**/login**", timeout=20000)
             assert tab.evaluate("() => sessionStorage.getItem('kazma.space')") is None
         finally:

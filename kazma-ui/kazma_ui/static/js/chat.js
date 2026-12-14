@@ -2856,6 +2856,8 @@
       var name = opt ? String(opt.model || '') : (chosen ? chosen.textContent : '');
       if (provEl) { provEl.textContent = prov; provEl.hidden = !prov; }
       if (modelEl) modelEl.textContent = name;
+      btn.setAttribute('aria-label', name);
+      btn.title = name;
     }
     var eff = document.getElementById('chat-effort');
     if (!eff) return;
@@ -3348,7 +3350,7 @@
       messagesEl.innerHTML =
         '<div class="chat-welcome">' +
           '<div class="welcome-icon">' + _kazmaMarkHtml('welcome-logo') + '</div>' +
-          '<h2>Kazma</h2>' +
+          '<h2>' + escapeHtml(document.getElementById('chat-messages').dataset.agent) + '</h2>' +
           '<p>' + escapeHtml(ti('welcome_subtitle', 'How can I help you today?')) + '</p>' +
         '</div>';
       resetSessionStats();
@@ -8799,21 +8801,22 @@
     // Keep a surviving button connected so a refresh cannot steal focus.
     var anchor = host.firstElementChild;
     names.forEach(function (labels, off) {
-      var existing = prior.get(off);
-      if (existing) {
+      var chip = prior.get(off);
+      if (chip) {
         prior.delete(off);
-        anchor = existing.nextElementSibling;
-        return;
+        anchor = chip.nextElementSibling;
+      } else {
+        chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'active-mode';
+        if (off === 'read-only-switch') chip.dataset.releaseReadOnly = '1';
+        else chip.dataset.cap = off;
+        host.insertBefore(chip, anchor);
       }
-      var chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'active-mode';
-      if (off === 'read-only-switch') chip.dataset.releaseReadOnly = '1';
-      else chip.dataset.cap = off;
+      // The off command identifies the action. Its aliases can change on refresh.
       var name = labels.join(' / ');
       chip.textContent = name + ' ×';
       chip.setAttribute('aria-label', host.dataset.off.replace('{mode}', name));
-      host.insertBefore(chip, anchor);
     });
     prior.forEach(function (chip) { chip.remove(); });
     if (index >= 0 && !focused.isConnected) {
@@ -8959,7 +8962,7 @@
     messagesEl.innerHTML =
       '<div class="chat-welcome">' +
         '<div class="welcome-icon">' + _kazmaMarkHtml('welcome-logo') + '</div>' +
-        '<h2>Kazma</h2>' +
+        '<h2>' + escapeHtml(document.getElementById('chat-messages').dataset.agent) + '</h2>' +
         '<p>' + escapeHtml(ti('welcome_subtitle', 'How can I help you today?')) + '</p>' +
       '</div>';
     resetSessionStats();

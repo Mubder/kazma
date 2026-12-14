@@ -227,6 +227,10 @@
         doc.documentElement.setAttribute('data-person-colours', 'on');
         drawLine(doc, members.map(function (m) { return m.colour; }));
         drawChip(doc, spaceOf(spaces, current), members);
+        var mine = state.byAccount[state.mine];
+        if (doc.querySelectorAll) doc.querySelectorAll('[data-current-colour]').forEach(function (node) {
+            node.setAttribute('data-person-colour', validColour(mine && mine.colour) ? mine.colour : 'none');
+        });
         markAll(doc);
         return true;
     }

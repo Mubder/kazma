@@ -90,9 +90,11 @@ def _check_shared_page(pg, lang: str, *, mine: str, theirs_text: str, mine_text:
     dots = pg.evaluate("() => [...document.querySelectorAll('#space-dots .person-dot')]"
                        ".map(d => getComputedStyle(d).backgroundColor)")
     assert dots == [sky, amber], dots
+    pg.locator("#chat-details-trigger").click()
     people = pg.locator("#space-people")
     assert people.is_visible()
     assert people.inner_text().strip() == _t("spaces.people_count.two", lang).replace("{n}", "2")
+    pg.keyboard.press("Escape")
     assert pg.locator("#space-kind").inner_text().strip() == _t("spaces.kind_shared", lang)
 
     rows = {r["text"]: r for r in pg.evaluate(ROWS)}

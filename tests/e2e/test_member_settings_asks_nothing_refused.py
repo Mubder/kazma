@@ -76,8 +76,11 @@ def _walk(lang: str) -> list[str]:
             pg.evaluate(f"() => {root}.onTabChange('x')")
             assert pg.evaluate(f"() => {root}.tab") == "account"
             # Their theme switch stays in this browser.
-            pg.locator(".theme-toggle").first.click()
-            pg.wait_for_timeout(1500)
+            pg.locator(".user-menu-btn").click()
+            theme = "light" if pg.locator("html").get_attribute("data-theme") == "dark" else "dark"
+            pg.locator(f'[data-theme-choice="{theme}"]').click()
+            pg.wait_for_function("t => document.documentElement.dataset.theme === t", arg=theme)
+            assert pg.evaluate("localStorage.getItem('kazma-theme')") == theme
         finally:
             browser.close()
             scope.set_enforced(False)

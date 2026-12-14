@@ -7,7 +7,7 @@
 {% block head %}
 <style>
   [x-cloak] { display: none !important; }
-  .docs-wrap { max-width: 1100px; margin: 0 auto; padding: 0 1rem; box-sizing: border-box; }
+  .docs-wrap { max-width: 1100px; margin: 0 auto; box-sizing: border-box; }
   .drop-zone { border: 2px dashed var(--card-hairline); border-radius: var(--card-radius); padding: 1.5rem; text-align: center; color: var(--text-muted); cursor: pointer; transition: border-color .15s, background .15s; }
   .drop-zone.dragover { border-color: var(--accent); background: var(--bg-hover); color: var(--text-primary); }
   .doc-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .55rem .7rem; border: 1px solid var(--card-hairline); border-radius: var(--radius-sm); margin-bottom: .4rem; cursor: pointer; }
@@ -35,11 +35,9 @@
 {% block content %}
 <div class="docs-wrap" id="documents-root" data-job="{{ request.query_params.get('job', '') | e }}" x-data="documentsPage()" role="main" aria-label="{{ t('nav.documents') }}">
 
-  <div class="page-banner" style="margin-bottom:1rem;">
-    <div>
-      <h2 class="page-banner-title" style="margin:0;">{{ t('nav.documents') }}</h2>
-      <p class="page-banner-crumb" style="margin:4px 0 0;">{{ t('documents.intro') }}</p>
-    </div>
+  <div class="page-introduction">
+    <h2 class="sr-only">{{ t('nav.documents') }}</h2>
+    <p>{{ t('documents.intro') }}</p>
   </div>
 
   <div class="col-split" style="{{ split_style('documents-list', '1rem', '1fr') }}">

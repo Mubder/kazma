@@ -11,7 +11,6 @@ import {
     applyAccentColor,
     kazmaApp,
     sidebarComponent,
-    sidebarModel,
     systemAlertsBanner,
     syncDocumentColorScheme,
 } from './modules/components.js';
@@ -29,7 +28,6 @@ import { startBuildWatch } from './modules/build_watch.js';
 window.kazmaApp = kazmaApp;
 window.kazmaApplyAccentColor = applyAccentColor;
 window.sidebarComponent = sidebarComponent;
-window.sidebarModel = sidebarModel;
 window.systemAlertsBanner = systemAlertsBanner;
 window.syncDocumentColorScheme = syncDocumentColorScheme;
 window.KazmaAPI = KazmaAPI;

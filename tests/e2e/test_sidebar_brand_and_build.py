@@ -1,17 +1,7 @@
-"""The sidebar's logo follows the theme, its card names the build, its links
-answer the pointer (2026-11-20, the owner's requests).
+"""The brand follows the theme. The account avatar opens About Kazma.
 
-- The logo and the agent's avatar show one face each: the artwork on the dark
-  theme, the two-tone mark on the light one; switching the theme on an open
-  page swaps them with no reload (``tests/test_logo_by_theme.py`` holds the
-  markup and the images).
-- The card under the menu names the release, the build and when the server
-  started ("0.21.2 · build 29841f9e7", "up since ..."); the chat page's
-  session column no longer does.
-- A menu item the pointer is over gets a backdrop, not only another text
-  colour.
-
-Reached by the sidebar, in English and Arabic.
+Check both theme marks, the release, build and uptime, each navigation
+link, keyboard order and pointer feedback, in English and Arabic.
 """
 
 from __future__ import annotations
@@ -81,15 +71,15 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
                 pg.evaluate("(t) => window.syncDocumentColorScheme(t)", theme)
                 pg.wait_for_function("(t) => document.documentElement.dataset.theme === t", arg=theme)
                 logo = _visible_marks(pg, ".sidebar-header img.logo-img")
-                avatar = _visible_marks(pg, ".sidebar-user img.user-avatar-img")
+                avatar = pg.locator(".user-menu-btn .user-avatar")
                 welcome = _visible_marks(pg, "img.welcome-logo")
                 suffix = "-dark-theme.png" if theme == "dark" else ".png"
                 assert len(logo) == 1 and logo[0] == f"/static/img/kazma-logo{suffix}", (theme, logo)
-                assert len(avatar) == 1 and avatar[0] == f"/static/img/kazma-icon{suffix}", (theme, avatar)
+                assert avatar.count() == 1 and avatar.is_visible()
                 assert len(welcome) <= 1 and all(w.endswith(f"kazma-icon{suffix}") for w in welcome), welcome
                 pg.wait_for_timeout(500)  # the colours' own transition
                 _shot(pg, f"sidebar-{lang}-{theme}")
-                toggle = pg.locator(".sidebar-toggle")
+                toggle = pg.locator(".header-collapse")
                 title = pg.locator(".sidebar-header .logo-text")
                 title.wait_for()
                 toggle.click()
@@ -102,7 +92,7 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
                         .find(el => el.getClientRects().length);
                     const r = mark.getBoundingClientRect();
                     return document.elementFromPoint(r.x+r.width/2, r.y+r.height/2)
-                        ?.matches('.sidebar-toggle');
+                        ?.closest('a.logo') === mark.closest('a.logo');
                 }""")
                 _shot(pg, f"folded-{lang}-{theme}")
                 # Control: hiding the logo as the earlier rail did must be detected.
@@ -114,6 +104,8 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
                 assert _visible_marks(pg, ".sidebar-header img.logo-img") == logo
 
             # The card names the release and the build, and when it started.
+            pg.locator(".user-menu-btn").click()
+            pg.locator('[aria-controls="about-kazma"]').click()
             card = pg.locator("#sidebar-build")
             assert card.is_visible()
             ident = pg.locator("#sidebar-build .sidebar-build-id").inner_text()
@@ -127,6 +119,7 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
             since = pg.locator("#sidebar-build .sidebar-build-since").inner_text().strip()
             assert since, "no 'up since' line"
             assert any(ch.isdigit() for ch in since), since
+            pg.keyboard.press("Escape")
             # Not in the chat's session column any more.
             assert pg.locator("#chat-build-badge, .chat-build-badge").count() == 0
 
@@ -177,13 +170,18 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
                     const rect = link.querySelector('.nav-icon svg')?.getBoundingClientRect();
                     return rect?.width > 0 && rect.height > 0;
                 })""")
-                assert card.is_visible()
+                pg.locator(".user-menu-btn").click()
+                pg.locator('[aria-controls="about-kazma"]').click()
+                card.wait_for()
+                assert card.is_visible() and card.inner_text().strip()
+                pg.keyboard.press("Escape")
+                card.wait_for(state="hidden")
                 assert pg.locator(".header-new-chat").count() == 1
                 pg.locator(".shell-views button").last.click()
                 pg.locator(".session-list").wait_for()
                 if mobile:
-                    pg.locator(".page-finder .header-search").wait_for()
-                    assert pg.locator(".page-finder .header-new-chat").is_visible()
+                    assert pg.locator(".page-header .header-search").is_visible()
+                    assert pg.locator(".page-header .header-new-chat").is_visible()
                     assert pg.locator(".header-search").count() == 1
                 pg.locator(".nav-links").wait_for(state="hidden", timeout=2500)
                 _shot(pg, f"sessions-{width}-{lang}")
@@ -237,18 +235,18 @@ def test_sidebar_keyboard_and_navigation(harness, lang, check):
             page.wait_for_function("location.pathname === '/chat'")
             open_pages(page)
             if check == "rail":
-                page.locator(".sidebar-toggle").click()
+                page.locator(".header-collapse").click()
                 page.locator(".rail-chats").wait_for()
                 page.locator(".rail-chats").press("Enter")
                 page.locator(".sidebar .session-list").wait_for()
                 expect(chats).to_be_focused()
             elif check == "escape":
-                toggle = page.locator(".sidebar-info-toggle")
+                toggle = page.locator(".user-menu-btn")
                 for width in (1280, 390):
                     page.set_viewport_size({"width": width, "height": 844})
                     open_pages(page)
                     toggle.click()
-                    select = page.locator("#install-default-model")
+                    select = page.locator("#account-menu [data-language=en]")
                     select.wait_for()
                     select.focus()
                     expect(select).to_be_focused()
@@ -259,9 +257,11 @@ def test_sidebar_keyboard_and_navigation(harness, lang, check):
                 for width in (1280, 390):
                     page.set_viewport_size({"width": width, "height": 844})
                     open_pages(page)
-                    assert page.locator(".sidebar-user").evaluate("""el => {
-                        const s = getComputedStyle(el);
-                        return s.paddingInlineStart === '9px' && s.paddingInlineEnd === '2px';
+                    assert page.locator(".sidebar .user-menu-btn").evaluate("""el => {
+                        const r = el.getBoundingClientRect();
+                        const a = el.querySelector('.user-avatar').getBoundingClientRect();
+                        return (document.dir === 'rtl' ? a.x > r.x+r.width/2 : a.x < r.x+r.width/2)
+                            && r.bottom <= innerHeight;
                     }""")
                     arrange = page.locator("[data-nav-arrange]")
                     settings = page.locator('a.nav-link[href="/settings"]')

@@ -155,3 +155,40 @@ def test_long_mission_alone_has_no_rewrite() -> None:
     assert r.long_active is True
     assert r.rewrite_user_text is None
     clear_chat_preset(tid, actor="t")
+
+
+def test_capacity_offers_only_grants_this_person_can_start(monkeypatch) -> None:
+    """A draft and a saved chat must agree even when the install permits YOLO."""
+    from kazma_core.agent.capacity_commands import draft_capacity
+    from kazma_core.spaces import approvals, features, identity, scope
+
+    monkeypatch.setenv("KAZMA_ALLOW_YOLO", "1")
+    monkeypatch.setattr(scope, "_enforced", True)
+    monkeypatch.setattr(scope, "current_scope", lambda: scope.Scope(space_id="test", asker="reader"))
+    monkeypatch.setattr(scope, "bound_asker", lambda: "reader")
+    monkeypatch.setattr(identity, "owns_space", lambda *_: False)
+    monkeypatch.setattr(approvals, "standing_grant_refusal", lambda person=None: None)
+
+    monkeypatch.setattr(features, "feature_refusal", lambda key: "off" if key == "images_voice" else None)
+    assert not draft_capacity()["voice_allowed"]
+    monkeypatch.setattr(features, "feature_refusal", lambda key: None)
+    assert snapshot_capacity(_tid("voice"))["voice_allowed"]
+
+    def check(yolo, unrestricted):
+        for snapshot in (draft_capacity(), snapshot_capacity(_tid("grant"))):
+            assert snapshot["yolo_allowed"] is yolo
+            assert snapshot["unrestricted_allowed"] is unrestricted
+
+    monkeypatch.setenv("KAZMA_PLAN_MODE", "0")
+    assert not draft_capacity()["plan_allowed"]
+    monkeypatch.setenv("KAZMA_PLAN_MODE", "1")
+    assert draft_capacity()["plan_allowed"]
+    check(True, False)
+    monkeypatch.setattr(identity, "owns_space", lambda *_: True)
+    check(True, True)
+    monkeypatch.setenv("KAZMA_ALLOW_YOLO", "0")
+    check(False, False)
+    monkeypatch.setenv("KAZMA_ALLOW_YOLO", "1")
+    for reason in ("approvers_decide", "identity_unavailable"):
+        monkeypatch.setattr(approvals, "standing_grant_refusal", lambda person=None, why=reason: why)
+        check(False, False)

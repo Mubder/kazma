@@ -8,6 +8,24 @@ One slice of the translation catalog, extracted from the former
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "shell.brand": {"en": "Kazma", "ar": "كاظمه"},
+    "shell.manage_spaces": {"en": "Manage spaces", "ar": "إدارة المساحات"},
+    "shell.my_account": {"en": "My account", "ar": "حسابي"},
+    "shell.language": {"en": "Language", "ar": "اللغة"},
+    "shell.english": {"en": "English", "ar": "English"},
+    "shell.arabic": {"en": "العربية", "ar": "العربية"},
+    "shell.theme": {"en": "Theme", "ar": "المظهر"},
+    "shell.light": {"en": "Light", "ar": "فاتح"},
+    "shell.dark": {"en": "Dark", "ar": "داكن"},
+    "shell.auto": {"en": "System", "ar": "النظام"},
+    "shell.about": {"en": "About Kazma", "ar": "عن كاظمه"},
+    "shell.sign_out": {"en": "Sign out", "ar": "تسجيل الخروج"},
+    "shell.details": {"en": "Chat details", "ar": "تفاصيل المحادثة"},
+    "shell.memory_on": {"en": "On", "ar": "مفعّلة"},
+    "shell.memory_off": {"en": "Off", "ar": "متوقفة"},
+    "shell.pending": {"en": "Saving…", "ar": "جارٍ الحفظ…"},
+    "shell.usage": {"en": "Budget and usage", "ar": "الميزانية والاستخدام"},
+    "shell.theme_failed": {"en": "Theme applied in this browser only.", "ar": "طُبّق المظهر في هذا المتصفح فقط."},
     "common.send": {"en": "Send", "ar": "إرسال"},
     # A refusal of Kazma's own that carries no sentence (errors.refusal_message:
     # never expected, every class a route answers keeps one).

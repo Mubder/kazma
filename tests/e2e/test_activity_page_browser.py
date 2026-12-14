@@ -75,6 +75,24 @@ def test_the_activity_page_lists_what_was_done_here(lang):
             assert _t("activity.done", lang) in text, text
             assert "/api/elsewhere" not in pg.locator("#activity-list").inner_text()
             assert _t("activity.title", lang) in pg.title()
+            # A narrow RTL table previously clipped the result off the left edge.
+            fits = """row => {
+                const panel = row.closest('.table-container');
+                const bounds = panel.getBoundingClientRect();
+                return panel.scrollWidth <= panel.clientWidth + 1 &&
+                    [...row.querySelectorAll('td')].every(cell => {
+                        const box = cell.getBoundingClientRect();
+                        return box.width > 0 && box.left >= bounds.left - 1 &&
+                            box.right <= bounds.right + 1 && cell.scrollWidth <= cell.clientWidth + 1;
+                    });
+            }"""
+            for width in (1280, 390):
+                pg.set_viewport_size({"width": width, "height": 844})
+                assert row.evaluate(fits), width
+            table = pg.locator("#activity-list table")
+            table.evaluate("node => node.style.minWidth = '640px'")
+            assert not row.evaluate(fits), "control: an over-wide table must be detected"
+            table.evaluate("node => node.style.removeProperty('min-width')")
         finally:
             browser.close()
             scope.set_enforced(False)

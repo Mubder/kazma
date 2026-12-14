@@ -468,15 +468,7 @@
     // Sync settings from backend
     syncVoiceSettingsWithBackend();
 
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      var voiceBtn = document.getElementById('voice-btn');
-      if (voiceBtn) voiceBtn.style.display = 'block';
-      var liveBtn = document.getElementById('voice-live-btn');
-      if (liveBtn) liveBtn.style.display = 'block';
-    }
-    // The speak toggle needs no microphone — show it whenever TTS could
-    // play, which is any browser. Reflect the stored preference at load so
-    // a muted tab does not come back unmuted after a refresh.
+    // The composer checks both the browser and the person's voice grant.
     // Escape stops speech, the way it cancels everything else on the page.
     document.addEventListener('keydown', function(e) {
       if (e.key === 'Escape' && isSpeaking()) stopTTS();
@@ -514,7 +506,7 @@
   var bargeFrames = 0;
 
   async function startStreaming() {
-    if (isStreaming) return;
+    if (ws || isStreaming) return;
     // A new chat whose memory choice is not saved yet holds its first turn
     // (chat.js says why): a live conversation would start it.
     if (window.KazmaChat && typeof window.KazmaChat.holdsFirstTurn === 'function'
@@ -525,9 +517,11 @@
       // WebSocket — browser sends cookies automatically, so the
       // kazma-session cookie (set at login) will be used by the server
       // to authenticate the connection.
-      ws = new WebSocket(proto + '//' + window.location.host + '/ws/voice');
+      var socket = new WebSocket(proto + '//' + window.location.host + '/ws/voice');
+      ws = socket;
 
       ws.onopen = function() {
+        if (ws !== socket) return;
         var sessionId = window.KazmaChat ? window.KazmaChat.getOrCreateSessionId() : '';
         var startMsg = {
           type: 'start',
@@ -537,14 +531,15 @@
           sample_rate: 16000
         };
         ws.send(JSON.stringify(startMsg));
-        _captureAudioForStreaming();
-        _maybeJoinLiveKit(sessionId);
+        _captureAudioForStreaming(socket);
+        _maybeJoinLiveKit(sessionId, socket);
         isStreaming = true;
         showToast(_k('voice.ui.live_voice_mode_active_speak', 'Live voice mode active — speak; you can interrupt'), 'success', 3000);
         updateStreamingUI(true);
       };
 
       ws.onmessage = function(ev) {
+        if (ws !== socket) return;
         try {
           var msg = JSON.parse(ev.data);
           _handleStreamMessage(msg);
@@ -554,11 +549,14 @@
       };
 
       ws.onerror = function() {
+        if (ws !== socket) return;
         console.error('[Voice] WebSocket error');
         showToast(_k('voice.ui.voice_connection_error', 'Voice connection error'), 'error');
       };
 
       ws.onclose = function() {
+        if (ws !== socket) return;
+        ws = null;
         _cleanupStreaming();
         isStreaming = false;
         updateStreamingUI(false);
@@ -602,9 +600,9 @@
     return out;
   }
 
-  async function _captureAudioForStreaming() {
+  async function _captureAudioForStreaming(socket) {
     try {
-      micStream = await navigator.mediaDevices.getUserMedia({
+      var granted = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
           sampleRate: 16000,
@@ -615,17 +613,24 @@
         }
       });
 
+      // Permission can arrive after Stop or a switch to another chat.
+      if (socket !== ws) {
+        granted.getTracks().forEach(function (track) { track.stop(); });
+        return;
+      }
+      micStream = granted;
       audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
       if (audioContext.state === 'suspended') {
         try { await audioContext.resume(); } catch (eR) { /* autoplay policy */ }
       }
+      if (socket !== ws) return;
       mediaStreamSource = audioContext.createMediaStreamSource(micStream);
 
       // Use ScriptProcessorNode for simplicity (AudioWorklet is more modern
       // but requires a separate module file). 4096 sample buffer.
       audioProcessor = audioContext.createScriptProcessor(4096, 1, 1);
       audioProcessor.onaudioprocess = function(e) {
-        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
         var native = e.inputBuffer.getChannelData(0);
         var input = _downsampleTo16k(native, audioContext.sampleRate);
 
@@ -665,6 +670,7 @@
       muteGain.connect(audioContext.destination);
 
     } catch (err) {
+      if (socket !== ws) return;
       console.error('[Voice] Audio capture error:', err);
       showToast(_k('voice.ui.microphone_capture_failed', 'Microphone capture failed'), 'error');
       stopStreaming();
@@ -797,12 +803,12 @@
     });
   }
 
-  async function _maybeJoinLiveKit(sessionId) {
+  async function _maybeJoinLiveKit(sessionId, socket) {
     try {
       var st = await fetch('/api/voice/livekit/status');
       if (!st.ok) return;
       var info = await st.json();
-      if (!info || !info.enabled) return;
+      if (socket !== ws || !info || !info.enabled) return;
       var tokResp = await fetch('/api/voice/livekit/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -811,10 +817,13 @@
       if (!tokResp.ok) return;
       var data = await tokResp.json();
       var LK = await _loadLiveKit();
-      if (!LK || !LK.Room) return;
-      lkRoom = new LK.Room();
-      await lkRoom.connect(data.url, data.token);
-      await lkRoom.localParticipant.setMicrophoneEnabled(true);
+      if (socket !== ws || !LK || !LK.Room) return;
+      var room = new LK.Room();
+      lkRoom = room;
+      await room.connect(data.url, data.token);
+      if (socket !== ws) return room.disconnect();
+      await room.localParticipant.setMicrophoneEnabled(true);
+      if (socket !== ws) return room.disconnect();
       showToast(_k('voice.ui.duplex_livekit_webrtc_brain_is', 'Duplex: LiveKit WebRTC (brain is still Kazma)'), 'success', 2500);
     } catch (err) {
       console.warn('[Voice] LiveKit optional skip:', err);
@@ -865,7 +874,7 @@
   }
 
   function toggleLiveVoice() {
-    if (isStreaming) {
+    if (ws || isStreaming) {
       stopStreaming();
       showToast(_k('voice.ui.live_voice_mode_stopped', 'Live voice mode stopped'), 'info');
     } else {

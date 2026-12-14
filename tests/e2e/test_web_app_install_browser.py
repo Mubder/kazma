@@ -78,9 +78,13 @@ def test_chrome_finds_kazma_installable_and_shows_the_offline_page(kazma) -> Non
     base = kazma
     errors: list[str] = []
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        # Chrome refuses installation in an incognito context. Use a new
+        # disposable profile so installability is tested in normal browsing.
+        ctx = p.chromium.launch_persistent_context(
+            user_data_dir="", headless=True,
+            viewport={"width": 1280, "height": 900}, locale="en-US",
+        )
         try:
-            ctx = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US")
             pg = ctx.new_page()
             pg.on("pageerror", lambda exc: errors.append(str(exc)))
             pg.goto(base + "/", wait_until="domcontentloaded")
@@ -89,7 +93,11 @@ def test_chrome_finds_kazma_installable_and_shows_the_offline_page(kazma) -> Non
             pg.wait_for_function("location.pathname === '/chat'", timeout=15000)
             # The service worker is active (registered at load, claims the page).
             pg.wait_for_function(
-                "navigator.serviceWorker.getRegistration().then(r => !!(r && r.active))", timeout=20000)
+                """async () => {
+                    const registration = await navigator.serviceWorker.getRegistration();
+                    return !!registration?.active && registration.active === navigator.serviceWorker.controller
+                        && registration.active.state === 'activated';
+                }""", timeout=20000)
             cdp = ctx.new_cdp_session(pg)
             got = cdp.send("Page.getAppManifest")
             assert got.get("url", "").endswith("/manifest.webmanifest"), got
@@ -103,5 +111,5 @@ def test_chrome_finds_kazma_installable_and_shows_the_offline_page(kazma) -> Non
             assert "Kazma is not answering right now" in pg.content()
             ctx.set_offline(False)
         finally:
-            browser.close()
+            ctx.close()
     assert errors == [], errors

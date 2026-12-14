@@ -360,42 +360,41 @@ function makeTab(pageSpace, href, sharedStorage, enforced, who) {
     logA[0] === "family" && logA[1] === "layla-own", logA);
 }
 
-// ── The switcher shows only when there is something to switch ───────────
+// The menu shows the current space, including a single personal space.
+function fakeMenu() {
+  const doc = {createElement: () => ({
+    attrs: {}, children: [], listeners: {},
+    append(...nodes) { this.children.push(...nodes); },
+    setAttribute(key, value) { this.attrs[key] = value; },
+    addEventListener(name, fn) { this.listeners[name] = fn; },
+  })};
+  return {
+    children: [], ownerDocument: doc,
+    get firstChild() { return this.children[0]; },
+    replaceChildren() { this.children = []; },
+    append(node) { this.children.push(node); },
+  };
+}
 {
-  function fakeSelect() {
-    const select = {
-      hidden: true,
-      children: [],
-      value: "",
-      listeners: {},
-      ownerDocument: { createElement: () => ({ value: "", textContent: "", selected: false }) },
-      get firstChild() { return this.children[0] || null; },
-      removeChild(node) { this.children.splice(this.children.indexOf(node), 1); },
-      appendChild(node) { this.children.push(node); },
-      getAttribute(name) { return name === "data-personal-label" ? "My Space" : null; },
-      addEventListener(name, fn) { this.listeners[name] = fn; },
-    };
-    return select;
-  }
+  const words = {label: "My Space", personal: "Personal", shared: "Shared"};
   const chosen = [];
-  const one = fakeSelect();
-  assert("one space: no switcher",
-    scope.fillSwitcher(one, [{ id: "default", name: "", personal: true }], "default", (id) => chosen.push(id)) === false
-    && one.hidden === true);
+  const one = fakeMenu();
+  assert("one space: checked with its kind",
+    scope.fillSwitcher(one, [{ id: "default", name: "", personal: true }], "default", (id) => chosen.push(id), words)
+    && one.firstChild.attrs["aria-checked"] === "true" && one.firstChild.children[1].textContent === "Personal");
 
-  const two = fakeSelect();
+  const two = fakeMenu();
   const shown = scope.fillSwitcher(two, [
     { id: "default", name: "", personal: true },
     { id: "family", name: "<b>Family</b>", personal: false },
     { id: "Bad Id", name: "x", personal: false },
-  ], "family", (id) => chosen.push(id));
-  assert("two spaces: the switcher is shown", shown === true && two.hidden === false);
+  ], "family", (id) => chosen.push(id), words);
+  assert("two spaces: the switcher is shown", shown && two.children[1].attrs.role === "menuitemradio");
   assert("a malformed space is not offered", two.children.length === 2, two.children.length);
-  assert("a personal space with no name takes the page's word", two.children[0].textContent === "My Space");
-  assert("a space's name is set as text, never as markup", two.children[1].textContent === "<b>Family</b>");
-  assert("the tab's space is the chosen option", two.children[1].selected === true && !two.children[0].selected);
-  two.value = "default";
-  two.listeners.change();
+  assert("a personal space with no name takes the page's word", two.children[0].children[0].textContent === "My Space");
+  assert("a space's name is set as text, never as markup", two.children[1].children[0].textContent === "<b>Family</b>");
+  assert("the tab's space is the chosen option", two.children[1].attrs["aria-checked"] === "true" && two.children[0].attrs["aria-checked"] === "false");
+  two.children[0].listeners.click();
   assert("choosing a space asks to switch to it", chosen.length === 1 && chosen[0] === "default", chosen);
 }
 
@@ -428,7 +427,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced, who) {
     own.els["space-kind"].textContent === "Personal" && own.els["space-kind"].hidden === false);
   assert("no private chat offered in the personal space", own.els["new-private-chat"].hidden === true);
   assert("the personal space is found", mine && mine.id === "layla-own");
-  assert("with a switcher, the name is the switcher's to show", own.els["space-name"].hidden === true);
+  assert("with a switcher, the name is the switcher's to show", own.els["space-name"].hidden === false && own.els["space-name"].textContent === "My Space");
 
   const family = fakeDoc(true);
   scope.showSpace(family, SPACES, "family");
@@ -456,27 +455,16 @@ function makeTab(pageSpace, href, sharedStorage, enforced, who) {
 // read "My Space". The page's word wins for the person's own space, in each
 // language; a shared space keeps its name.
 {
-  function wordedSelect(word) {
-    return {
-      hidden: true, children: [], value: "", listeners: {},
-      ownerDocument: { createElement: () => ({ value: "", textContent: "", selected: false }) },
-      get firstChild() { return this.children[0] || null; },
-      removeChild(node) { this.children.splice(this.children.indexOf(node), 1); },
-      appendChild(node) { this.children.push(node); },
-      getAttribute(name) { return name === "data-personal-label" ? word : null; },
-      addEventListener(name, fn) { this.listeners[name] = fn; },
-    };
-  }
   const NAMED = [
     { id: "p-rehearsal", name: "Rehearsal Member", personal: true, kind: "sandboxed" },
     { id: "family", name: "Family", personal: false, kind: "sandboxed" },
   ];
   for (const [lang, word] of [["en", "My Space"], ["ar", "مساحتي"]]) {
-    const select = wordedSelect(word);
-    scope.fillSwitcher(select, NAMED, "p-rehearsal", () => {});
+    const select = fakeMenu();
+    scope.fillSwitcher(select, NAMED, "p-rehearsal", () => {}, {label: word});
     assert(`${lang}: the switcher calls the person's own named space by the page's word`,
-      select.children[0].textContent === word, select.children[0].textContent);
-    assert(`${lang}: a shared space keeps its name in the switcher`, select.children[1].textContent === "Family");
+      select.children[0].children[0].textContent === word, select.children[0].children[0].textContent);
+    assert(`${lang}: a shared space keeps its name in the switcher`, select.children[1].children[0].textContent === "Family");
 
     const els = {};
     for (const id of ["space-kind", "space-name", "new-private-chat", "space-switcher"]) {

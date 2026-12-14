@@ -1,39 +1,22 @@
+{% from "components/shell_menus.html" import spaces, account with context %}
 {# ─── Kazma Sidebar Component ───
    Collapsible navigation with section grouping.
    Requires Alpine.js x-data from base.html.
    ─────────────────────────────────────────── #}
 
 {% from "components/col_resizer.html" import col_resizer with context %}
-<aside class="sidebar" :inert="compactScreen && !mobileNavOpen" data-col-panel="shell-sidebar" :class="{ 'collapsed': sidebarCollapsed, 'mobile-open': mobileNavOpen && !mobileChatSidebarOpen, 'sessions-open': mobileChatSidebarOpen }" x-data="sidebarComponent()" @kazma:shell-leave.window="clearPageFilter(); showDefaults = false" @kazma:spaces.document="readSpaceName()" @kazma:space-leave.window="spaceName = ''; clearPageFilter()">
+<aside class="sidebar" :inert="compactScreen && !mobileNavOpen" data-col-panel="shell-sidebar" :class="{ 'collapsed': sidebarCollapsed, 'mobile-open': mobileNavOpen && !mobileChatSidebarOpen, 'sessions-open': mobileChatSidebarOpen }" x-data="sidebarComponent()" @kazma:shell-leave.window="clearPageFilter()" @kazma:space-leave.window="clearPageFilter()">
     {# Header / Logo #}
     <div class="sidebar-header">
-        <a href="/chat" class="logo" :inert="sidebarCollapsed" style="text-decoration:none">
-            <img src="/static/img/kazma-logo-dark-theme.png" alt="Kazma" class="logo-img brand-on-dark"><img src="/static/img/kazma-logo.png" alt="Kazma" class="logo-img brand-on-light">
-            <span class="logo-text" x-show="!sidebarCollapsed" x-cloak>Kazma</span>
+        <a href="/chat" class="logo" aria-label="{{ t('shell.brand') }}" style="text-decoration:none">
+            <img src="/static/img/kazma-logo-dark-theme.png" alt="" class="logo-img brand-on-dark"><img src="/static/img/kazma-logo.png" alt="" class="logo-img brand-on-light">
+            <span class="logo-text" x-show="!sidebarCollapsed" x-cloak>{{ t('shell.brand') }}</span>
         </a>
-        {# On mobile (≤820px) the sidebar is a drawer — this button closes it
-           instead of collapsing (DS v5 single-owner mobile nav). #}
-        <button class="sidebar-toggle" type="button"
-                :aria-expanded="String(!sidebarCollapsed)"
-                :aria-label="compactScreen ? t('common.close_menu') : (sidebarCollapsed ? t('common.expand_sidebar') : t('common.collapse_sidebar'))"
-                @click="window.innerWidth <= 820 ? closeMobileNav() : toggleSidebar()"
-                :title="window.innerWidth <= 820 ? t('common.close_menu') : (sidebarCollapsed ? t('common.expand_sidebar') : t('common.collapse_sidebar'))">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
-                {# x-show on real <g> children, NOT <template x-if> — Alpine
-                   can't clone template content inside SVG (browser parses it
-                   differently) and throws cloneNode/_x_dataStack errors. #}
-                <g x-show="compactScreen" x-cloak><path d="M3 3l10 10M13 3L3 13"/></g>
-                <g x-show="!sidebarCollapsed && !compactScreen" x-cloak>
-                    <rect x="1" y="2" width="14" height="12" rx="2"/>
-                    <line x1="6" y1="2" x2="6" y2="14"/>
-                </g>
-                <g x-show="sidebarCollapsed" x-cloak>
-                    <rect x="1" y="2" width="14" height="12" rx="2"/>
-                    <line x1="10" y1="2" x2="10" y2="14"/>
-                </g>
-            </svg>
+        <button class="sidebar-toggle" type="button" aria-label="{{ t('common.close_menu') }}" @click="closeMobileNav()">
+            <span class="ki" data-icon="x" aria-hidden="true"></span>
         </button>
     </div>
+    {{ spaces() }}
 
     {# Navigation — every destination is visible and grouped. It used to be
        four links plus a <details class="nav-more"> disclosure holding the
@@ -79,7 +62,7 @@
             aria-label="{{ t('nav.chats') }}" title="{{ t('nav.chats') }}" @click="toggleSidebar(); chooseView(true); $nextTick(() => $refs.chats.focus())">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-7L3 8m0-5v5h5m4-1v5l3 2"/></svg>
     </button>
-    <div class="page-finder" x-show="!sidebarCollapsed && !editingMenu && (!showChats || compactScreen)" x-cloak>
+    <div class="page-finder" x-show="!sidebarCollapsed && !editingMenu && !showChats" x-cloak>
         <label x-show="!showChats">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
             <input type="search" dir="auto" autocomplete="off" x-model="pageQuery" @input="filterPages($el.value)"
@@ -170,59 +153,38 @@
         <script type="application/json" id="kazma-nav-menu">{{ nav_menu_state() | tojson if nav_menu_state is defined else '{}' }}</script>
     </nav>
 
-    {# Footer #}
-    <div class="sidebar-footer" @click.outside="showDefaults = false" @keydown.escape="if (showDefaults) { showDefaults = false; $el.querySelector('.sidebar-info-toggle').focus() }">
-        <div class="drawer-tools"></div>
-        <div class="drawer-space"></div>
-        {# Model Selector Dropdown: it sets the install's default model, the
-           admin's (PUT /api/settings/active_model); a member's page has none. #}
-        {% if install_settings_here is not defined or install_settings_here() %}
-        <div class="sidebar-model-selector sidebar-collapsed-hide" x-show="!sidebarCollapsed && showDefaults" x-cloak>
-            {# Model ids under provider names: names, not interface text. #}
-            <label for="install-default-model">{{ t('settings.default_model') }}</label>
-            <select id="install-default-model"
-                x-model="activeModel"
-                @change="onModelChange($event)"
-                translate="no"
-                class="sidebar-model-dropdown" aria-label="{{ t('settings.default_model') }}" title="{{ t('settings.default_model') }}">
-                <template x-for="group in modelOptions" :key="group.label">
-                    <optgroup :label="group.label">
-                        <template x-for="m in group.models" :key="m.ref">
-                            <option :value="m.ref" x-text="m.label || m.model" :disabled="!!m.off"></option>
-                        </template>
-                    </optgroup>
-                </template>
-            </select>
-        </div>
-        {% endif %}
-
-        <div class="sidebar-user card-nested" x-data="{ open: false }" @click.outside="open = false">
-            <img src="/static/img/kazma-icon-dark-theme.png" alt="Kazma" class="user-avatar-img brand-on-dark"><img src="/static/img/kazma-icon.png" alt="Kazma" class="user-avatar-img brand-on-light">
-            <div class="sidebar-footer-info">
-                <div class="user-name" dir="auto"><span x-show="!spaceName">{{ t('common.agent_name') }}</span><bdi x-text="spaceName"></bdi></div>
-                <div class="user-role sidebar-collapsed-hide" x-show="showDefaults" x-cloak>
-                    <span class="status-dot status-ok sidebar-status-dot"></span>
-                    <span translate="no" x-show="activeModel" x-text="activeModel"></span><span x-show="activeModelLoaded && !activeModel" x-cloak>{{ t('common.no_model_selected') }}</span>
-                </div>
-                {# The running build: release, commit and when this server
-                   started -- whether a restart picked up the latest update
-                   (2026-08-26 restart-mid-turn incident). The time is put in
-                   the page's language by sidebarComponent. #}
-                <div id="sidebar-build" class="sidebar-build sidebar-collapsed-hide"
-                     title="{{ t('nav.build_hint') }}" data-started="{{ build_started() if build_started is defined else '' }}">
-                    {# The version and the hash each in their own isolate: in
-                       Arabic a hash starting with a digit joined the word
-                       before it ("9 البناء e686daf8"). #}
-                    <span class="sidebar-build-id"><bdi dir="ltr" translate="no">{{ kazma_version() if kazma_version is defined else '' }}</bdi> · {{ t('nav.build_word') }} <bdi dir="ltr" translate="no">{{ (build_commit() if build_commit is defined else '') or '?' }}</bdi></span>
-                    <span class="sidebar-build-since" x-show="upSince" x-text="upSince" x-cloak></span>
-                </div>
-            </div>
-            <button class="sidebar-info-toggle sidebar-collapsed-hide" type="button" :aria-expanded="showDefaults"
-                    aria-label="{{ t('nav.agent_details') }}" @click="showDefaults = !showDefaults">
-                <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 10l4-4 4 4"/></svg>
-            </button>
-        </div>
+    <div class="session-slot">
+    {% if active_page == 'chat' %}
+        <aside class="chat-sidebar" x-data tabindex="-1" aria-label="{{ t('chat.sessions') }}" :inert="compactScreen && !mobileChatSidebarOpen" data-col-panel="chat-sessions" :class="{ 'mobile-open': mobileChatSidebarOpen }">
+          <div class="chat-sidebar-header">
+            <h3 class="sessions-heading"><span id="sessions-title">{{ t('chat.sessions') }}</span>
+              <span id="session-count" class="session-count"></span>
+            </h3>
+          </div>
+          {# One search and one New Chat (owner, 10 Dec): both live in the header.
+             What the header search (Ctrl K) is asked also narrows this list; the
+             chip says so and its "x" clears it. chat.js fills and shows it. #}
+          <button type="button" id="session-filter" class="session-filter" hidden
+                  title="{{ t('chat.session_filter_clear') }}" aria-label="{{ t('chat.session_filter_clear') }}">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <bdi class="session-filter-text" dir="auto"></bdi>
+            <span class="session-filter-x" aria-hidden="true">&times;</span>
+          </button>
+          <div id="session-list" class="session-list">
+            <div class="session-empty">{{ t('chat.loading_sessions') }}</div>
+          </div>
+          <div class="chat-sidebar-footer">
+            <button id="archive-toggle-btn" class="btn btn-xs btn-secondary sessions-archive-btn" onclick="KazmaChat.toggleArchivedView()">{{ t('chat.archived') }}</button>
+            <span class="sessions-kbd-hint">
+              <kbd>Ctrl+K</kbd> {{ t('chat.search') }}
+              <kbd>Ctrl+N</kbd> {{ t('chat.new') }}
+            </span>
+          </div>
+        </aside>
+        {{ col_resizer('chat-sessions', 'col-resizer-edge') }}
+    {% endif %}
     </div>
+    {{ account() }}
     {# The menu's width: a handle on its inner edge (resizable_columns.js);
        the folded menu has none. #}
     {{ col_resizer('shell-sidebar') }}
