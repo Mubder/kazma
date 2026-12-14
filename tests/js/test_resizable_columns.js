@@ -38,7 +38,7 @@ function ok(name, cond, detail) {
 
 /** Pure functions: the module's CommonJS face. */
 function loadApi(src) {
-  const sandbox = { module: { exports: {} } };
+  const sandbox = { module: { exports: {} }, isFinite: undefined };
   vm.runInNewContext(src, sandbox);
   return sandbox.module.exports;
 }
@@ -111,6 +111,7 @@ function makePage({ storage, dir = "ltr", id = "ide-tree", layoutWidth = 1200, p
 }
 
 function boot(page, src) {
+  page.window.isFinite = () => { throw new Error("coercive width check"); };
   vm.runInNewContext(src || SRC, page.window);
   return page.window.KazmaColumns;
 }
@@ -403,7 +404,7 @@ function css(page) { return page.styles["kazma-column-widths"].textContent; }
   ok("control: without the flip, RTL drags the wrong way", broken.widthDelta("start", "rtl", 10) !== -10);
 }
 {
-  const noRange = SRC.replace("if (!isFinite(n) || n < spec.min || n > spec.max) return null;", "if (!isFinite(n)) return null;");
+  const noRange = SRC.replace("if (!Number.isFinite(n) || n < spec.min || n > spec.max) return null;", "if (!Number.isFinite(n)) return null;");
   ok("control: the range check was found in the source", noRange !== SRC);
   const broken = loadApi(noRange);
   ok("control: without it an out-of-range value is kept", broken.parseStored("ide-tree", "99999") !== null);

@@ -261,7 +261,7 @@ _ENV_BY_OTHER_ROUTE = {
         "the docker CLI itself; the container gets no environment",
     ("kazma-core/kazma_core/tools/code_exec.py", "_run_docker_sync"):
         "the docker CLI itself; the container gets no environment",
-    ("kazma-ui/kazma_ui/settings.py", "api_restart_server"):
+    ("kazma-ui/kazma_ui/settings.py", "_launch_replacement"):
         "starts the Kazma server itself (no guard): it needs the server's environment",
     ("kazma-skills/kazma_skills/native/_subprocess.py", "run_off_loop"):
         "the runner every skill uses: fills env= with tool_child_env() when the caller did not",

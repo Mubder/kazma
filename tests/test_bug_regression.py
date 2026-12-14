@@ -279,22 +279,24 @@ class TestBug11_RequestIDConcurrency:
 class TestBug13_AgentsDictInInit:
     """_agents must be initialized in __init__, not lazily."""
 
-    def test_agents_exists_after_init(self):
+    def test_agents_exists_after_init(self, tmp_path):
         from kazma_core.hub.registry import KazmaHub
 
-        hub = KazmaHub(registry_path="/tmp/test_bug13.db")
+        hub = KazmaHub(registry_path=str(tmp_path / "registry.db"))
         assert hasattr(hub, "_agents")
         assert isinstance(hub._agents, dict)
         assert len(hub._agents) == 0
 
     @pytest.mark.asyncio
-    async def test_list_agents_works_before_register(self):
+    async def test_list_agents_works_before_register(self, tmp_path):
         """list_agents() must return [] before any register_agent() call."""
         from kazma_core.hub.registry import KazmaHub
 
-        hub = KazmaHub(registry_path="/tmp/test_bug13.db")
-        agents = await hub.list_agents()
-        assert agents == []
+        hub = KazmaHub(registry_path=str(tmp_path / "registry.db"))
+        try:
+            assert await hub.list_agents() == []
+        finally:
+            await hub.close()
 
 
 # ── Bug 14: German/English in Kuwaiti farewell patterns ────────────────────

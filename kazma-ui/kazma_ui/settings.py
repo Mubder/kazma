@@ -1496,6 +1496,51 @@ class SettingsRouterBuilder:
         # detached, then gracefully shuts the current process down.
         # ══════════════════════════════════════════════════════════════
 
+        def _launch_replacement() -> Path:
+            import os
+            import subprocess
+            import sys
+
+            # Reconstruct the original launch command (works for both
+            # `uvicorn` CLI and `python -m uvicorn` invocations, on all
+            # platforms — preserves --host/--port which /proc/self/cmdline
+            # cannot provide on Windows).
+            args: list[str] = []
+            try:
+                import psutil
+                args = list(psutil.Process().cmdline())
+            except Exception:
+                args = []
+            if not args:
+                args = [sys.executable, "-P", "-m", "uvicorn", "kazma_ui.app:create_app", "--factory"]
+            args[0] = sys.executable
+            try:
+                from kazma_core.paths import data_dir
+                log_path = data_dir() / "restart.log"
+            except OSError:
+                # A restart must not fail on where its log goes. The temp
+                # dir is writable and is not a Kazma store.
+                import tempfile
+                log_path = Path(tempfile.gettempdir()) / "kazma-restart.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            kwargs = dict(
+                stdin=subprocess.DEVNULL,
+                stderr=subprocess.STDOUT,
+                cwd=os.getcwd(),
+                close_fds=True,
+            )
+            if os.name == "nt":
+                kwargs["creationflags"] = (
+                    subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                )
+            else:
+                kwargs["start_new_session"] = True
+            # The child keeps its own copy of the file; this process
+            # closes its own (it stayed open: SonarCloud review).
+            with open(log_path, "ab") as logf:
+                subprocess.Popen(args, stdout=logf, **kwargs)
+            return log_path
+
         _restart_in_flight = False
 
         @router.post("/api/settings/system/restart")
@@ -1504,73 +1549,38 @@ class SettingsRouterBuilder:
             import asyncio
             import os
             import signal
-            import subprocess
-            import sys
-            from pathlib import Path
 
             nonlocal _restart_in_flight
             if _restart_in_flight:
                 return {"status": "already", "detail": "Restart already in progress."}
 
+            _restart_in_flight = True
             # Under the guard, the guard restarts us: a graceful stop (every
             # shutdown hook runs) and the code on disk. Restarting ourselves
             # -- a detached copy, then a hard exit -- went behind its back:
             # it restarted its own child and killed the copy as a foreign
             # server on its port.
+            guard_step_ended = False
             try:
                 from kazma_core.observability.supervisor_watch import request_guard_reload
 
-                if await asyncio.to_thread(request_guard_reload, "Settings: restart server"):
-                    _restart_in_flight = True
-                    return {"status": "ok", "detail": "Server restarting…", "via": "guard"}
+                guard_took_it = await asyncio.to_thread(request_guard_reload, "Settings: restart server")
+                guard_step_ended = True
             except OSError:  # the request file could not be written: restart ourselves
+                guard_took_it = False
+                guard_step_ended = True
                 logger.warning("[Settings] could not ask the guard to reload", exc_info=True)
+            finally:
+                if not guard_step_ended:
+                    # Any other failure ends this request: a later restart
+                    # must be tried again, not answered "already in progress".
+                    _restart_in_flight = False
+            if guard_took_it:
+                return {"status": "ok", "detail": "Server restarting…", "via": "guard"}
 
             try:
-                # Reconstruct the original launch command (works for both
-                # `uvicorn` CLI and `python -m uvicorn` invocations, on all
-                # platforms — preserves --host/--port which /proc/self/cmdline
-                # cannot provide on Windows).
-                args: list[str] = []
-                try:
-                    import psutil
-
-                    args = list(psutil.Process().cmdline())
-                except Exception:
-                    args = []
-                if not args:
-                    args = [sys.executable, "-P", "-m", "uvicorn", "kazma_ui.app:create_app", "--factory"]
-                args[0] = sys.executable
-
-                try:
-                    from kazma_core.paths import data_dir
-
-                    log_path = data_dir() / "restart.log"
-                except OSError:
-                    # A restart must not fail on where its log goes. The temp
-                    # dir is writable and is not a Kazma store.
-                    import tempfile
-
-                    log_path = Path(tempfile.gettempdir()) / "kazma-restart.log"
-                log_path.parent.mkdir(parents=True, exist_ok=True)
-                kwargs = dict(
-                    stdin=subprocess.DEVNULL,
-                    stderr=subprocess.STDOUT,
-                    cwd=os.getcwd(),
-                    close_fds=True,
-                )
-                if os.name == "nt":
-                    kwargs["creationflags"] = (
-                        subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-                    )
-                else:
-                    kwargs["start_new_session"] = True
-                # The child keeps its own copy of the file; this process
-                # closes its own (it stayed open: SonarCloud review).
-                with open(log_path, "ab") as logf:
-                    subprocess.Popen(args, stdout=logf, **kwargs)
-                _restart_in_flight = True
-                logger.info("[Settings] restart requested — relaunching %s", args)
+                log_path = await asyncio.to_thread(_launch_replacement)
+                logger.info("[Settings] restart requested — replacement launched")
 
                 loop = asyncio.get_running_loop()
 
@@ -1593,6 +1603,7 @@ class SettingsRouterBuilder:
                 loop.call_later(25.0, _hard_exit)
                 return {"status": "ok", "detail": "Server restarting…", "log": str(log_path)}
             except Exception as exc:  # noqa: BLE001
+                _restart_in_flight = False
                 # AUD-102: a server fault; the exception text (paths, the
                 # command line) stays in the log under the reference.
                 return {"status": "error", "detail": f"Restart failed: {safe_error(exc)}"}
