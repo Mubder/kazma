@@ -1094,8 +1094,8 @@ class TaskLedgerStore:
             finally:
                 conn.close()
 
-    def active_for(self, thread_id: str, tenant_id: str | None = None) -> TaskLedger | None:
-        """The ACTIVE ledger for a thread, or None. Never raises.
+    def active_for(self, thread_id: str, tenant_id: str | None = None, *, strict: bool = False) -> TaskLedger | None:
+        """The ACTIVE ledger for a thread, or None. Strict reads surface store errors.
 
         A plan is kept by thread and follows its chat's space (Spaces S1-08):
         a thread of another space reads as having no plan."""
@@ -1114,6 +1114,8 @@ class TaskLedgerStore:
             finally:
                 conn.close()
         except Exception:
+            if strict:
+                raise
             logger.debug("[task-ledger] read failed", exc_info=True)
             return None
 
@@ -1266,6 +1268,10 @@ def steered_ack_text(user_text: str) -> str:
     return "Added to the running task."
 
 
+class SteerNotTaken(Exception):
+    """An explicit steer cannot fall back to a queue this task never reads."""
+
+
 class TaskOfAnotherPerson(Exception):
     """A person's message reached a chat whose task -- running, or waiting on
     its person's answer -- is someone else's (2026-12). It neither steers the
@@ -1311,7 +1317,7 @@ def another_persons_task(led: TaskLedger, caller: str | None = None) -> str:
     return whose if whose and whose != person else ""
 
 
-def steer_running_task(thread_id: str, text: str, *, caller: str | None = None) -> bool:
+def steer_running_task(thread_id: str, text: str, *, caller: str | None = None, explicit: bool = False) -> bool:
     """Append *text* to a running task's durable ``steer_inbox`` instead of
     cancelling the turn (Spec section 7, second bullet). Blocking; call off
     the event loop. Returns True when steered, False otherwise.
@@ -1343,16 +1349,32 @@ def steer_running_task(thread_id: str, text: str, *, caller: str | None = None) 
     msg = str(text or "").strip()
     if not tid or not msg:
         return False
-    store = get_ledger_store()
-    led = store.active_for(tid)
+    try:
+        store = get_ledger_store()
+        led = store.active_for(tid, strict=True) if explicit else store.active_for(tid)
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        if not explicit:
+            raise
+        logger.warning("[task-ledger] steer destination unavailable", exc_info=True)
+        raise SteerNotTaken from exc
     if led is None or not led.task_id or led.task_state not in ("running", "waiting"):
         return False
     other = another_persons_task(led, caller)
     if other:
         raise TaskOfAnotherPerson(other)
     if led.task_state != "running" or not task_is_driven(tid):
-        return False
-    return store.append_steer(tid, led.task_id, msg)
+        taken = False
+    else:
+        try:
+            taken = store.append_steer(tid, led.task_id, msg)
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            if not explicit:
+                raise
+            logger.warning("[task-ledger] steer could not be saved", exc_info=True)
+            raise SteerNotTaken from exc
+    if explicit and not taken:
+        raise SteerNotTaken
+    return taken
 
 
 def _default_path() -> Path:
