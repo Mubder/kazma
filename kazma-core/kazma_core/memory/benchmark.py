@@ -2165,7 +2165,9 @@ def speakers_history_gaps(cases: dict[str, Any]) -> list[str]:
     set's own version. Without it a rebaseline measures the old questions on
     the new cases -- :func:`speakers_as_of` has nothing to take out (the
     stage 2 re-review's Low)."""
-    version = int(cases.get("version") or 1)
+    version = cases.get("version", 1)
+    if not isinstance(version, int) or isinstance(version, bool) or not 1 <= version <= _SEALED_VERSION_SPAN:
+        return ["speakers version out of range"]
     added = cases.get("added") or {}
     out = [f"speakers v{v} records nothing it added (added['{v}'])" for v in range(2, version + 1)
            if str(v) not in added]

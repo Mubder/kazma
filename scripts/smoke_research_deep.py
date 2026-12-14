@@ -33,6 +33,7 @@ def main() -> None:
     nudge = should_nudge_more_sources(
         [{"role": "user", "content": "deep research on fusion"}],
         ["web_search"],
+        research_on=True,
     )
     assert nudge
     papers = list_research_papers(limit=5)

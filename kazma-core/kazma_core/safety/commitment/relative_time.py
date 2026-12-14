@@ -860,19 +860,27 @@ def detect_conflicts(
     memory_beliefs: list[dict[str, Any]],
     *,
     matched_event_predicate: str | None = None,
+    lead: timedelta = timedelta(0),
 ) -> list[dict[str, Any]]:
-    """Return conflicts between a proposed fire_at and known beliefs.
+    """Report differing dates for the named event, never unrelated dates.
 
-    A conflict arises when the resolution would *imply* an event date that
-    contradicts a stored functional belief — i.e. the user/model is trying to
-    anchor to an event whose stored date differs from what the math implies.
-    This resolver flags it; it never silently overwrites (plan §3.6).
+    Add the reminder lead back before comparing. A from-now reminder
+    without a subject makes no claim about a stored event.
     """
-    conflicts: list[dict[str, Any]] = []
-    if proposed_fire_at is None or not memory_beliefs:
-        return conflicts
-    # (Future: cross-check fire_at against existing cron jobs for double-booking.
-    # Out of scope for the candidate — the corpus measures date-conflict class.)
+    if proposed_fire_at is None or not matched_event_predicate:
+        return []
+    implied = _to_utc(proposed_fire_at + lead).date()
+    conflicts = []
+    for belief in memory_beliefs:
+        if str(belief.get("predicate") or "").strip().lower() != matched_event_predicate:
+            continue
+        known = parse_belief_date(str(belief.get("object") or ""))
+        if known is not None and known.date() != implied:
+            conflicts.append({
+                "predicate": matched_event_predicate,
+                "implied_date": implied.isoformat(),
+                "stored_date": known.date().isoformat(),
+            })
     return conflicts
 
 
@@ -969,7 +977,7 @@ def resolve_remind(
     Decision logic (plan §3.7, §3.4):
 
     - **before <event>** + memory has event date → anchor to event,
-      fire_at = event_at − lead. **allow** (no overwrite).
+      fire_at = event_at − lead. **clarify** on conflicting dates, otherwise **allow**.
     - **relative from now**, no event mention, no relevant nearby event →
       fire_at = request_at + lead. **allow**.
     - **relative from now**, no event mention, BUT a memory event falls within
@@ -983,9 +991,8 @@ def resolve_remind(
     memory_beliefs = memory_beliefs or []
     res = RemindResolution(anchor="none", overwrite_belief=False)
     res.time_expressions = parse_time_expressions(text, request_at=request_at, zone=zone)
-    res.matched_events = [p for p, _, _ in _match_events(text, memory_beliefs)]
-
     matched = _match_events(text, memory_beliefs)
+    res.matched_events = [p for p, _, _ in matched]
     before_cue = _has_before_cue(text)
     exprs = res.time_expressions
 
@@ -1014,11 +1021,17 @@ def resolve_remind(
             return res
         # direction before → event_at - lead
         fire_at = event_at - expr.lead
-        res.fire_at = fire_at
         res.anchor = pred
+        res.conflicts = detect_conflicts(
+            fire_at, memory_beliefs, matched_event_predicate=pred, lead=expr.lead,
+        )
+        if res.conflicts:
+            res.decision = "clarify"
+            res.reason = f"conflicting dates for {pred!r} in memory — ask which date to use"
+            return res
+        res.fire_at = fire_at
         res.decision = "allow"
         res.reason = f"anchored to memory {pred}={event_at.date()}; fire = event - {expr.lead}"
-        res.conflicts = detect_conflicts(fire_at, memory_beliefs, matched_event_predicate=pred)
         return res
 
     # Case 2: event mentioned + relative time but no before/after cue → ambiguous
@@ -1073,7 +1086,6 @@ def resolve_remind(
             res.anchor = "request_at"
             res.decision = "allow"
             res.reason = f"anchored to request_at; fire = request + {expr.lead}"
-            res.conflicts = detect_conflicts(fire_at, memory_beliefs)
             return res
         if expr.kind == "absolute" and expr.absolute is not None:
             res.fire_at = expr.absolute

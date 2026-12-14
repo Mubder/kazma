@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import importlib.util
 import logging
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +38,10 @@ class SkillLoadError(SkillError):
 # ─── Skill Loader ─────────────────────────────────────────────────────────
 
 
+# Module cache eviction and execution must stay serialized across loaders.
+_import_lock = threading.RLock()
+
+
 class SkillLoader:
     """Dynamically load and manage installed Kazma skills."""
 
@@ -62,10 +68,22 @@ class SkillLoader:
         4. Import the module, instantiate class if specified
         5. Return the instance or module
         """
+        return await asyncio.to_thread(self._load_skill, skill_name)
+
+    def _load_skill(self, skill_name: str, *, reload: bool = False) -> Any:
         skill_dir = self.skills_dir / skill_name
         if not skill_dir.is_dir():
             raise SkillNotFoundError(f"Skill directory not found: {skill_dir}")
 
+        with _import_lock:
+            if reload:
+                prefix = f"_kazma_skill_{skill_name}"
+                for key in tuple(sys.modules):
+                    if key == prefix or key.startswith(f"{prefix}_"):
+                        sys.modules.pop(key, None)
+            return self._import_skill(skill_dir, skill_name)
+
+    def _import_skill(self, skill_dir: Path, skill_name: str) -> Any:
         manifest_path = skill_dir / "skill_manifest.yaml"
         if not manifest_path.exists():
             raise SkillNotFoundError(f"Manifest not found for skill: {skill_name}")
@@ -89,9 +107,9 @@ class SkillLoader:
         entry_point = data.get("entry_point")
         if not entry_point:
             # No entry point — import the directory as a package-like module
-            return await self._import_skill_module(skill_dir, skill_name)
+            return self._import_skill_module(skill_dir, skill_name)
 
-        return await self._import_entry_point(skill_dir, entry_point, skill_name)
+        return self._import_entry_point(skill_dir, entry_point, skill_name)
 
     async def load_all(self) -> dict[str, Any]:
         """Scan skills directory and load every valid skill.
@@ -99,16 +117,8 @@ class SkillLoader:
         Returns ``{name: instance_or_module}`` for each skill that has a
         valid ``skill_manifest.yaml``.
         """
-        if not self.skills_dir.is_dir():
-            return {}
-
         loaded: dict[str, Any] = {}
-        for child in sorted(self.skills_dir.iterdir()):
-            if not child.is_dir():
-                continue
-            manifest_path = child / "skill_manifest.yaml"
-            if not manifest_path.exists():
-                continue
+        for child in await asyncio.to_thread(self._skill_dirs):
             try:
                 instance = await self.load_skill(child.name)
                 loaded[child.name] = instance
@@ -119,30 +129,22 @@ class SkillLoader:
 
     async def reload(self, skill_name: str) -> Any:
         """Hot-reload a skill: evict cached modules, then re-import."""
-        skill_dir = self.skills_dir / skill_name
-        if not skill_dir.is_dir():
-            raise SkillNotFoundError(f"Skill directory not found: {skill_dir}")
+        return await asyncio.to_thread(self._load_skill, skill_name, reload=True)
 
-        # Evict all cached modules for this skill
-        prefix = f"_kazma_skill_{skill_name}"
-        to_remove = [key for key in sys.modules if key == prefix or key.startswith(f"{prefix}_")]
-        for key in to_remove:
-            del sys.modules[key]
-
-        return await self.load_skill(skill_name)
+    def _skill_dirs(self) -> list[Path]:
+        if not self.skills_dir.is_dir():
+            return []
+        return [child for child in sorted(self.skills_dir.iterdir())
+                if child.is_dir() and (child / "skill_manifest.yaml").exists()]
 
     async def list_available(self) -> list[str]:
         """Return names of skill directories that contain a valid manifest."""
-        if not self.skills_dir.is_dir():
-            return []
+        return await asyncio.to_thread(self._list_available)
 
+    def _list_available(self) -> list[str]:
         available: list[str] = []
-        for child in sorted(self.skills_dir.iterdir()):
-            if not child.is_dir():
-                continue
+        for child in self._skill_dirs():
             manifest_path = child / "skill_manifest.yaml"
-            if not manifest_path.exists():
-                continue
             # Quick validation: check YAML is parseable and has required fields
             try:
                 with open(manifest_path) as f:
@@ -160,7 +162,7 @@ class SkillLoader:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    async def _import_entry_point(self, skill_dir: Path, entry_point: str, skill_name: str) -> Any:
+    def _import_entry_point(self, skill_dir: Path, entry_point: str, skill_name: str) -> Any:
         """Import a skill via its entry_point spec (e.g. 'my_skill.main:MySkill').
 
         The entry point format is ``module_path:ClassName``.  If no colon
@@ -180,18 +182,18 @@ class SkillLoader:
 
         # Unique module name to avoid cache collisions across skills
         unique_name = f"_kazma_skill_{skill_name}_{module_path.replace('.', '_')}"
-        return await self._load_module_from_file(module_file, unique_name, skill_name, class_name)
+        return self._load_module_from_file(module_file, unique_name, skill_name, class_name)
 
-    async def _import_skill_module(self, skill_dir: Path, skill_name: str) -> Any:
+    def _import_skill_module(self, skill_dir: Path, skill_name: str) -> Any:
         """Import the skill directory as a module when no entry_point is set."""
         main_py = skill_dir / "main.py"
         if not main_py.exists():
             raise SkillLoadError(f"No entry_point and no main.py found for skill: {skill_name}")
 
         unique_name = f"_kazma_skill_{skill_name}_main"
-        return await self._load_module_from_file(main_py, unique_name, skill_name, class_name=None)
+        return self._load_module_from_file(main_py, unique_name, skill_name, class_name=None)
 
-    async def _load_module_from_file(
+    def _load_module_from_file(
         self,
         file_path: Path,
         unique_name: str,
@@ -242,10 +244,8 @@ class SkillLoader:
 
                     # ── HMAC signature: verify if present ───────────
                     if stored_sig:
-                        import asyncio
-
                         # unified via config_store: a settings read (audit 2026-10-26 AUD-111)
-                        secret = await asyncio.to_thread(get_kazma_secret)
+                        secret = get_kazma_secret()
                         if not secret:
                             raise SkillLoadError(
                                 f"Skill {skill_name} has a signature but KAZMA_SECRET "

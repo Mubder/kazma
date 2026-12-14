@@ -110,3 +110,25 @@ def test_remind_without_resolution_inputs_is_audit_only(ops_db):
     assert d.decision == "allow"
     assert d.rewritten_args is None
     assert d.commitment_id is None
+
+
+@pytest.mark.parametrize("text", [
+    "remind me 2 days before the copilot reset",
+    "ذكرني قبل يومين من إعادة تعيين copilot",
+])
+@pytest.mark.parametrize("timing", ["in 45 days", "2026-09-01T00:00:00+00:00"])
+def test_timing_cannot_replace_conflicting_event_dates(ops_db, text, timing):
+    beliefs = [*COPILOT, dict(COPILOT[0], object="2026-09-10")]
+    decision = authorize_effect(
+        "schedule_task", {"timing": timing}, user_text=text,
+        request_at=REQUEST_AT, memory_beliefs=beliefs,
+    )
+    assert decision.decision == "deny"
+    assert "conflicting dates" in decision.reason
+    assert decision.rewritten_args is None
+    draft = get_commitment(decision.commitment_id)
+    assert draft.conflicts == [{
+        "predicate": "copilot_next_reset",
+        "implied_date": "2026-09-01",
+        "stored_date": "2026-09-10",
+    }]
