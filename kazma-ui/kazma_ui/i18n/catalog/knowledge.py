@@ -482,7 +482,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "knowledge.err.kb_library_limit": {
         "en": "Kazma holds as many libraries as it can. Delete a library you no longer need to add another.",
-        "ar": "بلغ كازما الحد الأقصى لعدد المكتبات. احذف مكتبة لم تعد تحتاجها لتضيف أخرى.",
+        "ar": "بلغ كاظمه الحد الأقصى لعدد المكتبات. احذف مكتبة لم تعد تحتاجها لتضيف أخرى.",
     },
     "knowledge.err.kb_space_library_limit": {
         "en": "This space holds as many libraries as its limit allows ({limit}). Delete a library it "

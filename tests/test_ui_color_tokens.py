@@ -300,7 +300,6 @@ RUNTIME_PROPERTIES = {
     "--col-ide-chat": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
     "--col-shell-sidebar": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
     "--col-chat-details": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
-    "--col-chat-sessions": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
     "--col-settings-nav": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
     "--col-settings-providers": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
     "--accent-chosen-dark": "kazma-ui/kazma_ui/accent_colors.py",

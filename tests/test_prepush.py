@@ -163,6 +163,17 @@ def test_the_change_is_the_commits_the_working_tree_and_what_git_does_not_track(
 
 
 def test_the_container_gets_the_tree_as_it_is_with_its_history_and_nothing_ignored(tmp_path, monkeypatch):
+    # A bundle fetch writes .git/objects/pack/pack-<40 hex>.pack. Exercise
+    # the long checkout used by Windows workers, including its index-pack
+    # child, without changing the user's or the checkout's git config.
+    if sys.platform == "win32":
+        count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+        monkeypatch.setenv("GIT_CONFIG_COUNT", str(count + 1))
+        monkeypatch.setenv(f"GIT_CONFIG_KEY_{count}", "core.longpaths")
+        monkeypatch.setenv(f"GIT_CONFIG_VALUE_{count}", "true")
+        if len(str(tmp_path)) < 194:
+            tmp_path = tmp_path / ("x" * (194 - len(str(tmp_path))))
+            tmp_path.mkdir()
     repo = _repo(tmp_path)
     monkeypatch.setattr(prepush, "REPO", repo)
     before = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, check=True).stdout

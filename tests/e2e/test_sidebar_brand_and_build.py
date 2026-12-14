@@ -7,6 +7,7 @@ link, keyboard order and pointer feedback, in English and Arabic.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -84,6 +85,7 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
                 title.wait_for()
                 toggle.click()
                 title.wait_for(state="hidden")
+                pg.locator(".sidebar-header .logo-version").wait_for(state="hidden")
                 folded = ".sidebar.collapsed .sidebar-header img.logo-img"
                 pg.locator(f"{folded}:visible").wait_for()
                 assert _visible_marks(pg, folded) == logo
@@ -102,6 +104,23 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
                 toggle.press("Enter")
                 title.wait_for()
                 assert _visible_marks(pg, ".sidebar-header img.logo-img") == logo
+
+            # The release is always in view: beside the name, on its row, at its
+            # end (left of it in Arabic), inside the sidebar.
+            version = pg.locator(".sidebar-header .logo-version")
+            assert version.is_visible()
+            assert re.fullmatch(r"\d+\.\d+\.\d+\S*", version.inner_text().strip()), version.inner_text()
+            assert re.search(r"[0-9a-f]{7,}", version.get_attribute("title") or ""), version.get_attribute("title")
+            name_box = pg.locator(".sidebar-header .logo-text").bounding_box()
+            tag_box = version.bounding_box()
+            side_box = pg.locator("aside.sidebar").bounding_box()
+            middle = lambda b: b["y"] + b["height"] / 2  # noqa: E731
+            assert abs(middle(name_box) - middle(tag_box)) < name_box["height"] / 2, (name_box, tag_box)
+            if lang == "ar":
+                assert tag_box["x"] + tag_box["width"] <= name_box["x"] + 1, (name_box, tag_box)
+            else:
+                assert tag_box["x"] >= name_box["x"] + name_box["width"] - 1, (name_box, tag_box)
+            assert side_box["x"] <= tag_box["x"] and tag_box["x"] + tag_box["width"] <= side_box["x"] + side_box["width"]
 
             # The card names the release and the build, and when it started.
             pg.locator(".user-menu-btn").click()

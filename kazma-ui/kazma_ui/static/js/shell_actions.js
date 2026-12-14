@@ -7,8 +7,15 @@
     const items = menu => [...menu.querySelectorAll('[role="menuitem"],[role="menuitemradio"]')]
         .filter(item => !item.disabled && item.getClientRects().length);
 
+    // A menu opened from a full-width sidebar control (the space switcher,
+    // the account button) takes that control's width, so it lines up with
+    // the column; the folded sidebar's icons keep the menu's own width.
+    const MATCH_MIN = 160;
+
     function place(button, menu) {
         const b = button.getBoundingClientRect();
+        const match = button.closest('.sidebar') && b.width >= MATCH_MIN;
+        menu.style.width = match ? b.width + 'px' : '';
         const above = b.top > innerHeight / 2;
         menu.style.maxHeight = Math.max(44, (above ? b.top : innerHeight - b.bottom) - 18) + 'px';
         menu.style.top = (above ? b.top - menu.offsetHeight - 6 : b.bottom + 6) + 'px';

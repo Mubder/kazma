@@ -61,6 +61,7 @@ import unicodedata
 
 from kazma_core.memory.arabic_facts import first_person_words
 from kazma_core.memory.arabic_verbs import saying_forms, thinking_forms
+from kazma_core.product_knowledge import FOLDED_NAME_INPUTS
 
 __all__ = ["holds_file_stub", "is_plain", "last_words", "message_words", "own_words"]
 
@@ -235,7 +236,7 @@ _WRITTEN_THINGS_AR = frozenset({"رساله", "الرساله", "ايميل", "�
 _TEXT_WORK_AR = frozenset({"ترجمه", "تلخيص", "تدقيق", "صياغه"})
 _POLITE_AR = frozenset({"ممكن", "لو", "سمحت", "رجاء", "رجاءا", "من", "فضلك", "يا", "ريت", "تكفى",
                         "تكفي", "ابيك", "ابغاك", "ودي", "هلا", "مرحبا", "طيب", "اوكي", "الحين",
-                        "كازما", "اريد", "اريدك", "نريد", "ان"})
+                        *FOLDED_NAME_INPUTS, "اريد", "اريدك", "نريد", "ان"})
 #: Never "كتبت": it is "I wrote" and "she wrote" alike, and what follows
 #: "كتبت:" is a written text either way, never a statement of self.
 _I_AR = frozenset({"انا", "احنا", "نحن", "قلت", "قلنا"})
@@ -384,7 +385,7 @@ _OWN_LABELS = frozenset({
 #: Lead-in words before a question's first word ("Hey Kazma, how do I ...").
 _LEAD_INS_EN = frozenset({"hey", "hi", "hello", "ok", "okay", "so", "and", "but", "also", "kazma", "please",
                           "pls", "um", "well", "btw", "oh", "yo", "then"})
-_LEAD_INS_AR = frozenset({"يا", "كازما", "هلا", "مرحبا", "طيب", "اوكي", "بس", "يعني"})
+_LEAD_INS_AR = frozenset({"يا", *FOLDED_NAME_INPUTS, "هلا", "مرحبا", "طيب", "اوكي", "بس", "يعني"})
 #: An address in a message: its ":" and "?" are no head's end.
 _URL_RE = re.compile(r"https?://[^\s<>\"]{1,2000}+")
 #: An instruction whose text is an address ("Summarize https://x.y and my

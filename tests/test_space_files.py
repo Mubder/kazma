@@ -370,6 +370,9 @@ def test_python_exec_in_a_container_sees_its_own_folder_only(matrix, enforced) -
             # The sandbox blocks the snippet's own ``os``/``pathlib`` imports;
             # ``glob`` and ``open`` are what a person's code has.
             return await code_exec.python_exec(
+                # Fail loudly on a missing or unreadable bind instead of
+                # silently turning every OSError into an empty successful run.
+                "print(open('/workspace/note.md').read())\n"
                 "import glob\n"
                 "for path in sorted(glob.glob('/workspace/**', recursive=True)):\n"
                 "    try:\n"
@@ -387,6 +390,7 @@ def test_python_exec_in_a_container_sees_its_own_folder_only(matrix, enforced) -
                "failed to connect to the docker api", "cannot connect to the docker daemon")
     if any(word in shown.lower() for word in missing) and "a-only-word" not in shown:
         pytest.skip(f"no engine with the sandbox image answers here: {shown[:200]}")
+    assert "[Exit code: 0]" in shown, shown
     assert "a-only-word" in shown, shown
     assert "b-only-word" not in shown, shown
 

@@ -54,6 +54,15 @@ def _menu(pg, trigger, selector):
     menu = pg.locator(selector)
     menu.wait_for(state="visible")
     assert menu.get_attribute("role") == "menu"
+    # A menu opened from the sidebar lines up with its control, edge to edge,
+    # and stays inside the column (it was a fixed 304 px past the edge).
+    fit = menu.evaluate("""(m, opener) => {
+        const b = document.querySelector(opener).getBoundingClientRect(), r = m.getBoundingClientRect(),
+              side = document.querySelector('.sidebar').getBoundingClientRect();
+        return {left: r.left - b.left, right: r.right - b.right,
+                inside: r.left >= side.left - .5 && r.right <= side.right + .5};
+    }""", trigger)
+    assert abs(fit["left"]) <= 1 and abs(fit["right"]) <= 1 and fit["inside"], (selector, fit)
     items = menu.locator('[role="menuitem"], [role="menuitemradio"]')
     expect(items.first).to_be_focused()
     pg.keyboard.press("ArrowDown")

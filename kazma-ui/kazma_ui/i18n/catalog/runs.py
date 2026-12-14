@@ -30,7 +30,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "runs.reason": {"en": "Reason: {detail}", "ar": "السبب: {detail}"},
     "runs.effects_unknown": {
         "en": "Its effects outside Kazma are unknown: check them before you retry.",
-        "ar": "آثاره خارج كازما غير معروفة: تحقّق منها قبل إعادة المحاولة.",
+        "ar": "آثاره خارج كاظمه غير معروفة: تحقّق منها قبل إعادة المحاولة.",
     },
     "runs.decided": {"en": "{action}: {outcome}", "ar": "{action}: {outcome}"},
     "runs.outcome_resolved": {"en": "Settled by itself: {reason}", "ar": "انتهى من تلقاء نفسه: {reason}"},
@@ -38,9 +38,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "runs.outcome_expired": {"en": "Expired unanswered", "ar": "انتهت مدته دون رد"},
     "runs.outcome_interrupted": {
         "en": "Kazma stopped while the action ran; check the run before acting again.",
-        "ar": "توقف كازما أثناء تنفيذ الإجراء؛ تحقّق من العمل قبل أن تتخذ إجراءً آخر.",
+        "ar": "توقف كاظمه أثناء تنفيذ الإجراء؛ تحقّق من العمل قبل أن تتخذ إجراءً آخر.",
     },
-    "runs.automatic": {"en": "Kazma's automatic first step", "ar": "الخطوة الأولى التلقائية من كازما"},
+    "runs.automatic": {"en": "Kazma's automatic first step", "ar": "الخطوة الأولى التلقائية من كاظمه"},
     # What a run judged dead is, for a kind that says it its own way
     # (kazma_core/runs/kinds.py ``dead_key``, kazma_core/runs/text.state_word).
     "runs.dead.chat_task": {
@@ -99,11 +99,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "runs.message_uncertain": {"en": "The message may not have arrived", "ar": "ربما لم تصل الرسالة"},
     "runs.message_announced": {
         "en": "No message: another Kazma notice already reports this",
-        "ar": "بلا رسالة: يُبلغك به تنبيه آخر من كازما",
+        "ar": "بلا رسالة: يُبلغك به تنبيه آخر من كاظمه",
     },
     "runs.message_before_start": {
         "en": "No message: it ended before Kazma started watching",
-        "ar": "بلا رسالة: انتهى قبل أن يبدأ كازما المراقبة",
+        "ar": "بلا رسالة: انتهى قبل أن يبدأ كاظمه المراقبة",
     },
     "runs.message_kept_in_space": {
         "en": "No message: it stays in its space",
@@ -117,12 +117,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "runs.runbooks_hint": {
         "en": "Each one is off until you switch it on. Kazma takes at most one such step per piece of "
               "work a day, never on work whose effects are unknown, and then tells you what it did.",
-        "ar": "كل منها متوقف حتى تشغّله. يتخذ كازما خطوة واحدة على الأكثر لكل عمل في اليوم، ولا يتخذها "
+        "ar": "كل منها متوقف حتى تشغّله. يتخذ كاظمه خطوة واحدة على الأكثر لكل عمل في اليوم، ولا يتخذها "
               "أبدًا على عمل آثاره غير معروفة، ثم يخبرك بما فعل.",
     },
     "runs.runbook.swarm_task.failed": {
         "en": "Retry a failed swarm task that changed nothing outside Kazma",
-        "ar": "أعد محاولة مهمة سرب فاشلة لم تغيّر شيئًا خارج كازما",
+        "ar": "أعد محاولة مهمة سرب فاشلة لم تغيّر شيئًا خارج كاظمه",
     },
     "runs.runbook.document_job.failed": {
         "en": "Retry a document job that ran out of attempts",

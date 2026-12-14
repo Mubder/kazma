@@ -57,7 +57,7 @@ _ACTION = {
     "retry_checked": ("Retry (I checked its effects)", "إعادة المحاولة (تحقّقت من آثاره)"),
     "close": ("Close the turn", "إغلاق الدورة"), "dismiss": ("Dismiss", "تجاهل"),
     "continue": ("Continue", "متابعة"),
-    "diagnose": ("Ask Kazma to diagnose", "اطلب من كازما التشخيص"),
+    "diagnose": ("Ask Kazma to diagnose", "اطلب من كاظمه التشخيص"),
 }
 
 
