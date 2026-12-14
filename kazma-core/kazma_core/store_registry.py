@@ -687,6 +687,8 @@ _MEMORY_STATE_CONTENT: dict[str, tuple[str, ...]] = {
     "memory_profile": ("about",),
     "memory_member_profile": ("about",),
     "memory_changes": ("subject", "predicate", "old_value", "new_value"),
+    # The tidy-up's proposals: the things they name and the model's reason.
+    "memory_tidy_proposals": ("entity_id", "target", "reason"),
     "memory_summaries": ("title", "summary_text", "metadata_json"),
     "graph_associations": ("group_root", "member", "label", "metadata_json"),
     "procedural_dags": (

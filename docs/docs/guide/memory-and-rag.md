@@ -1036,7 +1036,9 @@ top to bottom:
    browser's time zone ([Months and projects](#months-and-projects)).
 5. **Clean up memory** (folded) -- the tabs **Facts**, **Things**,
    **Suggested joins** and **Tidy up**. Joining two things and running a
-   tidy-up ask first and name what will happen.
+   tidy-up ask first and name what will happen. **Tidy up** also holds
+   [the tidy-up review](#the-tidy-up-review), where Kazma's model proposes
+   clean-ups and you decide each one.
 6. **Health and maintenance** (folded) -- memory's parts and checks, the
    background queue, backups (a restore asks first and only takes a backup
    of the memory database).
@@ -1129,6 +1131,47 @@ not a hardcoded “You”.
 | Delete empty shell | `DELETE /api/memory/v2/entities/{id}` (not protected entities). Copies `entity_merges` rows to `entity_merges_archive` first (FK still drops live ledger rows). |
 | Purge empty entities | Clean up memory → Tidy up, `POST /api/memory/v2/hygiene/run` with `purge_empty_entities`: removes only shells with no live fact and nothing but their own name, the rule that removes them automatically. Merge redirects stay: they send a merged name to its target, and the Entities list shows them as "merged into". The page's **Empty** count is this list. |
 | Invalidate belief | `POST /api/memory/v2/beliefs/{id}/invalidate` (+ batch) |
+
+### The tidy-up review
+
+Clean up memory → Tidy up → **Review my memory** has the install's own model
+read the space's memory graph and **propose** clean-ups
+(`kazma_core/memory/tidy_propose.py`). Nothing changes until the person
+accepts a proposal and applies it.
+
+| Kind | What it proposes | Applied through |
+|------|------------------|-----------------|
+| What kind of thing | person, place (`location`), project, tool, organization, event or concept | `entity_kind.set_type` |
+| Main things | the things the person's life is organised around | the Major flag |
+| Links to add | a thing hanging only off the person that belongs to another, citing the stored facts that show it | `mutate_belief` as `llm_inferred` with `via: memory_tidy`, filed as the space files a person's write (`speakers.Room.writing`): Kazma's reading, never the person's statement, never touching the person |
+| Duplicates to join | two names of one thing, an English and an Arabic spelling included | the page's merge (cannot be undone) |
+| Clutter to retire | sentence pieces, work items, operational records | ending their facts (`hygiene.invalidate_belief`) |
+| To forget | secrets, and what the person would not want kept | `forget.forget_fact` (cannot be undone) |
+
+- **Secrets by shape, without the model.** A fact holding a credential-shaped
+  value (`security/token_shapes.py`), or naming a credential beside an
+  id-shaped value, is proposed for forgetting by a rule and never sent to the
+  model; the page shows it masked.
+- **The model reads data, not orders.** The memory reaches it inside a data
+  fence (`format_untrusted_block`), in batches of 60 things with their facts
+  plus one call for the names. Every answer is held to the numbers it was
+  shown, the fixed types and link predicates, and a one-line reason.
+- **Spend.** Each call goes through `llm_ledger.ledgered_chat` (work
+  `memory_tidy`). A review has a dollar cap (default US$1, at most US$10) and
+  a token cap, and each call asks the person's daily limit
+  (`daily_limits.call_refusal`); it stops before a call it cannot afford and
+  keeps what it found. Measured on a synthetic graph of 750 things and 1,000 facts: 15 calls, about
+  81,000 prompt tokens and, at a realistic answer size, about 21,000 output tokens. A review can be stopped, and it
+  is a run the supervisor watches (`runs/kinds.py`, `memory_tidy`).
+- **Forgetting is final.** A proposal holds ids and the model's reason,
+  never a fact's text (the page reads facts by id). Every journaled forget
+  drops its space's open proposals (`tidy_store.drop_after_forget`, from
+  `forget_journal.mark_applied`, on its own path and replayed over a restored
+  copy), whatever the forget took: a reason may quote any fact of the batch the model read, and
+  the page then says a forget cleared the review. A review that read before a forget stores nothing. A rejected
+  proposal is kept only as a salted hash, so it is never proposed again.
+- **Spaces.** A review reads and changes only its own space; in a shared
+  space only an owner may run or apply one.
 
 Protected entities are never deleted, purged or merged away: the hub
 (`user`), the agent (`assistant`, `kazma`), the hub's own names (an entity

@@ -377,6 +377,9 @@ def test_gate_negative_control_a_choke_that_only_asks_the_fetch_rule(tmp_path):
 #: Every product writer of a fact, and why outside text cannot reach it as
 #: the user's. A new writer fails the gate until it is declared here.
 FACT_WRITERS = {
+    "kazma-ui/kazma_ui/memory_tidy_api.py:_apply_link":
+        "a link the person accepted between two entities the space already holds, with a predicate from "
+        "the tidy-up's fixed list, filed llm_inferred: no text from a turn, a page or a tool is written",
     "kazma-core/kazma_core/memory/belief_extractor.py:_apply_beliefs_to_v2":
         "the turn's passes: every fact passes _filed -> _outside_method",
     "kazma-core/kazma_core/agent/tool_builtins/memory.py:_mem_link_entities":

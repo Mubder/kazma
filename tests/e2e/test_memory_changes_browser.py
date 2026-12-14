@@ -291,3 +291,14 @@ def test_the_user_confirms_an_ending_and_undoes_it(harness: Harness, lang: str) 
         assert "هل انتهت هذه؟" in out["pending"]
         assert out["confirm_label"] == "نعم، انتهت"
         assert "انتهت حسب كلامك" in out["ended"] and "لم تعد:" in out["ended"]
+
+
+# The memory tidy-up's review, the page's other card where the person decides
+# what Kazma proposes: its cases and helpers are in their own module, run here
+# with this file's browser job.
+from tests.e2e._memory_tidy_browser_cases import (  # noqa: E402,F401
+    test_a_forget_clears_the_review_and_the_page_says_why,
+    test_review_my_memory_runs_against_the_scripted_model,
+    test_the_person_reviews_accepts_rejects_and_applies,
+    tidy_harness,
+)

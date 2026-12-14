@@ -96,6 +96,9 @@ BOUNDS: dict[str, CallBound] = {
     "swarm_lessons": CallBound("swarm_lessons", None),
     # The V1 backfill (``memory/backfill_v2``).
     "backfill": CallBound("backfill", BACKGROUND_S),
+    # The memory tidy-up's proposals (``memory/tidy_propose``): a run the
+    # person started and does not wait on call by call.
+    "memory_tidy": CallBound("memory_tidy", BACKGROUND_S),
 }
 
 
