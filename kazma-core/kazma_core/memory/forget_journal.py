@@ -471,9 +471,17 @@ def keep_later_forgets(installed: str | Path, current: str | Path) -> int:
 
 def mark_applied(conn: sqlite3.Connection, seq: int | None) -> None:
     """Record in the memory database that it holds *seq*'s effect (the
-    caller commits)."""
+    caller commits).
+
+    Every journaled forget passes here, on its own path and replayed over a
+    restored older copy: the forgetting space's open tidy-up proposals go in
+    the same transaction (``tidy_store.drop_after_forget``) -- the model
+    wrote their reasons from the memory as it was before the forget."""
     if seq is None:
         return
+    from kazma_core.memory.tidy_store import drop_after_forget
+
+    drop_after_forget(conn, seq)
     conn.execute("INSERT OR IGNORE INTO memory_forget_applied (seq, applied_at) VALUES (?, ?)",
                  (int(seq), time.time()))
 

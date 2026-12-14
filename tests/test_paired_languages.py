@@ -871,6 +871,14 @@ def _migrated_fact(text: str) -> str | None:
     return found[0] if found else None
 
 
+def _tidy_sensitive(text: str) -> bool:
+    """Whether the tidy-up treats a fact saying *text* as a secret
+    (``tidy_graph.is_sensitive``: a credential named beside an id)."""
+    from kazma_core.memory.tidy_graph import Fact, is_sensitive
+
+    return is_sensitive(Fact("b1", "telegram_bot", "kept", text, "user_stated"))
+
+
 def _assistant_prose(text: str) -> bool:
     from kazma_core.memory.hygiene import is_blocked_belief_triple
 
@@ -878,6 +886,10 @@ def _assistant_prose(text: str) -> bool:
 
 
 PAIRS: list[Pair] = [
+    Pair("tidy_secret_named_beside_an_id", (M + "memory/tidy_graph.py",),
+         "its token is kept under app 48213377", "رمزه محفوظ تحت التطبيق 48213377", _tidy_sensitive, True),
+    Pair("tidy_no_secret_without_an_id", (M + "memory/tidy_graph.py",),
+         "its token is kept in the vault", "رمزه محفوظ في الخزنة", _tidy_sensitive, False),
     Pair("audit_only_review", (M + "agent/turn_input.py",),
          "review only, don't change anything", "مراجعة فقط، لا تغيّر أي شيء",
          _locks_read_only, True),

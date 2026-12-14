@@ -3216,6 +3216,9 @@ def mount_memory_api(app: Any) -> None:
     """Include API router on the FastAPI app, and the recorder every memory
     mutation passes (``memory_actions``: the trail and the status codes)."""
     from kazma_ui.memory_actions import MemoryActionRecorder
+    from kazma_ui.memory_tidy_api import router as tidy_router
 
     app.include_router(router)
+    # The tidy-up's review (memory_tidy_api): under /api/memory, so recorded too.
+    app.include_router(tidy_router)
     app.add_middleware(MemoryActionRecorder)

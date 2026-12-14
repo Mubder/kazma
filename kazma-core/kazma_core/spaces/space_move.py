@@ -244,6 +244,10 @@ MOVE_RULES: dict[tuple[str, str], MoveRule] = {
     ("memory_state.db", "episode_passage_state"): _out("derived from the memories: rebuilt here by its sweep"),
     ("memory_state.db", "memory_change_seq"): _out("the install's change counter"),
     ("memory_state.db", "memory_sweep_cursors"): _out("the install's sweep cursors"),
+    ("memory_state.db", "memory_tidy_proposals"): _out("suggestions made from the old install's memory: a "
+                                                       "review here makes its own"),
+    ("memory_state.db", "memory_tidy_rejections"): _out("hashes salted by the old install's space"),
+    ("memory_ops.db", "memory_tidy_runs"): _out(_LEDGER),
     ("memory_ops.db", "memory_task_queue"): _out("the old install's queued memory work: turn reconcile "
                                                   "rebuilds what a missing turn needs here"),
     ("memory_ops.db", "memory_audit_log"): _out(_LEDGER),

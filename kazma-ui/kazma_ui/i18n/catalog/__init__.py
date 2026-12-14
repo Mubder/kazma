@@ -17,6 +17,7 @@ from kazma_ui.i18n.catalog import knowledge as _knowledge
 from kazma_ui.i18n.catalog import language as _language
 from kazma_ui.i18n.catalog import memory as _memory
 from kazma_ui.i18n.catalog import memory_page as _memory_page
+from kazma_ui.i18n.catalog import memory_tidy as _memory_tidy
 from kazma_ui.i18n.catalog import packages as _packages
 from kazma_ui.i18n.catalog import provider_setup as _provider_setup
 from kazma_ui.i18n.catalog import research as _research
@@ -56,6 +57,7 @@ CATALOG_MODULES = (
     _language,
     _memory,
     _memory_page,
+    _memory_tidy,
     _packages,
     _provider_setup,
     _research,
