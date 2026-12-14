@@ -321,3 +321,88 @@ def fact_kept_out(conn, tenant, session, turn):
     assert ("kazma-core/kazma_core/memory/forget.py", "fact_kept_out") not in EXEMPT
     assert _unnamed_takes(planted, "kazma-core/kazma_core/memory/forget.py") == [
         "kazma-core/kazma_core/memory/forget.py:fact_kept_out"]
+
+
+# An id in the INSERT alone does not show the writer asked before writing.
+_EPISODE_WRITE = re.compile(r"\b(?:INSERT(?:\s+OR\s+\w+)?|REPLACE)\s+INTO\s+episodes\b", re.I)
+
+
+def _unsafe_turn_paths(source: str, path: str) -> list[str]:
+    from tests.test_memory_forget import EPISODE_INSERTS, _LIVE_WRITERS
+
+    def name(call):
+        return getattr(call.func, "id", getattr(call.func, "attr", ""))
+
+    def reads(node, variable):
+        return any(isinstance(n, ast.Name) and n.id == variable for n in ast.walk(node))
+
+    bad = []
+    for fn, node, _ in _functions(source):
+        calls = [n for n in ast.walk(node) if isinstance(n, ast.Call)]
+        key = (path, fn)
+        # Synthetic seeders declared by test_file_turn_copy_writers. Keep
+        # these per function so a new writer in either script still fails.
+        synthetic = {("scripts/longmemeval_bench.py", "_seed_history"),
+                     ("scripts/memory_scale_speed.py", "build_store")}
+        if key not in synthetic and (key not in EPISODE_INSERTS or key in _LIVE_WRITERS):
+            checks = [c.lineno for c in calls if name(c) == "refuses_write"
+                      and any(k.arg == "turn_uid" for k in c.keywords)]
+            if key == ("kazma-core/kazma_core/memory/legacy_tables.py", "restore_legacy_episode_archive"):
+                checks.extend(c.lineno for c in calls if name(c) == "_forgotten")
+            for call in calls:
+                if name(call) in ("execute", "executemany", "executescript") and call.args and any(
+                        _EPISODE_WRITE.search(s) for s in _strings(call.args[0])):
+                    if not any(line < call.lineno for line in checks):
+                        bad.append(f"{fn}: unchecked insert")
+
+        for call in calls:
+            if name(call) == "update" and any(k.arg == "forgotten" for k in call.keywords):
+                # A turn forget already wrote the ledger. A phrase scrub
+                # must do that itself before discarding the queued text.
+                if key != ("kazma-core/kazma_core/memory/forget.py", "_scrub_queue") and not any(
+                        name(c) == "keep_turn_out" and c.lineno < call.lineno
+                        and any(k.arg == "turn_uid" for k in c.keywords) for c in calls):
+                    bad.append(f"{fn}: unchecked queue scrub")
+
+        for loop in ast.walk(node):
+            if not isinstance(loop, ast.For) or not isinstance(loop.iter, ast.Call) or name(loop.iter) != "stored_turns":
+                continue
+            if not isinstance(loop.target, ast.Tuple) or len(loop.target.elts) != 4:
+                bad.append(f"{fn}: no turn id")
+                continue
+            _, _, when, uid = loop.target.elts
+            # A test on the statement clock is allowed only on the no-id branch.
+            protected = set()
+            for branch in ast.walk(loop):
+                if isinstance(branch, ast.If) and isinstance(branch.test, ast.Name) and branch.test.id == uid.id:
+                    protected.update(n for item in branch.orelse for n in ast.walk(item))
+            if any(isinstance(n, (ast.If, ast.IfExp)) and n not in protected and reads(n.test, when.id)
+                   for n in ast.walk(loop)):
+                bad.append(f"{fn}: time decides an identified turn")
+    return bad
+
+
+def test_ledger_before_insert_and_no_clock_for_identified_turns():
+    bad = []
+    for rel, source in _sources():
+        if "stored_turns" in source or "memory_task_queue" in source or _EPISODE_WRITE.search(source):
+            bad.extend((rel, reason) for reason in _unsafe_turn_paths(source, rel))
+    assert not bad
+
+
+def test_ledger_and_clock_gate_catches_an_unchecked_writer_and_a_timed_decision():
+    planted = """
+def write(conn, uid):
+    conn.execute("INSERT INTO episodes (metadata_json) VALUES (?)", (uid,))
+    refuses_write(conn, turn_uid=uid)
+
+def remember(messages):
+    for turn, text, stamp, ident in stored_turns(messages):
+        if stamp is not None and since <= stamp <= until:
+            keep_turn_out(chat, turn, text, turn_uid=ident)
+
+def scrub(payload):
+    payload.update(user_text="", assistant_text="", forgotten=True)
+"""
+    assert _unsafe_turn_paths(planted, "new_writer.py") == [
+        "write: unchecked insert", "remember: time decides an identified turn", "scrub: unchecked queue scrub"]

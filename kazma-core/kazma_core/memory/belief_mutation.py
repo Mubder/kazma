@@ -43,6 +43,7 @@ import logging
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 # The one id rule (Memory audit M02): a copy here kept a-z0-9 only.
@@ -479,6 +480,20 @@ def _canonical_ids(conn: sqlite3.Connection, sub: str, obj: str, *, tenant_id: s
     return sub, obj
 
 
+def _turn_refusal_check(conn: sqlite3.Connection, tenant_id: str | None, session: str | None,
+                        turn: int | None, uid: str, question: str | None = None) -> Callable[[], bool]:
+    """A delayed extractor can outlive a forget and write under a fork's chat id.
+    Resolve aliases before locking, then check the local ledger at mutation.
+    """
+    from kazma_core.memory.forget import chat_keys, refuses_write
+
+    if not uid:
+        return lambda: False
+    keys = chat_keys(session, tenant_id=tenant_id) if session else []
+    return functools.partial(refuses_write, conn, tenant_id=str(tenant_id or ""), session_id=session or "",
+                             turn_number=int(turn or 0), user_text=question, keys=keys, turn_uid=uid)
+
+
 def _forgotten_from_its_turn(conn: sqlite3.Connection, tenant_id: str | None, session: str | None,
                              turn: int | None, subject: str, predicate: str, obj: str = "", *,
                              turn_sha: str | None = None, turn_uid: str = "") -> dict[str, Any] | None:
@@ -721,11 +736,14 @@ def mutate_belief(
     result: dict[str, Any] | None = None
     turn_sha, turn_uid, own = _own_source(primary_conn, tenant_id, source_session, source_turn, source_question,
                                           extraction_method, recorded, source_turn_uid)
+    turn_refused = _turn_refusal_check(primary_conn, tenant_id, source_session, source_turn, turn_uid, source_question)
     tokens = _bind_write_context(said_by, started, happened, planned, own, day_source, day_sure)
     sha_token = _TURN_SHA.set(turn_sha)
     uid_token = _TURN_UID.set(turn_uid)
     try:
         with _mutation_lock:
+            if turn_refused():
+                return {"action": "noop", "belief_id": "", "superseded_id": None, "rejected": "forgotten"}
             # W6: the name the subject already uses for the same words and
             # type (memory/predicates.py) -- so the same value is a no-op, a
             # new value supersedes and a set appends, instead of a second
@@ -955,6 +973,7 @@ def end_belief(
 
     recorded = time.time()
     ended_at = recorded if now is None else float(now)
+    turn_refused = _turn_refusal_check(primary_conn, tenant_id, source_session, source_turn, source_turn_uid)
     change_id = None
     with _mutation_lock:
         began = not primary_conn.in_transaction
@@ -962,6 +981,8 @@ def end_belief(
             primary_conn.execute("BEGIN IMMEDIATE")
         committed = False
         try:
+            if turn_refused():
+                return {"action": "noop", "belief_id": "", "rejected": "forgotten"}
             row = primary_conn.execute(
                 "SELECT subject, predicate, object, extraction_method, valid_from FROM beliefs WHERE id = ? "
                 "AND tenant_id = ? AND valid_until IS NULL AND invalidated_at IS NULL AND COALESCE(object, '') != ''",

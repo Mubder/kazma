@@ -213,12 +213,13 @@ def _held_uids(conn: sqlite3.Connection, tenant: str, keys: list[str]) -> set[st
     of them is in memory or forgotten, whatever its number or question."""
     from kazma_core.memory.forget import TURN_UID, forgotten_turn_uids
 
-    marks = ",".join("?" for _ in keys)
+    # A projected transcript keeps the same ids as the original chat.
+    # Read the space once per pass, excluding independent tool notes.
     held = {str(r[0]) for r in conn.execute(
         f"SELECT json_extract(metadata_json, '$.{TURN_UID}') FROM episodes WHERE tenant_id = ? "
-        f"AND session_id IN ({marks}) AND json_valid(metadata_json) "
+        "AND session_id != 'memory_store' AND json_valid(metadata_json) "
         f"AND COALESCE(json_extract(metadata_json, '$.{TURN_UID}'), '') != ''",
-        [tenant, *keys])}
+        (tenant,))}
     return held | forgotten_turn_uids(conn, tenant_id=tenant, keys=keys)
 
 
@@ -263,7 +264,8 @@ def _in_memory(conn: sqlite3.Connection, tenant: str, keys: list[str],
 
 
 def _reconcile_session(
-    conn: sqlite3.Connection, row: dict[str, Any], settled_before: float, copied: dict[str, float]
+    conn: sqlite3.Connection, row: dict[str, Any], settled_before: float, copied: dict[str, float],
+    *, held_by_space: dict[str, set[str]] | None = None,
 ) -> tuple[int, int]:
     """Write the session's missing settled turns. Returns (written, still
     young). *copied*: the threads copied here from another space, and when."""
@@ -275,7 +277,12 @@ def _reconcile_session(
     # A stored turn with an id is in memory when memory or the ledger holds
     # its id (2026-12), whatever number or text each copy has; the count by
     # question below is for the turns stored before ids.
-    uids = _held_uids(conn, row["tenant_id"], keys)
+    tenant = row["tenant_id"]
+    if held_by_space is None:
+        held_by_space = {}
+    if tenant not in held_by_space:
+        held_by_space[tenant] = _held_uids(conn, tenant, keys)
+    uids = held_by_space[tenant]
     held, stubs = _in_memory(conn, row["tenant_id"], keys, {t[6] for t in turns if t[6]})
     fallback = epoch_of(row["updated_at"]) or epoch_of(row["created_at"])
     copied_at = copied.get(thread)
@@ -344,6 +351,7 @@ def _reconcile(
     settled_iso = _iso(settled_before)
     report: dict[str, Any] = {"sessions": 0, "turns_written": 0, "turns_waiting": 0,
                               "done": False}
+    held_by_space: dict[str, set[str]] = {}
     cursor = scan = after
     frozen = False  # an unsettled session was met: the cursor stays before it
     while time.monotonic() < deadline:
@@ -354,7 +362,7 @@ def _reconcile(
         for row in rows:
             if time.monotonic() >= deadline:
                 break
-            written, young = _reconcile_session(conn, row, settled_before, copied)
+            written, young = _reconcile_session(conn, row, settled_before, copied, held_by_space=held_by_space)
             report["sessions"] += 1
             report["turns_written"] += written
             report["turns_waiting"] += young
