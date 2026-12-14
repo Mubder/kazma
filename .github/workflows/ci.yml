@@ -1257,7 +1257,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: uv run --frozen python scripts/upgrade_drill.py --wheel "$RUNNER_TEMP/wheel/kazma-*.whl" --any-version
+        # The drill imports Kazma's code from the checkout with its locked
+        # dependencies; Kazma itself is never built or installed here.
+        run: |
+          uv sync --frozen --no-install-project --no-build
+          uv run --frozen --no-sync python scripts/upgrade_drill.py --wheel "$RUNNER_TEMP/wheel/kazma-*.whl" --any-version
 
   upgrade-drill-windows:
     needs: [plan]

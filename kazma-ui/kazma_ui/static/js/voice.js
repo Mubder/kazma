@@ -30,6 +30,7 @@
   // actually starts, and drop clips shorter than the hold floor.
   var _micGen = 0;
   var _micWanted = false;
+  var _micSource = null;
   var _micStartedAt = 0;
   var _MIN_HOLD_MS = 700;
   var _MIN_BLOB_BYTES = 1500;
@@ -81,12 +82,13 @@
 
   // ── Recording ─────────────────────────────────────────
 
-  async function startRecording() {
+  async function startRecording(source) {
     if (isRecording || _micWanted) return;
     if (isStreaming) {
       showToast(_k('voice.ui.please_stop_live_voice_mode', 'Please stop Live Voice Mode first'), 'warning');
       return;
     }
+    _micSource = source;
     _micWanted = true;
     var gen = ++_micGen;
     try {
@@ -140,7 +142,11 @@
     }
   }
 
-  function stopRecording() {
+  function stopRecording(source) {
+    // Only the input that started a hold can release it. Blur and teardown
+    // pass no source and always cancel, including pending permission.
+    if (source && source !== _micSource) return;
+    _micSource = null;
     _micWanted = false;
     if (!isRecording || !mediaRecorder) {
       _micGen += 1; // cancel an in-flight getUserMedia start

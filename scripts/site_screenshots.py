@@ -5,7 +5,7 @@
 Runs tests/site/test_site_screenshots.py once per language and theme -- each
 on the test harness: a private data directory, demo data, a scripted model,
 never a live install -- then writes the website's files,
-public/screenshots/<view>-<lang>[-light].webp at 2160x1350. The site shows a
+public/screenshots/<view>-<lang>[-light].webp at 3200x2520 on desktop and 780x1688 on phones. The site shows a
 view's dark capture in its dark theme and the -light one in its light theme
 (src/components/ui/BrowserFrame.astro).
 """
@@ -20,8 +20,12 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-VIEWS = ("chat-approval", "chat-answer", "ide", "connectors", "memory")
-SIZE = (2160, 1350)
+VIEWS = (
+    "chat-approval", "chat-answer", "ide", "connectors", "memory",
+    "nav-account-menu", "nav-chat-details", "nav-account-menu-phone", "nav-chat-details-phone",
+)
+SIZE = (3200, 2520)
+PHONE_SIZE = (780, 1688)
 
 
 def _capture(shots_dir: str, lang: str, theme: str) -> int:
@@ -33,8 +37,9 @@ def _capture(shots_dir: str, lang: str, theme: str) -> int:
         OMP_NUM_THREADS="2",
         MKL_NUM_THREADS="2",
         PYTHONIOENCODING="utf-8",
-        # The memory seed embeds with the local model (the test is real_model).
-        KAZMA_TEST_REAL_MODEL="1",
+        KAZMA_TEST_EGRESS_GUARD="1",
+        SHOT_WIDTH=str(SIZE[0] // 2),
+        SHOT_HEIGHT=str(SIZE[1] // 2),
     )
     run = subprocess.run(
         [sys.executable, "-P", "-m", "pytest", "tests/site/test_site_screenshots.py",
@@ -75,8 +80,11 @@ def main(argv: list[str] | None = None) -> int:
             for view in VIEWS:
                 source = Path(tmp) / f"{view}-{lang}{suffix}.png"
                 target = out_dir / f"{view}-{lang}{suffix}.webp"
-                image = Image.open(source).convert("RGB").resize(SIZE, Image.LANCZOS)
-                image.save(target, "WEBP", quality=82, method=6)
+                expected = PHONE_SIZE if view.endswith("-phone") else SIZE
+                with Image.open(source) as image:
+                    if image.size != expected:
+                        raise ValueError(f"{view}: expected {expected}, got {image.size}")
+                    image.convert("RGB").save(target, "WEBP", quality=82, method=6)
                 print(f"  {target.name}  {target.stat().st_size // 1024} KB", flush=True)
     return 0
 

@@ -928,7 +928,7 @@ class TaskLedgerStore:
     def take_steers(self, thread_id: str, task_id: str) -> list[str]:
         """The messages waiting in task *task_id*'s inbox, in order, emptied
         in the same transaction: the turn driving the task reads them."""
-        return self._take_inbox(thread_id, str(task_id or ""), ended=False) if task_id else []
+        return self._take_inbox(thread_id, str(task_id), ended=False) if task_id else []
 
     def take_unread_at_end(self, thread_id: str) -> tuple[str, list[str]]:
         """``(task_id, messages)`` still in the inbox of *thread_id*'s task
