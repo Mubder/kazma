@@ -1182,9 +1182,14 @@ jobs:
         shell: pwsh
         # No virtualization on a hosted Windows runner: the container parts
         # (Kazma's own engine in WSL) cannot run there, and are left out.
-        run: >-
-          .\setup.cmd -Mode express -Yes -NoElevate -InstallOptions
-          "--without meaning_search --without neural_ocr --without docker --without private_search --without graph_neo4j --no-browser"
+        # setup.cmd starts Windows PowerShell 5.1. Started from pwsh it
+        # inherits PowerShell 7's PSModulePath and cannot load its own
+        # Microsoft.PowerShell.Security (Get-AuthenticodeSignature), so the
+        # install refused on 14 Dec. A person starts it from a plain shell:
+        # clear the inherited path first (tests/test_setup_passes_install_options.py).
+        run: |
+          Remove-Item Env:\PSModulePath -ErrorAction SilentlyContinue
+          .\setup.cmd -Mode express -Yes -NoElevate -InstallOptions "--without meaning_search --without neural_ocr --without docker --without private_search --without graph_neo4j --no-browser"
       - name: Every part the install chose is in place (GATE)
         shell: bash
         run: |
