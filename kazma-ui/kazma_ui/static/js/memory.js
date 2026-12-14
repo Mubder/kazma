@@ -284,7 +284,7 @@ function memoryPage() {
           this.selectedBeliefId = null;
           if (d.scrollOps && this.tab !== "entities") {
             this.tab = "entities";
-            this.onTab();
+            void this.onTab(); // onTab reports its own load failures
           }
           const eid = String(d.id).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
           this.$nextTick(() => {
@@ -295,7 +295,7 @@ function memoryPage() {
           if (d.subject) this.selectedEntityId = d.subject;
           if (d.scrollOps && this.tab !== "beliefs") {
             this.tab = "beliefs";
-            this.onTab();
+            void this.onTab(); // onTab reports its own load failures
           }
           this.$nextTick(() => {
             if (d.id) {

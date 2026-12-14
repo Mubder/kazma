@@ -1560,13 +1560,23 @@ class SettingsRouterBuilder:
             # -- a detached copy, then a hard exit -- went behind its back:
             # it restarted its own child and killed the copy as a foreign
             # server on its port.
+            guard_step_ended = False
             try:
                 from kazma_core.observability.supervisor_watch import request_guard_reload
 
-                if await asyncio.to_thread(request_guard_reload, "Settings: restart server"):
-                    return {"status": "ok", "detail": "Server restarting…", "via": "guard"}
+                guard_took_it = await asyncio.to_thread(request_guard_reload, "Settings: restart server")
+                guard_step_ended = True
             except OSError:  # the request file could not be written: restart ourselves
+                guard_took_it = False
+                guard_step_ended = True
                 logger.warning("[Settings] could not ask the guard to reload", exc_info=True)
+            finally:
+                if not guard_step_ended:
+                    # Any other failure ends this request: a later restart
+                    # must be tried again, not answered "already in progress".
+                    _restart_in_flight = False
+            if guard_took_it:
+                return {"status": "ok", "detail": "Server restarting…", "via": "guard"}
 
             try:
                 log_path = await asyncio.to_thread(_launch_replacement)
