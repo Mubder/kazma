@@ -94,7 +94,7 @@ assertEqual(r6.command, ['docker', 'run', '-it', 'some-mcp'], 'docker run unchan
 assertEqual(r6.rewritten, false, 'docker run not rewritten');
 
 // Removal (what the server answered, not "removed" after any response) is
-// tests/js/test_mcp_remove_confirm.js and tests/e2e/test_mcp_remove_browser.py.
+// tests/js/test_mcp_remove_confirm.js and tests/e2e/test_pages_load_clean.py, its test_mcp_remove_* tests.
 
 console.log('');
 if (failures === 0) {

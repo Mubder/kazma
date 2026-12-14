@@ -179,7 +179,7 @@ function autoRewriteCommand(commandStr) {
    {"status": "ok"}; any other answer is said as an error and the card stays.
    It was an htmx hx-delete that deleted at the first click and toasted
    "removed" after any response, a refusal or a 500 included (2026-12-14,
-   tests/e2e/test_mcp_remove_browser.py). */
+   tests/e2e/test_pages_load_clean.py, its test_mcp_remove_* tests). */
 async function removeMcpServer(button) {
     var endpoint = button && button.getAttribute('data-mcp-remove');
     if (!endpoint) return;

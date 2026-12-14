@@ -4,7 +4,7 @@ htmx (50 KB, loaded on every page by ``base.html``) served one button: the MCP
 page's Remove, which deleted a server at the first click and said "removed"
 after any response, a failure included. The button now asks and saves the
 way the other destructive actions do (``kazmaConfirm``, ``kazmaSave``;
-tests/e2e/test_mcp_remove_browser.py), and the library is gone. An ``hx-``
+tests/e2e/test_pages_load_clean.py, its test_mcp_remove_* tests), and the library is gone. An ``hx-``
 attribute would do nothing now, silently: a template that uses one, or a page
 or script that loads htmx again, fails here.
 
