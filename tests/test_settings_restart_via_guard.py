@@ -104,6 +104,21 @@ def test_under_a_guard_the_route_starts_no_process_and_does_not_exit(client, mon
     assert asked == ["Settings: restart server"]
 
 
+def test_a_failed_guard_step_does_not_block_later_restarts(client, monkeypatch):
+    """A guard step that fails with anything but OSError ends the request;
+    the next restart is tried again, not answered "already in progress"."""
+
+    def broken(_reason):
+        raise ValueError("corrupt guard state")
+
+    monkeypatch.setattr(supervisor_watch, "request_guard_reload", broken)
+    with pytest.raises(ValueError, match="corrupt guard state"):
+        client.post("/api/settings/system/restart")
+    monkeypatch.setattr(supervisor_watch, "request_guard_reload", lambda reason: True)
+    resp = client.post("/api/settings/system/restart")
+    assert resp.json() == {"status": "ok", "detail": "Server restarting\u2026", "via": "guard"}
+
+
 def test_without_a_guard_the_route_restarts_itself(client, monkeypatch):
     """Negative control: no guard, and the old path runs (a spawn)."""
     import subprocess
@@ -113,6 +128,8 @@ def test_without_a_guard_the_route_restarts_itself(client, monkeypatch):
 
     class _Proc:
         def __init__(self, args, **_kw):
+            with pytest.raises(RuntimeError, match="no running event loop"):
+                asyncio.get_running_loop()
             spawned.append(list(args))
 
     monkeypatch.setattr(subprocess, "Popen", _Proc)

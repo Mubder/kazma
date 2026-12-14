@@ -109,10 +109,13 @@ def test_exec_denylist_blocks_powershell_destruction(ops_db, command):
     "rm -rf pkg/node_modules",
     "rm -f *.pyc",
 ])
-def test_exec_denylist_allows_relative_project_paths(ops_db, command):
-    """Relative workspace cleanup reaches the normal HITL card, not a deny."""
+def test_exec_denylist_allows_relative_project_paths(ops_db, command, tmp_path, monkeypatch):
+    """The project's sibling must be ordinary scratch space, outside the store."""
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.setattr("kazma_core.workspace.path_policy.resolve_active_root", lambda: project)
     d = authorize_effect("shell_exec", {"command": command})
-    assert d.decision != "deny", command
+    assert d.decision == "allow", command
 
 
 def test_exec_deep_absolute_delete_reaches_hitl_not_deny(ops_db):
