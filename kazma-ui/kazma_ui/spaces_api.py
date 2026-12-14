@@ -53,7 +53,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from kazma_core.errors import refusal_message
 from kazma_core.security.sealed_zip import MIN_PASSWORD
 from kazma_core.spaces import people, space_data, space_move
-from kazma_core.spaces.identity import IdentityUnavailable, read_registry
+from kazma_core.spaces.identity import IdentityUnavailable, display_name, read_registry
 from kazma_core.spaces.people import PeopleRefused
 from kazma_core.spaces.scope import spaces_enforced
 from starlette.background import BackgroundTask
@@ -154,7 +154,7 @@ def create_spaces_router() -> APIRouter:
             account = space_binding.account_of(auth.get_request_principal(request))
             registry = read_registry()
             space = registry["spaces"].get(space_id) or {}
-            names = {key: str(value.get("name") or "") for key, value in registry["accounts"].items()}
+            names = {key: display_name(value) for key, value in registry["accounts"].items()}
             listed = [
                 {"id": str(m.get("account")), "name": names.get(str(m.get("account")), ""),
                  "role": str(m.get("role") or "member")}

@@ -1366,17 +1366,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "التفاصيل",
         "en": "Detail",
     },
+    # A person's role, shown as a label (a badge, a choice in a list): it
+    # starts with a capital. A sentence that names a role words it itself.
     "common.role_admin": {
         "ar": "مسؤول",
-        "en": "admin",
+        "en": "Admin",
     },
     "common.role_operator": {
         "ar": "مشغّل",
-        "en": "operator",
+        "en": "Operator",
     },
     "common.role_viewer": {
         "ar": "مشاهد",
-        "en": "viewer",
+        "en": "Viewer",
     },
     "common.error_title": {
         "ar": "خطأ {code}",

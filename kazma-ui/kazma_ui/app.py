@@ -1536,6 +1536,7 @@ class KazmaAppBuilder:
         self.app.include_router(create_activity_router(self.templates))
         try:
             from kazma_ui.account_language_api import create_account_language_router
+            from kazma_ui.account_name_api import create_account_name_router
             from kazma_ui.account_spaces_api import create_account_spaces_router
             from kazma_ui.chat_links_api import create_chat_links_router
             from kazma_ui.nav_menu_api import create_nav_menu_router
@@ -1548,6 +1549,7 @@ class KazmaAppBuilder:
             from kazma_ui.spaces_api import create_spaces_router
 
             self.app.include_router(create_account_language_router())
+            self.app.include_router(create_account_name_router())
             self.app.include_router(create_account_spaces_router())
             self.app.include_router(create_chat_links_router())
             self.app.include_router(create_nav_menu_router())

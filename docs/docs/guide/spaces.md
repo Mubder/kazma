@@ -85,6 +85,18 @@ Kazma's own blue and the accent colour are never offered: they stay
 Kazma's. With Spaces off, none of this is shown, and the chat looks as it
 always has.
 
+**Your name** is set in **Settings → My account → Your name**, with Spaces
+on or off. It is what the account button at the foot of the menu shows, and
+what the people who share a space with you read beside your messages and in
+its list of members. Your username stays as it is: you still sign in with
+it, and an empty name shows it again. A name another person signs in with
+or goes by is refused. Up to 64 characters, in any language.
+
+**Roles** show as small badges, each with its word and its own colour:
+Admin amber, Operator blue and Viewer grey on the account button and the
+API tokens, and a shared space's Owner amber and Member green in its list of
+members.
+
 ## What a space keeps apart
 
 Once Spaces is on, each of these belongs to one space, and a person sees
