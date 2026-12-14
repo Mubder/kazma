@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from pathlib import Path
@@ -45,15 +46,6 @@ def _fail(errors: list[str], warnings: list[str] | None = None, score: float = 0
 class SkillValidator:
     """Validate a skill directory: manifest, entry point, permissions, MCP servers, security."""
 
-    def __init__(self):
-        self.checks = [
-            self._validate_manifest,
-            self._validate_entry_point,
-            self._validate_permissions,
-            self._validate_mcp_servers,
-            self._scan_for_security_issues,
-        ]
-
     async def validate(self, skill_path: Path) -> ValidationResult:
         """Run all checks, aggregate into a single ValidationResult.
 
@@ -61,12 +53,22 @@ class SkillValidator:
         *delta* (zero or negative).  The base score is 100; deltas are summed
         and clamped to [0, 100].
         """
+        return await asyncio.to_thread(self._validate, skill_path)
+
+    def _validate(self, skill_path: Path) -> ValidationResult:
+        data, manifest_result = self._read_manifest(skill_path)
+        results = [manifest_result]
+        if data is not None:
+            results.extend((
+                self._validate_entry_point(skill_path, data),
+                self._validate_permissions(data),
+                self._validate_mcp_servers(data),
+            ))
+        results.append(self._scan_for_security_issues(skill_path))
         errors: list[str] = []
         warnings: list[str] = []
         delta = 0.0
-
-        for check in self.checks:
-            result = await check(skill_path)
+        for result in results:
             errors.extend(result.errors)
             warnings.extend(result.warnings)
             delta += result.score
@@ -79,50 +81,34 @@ class SkillValidator:
     # Individual checks (score field = delta, 0 = clean)
     # ------------------------------------------------------------------
 
-    async def _validate_manifest(self, path: Path) -> ValidationResult:
+    def _read_manifest(self, path: Path) -> tuple[dict | None, ValidationResult]:
         """Check skill_manifest.yaml exists and is valid."""
         manifest_path = path / "skill_manifest.yaml"
 
         if not manifest_path.exists():
-            return _fail(["Missing skill_manifest.yaml"], score=-30)
+            return None, _fail(["Missing skill_manifest.yaml"], score=-30)
 
         try:
             with open(manifest_path) as f:
                 data = yaml.safe_load(f)
             if not isinstance(data, dict):
-                return _fail(["skill_manifest.yaml is not a valid YAML mapping"], score=-30)
+                return None, _fail(["skill_manifest.yaml is not a valid YAML mapping"], score=-30)
         except yaml.YAMLError as exc:
-            return _fail([f"Invalid YAML in skill_manifest.yaml: {exc}"], score=-30)
+            return None, _fail([f"Invalid YAML in skill_manifest.yaml: {exc}"], score=-30)
 
         # Validate via SkillManifest
         try:
             manifest = SkillManifest.from_dict(data)
             vr = manifest.validate()
             if not vr.passed:
-                return _fail(vr.errors, vr.warnings, score=-30)
-            return _ok(score=0)
+                return data, _fail(vr.errors, vr.warnings, score=-30)
+            return data, _ok(score=0)
         except Exception as exc:
-            return _fail([f"Manifest validation error: {exc}"], score=-30)
+            return data, _fail([f"Manifest validation error: {exc}"], score=-30)
 
-    async def _validate_entry_point(self, path: Path) -> ValidationResult:
+    def _validate_entry_point(self, path: Path, data: dict) -> ValidationResult:
         """If entry_point is declared, ensure the .py file exists."""
-        manifest_path = path / "skill_manifest.yaml"
-        if not manifest_path.exists():
-            return _ok()
-
-        try:
-            with open(manifest_path) as f:
-                data = yaml.safe_load(f)
-        except (OSError, yaml.YAMLError) as exc:
-            logger.debug(
-                "[Validator] Failed to parse skill manifest at %s: %s",
-                manifest_path,
-                exc,
-                exc_info=True,
-            )
-            return _ok()
-
-        entry_point = data.get("entry_point") if isinstance(data, dict) else None
+        entry_point = data.get("entry_point")
         if not entry_point:
             return _ok()
 
@@ -134,25 +120,9 @@ class SkillValidator:
 
         return _ok()
 
-    async def _validate_permissions(self, path: Path) -> ValidationResult:
+    def _validate_permissions(self, data: dict) -> ValidationResult:
         """Check permissions against the known allowlist."""
-        manifest_path = path / "skill_manifest.yaml"
-        if not manifest_path.exists():
-            return _ok()
-
-        try:
-            with open(manifest_path) as f:
-                data = yaml.safe_load(f)
-        except (OSError, yaml.YAMLError) as exc:
-            logger.debug(
-                "[Validator] Failed to parse skill manifest at %s: %s",
-                manifest_path,
-                exc,
-                exc_info=True,
-            )
-            return _ok()
-
-        permissions = data.get("permissions") if isinstance(data, dict) else None
+        permissions = data.get("permissions")
         if not permissions or not isinstance(permissions, list):
             return _ok()
 
@@ -165,25 +135,9 @@ class SkillValidator:
 
         return ValidationResult(passed=True, errors=[], warnings=warnings, score=delta)
 
-    async def _validate_mcp_servers(self, path: Path) -> ValidationResult:
+    def _validate_mcp_servers(self, data: dict) -> ValidationResult:
         """Validate MCP server configurations."""
-        manifest_path = path / "skill_manifest.yaml"
-        if not manifest_path.exists():
-            return _ok()
-
-        try:
-            with open(manifest_path) as f:
-                data = yaml.safe_load(f)
-        except (OSError, yaml.YAMLError) as exc:
-            logger.debug(
-                "[Validator] Failed to parse skill manifest at %s: %s",
-                manifest_path,
-                exc,
-                exc_info=True,
-            )
-            return _ok()
-
-        mcp_servers = data.get("mcp_servers") if isinstance(data, dict) else None
+        mcp_servers = data.get("mcp_servers")
         if not mcp_servers or not isinstance(mcp_servers, list):
             return _ok()
 
@@ -206,7 +160,7 @@ class SkillValidator:
             return ValidationResult(passed=False, errors=errors, warnings=[], score=0)
         return _ok()
 
-    async def _scan_for_security_issues(self, path: Path) -> ValidationResult:
+    def _scan_for_security_issues(self, path: Path) -> ValidationResult:
         """Scan .py files for dangerous patterns."""
         warnings: list[str] = []
         delta = 0.0

@@ -173,3 +173,17 @@ def test_negative_control_a_member_added_without_its_record_is_an_edit():
     later = _with_a_member_added(load_speakers(), recorded=False)
     assert speakers_edited(later, lock) == [
         "speakers case members was edited in place (a new version adds cases, never edits one)"]
+
+
+def test_speakers_refuses_unbounded_history(monkeypatch):
+    from kazma_core.memory import benchmark
+
+    def bounded_range(start, stop):
+        assert stop <= benchmark._SEALED_VERSION_SPAN + 1
+        return range(start, stop)
+
+    monkeypatch.setattr(benchmark, "range", bounded_range, raising=False)
+    for version in (10**9, 0, -1, True, "bad"):
+        assert benchmark.speakers_history_gaps({"version": version, "added": {}}) == [
+            "speakers version out of range"
+        ]

@@ -66,7 +66,7 @@ _BACKSLASH = chr(92)
 _ASSIGNMENT = re.compile(
     r"""(?ix)
     (?P<name>[a-z0-9_.-]{0,40}?
-        (?:api[_.-]?key|apikey|secret|token|passw(?:or)?d|passwd|pwd
+        (?:api[_.-]?key|secret|token|passw(?:or)?d|pwd
           |private[_.-]?key|access[_.-]?key|auth[_.-]?key|credentials?)
         [a-z0-9_.-]{0,40})
     ["']?\s*(?::=|=>|:|=)\s*
@@ -79,7 +79,7 @@ _BARE_ASSIGNMENT = re.compile(
     r"""(?ix)
     ^\s*+(?:export\s++)?-?\s*+
     (?P<name>[a-z0-9_.-]{0,40}?
-        (?:api[_.-]?key|apikey|secret|token|passw(?:or)?d|passwd|pwd
+        (?:api[_.-]?key|secret|token|passw(?:or)?d|pwd
           |private[_.-]?key|access[_.-]?key|auth[_.-]?key|credentials?)
         [a-z0-9_.-]{0,40})
     \s*[:=]\s*
@@ -87,7 +87,7 @@ _BARE_ASSIGNMENT = re.compile(
     \s*(?:[#;].*)?$
     """
 )
-_PASSWORD_NAME = re.compile(r"(?i)passw(?:or)?d|passwd|pwd")
+_PASSWORD_NAME = re.compile(r"(?i)passw(?:or)?d|pwd")
 #: Postgres names the password method here. The value is the method, not a secret.
 _CONFIG_METHOD_NAMES = frozenset({"password_encryption"})
 _CONFIG_METHOD_VALUES = frozenset({"scram-sha-256", "md5"})
