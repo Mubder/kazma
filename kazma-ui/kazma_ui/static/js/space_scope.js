@@ -181,35 +181,35 @@
         return String(space.name || space.id || '');
     }
 
-    /**
-     * Fill the header's switcher with the person's spaces and show it when
-     * there is more than one. Asked only on an install that enforces Spaces
-     * (the page says so): one operator has one space and nothing to switch.
-     */
-    function fillSwitcher(select, spaces, currentId, onChoose) {
-        if (!select || !Array.isArray(spaces) || spaces.length < 2) return false;
-        var personal = select.getAttribute('data-personal-label') || '';
-        while (select.firstChild) select.removeChild(select.firstChild);
-        spaces.forEach(function (space) {
-            if (!space || !validId(space.id)) return;
-            var option = select.ownerDocument.createElement('option');
-            option.value = space.id;
-            option.textContent = spaceLabel(space, personal);
-            if (space.id === currentId) option.selected = true;
-            select.appendChild(option);
-        });
-        select.addEventListener('change', function () { onChoose(select.value); });
-        select.hidden = false;
-        return true;
+    function kindKey(space) {
+        return space.personal ? 'personal' : (space.kind === 'host' ? 'project' : 'shared');
     }
 
-    /**
-     * Say which space this tab is in, in the header (Spaces S2-12): its kind
-     * always (personal, shared, shared with a project folder), its name when
-     * there is no switcher to show it, and "New private chat" in a shared
-     * space, which opens a new chat in the person's own space. Returns the
-     * person's personal space, or null.
-     */
+    /** Keep the current space visible even if it is the only choice. */
+    function fillSwitcher(menu, spaces, currentId, onChoose, words) {
+        if (!menu || !Array.isArray(spaces)) return false;
+        var doc = menu.ownerDocument;
+        menu.replaceChildren();
+        spaces.forEach(function (space) {
+            if (!space || !validId(space.id)) return;
+            var row = doc.createElement('button');
+            row.type = 'button';
+            row.tabIndex = -1;
+            row.setAttribute('role', 'menuitemradio');
+            row.setAttribute('aria-checked', String(space.id === currentId));
+            var name = doc.createElement('bdi');
+            name.setAttribute('translate', 'no');
+            name.textContent = spaceLabel(space, words.label);
+            var badge = doc.createElement('small');
+            badge.textContent = words[kindKey(space)];
+            row.append(name, badge);
+            row.addEventListener('click', function () { onChoose(space.id); });
+            menu.append(row);
+        });
+        return !!menu.firstChild;
+    }
+
+    /** Render name, kind and the private-chat shortcut from one membership list. */
     function showSpace(doc, spaces, currentId) {
         if (!doc || !doc.getElementById || !Array.isArray(spaces)) return null;
         var current = null;
@@ -222,24 +222,16 @@
         if (!current) return personal;
         var kind = doc.getElementById('space-kind');
         if (kind) {
-            var word = current.personal ? kind.getAttribute('data-personal')
-                : (current.kind === 'host' ? kind.getAttribute('data-project') : kind.getAttribute('data-shared'));
+            var word = kind.getAttribute('data-' + kindKey(current));
             kind.textContent = word || '';
-            kind.setAttribute('data-kind', current.personal ? 'personal' : (current.kind === 'host' ? 'project' : 'shared'));
+            kind.setAttribute('data-kind', kindKey(current));
             kind.hidden = !word;
         }
         var name = doc.getElementById('space-name');
         var select = doc.getElementById('space-switcher');
         if (name) {
-            var switcher = select && !select.hidden;
-            var label = select ? (select.getAttribute('data-personal-label') || '') : '';
-            name.textContent = spaceLabel(current, label);
-            name.hidden = !!switcher;
-            var full = doc.querySelector && doc.querySelector('.space-full-name');
-            if (full) {
-                full.textContent = name.textContent;
-                full.hidden = false;
-            }
+            name.textContent = spaceLabel(current, select && select.getAttribute('data-personal-label'));
+            name.hidden = false;
         }
         var privateChat = doc.getElementById('new-private-chat');
         if (privateChat) privateChat.hidden = !(personal && !current.personal);
@@ -255,27 +247,35 @@
 
     function offerSwitcher(win, currentId, state) {
         var doc = win.document;
-        if (!pageEnforces(doc)) return;
         function load() {
-            var select = doc.getElementById ? doc.getElementById('space-switcher') : null;
-            if (!select) return;
+            var button = doc.getElementById ? doc.getElementById('space-switcher') : null;
+            if (!button) return;
+            var kind = doc.getElementById('space-kind');
+            var menu = doc.getElementById('space-options');
+            function render(spaces, id) {
+                state.personal = showSpace(doc, spaces, id);
+                fillSwitcher(menu, spaces, id, function (next) { win.kazmaSpace.switchTo(next); }, {
+                    label: button.getAttribute('data-personal-label'),
+                    personal: kind.dataset.personal, shared: kind.dataset.shared, project: kind.dataset.project,
+                });
+            }
+            if (!pageEnforces(doc)) {
+                render([{id: 'default', personal: true}], 'default');
+                return;
+            }
             win.fetch('/api/account/spaces', { headers: { Accept: 'application/json' } })
                 .then(function (resp) { return resp && resp.ok ? resp.json() : null; })
                 .then(function (body) {
-                    if (body && body.ok) {
-                        fillSwitcher(select, body.spaces, currentId, function (id) {
-                            win.kazmaSpace.switchTo(id);
-                        });
-                        if (state) {
-                            state.spaces = body.spaces;
-                            state.personal = showSpace(doc, body.spaces, currentId);
-                            if (doc.dispatchEvent && typeof win.CustomEvent === 'function') {
-                                doc.dispatchEvent(new win.CustomEvent('kazma:spaces', { detail: body.spaces }));
-                            }
-                        }
-                    }
+                    if (!body || !body.ok || !Array.isArray(body.spaces)) throw new Error();
+                    state.spaces = body.spaces.filter(function (space) { return space && validId(space.id); });
+                    if (!state.spaces.some(function (space) { return space.id === currentId; })) throw new Error();
+                    render(state.spaces, currentId);
+                    doc.dispatchEvent(new win.CustomEvent('kazma:spaces', { detail: state.spaces }));
                 })
-                .catch(function () { /* no switcher; the tab stays in its space */ });
+                .catch(function () {
+                    doc.getElementById('space-name').textContent = button.dataset.unavailable;
+                    kind.hidden = true;
+                });
         }
         if (doc.readyState === 'loading' && doc.addEventListener) {
             doc.addEventListener('DOMContentLoaded', load);

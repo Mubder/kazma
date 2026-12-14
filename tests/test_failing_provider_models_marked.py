@@ -122,7 +122,10 @@ def test_every_picker_that_marks_served_marks_failing():
     sources = _sources()
     pickers = [p for p in sources if p not in _NOT_PICKERS and _MARKS_SERVED.search(sources[p])]
     # The gate sees the pickers it is about.
-    for path in ("kazma-ui/kazma_ui/static/js/chat.js", "kazma-ui/kazma_ui/static/js/modules/components.js",
+    # There is one chat model picker. The sidebar must never offer its own list.
+    components = sources["kazma-ui/kazma_ui/static/js/modules/components.js"]
+    assert "/api/models/options" not in components and "modelOptions" not in components
+    for path in ("kazma-ui/kazma_ui/static/js/chat.js",
                  "kazma-tui/kazma_tui/widgets/model_picker.py",
                  "kazma-gateway/kazma_gateway/agent_handler/commands.py"):
         assert path in pickers, path
@@ -144,4 +147,8 @@ def test_the_chat_picker_disables_them_but_never_the_default_or_this_chats():
     menu = chat[chat.index("function _buildModelMenu("):chat.index("function _wireModelPicker(")]
     assert "aria-disabled" in menu
     side = (ROOT / "kazma-ui/kazma_ui/templates/components/sidebar.html").read_text(encoding="utf-8")
-    assert ':disabled="!!m.off"' in side
+    assert "sidebar-model" not in side and "install-default-model" not in side
+    # The visible menu and native backing select must both disable failed choices.
+    assert "var off = _modelUnavailable(o);" in chat
+    assert "(off ? ' disabled' : '')" in chat
+    assert "if (o.failing) label +=" in chat

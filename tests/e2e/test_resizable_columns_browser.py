@@ -264,12 +264,12 @@ def test_the_side_menu_and_the_chat_list_resize(lang: str) -> None:
             assert abs(edge - menu) <= 2, (edge, menu)
 
             # Folded, the menu is icons only: no handle, its own width.
-            pg.locator(".sidebar .sidebar-toggle").click()
+            pg.locator(".header-collapse").click()
             pg.wait_for_function("() => document.querySelector('.sidebar').classList.contains('collapsed')")
             pg.wait_for_function("() => document.querySelector('.sidebar').getBoundingClientRect().width < 100",
                                  timeout=5000)
             pg.locator(_handle("shell-sidebar")).wait_for(state="hidden", timeout=10000)  # leaves as it collapses
-            pg.locator(".sidebar .sidebar-toggle").click()
+            pg.locator(".header-collapse").click()
             pg.wait_for_function("(w) => Math.abs(document.querySelector('.sidebar')"
                                  ".getBoundingClientRect().width - w) <= 1", arg=menu, timeout=5000)
 

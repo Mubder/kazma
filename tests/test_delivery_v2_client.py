@@ -354,7 +354,9 @@ class TestV2ArchitecturePresent:
         # owner moved it from the chat page's sessions column): the release,
         # the commit and when the server started.
         sidebar = (_UI / "templates" / "components" / "sidebar.html").read_text(encoding="utf-8")
-        assert 'id="sidebar-build"' in sidebar
+        assert "import spaces, account" in sidebar and "{{ account() }}" in sidebar
+        sidebar = (_UI / "templates" / "components" / "shell_menus.html").read_text(encoding="utf-8")
+        assert 'id="about-kazma"' in sidebar and 'id="sidebar-build"' in sidebar
         assert "kazma_version()" in sidebar and "build_commit()" in sidebar
         assert "data-started=\"{{ build_started() if build_started is defined else '' }}\"" in sidebar
         from kazma_ui.health import get_build_info
@@ -598,6 +600,7 @@ class TestUIAuditPhase2Fixes:
             _UI / "templates" / "knowledge_base.html",
             _UI / "templates" / "components" / "modal.html",
             _UI / "templates" / "components" / "header.html",
+            _UI / "templates" / "components" / "shell_menus.html",
         ]
         for p in targets:
             src2 = p.read_text(encoding="utf-8")

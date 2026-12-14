@@ -256,10 +256,10 @@ class TestSidebarComponent:
 
     def test_brand_mark_is_logo_and_avatar(self, sidebar_html):
         assert "/static/img/kazma-logo.png" in sidebar_html
-        assert "/static/img/kazma-icon.png" in sidebar_html
+        assert "data-header-photo" in sidebar_html
 
-    def test_has_status_dot(self, sidebar_html):
-        assert "status-dot" in sidebar_html
+    def test_has_space_dot(self, sidebar_html):
+        assert "person-dot" in sidebar_html and "data-current-colour" in sidebar_html
 
 
 # ── 4. Header Component ────────────────────────────────────────────
@@ -279,9 +279,9 @@ class TestHeaderComponent:
         """The h1 is the page name. Repeating it as a crumb doubled the
         word and left the English slug ('Chat') in Arabic UI."""
         assert "breadcrumb-current" not in header_html
-        h1 = [ln for ln in header_html.splitlines() if 'class="header-title"' in ln]
+        h1 = [header_html.split('class="header-title">', 1)[1].split("</h1>")[0]]
         assert h1 and "_page_title" in h1[0]
-        assert "active_page" not in h1[0]
+        assert "active_page|title" not in h1[0]
         # Negative control: the old English-slug fallback must not return.
         poisoned = h1[0].replace("_page_title | trim", "active_page|title")
         assert "active_page|title" in poisoned
@@ -315,13 +315,16 @@ class TestHeaderComponent:
         )
 
     def test_has_new_chat_button(self, header_html):
-        assert "New Chat" in header_html
+        assert 'class="header-btn header-new-chat"' in header_html and "header.new_chat" in header_html
 
     def test_has_search_button(self, header_html):
         assert "search" in header_html.lower()
 
     def test_has_theme_toggle(self, header_html):
-        assert "toggleTheme" in header_html or "theme-toggle" in header_html
+        assert "theme-toggle" not in header_html
+        menus = (_COMPONENTS_DIR / "shell_menus.html").read_text(encoding="utf-8")
+        assert "setTheme(" in menus and "data-theme-choice" in menus
+        assert all(f"('{mode}', 'shell.{mode}')" in menus for mode in ("light", "dark", "auto"))
 
     def test_has_user_menu(self, header_html):
         assert "user-menu" in header_html
@@ -791,7 +794,9 @@ class TestConsistency:
         sidebar = (_COMPONENTS_DIR / "sidebar.html").read_text(encoding="utf-8")
 
         # These classes must exist in CSS and be used in sidebar
-        key_classes = ["nav-link", "sidebar", "logo", "status-dot"]
+        assert 'import spaces, account' in sidebar
+        sidebar += (_COMPONENTS_DIR / "shell_menus.html").read_text(encoding="utf-8")
+        key_classes = ["nav-link", "sidebar", "logo", "person-dot", "shell-identity"]
         for cls in key_classes:
             assert f".{cls}" in css, f"CSS missing class .{cls}"
             assert cls in sidebar, f"Sidebar missing class {cls}"

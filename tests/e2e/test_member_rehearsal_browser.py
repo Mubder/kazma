@@ -71,7 +71,7 @@ def test_a_member_s_own_pages(lang: str) -> None:
 
             # 1. The header calls their own space "My Space".
             pg.goto(f"{h.base}/chat", wait_until="load")
-            pg.wait_for_function("() => !!document.getElementById('space-name').textContent", timeout=20000)
+            pg.wait_for_function("() => !!document.getElementById('space-kind').dataset.kind", timeout=20000)
             header = pg.evaluate("() => document.getElementById('space-name').textContent")
             assert header == t("spaces.personal", lang), header
             assert pg.evaluate("() => document.getElementById('space-name').hidden") is False

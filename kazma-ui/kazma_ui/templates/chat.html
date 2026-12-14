@@ -30,36 +30,6 @@
     <a href="/setup" class="btn btn-primary" id="setup-wall-start">{{ t('chat.setup_start') }}</a>
   </div>
 </div>
-  <!-- ── Session Sidebar (slide-in drawer on mobile) ── -->
-  <aside class="chat-sidebar" x-data tabindex="-1" aria-label="{{ t('chat.sessions') }}" :inert="compactScreen && !mobileChatSidebarOpen" data-col-panel="chat-sessions" :class="{ 'mobile-open': mobileChatSidebarOpen }">
-    <div class="chat-sidebar-header">
-      <button class="drawer-close" type="button" @click="closeMobileChatSidebar()" aria-label="{{ t('common.close_menu') }}">&times;</button>
-      <h3 class="sessions-heading"><span id="sessions-title">{{ t('chat.sessions') }}</span>
-        <span id="session-count" class="session-count"></span>
-      </h3>
-    </div>
-    {# One search and one New Chat (owner, 10 Dec): both live in the header.
-       What the header search (Ctrl K) is asked also narrows this list; the
-       chip says so and its "x" clears it. chat.js fills and shows it. #}
-    <button type="button" id="session-filter" class="session-filter" hidden
-            title="{{ t('chat.session_filter_clear') }}" aria-label="{{ t('chat.session_filter_clear') }}">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-      <bdi class="session-filter-text" dir="auto"></bdi>
-      <span class="session-filter-x" aria-hidden="true">&times;</span>
-    </button>
-    <div id="session-list" class="session-list">
-      <div class="session-empty">{{ t('chat.loading_sessions') }}</div>
-    </div>
-    <div class="chat-sidebar-footer">
-      <button id="archive-toggle-btn" class="btn btn-xs btn-secondary sessions-archive-btn" onclick="KazmaChat.toggleArchivedView()">{{ t('chat.archived') }}</button>
-      <span class="sessions-kbd-hint">
-        <kbd>Ctrl+K</kbd> {{ t('chat.search') }}
-        <kbd>Ctrl+N</kbd> {{ t('chat.new') }}
-      </span>
-    </div>
-  </aside>
-  {{ col_resizer('chat-sessions', 'col-resizer-edge') }}
-
   <!-- ── Chat Main ── -->
   <main class="chat-main">
     <!-- Chat Messages Transcript -->
@@ -103,7 +73,15 @@
           <strong>{{ t('chat.model_picker') }}</strong>
           <button type="button" class="btn-icon" @click="closeOverlay()" aria-label="{{ t('common.close') }}">×</button>
         </div>
-        <div class="chat-effort-slot"></div>
+        <div class="chat-effort-slot">
+          {# How much the model thinks in this chat (this chat only), shown only
+             for the models whose levels Kazma knows: DeepSeek and Qwen. #}
+          <select id="chat-effort" class="form-select chat-effort-select" hidden
+                  aria-label="{{ t('chat.effort_label') }}" title="{{ t('chat.effort_label') }}"
+                  data-word-default="{{ t('chat.effort_default') }}" data-word-off="{{ t('chat.effort_off') }}"
+                  data-word-low="{{ t('chat.effort_low') }}" data-word-high="{{ t('chat.effort_high') }}"
+                  data-word-max="{{ t('chat.effort_max') }}"></select>
+        </div>
             <div id="model-picker-menu" class="model-picker-menu" role="listbox" @click="if ($event.target.closest('[role=option]')) closeOverlay()" aria-label="{{ t('chat.model_picker') }}"></div>
       </section>
       <div class="voice-live-status">
@@ -113,35 +91,6 @@
       <div id="memory-choice-notice" role="status" hidden></div>
       <div id="capacity-notice" role="status" hidden>{{ t('chat.capacity_unavailable') }}</div>
       <div class="composer-dock card-nested">
-      <div class="composer-dock-top">
-        <div class="chat-model-bar">
-          {# The model picker (owner's UI note 3, 10 Dec): a button naming the
-             provider and the model, with a menu grouped by provider. The
-             select stays as the one place the choice is kept (chat.js reads
-             and writes it); it is out of sight and out of the tab order. #}
-          <select id="model-selector" class="form-select composer-model-select is-backing" aria-hidden="true" tabindex="-1"
-                  aria-label="{{ t('chat.model') }}">
-            <option value="">{{ t('chat.loading_models') }}</option>
-          </select>
-          <div class="model-picker">
-            <bdi class="mobile-thread-name" translate="no" data-new="{{ t('header.new_chat') }}" data-chat="{{ t('nav.chat') }}">{{ t('nav.chat') }}</bdi>
-            <button type="button" id="model-picker-btn" data-error="{{ t('chat.models_read_failed') }}" class="model-picker-btn" aria-haspopup="dialog" x-data @click="openOverlay('#chat-model-sheet', $el)"
-                    :aria-expanded="overlay === '#chat-model-sheet'" aria-controls="chat-model-sheet" title="{{ t('chat.model_picker') }}">
-              <span class="ki" data-icon="layers" aria-hidden="true"></span>
-              <span class="model-picker-provider" translate="no"></span>
-              <bdi class="model-picker-model" translate="no">{{ t('chat.loading_models') }}</bdi>
-              <span class="model-picker-chev" aria-hidden="true"><span class="ki" data-icon="chevron-down" aria-hidden="true"></span></span>
-            </button>
-          </div>
-          {# How much the model thinks in this chat (this chat only), shown only
-             for the models whose levels Kazma knows: DeepSeek and Qwen. #}
-          <select id="chat-effort" class="form-select chat-effort-select" hidden
-                  aria-label="{{ t('chat.effort_label') }}" title="{{ t('chat.effort_label') }}"
-                  data-word-default="{{ t('chat.effort_default') }}" data-word-off="{{ t('chat.effort_off') }}"
-                  data-word-low="{{ t('chat.effort_low') }}" data-word-high="{{ t('chat.effort_high') }}"
-                  data-word-max="{{ t('chat.effort_max') }}"></select>
-        </div>
-      </div>
       <div class="input-wrapper" id="chat-drop-zone">
         <button type="button" class="btn-icon" id="chat-add" x-data aria-haspopup="dialog"
                 aria-label="{{ t('common.add_files_voice') }}" aria-controls="chat-add-sheet"
@@ -157,6 +106,25 @@
           placeholder="{{ t('common.message_kazma') }}"
           spellcheck="true"
         ></textarea>
+        <div class="chat-model-bar">
+          {# The model picker (owner's UI note 3, 10 Dec): a button naming the
+             provider and the model, with a menu grouped by provider. The
+             select stays as the one place the choice is kept (chat.js reads
+             and writes it); it is out of sight and out of the tab order. #}
+          <select id="model-selector" class="form-select composer-model-select is-backing" aria-hidden="true" tabindex="-1"
+                  aria-label="{{ t('chat.model') }}">
+            <option value="">{{ t('chat.loading_models') }}</option>
+          </select>
+          <div class="model-picker">
+            <button type="button" id="model-picker-btn" data-error="{{ t('chat.models_read_failed') }}" class="model-picker-btn" aria-haspopup="dialog" x-data @click="openOverlay('#chat-model-sheet', $el)"
+                    :aria-expanded="overlay === '#chat-model-sheet'" aria-controls="chat-model-sheet" title="{{ t('chat.model_picker') }}">
+              <span class="ki" data-icon="layers" aria-hidden="true"></span>
+              <span class="model-picker-provider" translate="no"></span>
+              <bdi class="model-picker-model" translate="no">{{ t('chat.loading_models') }}</bdi>
+              <span class="model-picker-chev" aria-hidden="true"><span class="ki" data-icon="chevron-down" aria-hidden="true"></span></span>
+            </button>
+          </div>
+        </div>
         <button type="button" id="chat-modes" class="btn-icon" x-data aria-haspopup="dialog"
                 aria-controls="chat-add-sheet" aria-label="{{ t('chat.modes') }}"
                 :aria-expanded="overlay === '#chat-add-sheet' &amp;&amp; opener === $el"
@@ -174,9 +142,30 @@
         {# Through 820 px only switches move into Add. Status, active
            restrictions and usage remain in the visible toolbar. #}
         <div id="capacity-bar" class="capacity-bar" x-data role="toolbar" aria-label="{{ t('chat.cap_toolbar') }}">
-          <section class="chat-sheet" id="chat-add-sheet" x-data x-cloak role="dialog"
-                   :class="{ 'modes-only': opener?.id === 'chat-modes' }" aria-modal="true"
-                   aria-labelledby="chat-sheet-heading" x-show="overlay === '#chat-add-sheet'">
+          <template x-for="alert in chatFallbacks" :key="alert.id">
+            <span class="chat-fallback" dir="auto" x-text="alert.title"></span>
+          </template>
+          <span class="memory-off-indicator" role="status">{{ t('chat.memory_off_indicator') }}</span>
+          <div id="active-modes" data-off="{{ t('chat.turn_off_mode') }}"></div>
+          <button id="chat-memory-choice" type="button" class="chat-memory-choice" aria-pressed="false" hidden
+                  aria-label="{{ t('chat.memory_choice') }}"
+                  data-unknown="{{ t('common.memory_unknown') }}" data-unavailable="{{ t('common.memory_unavailable') }}"
+                  data-label="{{ t('chat.memory_choice') }}" data-label-set="{{ t('chat.memory_choice_set') }}"
+                  data-on="{{ t('nav.memory') }}" data-off="{{ t('chat.memory_off_indicator') }}"
+                  data-saving="{{ t('common.saving') }}" data-failed="{{ t('common.retry') }}">
+            <span>
+              <span class="ki" data-icon="brain" aria-hidden="true"></span>
+              <span data-memory-label>{{ t('nav.memory') }}</span>
+            </span>
+          </button>
+          <section id="chat-add-sheet" x-data
+                   :class="{ 'modes-only': opener?.id === 'chat-modes', 'chat-sheet': compactScreen }"
+                   :role="compactScreen ? 'dialog' : null" :aria-modal="compactScreen ? 'true' : null"
+                   :aria-labelledby="compactScreen ? 'chat-sheet-heading' : null"
+                   x-show="!compactScreen || overlay === '#chat-add-sheet'">
+            <div class="chat-add-panel" x-cloak :class="{ 'chat-sheet': !compactScreen }"
+                 :role="compactScreen ? null : 'dialog'" :aria-modal="compactScreen ? null : 'true'"
+                 aria-labelledby="chat-sheet-heading" x-show="overlay === '#chat-add-sheet'">
             <div class="chat-sheet-title">
               <strong id="chat-sheet-heading"><span x-show="opener?.id !== 'chat-modes'">{{ t('common.add_files_voice') }}</span><span x-show="opener?.id === 'chat-modes'">{{ t('chat.modes') }}</span></strong>
               <button type="button" class="btn-icon" @click="closeOverlay()" aria-label="{{ t('common.close') }}">×</button>
@@ -206,24 +195,8 @@
           </svg>
         <span>{{ t('chat.live_voice') }}</span></button>
             </div>
-            <div class="chat-mode-options" @click="if ($event.target.closest('button')) closeOverlay()"></div>
-          </section>
-          <template x-for="alert in chatFallbacks" :key="alert.id">
-            <span class="chat-fallback" dir="auto" x-text="alert.title"></span>
-          </template>
-          <span class="memory-off-indicator" role="status">{{ t('chat.memory_off_indicator') }}</span>
-          <div id="active-modes" data-off="{{ t('chat.turn_off_mode') }}"></div>
-          <button id="chat-memory-choice" type="button" class="chat-memory-choice" aria-pressed="false" hidden
-                  aria-label="{{ t('chat.memory_choice') }}"
-                  data-unknown="{{ t('common.memory_unknown') }}" data-unavailable="{{ t('common.memory_unavailable') }}"
-                  data-label="{{ t('chat.memory_choice') }}" data-label-set="{{ t('chat.memory_choice_set') }}"
-                  data-on="{{ t('nav.memory') }}" data-off="{{ t('chat.memory_off_indicator') }}"
-                  data-saving="{{ t('common.saving') }}" data-failed="{{ t('common.retry') }}">
-            <span>
-              <span class="ki" data-icon="brain" aria-hidden="true"></span>
-              <span data-memory-label>{{ t('nav.memory') }}</span>
-            </span>
-          </button>
+            </div>
+            <div class="chat-mode-options" @click="if ($event.target.closest('button')) closeOverlay()">
           <div class="capacity-group" role="group" aria-label="{{ t('chat.read_only_switch') }}">
             <button type="button" id="read-only-switch" class="capacity-pill" aria-pressed="false" title="{{ t('chat.read_only_hint') }}"><span class="ki" data-icon="eye" aria-hidden="true"></span>{{ t('chat.read_only_switch') }}<span class="ki" data-icon="x" aria-hidden="true"></span></button>
           </div>
@@ -239,6 +212,8 @@
             <button type="button" class="capacity-pill" data-cap="/unrestricted" data-off-command="/unrestricted off" aria-pressed="false" title="{{ t('chat.cap_unrestricted_short_hint') }}"><span class="ki" data-icon="shield" aria-hidden="true"></span>{{ t('chat.cap_unrestricted') }}<span class="ki" data-icon="x" aria-hidden="true"></span></button>
           </div>
           <button type="button" class="capacity-reset" data-cap="/unrestricted off" title="{{ t('chat.cap_reset_hint') }}" aria-label="{{ t('chat.cap_reset') }}"><span class="ki" data-icon="undo" aria-hidden="true"></span><span class="capacity-reset-label">{{ t('chat.cap_reset') }}</span></button>
+            </div>
+          </section>
           <div class="composer-ws-status" x-data x-cloak>
             <span class="chat-offline" x-show="$store.agent &amp;&amp; $store.agent.connectionStatus === 'disconnected'">{{ t('chat.ws_disconnected') }}</span>
             <template x-if="$store.agent && $store.agent.activeNode">

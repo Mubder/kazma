@@ -120,7 +120,7 @@ def test_the_pill_toggles_and_a_pressed_send_is_read_only(harness: Harness, lang
             assert "capacity-pill" in (pill.get_attribute("class") or "")
             assert pill.get_attribute("aria-pressed") == "false"
             order = """() => {
-                const groups = [...document.querySelectorAll('#capacity-bar > .capacity-group')];
+                const groups = [...document.querySelectorAll('#capacity-bar .chat-mode-options > .capacity-group')];
                 const plan = groups.findIndex(g => g.querySelector('[data-cap="/plan on"]'));
                 const ro = groups.findIndex(g => g.querySelector('#read-only-switch'));
                 return ro === 0 && plan === ro + 1;
@@ -317,7 +317,7 @@ def test_phone_capacity_after_closing_add(harness: Harness, lang: str) -> None:
             page.locator("#read-only-switch").wait_for()
             page.screenshot(path=str(_SHOTS / f"add-{lang}.png"))
             page.locator("#read-only-switch").click()
-            page.locator("#chat-add-sheet").wait_for(state="hidden")
+            page.locator("#chat-add-sheet.chat-sheet, #chat-add-sheet > .chat-add-panel.chat-sheet").wait_for(state="hidden")
             page.wait_for_function("() => document.activeElement.id === 'chat-add'")
             page.evaluate("""() => {
               Alpine.store('agent').connectionStatus = 'disconnected';
@@ -386,7 +386,7 @@ def test_mode_round_trips_and_grants(harness: Harness, lang: str, width: int, mo
 
             def open_modes():
                 if width == 390:
-                    page.locator("#chat-add-sheet").wait_for(state="hidden")
+                    page.locator("#chat-add-sheet.chat-sheet, #chat-add-sheet > .chat-add-panel.chat-sheet").wait_for(state="hidden")
                     page.locator("#chat-add").click()
                     page.locator("#chat-add-sheet").wait_for()
 
@@ -398,7 +398,7 @@ def test_mode_round_trips_and_grants(harness: Harness, lang: str, width: int, mo
                     page.locator(selector).click()
                 page.locator("#send-btn:not(.stop-mode)").wait_for()
                 if width == 390:
-                    page.locator("#chat-add-sheet").wait_for(state="hidden")
+                    page.locator("#chat-add-sheet.chat-sheet, #chat-add-sheet > .chat-add-panel.chat-sheet").wait_for(state="hidden")
                 if not hold:
                     expect(page.locator(selector)).to_be_enabled()
 
@@ -426,14 +426,14 @@ def test_mode_round_trips_and_grants(harness: Harness, lang: str, width: int, mo
             # A short press gives a dismissible hint over the budget.
             page.locator(".toast").first.wait_for()
             page.keyboard.press("Escape")
-            page.locator("#chat-add-sheet").wait_for(state="hidden")
+            page.locator("#chat-add-sheet.chat-sheet, #chat-add-sheet > .chat-add-panel.chat-sheet").wait_for(state="hidden")
             # The overlay consumes the first Escape. The second clears the hint.
             page.keyboard.press("Escape")
             page.locator(".toast").first.wait_for(state="hidden")
             page.locator("#chat-add").click()
             with page.expect_file_chooser():
                 page.locator("#attach-btn").click()
-            page.locator("#chat-add-sheet").wait_for(state="hidden")
+            page.locator("#chat-add-sheet.chat-sheet, #chat-add-sheet > .chat-add-panel.chat-sheet").wait_for(state="hidden")
             # Stop while permission is pending. A late grant must release the
             # track without attaching it to this chat (or starting another).
             page.route("**/api/voice/livekit/**", lambda r: r.fulfill(json={"enabled": False}))
@@ -461,7 +461,7 @@ def test_mode_round_trips_and_grants(harness: Harness, lang: str, width: int, mo
             page.locator("#voice-live-btn").click()
             page.wait_for_function("() => KazmaVoice.isStreaming() && !!window.lateGrant")
             page.keyboard.press("Escape")
-            page.locator("#chat-add-sheet").wait_for(state="hidden")
+            page.locator("#chat-add-sheet.chat-sheet, #chat-add-sheet > .chat-add-panel.chat-sheet").wait_for(state="hidden")
             page.keyboard.press("Escape")
             _prove_present(page, "#voice-live-stop")
             page.locator("#voice-live-stop").click()
@@ -469,7 +469,7 @@ def test_mode_round_trips_and_grants(harness: Harness, lang: str, width: int, mo
             page.evaluate("window.lateGrant()")
             assert page.evaluate("() => !!window.lateRelease && !window.micAttached && !KazmaVoice.isStreaming()")
             page.keyboard.press("Escape")
-            page.locator("#chat-add-sheet").wait_for(state="hidden")
+            page.locator("#chat-add-sheet.chat-sheet, #chat-add-sheet > .chat-add-panel.chat-sheet").wait_for(state="hidden")
             for pressed in ("true", "false"):
                 _prove_present(page, "#chat-memory-choice")
                 page.locator("#chat-memory-choice").click()
@@ -482,7 +482,7 @@ def test_mode_round_trips_and_grants(harness: Harness, lang: str, width: int, mo
             read.click()
             expect(read).to_have_attribute("aria-pressed", "true")
             if width == 390:
-                page.locator("#chat-add-sheet").wait_for(state="hidden")
+                page.locator("#chat-add-sheet.chat-sheet, #chat-add-sheet > .chat-add-panel.chat-sheet").wait_for(state="hidden")
                 _prove_present(page, "[data-release-read-only]")
                 page.locator("[data-release-read-only]").click()
             else:
@@ -563,5 +563,43 @@ def test_mode_round_trips_and_grants(harness: Harness, lang: str, width: int, mo
                 expect(page.locator(f'.capacity-pill[data-cap="{cmd}"]')).to_be_hidden()
             assert page.evaluate("() => !KAZMA_SLASH_COMMANDS.some(c => "
                                  "['/yolo','/unrestricted','/long yolo','/plan on'].includes(c.cmd))")
+        finally:
+            browser.close()
+
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_active_chip_follows_its_current_label(harness: Harness, lang: str) -> None:
+    """Both aliases share one off command. Keep the node and refresh both names."""
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as p:
+        browser, page = _open(p, harness, lang)
+        try:
+            page.set_viewport_size({"width": 390, "height": 844})
+            _hide_wall(page)
+            first = page.locator('[data-cap="/long on"]')
+            second = page.locator('[data-cap="/long mission"]')
+            before = first.text_content().strip()
+            after = second.text_content().strip()
+            assert before and after and before != after
+            snap = {"ok": True, "preset": "long", "long_active": True, "long_allowed": True,
+                    "max_iterations": 73}
+            page.route("**/api/chat/capacity?*", lambda r: r.fulfill(json=snap))
+            second.evaluate("el => { window.otherAlias = el; el.remove(); }")
+            page.evaluate("KazmaChat.refreshCapacity()")
+            chip = page.locator('#active-modes [data-cap="/long off"]')
+            expect(chip).to_have_text(before + " ×")
+            chip.focus()
+            chip.evaluate("el => { window.firstChip = el; }")
+            first.evaluate("el => el.replaceWith(window.otherAlias)")
+            snap["max_iterations"] = 74
+            page.evaluate("KazmaChat.refreshCapacity()")
+            expect(page.locator("#capacity-status")).to_contain_text("74")
+            assert chip.evaluate("el => el === window.firstChip")
+            expect(chip).to_be_focused()
+            expect(chip).to_have_text(after + " ×")
+            label = page.locator("#active-modes").get_attribute("data-off")
+            expect(chip).to_have_accessible_name(label.replace("{mode}", after))
         finally:
             browser.close()

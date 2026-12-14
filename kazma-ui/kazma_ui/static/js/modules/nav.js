@@ -46,6 +46,7 @@ const GLOBAL_LIB_PATHS = [
     '/static/js/icons.js',
     '/static/js/space_scope.js',
     '/static/js/person_colours.js',
+    '/static/js/shell_actions.js',
     '/static/js/auth-guard.js',
     '/static/js/locale_format.js',
     '/static/js/account_notices.js',
@@ -233,6 +234,16 @@ export function initSoftNav() {
             // innerHTML: some page titles carry an icon span/svg.
             oldTitle.innerHTML = newTitle.innerHTML;
             hydrateIcons(oldTitle);
+        }
+
+        // A chat has a second route-owned region inside the persistent shell.
+        const slot = document.querySelector('.session-slot');
+        const incoming = doc.querySelector('.session-slot');
+        if (slot && incoming) {
+            destroyAlpineOn(slot);
+            slot.innerHTML = incoming.innerHTML;
+            hydrateIcons(slot);
+            initAlpineOn(slot);
         }
 
         // Sync the shell class (e.g. `is-chat`): it is stamped server-side

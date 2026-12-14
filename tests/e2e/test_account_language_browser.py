@@ -173,7 +173,8 @@ def test_the_header_switch_saves_the_choice_on_the_account():
             pg.wait_for_function("() => location.pathname !== '/login' && !!window.Alpine", timeout=20000)
             assert _page_lang(pg)[0] == "en"
             with pg.expect_response(lambda r: r.url.endswith("/api/account/language")) as saved:
-                pg.locator(".lang-toggle").click()
+                pg.locator(".user-menu-btn").click()
+                pg.locator('[data-language="ar"]').click()
             assert saved.value.status == 200
             pg.wait_for_function("() => document.documentElement.lang === 'ar'", timeout=20000)
             assert account_language.language_of(account) == "ar"

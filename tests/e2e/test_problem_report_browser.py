@@ -87,6 +87,7 @@ def test_the_report_dialog_shows_the_report_then_keeps_it(kazma) -> None:
             open_pages(pg)
             pg.locator("a.nav-link[href='/settings']").first.click()
             pg.wait_for_function("location.pathname === '/settings'", timeout=15000)
+            pg.locator(".user-menu-btn").click()
             pg.locator("#report-problem").click()
             pg.locator("#report-dialog").wait_for(state="visible", timeout=10000)
             assert pg.locator("#report-send").is_disabled(), "nothing is sent before it is shown"
@@ -110,6 +111,7 @@ def test_the_report_dialog_shows_the_report_then_keeps_it(kazma) -> None:
             open_pages(ar)
             ar.locator("a.nav-link[href='/settings']").first.click()
             ar.wait_for_function("location.pathname === '/settings'", timeout=15000)
+            ar.locator(".user-menu-btn").click()
             ar.locator("#report-problem").click()
             ar.locator("#report-dialog-title").wait_for(state="visible", timeout=10000)
             assert ar.locator("#report-dialog-title").inner_text() == "الإبلاغ عن مشكلة"
@@ -152,6 +154,7 @@ def test_the_dialog_and_settings_say_a_report_went_to_kazmas_developers(kazma, m
                 open_pages(pg)
                 pg.locator("a.nav-link[href='/settings']").first.click()
                 pg.wait_for_function("location.pathname === '/settings'", timeout=15000)
+                pg.locator(".user-menu-btn").click()
                 pg.locator("#report-problem").click()
                 pg.locator("#report-dialog").wait_for(state="visible", timeout=10000)
                 pg.locator("#report-note").fill("The PDF of my notes came out empty")

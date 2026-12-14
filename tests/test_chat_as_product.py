@@ -39,7 +39,9 @@ _IDS = (
 
 
 def test_load_bearing_ids_unique() -> None:
-    html = _CHAT.read_text(encoding="utf-8")
+    from tests._sidebar_markup import rendered_sidebar
+
+    html = _CHAT.read_text(encoding="utf-8") + rendered_sidebar(active_page="chat")
     for eid in _IDS:
         needle = f'id="{eid}"'
         assert html.count(needle) == 1, f"{eid} must appear once (hidden OK)"
@@ -93,7 +95,9 @@ def test_session_filter_contained() -> None:
 def test_one_search_and_one_new_chat() -> None:
     """Owner, 10 Dec: the Sessions panel's own search and New Chat are gone;
     the header's are the only ones."""
-    html = _CHAT.read_text(encoding="utf-8")
+    from tests._sidebar_markup import rendered_sidebar
+
+    html = _CHAT.read_text(encoding="utf-8") + rendered_sidebar(active_page="chat")
     assert 'id="session-search"' not in html
     assert 'id="new-session-btn"' not in html
 

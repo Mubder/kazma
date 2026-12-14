@@ -49,7 +49,7 @@ _CLOSE_JS = "() => document.body.dispatchEvent(new MouseEvent('click', {bubbles:
 #: The header's two menus: the button that opens each and the list it opens.
 MENUS = {
     "bell": (".page-header .user-menu > .header-btn", ".page-header .notif-dropdown"),
-    "account": (".page-header .user-menu-btn", ".page-header .user-menu-dropdown:not(.notif-dropdown)"),
+    "account": (".sidebar .user-menu-btn", "#account-menu"),
 }
 
 #: The sidebar's own pages.
@@ -105,7 +105,10 @@ def _open_and_probe(pg, button: str, menu: str) -> dict:
     pg.wait_for_selector(menu, state="visible", timeout=5000)
     pg.wait_for_timeout(300)  # the open animation
     found = pg.evaluate(_PROBE_JS, menu)
-    pg.evaluate(_CLOSE_JS)
+    if menu == "#account-menu":
+        pg.keyboard.press("Escape")
+    else:
+        pg.evaluate(_CLOSE_JS)
     pg.wait_for_selector(menu, state="hidden", timeout=5000)
     return found
 
@@ -141,8 +144,6 @@ def test_the_header_menus_open_on_top_of_every_page(harness: Harness, lang: str,
                 for name, (button, menu) in MENUS.items():
                     if size == "phone" and name == "account":
                         pg.locator(".hamburger-btn").click()
-                        button = ".drawer-tools .user-menu-btn"
-                        menu = ".drawer-tools .user-menu-dropdown"
                         pg.wait_for_function("() => document.querySelector('.sidebar.mobile-open')"
                                              "?.getBoundingClientRect().left >= 0 && document.querySelector('.sidebar')"
                                              ".getBoundingClientRect().right <= innerWidth")
