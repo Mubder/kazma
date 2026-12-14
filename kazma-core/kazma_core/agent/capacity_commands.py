@@ -190,8 +190,6 @@ def apply_capacity_command(
             # nothing changed.
             from kazma_core.safety.yolo import standing_grant_reason
             from kazma_core.spaces.approvals import standing_grant_refusal
-            from kazma_core.spaces.identity import owns_space
-            from kazma_core.spaces.scope import current_scope, spaces_enforced
 
             refused = standing_grant_refusal()
             if refused:
@@ -200,16 +198,12 @@ def apply_capacity_command(
                     reply=f"🛡️ /unrestricted is not available: {standing_grant_reason(refused)}.",
                 )
 
-            if spaces_enforced():
-                # The bound scope's asker and space (it read fields Scope
-                # does not have, so every owner was refused too, 2026-12).
-                _scope = current_scope()
-                if _scope is None or not owns_space(_scope.asker, _scope.space_id):
-                    return CapacityCommandResult(
-                        handled=True,
-                        action="error",
-                        reply="🛡️ /unrestricted is only available to space owners.",
-                    )
+            if not _may_choose_unrestricted():
+                return CapacityCommandResult(
+                    handled=True,
+                    action="error",
+                    reply="🛡️ /unrestricted is only available to space owners.",
+                )
         if action == "on":
             return _out(_enable(
                 thread_id,
@@ -251,6 +245,20 @@ def format_capacity_status(thread_id: str, user_text: str | None = None) -> str:
             "الموافقات مفعّلة. الأدوات الخطرة تحتاج موافقة.",
         )
     return f"{preset_status_reply(thread_id, user_text)}\n\n{yolo_block}"
+
+
+def _may_choose_unrestricted() -> bool:
+    """The extra ownership check for this preset, shared with the command."""
+    from kazma_core.spaces.identity import IdentityUnavailable, owns_space
+    from kazma_core.spaces.scope import current_scope, spaces_enforced
+
+    if not spaces_enforced():
+        return True
+    scope = current_scope()
+    try:
+        return bool(scope and scope.asker and owns_space(scope.asker, scope.space_id))
+    except IdentityUnavailable:
+        return False
 
 
 def snapshot_capacity(thread_id: str) -> dict[str, Any]:
@@ -303,8 +311,23 @@ def _capacity_fields(
     draft: bool,
 ) -> dict[str, Any]:
     """The capacity bar's keys: one copy, for a chat's snapshot and a draft's."""
+    from kazma_core.agent.plan_mode import plan_mode_enabled
+    from kazma_core.safety.hitl import yolo_holds
     from kazma_core.safety.yolo import yolo_allowed
+    from kazma_core.spaces.approvals import standing_grant_refusal
+    from kazma_core.spaces.features import feature_refusal
+    from kazma_core.spaces.identity import IdentityUnavailable
+    from kazma_core.spaces.scope import bound_asker, spaces_enforced
 
+    # These are offers, never authorization. The command checks again when
+    # used. An existing window can outlive permission to start another.
+    personal = not spaces_enforced() or bool(bound_asker())
+    try:
+        voice_allowed = personal and not feature_refusal("images_voice")
+    except IdentityUnavailable:
+        voice_allowed = False
+    can_grant = personal and yolo_allowed() and not standing_grant_refusal()
+    active = bool(yolo_st.get("active")) and yolo_holds(thread_id)
     return {
         "thread_id": thread_id,
         "max_iterations": int(budgets.get("max_iterations") or 15),
@@ -315,9 +338,13 @@ def _capacity_fields(
         "preset": preset,
         "remaining_turns": None,
         "remaining_seconds": None,
-        "yolo_active": bool(yolo_st.get("active")),
-        "yolo_allowed": bool(yolo_allowed()),
-        "yolo_remaining_seconds": yolo_st.get("remaining_seconds"),
+        "voice_allowed": voice_allowed,
+        "long_allowed": personal,
+        "plan_allowed": plan_mode_enabled(),
+        "unrestricted_allowed": can_grant and _may_choose_unrestricted(),
+        "yolo_active": active,
+        "yolo_allowed": can_grant,
+        "yolo_remaining_seconds": yolo_st.get("remaining_seconds") if active else None,
         "plan_active": bool(plan_active),
         "draft": draft,
     }

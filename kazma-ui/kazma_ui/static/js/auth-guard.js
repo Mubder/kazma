@@ -144,18 +144,36 @@
     "use strict";
     if (typeof window.kazmaGetJson === "function") return;
 
+    // Consumers of the same read (for example a command menu and its
+    // toolbar) share the request, including its start and failure. A page
+    // registers only its own endpoint and releases it on navigation.
+    var readers = new Map();
     window.kazmaGetJson = async function (url, init) {
+        var start = readers.get(String(url).split("?")[0]);
+        var finish;
+        // A page leaving during a read cannot change the fetch result.
+        try { if (start) finish = start(); } catch (e) { /* observer detached */ }
+        var data = null;
         try {
             var res = await window.fetch(url, Object.assign({ credentials: "same-origin" }, init || {}));
             if (!res || !res.ok) return null;
             var type = (res.headers && typeof res.headers.get === "function"
                 ? res.headers.get("content-type") : "") || "";
             if (type && type.toLowerCase().indexOf("json") < 0) return null;
-            return await res.json();
+            data = await res.json();
+            return data;
         } catch (e) {
             // No network, or a body that is not JSON after all: nothing to show.
             return null;
+        } finally {
+            try { if (finish) finish(data); } catch (e) { /* observer detached */ }
         }
+    };
+    window.kazmaGetJson.observe = function (path, start) {
+        readers.set(path, start);
+        return function () {
+            if (readers.get(path) === start) readers.delete(path);
+        };
     };
 })();
 

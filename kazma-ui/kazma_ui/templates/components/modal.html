@@ -6,7 +6,7 @@
 {# Global modal (controlled via Alpine store) #}
 <template x-if="$store.modal.open" x-transition>
     {# A question with something typed in it stays open on a click outside or Escape #}
-    <div class="modal-overlay"
+    <div class="modal-overlay confirmation-layer"
          @click.self="$store.modal.dismiss()"
          @keydown.escape.window="$store.modal.dismiss()">
         <div class="modal"
