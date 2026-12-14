@@ -21,12 +21,7 @@ REPO = Path(__file__).resolve().parents[1]
 UI = "kazma-ui/kazma_ui"
 
 #: A library loaded today with no record, with why it has none.
-NOT_RECORDED = {
-    "/static/js/htmx.min.js": (
-        "being removed from Kazma (the deps-cleanup work deletes the file and every "
-        "reference to it); drop this line when that lands"
-    ),
-}
+NOT_RECORDED: dict[str, str] = {}
 
 #: Where a page names a library: a <script src>, a <link href>, or an
 #: address a script loads (voice.js, memory_map.js).
