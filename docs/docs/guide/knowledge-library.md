@@ -11,8 +11,6 @@ description: Ingest whole documentation sites once, then have the agent reason o
 
 A **Knowledge Library** is a named, managed corpus of ingested documentation — for example, the Meta WhatsApp Cloud API. You point Kazma at a doc root once; it crawls the tree, chunks it by heading, embeds it, and indexes it. The agent then **reasons over** the corpus and **cites sources** when you ask questions.
 
-**Operator tour (re-index, inject, Settings toggles):** [Recent features](./recent-features#3-knowledge-library-hardening).
-
 This is RAG (Retrieval-Augmented Generation) over a curated, updatable corpus — not live scraping, and not fine-tuning. Library text reaches a turn as fenced, untrusted data; it is never written into chat memory.
 
 > **Arabic brand:** product name is **Kazma** / **كاظمه**.

@@ -91,7 +91,7 @@ A **401** on a gated `/api/*` when no secret was sent is the gate working, **not
 
 ```powershell
 $base = 'http://127.0.0.1:9090'
-Set-Location 'C:\Users\balfa\kazma'   # live install; change if yours differs
+Set-Location "$env:USERPROFILE\kazma"   # live install; change if yours differs
 
 if (-not $env:KAZMA_SECRET) {
   foreach ($p in @((Join-Path (Get-Location) '.env'), 'G:\GitHubRepos\kazma\.env')) {
@@ -153,7 +153,7 @@ if (-not $haveSecret) { Write-Host 'Gated APIs were only checked for 401. Re-run
 Then, still in PowerShell, from the **repo** (or the deploy clone you actually run):
 
 ```powershell
-cd 'G:\GitHubRepos\kazma'   # or C:\Users\balfa\kazma if that is the live process
+cd "$env:USERPROFILE\kazma"   # or your development clone, if that is the live process
 & '.venv\Scripts\python.exe' scripts\service\kazma_guard.py --status
 ```
 
@@ -255,7 +255,7 @@ Run from the **live install** directory. Never restore onto the live tree. Never
 `/api/backup/list` `"postgres": false` means the **universal generation's dump was stale or skipped at copy time**, not “this install is SQLite”. Check `KAZMA_DB_BACKEND` and `kazma-data/backups/pg/pg_shared_*.dump` (magic `PGDMP`).
 
 ```powershell
-Set-Location 'C:\Users\balfa\kazma'   # live install
+Set-Location "$env:USERPROFILE\kazma"   # live install
 $env:KAZMA_DATA_DIR = (Resolve-Path '.\kazma-data')
 $env:KAZMA_USER_HOME = (Resolve-Path '.\.kazma')
 if (-not $env:KAZMA_RESTIC_PASSWORD -and (Test-Path '.\.kazma\restic.pass')) {

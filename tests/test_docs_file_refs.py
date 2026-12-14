@@ -39,6 +39,9 @@ _FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 
 #: Names that are not files of this repository, and why.
 NOT_REPOSITORY_FILES = {
+    # the website's own repository (KazmaAI), which builds kazma.ai
+    "scripts/build_changelog.py": "the website repository's script that builds its Changelog page",
+    "src/data/changelog-ar.json": "the website repository's Arabic translations of changelog entries",
     # created at runtime, by Kazma or the operator
     "swarm_registry.json": "the swarm's worker registry, written at runtime (git-ignored)",
     "space_doors.json": "the database doors' report, written by the server in its data folder "
@@ -107,12 +110,29 @@ def _tracked() -> list[str]:
     return out.splitlines()
 
 
+#: Records of the past: each entry names files as they were when it was
+#: written, so a file renamed since is history, not a broken reference. Only
+#: the changelog is such a record (kazma.ai builds its Changelog page from it).
+HISTORY = frozenset({"CHANGELOG.md"})
+
+
 def published_pages() -> list[Path]:
-    """docs/docs, and every page kazma.ai publishes from elsewhere."""
+    """docs/docs, and every page kazma.ai publishes from elsewhere, except
+    the records of the past in HISTORY."""
     manifest = json.loads((REPO / "docs" / "website-pages.json").read_text(encoding="utf-8"))
     pages = set(DOCS.rglob("*.md*"))
-    pages.update(REPO / e["source"] for e in manifest["pages"] if e.get("site"))
+    pages.update(REPO / e["source"] for e in manifest["pages"]
+                 if e.get("site") and e["source"] not in HISTORY)
     return sorted(p for p in pages if p.is_file())
+
+
+def test_only_the_changelog_is_read_as_history():
+    """The one exception stays one: every other published page is checked."""
+    manifest = json.loads((REPO / "docs" / "website-pages.json").read_text(encoding="utf-8"))
+    published = {e["source"] for e in manifest["pages"] if e.get("site")}
+    assert HISTORY == {"CHANGELOG.md"}
+    checked = {p.relative_to(REPO).as_posix() for p in published_pages()}
+    assert (published - HISTORY) <= checked
 
 
 def _prose(text: str):

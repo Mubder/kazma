@@ -62,8 +62,11 @@ who wrote what in a shared space, and whether you are in your own space:
 - **A thin line at the very top of the page.** In your own space it is your
   colour. In a shared space it is every member's colour, in equal parts, in
   the order they joined (right to left in Arabic).
-- **The header's space chip** has a dot of each member's colour beside the
-  space's name and kind: *Personal*, or *Shared · 2 people*.
+- **The space menu**, under the logo at the top of the side menu, shows the
+  space's name and kind with a dot in your colour. In a shared space the
+  chat's title carries the space's name, and **Chat details** (click the
+  title) has a dot of each member's colour beside the space's name and kind:
+  *Personal*, or *Shared · 2 people*.
 - **In the chat**, each person's message has an outline in their colour and
   a name tag filled with it, and their avatar has a ring in it with their
   initial. Your own messages stand on the right (on the left in Arabic),
@@ -299,7 +302,7 @@ make them.
 
 Each person also keeps their own side menu: what they move, rename or
 hide with **Arrange menu** changes their menu only
-([Recent features](recent-features.md#your-own-side-menu)).
+([Web UI](../products/web-ui.md#navigation)).
 
 ## Limits per space
 
