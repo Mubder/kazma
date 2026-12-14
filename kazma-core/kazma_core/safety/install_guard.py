@@ -62,6 +62,7 @@ __all__ = [
     "NOT_A_CHANGE",
     "PROCESS_EVENTS",
     "REGISTRY_WRITES",
+    "SITE_EXTENSIONS",
     "STRICT_EVENTS",
     "TREE_EVENTS",
     "WRITE_EVENTS",
@@ -254,6 +255,26 @@ EXTENSION_MODULES: dict[str, str] = {
     "faulthandler": "writes only to an open file it is handed",
     "_imp": "the module loader: its two entry points are the guard's own",
     "_ctypes": "native calls, judged by the function they call (NATIVE_READS)",
+}
+
+#: The installed packages whose extension modules a strict guarded process
+#: (``python_exec`` on this machine) may load, and why: each writes a file
+#: only through Python's own ``open``, whose event the guard judges (probed
+#: by ``tests/test_install_edits_refused.py``), or computes only and takes
+#: no path. Any other extension module from outside the interpreter's own
+#: folder is refused at the loader in strict mode, unless the process runs
+#: at Low integrity (Windows holds its writes then): until 2026-12 PyMuPDF,
+#: tokenizers and OpenCV loaded there and wrote into the install's code
+#: from C, where no event is raised. A test run keeps every one (a project's
+#: tests use what it uses).
+SITE_EXTENSIONS: dict[str, str] = {
+    "numpy": "writes a file only through Python's open (save, savetxt, tofile, memmap)",
+    "pandas": "writes a file only through Python's open (to_csv, to_json, to_excel, to_pickle); "
+              "the formats whose writers are native (parquet, HDF5) are other packages, refused here",
+    "PIL": "writes a file only through Python's open (Image.save)",
+    "matplotlib": "writes a file only through Python's open (savefig, its font cache)",
+    "kiwisolver": "computes only: solves matplotlib's layout constraints, takes no path",
+    "contourpy": "computes only: matplotlib's contour lines, takes no path",
 }
 
 #: Environment variables a guarded process may not set or unset, and a
@@ -1001,10 +1022,12 @@ def _module_spec(spec, k, n):  # type: ignore[no-untyped-def]
     """What the module loader is handed for *spec*: its name and file read
     once, as plain text, in a namespace of the guard's own (a spec whose
     name answers differently each time cannot hand the loader another), or
-    ImportError for a module of ``NATIVE_BRIDGES``."""
+    ImportError for a module of ``NATIVE_BRIDGES``, and, in strict mode
+    (*natives*), for an extension module whose file is neither in the
+    interpreter's own folder nor in a package of ``SITE_EXTENSIONS``."""
     (ty, issub, ident, t_str, t_bytes, t_int, str_str, every, int_int, os_error, perm_error,
      imp_error, length, attr_error, value_error, frame_type, thread_count) = k
-    bridges, namespace, once = n
+    bridges, namespace, once, natives = n
     name = spec.name
     origin = spec.origin
     parent = spec.parent
@@ -1020,6 +1043,22 @@ def _module_spec(spec, k, n):  # type: ignore[no-untyped-def]
         if part in once:
             raise imp_error("Kazma's install guard refused loading " + name + " again: the "
                             "guard holds its one copy.")
+    if natives and origin is not None and origin != "built-in":
+        own, places, windows = natives
+        sep = "\\" if windows else "/"
+        text = origin.replace("/", "\\").lower() if windows else origin
+        pieces = text.split(sep)
+        allowed = ".." not in pieces and "." not in pieces and sep.join(pieces[:-1]) in own
+        for place in places:
+            if ".." not in pieces and "." not in pieces and text.startswith(place):
+                allowed = True
+        if not allowed:
+            raise imp_error(
+                "Kazma's install guard refused loading " + name + ": native code from outside "
+                "Python's own library and the packages that write files only through Python "
+                "(install_guard.SITE_EXTENSIONS), which this guard cannot watch.\n"
+                "رفض حارس تثبيت Kazma تحميل " + name + ": شيفرة أصلية من خارج مكتبة Python "
+                "نفسها والحزم التي لا تكتب الملفات إلا عبر Python، ولا يستطيع هذا الحارس مراقبتها.")
     return namespace(name=name, origin=origin, parent=parent, loader=spec.loader,
                      submodule_search_locations=spec.submodule_search_locations,
                      loader_state=spec.loader_state, cached=spec.cached,
@@ -1316,6 +1355,35 @@ def _native_reads() -> frozenset[int]:
     return frozenset(found - {0})
 
 
+def _native_places() -> tuple:
+    """``(own, places, windows)``: the folders this interpreter loads its own
+    extension modules from (those of ``EXTENSION_MODULES`` it finds as
+    files: ``DLLs``, ``lib-dynload``), and each ``SITE_EXTENSIONS``
+    package's folder ending in a separator, as the module loader spells
+    their files (from the same search path); folded as Windows folds a
+    name. Read with the import system's own finder, which imports nothing."""
+    import os
+
+    finder = sys.modules["_frozen_importlib_external"]
+    windows = os.name == "nt"
+
+    def norm(text: str) -> str:
+        return text.replace("/", "\\").lower() if windows else text
+
+    own: set[str] = set()
+    for name in EXTENSION_MODULES:
+        found = finder.PathFinder.find_spec(name)
+        origin = getattr(found, "origin", None)
+        if isinstance(origin, str) and origin.lower().endswith(tuple(finder.EXTENSION_SUFFIXES)):
+            own.add(norm(os.path.dirname(origin)))
+    places: list[str] = []
+    for package in sorted(SITE_EXTENSIONS):
+        found = finder.PathFinder.find_spec(package)
+        for folder in getattr(found, "submodule_search_locations", None) or ():
+            places.append(norm(str(folder)).rstrip("\\/") + ("\\" if windows else "/"))
+    return (frozenset(own), tuple(places), windows)
+
+
 def _process_is_low() -> bool:
     """Whether this process runs at Windows' Low integrity level or below (a
     tool process started there): then
@@ -1436,8 +1504,13 @@ def _build(spec: dict) -> tuple:
             pipe = _overlapped.ConnectPipe
         except (ImportError, AttributeError):
             pipe = None
+    low = _process_is_low()
+    # Strict, with an install to keep and Windows not holding the writes:
+    # only the interpreter's own extension modules and the declared packages'.
+    natives = (_native_places() if strict and not low and (spec.get("roots") or spec.get("checkout"))
+               else ())
     loaders = _loaders((_imp.create_builtin, _imp.create_dynamic, pipe), f[8], k,
-                       (bridges, types.SimpleNamespace, LOAD_ONCE if pipe else frozenset()),
+                       (bridges, types.SimpleNamespace, LOAD_ONCE if pipe else frozenset(), natives),
                        scope, f[16])
     # Where a Windows child is started with _winapi.CreateProcess: the frame
     # and the names of its program, command line and environment there.
@@ -1467,7 +1540,7 @@ def _build(spec: dict) -> tuple:
                   | {id(_path_member(name)) for name in ("__fspath__", "__str__")}),
         frozenset(WRITE_EVENTS), LINK_EVENTS, _OWN_NAME, GUARD_EVENTS, launch_frames,
         frozenset(id(fn) for fn in loaders), id(scope), _X_OPTIONS, _native_reads(),
-        _process_is_low(),
+        low,
         # The loader variables this process started with: a child handed the
         # same values loads as this process does (none can be changed here:
         # os.putenv refuses their names).

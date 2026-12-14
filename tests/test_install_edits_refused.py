@@ -4123,6 +4123,117 @@ def test_the_module_gate_sees_one_unclassified():
     assert _unclassified_modules({"_zz_writes_files", "math"}, guard) == ["_zz_writes_files"]
 
 
+# ── native code from an installed package (2026-12) ─────────────────────
+#
+# python_exec's runner on this machine loaded any installed package's
+# extension modules: PyMuPDF (fz_save_buffer, Document.save), tokenizers
+# (Tokenizer.save) and OpenCV (imwrite) wrote into the install's code from C,
+# where no audit event is raised, past the text check and the strict guard.
+# In strict mode the loader now takes an extension module only from the
+# interpreter's own folder or a package of install_guard.SITE_EXTENSIONS,
+# unless the process runs at Low integrity. pydantic_core and psutil are in
+# every Kazma install and declared nowhere.
+
+_UNDECLARED_NATIVE = ("pydantic_core", "psutil")
+
+
+@pytest.mark.parametrize("module", _UNDECLARED_NATIVE)
+def test_a_strict_run_loads_no_native_code_of_an_undeclared_package(install, tmp_path, module):
+    body = f"import {module}\nprint('LOADED')\n"
+    strict = _run_guarded(body, tmp_path, strict=True)
+    assert "LOADED" not in strict.stdout, strict.stdout
+    assert f"install guard refused loading {module}." in strict.stderr, strict.stderr
+    # A test run keeps what a project's tests use (the control).
+    test_run = _run_guarded(body, tmp_path, strict=False)
+    assert "LOADED" in test_run.stdout, test_run.stderr
+
+
+async def test_python_exec_on_the_host_loads_no_undeclared_native_code(install, host_runs):
+    said = str(await _in(_sandbox(install), answer(host_runs.python_exec(
+        "import psutil\nprint('cpus', psutil.cpu_count())\n"))))
+    assert "install guard refused loading psutil." in said and "cpus" not in said, said
+    assert "رفض حارس تثبيت Kazma تحميل psutil" in said
+
+
+def _natives_of(loaders: tuple) -> tuple:
+    """The strict loader's folders (``n[3]``), as the module loader holds them."""
+    for const in loaders[1].__code__.co_consts:
+        if type(const) is tuple and len(const) == 4 and const[1] is types.SimpleNamespace:
+            return const[3]
+    raise AssertionError("the loader holds no checked state")
+
+
+def test_the_strict_loader_judges_an_extension_by_its_folder(install, monkeypatch):
+    import importlib.util
+
+    from kazma_core.safety import install_guard
+    from kazma_core.safety.install_guard_boot import guard_spec
+
+    _hook, k, _c, _e, f, loaders = install_guard._build(guard_spec(tool=None, strict=True))
+    natives = _natives_of(loaders)
+    own, places, _windows = natives
+    assert own and any("numpy" in place for place in places), natives
+    check = f[8]  # _module_spec
+
+    def judged(spec) -> bool:
+        try:
+            check(spec, k, (frozenset(), types.SimpleNamespace, frozenset(), natives))
+        except ImportError:
+            return False
+        return True
+
+    def located(name: str, origin: str):
+        return types.SimpleNamespace(name=name, origin=origin, parent=name.rpartition(".")[0],
+                                     loader=None, submodule_search_locations=None,
+                                     loader_state=None, cached=None, has_location=True)
+
+    numpy_core = importlib.util.find_spec("numpy._core._multiarray_umath")
+    assert judged(numpy_core), numpy_core.origin
+    assert not judged(importlib.util.find_spec("pydantic_core._pydantic_core"))
+    stdlib = next(spec for spec in map(importlib.util.find_spec, ("_socket", "select", "_decimal", "unicodedata"))
+                  if spec and spec.origin and spec.origin.endswith((".pyd", ".so")))
+    assert judged(stdlib), stdlib.origin
+    folder = os.path.dirname(numpy_core.origin)
+    # A file named into numpy's folder by a way out of it, or a copy elsewhere.
+    assert not judged(located("numpy.x", os.path.join(folder, "..", "..", "pymupdf", "_mupdf.pyd")))
+    assert not judged(located("numpy._core._multiarray_umath", str(install / "copy.pyd")))
+    # Built in: no file to judge.
+    assert judged(located("_io", "built-in"))
+    # Not strict, at Low integrity (Windows holds every write), or with no
+    # install to keep (a change the owner approved): every extension loads.
+    assert _natives_of(install_guard._build(guard_spec(tool=None, strict=False))[5]) == ()
+    assert _natives_of(install_guard._build({**guard_spec(tool=None, strict=True), "roots": [],
+                                             "checkout": ""})[5]) == ()
+    monkeypatch.setattr(install_guard, "_process_is_low", lambda: True)
+    assert _natives_of(install_guard._build(guard_spec(tool=None, strict=True))[5]) == ()
+
+
+def _undeclared_native_packages(declared: dict[str, str]) -> list[str]:
+    """Declared packages whose files the probe below does not hand a path to
+    and that do not say they take none."""
+    probed = {module.split(".")[0] for module in _PROBED_MODULES}
+    return sorted(name for name, why in declared.items()
+                  if name not in probed and not why.startswith("computes only"))
+
+
+def test_every_declared_native_package_is_probed_or_takes_no_path():
+    """Gate: a package whose native code a strict run may load writes its
+    files only through Python's open, which the probe of every path-taking
+    call it offers shows (``_PROBED_MODULES``), or computes only."""
+    from kazma_core.safety.install_guard import SITE_EXTENSIONS
+
+    assert {"numpy", "pandas"} <= set(SITE_EXTENSIONS)
+    assert _undeclared_native_packages(SITE_EXTENSIONS) == []
+
+
+def test_the_native_package_gate_sees_a_writer_declared():
+    """Negative control: PyMuPDF declared, which writes from C."""
+    from kazma_core.safety.install_guard import SITE_EXTENSIONS
+
+    planted = {**SITE_EXTENSIONS, "pymupdf": "renders and saves PDFs"}
+    assert _undeclared_native_packages(planted) == ["pymupdf"]
+
+
 def _shipped_modules() -> set[str]:
     import sysconfig
 
