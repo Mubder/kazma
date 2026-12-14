@@ -35,11 +35,12 @@ def harness() -> Iterator[Harness]:
         yield h
 
 
-def _open(p, harness: Harness, lang: str):
+def _open(p, harness: Harness, lang: str, *, width: int | None = None):
     browser = p.chromium.launch(headless=True)
-    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    context = browser.new_context(viewport={"width": width or 1280, "height": 844 if width else 900})
     context.add_cookies([{"name": "kazma-lang", "value": lang, "url": harness.base}])
     page = context.new_page()
+    page.route("**/api/setup/status", lambda r: r.fulfill(json={"ready": True}))
     page.goto(f"{harness.base}/memory", wait_until="domcontentloaded", timeout=30000)
     page.wait_for_function("() => !!window.Alpine", timeout=30000)
     page.evaluate(
@@ -53,14 +54,6 @@ def _open(p, harness: Harness, lang: str):
         timeout=20000,
     )
     return browser, page
-
-
-def _hide_wall(page) -> None:
-    # The harness has no model, so the setup wall covers the composer.
-    page.evaluate(
-        "() => { const w = document.getElementById('setup-wall');"
-        " if (w) w.style.display = 'none'; }"
-    )
 
 
 def _answer_stream(page, seen: dict[str, str]) -> None:
@@ -132,7 +125,6 @@ def test_the_pill_toggles_and_a_pressed_send_is_read_only(harness: Harness, lang
             assert not page.evaluate(order)
             page.locator('[data-cap="/plan on"]').evaluate(swap)
             assert page.evaluate(order)
-            _hide_wall(page)
             _focus_pill(page)
             page.keyboard.press("Space")
             assert pill.get_attribute("aria-pressed") == "true"
@@ -158,7 +150,6 @@ def test_a_released_send_does_not_pin_read_only(harness: Harness, lang: str) -> 
     with sync_playwright() as p:
         browser, page = _open(p, harness, lang)
         try:
-            _hide_wall(page)
             pill = _pill(page)
             assert pill.get_attribute("aria-pressed") == "false"
             prompt = "what day is it?" if lang == "en" else "ما اليوم؟"
@@ -175,10 +166,8 @@ def test_capacity_commands_leave_the_draft_alone(harness: Harness, lang: str, wi
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
-        browser, page = _open(p, harness, lang)
+        browser, page = _open(p, harness, lang, width=width)
         try:
-            _hide_wall(page)
-            page.set_viewport_size({"width": width, "height": 844})
             draft = "Draft for tomorrow" if lang == "en" else "مسودة للغد"
             field = page.locator("#chat-input")
             sent = []
@@ -300,7 +289,6 @@ def test_phone_capacity_after_closing_add(harness: Harness, lang: str) -> None:
     with sync_playwright() as p:
         browser, page = _open(p, harness, lang)
         try:
-            _hide_wall(page)
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.set_viewport_size({"width": 320, "height": 568})
@@ -369,6 +357,63 @@ def _prove_present(page, selector: str) -> None:
     mask.evaluate("node => node.remove()")
 
 
+def _fake_microphone(page) -> None:
+    # The template starts unavailable. Only a current capacity grant can
+    # expose these controls, after voice.js publishes its keyboard handlers.
+    page.wait_for_function("""() => typeof window.KazmaVoice?.startRecording === 'function' &&
+        typeof window.KazmaVoice.stopRecording === 'function' &&
+        document.querySelector('#voice-btn:not([data-unavailable])') !== null""")
+    # Use the real press and release handlers without opening a device.
+    page.evaluate("""() => {
+        navigator.mediaDevices.getUserMedia = async () => {
+            window.released = false;
+            return {getTracks: () => [{stop() { window.released = true; }}]};
+        };
+        window.MediaRecorder = class {
+            static isTypeSupported() { return true; }
+            start() {}
+            stop() { this.onstop(); }
+        };
+    }""")
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("width", [390, 1280])
+def test_mic_keyboard_hold_during_sheet_open(harness: Harness, lang: str, width: int) -> None:
+    """Take focus as soon as Add paints, before its queued initial focus."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser, page = _open(p, harness, lang, width=width)
+        try:
+            _fake_microphone(page)
+            page.evaluate("""() => {
+                const mic = document.querySelector('#voice-btn');
+                const observer = new MutationObserver(() => {
+                    if (!mic.getClientRects().length) return;
+                    observer.disconnect();
+                    mic.focus();
+                    Alpine.nextTick(() => { window.focusSettled = true; });
+                });
+                observer.observe(document.querySelector('#chat-add-sheet'),
+                    {attributes: true, subtree: true});
+            }""")
+            page.locator("#chat-add").click()
+            page.wait_for_function("() => window.focusSettled")
+            mic = page.locator("#voice-btn")
+            assert mic.evaluate("el => document.activeElement === el")
+            mic.hover()
+            page.keyboard.down("Space")
+            page.locator("#voice-btn.is-recording").wait_for()
+            # A pointer leaving the button as the panel reflows isn't Space up.
+            page.mouse.move(0, 0)
+            assert mic.evaluate("el => el.classList.contains('is-recording')")
+            page.keyboard.up("Space")
+            page.wait_for_function("() => window.released && !document.querySelector('#voice-btn.is-recording')")
+        finally:
+            browser.close()
+
+
 @pytest.mark.parametrize("lang", ["en", "ar"])
 @pytest.mark.parametrize("width", [390, 1280])
 def test_mode_round_trips_and_grants(harness: Harness, lang: str, width: int, monkeypatch) -> None:
@@ -378,10 +423,8 @@ def test_mode_round_trips_and_grants(harness: Harness, lang: str, width: int, mo
     monkeypatch.setenv("KAZMA_ALLOW_YOLO", "1")
     monkeypatch.setenv("KAZMA_PLAN_MODE", "1")
     with sync_playwright() as p:
-        browser, page = _open(p, harness, lang)
+        browser, page = _open(p, harness, lang, width=width)
         try:
-            page.set_viewport_size({"width": width, "height": 844})
-            _hide_wall(page)
             path = "**/api/chat/capacity?*"
 
             def open_modes():
@@ -405,20 +448,10 @@ def test_mode_round_trips_and_grants(harness: Harness, lang: str, width: int, mo
             page.locator("#chat-add").click()
             for selector in ("#attach-btn", "#voice-btn", "#voice-live-btn"):
                 _prove_present(page, selector)
-            # Use the real press and release handlers without opening a device.
-            page.evaluate("""() => {
-                navigator.mediaDevices.getUserMedia = async () => {
-                    window.released = false;
-                    return {getTracks: () => [{stop() { window.released = true; }}]};
-                };
-                window.MediaRecorder = class {
-                    static isTypeSupported() { return true; }
-                    start() {}
-                    stop() { this.onstop(); }
-                };
-            }""")
+            _fake_microphone(page)
             mic = page.locator("#voice-btn")
             mic.focus()
+            expect(mic).to_be_focused()
             page.keyboard.down("Space")
             page.locator("#voice-btn.is-recording").wait_for()
             page.keyboard.up("Space")
@@ -516,7 +549,6 @@ def test_mode_round_trips_and_grants(harness: Harness, lang: str, width: int, mo
                 _prove_present(page, "#capacity-status")
                 page.reload(wait_until="domcontentloaded")
                 expect(button).to_have_attribute("aria-pressed", "true")
-                _hide_wall(page)
                 with page.expect_request("**/api/chat/stream") as sent:
                     if width == 390:
                         selector = f'#active-modes [data-cap="{off}"]'
@@ -551,7 +583,6 @@ def test_mode_round_trips_and_grants(harness: Harness, lang: str, width: int, mo
             monkeypatch.setattr(features, "feature_refusal", lambda key: "off" if key == "images_voice" else None)
             with page.expect_response(path):
                 page.reload(wait_until="domcontentloaded")
-            _hide_wall(page)
             open_modes()
             page.locator('[data-cap="/long on"]').wait_for()
             if width != 390:
@@ -574,10 +605,8 @@ def test_active_chip_follows_its_current_label(harness: Harness, lang: str) -> N
     from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as p:
-        browser, page = _open(p, harness, lang)
+        browser, page = _open(p, harness, lang, width=390)
         try:
-            page.set_viewport_size({"width": 390, "height": 844})
-            _hide_wall(page)
             first = page.locator('[data-cap="/long on"]')
             second = page.locator('[data-cap="/long mission"]')
             before = first.text_content().strip()

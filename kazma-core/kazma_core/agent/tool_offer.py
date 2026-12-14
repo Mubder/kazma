@@ -55,6 +55,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from kazma_core.product_knowledge import ARABIC_NAME_INPUTS
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -285,7 +287,7 @@ FAMILIES: dict[str, ToolFamily] = {f.key: f for f in (
          r"your\s+(?:features|commands|settings)", r"switch\s+(?:the\s+)?model"),
         # Whole phrases: Arabic words take prefixes, so a short one is inside
         # other words ("من انت" is in "من انتاج").
-        ("كاظمه", "كاظمة", "كازما", "مين انت", "منو انت", "من تكون", "وش تقدر تسوي", "شنو تقدر تسوي",
+        (*ARABIC_NAME_INPUTS, "مين انت", "منو انت", "من تكون", "وش تقدر تسوي", "شنو تقدر تسوي",
          "ماذا تستطيع", "إعادة تشغيل", "اعادة تشغيل", "ريستارت", "بطاقة الموافقة", "بطاقات الموافقة",
          "أوامر الشرطة"),
     ),

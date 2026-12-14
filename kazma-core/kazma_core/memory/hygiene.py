@@ -15,6 +15,7 @@ from typing import Any
 
 from kazma_core.memory.tenant_view import narrowed_to
 from kazma_core.spaces.scope import space_of_record
+from kazma_core.product_knowledge import FOLDED_NAME_INPUTS
 
 logger = logging.getLogger(__name__)
 
@@ -113,8 +114,8 @@ def is_blocked_belief_triple(subject: str, predicate: str = "", obj: str = "") -
 #: as a fact ("As an AI ...", "بصفتي ذكاء اصطناعي ..."). 2026-12: the Arabic
 #: forms passed as facts.
 _ASSISTANT_PROSE_EN = ("here's the honest", "here is the honest", "as an ai", "i'm kazma", "i am kazma")
-_ASSISTANT_PROSE_AR_RAW = ("بصفتي ذكاء اصطناعي", "كذكاء اصطناعي", "بصفتي مساعد", "أنا كاظمة", "انا كاظمه",
-                           "أنا كازما", "بكل صراحة، إليك", "إليك الإجابة الصريحة")
+_ASSISTANT_PROSE_AR_RAW = ("بصفتي ذكاء اصطناعي", "كذكاء اصطناعي", "بصفتي مساعد",
+                           *(f"أنا {name}" for name in FOLDED_NAME_INPUTS), "بكل صراحة، إليك", "إليك الإجابة الصريحة")
 _ASSISTANT_PROSE_AR: list[tuple[str, ...]] = []
 
 
