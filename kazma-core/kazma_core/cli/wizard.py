@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -109,7 +110,7 @@ class SkillInstallationWizard:
         """Browse and select a skill from the hub."""
         from kazma_core.hub.registry import KazmaHub
 
-        hub = KazmaHub(registry_path=self.context.registry_path)
+        hub = await asyncio.to_thread(KazmaHub, registry_path=self.context.registry_path)
         try:
             results = await hub.search()
         finally:
@@ -138,7 +139,7 @@ class SkillInstallationWizard:
             return None
 
         try:
-            choice = input("\n  Select skill number (or 'q' to quit): ").strip()
+            choice = (await asyncio.to_thread(input, "\n  Select skill number (or 'q' to quit): ")).strip()
             if choice.lower() == "q":
                 return False
             idx = int(choice) - 1
@@ -203,7 +204,7 @@ class SkillInstallationWizard:
 
         if installed_path:
             path = Path(installed_path)
-            if path.exists():
+            if await asyncio.to_thread(path.exists):
                 result = await validator.validate(path)
                 self.context.security_results = {
                     "passed": result.passed,
@@ -257,7 +258,8 @@ class SkillInstallationWizard:
             return None
 
         try:
-            answer = input(f"\n  Install {skill.get('name')}@{skill.get('version')}? [y/N]: ").strip().lower()
+            prompt = f"\n  Install {skill.get('name')}@{skill.get('version')}? [y/N]: "
+            answer = (await asyncio.to_thread(input, prompt)).strip().lower()
             if answer not in ("y", "yes"):
                 print("  Installation cancelled.")
                 return False
@@ -280,7 +282,7 @@ class SkillInstallationWizard:
 
         print(f"\n  Installing {name}...")
 
-        hub = KazmaHub(registry_path=self.context.registry_path)
+        hub = await asyncio.to_thread(KazmaHub, registry_path=self.context.registry_path)
         try:
             manifest = await hub.get(skill_id)
             if manifest is None:
@@ -309,7 +311,7 @@ class SkillInstallationWizard:
 
         print("\n  Verifying installation...")
 
-        hub = KazmaHub(registry_path=self.context.registry_path)
+        hub = await asyncio.to_thread(KazmaHub, registry_path=self.context.registry_path)
         try:
             installed = await hub.list_installed()
             found = any(m.data.get("name") == name and m.data.get("author") == author for m in installed)

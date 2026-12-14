@@ -113,6 +113,8 @@ def test_without_a_guard_the_route_restarts_itself(client, monkeypatch):
 
     class _Proc:
         def __init__(self, args, **_kw):
+            with pytest.raises(RuntimeError, match="no running event loop"):
+                asyncio.get_running_loop()
             spawned.append(list(args))
 
     monkeypatch.setattr(subprocess, "Popen", _Proc)

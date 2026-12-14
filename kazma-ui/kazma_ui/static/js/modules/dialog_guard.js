@@ -83,13 +83,13 @@ function escape(event, overlay, done) {
     // question it opens adds its own window listener during this dispatch,
     // which this key press never reaches, so it is asked at once.
     const from = event.currentTarget;
-    if (!from || from === window) return close(overlay, done);
+    if (!from || from === window) return close(overlay, done).catch(() => false);
     // A listener before the window's (the swarm's edit-worker dialog listens
     // on the document, 2026-12-04): asked once this key press has gone
     // round, or the question's own Escape listener on the window would
     // dismiss it at once.
     return new Promise((resolve) => {
-        setTimeout(() => { close(overlay, done).then(resolve); }, 0);
+        setTimeout(() => { close(overlay, done).then(resolve, () => resolve(false)); }, 0);
     });
 }
 

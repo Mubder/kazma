@@ -370,11 +370,17 @@ function memoryPage() {
       }
     },
 
-    onTab() {
-      if (this.tab === "beliefs" && !this.beliefs.length) this.loadBeliefs();
-      if (this.tab === "entities") this.loadEntities();
-      if (this.tab === "merges") this.loadMerges();
+    async onTab() {
       if (this.tab === "hygiene") this.loadHygiene();
+      const tab = this.tab;
+      try {
+        if (tab === "beliefs" && !this.beliefs.length) await this.loadBeliefs();
+        if (tab === "entities") await this.loadEntities();
+        if (tab === "merges") await this.loadMerges();
+      } catch {
+        const key = tab === "merges" ? "memory.console.merges_load_failed" : "memory.console.load_failed";
+        toast(tx(key, "Load failed"), "error");
+      }
     },
 
     async loadSummary() {
@@ -652,7 +658,7 @@ function memoryPage() {
               const subject = (document.getElementById(fid + '-subject') || {}).value;
               const predicate = (document.getElementById(fid + '-predicate') || {}).value;
               const object = (document.getElementById(fid + '-object') || {}).value;
-              this._submitBeliefEdit(b, subject, predicate, object);
+              return this._submitBeliefEdit(b, subject, predicate, object);
             },
           },
         ],
@@ -674,25 +680,32 @@ function memoryPage() {
       ) {
         return;
       }
-      const d = await api(
-        "/api/memory/v2/beliefs/" + encodeURIComponent(b.id),
-        {
-          method: "PATCH",
-          body: JSON.stringify({ subject, predicate, object }),
-        }
-      );
-      if (d.ok) {
-        undoToast(tx("memory.page.belief_updated", "Belief updated."), d.undo_token, { kind: "edit" });
-        await this.loadBeliefs();
-        await this.loadEntities();
-        await this.loadSummary();
-        await refreshGraph();
-        this.selectedBeliefId = b.id;
-        this.focusBelief(
-          { id: b.id, subject, predicate, object },
-          { quiet: true }
+      let saved = false;
+      try {
+        const d = await api(
+          "/api/memory/v2/beliefs/" + encodeURIComponent(b.id),
+          {
+            method: "PATCH",
+            body: JSON.stringify({ subject, predicate, object }),
+          }
         );
-      } else toast(errText("memory.console.edit_failed", "Edit failed", d), "error");
+        if (d.ok) {
+          saved = true;
+          undoToast(tx("memory.page.belief_updated", "Belief updated."), d.undo_token, { kind: "edit" });
+          await this.loadBeliefs();
+          await this.loadEntities();
+          await this.loadSummary();
+          await refreshGraph();
+          this.selectedBeliefId = b.id;
+          this.focusBelief(
+            { id: b.id, subject, predicate, object },
+            { quiet: true }
+          );
+        } else toast(errText("memory.console.edit_failed", "Edit failed", d), "error");
+      } catch {
+        toast(saved ? tx("memory.console.load_failed", "Load failed")
+                    : tx("memory.console.edit_failed", "Edit failed"), "error");
+      }
     },
 
     pickEntity(id) {

@@ -101,7 +101,7 @@
     var text = String(raw).trim();
     if (!/^\d{1,5}$/.test(text)) return null;
     var n = Number(text);
-    if (!isFinite(n) || n < spec.min || n > spec.max) return null;
+    if (!Number.isFinite(n) || n < spec.min || n > spec.max) return null;
     return n;
   }
 
@@ -123,7 +123,7 @@
     var spec = COLUMNS[id];
     if (!spec) return 0;
     var w = Number(width);
-    if (!isFinite(w)) return spec.min;
+    if (!Number.isFinite(w)) return spec.min;
     return Math.round(Math.min(maxFor(id, available), Math.max(spec.min, w)));
   }
 
