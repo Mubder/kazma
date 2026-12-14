@@ -27,7 +27,9 @@ _MAX_ITER = 100
 _DEFAULT_ITER = 15
 
 
-def resolve_turn_budgets(thread_id: str | None = None) -> dict[str, Any]:
+def resolve_turn_budgets(
+    thread_id: str | None = None, *, preset: str | None = None,
+) -> dict[str, Any]:
     """Budgets for one turn.
 
     ``max_iterations`` is Settings ``agent.max_iterations`` (5–100). A
@@ -35,6 +37,10 @@ def resolve_turn_budgets(thread_id: str | None = None) -> dict[str, Any]:
     that setting, or of the chat's task preset when the preset allows
     more hops. ``mission_hard_rounds`` is 0: a mission wave does not
     extend the turn.
+
+    *preset* stands for the chat's own when no chat is named: a chat with
+    nothing saved yet budgets as the preset every new chat starts with
+    (the capacity bar's draft). A named chat's own preset always wins.
     """
     mi = _DEFAULT_ITER
     try:
@@ -57,10 +63,13 @@ def resolve_turn_budgets(thread_id: str | None = None) -> dict[str, Any]:
     )
 
     hops = baseline_recursion_limit(mi)
+    chosen = preset
     if thread_id:
         from kazma_core.agent.task_preset import chat_preset
 
-        preset_hops = task_recursion_limit(preset=chat_preset(thread_id))
+        chosen = chat_preset(thread_id)
+    if chosen:
+        preset_hops = task_recursion_limit(preset=chosen)
         if preset_hops:
             hops = max(hops, int(preset_hops))
     return {

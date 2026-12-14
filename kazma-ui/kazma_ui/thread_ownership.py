@@ -28,6 +28,7 @@ from fastapi.responses import JSONResponse
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "OwnershipUnknown",
     "caller_chat",
     "chats_by_thread",
     "not_callers_chat",
@@ -107,7 +108,22 @@ async def require_thread_owned(thread_id: str, *, store: Any = None) -> JSONResp
     return None
 
 
-def _caller_thread(session_id: str, thread_id: str = "", *, store: Any = None) -> str:
+class OwnershipUnknown(RuntimeError):
+    """The chat store could not be asked whose a chat is (it raised)."""
+
+
+def _owned_or_unknown(thread_id: str, *, store: Any, strict: bool) -> bool:
+    """:func:`owned_threads` for one thread; a failed check denies, or with
+    *strict* raises :class:`OwnershipUnknown`."""
+    owned = owned_threads([thread_id], store=store)
+    if owned is None and strict:
+        raise OwnershipUnknown("the chat store could not be read")
+    return bool(owned)
+
+
+def _caller_thread(
+    session_id: str, thread_id: str = "", *, store: Any = None, strict: bool = False,
+) -> str:
     """The thread a request may act on, or ``""`` if none is the caller's.
 
     An explicit ``thread_id`` must be owned. Otherwise ``session_id`` is looked
@@ -117,13 +133,18 @@ def _caller_thread(session_id: str, thread_id: str = "", *, store: Any = None) -
     fallback remains only for an id that is itself an owned thread (a session
     whose thread id doubles as its session id).
 
+    A store that cannot be read denies: ``""``, the answer for a chat that is
+    not the caller's. With *strict* it raises :class:`OwnershipUnknown`
+    instead, for a route whose answer to "not the caller's" is not a refusal
+    (the capacity bar answers a draft), so an outage is never read as that.
+
     Blocking (the session store); :func:`resolve_caller_thread` is the same
     answer off the event loop.
     """
     thread_id = (thread_id or "").strip()
     session_id = (session_id or "").strip()
     if thread_id:
-        return thread_id if owned_threads([thread_id], store=store) else ""
+        return thread_id if _owned_or_unknown(thread_id, store=store, strict=strict) else ""
     if not session_id:
         return ""
     try:
@@ -131,12 +152,14 @@ def _caller_thread(session_id: str, thread_id: str = "", *, store: Any = None) -
         session = sessions.get(session_id)
         thread = (session.thread_id or session_id) if session is not None else ""
         resolved = thread if thread and sessions.thread_is_exclusive(thread) else ""
-    except Exception:
+    except Exception as exc:
         logger.warning("[ownership] session lookup failed — denying", exc_info=True)
+        if strict:
+            raise OwnershipUnknown("the chat store could not be read") from exc
         return ""
     if resolved:
         return resolved
-    return session_id if owned_threads([session_id], store=store) else ""
+    return session_id if _owned_or_unknown(session_id, store=store, strict=strict) else ""
 
 
 def caller_chat(chat_id: str, *, store: Any = None) -> bool:
@@ -192,9 +215,12 @@ def refused_chat(chat_id: str, *, store: Any = None) -> JSONResponse | None:
     return not_callers_chat()
 
 
-async def resolve_caller_thread(session_id: str, thread_id: str, *, store: Any = None) -> str:
+async def resolve_caller_thread(
+    session_id: str, thread_id: str, *, store: Any = None, strict: bool = False,
+) -> str:
     """:func:`_caller_thread` off the event loop (it may query the session DB).
 
     ``asyncio.to_thread`` copies the context, so the request's tenant travels.
+    *strict*: a store that cannot be read raises :class:`OwnershipUnknown`.
     """
-    return await asyncio.to_thread(_caller_thread, session_id, thread_id, store=store)
+    return await asyncio.to_thread(_caller_thread, session_id, thread_id, store=store, strict=strict)

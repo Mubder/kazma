@@ -638,7 +638,7 @@ export function initSoftNav() {
         }
     }
 
-    async function softNav(url, { pushHistory = true } = {}) {
+    async function softNav(url, { pushHistory = true, openChats = false } = {}) {
         const gen = ++softNavGeneration;
         setNavigating(true);
         let alpinePaused = false;
@@ -733,7 +733,7 @@ export function initSoftNav() {
                 history.pushState({ kazmaSoft: true, kazmaNavIndex: navIndex, kazmaNavHistory: navHistoryId }, '', url);
             }
             committedUrl = location.href;
-            window.dispatchEvent(new Event('kazma:shell-enter'));
+            window.dispatchEvent(new CustomEvent('kazma:shell-enter', { detail: { openChats } }));
             updateActiveNav();
         } finally {
             if (alpinePaused) resumeAlpineMutations();
@@ -741,7 +741,7 @@ export function initSoftNav() {
         }
     }
 
-    function navigateTo(url, { forceFull } = {}) {
+    function navigateTo(url, { forceFull, openChats = false } = {}) {
         const run = async () => {
             if (pendingBack) await pendingBack;
             if (!await canLeavePage()) return;
@@ -750,7 +750,7 @@ export function initSoftNav() {
                 window.location.href = url;
                 return;
             }
-            await softNav(url).catch((err) => {
+            await softNav(url, { openChats }).catch((err) => {
                 console.warn('[soft-nav] falling back to full load:', err);
                 window.location.href = url;
             });
@@ -758,6 +758,13 @@ export function initSoftNav() {
         navInFlight = (navInFlight || Promise.resolve()).then(run, run);
         return navInFlight;
     }
+
+    // Scope the drawer request to this navigation. A refused leave or a
+    // failed load cannot open a drawer on a later, unrelated visit.
+    document.addEventListener('kazma:request-chat-list', () => {
+        const link = document.querySelector('.nav-links a[href="/chat"]');
+        if (link) navigateTo(link.href, { openChats: true });
+    });
 
     document.addEventListener('click', (e) => {
         if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

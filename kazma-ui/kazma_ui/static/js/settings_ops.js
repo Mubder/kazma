@@ -410,17 +410,22 @@
             // the admin's (Install): a member's page reads their own sessions
             // alone (Spaces S1-23).
             const installShown = !this.settingsAreas || this.settingsAreas.indexOf('install') !== -1;
-            const [tokens, sessions] = await Promise.all([
-                installShown ? this._fetch('/api/settings/account/tokens?_=' + Date.now()) : Promise.resolve([]),
-                this._fetch('/api/settings/account/sessions?_=' + Date.now()),
+            await Promise.all([
+                installShown && this.loadApiTokens(),
+                this.loadSessions(),
             ]);
-            // Always replace arrays so Alpine x-for sees a new reference.
-            this.apiTokens = Array.isArray(tokens) ? tokens.slice() : [];
-            this.apiTokensLoaded = Array.isArray(tokens);
-            this.sessions = Array.isArray(sessions) ? sessions.slice() : [];
-            this.sessionsLoaded = Array.isArray(sessions);
             if (installShown) await this.loadSaasAdmin();
             else await this.loadOwnKeys();
+        },
+
+        async loadApiTokens() {
+            await this._loadList('apiTokens', this._fetch('/api/settings/account/tokens?_=' + Date.now()),
+                loaded => { this.apiTokensLoaded = loaded; });
+        },
+
+        async loadSessions() {
+            await this._loadList('sessions', this._fetch('/api/settings/account/sessions?_=' + Date.now()),
+                loaded => { this.sessionsLoaded = loaded; });
         },
 
         /* A member's own model keys (Spaces S2-04): the providers they may
@@ -540,16 +545,21 @@
                 if (!st) return;
                 const isAdmin = st.principal && (st.principal.role === 'admin' || st.principal.source === 'secret');
                 if (!isAdmin) return;
-                const [usersResp, tenantsResp] = await Promise.all([
-                    this._fetch('/api/saas/users'),
-                    this._fetch('/api/saas/tenants'),
-                ]);
-                this.platformUsers = (usersResp && usersResp.users) ? usersResp.users.slice() : [];
-                this.platformUsersLoaded = !!(usersResp && Array.isArray(usersResp.users));
-                this.tenants = (tenantsResp && tenantsResp.tenants) ? tenantsResp.tenants.slice() : [];
+                await Promise.all([this.loadPlatformUsers(), this.loadTenants()]);
             } catch (e) {
                 console.debug('[settings] saas admin load skipped', e);
             }
+        },
+
+        async loadPlatformUsers() {
+            await this._loadList('platformUsers', this._fetch('/api/saas/users'),
+                loaded => { this.platformUsersLoaded = loaded; }, data => data.users);
+        },
+
+        tenantsLoaded: false,
+        async loadTenants() {
+            await this._loadList('tenants', this._fetch('/api/saas/tenants'),
+                loaded => { this.tenantsLoaded = loaded; }, data => data.tenants);
         },
 
         async createPlatformUser() {
@@ -1810,9 +1820,7 @@
                     return String(x.id) !== id;
                 });
                 // Re-fetch with cache bust so a stale GET cannot resurrect the row.
-                const tokens = await this._fetch('/api/settings/account/tokens?_=' + Date.now());
-                this.apiTokens = Array.isArray(tokens) ? tokens.slice() : [];
-                this.apiTokensLoaded = Array.isArray(tokens);
+                await this.loadApiTokens();
                 showToast(_t('settings.token_revoked', 'Token revoked'), 'success');
             } catch (e) {
                 showToast(_t('settings.revoke_failed', 'Revoke failed: {error}', {error: e.message}), 'error');
@@ -1820,14 +1828,8 @@
         },
 
         async loadTools() {
-            try {
-                const data = await this._fetch('/api/settings/tools');
-                this.tools = data || [];
-                this.toolsLoaded = !!data;
-            } catch (e) {
-                this.tools = [];
-                this.toolsLoaded = false;
-            }
+            await this._loadList('tools', this._fetch('/api/settings/tools'),
+                loaded => { this.toolsLoaded = loaded; });
         },
 
         async toggleTool(toolName, enabled) {
@@ -1866,14 +1868,8 @@
         },
 
         async loadLogs() {
-            try {
-                const data = await this._fetch(`/api/settings/system/logs?lines=${this.logLines}`);
-                this.logs = data?.lines || [];
-                this.logsLoaded = !!(data && Array.isArray(data.lines));
-            } catch (e) {
-                this.logs = [];
-                this.logsLoaded = false;
-            }
+            await this._loadList('logs', this._fetch(`/api/settings/system/logs?lines=${this.logLines}`),
+                loaded => { this.logsLoaded = loaded; }, data => data.lines);
         },
 
         async loadDiagnostics() {
@@ -2044,12 +2040,16 @@
         },
 
         async loadPackages() {
+            if (this.pkgLoading) return;
             this.pkgLoading = true;
+            this.listRequests.pkg = true;
             try {
                 const data = await this._fetch('/api/system/packages');
-                if (data) {
-                    this.pkgCore = data.core || [];
-                    this.pkgExtras = data.extras || [];
+                this.pkgLoaded = !!data && Array.isArray(data.core) && Array.isArray(data.extras);
+                this.listFailed.pkg = !this.pkgLoaded;
+                if (this.pkgLoaded) {
+                    this.pkgCore = data.core;
+                    this.pkgExtras = data.extras;
                     this.pkgTotal = data.total_installed || 0;
                     this.pkgPythonVer = data.python_version || '';
                     this.pkgDbBackend = data.db_backend || 'sqlite';
@@ -2057,10 +2057,11 @@
                     this.pkgMemory = data.memory || { status: '', summary: '', headline: '', layers: {}, issues: [] };
                     this.pkgAdvisories = Array.isArray(data.advisories) ? data.advisories : [];
                     this.pkgInstall = data.install || { mode: null, at: null, chosen: 0, total: 0 };
-                    this.pkgLoaded = true;
                 }
-            } catch (e) { /* silent */ }
-            this.pkgLoading = false;
+            } finally {
+                this.listRequests.pkg = null;
+                this.pkgLoading = false;
+            }
         },
 
         // "Installed as Express on 7 Nov 2026: 14 of 23 parts." -- or '' when
@@ -3168,18 +3169,9 @@
         },
 
         async loadBackupList() {
-            try {
-                const resp = await fetch('/api/backup/list');
-                const data = await resp.json();
-                this.backupList = (data.backups || []).map(function (b) {
-                    b.archiving = false; // client-only transient; server provides archived
-                    return b;
-                });
-                this.backupListLoaded = resp.ok && Array.isArray(data.backups);
-            } catch (e) {
-                this.backupList = [];
-                this.backupListLoaded = false;
-            }
+            await this._loadList('backupList', this._fetch('/api/backup/list'),
+                loaded => { this.backupListLoaded = loaded; },
+                data => Array.isArray(data.backups) && data.backups.map(b => ({ ...b, archiving: false })));
         },
 
         async deleteBackup(dirName) {

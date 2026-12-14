@@ -51,7 +51,7 @@ _ARGS = [
     "--duration", "24", "--rate", "14", "--max-active", str(_LIMIT), "--burst-every", "7",
     "--burst-size", "12", "--restart-every", "9", "--cycle-seconds", "2", "--idle-ttl", "2",
     "--breaker-cooldown", "1", "--outage-every", "8", "--outage-seconds", "4", "--mix", _MIX,
-    "--baseline-seconds", "1", "--drain", "90", "--seed", "7",
+    "--baseline-seconds", "1", "--drain", "90", "--wait-for-reap", "--seed", "7",
 ]
 
 
@@ -567,6 +567,44 @@ def test_the_breaker_check_sees_an_older_state_put_back_by_a_refresh(monkeypatch
     monkeypatch.setattr(CircuitBreaker, "refresh_from_shared", _old_refresh)
     breaker.refresh_from_shared("w")
     assert any("moved it from open to closed at generation 1" in v for v in soak.violations), soak.violations
+
+
+@pytest.mark.parametrize("sweep", ["drain", "maintenance", "broken"])
+async def test_drain_observes_an_idle_reap_without_another_dispatch(monkeypatch, tmp_path, sweep):
+    """An idle worker, or one still in its TTL. A broken reaper must fail the drain."""
+    from kazma_core.swarm.autoscaler import WorkerTemplate
+
+    monkeypatch.setenv("KAZMA_SHARED_BREAKERS", "0")
+    soak, classes = _soak(tmp_path)
+    soak.args.wait_for_reap = True
+    soak.args.drain = 5 if sweep == "maintenance" else 0
+    engine = MagicMock()
+    engine.add_worker.side_effect = lambda config: SimpleNamespace(name=config.name, in_flight=0, busy=False)
+    scaler = soak.scaler = classes["scaler"](engine, templates_path=tmp_path / "templates.json", idle_ttl=2)
+    scaler.register_template(WorkerTemplate(name="gen", catch_all=True, max_instances=1))
+    worker = scaler.maybe_scale("anything")
+    scaler.record_activity(worker.name)
+    engine.get_worker.return_value = worker
+    template, spawned, active = scaler._instances[worker.name]
+
+    def expire():
+        scaler._instances[worker.name] = (template, spawned - 3, active - 3)
+
+    if sweep == "maintenance":
+        # The next sweep happens only once the drain yields to the loop.
+        loop = asyncio.get_running_loop()
+        loop.call_soon(expire)
+        loop.call_soon(scaler.reap_idle)
+    else:
+        expire()
+    if sweep == "broken":
+        monkeypatch.setattr(scaler, "reap_idle", lambda: 0)
+    await soak._drain()
+    if sweep != "broken":
+        assert soak.scaler_stats["reaps"] == 1 and not scaler.get_instance_info()
+        assert not soak.violations
+    else:
+        assert any("idle reap" in v for v in soak.violations)
 
 
 def test_the_autoscaler_check_sees_a_bound_passed_and_a_busy_reap(monkeypatch, tmp_path):

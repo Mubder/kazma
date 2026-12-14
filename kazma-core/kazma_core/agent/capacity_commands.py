@@ -254,10 +254,13 @@ def format_capacity_status(thread_id: str, user_text: str | None = None) -> str:
 
 
 def snapshot_capacity(thread_id: str) -> dict[str, Any]:
-    """JSON snapshot for the Web capacity bar / GET /api/chat/capacity."""
+    """JSON snapshot for the Web capacity bar / GET /api/chat/capacity.
+
+    *thread_id* is a chat the caller owns (the route asks first). Blocking:
+    settings reads."""
     from kazma_core.agent.long_task import resolve_turn_budgets
     from kazma_core.agent.task_preset import chat_preset
-    from kazma_core.safety.yolo import yolo_allowed, yolo_status
+    from kazma_core.safety.yolo import yolo_status
 
     budgets = resolve_turn_budgets(thread_id)
     preset = chat_preset(thread_id)
@@ -269,6 +272,39 @@ def snapshot_capacity(thread_id: str) -> dict[str, Any]:
         plan_active = is_plan_mode(thread_id)
     except Exception:
         plan_active = False
+    return _capacity_fields(thread_id, budgets, preset, yolo_st, plan_active=plan_active, draft=False)
+
+
+def draft_capacity() -> dict[str, Any]:
+    """The snapshot of a chat with nothing saved yet: what every new chat
+    starts with -- the preset a chat with no record has, no plan, no YOLO
+    window -- and the install's budgets.
+
+    It names no chat and reads no chat's records, so it is the same answer
+    for a chat not sent yet and for any id that is not the caller's: it
+    says nothing of whether a chat exists, or whose it is. ``draft`` means
+    only "nothing is saved here"; nothing decides memory, access or
+    identity by it. Blocking: settings reads."""
+    from kazma_core.agent.long_task import resolve_turn_budgets
+    from kazma_core.agent.task_preset import chat_preset
+
+    preset = chat_preset(None)
+    budgets = resolve_turn_budgets(preset=preset)
+    return _capacity_fields("", budgets, preset, {}, plan_active=False, draft=True)
+
+
+def _capacity_fields(
+    thread_id: str,
+    budgets: dict[str, Any],
+    preset: str,
+    yolo_st: dict[str, Any],
+    *,
+    plan_active: bool,
+    draft: bool,
+) -> dict[str, Any]:
+    """The capacity bar's keys: one copy, for a chat's snapshot and a draft's."""
+    from kazma_core.safety.yolo import yolo_allowed
+
     return {
         "thread_id": thread_id,
         "max_iterations": int(budgets.get("max_iterations") or 15),
@@ -282,7 +318,8 @@ def snapshot_capacity(thread_id: str) -> dict[str, Any]:
         "yolo_active": bool(yolo_st.get("active")),
         "yolo_allowed": bool(yolo_allowed()),
         "yolo_remaining_seconds": yolo_st.get("remaining_seconds"),
-        "plan_active": plan_active,
+        "plan_active": bool(plan_active),
+        "draft": draft,
     }
 
 

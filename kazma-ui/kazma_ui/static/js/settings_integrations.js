@@ -14,14 +14,8 @@
     root.KazmaSettingsMixins.integrations = function () {
         return {
         async loadMcpServers() {
-            try {
-                const data = await this._fetch('/api/mcp/servers');
-                this.mcpServers = data || [];
-                this.mcpServersLoaded = !!data;
-            } catch (e) {
-                this.mcpServers = [];
-                this.mcpServersLoaded = false;
-            }
+            await this._loadList('mcpServers', this._fetch('/api/mcp/servers'),
+                loaded => { this.mcpServersLoaded = loaded; });
         },
 
         openAddMcpServer() {
@@ -123,14 +117,8 @@
         },
 
         async loadSkills() {
-            try {
-                const data = await this._fetch('/api/skills');
-                this.skills = data || [];
-                this.skillsLoaded = !!data;
-            } catch (e) {
-                this.skills = [];
-                this.skillsLoaded = false;
-            }
+            await this._loadList('skills', this._fetch('/api/skills'),
+                loaded => { this.skillsLoaded = loaded; });
         },
 
         // The Skills page's own routes, by the skill's id. This tab used
@@ -210,25 +198,19 @@
         },
 
         async loadVoiceModels() {
-            try {
-                const provider = this.voiceForm.tts_provider || 'edgetts';
-                // Another provider's voices say nothing about this one's.
-                this.voiceModelsLoaded = false;
-                const models = await this._fetch(`/api/voice/voices?provider=${provider}`);
-                if (Array.isArray(models)) {
-                    this.voiceModels = models;
-                    this.voiceModelsLoaded = true;
-                    var cur = String(this.voiceForm.tts_voice || '').toLowerCase();
-                    if (cur === 'auto') {
-                        this.ttsVoiceType = 'auto';
-                    } else if (this.voiceModels.includes(this.voiceForm.tts_voice)) {
-                        this.ttsVoiceType = this.voiceForm.tts_voice;
-                    } else {
-                        this.ttsVoiceType = 'custom';
-                    }
-                }
-            } catch (e) {
-                console.error('[Settings] Failed to load voice models:', e);
+            const provider = this.voiceForm.tts_provider || 'edgetts';
+            this.voiceModelsLoaded = false;
+            this.voiceModels = [];
+            await this._loadList('voiceModels', this._fetch(`/api/voice/voices?provider=${provider}`),
+                loaded => { this.voiceModelsLoaded = loaded; });
+            if (!this.voiceModelsLoaded || provider !== (this.voiceForm.tts_provider || 'edgetts')) return;
+            const cur = String(this.voiceForm.tts_voice || '').toLowerCase();
+            if (cur === 'auto') {
+                this.ttsVoiceType = 'auto';
+            } else if (this.voiceModels.includes(this.voiceForm.tts_voice)) {
+                this.ttsVoiceType = this.voiceForm.tts_voice;
+            } else {
+                this.ttsVoiceType = 'custom';
             }
         },
 
@@ -445,11 +427,7 @@
                     const mm = data.microsoft_auth_mode || 'none';
                     if (mm === 'imap' || mm === 'pop' || mm === 'oauth') this.emailMsMode = mm;
                 }
-                const acc = await this._fetch('/api/email/accounts');
-                if (acc && Array.isArray(acc.accounts)) {
-                    this.emailAccounts = acc.accounts;
-                    this.emailAccountsLoaded = true;
-                }
+                await this.loadEmailAccounts();
                 const cal = await this._fetch('/api/calendar/status');
                 if (cal && !cal.error) Object.assign(this.calendarStatus, cal);
             } finally {
@@ -460,6 +438,11 @@
         // ── Other accounts (more mailboxes than the main two) ──────────
         // Each signs in on its own, under a short name chat uses ("check my
         // work inbox"); its tokens are kept under that name only.
+
+        async loadEmailAccounts() {
+            await this._loadList('emailAccounts', this._fetch('/api/email/accounts'),
+                loaded => { this.emailAccountsLoaded = loaded; }, data => data.accounts);
+        },
 
         otherEmailAccounts() {
             return (this.emailAccounts || []).filter((a) => a.source !== 'main');

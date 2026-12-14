@@ -475,6 +475,34 @@ from kazma_ui.sse_utils import sse_frame as _sse_frame
 
 
 # ══════════════════════════════════════════════════════════════════════════
+# A chat id from the page
+# ══════════════════════════════════════════════════════════════════════════
+
+#: The longest chat id a route takes from the page: the ids Kazma and the
+#: page mint are far shorter.
+_MAX_CHAT_ID = 200
+
+
+def _chat_id_malformed(value: str) -> bool:
+    """Whether *value* cannot be a chat id at all. One answer for the
+    routes that take a chat id from the page (the bind, the capacity bar)."""
+    return len(value) > _MAX_CHAT_ID
+
+
+def _bound_to_no_space() -> bool:
+    """Whether this request is bound to no space on an install that
+    enforces Spaces, where work with no space reads nothing. ContextVars
+    only: no I/O."""
+    from kazma_core.spaces.scope import NoSpaceBound, require_space_id
+
+    try:
+        require_space_id()
+    except NoSpaceBound:
+        return True
+    return False
+
+
+# ══════════════════════════════════════════════════════════════════════════
 # POST /api/chat/stream
 # ══════════════════════════════════════════════════════════════════════════
 
@@ -611,7 +639,7 @@ def create_sse_chat_router(
             return invalid_json_response()
         try:
             sid = body.get("session_id") if isinstance(body, dict) else None
-            if not isinstance(sid, str) or not sid.strip() or len(sid) > 200:
+            if not isinstance(sid, str) or not sid.strip() or _chat_id_malformed(sid):
                 return JSONResponse({"error": "Invalid session id"}, status_code=400)
             session, thread_id = await asyncio.to_thread(_resolve_session, sid, durable=False)
             return JSONResponse({"session_id": session.session_id, "thread_id": thread_id})
@@ -2628,15 +2656,49 @@ def create_sse_chat_router(
 
     @r.get("/api/chat/capacity")
     async def chat_capacity(session_id: str = "", thread_id: str = "") -> dict[str, Any]:
-        """Live budget + YOLO snapshot for the composer capacity bar."""
-        sid = (session_id or "").strip()
-        tid = await resolve_caller_thread(sid, thread_id, store=_get_store())
-        if not tid:
-            return {"ok": False, "reason": "missing_session"}
-        from kazma_core.agent.capacity_commands import snapshot_capacity
+        """Live budget + YOLO snapshot for the composer capacity bar.
 
-        # Long-task and YOLO settings reads: off the loop (AUD-111).
-        snap = await asyncio.to_thread(snapshot_capacity, tid)
+        A chat of the caller's answers its own snapshot, ``draft: false``.
+        Any other id -- a new chat before its first message, another
+        person's or another space's chat, an id that exists nowhere -- is
+        answered alike, byte for byte: the snapshot every new chat starts
+        with, ``draft: true``, which reads no chat's records. So ``draft``
+        means only "nothing is saved here that the caller can see"; it never
+        says a chat is new, and nothing decides memory, access or identity
+        by it. ``ok: false`` is a request that cannot be answered: no id or
+        an id no chat can have, a request bound to no space once Spaces is
+        enforced (read nothing), or a store that cannot be read.
+        """
+        sid = (session_id or "").strip()
+        asked_thread = (thread_id or "").strip()
+        if not sid and not asked_thread:
+            return {"ok": False, "reason": "missing_session"}
+        if _chat_id_malformed(sid) or _chat_id_malformed(asked_thread):
+            return {"ok": False, "reason": "invalid_session"}
+        if _bound_to_no_space():
+            return {"ok": False, "reason": "no_space"}
+        import sqlite3
+
+        from kazma_core.agent.capacity_commands import draft_capacity, snapshot_capacity
+        from kazma_core.config_availability import ConfigStoreUnavailableError
+        from kazma_core.errors import described_error
+
+        from kazma_ui.thread_ownership import OwnershipUnknown
+
+        try:
+            # strict: an outage is never read as "not the caller's chat",
+            # which would answer a draft.
+            tid = await resolve_caller_thread(sid, asked_thread, store=_get_store(), strict=True)
+            # Long-task and YOLO settings reads: off the loop.
+            if tid:
+                snap = await asyncio.to_thread(snapshot_capacity, tid)
+            else:
+                snap = await asyncio.to_thread(draft_capacity)
+        except (OwnershipUnknown, ConfigStoreUnavailableError, sqlite3.Error, OSError) as exc:
+            # The chat store (whose chat it is), or the settings (Postgres
+            # away, or the SQLite file), could not be read.
+            info = described_error("The capacity bar could not be read", exc, level=logging.WARNING)
+            return {"ok": False, "reason": "unavailable", "ref": info.ref}
         snap["ok"] = True
         snap["session_id"] = sid
         return snap

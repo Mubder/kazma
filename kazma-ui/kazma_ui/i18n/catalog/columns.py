@@ -13,6 +13,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "اسحب لتغيير العرض. انقر مرتين للاستعادة.",
     },
     "columns.shell_sidebar": {"en": "Side menu width", "ar": "عرض القائمة الجانبية"},
+    "columns.chat_details": {"en": "Task details width", "ar": "عرض تفاصيل المهمة"},
     "columns.chat_sessions": {"en": "Chat list width", "ar": "عرض قائمة المحادثات"},
     "columns.ide_tree": {"en": "File tree width", "ar": "عرض شجرة الملفات"},
     "columns.ide_chat": {"en": "AI chat panel width", "ar": "عرض لوحة محادثة الذكاء الاصطناعي"},
