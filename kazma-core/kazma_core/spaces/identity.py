@@ -1076,11 +1076,26 @@ def enforcement_enabled() -> bool:
     """The stored switch. Raises :class:`IdentityUnavailable` when the store
     cannot answer: unknown is never read as "off"."""
     try:
-        return bool(_store().get(ENFORCED_KEY, False))
+        # An ordinary get can answer from an old cache or YAML when a
+        # configured Postgres pool is missing. A snapshot requires a read.
+        value = _store().snapshot(ENFORCED_KEY).get(ENFORCED_KEY, False)
+        if not isinstance(value, bool):
+            raise ValueError(ENFORCED_KEY)
+        return value
     except _store_errors() as exc:
         raise IdentityUnavailable(
             f"the Spaces switch could not be read: {type(exc).__name__}"
         ) from exc
+
+
+def _read_enforcement() -> None:
+    from kazma_core.spaces import scope
+
+    if set_enforced(enforcement_enabled()) and not scope.enforced_by_switch():
+        # A running process disarms the second lock when Spaces goes off.
+        from kazma_core.db import second_lock
+
+        second_lock.spaces_switched_off()
 
 
 def prime_enforcement() -> bool:
@@ -1090,12 +1105,7 @@ def prime_enforcement() -> bool:
     from kazma_core.spaces import scope
 
     try:
-        if set_enforced(enforcement_enabled()) and not scope.enforced_by_switch():
-            # Switched off while this process runs: Spaces' second lock, armed
-            # only with Spaces on, is disarmed with it (S4-01 step 6).
-            from kazma_core.db import second_lock
-
-            second_lock.spaces_switched_off()
+        _read_enforcement()
     except IdentityUnavailable:
         logger.warning(
             "[identity] the Spaces switch could not be read; this process keeps "
@@ -1110,13 +1120,13 @@ _watched: list[Any] = []
 
 
 def watch_enforcement() -> None:
-    """Follow the stored switch: prime now, and again whenever it is written
-    in this process. Called once at start, off the loop."""
-    store = _store()
-    with _watch_lock:
-        if any(seen is store for seen in _watched):
-            return
-        _watched.append(store)
+    """Require a known switch before serving, then follow committed changes.
+
+    Only the listener has a previous answer it can keep. Retry a failed
+    startup read once and let a second failure stop this start.
+    """
+    from kazma_core.observability.alert_catalog import entry_for
+    from kazma_core.observability.ops_alerts import alert
 
     def _on_change(keys: Any) -> None:
         # The store calls this after its commit, outside its lock, in the
@@ -1124,8 +1134,20 @@ def watch_enforcement() -> None:
         if keys is None or ENFORCED_KEY in keys:
             prime_enforcement()
 
-    add = getattr(store, "add_change_listener", None)
-    if callable(add):
-        add(_on_change)
-    prime_enforcement()
+    def _start() -> None:
+        store = _store()
+        with _watch_lock:
+            if not any(seen is store for seen in _watched):
+                store.add_change_listener(_on_change)
+                _watched.append(store)
+            _read_enforcement()
+
+    try:
+        _start()
+    except _store_errors() as exc:
+        logger.warning("[identity] retrying Spaces switch at startup (%s)", type(exc).__name__)
+        entry = entry_for("spaces.switch_unread")
+        if entry and not alert("spaces.switch_unread", entry.title, severity="error"):
+            logger.warning("[identity] spaces.switch_unread alert was not dispatched")
+        _start()
 

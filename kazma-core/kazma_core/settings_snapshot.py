@@ -19,7 +19,10 @@ import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from kazma_core.config_store import SettingsSnapshot
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +113,14 @@ class SnapshotSettings:
     def __init__(self, flat: dict[str, Any], *, written_at: float) -> None:
         self._flat = flat
         self.written_at = written_at
+
+    def snapshot(self, prefix: str) -> SettingsSnapshot:
+        """Use only the local copy, checking each pointer against its own key."""
+        from kazma_core.config_store import SettingsSnapshot
+
+        values = {key: _resolve(value, key) for key, value in self._flat.items()
+                  if key == prefix or key.startswith(prefix + ".")}
+        return SettingsSnapshot(prefix, values, {})
 
     def get(self, key: str, default: Any = None) -> Any:
         if key in self._flat:
