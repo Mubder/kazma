@@ -706,6 +706,8 @@ def test_hostile_inputs_finish_at_once():
         ("model fence tail", lambda: re.sub(NEW_FENCE_TAIL, "", "```" + " " * n + "x")),
         ("telegram links", lambda: telegram_format.md_to_tg_html("[" * n)),
         ("telegram link openers", lambda: telegram_format.md_to_tg_html("[a](https://x" * (n // 14))),
+        ("telegram inline code backticks", lambda: telegram_format._INLINE_CODE_RE.sub("<code></code>", "`" * n)),
+        ("telegram inline code mixed runs", lambda: telegram_format._INLINE_CODE_RE.sub("<code></code>", "a`" * n)),
         ("speech links", lambda: voice_helpers.prepare_tts_text("[" * n)),
         ("speech tags", lambda: voice_helpers.prepare_tts_text("<" * n)),
         ("speech link openers", lambda: voice_helpers.prepare_tts_text("[a](" * (n // 4))),
