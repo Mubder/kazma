@@ -209,6 +209,8 @@ CATALOG: tuple[_Entry, ...] = (
          "عاد تثبيت Kazma مطابقًا لنشره", page=_SYSTEM),
     _ops("config_store.volatile", "critical", "Settings saves are not persisting",
          "حفظ الإعدادات لا يدوم", page=_SYSTEM),
+    _ops("spaces.switch_unread", "error", "Startup is blocked until Kazma can read the Spaces setting",
+         "يتوقف بدء التشغيل حتى تتمكن كاظمه من قراءة إعداد المساحات", page=_SYSTEM),
     # Spaces' second lock (S4-01 step 6, db/second_lock.py): wanted and not
     # armed at a start; armed, and the space role's rights not put back;
     # armed, and disarmed while running (Spaces switched off); armed, and

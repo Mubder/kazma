@@ -431,14 +431,14 @@ class KazmaAppBuilder:
                 e,
             )
 
-        # The identity store (Spaces S1-01, S1-02): the old platform user
-        # list moves into it once, and this process follows the Spaces
-        # switch. Neither may stop a start: sign-in reads the store itself.
-        try:
-            from kazma_core.spaces import identity
+        # A failed migration must never skip enforcement. Refuse to serve
+        # until the switch has been read, before deciding on the second lock.
+        from kazma_core.eventloop import run_where_no_loop
+        from kazma_core.spaces import identity
 
+        run_where_no_loop(identity.watch_enforcement, name="kazma-spaces-switch")
+        try:
             identity.move_platform_users()
-            identity.watch_enforcement()
             # The chat apps' sender rule once Spaces is on (S3-02): the links
             # in memory, and every later write of the registry followed.
             from kazma_core.spaces import chat_links
@@ -460,7 +460,6 @@ class KazmaAppBuilder:
         # failed there, and the lock never armed at a real start
         # (2026-12-05). The start waits for its verdict, as before.
         from kazma_core.db import second_lock
-        from kazma_core.eventloop import run_where_no_loop
 
         run_where_no_loop(second_lock.arm_at_start, name="kazma-second-lock-arming")
 

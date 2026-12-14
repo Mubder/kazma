@@ -419,9 +419,14 @@ MIGRATED = "migrated_from_plaintext"
 def _metadata(metadata: Any) -> dict[str, Any]:
     try:
         meta = json.loads(metadata or "{}")
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return {}
     return meta if isinstance(meta, dict) else {}
+
+
+def stored_by(metadata: Any) -> str:
+    """Who connected this secret. A legacy row can have no attribution."""
+    return str(_metadata(metadata).get(STORED_BY) or "")
 
 
 def _is_migrated(metadata: Any) -> bool:
@@ -1643,12 +1648,17 @@ class SecretVault:
         included. Called with the vault's lock held."""
         meta = dict(metadata or {})
         meta.pop(STORED_BY, None)
-        if secret_scope(name)[0] != "install":
-            from kazma_core.spaces.connected_accounts import is_connecting
+        kind, space = secret_scope(name)
+        if kind != "install":
+            from kazma_core.spaces.connected_accounts import check_connection_write, is_connecting, refreshed_grant
             from kazma_core.spaces.scope import bound_asker
 
             held, who = self._stored_by(name, tenant)
             asker = str(bound_asker() or "")
+            if space and _enforced():
+                check_connection_write(space, asker, name)
+                if not held and (grant := refreshed_grant(space, name)):
+                    held, who = self._stored_by(grant, None)
             if asker and (not held or is_connecting()):
                 who = asker
             if who:
@@ -1664,11 +1674,7 @@ class SecretVault:
             (name, tenant)).fetchone()
         if prior is None:
             return False, ""
-        try:
-            meta = json.loads(prior["metadata"] or "{}")
-        except ValueError:
-            meta = {}
-        return True, str(meta.get(STORED_BY) or "") if isinstance(meta, dict) else ""
+        return True, stored_by(prior["metadata"])
 
     @staticmethod
     def _space_for_write(name: str, tenant_id: str | None) -> str | None:
@@ -2504,6 +2510,26 @@ class SecretVault:
             logger.info("[Vault] Deleted secret '%s' (tenant=%s, %d row(s))", name,
                         " and ".join(s or "global" for s in scopes), cur.rowcount)
         return deleted
+
+    def disconnect_accounts(self, space: str, account: str) -> set[str]:
+        """Delete only this member's connections in the named shared space.
+        Inspect attribution and delete in one transaction, without opening
+        any secret. Every copy of a space-qualified name belongs to it."""
+        from kazma_core.spaces.connected_accounts import connection_group
+        from kazma_core.spaces.scope import OWNER_SPACE_ID, valid_space_id
+
+        if not account or not valid_space_id(space) or space == OWNER_SPACE_ID:
+            raise ValueError("invalid_departure")
+
+        def _disconnect() -> set[str]:
+            names = {
+                row["name"] for row in self._conn.execute("SELECT name, metadata FROM secrets")
+                if connection_group(row["name"], space) and stored_by(row["metadata"]) == account
+            }
+            self._conn.executemany("DELETE FROM secrets WHERE name = ?", ((name,) for name in names))
+            return names
+
+        return self._in_one_step(space, _disconnect)
 
     def erase_space(self, space_id: str) -> int:
         """Delete every secret of *space_id* (Spaces S1-27): the rows stored

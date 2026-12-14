@@ -3278,8 +3278,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_created": {"en": "{name} can sign in now.", "ar": "يمكن لـ {name} الدخول الآن."},
     "settings.people_delete_title": {"en": "Delete {name}?", "ar": "حذف {name}؟"},
     "settings.people_delete_confirm": {
-        "en": "They can no longer sign in and leave every space. Their own space stays, closed, until it is erased.",
-        "ar": "لن يتمكن من الدخول بعد الآن ويخرج من كل مساحة. تبقى مساحته الخاصة مغلقة حتى تُمحى.",
+        "en": "They can no longer sign in and leave every space. Kazma disconnects the accounts they linked "
+              "in each shared space. Their own space stays closed until it is erased.",
+        "ar": "لن يتمكن من الدخول بعد الآن ويخرج من كل مساحة. يفصل Kazma الحسابات التي ربطها في كل مساحة "
+              "مشتركة. تبقى مساحته الخاصة مغلقة حتى تُمحى.",
     },
     "settings.people_deleted": {"en": "{name} was deleted.", "ar": "حُذف {name}."},
     "settings.people_closed_title": {"en": "Closed spaces of deleted people", "ar": "مساحات مغلقة لأشخاص محذوفين"},
@@ -3933,6 +3935,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تبقى المساحة المشتركة مع مالكها: المالك لا يغادرها.",
     },
     "settings.people_err.not_yours": {"en": "That is not yours to do in this space.", "ar": "ليس لك أن تفعل ذلك في هذه المساحة."},
+    "settings.people_err.disconnect_failed": {
+        "en": "Kazma could not finish disconnecting the accounts. Check membership and connections before trying again.",
+        "ar": "تعذّر على Kazma إكمال فصل الحسابات. تحقّق من العضوية والحسابات المرتبطة قبل المحاولة مجددًا.",
+    },
+    "settings.people_err.memory_unavailable": {
+        "en": "Kazma could not record the memory cleanup. Membership is unchanged. Some accounts may already be disconnected.",
+        "ar": "تعذّر على Kazma تسجيل طلب محو المعلومات من الذاكرة. لم تتغيّر العضوية. ربما فُصلت بعض الحسابات بالفعل.",
+    },
+    "settings.people_err.membership_changed": {
+        "en": "This person’s memberships changed. Review their spaces and try again.",
+        "ar": "تغيّرت عضويات هذا الشخص. راجع مساحاته وحاول مجددًا.",
+    },
     "settings.people_err.forget_failed": {
         "en": "The person is out of the space, but the facts Kazma filed under them there could not be "
               "forgotten yet. Tell the admin.",
@@ -3984,20 +3998,23 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.space_remove_title": {"en": "Take {name} out of {space}?", "ar": "إخراج {name} من {space}؟"},
     "settings.space_remove_confirm": {
         "en": "Kazma forgets every fact it filed under them in this space: what they said about themself and "
-              "what others said about them. Their messages stay in its chats. They are told at their next "
+              "what others said about them. Kazma disconnects the accounts they linked here. "
+              "Their messages stay in its chats. They are told at their next "
               "page load.",
         "ar": "ينسى Kazma كل حقيقة سجّلها عنه في هذه المساحة: ما قاله عن نفسه وما قاله الآخرون عنه. تبقى "
-              "رسائله في محادثاتها. سيُبلَّغ عند تحميل صفحته التالية.",
+              "رسائله في محادثاتها. يفصل Kazma الحسابات التي ربطها هنا. سيُبلَّغ عند تحميل صفحته التالية.",
     },
     "settings.space_removed": {"en": "{name} was taken out.", "ar": "أُخرج {name}."},
     "settings.space_leave": {"en": "Leave this space", "ar": "مغادرة هذه المساحة"},
     "settings.space_leave_title": {"en": "Leave {name}?", "ar": "مغادرة {name}؟"},
     "settings.space_leave_confirm": {
         "en": "When you leave, Kazma forgets every fact it filed under you in this space: what you said about "
-              "yourself and what others said about you. Your messages stay in its chats, as the "
+              "yourself and what others said about you. Kazma disconnects the accounts you linked here. "
+              "Your messages stay in its chats, as the "
               "conversation's history. To come back, the admin adds you again.",
         "ar": "عند مغادرتك ينسى Kazma كل حقيقة سجّلها عنك في هذه المساحة: ما قلته عن نفسك وما قاله الآخرون "
-              "عنك. تبقى رسائلك في محادثاتها، جزءًا من تاريخ المحادثة. وللعودة يضيفك المسؤول من جديد.",
+              "عنك. يفصل Kazma الحسابات التي ربطتها هنا. تبقى رسائلك في محادثاتها، جزءًا من تاريخ المحادثة. "
+              "وللعودة يضيفك المسؤول من جديد.",
     },
     "settings.space_left": {"en": "You left {name}.", "ar": "غادرت {name}."},
     "settings.space_owner_stays": {

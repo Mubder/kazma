@@ -35,6 +35,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from kazma_core.spaces.connected_accounts import keeping_refresh
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -250,6 +252,7 @@ def _keep_tokens(alias: str, access: str = "", refresh: str = "", scopes: str = 
         _vault_put(alias, "scopes", scopes)
 
 
+@keeping_refresh()
 def persist_account_tokens(
     alias: str, access: str = "", refresh: str = "", scopes: str = "", *, replaces: str
 ) -> bool:
