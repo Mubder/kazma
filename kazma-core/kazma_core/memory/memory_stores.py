@@ -231,12 +231,12 @@ MEMORY_TABLES: tuple[MemoryStore, ...] = (
                "(forget_journal.mark_applied, on its own path and replayed over a restored copy): the "
                "forgetting space's open and accepted proposals go, the model's reasons with them; a run that "
                "read before a forget stores nothing (tidy_store.write_proposals). A proposal holds ids and a "
-               "one-line reason, never a fact's text (the page reads facts by id); tidy_store.forget_space "
-               "when the space is erased",
+               "one-line reason, never a fact's text (the page reads facts by id); erased with its space "
+               "(space_data walks every table by tenant)",
         export="", excluded="suggestions the model made from the memory, not memory: the person decides each "
                             "and what they accept is applied to the memory itself",
-        retention="open until decided or replaced by the next review; decided ones 30 days "
-                  "(tidy_store.DECIDED_KEEP_S, tidy_store.prune)",
+        retention="open until decided or replaced by the next review; decided ones 30 days, pruned "
+                  "when a review starts (tidy_store.DECIDED_KEEP_S, tidy_store.prune)",
         bound="2,000 open per space (tidy_store.OPEN_MAX); one review's proposals",
     ),
     MemoryStore(
@@ -320,7 +320,8 @@ MEMORY_TABLES: tuple[MemoryStore, ...] = (
         "memory_tidy_runs", "ops", "no_turn_text", "ids_only",
         forget="nothing a turn said: a review's state, progress, spend, caps and a stop code",
         export="", excluded="the tidy-up's work records, not memory",
-        retention="the newest 20 ended reviews per space (tidy_store.RUNS_KEPT, tidy_store.prune)",
+        retention="the newest 20 ended reviews per space, pruned when a review starts "
+                  "(tidy_store.RUNS_KEPT, tidy_store.prune)",
         bound="one row per review",
     ),
     MemoryStore(

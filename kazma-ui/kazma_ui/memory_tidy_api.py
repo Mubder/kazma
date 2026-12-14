@@ -42,6 +42,9 @@ router = APIRouter(tags=["memory-tidy"])
 APPLY_ORDER = ("type", "major", "link", "merge", "retire", "forget")
 #: The kinds that cannot be undone.
 IRREVERSIBLE = ("merge", "forget")
+#: What one operation may raise; said on its proposal, the rest go on.
+_APPLY_FAILURES: tuple[type[BaseException], ...] = (sqlite3.Error, OSError, ValueError, KeyError, RuntimeError,
+                                                     LookupError, TypeError)
 #: Facts shown per proposal on the page.
 FACTS_SHOWN = 6
 
@@ -362,10 +365,7 @@ def _apply_one(tenant: str, p: dict[str, Any]) -> tuple[str, str]:
             return ("applied", f"forgotten:{len(done)}") if done else ("failed", "not_theirs")
         return "failed", "unknown_kind"
     finally:
-        try:
-            conn.close()
-        except sqlite3.Error:
-            pass
+        conn.close()  # closing twice is harmless; an operation above may have closed it
 
 
 def _apply_sync(ids: list[str] | None, irreversible_ok: bool) -> dict[str, Any]:
@@ -391,7 +391,7 @@ def _apply_sync(ids: list[str] | None, irreversible_ok: bool) -> dict[str, Any]:
             continue
         try:
             state, outcome = _apply_one(tenant, p)
-        except Exception as exc:  # noqa: BLE001 - one failing is said; the rest go on
+        except _APPLY_FAILURES as exc:  # one failing is said; the rest go on
             state, outcome = "failed", safe_error(exc)[:60]
         results[state] += 1
         tidy_store.settle(tenant, p["id"], state, outcome)

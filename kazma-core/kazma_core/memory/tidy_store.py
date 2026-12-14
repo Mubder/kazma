@@ -40,7 +40,8 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -58,12 +59,9 @@ __all__ = [
     "drop_after_forget",
     "drop_run",
     "fingerprint",
-    "forget_space",
     "list_proposals",
-    "open_ops",
     "open_state",
     "prune",
-    "rejected_fingerprints",
     "write_proposals",
 ]
 
@@ -111,6 +109,21 @@ _schema_ready: set[str] = set()
 _schema_lock = threading.Lock()
 
 
+@contextmanager
+def _immediate(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """One ``BEGIN IMMEDIATE`` write transaction: committed when the block
+    ends, rolled back when it raises or is left by a cancellation."""
+    conn.execute("BEGIN IMMEDIATE")
+    committed = False
+    try:
+        yield conn
+        conn.execute("COMMIT")
+        committed = True
+    finally:
+        if not committed and conn.in_transaction:
+            conn.execute("ROLLBACK")
+
+
 def _has_table(conn: sqlite3.Connection, table: str) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is not None
 
@@ -137,7 +150,7 @@ def open_state() -> sqlite3.Connection:
     return conn
 
 
-def open_ops() -> sqlite3.Connection:
+def _open_ops() -> sqlite3.Connection:
     """The memory operations database, as :func:`open_state` (its schema
     made only when the run table is missing). Autocommit: each statement is
     its own transaction (AGENTS.md §35)."""
@@ -199,15 +212,12 @@ def start_run(tenant: str, asker: str, *, model: str, max_tokens: int, max_cost_
 
     run_id = "tr_" + uuid.uuid4().hex[:16]
     now = time.time()
-    conn = open_ops()
+    conn = _open_ops()
     try:
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            busy = conn.execute(
+        with _immediate(conn):
+            if conn.execute(
                 "SELECT 1 FROM memory_tidy_runs WHERE tenant_id = ? AND status = 'running' LIMIT 1", (tenant,)
-            ).fetchone()
-            if busy:
-                conn.execute("ROLLBACK")
+            ).fetchone():
                 return None
             conn.execute(
                 "INSERT INTO memory_tidy_runs (id, tenant_id, asker, status, model, started_at, progress_at, "
@@ -215,11 +225,6 @@ def start_run(tenant: str, asker: str, *, model: str, max_tokens: int, max_cost_
                 (run_id, tenant, asker or "", model[:200], now, now, int(max_tokens), float(max_cost_usd),
                  os.getpid()),
             )
-            conn.execute("COMMIT")
-        except BaseException:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
     finally:
         conn.close()
     return run_id
@@ -232,7 +237,7 @@ def update_run(run_id: str, **fields: Any) -> None:
     sets = {k: v for k, v in fields.items() if k in allowed}
     sets["progress_at"] = time.time()
     cols = ", ".join(f"{k} = ?" for k in sets)
-    conn = open_ops()
+    conn = _open_ops()
     try:
         conn.execute(f"UPDATE memory_tidy_runs SET {cols} WHERE id = ?", (*sets.values(), run_id))  # nosec B608 - column names from the allowed set
     finally:
@@ -249,7 +254,7 @@ def end_run(run_id: str, status: str, *, reason: str = "", **fields: Any) -> Non
     sets = {k: v for k, v in fields.items() if k in allowed}
     sets.update(status=status, stop_reason=reason[:80], ended_at=now, progress_at=now)
     cols = ", ".join(f"{k} = ?" for k in sets)
-    conn = open_ops()
+    conn = _open_ops()
     try:
         conn.execute(f"UPDATE memory_tidy_runs SET {cols} WHERE id = ? AND status = 'running'",  # nosec B608 - fixed column names
                      (*sets.values(), run_id))
@@ -260,7 +265,7 @@ def end_run(run_id: str, status: str, *, reason: str = "", **fields: Any) -> Non
 def ask_cancel(run_id: str, tenant: str) -> bool:
     """Ask run *run_id* of *tenant* to stop at its next step; whether it is
     running. Blocking."""
-    conn = open_ops()
+    conn = _open_ops()
     try:
         cur = conn.execute("UPDATE memory_tidy_runs SET cancel_asked = 1 WHERE id = ? AND tenant_id = ? "
                            "AND status = 'running'", (run_id, tenant))
@@ -271,7 +276,7 @@ def ask_cancel(run_id: str, tenant: str) -> bool:
 
 def cancel_asked(run_id: str) -> bool:
     """Whether someone asked run *run_id* to stop. Blocking."""
-    conn = open_ops()
+    conn = _open_ops()
     try:
         row = conn.execute("SELECT cancel_asked FROM memory_tidy_runs WHERE id = ?", (run_id,)).fetchone()
         return bool(row and row[0])
@@ -286,7 +291,7 @@ _RUN_COLUMNS = ("id", "tenant_id", "asker", "status", "model", "started_at", "pr
 
 def get_run(run_id: str, tenant: str | None = None) -> dict[str, Any] | None:
     """Run *run_id* (of *tenant* when given), or None. Blocking."""
-    conn = open_ops()
+    conn = _open_ops()
     try:
         row = conn.execute(
             f"SELECT {', '.join(_RUN_COLUMNS)} FROM memory_tidy_runs WHERE id = ? AND (? IS NULL OR tenant_id = ?)",  # nosec B608 - fixed columns
@@ -299,7 +304,7 @@ def get_run(run_id: str, tenant: str | None = None) -> dict[str, Any] | None:
 
 def latest_run(tenant: str) -> dict[str, Any] | None:
     """*tenant*'s newest run, or None. Blocking."""
-    conn = open_ops()
+    conn = _open_ops()
     try:
         row = conn.execute(
             f"SELECT {', '.join(_RUN_COLUMNS)} FROM memory_tidy_runs WHERE tenant_id = ? "  # nosec B608 - fixed columns
@@ -339,24 +344,6 @@ def runs_for_supervision(now: float, window_s: float) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
-def interrupt_left_runs() -> int:
-    """At start: a run this process does not drive was cut by the process
-    that drove it ending -- say so (``interrupted``) instead of "running"
-    forever. Only runs of another process (a run started in this one before
-    the call is its own). Blocking."""
-    import os
-
-    now = time.time()
-    conn = open_ops()
-    try:
-        cur = conn.execute(
-            "UPDATE memory_tidy_runs SET status = 'interrupted', stop_reason = 'process_ended', ended_at = ?, "
-            "progress_at = ? WHERE status = 'running' AND owner_pid != ?", (now, now, os.getpid()))
-        return int(cur.rowcount or 0)
-    finally:
-        conn.close()
-
-
 # ── proposals (memory_state.db) ────────────────────────────────────────────
 
 
@@ -390,16 +377,6 @@ def journal_seq_now() -> int:
     return int(row[0] or 0)
 
 
-def rejected_fingerprints(tenant: str) -> set[str]:
-    """What *tenant*'s person said no to (hashes). Blocking."""
-    conn = open_state()
-    try:
-        return {str(r[0]) for r in conn.execute(
-            "SELECT fingerprint FROM memory_tidy_rejections WHERE tenant_id = ?", (tenant,))}
-    finally:
-        conn.close()
-
-
 def write_proposals(tenant: str, run_id: str, proposals: Sequence[Proposal], *, journal_seq: int) -> int | None:
     """Store *proposals* of run *run_id* for *tenant*; how many were new, or
     None when a forget was journaled since the run read the memory
@@ -414,10 +391,8 @@ def write_proposals(tenant: str, run_id: str, proposals: Sequence[Proposal], *, 
         return 0
     conn = open_state()
     try:
-        conn.execute("BEGIN IMMEDIATE")
-        try:
+        with _immediate(conn):
             if _journal_seq_since(tenant, journal_seq):
-                conn.execute("ROLLBACK")
                 return None
             rejected = {str(r[0]) for r in conn.execute(
                 "SELECT fingerprint FROM memory_tidy_rejections WHERE tenant_id = ?", (tenant,))}
@@ -442,12 +417,7 @@ def write_proposals(tenant: str, run_id: str, proposals: Sequence[Proposal], *, 
                      1 if p.sensitive else 0, now),
                 )
                 added += 1
-            conn.execute("COMMIT")
             return added
-        except BaseException:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
     finally:
         conn.close()
 
@@ -506,8 +476,7 @@ def decide(tenant: str, ids: Sequence[str], accept: bool, *, by: str) -> int:
     now = time.time()
     conn = open_state()
     try:
-        conn.execute("BEGIN IMMEDIATE")
-        try:
+        with _immediate(conn):
             marks = ",".join("?" * len(ids))
             rows = conn.execute(
                 f"SELECT id, fingerprint FROM memory_tidy_proposals WHERE tenant_id = ? AND id IN ({marks}) "  # nosec B608 - placeholders only
@@ -523,12 +492,7 @@ def decide(tenant: str, ids: Sequence[str], accept: bool, *, by: str) -> int:
                     conn.execute(
                         "INSERT OR REPLACE INTO memory_tidy_rejections (tenant_id, fingerprint, rejected_at) "
                         "VALUES (?, ?, ?)", (tenant, r["fingerprint"], now))
-            conn.execute("COMMIT")
             return len(rows)
-        except BaseException:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
     finally:
         conn.close()
 
@@ -681,21 +645,15 @@ def _facts_no_model_saw(conn: sqlite3.Connection, tenant: str, entry: tuple[str,
     return facts
 
 
-def forget_space(conn: sqlite3.Connection, tenant: str) -> int:
-    """Erase every proposal and rejection of *tenant* (a space erased).
-    The caller commits."""
-    n = int(conn.execute("DELETE FROM memory_tidy_proposals WHERE tenant_id = ?", (tenant,)).rowcount or 0)
-    conn.execute("DELETE FROM memory_tidy_rejections WHERE tenant_id = ?", (tenant,))
-    return n
-
-
 # ── retention ──────────────────────────────────────────────────────────────
 
 
 def prune(now: float | None = None) -> dict[str, int]:
     """Decided proposals older than :data:`DECIDED_KEEP_S` go (their reason
     with them); ended runs past the newest :data:`RUNS_KEPT` per space go.
-    A rejection's hash stays (it is what keeps a "no" a no). Blocking."""
+    A rejection's hash stays (it is what keeps a "no" a no). Run at each
+    review's start (``tidy_propose.start``): the records grow only then.
+    Blocking."""
     at = float(now if now is not None else time.time())
     conn = open_state()
     try:
@@ -706,7 +664,7 @@ def prune(now: float | None = None) -> dict[str, int]:
         proposals = int(cur.rowcount or 0)
     finally:
         conn.close()
-    ops = open_ops()
+    ops = _open_ops()
     try:
         cur = ops.execute(
             "DELETE FROM memory_tidy_runs WHERE status != 'running' AND id NOT IN ("

@@ -590,7 +590,7 @@ def test_a_run_its_process_lost_says_so(mem) -> None:
     from kazma_core.memory import tidy_propose, tidy_store
 
     run_id = tidy_store.start_run(OWNER_SPACE_ID, OWNER_ACCOUNT_ID, model="m", max_tokens=1, max_cost_usd=1)
-    tidy_propose.settle_orphans(OWNER_SPACE_ID)
+    tidy_propose._settle_orphans(OWNER_SPACE_ID)
     assert tidy_store.get_run(run_id)["status"] == "interrupted"
 
 
@@ -753,3 +753,20 @@ def test_the_routes_run_decide_and_apply(mem) -> None:
         for bad in ({"max_cost_usd": -1}, {"max_cost_usd": 50}, {"max_cost_usd": "1"}, {"max_tokens": True}):
             assert c.post("/api/memory/v2/tidy/runs", json=bad).status_code == 422, bad
     assert mem.db.execute("SELECT type FROM entities WHERE id = 'kazma'").fetchone()[0] == "project"
+
+
+def test_a_review_start_keeps_the_records_to_their_retention(mem) -> None:
+    from kazma_core.memory import tidy_store
+
+    _seed(mem.db, OWNER_SPACE_ID, "en")
+    _review(StubModel(ANSWERS["en"]))
+    merge = _open()["merge"][0]
+    tidy_store.decide(OWNER_SPACE_ID, [merge["id"]], False, by="test")
+    old = time.time() - tidy_store.DECIDED_KEEP_S - 60
+    mem.db.execute("UPDATE memory_tidy_proposals SET decided_at = ?, created_at = ? WHERE id = ?",
+                   (old, old, merge["id"]))
+    mem.db.commit()
+    _review(StubModel(ANSWERS["en"]))
+    assert not mem.db.execute("SELECT 1 FROM memory_tidy_proposals WHERE id = ?", (merge["id"],)).fetchone()
+    # The "no" outlives its row: a hash.
+    assert mem.db.execute("SELECT COUNT(*) FROM memory_tidy_rejections").fetchone()[0] == 1

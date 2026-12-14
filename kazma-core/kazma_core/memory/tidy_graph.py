@@ -117,7 +117,7 @@ def read_graph(conn: sqlite3.Connection, tenant: str) -> Graph:
         ).fetchall()
         self_ids = collect_self_entity_ids(conn, tenant)
     finally:
-        conn.execute("COMMIT")
+        conn.execute("ROLLBACK")  # one read transaction; nothing to keep
     g.truncated = len(frows) > FACT_MAX or len(erows) > ENTITY_MAX
     by_name: dict[str, str] = {}
     for rid, name, etype, major, protected, aliases_json, meta_json in erows[:ENTITY_MAX]:

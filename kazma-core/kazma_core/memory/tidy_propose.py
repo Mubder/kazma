@@ -58,7 +58,6 @@ __all__ = [
     "Caps",
     "cancel",
     "running",
-    "settle_orphans",
     "start",
     "validate",
 ]
@@ -134,7 +133,7 @@ def estimate_tokens(text: str) -> int:
     return int(len(text) / 2.5) + 1
 
 
-def cap_reached(spend: Spend, caps: Caps, next_prompt_tokens: int) -> str:
+def _cap_reached(spend: Spend, caps: Caps, next_prompt_tokens: int) -> str:
     """Why the next call may not be made (``token_cap`` / ``cost_cap``), or
     "" when it may. The next call's cost is estimated at the run's own price
     per token so far; before any call only the token cap can be judged. A
@@ -296,7 +295,7 @@ def batches(g: Graph, h: Handles, sensitive: set[str]) -> list[Batch]:
     return out
 
 
-def name_batches(g: Graph, h: Handles) -> list[Batch]:
+def _name_batches(g: Graph, h: Handles) -> list[Batch]:
     """The names-only calls (duplicates)."""
     things = [eid for eid in sorted(g.entities) if eid not in g.person]
     out = []
@@ -314,7 +313,7 @@ def name_batches(g: Graph, h: Handles) -> list[Batch]:
     return out
 
 
-def messages_for(batch: Batch, language: str, *, names: bool = False) -> list[dict[str, str]]:
+def _messages_for(batch: Batch, language: str, *, names: bool = False) -> list[dict[str, str]]:
     """The call's messages: the instructions outside the fence, the data
     inside it."""
     from kazma_core.safety.prompt_fence import format_untrusted_block
@@ -329,7 +328,7 @@ def messages_for(batch: Batch, language: str, *, names: bool = False) -> list[di
 # ── what the model answers ─────────────────────────────────────────────────
 
 
-def parse_answer(raw: Any) -> dict[str, Any] | None:
+def _parse_answer(raw: Any) -> dict[str, Any] | None:
     """The answer's JSON object, or None when it holds none."""
     text = raw.content if hasattr(raw, "content") else raw
     text = str(text or "").strip()
@@ -451,6 +450,19 @@ def rule_proposals(g: Graph) -> tuple[list[Proposal], set[str]]:
 # ── the run ────────────────────────────────────────────────────────────────
 
 
+def _failures() -> tuple[tuple[type[BaseException], ...], tuple[type[BaseException], ...]]:
+    from kazma_core.llm_provider import LLMError
+
+    common: tuple[type[BaseException], ...] = (LLMError, OSError, TimeoutError, ValueError, RuntimeError)
+    return common + (LookupError, TypeError), common
+
+
+#: What building the install's client may raise (no provider, no key, a
+#: settings read failing), and what one model call may (the provider's
+#: error, the network, a bound reached): said, never raised further.
+_CLIENT_FAILURES, _CALL_FAILURES = _failures()
+
+
 class _Stop(Exception):
     def __init__(self, status: str, reason: str) -> None:
         super().__init__(reason)
@@ -475,7 +487,7 @@ def running(run_id: str) -> bool:
     return task is not None and not task.done()
 
 
-def settle_orphans(tenant: str) -> None:
+def _settle_orphans(tenant: str) -> None:
     """A run of *tenant* recorded as running that no task of this process
     drives was cut (its process ended): it says so. Blocking."""
     row = tidy_store.latest_run(tenant)
@@ -501,12 +513,15 @@ async def start(tenant: str, asker: str, *, language: str = "en", caps: Caps | N
     if client is None:
         try:
             client, model = await asyncio.to_thread(_client_and_model)
-        except Exception:  # noqa: BLE001 - no client is said, not raised
+        except _CLIENT_FAILURES:
             logger.warning("[memory_tidy] no model client for a tidy-up run", exc_info=True)
             return {"ok": False, "error": "no_model"}
     else:
         model = str(getattr(getattr(client, "config", None), "model", "") or "")
-    await asyncio.to_thread(settle_orphans, tenant)
+    await asyncio.to_thread(_settle_orphans, tenant)
+    # The records grow only when a review runs: each start keeps them to
+    # their retention (decided proposals 30 days, 20 ended runs a space).
+    await asyncio.to_thread(tidy_store.prune)
     run_id = await asyncio.to_thread(tidy_store.start_run, tenant, asker, model=model,
                                      max_tokens=caps.max_tokens, max_cost_usd=caps.max_cost_usd)
     if run_id is None:
@@ -533,28 +548,27 @@ async def cancel(run_id: str, tenant: str) -> bool:
 
 
 async def _drive(run_id: str, tenant: str, asker: str, client: Any, caps: Caps, language: str) -> str:
-    """The run, with the person's space bound; it always ends its row."""
+    """The run, with the person's space bound; it always ends its row: as
+    it ended, ``cancelled``, or ``failed`` when something it did not expect
+    raised (the exception goes on to ``spawn_background``, which logs it)."""
     from kazma_core.spaces.scope import bind_scope
 
     spend = Spend()
+    status, reason = "failed", "error"
     with bind_scope(tenant, asker):
         try:
             status, reason = await _propose(run_id, tenant, client, caps, language, spend)
         except _Stop as stop:
             status, reason = stop.status, stop.reason
         except asyncio.CancelledError:
-            # Shielded: a second cancel while it writes still lets the row end.
-            await asyncio.shield(asyncio.to_thread(tidy_store.end_run, run_id, "cancelled", reason="cancelled",
-                                                   **spend.row()))
+            status, reason = "cancelled", "cancelled"
             raise
-        except Exception as exc:  # noqa: BLE001 - a failed run says so on its row
-            from kazma_core.errors import safe_error
-
-            logger.warning("[memory_tidy] run %s failed: %s", run_id, safe_error(exc))
-            status, reason = "failed", type(exc).__name__
-        await asyncio.to_thread(tidy_store.end_run, run_id, status, reason=reason, **spend.row())
-        logger.info("[memory_tidy] run %s ended %s (%s): %d calls, %d tokens, $%.4f",
-                    run_id, status, reason, spend.calls, spend.tokens, spend.cost_usd)
+        finally:
+            # Shielded: a cancel while it writes still lets the row end.
+            await asyncio.shield(asyncio.to_thread(tidy_store.end_run, run_id, status, reason=reason,
+                                                   **spend.row()))
+            logger.info("[memory_tidy] run %s ended %s (%s): %d calls, %d tokens, $%.4f",
+                        run_id, status, reason, spend.calls, spend.tokens, spend.cost_usd)
         return status
 
 
@@ -578,7 +592,7 @@ async def _propose(run_id: str, tenant: str, client: Any, caps: Caps, language: 
     await store(found)
     order = sorted(g.facts)
     h = Handles.of(g, order)
-    work = [(b, False) for b in batches(g, h, sensitive)] + [(b, True) for b in name_batches(g, h)]
+    work = [(b, False) for b in batches(g, h, sensitive)] + [(b, True) for b in _name_batches(g, h)]
     await asyncio.to_thread(tidy_store.update_run, run_id, batches_total=len(work), proposed=proposed)
     lang = _LANGUAGES.get(language, "English")
     for done, (batch, names) in enumerate(work):
@@ -586,15 +600,13 @@ async def _propose(run_id: str, tenant: str, client: Any, caps: Caps, language: 
             return "capped", "time"
         if await asyncio.to_thread(tidy_store.cancel_asked, run_id):
             return "cancelled", "cancelled"
-        messages = messages_for(batch, lang, names=names)
-        why = cap_reached(spend, caps, estimate_tokens(messages[0]["content"] + messages[1]["content"]))
+        messages = _messages_for(batch, lang, names=names)
+        why = _cap_reached(spend, caps, estimate_tokens(messages[0]["content"] + messages[1]["content"]))
         if why:
             return "capped", why
         try:
             response = await ledgered_chat(client, messages, work="memory_tidy", max_tokens=ANSWER_MAX_TOKENS)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - one call failing is said; the run goes on
+        except _CALL_FAILURES as exc:  # one call failing is said; the run goes on
             from kazma_core.errors import safe_error
 
             logger.warning("[memory_tidy] run %s: a model call failed: %s", run_id, safe_error(exc))
@@ -602,7 +614,7 @@ async def _propose(run_id: str, tenant: str, client: Any, caps: Caps, language: 
             await asyncio.to_thread(tidy_store.update_run, run_id, batches_done=done + 1, **spend.row())
             continue
         spend.add(response)
-        answer = parse_answer(response)
+        answer = _parse_answer(response)
         if answer is not None:
             await store([p for p in validate(answer, batch, g, h) if p.kind in KINDS])
         await asyncio.to_thread(tidy_store.update_run, run_id, batches_done=done + 1, proposed=proposed,
