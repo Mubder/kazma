@@ -393,8 +393,7 @@ def test_each_effect_has_its_switch_and_does_what_it_says(harness: Harness, lang
             pg.wait_for_function("() => window._v2gGetMap().cy().nodes('[?recent]').some(n => n.numericStyle('underlay-opacity') > 0)",
                                  timeout=5000)
             toggle("pulse")
-            pg.wait_for_timeout(300)
-            assert _cy(pg, "cy.nodes('[?recent]').every(n => n.numericStyle('underlay-opacity') === 0)")
+            pg.wait_for_function("() => window._v2gGetMap().cy().nodes('[?recent]').every(n => n.numericStyle('underlay-opacity') === 0)")
             # 1. Bloom on open: switched on again, the map opens from you.
             toggle("bloom"); toggle("bloom")
             pg.wait_for_function("() => window._v2gGetMap().cy().nodes('[!hub]').some(n => n.numericStyle('opacity') < 1)",
@@ -413,7 +412,8 @@ def test_each_effect_has_its_switch_and_does_what_it_says(harness: Harness, lang
             toggle("lift")
             pg.click("#v2g-fx-menu > summary")
             pg.mouse.move(at["x"], at["y"])
-            pg.wait_for_timeout(250)
+            # Hovered again (it fades the rest), and no lift.
+            pg.wait_for_function("() => window._v2gGetMap().cy().getElementById('chess').hasClass('faded')")
             assert not _cy(pg, "cy.getElementById('telegram').hasClass('lift')")
             pg.mouse.move(2, 2)
             # 3. Turn the ring: a major clicked comes to the top.
@@ -439,8 +439,8 @@ def test_each_effect_has_its_switch_and_does_what_it_says(harness: Harness, lang
             steps = pg.locator("#v2g-inspect .v2g-path-steps li")
             assert steps.count() == 4
             offset = _cy(pg, "cy.edges('.path')[0].numericStyle('line-dash-offset')")
-            pg.wait_for_timeout(200)
-            assert _cy(pg, "cy.edges('.path')[0].numericStyle('line-dash-offset')") != offset  # the dashes flow
+            pg.wait_for_function("(o) => window._v2gGetMap().cy().edges('.path')[0].numericStyle('line-dash-offset') !== o",
+                                 arg=offset)  # the dashes flow
             pg.click("#v2g-fx-menu > summary")
             toggle("path")
             pg.click("#v2g-fx-menu > summary")
@@ -493,11 +493,10 @@ def test_search_panel_and_the_kept_features(harness: Harness, lang: str, width: 
             else:
                 assert box["width"] < wrap["width"] * 0.5, (box, wrap)
             pg.locator(".v2g-inspect-close").click()
-            pg.wait_for_timeout(500)  # the map eases to the dot clicked
             _settle(pg)
             # A line clicked opens its fact.
             mid = _cy(pg, """(() => { const e = cy.edges().filter(e => e.source().id() === 'shipx' && e.target().id() === 'drivers')[0];
-                cy.center(e);
+                cy.stop(true, true); cy.center(e);  // the view stops easing, the line in its middle
                 const r = cy.container().getBoundingClientRect(); const m = e.renderedMidpoint();
                 return { x: r.left + m.x, y: r.top + m.y }; })()""")
             pg.mouse.click(mid["x"], mid["y"])

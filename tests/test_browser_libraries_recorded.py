@@ -51,7 +51,7 @@ def loaded_libraries(pages: dict[str, str]) -> set[str]:
 
 
 def recorded_paths(records: list[dict]) -> set[str]:
-    return {bl.served_path(r["dir"], name) for r in records for name in (r.get("sha256") or {})}
+    return {bl._served_path(r["dir"], name) for r in records for name in (r.get("sha256") or {})}
 
 
 def unrecorded(loaded: set[str], recorded: set[str]) -> list[str]:
@@ -62,18 +62,18 @@ def test_every_library_a_page_loads_has_a_record() -> None:
     loaded = loaded_libraries(_pages())
     assert {"/static/vendor/cytoscape/cytoscape.min.js", "/static/js/alpine.min.js",
             "/static/js/mermaid.min.js"} <= loaded, loaded
-    assert unrecorded(loaded, recorded_paths(bl.read_records())) == []
+    assert unrecorded(loaded, recorded_paths(bl._read_records())) == []
 
 
 def test_negative_control_an_unrecorded_library_is_seen() -> None:
     planted = {"kazma-ui/kazma_ui/templates/x.html": '<script src="/static/js/chart.min.js?v=1"></script>',
                "kazma-ui/kazma_ui/static/js/y.js": "s.src = '/static/vendor/plotly/plotly.js';"}
-    assert unrecorded(loaded_libraries(planted), recorded_paths(bl.read_records())) == [
+    assert unrecorded(loaded_libraries(planted), recorded_paths(bl._read_records())) == [
         "/static/js/chart.min.js", "/static/vendor/plotly/plotly.js"]
 
 
 def test_every_record_lists_files_that_are_the_ones_recorded() -> None:
-    records = bl.read_records()
+    records = bl._read_records()
     assert sorted(r["package"] for r in records) == ["alpinejs", "codemirror", "cytoscape", "livekit-client", "mermaid"]
     for r in records:
         assert r.get("version") and r.get("license") and r.get("source") and r.get("integrity"), r["package"]
@@ -85,7 +85,7 @@ def test_negative_control_a_missing_or_changed_file_is_seen(tmp_path: Path) -> N
     (tmp_path / "lib").mkdir()
     (tmp_path / "lib" / "a.js").write_text("one\n", encoding="utf-8")
     record = {"package": "x", "dir": tmp_path / "lib",
-              "sha256": {"a.js": bl.file_digest(tmp_path / "lib" / "a.js"), "gone.js": "0" * 64}}
+              "sha256": {"a.js": bl._file_digest(tmp_path / "lib" / "a.js"), "gone.js": "0" * 64}}
     assert bl.mismatches(record) == ["gone.js: missing"]
     (tmp_path / "lib" / "a.js").write_text("two\n", encoding="utf-8")
     assert bl.mismatches(record) == ["a.js: not the file recorded", "gone.js: missing"]
@@ -94,7 +94,7 @@ def test_negative_control_a_missing_or_changed_file_is_seen(tmp_path: Path) -> N
 def test_a_windows_checkout_reads_the_same_digest(tmp_path: Path) -> None:
     (tmp_path / "lf.js").write_bytes(b"a\nb\n")
     (tmp_path / "crlf.js").write_bytes(b"a\r\nb\r\n")
-    assert bl.file_digest(tmp_path / "lf.js") == bl.file_digest(tmp_path / "crlf.js")
+    assert bl._file_digest(tmp_path / "lf.js") == bl._file_digest(tmp_path / "crlf.js")
 
 
 def test_every_exemption_is_still_loaded() -> None:

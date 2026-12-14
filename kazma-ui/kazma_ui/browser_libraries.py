@@ -27,7 +27,7 @@ STATIC = Path(__file__).resolve().parent / "static"
 VENDOR = STATIC / "vendor"
 
 
-def file_digest(path: Path) -> str:
+def _file_digest(path: Path) -> str:
     """The SHA-256 of *path* with LF line ends."""
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
@@ -39,14 +39,14 @@ def record_file(record_dir: Path, name: str) -> Path:
     return record_dir / name
 
 
-def served_path(record_dir: Path, name: str) -> str:
+def _served_path(record_dir: Path, name: str) -> str:
     """The address a page loads a record's file from."""
     if name.startswith("/static/"):
         return name
     return "/static/" + record_file(record_dir, name).relative_to(STATIC).as_posix()
 
 
-def read_records(vendor: Path = VENDOR) -> list[dict]:
+def _read_records(vendor: Path = VENDOR) -> list[dict]:
     """Every record, with its folder (``dir``), sorted by package name."""
     out = []
     for path in sorted(vendor.glob("*/vendored.json")):
@@ -67,7 +67,7 @@ def mismatches(record: dict) -> list[str]:
         path = record_file(record["dir"], name)
         if not path.is_file():
             bad.append(f"{name}: missing")
-        elif file_digest(path) != digest:
+        elif _file_digest(path) != digest:
             bad.append(f"{name}: not the file recorded")
     return bad
 
@@ -79,7 +79,7 @@ def library_rows(lang: str) -> list[dict]:
     from kazma_ui.i18n import t
 
     rows = []
-    for record in read_records():
+    for record in _read_records():
         package = str(record.get("package", ""))
         key = "packages.browser.purpose_" + record["dir"].name
         purpose = t(key, lang=lang)
@@ -88,7 +88,7 @@ def library_rows(lang: str) -> list[dict]:
             "version": str(record.get("version", "")),
             "license": str(record.get("license", "")),
             "purpose": "" if purpose == key else purpose,
-            "files": [served_path(record["dir"], n) for n in (record.get("sha256") or {})],
+            "files": [_served_path(record["dir"], n) for n in (record.get("sha256") or {})],
             "intact": not mismatches(record),
         })
     return rows
