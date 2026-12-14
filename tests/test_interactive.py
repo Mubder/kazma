@@ -61,11 +61,14 @@ class TestChatTemplate:
 
     def test_chat_template_has_streaming_input(self):
         """Chat template includes streaming-ready input elements."""
+        from tests._sidebar_markup import rendered_sidebar
+
         template_path = _PROJECT_ROOT / "kazma-ui" / "kazma_ui" / "templates" / "chat.html"
         content = template_path.read_text(encoding="utf-8")
         assert "chat-input" in content
         assert "chat-messages" in content
-        assert "session-list" in content
+        # The chat's sessions live in the sidebar the chat page renders.
+        assert 'id="session-list"' in rendered_sidebar(active_page="chat")
 
     def test_chat_template_has_message_actions(self):
         """Chat JS renders edit/copy/reaction actions dynamically."""

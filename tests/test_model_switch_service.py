@@ -180,12 +180,12 @@ class TestSourceContracts:
 
     def test_chat_js_awaits_model_put_errors(self):
         # The chat's picker sets that chat's model and writes no install-wide
-        # model (providers stage 3); the default's pickers -- the sidebar's
-        # and Settings' -- await the switch's answer and say a failure.
+        # model (providers stage 3); the default's picker is Settings' alone
+        # (the sidebar has none), and it awaits the switch's answer.
         js = _CHAT_JS.read_text(encoding="utf-8")
         assert "/api/settings/active_model" not in js
         side = (_CHAT_JS.parent / "modules" / "components.js").read_text(encoding="utf-8")
-        assert "status === 'error'" in side and "error_code" in side
+        assert "/api/settings/active_model" not in side
         hub = (_CHAT_JS.parent / "settings_hub.js").read_text(encoding="utf-8")
         assert "kazmaSave('/api/settings/active_model'" in hub
 

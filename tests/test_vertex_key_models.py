@@ -551,7 +551,8 @@ def test_the_mark_is_worded_in_both_languages_on_every_page() -> None:
     settings_html = (root / "templates" / "settings.html").read_text(encoding="utf-8")
     assert "o.served === false" in chat_js and "ti('model_not_served_mark'" in chat_js
     assert f"model_not_served_mark: {{{{ t('{key}') | tojson }}}}" in chat_html
-    assert "o.served === false" in sidebar_js and key in sidebar_js
+    # The sidebar lists no models (one picker, in the composer): nothing to mark.
+    assert "/api/models/options" not in sidebar_js
     assert key in hub_js and 'x-text="modelOptionLabel(m)"' in settings_html
 
 

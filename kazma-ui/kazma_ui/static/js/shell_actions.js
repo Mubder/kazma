@@ -100,10 +100,11 @@
     // Details are a read-only projection of the same composer and memory
     // answer. Do not start a second poll or read a different chat.
     const details = one('#chat-details');
+    const CHAT_TITLE = '#chat-details-trigger .mobile-thread-name';
     function paintDetails() {
         const read = selector => one(selector)?.textContent.trim() || '';
         const field = key => details.querySelector('[data-detail="' + key + '"]');
-        field('title').textContent = read('#chat-details-trigger .mobile-thread-name');
+        field('title').textContent = read(CHAT_TITLE);
         field('space').textContent = read('#space-name');
         field('kind').textContent = read('#space-kind');
         field('model').textContent = [read('.model-picker-provider'), read('.model-picker-model')].filter(Boolean).join(' · ');
