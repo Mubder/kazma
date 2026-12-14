@@ -10,8 +10,9 @@ the draft, its selection and its attachments as they are.
 The class, read from the sources:
 
 * ``sendMessage`` asks before it touches the composer or sends;
-* every handler that writes the composer and then sends (the slash menu, a
-  mode button, Retry, a steer that falls back to a message...) asks BEFORE
+* a mode button asks before showing an outgoing command or dispatching it;
+* every handler that writes the composer and then sends (the slash menu,
+  Retry, a steer that falls back to a message...) asks BEFORE
   the write -- after it, the draft is already gone;
 * no page or script writes the composer and calls ``KazmaChat.sendMessage``
   itself: the welcome chips send through ``KazmaChat.sendPrompt``, which asks;
@@ -64,7 +65,7 @@ def _innermost(bodies: list[tuple[str, int, int]], k: int) -> tuple[str, int, in
 
 
 def composer_sends(src: str) -> list[tuple[int, bool]]:
-    """``(line, asked first)`` for every write of the composer that is sent.
+    """Check composer writes and direct dispatches, including draft-preserving mode buttons.
 
     A write is sent when the next of ``sendMessage(`` / ``return`` after it,
     in the function that holds it, is the send. Clearing the composer
@@ -74,6 +75,14 @@ def composer_sends(src: str) -> list[tuple[int, bool]]:
     bodies = _bodies(toks)
     out = []
     for k in range(len(toks) - 4):
+        t = toks[k]
+        if t.kind == "id" and t.text == "_dispatchChat" and toks[k + 1].text == "(" and (
+                not k or toks[k - 1].text != "function"):
+            _, lo, _ = _innermost(bodies, k)
+            # Rendering an outgoing bubble also has to wait for the choice.
+            first = next((i for i in range(lo, k) if toks[i].text == "_showOutgoing"), k)
+            out.append((t.line, any(tok.kind == "id" and tok.text == GUARD for tok in toks[lo:first])))
+            continue
         if not (toks[k].text == "inputEl" and toks[k + 1].text == "." and toks[k + 2].text == "value"
                 and toks[k + 3].text == "=" and toks[k + 4].text != "="):
             continue
@@ -120,9 +129,8 @@ def page_sources() -> list[tuple[str, str]]:
 
 def test_the_scan_reads_the_send_paths() -> None:
     found = composer_sends(CHAT_JS.read_text(encoding="utf-8"))
-    # The slash menu, two steer fall-backs, Retry, regenerate, a mode
-    # button, KazmaChat.sendPrompt.
-    assert len(found) >= 7, found
+    # Six composer writes plus direct dispatch in sendMessage and the mode handler.
+    assert len(found) >= 8, found
 
 
 def test_send_message_asks_before_it_touches_anything() -> None:
@@ -133,8 +141,7 @@ def test_send_message_asks_before_it_touches_anything() -> None:
 def test_every_handler_asks_before_it_writes_the_composer() -> None:
     unasked = [line for line, asked in composer_sends(CHAT_JS.read_text(encoding="utf-8")) if not asked]
     assert unasked == [], (
-        f"chat.js writes the composer and sends it without asking {GUARD}() first (the draft is gone "
-        f"before sendMessage can hold the turn), lines: {unasked}")
+        f"chat.js writes the composer or dispatches a message without asking {GUARD}() first, lines: {unasked}")
 
 
 def test_no_page_writes_the_composer_and_sends_it_itself() -> None:
@@ -177,6 +184,11 @@ def test_negative_control_the_old_mode_button_is_found() -> None:
     assert composer_sends(old) == [(7, False)]
     planted = old.replace("var cap", f"if ({GUARD}()) return;\n      var cap")
     assert composer_sends(planted) == [(8, True)]
+    direct = old.replace("inputEl.value = cap;\n      sendMessage();", "_showOutgoing(cap);\n      _dispatchChat(cap);")
+    assert composer_sends(direct) == [(8, False)]
+    late = direct.replace("_dispatchChat(cap)", f"if ({GUARD}()) return; _dispatchChat(cap)")
+    assert composer_sends(late) == [(8, False)]
+    assert composer_sends(direct.replace("var cap", f"if ({GUARD}()) return; var cap")) == [(8, True)]
 
 
 def test_negative_control_a_draft_that_is_only_filled_is_not_a_send() -> None:

@@ -4895,7 +4895,7 @@ OUTSIDE_WATCH_TIMEOUT_S = 5.0
 #: check refuses urllib's own name ("Python-urllib/3.x", error 1010): live
 #: 2026-11-06 every heartbeat to the outside observer was refused that way, a
 #: 403 before it reached the Worker, while the observer itself worked.
-GUARD_USER_AGENT = "KazmaGuard/1 (+https://github.com/Mubder/kazma)"
+GUARD_USER_AGENT = "KazmaGuard/1 (+https://github.com/KazmaAI/kazma)"
 
 
 def _request(url: str, *, data: bytes | None = None, method: str = "GET",

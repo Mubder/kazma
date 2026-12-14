@@ -289,3 +289,13 @@
         return !meta || meta.getAttribute("content") === "1";
     };
 })();
+
+// The shell default and this chat's picker need the same allowed models
+// on a direct entry. Share the read only within this particular chat DOM.
+// A new visit (including a Space change) must get a fresh answer.
+window.kazmaModelOptions = function () {
+    var root = document.getElementById('chat-root');
+    if (!root) return window.kazmaGetJson('/api/models/options');
+    if (!root._modelRead) root._modelRead = window.kazmaGetJson('/api/models/options');
+    return root._modelRead;
+};

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import secrets
 import tempfile
 from collections.abc import AsyncIterator, Callable, Iterator
@@ -88,12 +89,15 @@ class World:
 
     # ── planting ─────────────────────────────────────────────────────────
 
-    def chat(self, who: str, mark: str) -> Chat:
+    def chat(self, who: str, mark: str, *, session_id: str = "", thread_id: str = "") -> Chat:
         """A chat of *who*'s space: a question and an answer that hold
-        *mark*, a title that holds it, and its thread's record."""
+        *mark*, a title that holds it, and its thread's record. Its ids are
+        random unless given (a case that asks about an id before the chat
+        has it)."""
         from kazma_ui.session_manager import get_session_manager
 
-        made = Chat(session_id=f"s{secrets.token_hex(8)}", thread_id=f"t{secrets.token_hex(8)}", mark=mark)
+        made = Chat(session_id=session_id or f"s{secrets.token_hex(8)}",
+                    thread_id=thread_id or f"t{secrets.token_hex(8)}", mark=mark)
         with self.as_(who):
             store = get_session_manager()
             session = store.get_or_create(made.session_id, thread_id=made.thread_id)
@@ -323,13 +327,45 @@ def chat_status(w: World) -> None:
         unregister_turn(theirs.thread_id, running)
 
 
+def busy_chat_modes(thread_id: str) -> None:
+    """Every mode the capacity bar shows, on for *thread_id* as the person
+    bound now: Long, Plan and a YOLO window."""
+    from kazma_core.agent.plan_mode import enable_plan_mode
+    from kazma_core.agent.task_preset import set_chat_preset
+    from kazma_core.safety.yolo import enable_yolo
+
+    set_chat_preset(thread_id, "long", actor="matrix")
+    enable_plan_mode(thread_id, actor="matrix")
+    enable_yolo(thread_id, actor="matrix", force=True, ttl_seconds=3600)
+
+
 @chat_case("GET /api/chat/capacity")
 def chat_capacity(w: World) -> None:
-    mine, theirs = w.pair("capacity")
-    for query in ({"session_id": theirs.session_id}, {"thread_id": theirs.thread_id}):
-        refused = w.call("a", "GET", "/api/chat/capacity", params=query).json()
-        assert refused == {"ok": False, "reason": "missing_session"}, refused
-    assert w.call("a", "GET", "/api/chat/capacity", params={"session_id": mine.session_id}).json()["ok"]
+    # B's chat ids, asked about before B's chat has them (an id that exists
+    # nowhere) and after (another space's busy chat): byte for byte the same,
+    # a draft that names no thread. Nothing tells A the chat exists.
+    sid, tid = f"s{secrets.token_hex(8)}", f"t{secrets.token_hex(8)}"
+    asks = ({"session_id": sid}, {"thread_id": tid}, {"session_id": sid, "thread_id": tid})
+
+    def answers() -> list[bytes]:
+        return [w.call("a", "GET", "/api/chat/capacity", params=query).content for query in asks]
+
+    before = answers()
+    theirs = w.chat("b", w.matrix.plant("capacity").b, session_id=sid, thread_id=tid)
+    with w.as_("b"):
+        busy_chat_modes(theirs.thread_id)
+    after = answers()
+    assert after == before, f"another space's chat answered unlike an id that exists nowhere: {after} {before}"
+    for body, query in zip(before, asks, strict=True):
+        draft = json.loads(body)
+        assert draft["ok"] is True and draft["draft"] is True, draft
+        assert draft["thread_id"] == "" and draft["session_id"] == query.get("session_id", ""), draft
+        assert not (draft["long_active"] or draft["plan_active"] or draft["yolo_active"]), draft
+        assert theirs.mark not in body.decode()
+    # A's own chat answers its own snapshot.
+    mine = w.chat("a", w.matrix.plant("capacity-own").a)
+    own = w.call("a", "GET", "/api/chat/capacity", params={"session_id": mine.session_id}).json()
+    assert own["ok"] is True and own["draft"] is False and own["thread_id"] == mine.thread_id, own
 
 
 @chat_case("POST /api/chat/sessions")

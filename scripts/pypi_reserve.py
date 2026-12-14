@@ -43,7 +43,7 @@ NAMES: tuple[str, ...] = (
 
 VERSION = "0.0.1"
 
-_REPO = "https://github.com/Mubder/kazma"
+_REPO = "https://github.com/KazmaAI/kazma"
 _SITE = "https://kazma.ai"
 
 _README = """# {name}: a name held by the Kazma project

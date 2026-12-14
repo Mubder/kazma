@@ -25,7 +25,8 @@ pattern). A pattern is used the way its call uses it: ``match`` and
 ``findall`` do). Each input is run at a quarter of the size, then the whole
 size, and one that takes over :data:`SUSPECT_S` there at four times the size.
 Slow means more than :data:`CLEARLY_SLOW_S` at the quarter or the whole
-size, or growth: over :data:`SLOW_S` at four times the size (the clock only
+size confirmed on the matching thread's CPU clock, or growth: over
+:data:`SLOW_S` at four times the size (the clock only
 screens), then the regex engine's work counted at two small sizes
 (``tests/_regex_work.py``, a matcher checked against ``re``) grows more
 than six-fold on four times the input (linear four-fold, quadratic
@@ -71,8 +72,8 @@ from tests._regex_work import largest_bound
 REPO = Path(__file__).resolve().parents[1]
 N = 3000
 SUSPECT_S = 0.0005     # at N characters: most linear patterns take a tenth of that
-SLOW_S = 0.008         # at 4 N characters, and more than 8 times the time at N
-CLEARLY_SLOW_S = 0.1   # at N/4 or N characters: no linear pattern comes near
+SLOW_S = 0.008         # at 4 N characters: check for growth by counting steps
+CLEARLY_SLOW_S = 0.1   # at N/4 or N characters, even for a bounded pattern
 PATTERN_TIMEOUT_S = 10.0
 TAIL = chr(0x2603)  # a snowman: no product pattern names one
 #: A tail that fails late: a word, a stop, a word. The snowman is a non-word
@@ -514,15 +515,28 @@ def hostile_inputs(pattern: str, flags: int) -> list[Recipe]:
     return out
 
 
-def _run(compiled: re.Pattern[str], op: str, text: str) -> float:
-    start = time.perf_counter()
+def _run(compiled: re.Pattern[str], op: str, text: str, *, clock=time.perf_counter) -> float:
+    start = clock()
     if op == "match":
         compiled.match(text)
     elif op == "fullmatch":
         compiled.fullmatch(text)
     else:
         compiled.findall(text)  # every match, read to the end (as sub and finditer do)
-    return time.perf_counter() - start
+    return clock() - start
+
+
+def _at_size(compiled: re.Pattern[str], op: str, text: str) -> tuple[float, float]:
+    """Confirm an absolute failure without charging the regex for descheduling.
+
+    Keep the high-resolution wall clock for the sub-millisecond growth
+    screen. The thread clock can be coarse on Windows, but distinguishes
+    100 ms of matching from a pause even under sustained CPU contention.
+    """
+    wall = _run(compiled, op, text)
+    if wall > CLEARLY_SLOW_S:
+        return wall, min(wall, _run(compiled, op, text, clock=time.thread_time))
+    return wall, wall
 
 
 #: The smallest and the largest size (characters) at which a growth the clock
@@ -601,13 +615,13 @@ def measure(literal: Literal) -> dict | None:
     linear_by_shape = every_repeat_bounded(literal.pattern, literal.flags)
     for recipe in hostile_inputs(literal.pattern, literal.flags):
         # A quarter first: a cubic pattern takes minutes at the full size.
-        quarter = _run(compiled, literal.op, recipe.text(N // 4))
+        _, quarter = _at_size(compiled, literal.op, recipe.text(N // 4))
         if quarter > CLEARLY_SLOW_S:
             return {"input": str(recipe), "seconds at n/4": round(quarter, 4)}
-        whole = _run(compiled, literal.op, recipe.text(N))
+        screen, whole = _at_size(compiled, literal.op, recipe.text(N))
         if whole > CLEARLY_SLOW_S:
             return {"input": str(recipe), "seconds at n": round(whole, 4)}
-        if whole < SUSPECT_S or linear_by_shape:
+        if screen < SUSPECT_S or linear_by_shape:
             continue
         four = _run(compiled, literal.op, recipe.text(4 * N))
         if four <= SLOW_S:
@@ -796,8 +810,24 @@ def test_a_bounded_repeat_is_counted_past_its_bound(monkeypatch):
     assert counted_growth(_NO_THEN, "match", recipe) is not None
 
 
+@pytest.mark.parametrize("size", [N // 4, N])
+def test_a_pause_at_one_size_is_not_regex_work(monkeypatch, size):
+    from kazma_core.memory.own_words import _QUOTED_SPAN_RE
+
+    recipe = Recipe('"a"', "‘")
+    monkeypatch.setattr(sys.modules[__name__], "hostile_inputs", lambda pattern, flags: [recipe])
+
+    def run(compiled, op, text, *, clock=time.perf_counter):
+        if text == recipe.text(size) and clock is time.perf_counter:
+            return 0.1028
+        return 0.018
+
+    monkeypatch.setattr(sys.modules[__name__], "_run", run)
+    assert measure(Literal("own_words.py", 85, _QUOTED_SPAN_RE.pattern, 0, "scan")) is None
+
+
 def test_a_bounded_pattern_that_is_slow_at_one_size_is_still_named(monkeypatch):
-    monkeypatch.setattr(sys.modules[__name__], "_run", lambda compiled, op, text: 2 * CLEARLY_SLOW_S)
+    monkeypatch.setattr(sys.modules[__name__], "_run", lambda compiled, op, text, **kw: 2 * CLEARLY_SLOW_S)
     assert measure(Literal("x.py", 1, "«[^»\\n]{0,600}»", 0, "scan")) is not None
 
 

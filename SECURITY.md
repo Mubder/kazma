@@ -11,7 +11,7 @@ a weakness, and what happens after you do.
 ## 1. Report it privately
 
 Use GitHub's private form first:
-**[Report a vulnerability](https://github.com/Mubder/kazma/security/advisories/new)**.
+**[Report a vulnerability](https://github.com/KazmaAI/kazma/security/advisories/new)**.
 Only you and the maintainers see what you write there. If you cannot use
 GitHub, write to **admin@kazma.ai**. Never open a public issue, discussion or
 pull request about a security problem.
@@ -185,7 +185,7 @@ to whoever owns the code:
 
 | Version | Gets security fixes |
 |---|---|
-| The latest release on [GitHub Releases](https://github.com/Mubder/kazma/releases) | Yes |
+| The latest release on [GitHub Releases](https://github.com/KazmaAI/kazma/releases) | Yes |
 | `main` | Yes: a fix lands here first |
 | Any older release | No: update to the latest |
 
@@ -204,7 +204,7 @@ v0.11.0 published that way; v0.12.0 to v0.21.1 were uploaded by hand and carry
 no signatures. The check that matters most is one command:
 
 ```bash
-gh attestation verify kazma-<version>-py3-none-any.whl --repo Mubder/kazma
+gh attestation verify kazma-<version>-py3-none-any.whl --repo KazmaAI/kazma
 ```
 
 These prove where a file was built and from which commit. They do not make
@@ -270,9 +270,9 @@ date arrives.
 
 ## 11. Contact
 
-- A private report: [the GitHub form](https://github.com/Mubder/kazma/security/advisories/new),
+- A private report: [the GitHub form](https://github.com/KazmaAI/kazma/security/advisories/new),
   or **admin@kazma.ai**
-- Anything that is not sensitive: [issues](https://github.com/Mubder/kazma/issues)
+- Anything that is not sensitive: [issues](https://github.com/KazmaAI/kazma/issues)
 - This policy on the website: [English](https://kazma.ai/docs/security/security-policy/)
   · [العربية](https://kazma.ai/ar/docs/security/security-policy/)
 

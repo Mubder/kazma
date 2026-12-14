@@ -12,7 +12,7 @@ description: X-relates-to-Y map of dual paths, shared elements, and first places
 **Purpose:** When a bug “touches many files,” this doc answers: **what is the same element**, **how many paths serve it**, and **where to look first**.
 
 **Audience:** operators, contributors, and coding agents.  
-**Companion:** narrative [Architecture](../guide/architecture) · full module catalog [`docs/ARCHITECTURE_AND_SYSTEM_MAP.md`](https://github.com/Mubder/kazma/blob/main/docs/ARCHITECTURE_AND_SYSTEM_MAP.md) · agent rules [`AGENTS.md`](https://github.com/Mubder/kazma/blob/main/AGENTS.md).
+**Companion:** narrative [Architecture](../guide/architecture) · full module catalog [`docs/ARCHITECTURE_AND_SYSTEM_MAP.md`](https://github.com/KazmaAI/kazma/blob/main/docs/ARCHITECTURE_AND_SYSTEM_MAP.md) · agent rules [`AGENTS.md`](https://github.com/KazmaAI/kazma/blob/main/AGENTS.md).
 
 > **How to use:** find the **symptom** in §1 → open the **element** in §2–10 → apply the **invariant** and **verify** step.  
 > If you change a multi-path element, update **this page** in the same PR.
@@ -369,7 +369,7 @@ If chat recall is empty: install `.[rag]`, check Dashboard health (embedder / V2
 confirm `memory.enabled`.  
 If chat ≠ tool results: both should hit `recall()`; look for fail-closed empty
 store or DEMO mode.  
-Audit: [`AUDIT_MEMORY_SYSTEM_2026-08-24.md`](https://github.com/Mubder/kazma/blob/main/docs/audits/AUDIT_MEMORY_SYSTEM_2026-08-24.md).
+Audit: [`AUDIT_MEMORY_SYSTEM_2026-08-24.md`](https://github.com/KazmaAI/kazma/blob/main/docs/audits/AUDIT_MEMORY_SYSTEM_2026-08-24.md).
 
 ---
 

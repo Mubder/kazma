@@ -133,4 +133,62 @@ ok("no member of the Settings mixins is defined twice", twice(defined).length ==
   ok("negative control: a planted second toggleTool is found", found.length === 1 && found[0] === "toggleTool", found);
 }
 
-process.exit(fail ? 1 : 0);
+// Start from the lists in the page, so removing a Retry binding cannot
+// silently remove the corresponding case. The other empty states belong to
+// forms, polls, or panels with their own failure notices.
+const page = fs.readFileSync(path.join(jsDir, "../../templates/settings.html"), "utf8");
+const retries = new Map(Array.from(page.matchAll(/list_retry\('(\w+)', '[\w.]+', '(\w+)'\)/g),
+  m => [m[1], m[2]]));
+const separate = new Set(["modelDetails", "embedder", "links", "ownKeys", "people", "spaceData",
+  "spaceMembers", "spaceUsage", "sttModels", "xReply", "backupFolderBrowse", "backupFolder", "encryptedCloud"]);
+const lists = new Set(Array.from(page.matchAll(/x-show="(\w+)Loaded\b/g), m => m[1]));
+for (const [, source] of sources) {
+  for (const [, key] of source.matchAll(/this\._loadList\('(\w+)'/g)) lists.add(key);
+}
+
+async function reportsFailure(component, key, method) {
+  component._fetch = async () => null;
+  await component[method]();
+  return component.listFailed[key] === true && component[key + "Loaded"] === false;
+}
+
+(async () => {
+  const empty = { logs: { lines: [] }, backupList: { backups: [] }, platformUsers: { users: [] },
+    tenants: { tenants: [] }, emailAccounts: { accounts: [] }, pkg: { core: [], extras: [] } };
+  for (const key of lists) {
+    if (separate.has(key)) continue;
+    const method = retries.get(key);
+    ok(key + " has a retry action", typeof app[method] === "function");
+    if (!method) continue;
+    ok(key + " reports a failed read", await reportsFailure(app, key, method));
+    app._fetch = async () => ({ error: "unavailable" });
+    await app[method]();
+    ok(key + " rejects a non-list response", app.listFailed[key] && !app[key + "Loaded"]);
+    app._fetch = async () => empty[key] || [];
+    await app[method]();
+    ok(key + " accepts a successful empty list", !app.listFailed[key] && app[key + "Loaded"]);
+  }
+
+  let finish;
+  app._fetch = () => new Promise(resolve => { finish = resolve; });
+  const slow = app.loadHubProviders();
+  app._fetch = async () => [{ name: "current" }];
+  await app.loadHubProviders();
+  finish(null);
+  await slow;
+  ok("an older failure cannot erase a newer list",
+    app.hubProvidersLoaded && !app.listFailed.hubProviders && app.hubProviders[0].name === "current");
+  app._fetch = async () => [{}];
+  await app.loadHubProviders();
+  ok("malformed providers never become rows",
+    app.listFailed.hubProviders && !app.hubProvidersLoaded && app.hubProviders.length === 0);
+
+  // Negative control: the old loader cleared rows and left no failure to show.
+  const silent = sb.settingsApp();
+  silent.loadHubProviders = async function () {
+    this.hubProviders = await this._fetch("/api/providers") || [];
+    this.hubProvidersLoaded = false;
+  };
+  ok("the silent failure is caught", !await reportsFailure(silent, "hubProviders", "loadHubProviders"));
+  process.exitCode = fail ? 1 : 0;
+})().catch(error => { console.error(error); process.exitCode = 1; });

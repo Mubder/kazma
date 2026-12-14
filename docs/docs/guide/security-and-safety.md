@@ -6,7 +6,7 @@ description: Kazma Security & Safety — code-audited reference
 ---
 > This page is published at [kazma.ai/docs/security-and-safety/](https://kazma.ai/docs/security-and-safety/) ([Arabic](https://kazma.ai/ar/docs/security-and-safety/)).
 
-> Kazma's safety model: **three HITL execution paths + one gate registry**, default-deny tool tiers, fail-closed bus, CSRF / trusted-proxy, SSRF pin-IP, HMAC skills, and hardening. Invariants: [`AGENTS.md`](https://github.com/Mubder/kazma/blob/main/AGENTS.md) §7, §26, §30–§32.
+> Kazma's safety model: **three HITL execution paths + one gate registry**, default-deny tool tiers, fail-closed bus, CSRF / trusted-proxy, SSRF pin-IP, HMAC skills, and hardening. Invariants: [`AGENTS.md`](https://github.com/KazmaAI/kazma/blob/main/AGENTS.md) §7, §26, §30–§32.
 
 **Also see:** [Document security](../security/document-security) — hostile intake,
 the two worker isolation profiles (`process`, which has no filesystem or network
@@ -345,7 +345,7 @@ the code.
 
 ## 8. Security config files
 
-The security program itself (how to report, the response targets, no paid bounty) is stated in root [`SECURITY.md`](https://github.com/Mubder/kazma/blob/main/SECURITY.md) and on [Security policy](../security/security-policy). The YAML file that used to declare it was read by no code, and nothing below ran because of it; it was removed on 2026-11-27 ([Configuration → security config](configuration#7-security-config-files)). `kazma-permissions.yaml` defines division-based MCP allow/deny lists (the ALMuhalab divisions) with cross-division rules (`require_explicit_approval`, `max_approval_duration_hours: 24`, `audit_all_access`).
+The security program itself (how to report, the response targets, no paid bounty) is stated in root [`SECURITY.md`](https://github.com/KazmaAI/kazma/blob/main/SECURITY.md) and on [Security policy](../security/security-policy). The YAML file that used to declare it was read by no code, and nothing below ran because of it; it was removed on 2026-11-27 ([Configuration → security config](configuration#7-security-config-files)). `kazma-permissions.yaml` defines division-based MCP allow/deny lists (the ALMuhalab divisions) with cross-division rules (`require_explicit_approval`, `max_approval_duration_hours: 24`, `audit_all_access`).
 
 ### 8.1 Hardening report (`security/hardening.py`) {#hardening-report}
 
@@ -482,13 +482,13 @@ to discover it.
 
 ### Before you rely on it
 
-- [Prompt injection: the numbers](https://github.com/Mubder/kazma/blob/main/docs/INJECTION.md)
+- [Prompt injection: the numbers](https://github.com/KazmaAI/kazma/blob/main/docs/INJECTION.md)
   — the full measurement, the payloads that still land, and the reproduction you
   can run for free with no API key.
-- [Threat model](https://github.com/Mubder/kazma/blob/main/docs/THREAT_MODEL.md)
+- [Threat model](https://github.com/KazmaAI/kazma/blob/main/docs/THREAT_MODEL.md)
   — what each boundary stops and, stated plainly, what it does not. Approval is
   consent, not containment.
-- [Known gaps](https://github.com/Mubder/kazma/blob/main/docs/KNOWN_GAPS.md)
+- [Known gaps](https://github.com/KazmaAI/kazma/blob/main/docs/KNOWN_GAPS.md)
   — open weaknesses, dated. Including one that affects **this** page's
   defaults: an MCP server's own tool name still classifies `read_env` as
   safe, and that label is not an approval. The call runs when you approve
@@ -509,4 +509,4 @@ here will ever be 0%.
 - **`_EXTENDED_DANGER` is CANONICAL**, not a longer private list. MCP `classify_mcp_tool` remains pattern-based (unknown → danger).
 - **"Trust tiers" do not exist** as a product feature — the hub's boolean `certified` flag, and an MCP server's `trust: trusted`, which skips the approval card for its tools (refused in production unless `KAZMA_MCP_TRUSTED_IN_PROD=1`).
 - **MCP stdio has no auth.** Sandbox accordingly.
-- Binding audit: [`AUDIT_DEEP_2026-09-01_EXEC.md`](https://github.com/Mubder/kazma/blob/main/docs/audits/AUDIT_DEEP_2026-09-01_EXEC.md).
+- Binding audit: [`AUDIT_DEEP_2026-09-01_EXEC.md`](https://github.com/KazmaAI/kazma/blob/main/docs/audits/AUDIT_DEEP_2026-09-01_EXEC.md).

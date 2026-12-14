@@ -66,4 +66,4 @@ When one UI element is served by **several code paths** (SSE vs WS, three HITL g
 
 **[Diagnosis map](../ops/diagnosis-map)** — symptom tables, “X is related to Y”, invariants, and drift tests.
 
-See also [Architecture](../guide/architecture) and repo root [`AGENTS.md`](https://github.com/Mubder/kazma/blob/main/AGENTS.md).
+See also [Architecture](../guide/architecture) and repo root [`AGENTS.md`](https://github.com/KazmaAI/kazma/blob/main/AGENTS.md).

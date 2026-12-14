@@ -31,7 +31,7 @@ Provenance attestations are not files in the release; GitHub stores them and
 
 ## Kazma is not on PyPI
 
-Kazma ships through the GitHub releases of `Mubder/kazma` and the repository
+Kazma ships through the GitHub releases of `KazmaAI/kazma` and the repository
 itself, nowhere else. On PyPI the project holds `kazma`, `kazma-core` and the
 names around them with reservations: version 0.0.1 of each, with no code, only
 a page that sends the reader to the GitHub releases. Installing one installs
@@ -46,7 +46,7 @@ installs it only when the file's SHA-256 matches the release's `SHA256SUMS`
 and, where GitHub reports one, GitHub's own digest of the asset, and (since
 2026-11) the wheel's Sigstore bundle verifies: chained to Sigstore, recorded
 in its transparency log, over the wheel's SHA-256, and naming
-`.github/workflows/release.yml` of `Mubder/kazma` run from `main` or a `v*`
+`.github/workflows/release.yml` of `KazmaAI/kazma` run from `main` or a `v*`
 tag (`kazma_cli/release_signature.py`). The checksums live in the same release
 as the wheel, so whoever could change its files could change them too; the
 signature cannot be made without running the release workflow here. A release
@@ -114,14 +114,16 @@ first eight went up in four rounds.
 
 ## 1. Provenance — was this built from this repo?
 
-This is the check that matters most, and it is one command:
+Set `VERSION` to the release number without the leading v. These examples use the
+current repository. For releases through v0.22.1, use `Mubder/kazma` in the
+verification commands to match the original signer.
 
 ```bash
-gh attestation verify kazma-0.21.2-py3-none-any.whl --repo Mubder/kazma
+gh attestation verify kazma-${VERSION}-py3-none-any.whl --repo KazmaAI/kazma
 ```
 
 A pass means GitHub's transparency log agrees the file was produced by the
-`Release` workflow in `Mubder/kazma`, from a specific commit, in a run you can
+`Release` workflow in `KazmaAI/kazma`, from a specific commit, in a run you can
 go and read. A file someone rebuilt, patched, or swapped in fails here — it
 cannot be re-attested without write access to this repository.
 
@@ -138,9 +140,9 @@ public transparency log.
 pip install sigstore
 
 python -m sigstore verify github \
-  --repository Mubder/kazma \
-  --bundle kazma-0.21.2-py3-none-any.whl.sigstore.json \
-  kazma-0.21.2-py3-none-any.whl
+  --repository KazmaAI/kazma \
+  --bundle kazma-${VERSION}-py3-none-any.whl.sigstore.json \
+  kazma-${VERSION}-py3-none-any.whl
 ```
 
 The explicit form, if you want to pin the exact identity rather than let the
@@ -148,10 +150,10 @@ The explicit form, if you want to pin the exact identity rather than let the
 
 ```bash
 python -m sigstore verify identity \
-  --cert-identity "https://github.com/Mubder/kazma/.github/workflows/release.yml@refs/heads/main" \
+  --cert-identity "https://github.com/KazmaAI/kazma/.github/workflows/release.yml@refs/heads/main" \
   --cert-oidc-issuer "https://token.actions.githubusercontent.com" \
-  --bundle kazma-0.21.2-py3-none-any.whl.sigstore.json \
-  kazma-0.21.2-py3-none-any.whl
+  --bundle kazma-${VERSION}-py3-none-any.whl.sigstore.json \
+  kazma-${VERSION}-py3-none-any.whl
 ```
 
 The `@refs/...` suffix is the git ref the workflow ran from. The release
@@ -260,7 +262,7 @@ project:
 1. In SignPath: the project (its slug), a signing policy for releases, the
    artifact configuration that signs the one `.exe` the job uploads (or the
    project's default), and GitHub connected as the trusted build system for
-   `Mubder/kazma`. A CI user with the *submitter* role and its API token.
+   `KazmaAI/kazma`. A CI user with the *submitter* role and its API token.
 2. In the repository's settings, **Secret**: `SIGNPATH_API_TOKEN`.
    **Variables**: `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`,
    `SIGNPATH_SIGNING_POLICY_SLUG`, `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`

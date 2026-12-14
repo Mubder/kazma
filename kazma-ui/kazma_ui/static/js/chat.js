@@ -57,6 +57,8 @@
    *  frames without a turn_id must not dump into the new bubble. */
   var _supersededLive = false;
   var _docs = {};
+  var inspectedHeader = null;
+  var detailsDesktop = null;
   var activeStream = null;
   /** Live typing-indicator element for the current turn (cleared on abort). */
   // Track the last successfully-sent user message so the empty-turn
@@ -65,6 +67,8 @@
   // every fresh sendMessage(); only the recovery path reads it.
   var lastSentUserText = '';
   var sessions = [];
+  // The open chat outlives the drawer's active/archived list.
+  var openTitle = null;
   // False until /api/chat/sessions first answers. Before that an empty list
   // means "not read yet": opening the page re-rendered it early and showed
   // "No sessions yet / Start a new chat" for a second over 128 chats
@@ -442,6 +446,7 @@
     // Load sessions after models are loaded
     loadSessions();
     bindCapacityBar();
+    bindTaskDetails();
     refreshCapacity();
 
     // ── Turn Delivery V2: unconditional snapshot resync ──────────────
@@ -1711,7 +1716,7 @@
   }
 
   // Original SVG icons for the send button (restored after Stop mode).
-  var _SEND_SVG = '<svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
+  var _SEND_SVG = _msgIcon('arrow-up');
   var _STOP_SVG = '<svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
   /**
    * Single turn-state machine shared by SSE and WebSocket transports.
@@ -1763,6 +1768,9 @@
   }
 
   function _resetSessionTurnState() {
+    resetCapacity();
+    clearInspection();
+    restoreDetailsPreference();
     _docs = {};
     // The turn→bubble registry belongs to the transcript on screen. Leaving
     // it populated across a session switch would let a turn id from the old
@@ -2860,13 +2868,6 @@
     if (levels.length) eff.value = _chatEffort() || 'default';
   }
 
-  function _closeModelMenu() {
-    var menu = document.getElementById('model-picker-menu');
-    var btn = document.getElementById('model-picker-btn');
-    if (menu) menu.hidden = true;
-    if (btn) btn.setAttribute('aria-expanded', 'false');
-  }
-
   /** Why a model is unavailable, in the page's language: its provider's
    *  last check failed to chat, or could not reach it (live, 6 Dec: Qwen
    *  read "Chat failing" while its models were offered as usual). */
@@ -2901,6 +2902,7 @@
       html += '</div>';
     });
     menu.innerHTML = html;
+    if (!html) menu.textContent = document.querySelector('.model-picker-model').textContent;
   }
 
   function _wireModelPicker() {
@@ -2908,45 +2910,22 @@
     var menu = document.getElementById('model-picker-menu');
     if (btn && menu && !btn.__kazmaWired) {
       btn.__kazmaWired = true;
-      btn.addEventListener('click', function () {
-        var open = menu.hidden;
-        if (open) {
-          _buildModelMenu();
-          // Fixed, above the button: the composer scrolls inside itself and
-          // would clip a menu placed in it.
-          var r = btn.getBoundingClientRect();
-          var rtl = getComputedStyle(btn).direction === 'rtl';
-          menu.style.bottom = Math.max(8, window.innerHeight - r.top + 6) + 'px';
-          menu.style.left = rtl ? 'auto' : Math.max(8, r.left) + 'px';
-          menu.style.right = rtl ? Math.max(8, window.innerWidth - r.right) + 'px' : 'auto';
-        }
-        menu.hidden = !open;
-        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-        if (open) {
-          var on = menu.querySelector('.model-picker-item.is-on') || menu.querySelector('.model-picker-item');
-          if (on) on.focus();
-        }
-      });
+      btn.addEventListener('click', _buildModelMenu);
       menu.addEventListener('click', function (e) {
         var item = e.target.closest && e.target.closest('.model-picker-item');
         if (!item || !modelSelectorEl) return;
         modelSelectorEl.value = item.getAttribute('data-ref') || '';
-        _closeModelMenu();
         onModelChange();
         btn.focus();
       });
       menu.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape') { _closeModelMenu(); btn.focus(); return; }
         if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
         e.preventDefault();
-        var items = Array.prototype.slice.call(menu.querySelectorAll('.model-picker-item'));
+        var items = Array.prototype.slice.call(menu.querySelectorAll('.model-picker-item:not(:disabled)'));
         var at = items.indexOf(document.activeElement);
         var next = items[(at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length];
         if (next) next.focus();
       });
-      document.addEventListener('click', function (e) {
-        if (!menu.hidden && !e.target.closest('.model-picker')) _closeModelMenu();
-      }, _onPage);
     }
     var eff = document.getElementById('chat-effort');
     if (eff && !eff.__kazmaWired) {
@@ -2988,13 +2967,12 @@
             }
           });
         }
-        return fetch('/api/models/options');
-      })
-      .then(function(r) {
-        if (!r.ok) throw new Error('models read ' + r.status);
-        return r.json();
+        if (!modelSelectorEl.isConnected) return null;
+        return window.kazmaModelOptions();
       })
       .then(function(data) {
+        if (!modelSelectorEl.isConnected) return;
+        if (!data) throw new Error('models read');
         _modelOptions = { default: String((data && data.default) || ''),
                           options: Array.isArray(data && data.options) ? data.options : [] };
         var groups = [];
@@ -3008,7 +2986,15 @@
         });
         populateModelSelector(groups, savedModels, true);
       })
-      .catch(function() { populateModelSelector([], savedModels, false); });
+      .catch(function() {
+        populateModelSelector([], savedModels, false);
+        var btn = document.getElementById('model-picker-btn');
+        var label = btn && btn.querySelector('.model-picker-model');
+        if (label && modelSelectorEl.isConnected) {
+          label.textContent = btn.dataset.error;
+          _buildModelMenu();
+        }
+      });
 
     // ?new=1 asks for a fresh session (New Chat, Ctrl+N from another page);
     // otherwise resume the last active session and HYDRATE its messages.
@@ -3050,6 +3036,8 @@
     if (!hasModels && savedProfiles.length === 0) {
       modelSelectorEl.innerHTML = '<option value="">' + escapeHtml(ti('model_default_option', '— default —')) + '</option>';
       selectedModel = '';
+      _paintModelPicker();
+      _buildModelMenu();
       return;
     }
     var html = '';
@@ -3356,6 +3344,7 @@
     // fast path (SSE) / intercept (WS), which deletes the thread's
     // checkpoints and persists the cleared session. That is the real reset.
     if (text.toLowerCase() === '/reset') {
+      clearInspection();
       messagesEl.innerHTML =
         '<div class="chat-welcome">' +
           '<div class="welcome-icon">' + _kazmaMarkHtml('welcome-logo') + '</div>' +
@@ -3392,19 +3381,31 @@
 
     // Show user message — sending always re-pins the view to the bottom
     // (a new turn starts; the reader's scroll-up detach must not carry over).
-    appendMessage('user', content, displayAttachName);
-    scrollToBottomForce();
+    _showOutgoing(content, displayAttachName);
 
     // Clear the composer BEFORE beginTurn/logProgress. Those paint the CoT
     // panel and used to throw after the user bubble was already on screen,
     // leaving the sent text in the box (and Stop on the button, so the
     // only way to "clear" was to send it again).
-    currentMsgEl = null;
-    _turnPainted = false;
     clearPendingAttachments();
     _clearComposer();
     inputEl.placeholder = _defaultPlaceholder();
 
+    _dispatchChat(content, { text, attachmentsPayload, textAttachment, displayAttachName });
+  }
+
+  function _showOutgoing(content, displayAttachName) {
+    appendMessage('user', content, displayAttachName);
+    scrollToBottomForce();
+    currentMsgEl = null;
+    _turnPainted = false;
+  }
+
+  // Both paths use the same stream, journal and delivery recovery. Only an
+  // ordinary send has read and consumed the contents of the composer.
+  function _dispatchChat(content, {
+    text = '', attachmentsPayload = [], textAttachment = null, commandOnly = false, displayAttachName = ''
+  }) {
     var _instantSlash = _isInstantCapacitySlash(content);
     if (!_instantSlash) {
       try {
@@ -3464,7 +3465,7 @@
         client_msg_id: _newClientMsgId(),
       };
       var readOnlyPill = document.getElementById('read-only-switch');
-      if (readOnlyPill && readOnlyPill.getAttribute('aria-pressed') === 'true') body.read_only = true;
+      if (!commandOnly && readOnlyPill && readOnlyPill.getAttribute('aria-pressed') === 'true') body.read_only = true;
       if (extraBody) {
         for (var k in extraBody) {
           if (Object.prototype.hasOwnProperty.call(extraBody, k)) body[k] = extraBody[k];
@@ -4153,6 +4154,7 @@
         state: 'info',
         title: title,
         rawTitle: 'Memory used',
+        disclosure: true,
         detail: lines.join('\n'),
         detailHtml: html,
         tsIso: null,
@@ -4956,7 +4958,7 @@
         (openIt ? ' is-expanded' : ' is-clamped') + '">' +
         '<div class="step-detail-text" dir="auto">' + KS.markdown(_scrubDsml(t)) + '</div></div>' +
         (openIt ? '' :
-          '<button type="button" class="step-show-more" data-open="0">' +
+          '<button type="button" class="step-show-more" data-open="0" aria-expanded="false">' +
           escapeHtml(ti('show_more', 'Show more \u25BE')) + '</button>');
     }
     // A detail written by turn_detail.js leads with a one-line gist and keeps
@@ -4973,13 +4975,13 @@
     // clamps: overflow is clipped at the padding edge, so clamping the
     // padded box itself let the next line show through the bottom padding
     // (2026-09-24, the half-drawn "Show more" rows).
-    if (forceExpanded || (!hasGist && t.length <= STEP_DETAIL_CLAMP_AT)) {
+    if (forceExpanded || (kind !== 'memory' && !hasGist && t.length <= STEP_DETAIL_CLAMP_AT)) {
       return '<div class="step-detail is-expanded"><div class="step-detail-text" dir="auto">' +
         (html || escapeHtml(t)) + '</div></div>';
     }
     return '<div class="step-detail is-clamped' + (hasGist ? ' has-gist' : '') +
       '"><div class="step-detail-text" dir="auto">' + (html || escapeHtml(t)) + '</div></div>' +
-      '<button type="button" class="step-show-more" data-open="0">' +
+      '<button type="button" class="step-show-more" data-open="0" aria-expanded="false">' +
       escapeHtml(ti('show_more', 'Show more \u25BE')) + '</button>';
   }
 
@@ -5029,7 +5031,7 @@
           '<span class="step-time">' + escapeHtml(timeText) + '</span>' +
         '</div>' +
         fileChip +
-        _detailHtml(o.detail, o.forceExpanded, kind, o.detailHtml) +
+        _detailHtml(o.detail, o.forceExpanded, o.disclosure ? 'memory' : kind, o.detailHtml) +
       '</div>'
     );
   }
@@ -5051,6 +5053,7 @@
     if (!det) return;
     var open = btn.getAttribute('data-open') === '1';
     btn.setAttribute('data-open', open ? '0' : '1');
+    btn.setAttribute('aria-expanded', open ? 'false' : 'true');
     det.classList.toggle('is-clamped', open);
     det.classList.toggle('is-expanded', !open);
     btn.textContent = open
@@ -7453,6 +7456,9 @@
     ++_sessionsRequestVersion;
     clearTimeout(_sessionsRefreshTimer);
     sessions = [];
+    openTitle = null;
+    var heading = document.querySelector('.mobile-thread-name');
+    if (heading) heading.textContent = heading.dataset.chat;
     if (sessionListEl) sessionListEl.replaceChildren();
   }
   window.addEventListener('kazma:space-leave', invalidateSessionView, {signal: _pageListeners.signal});
@@ -7700,6 +7706,13 @@
   function renderSessionList() {
     if (_sessionsLeft) return;
     if (!sessionListEl) return;
+    var heading = document.querySelector('.mobile-thread-name');
+    if (heading) {
+      var current = sessions.find(function (s) { return s.session_id === chatSessionId; });
+      if (!openTitle || openTitle.id !== chatSessionId) openTitle = { id: chatSessionId, title: '' };
+      if (current && current.title) openTitle.title = current.title;
+      heading.textContent = openTitle.title || (_chatUnwritten(chatSessionId) ? heading.dataset.new : heading.dataset.chat);
+    }
     // Backend returns sessions sorted newest-first by updated_at. Sort by
     // updated_at descending as belt-and-braces. The active session is NOT
     // pinned to the top: clicking a season must not reorder the list —
@@ -8144,11 +8157,21 @@
     }
     // The page's own words, rendered with the button: after a sidebar
     // navigation this can run before CHAT_I18N is set again.
-    btn.textContent = state === 'saving' ? ti('memory_choice_saving', 'Saving your memory choice…')
+    var detail = state === 'saving' ? ti('memory_choice_saving', 'Saving your memory choice…')
       : state === 'failed' ? ti('memory_choice_retry', 'Your memory choice was not saved · Try again')
-      : state === 'off'
-        ? (btn.getAttribute('data-label-set') || ti('memory_choice_set', "Kazma won't remember this chat · Remember it"))
-        : (btn.getAttribute('data-label') || ti('memory_choice', "Don't remember this chat"));
+      : state === 'unknown' ? btn.dataset.unavailable
+      : state === 'off' ? btn.dataset.labelSet : btn.dataset.label;
+    btn.querySelector('[data-memory-label]').textContent = btn.dataset[state] || btn.dataset.on;
+    btn.title = detail;
+    btn.setAttribute('aria-description', detail);
+    // Keep a failed or pending write visible without stretching the toolbar.
+    var notice = document.getElementById('memory-choice-notice');
+    if (notice) {
+      var show = empty && (state === 'saving' || state === 'failed');
+      notice.hidden = !show;
+      var message = show ? detail : '';
+      if (notice.textContent !== message) notice.textContent = message;
+    }
   }
 
   /** What the server holds for *sid*, filed under *sid* if still current. */
@@ -8757,8 +8780,50 @@
       });
   }
 
+  // Long and Mission name the same preset. One off action clears both.
+  function paintActiveModes(bar) {
+    var host = bar.querySelector('#active-modes');
+    if (!host) return;
+    var names = new Map();
+    bar.querySelectorAll('.capacity-pill[aria-pressed="true"]').forEach(function (pill) {
+      var off = pill.dataset.offCommand || pill.id;
+      if (!names.has(off)) names.set(off, []);
+      names.get(off).push(pill.textContent.trim());
+    });
+    var focused = document.activeElement;
+    var index = Array.prototype.indexOf.call(host.children, focused);
+    var prior = new Map();
+    Array.from(host.children).forEach(function (chip) {
+      prior.set(chip.dataset.cap || 'read-only-switch', chip);
+    });
+    // Keep a surviving button connected so a refresh cannot steal focus.
+    var anchor = host.firstElementChild;
+    names.forEach(function (labels, off) {
+      var existing = prior.get(off);
+      if (existing) {
+        prior.delete(off);
+        anchor = existing.nextElementSibling;
+        return;
+      }
+      var chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'active-mode';
+      if (off === 'read-only-switch') chip.dataset.releaseReadOnly = '1';
+      else chip.dataset.cap = off;
+      var name = labels.join(' / ');
+      chip.textContent = name + ' ×';
+      chip.setAttribute('aria-label', host.dataset.off.replace('{mode}', name));
+      host.insertBefore(chip, anchor);
+    });
+    prior.forEach(function (chip) { chip.remove(); });
+    if (index >= 0 && !focused.isConnected) {
+      var next = host.children[index] || host.lastElementChild || $('chat-modes');
+      if (next) next.focus({ preventScroll: true });
+    }
+  }
+
   function bindCapacityBar() {
-    // The template (chat.html ⋯ popover) is the SINGLE owner of the bar's
+    // The template (chat.html) is the SINGLE owner of the bar's
     // markup. This used to physically relocate #capacity-bar out of the
     // popover on every load — detaching it from the v5 popover CSS (empty ⋯
     // menu) — and kept a divergent JS-built fallback bar (audit P0-2).
@@ -8767,12 +8832,14 @@
     if (!bar || bar.getAttribute('data-bound')) return;
     bar.setAttribute('data-bound', '1');
     bar.addEventListener('click', function(e) {
-      var readOnly = e.target.closest('#read-only-switch');
+      var readOnly = e.target.closest('[data-release-read-only]')
+        ? bar.querySelector('#read-only-switch') : e.target.closest('#read-only-switch');
       if (readOnly) {
         // Local to the next send. data-cap would type a slash and send it.
         var on = readOnly.getAttribute('aria-pressed') !== 'true';
         readOnly.setAttribute('aria-pressed', on ? 'true' : 'false');
         readOnly.classList.toggle('is-on', on);
+        paintActiveModes(bar);
         return;
       }
       var btn = e.target.closest('[data-cap]');
@@ -8785,21 +8852,60 @@
       // the draft is not replaced by the mode's command.
       if (_memoryChoiceHolds()) return;
       var cap = btn.getAttribute('data-cap') || '';
-      if (cap === '/plan on' && btn.classList.contains('is-on')) {
-        cap = '/plan off';
+      if (btn.getAttribute('aria-pressed') === 'true' && btn.dataset.offCommand) {
+        cap = btn.dataset.offCommand;
       }
-      inputEl.value = cap;
-      sendMessage();
+      if (!_isInstantCapacitySlash(cap)) return;
+      _showOutgoing(cap);
+      _dispatchChat(cap, { commandOnly: true });
     });
   }
 
+  var capacityVersion = 0;
+  function showCapacityFailure(status, failed) {
+    var notice = document.getElementById('capacity-notice');
+    if (notice) notice.hidden = !failed;
+    if (failed) {
+      status.textContent = status.dataset.unavailable;
+      status.setAttribute('aria-describedby', 'capacity-notice');
+      status.removeAttribute('title');
+    } else {
+      status.removeAttribute('aria-describedby');
+    }
+  }
+
+  function resetCapacity() {
+    capacityVersion++;
+    var bar = document.getElementById('capacity-bar');
+    if (!bar) return;
+    bar.querySelectorAll('.capacity-pill[data-cap]').forEach(function (pill) {
+      pill.classList.remove('is-on');
+      pill.setAttribute('aria-pressed', 'false');
+    });
+    var status = bar.querySelector('#capacity-status');
+    if (!status) return;
+    showCapacityFailure(status, false);
+    status.textContent = '—';
+    status.removeAttribute('title');
+    paintActiveModes(bar);
+  }
+
   function refreshCapacity() {
-    if (!chatSessionId) return;
-    fetch('/api/chat/capacity?session_id=' + encodeURIComponent(chatSessionId), {
-      credentials: 'same-origin',
-    }).then(function(r) { return r.ok ? r.json() : null; }).then(function(snap) {
-      if (!snap || !snap.ok) return;
-      var status = document.getElementById('capacity-status');
+    var status = document.getElementById('capacity-status');
+    var sid = chatSessionId;
+    if (!sid || !status) return;
+    var version = ++capacityVersion;
+    function unavailable() {
+      if (status.isConnected && version === capacityVersion && sid === chatSessionId) {
+        showCapacityFailure(status, true);
+      }
+    }
+    window.kazmaGetJson('/api/chat/capacity?session_id=' + encodeURIComponent(sid)).then(function(snap) {
+      if (!status.isConnected || version !== capacityVersion || sid !== chatSessionId) return;
+      // Draft and saved snapshots carry the same budget fields. A failed
+      // read says nothing about whether this page created the chat.
+      if (!snap || !snap.ok) return unavailable();
+      showCapacityFailure(status, false);
       if (status) {
         var bits = [];
         if (snap.plan_active) bits.push(ti('plan', 'Plan'));
@@ -8832,7 +8938,8 @@
         btn.classList.toggle('is-on', on);
         btn.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
-    }).catch(function() {});
+      paintActiveModes(bar);
+    }).catch(unavailable);
   }
 
   function newSession() {
@@ -8944,7 +9051,7 @@
     }
     _paintCostBadge();
     if (tokensBadge) {
-      tokensBadge.textContent = formatCompactCount(_sessionTotals.tokens) + ' ' + ti('tok_unit', 'tok');
+      tokensBadge.textContent = formatCompactCount(_sessionTotals.tokens);
       tokensBadge.title = _tokensText(_sessionTotals.tokens);
     }
   }
@@ -8964,7 +9071,7 @@
     _sessionTotals.costKnown = true;
     _paintCostBadge();
     if (tokensBadge) {
-      tokensBadge.textContent = '0 ' + ti('tok_unit', 'tok');
+      tokensBadge.textContent = '0';
       tokensBadge.title = _tokensText(0);
     }
   }
@@ -9629,9 +9736,122 @@
     _headerTicker = null;
   }
 
+  // Anchor the reader's choice to the stable header. Its live id can be
+  // promoted to a journal id, and a different turn may stream alongside it.
+  function _detailsKey() {
+    return window.kazmaSpace && window.kazmaSpace.storageKey
+      ? window.kazmaSpace.storageKey('kazma.chatDetails') : 'kazma.chatDetails';
+  }
+
+  function latestHeader() {
+    var headers = messagesEl.querySelectorAll('.turn-header');
+    return headers[headers.length - 1];
+  }
+
+  function updateLatest() {
+    var latest = latestHeader();
+    var button = $('details-latest');
+    if (button) button.hidden = !latest || latest === inspectedHeader;
+  }
+
+  function clearInspection() {
+    if (inspectedHeader) {
+      inspectedHeader.querySelector('.inspect-turn').setAttribute('aria-pressed', 'false');
+      inspectedHeader = null;
+    }
+    var panel = $('task-details');
+    if (panel) {
+      panel.hidden = true;
+      $('details-body').replaceChildren();
+      $('details-body')._markup = '';
+      $('details-empty').hidden = false;
+      $('details-latest').hidden = true;
+    }
+  }
+
+  function paintTaskDetails() {
+    var record = inspectedHeader && inspectedHeader._turnRecord;
+    if (!record || !detailsDesktop.matches) return;
+    var body = $('details-body');
+    var lines = [];
+    function line(tag, text) {
+      if (!text) return;
+      String(text).split(/\r?\n/).forEach(function (value) {
+        var dir = (window.KazmaBidi && KazmaBidi.blockDir(value)) || 'auto';
+        lines.push('<' + tag + ' dir="' + dir + '" translate="no">' + escapeHtml(value) + '</' + tag + '>');
+      });
+    }
+    line('strong', inspectedHeader.querySelector('.turn-header-label').textContent);
+    line('p', inspectedHeader.querySelector('.turn-header-meta').textContent);
+    line('bdi', record.model);
+    var plan = _planOfDoc(record);
+    if (plan) {
+      line('h3', ti('plan_card'));
+      plan.steps.forEach(function (step) {
+        line('p', step.title);
+        line('small', _planStatusWord(step.status));
+      });
+    }
+    (record.parts || []).forEach(function (part) {
+      if (part.type === 'tool' && part.name !== 'task_plan') {
+        line('h3', _friendlyToolName(part.name));
+        line('p', _toolSummary(part));
+      }
+      if (part.type === 'memory') {
+        line('h3', ti('memory_used'));
+        var row = window.KazmaTurnDocument.activityOf([part])[0];
+        (row.hits || []).forEach(function (hit) { line('p', hit.text); });
+      }
+    });
+    var markup = lines.join('');
+    if (body._markup !== markup) {
+      body.innerHTML = markup;
+      body._markup = markup;
+    }
+    updateLatest();
+  }
+
+  function inspectTurn(header) {
+    if (!header || !detailsDesktop.matches) return;
+    clearInspection();
+    inspectedHeader = header;
+    header.querySelector('.inspect-turn').setAttribute('aria-pressed', 'true');
+    $('task-details').hidden = false;
+    $('details-empty').hidden = true;
+    paintTaskDetails();
+    if (window.KazmaColumns) window.KazmaColumns.fitToRoom();
+    $('details-close').focus({ preventScroll: true });
+    try { localStorage.setItem(_detailsKey(), '1'); } catch (e) { /* this visit only */ }
+  }
+
+  function restoreDetailsPreference() {
+    if (!detailsDesktop || !detailsDesktop.matches) return;
+    try { $('task-details').hidden = localStorage.getItem(_detailsKey()) !== '1'; } catch (e) { /* closed */ }
+  }
+
+  function bindTaskDetails() {
+    var panel = $('task-details');
+    if (!panel) return;
+    detailsDesktop = window.matchMedia('(min-width: 821px)');
+    function sync() {
+      if (!detailsDesktop.matches) { clearInspection(); return; }
+      restoreDetailsPreference();
+    }
+    $('details-close').addEventListener('click', function () {
+      var opener = inspectedHeader && inspectedHeader.querySelector('.inspect-turn');
+      clearInspection();
+      try { localStorage.setItem(_detailsKey(), '0'); } catch (e) { /* this visit only */ }
+      (opener || inputEl).focus({ preventScroll: true });
+    }, _onPage);
+    $('details-latest').addEventListener('click', function () { inspectTurn(latestHeader()); }, _onPage);
+    detailsDesktop.addEventListener('change', sync, _onPage);
+    sync();
+  }
+
   function _buildTurnHeader(turnId) {
     var el = document.createElement('div');
     el.className = 'turn-header';
+    if (messagesEl) el.dataset.agent = messagesEl.getAttribute('data-agent') || '';
     el.setAttribute('data-turn-id', String(turnId || ''));
     el.innerHTML =
       '<span class="turn-header-phase" aria-hidden="true"></span>' +
@@ -9641,7 +9861,11 @@
       '<span class="turn-header-live sr-only" role="status" aria-live="polite"></span>' +
       '<button type="button" class="turn-header-act turn-header-stop" hidden></button>' +
       '<button type="button" class="turn-header-act turn-header-retry" hidden></button>' +
-      '<button type="button" class="turn-header-act turn-header-report" hidden></button>';
+      '<button type="button" class="turn-header-act turn-header-report" hidden></button>' +
+      '<button type="button" class="turn-header-act inspect-turn" aria-controls="task-details" aria-pressed="false"></button>';
+    var inspect = el.querySelector('.inspect-turn');
+    inspect.textContent = ti('inspect_turn');
+    inspect.addEventListener('click', function () { inspectTurn(el); });
     var stop = el.querySelector('.turn-header-stop');
     if (stop) {
       stop.textContent = ti('stop_generation', 'Stop');
@@ -9713,6 +9937,9 @@
     var counts = _headerCountsText(model);
     if (counts) meta.push(counts);
     setText('.turn-header-meta', meta.join(' \u00B7 '));
+    el._turnRecord = doc;
+    if (inspectedHeader === el) paintTaskDetails();
+    else if (inspectedHeader) updateLatest();
 
     // Connection is reported ALONGSIDE the phase, never instead of it.
     // Plan §3: "Disconnection is not completion or failure."
@@ -10043,7 +10270,7 @@
     if (!TD || typeof TD.planCardHtml !== 'function' || !part) return null;
     var el = document.createElement('section');
     el.className = 'task-plan-card';
-    el.innerHTML = TD.planCardHtml(part, _planWords(), _planDir, (doc && doc.parts) || []);
+    _paintPlanCard(el, doc);
     // A step the reader opened or folded keeps that state when the card is
     // painted again (the turn is live: the card repaints with every tool).
     // Only the reader's own click counts: a repaint's open is not a choice.
@@ -10062,9 +10289,22 @@
     var part = _planOfDoc(doc);
     if (!el || !TD || typeof TD.planCardHtml !== 'function' || !part) return;
     var html = TD.planCardHtml(part, _planWords(), _planDir, (doc && doc.parts) || []);
-    if (el._kzPlanHtml === html) return;
+    var complete = !part.waiting && part.steps.length && part.steps.every(function (step) { return step.status === 'done'; });
+    if (el._kzPlanHtml === html && el._kzComplete === complete) return;
     el._kzPlanHtml = html;
+    el._kzComplete = complete;
+    var expanded = el.querySelector('details.plan-progress[open]');
     el.innerHTML = html;
+    if (complete) {
+      var fold = document.createElement('details');
+      fold.className = 'plan-progress';
+      fold.open = !!expanded;
+      var line = document.createElement('summary');
+      line.appendChild(el.querySelector('.task-plan-title'));
+      fold.appendChild(line);
+      while (el.firstChild) fold.appendChild(el.firstChild);
+      el.appendChild(fold);
+    }
     var chosen = el._kzFold || {};
     Array.prototype.forEach.call(el.querySelectorAll('details.task-plan-fold'), function (d) {
       var k = d.getAttribute('data-step') || '';
@@ -10731,6 +10971,7 @@
     // One writer, one pass. Child order, creation and removal all happen
     // inside here; nothing else may insert into this bubble.
     TV.render(el, doc, _turnRenderers, meta);
+    if (inspectedHeader) updateLatest();
 
     if (doc.model) _paintMetaTail(el.querySelector('.message-meta'), { model: doc.model });
 
@@ -10799,6 +11040,7 @@
   }
 
   function destroyChatMouth() {
+    clearInspection();
     invalidateSessionView();
     try { if (activeStream) activeStream.abort(); } catch (e) {}
     activeStream = null;

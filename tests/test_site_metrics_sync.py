@@ -168,7 +168,7 @@ def _source(tmp_path: Path, *, collected: int | None = 11_376, marker: str = "fr
     src.mkdir()
     data = {
         "schema_version": 1,
-        "repository": "Mubder/kazma",
+        "repository": "KazmaAI/kazma",
         "commit": {"sha": "9" * 40, "short": "99999999", "subject": marker, "date": "2026-09-27"},
         "python": {"code_lines": 405_101},
         "tests": {"collected": collected},

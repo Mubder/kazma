@@ -1,7 +1,7 @@
 # Security review pack: Kazma, the whole product
 
 Prepared 2026-11-15 for an independent security review of
-[`Mubder/kazma`](https://github.com/Mubder/kazma) (public), on a commit the
+[`KazmaAI/kazma`](https://github.com/KazmaAI/kazma) (public), on a commit the
 reviewer pins. The Documents security profile had its own independent review
 in October (`docs/audits/Q04_DOCUMENTS_SECURITY_REVIEW_PACK_2026-10-15.md`,
 results in `docs/audits/Q04_REVIEW_RESULTS_2026-10-15.md`); this pack covers
@@ -166,7 +166,7 @@ Any Windows 11 or Linux machine with Python 3.11 to 3.14 and, for code
 execution in containers, Docker.
 
 ```bash
-git clone https://github.com/Mubder/kazma.git
+git clone https://github.com/KazmaAI/kazma.git
 cd kazma
 git checkout <the commit you review>
 ./setup.sh --mode express -y          # Windows: setup.cmd -Mode express -Yes

@@ -164,7 +164,7 @@ def test_every_instruction_to_run_setup_names_setup_cmd():
 def test_the_instruction_check_catches_the_old_readme():
     old_readme = (
         "**Windows (PowerShell)**\n\n```powershell\n"
-        "git clone https://github.com/Mubder/kazma.git\ncd kazma\n.\\setup.ps1\n```\n"
+        "git clone https://github.com/KazmaAI/kazma.git\ncd kazma\n.\\setup.ps1\n```\n"
     )
     assert _refused_commands(old_readme) == [".\\setup.ps1"]
     assert _refused_commands('Log-Info "Everything:     .\\setup.ps1 -Mode full"')

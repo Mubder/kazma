@@ -357,6 +357,38 @@ def test_stage_two_to_four_in_a_browser(kazma) -> None:
     assert errors == [], errors
 
 
+def _check_model_sort_controls(page) -> None:
+    """All sortable columns stay usable when rows turn into cards."""
+    from playwright.sync_api import expect
+
+    columns = page.locator("#model-details .mc-thead [aria-sort]")
+    buttons = columns.locator("button")
+
+    def visible_sorts() -> int:
+        return buttons.evaluate_all("""items => items.filter(button => {
+            const box = button.getBoundingClientRect();
+            const table = button.closest('.mc-table').getBoundingClientRect();
+            return box.width > 0 && box.height > 0 && box.left >= table.left - 1
+                && box.right <= table.right + 1;
+        }).length""")
+
+    assert buttons.count() == 4
+    for width in (1280, 390):
+        page.set_viewport_size({"width": width, "height": 900})
+        assert visible_sorts() == buttons.count(), width
+        # Start with calls so the existing two name clicks do not cycle
+        # back to the default order on the third consecutive click.
+        for index in reversed(range(columns.count())):
+            column = columns.nth(index)
+            column.locator("button").click()
+            expect(column).to_have_attribute("aria-sort", "descending" if index else "ascending")
+
+    # Control: hiding the header used to remove every sort action.
+    hidden = page.add_style_tag(content="#model-details .mc-thead { display: none }")
+    assert visible_sorts() == 0
+    hidden.evaluate("style => style.remove()")
+
+
 def test_speech_folded_providers_and_the_models_tab_in_a_browser(kazma) -> None:
     """2026-11-08, reached by the sidebar: a speech service known by its
     address is listed under Speech services; providers that are off and have
@@ -437,6 +469,7 @@ def test_speech_folded_providers_and_the_models_tab_in_a_browser(kazma) -> None:
             assert shown.first.locator(".mc-model").inner_text() == "fake-model"
             header.click()
             assert shown.first.locator(".mc-model").inner_text() == "fake-two"
+            _check_model_sort_controls(pg)
 
             # Arabic: the sub-tab's name.
             ctx = browser.new_context(viewport={"width": 1280, "height": 900})
@@ -446,6 +479,7 @@ def test_speech_folded_providers_and_the_models_tab_in_a_browser(kazma) -> None:
             ar.goto(base + "/settings?tab=models", wait_until="domcontentloaded")
             ar.locator("#model-details-search").wait_for(state="visible", timeout=30000)
             assert ar.locator("#hub-subtab-models").inner_text().strip() == "النماذج"
+            _check_model_sort_controls(ar)
         finally:
             browser.close()
     assert errors == [], errors

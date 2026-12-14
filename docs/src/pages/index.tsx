@@ -117,7 +117,7 @@ function QuickStart() {
           lineHeight: '1.6'
         }}>
           <div><span style={{color: 'var(--ifm-color-primary)'}}># Clone and install all extras</span></div>
-          <div>git clone https://github.com/Mubder/kazma.git</div>
+          <div>git clone https://github.com/KazmaAI/kazma.git</div>
           <div>cd kazma && uv sync --all-extras</div>
           <br />
           <div><span style={{color: 'var(--ifm-color-primary)'}}># Configure at least one LLM key</span></div>
