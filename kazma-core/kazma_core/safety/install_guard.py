@@ -22,9 +22,11 @@ the first thing the process runs):
   start-up variable that reads a file); signalling another process;
 - native code: a call through ``ctypes``, a SQLite extension, loading a module
   that bridges to native code or makes a second interpreter (at the import
-  and at the module loader), a write to the registry. Loading a library is
-  not refused (``import ctypes`` loads kernel32 on Windows, and numpy and
-  pandas must import);
+  and at the module loader), a write to the registry; in strict mode, any
+  extension module whose file is outside the interpreter's own folder and
+  the packages of ``SITE_EXTENSIONS`` (2026-12: PyMuPDF wrote into the
+  install from C). Loading a library is not refused (``import ctypes`` loads
+  kernel32 on Windows, and numpy and pandas must import);
 - another audit hook, and walking the garbage collector's objects; with
   ``strict`` (``python_exec``'s runner), tracing and other threads' frames.
 
@@ -40,9 +42,9 @@ event, so it never re-enters itself and keeps no flag. A path object is read
 from its own text slot only while its type's ``__fspath__`` and ``__str__``
 are the originals (patching a type raises no event; a patched one is read as
 unreadable). What it cannot stop: a
-native extension module the code loads, and an attack on the interpreter
-itself. The boundary for those is the operating system's (the proposal for an
-integrity level on tool processes).
+native extension module the code loads (a declared one, or any in a test
+run), and an attack on the interpreter itself. The boundary for those is the
+operating system's (an integrity level on tool processes).
 
 This module imports nothing of Kazma's: its source is run in the child
 process (``safety/install_guard_boot``) with the install's code roots and
@@ -1362,10 +1364,12 @@ def _native_places() -> tuple:
     package's folder ending in a separator, as the module loader spells
     their files (from the same search path); folded as Windows folds a
     name. Read with the import system's own finder, which imports nothing."""
+    import _imp
     import os
 
     finder = sys.modules["_frozen_importlib_external"]
     windows = os.name == "nt"
+    suffixes = tuple(suffix.lower() for suffix in _imp.extension_suffixes())
 
     def norm(text: str) -> str:
         return text.replace("/", "\\").lower() if windows else text
@@ -1374,7 +1378,7 @@ def _native_places() -> tuple:
     for name in EXTENSION_MODULES:
         found = finder.PathFinder.find_spec(name)
         origin = getattr(found, "origin", None)
-        if isinstance(origin, str) and origin.lower().endswith(tuple(finder.EXTENSION_SUFFIXES)):
+        if isinstance(origin, str) and origin.lower().endswith(suffixes):
             own.add(norm(os.path.dirname(origin)))
     places: list[str] = []
     for package in sorted(SITE_EXTENSIONS):
