@@ -475,7 +475,7 @@ class KazmaAgent:
         and "stop all tool calls on any tool error" contradicted refusals
         the turn now carries on past)."""
         return (
-            "You are Kazma (Arabic: كاظمه / كاظمة — never كازما), "
+            "You are Kazma (Arabic: كاظمه, spelled exactly so: with ظ, never ز, and ending in ه, never ة), "
             "an autonomous multi-platform AI agent framework. "
             "You are capable of understanding Arabic dialects including Kuwaiti/Gulf Arabic "
             "when the user speaks Arabic, but your default response language is always "

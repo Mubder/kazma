@@ -503,6 +503,77 @@ _ONE_PICKER = """() => document.querySelectorAll('#model-picker-btn').length ===
 
 
 @pytest.mark.parametrize("lang", ["en", "ar"])
+def test_desktop_usage_grid(harness: Harness, lang: str) -> None:
+    """Both pairs share tracks with equal space on either side of the rule."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = _capacity_page(browser, harness.base, lang)
+            page.goto(harness.base + "/settings", wait_until="domcontentloaded")
+            _visit_capacity_page(page, "/chat")
+            page.locator("#chat-memory-choice").wait_for()
+            page.evaluate("document.fonts.ready")
+            _refresh_with(page, {"ok": True, "plan_active": True, "preset": "long"})
+            metrics = page.locator(".session-metrics")
+            one_line = """grid => [...grid.querySelectorAll('.usage-cell > :last-child')].every(el => {
+                const s = getComputedStyle(el);
+                return el.offsetHeight <= Math.ceil(parseFloat(s.lineHeight)
+                    + parseFloat(s.paddingTop) + parseFloat(s.paddingBottom));
+            })"""
+            for width in (1280, 1600, 821):
+                page.set_viewport_size({"width": width, "height": 900})
+                metrics.evaluate("""grid => {
+                    const values = ['Chat · 100', '~128.4k ctx', '$12.3456', '1.2M tokens'];
+                    grid.querySelectorAll('.usage-cell').forEach((cell, i) => {
+                        cell.lastElementChild.textContent = values[i];
+                    });
+                }""")
+                assert metrics.evaluate(one_line), (lang, width)
+                assert page.evaluate(_METRICS_FIT)
+                assert metrics.evaluate("""grid => {
+                    const rect = el => el.getBoundingClientRect();
+                    const bar = rect(grid.parentElement);
+                    const box = rect(grid);
+                    const rule = rect(grid.querySelector('.usage-divider'));
+                    const [budget, context, cost, tokens] = grid.querySelectorAll('.usage-cell');
+                    const rtl = getComputedStyle(grid).direction === 'rtl';
+                    const [left, right] = (rtl ? [context, budget] : [budget, context]).map(rect);
+                    const a = rule.left - left.right, b = right.left - rule.right;
+                    const aligned = (x, y) => ['firstElementChild', 'lastElementChild'].every(k => {
+                        const edge = (k === 'firstElementChild') !== rtl ? 'left' : 'right';
+                        return Math.abs(rect(x[k])[edge] - rect(y[k])[edge]) <= 1;
+                    });
+                    return rule.width > 0 && rule.height >= left.height + rect(cost).height &&
+                        a > 0 && b > 0 && Math.abs(a - b) <= 1 &&
+                        aligned(budget, cost) && aligned(context, tokens) &&
+                        box.left >= bar.left - 1 && box.right <= bar.right + 1 &&
+                        grid.scrollWidth <= grid.clientWidth + 1 &&
+                        [...grid.parentElement.querySelectorAll('button')].every(btn => {
+                            const r = rect(btn);
+                            return !r.width || r.right <= box.left || r.left >= box.right ||
+                                r.bottom <= box.top || r.top >= box.bottom;
+                        });
+                }"""), (lang, width)
+                if width >= 1280:
+                    old = page.add_style_tag(content="""
+                        #capacity-bar > .session-metrics {
+                            flex: 0 0 332px; grid-template-columns: minmax(0,1.75fr) minmax(0,1fr);
+                        }
+                        #capacity-bar .usage-divider { display: none }
+                        #capacity-bar .usage-cell { display: flex; grid-column: auto }
+                        #capacity-bar .usage-cell :is(.capacity-stat, #capacity-status) {
+                            white-space: normal; overflow-wrap: anywhere;
+                        }
+                    """)
+                    assert not metrics.evaluate(one_line), "the old tracks must wrap a long figure"
+                    old.evaluate("el => el.remove()")
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
 def test_budget_failure_stays_out_of_the_other_metrics(harness: Harness, lang: str) -> None:
     """Exercise both sides of the container query, independent of sidebar width."""
     from playwright.sync_api import sync_playwright
@@ -536,7 +607,7 @@ def test_budget_failure_stays_out_of_the_other_metrics(harness: Harness, lang: s
                 # Force the original long value even after the normal error path moves it out.
                 budget.evaluate("(el, text) => el.textContent = text", reason)
                 assert page.evaluate(_METRICS_FIT), (lang, target)
-            bad = page.add_style_tag(content=".usage-cell > :last-child { flex: 0 0 2000px !important }")
+            bad = page.add_style_tag(content=".usage-cell > :last-child { position: relative; inset-inline-start: 2000px }")
             assert not page.evaluate(_METRICS_FIT)
             bad.evaluate("el => el.remove()")
             assert page.evaluate(_METRICS_FIT)

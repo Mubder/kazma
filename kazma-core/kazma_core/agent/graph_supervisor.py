@@ -1803,6 +1803,8 @@ async def supervisor_node(
     # before the interrupt would pop soft steers on the pre-pause pass and
     # then discard them. Draining after the gate guarantees a single drain
     # on the path that actually reaches the LLM.
+    from langgraph.errors import GraphBubbleUp
+
     try:
         from kazma_core.agent.steer import (
             drain_soft_steers,
@@ -1881,6 +1883,8 @@ async def supervisor_node(
         if _active_task_ledger is None:
             for _s in drain_soft_steers(_steer_tid):
                 messages.append({"role": "user", "content": soft_steer_note(_s["text"])})
+    except GraphBubbleUp:
+        raise  # LangGraph owns the pause and resumes this node.
     except Exception:
         _active_task_ledger = None
         logger.exception("[Supervisor] steer gate/drain failed")

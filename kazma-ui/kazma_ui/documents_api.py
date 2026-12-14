@@ -290,7 +290,11 @@ def create_documents_router() -> APIRouter:
             spool_dir = await asyncio.to_thread(svc.upload_spool_dir)
             fd, tmp_name = await asyncio.to_thread(tempfile.mkstemp, prefix="doc-upload-", dir=spool_dir)
             tmp_path = Path(tmp_name)
-            with os.fdopen(fd, "wb") as handle:
+            # Opened, written AND closed off the loop: the buffered writer's
+            # close() writes what it still holds (the last chunk under 8 KiB,
+            # or a whole small upload), so a `with` block closed it on the loop.
+            handle = await asyncio.to_thread(os.fdopen, fd, "wb")
+            try:
                 pending = bytearray()
                 async for chunk in request.stream():
                     if not chunk:
@@ -304,6 +308,8 @@ def create_documents_router() -> APIRouter:
                         pending.clear()
                 if pending:
                     await asyncio.to_thread(handle.write, bytes(pending))
+            finally:
+                await asyncio.to_thread(handle.close)
             if total == 0:
                 return JSONResponse(
                     status_code=400,

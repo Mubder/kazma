@@ -529,8 +529,6 @@ DROPPED_ELSEWHERE = {
     # its copy after a refused save. (The steer drain no longer saves a
     # copy: the store takes the inbox in one transaction, 2026-12.)
     "kazma-core/kazma_core/agent/graph_supervisor.py": 9,
-    # Parking and unparking a task, its effect-uncertain answer.
-    "kazma-core/kazma_core/agent/task_parking.py": 6,
     # A child run recorded on the record it waits on.
     "kazma-core/kazma_core/agent/child_run_tool.py": 1,
     # get_or_create: a record made here has no read to be stale against, and

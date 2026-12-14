@@ -64,8 +64,8 @@ R1 = "\n\n".join([
 ])
 #: A mostly Arabic reply quoting the English refusal the owner reported.
 R2 = "\n\n".join([
-    "تحققت كاظمة من قاعدة البيانات، ورفضت أدوات SQL فتح الملف لأنه أحد مخازن "
-    "كاظمة الخاصة. هذا نص الرفض كما ورد:\nتم.",
+    "تحققت كاظمه من قاعدة البيانات، ورفضت أدوات SQL فتح الملف لأنه أحد مخازن "
+    "كاظمه الخاصة. هذا نص الرفض كما ورد:\nتم.",
     "> Safety: Kazma control-plane store — not readable by file tools. cron.db is one of "
     "Kazma's own stores (scheduled tasks and reminders); file tools may not open it.\n"
     "> Read it with list_scheduled.",
@@ -82,7 +82,7 @@ EXPECT = sorted({
     "ملاحظة: يمكنك": "rtl",
     "First item": "ltr",
     "عنصر عربي ثاني": "rtl",
-    "تحققت كاظمة": "rtl",
+    "تحققت كاظمه": "rtl",
     "The tool": "ltr",
     "PDF الملف": "rtl",
     "عنصر عربي": "rtl",
