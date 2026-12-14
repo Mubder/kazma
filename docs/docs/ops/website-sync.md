@@ -52,7 +52,7 @@ git -C kazma pull
 git -C KazmaAI pull
 ```
 
-This repository is public: `https://github.com/Mubder/kazma`. If the website
+This repository is public: `https://github.com/KazmaAI/kazma`. If the website
 has an open metrics pull request (branch `chore/auto-refresh-metrics`), merge
 it first.
 
@@ -73,13 +73,13 @@ machine-readable output).
 | ADD | Create the page in both languages, with its sidebar entry |
 | UPDATE | Apply the source's changes (the plan prints the exact `git diff`) to the English page and to the Arabic page |
 | REMOVE | Delete both languages and the sidebar entry; add a `301` redirect in `public/_redirects` to the closest page |
-| SITE-ONLY | A page with no source here: remove it the same way, or ask for a source page first (an issue on `Mubder/kazma`) |
+| SITE-ONLY | A page with no source here: remove it the same way, or ask for a source page first (an issue on `KazmaAI/kazma`) |
 | ENGLISH DRIFT | The English page is built differently from its source (headings, code blocks, table rows, asides), or its code is not the source's code: it was not ported, or only in part. Port it in full |
 | ARABIC MISSING, ARABIC ORPHANS | Translate the missing page; remove the orphan, or give it its English page |
 | ARABIC DRIFT | The Arabic page is built differently from the English one (headings, code blocks, table rows, asides), or its code differs: it is a partial or old translation. Translate the English page again, in full, with the code copied exactly |
 | ARABIC UNTRANSLATED | Less than half the letters of the Arabic page's prose (code, inline code and link targets aside) are Arabic: it is the English page, copied, which no structure check can see (eight such pages on 2026-10-01). Translate it. `--mark-synced` refuses the page until then |
 | SIDEBAR MISSING, SIDEBAR DEAD | Add the entry (English label and Arabic translation); remove the dead one |
-| LINKS | Point it at `/docs/<page>/` for a published page, or at `https://github.com/Mubder/kazma/blob/main/<path>` for anything else |
+| LINKS | Point it at `/docs/<page>/` for a published page, or at `https://github.com/KazmaAI/kazma/blob/main/<path>` for anything else |
 | CLAIMS | `docs/FEATURES.md` changed: re-read it, then every claim location in the table above (step 5) |
 | NEWS | New CHANGELOG entries: `recent-features` is a synced page; update anything the home page announces |
 
@@ -200,8 +200,8 @@ that reads `Read AGENTS.md first.`), so any agent opening it finds this page:
 # Working on kazma.ai
 
 Everything this site says about Kazma comes from the framework repository,
-https://github.com/Mubder/kazma. Before changing any docs page, claim or
-number, follow https://github.com/Mubder/kazma/blob/main/docs/docs/ops/website-sync.md
+https://github.com/KazmaAI/kazma. Before changing any docs page, claim or
+number, follow https://github.com/KazmaAI/kazma/blob/main/docs/docs/ops/website-sync.md
 
 Short version: pull both repositories, then run
     python ../kazma/scripts/website_sync_plan.py --site .

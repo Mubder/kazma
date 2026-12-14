@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, labeled, unlabeled]
+  # Test the combined commit with the full plan, like every non-PR event.
+  merge_group:
+    types: [checks_requested]
   schedule:
     - cron: "17 1 * * *"
 

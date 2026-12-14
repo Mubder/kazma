@@ -331,7 +331,7 @@ with five-minute freshness and account scope. Zero means an observed zero;
 unavailable/stale balances and per-request charges are not converted to zero.
 Request allowances are not financial spending caps. Origin scheduling persists
 through the shared settings store. See the
-[implementation report](https://github.com/Mubder/kazma/blob/main/docs/audits/WEB_ACQUISITION_IMPLEMENTATION_2026-10-10.md)
+[implementation report](https://github.com/KazmaAI/kazma/blob/main/docs/audits/WEB_ACQUISITION_IMPLEMENTATION_2026-10-10.md)
 for measured qualification, retained failed attempts and platform limits.
 
 | Layer | File | Purpose |

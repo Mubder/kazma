@@ -548,5 +548,5 @@ class VulnerabilityDisclosure:
 ## References
 
 - Disclosure policy: {self.SECURITY_TXT_URL}
-- SECURITY.md: https://github.com/Mubder/kazma/blob/main/SECURITY.md
+- SECURITY.md: https://github.com/KazmaAI/kazma/blob/main/SECURITY.md
 """

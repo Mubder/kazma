@@ -50,7 +50,9 @@ def checkout(tmp_path, monkeypatch):
     (clone / "kazma.yaml").write_text("agent:\n  language: ar\n", encoding="utf-8")  # the owner's edit
 
     monkeypatch.setattr(update, "_find_git_root", lambda: clone)
-    monkeypatch.setattr(update, "_origin_is_trusted", lambda cwd: (True, "github.com/mubder/kazma"))
+    # This throwaway checkout has no launchers in the host Python environment.
+    monkeypatch.setattr(update, "_launchers_in_use", lambda: [])
+    monkeypatch.setattr(update, "_origin_is_trusted", lambda cwd: (True, "github.com/kazmaai/kazma"))
     monkeypatch.setattr(update, "_preflight_git", lambda cwd, **kw: (True, "main"))
     for name in ("_write_update_state", "_clear_update_state"):
         monkeypatch.setattr(update, name, lambda *a, **k: None)

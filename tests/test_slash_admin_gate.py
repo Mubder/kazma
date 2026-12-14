@@ -33,8 +33,8 @@ def test_only_admins_change_kazma_for_everyone():
         "/skill install shadcn/improve",
         "/skill uninstall improve",
         "/ide repo switch ws-123",
-        "/ide repo clone Mubder/kazma",
-        "/ide repo Mubder/kazma",
+        "/ide repo clone KazmaAI/kazma",
+        "/ide repo KazmaAI/kazma",
         "/swarm config group -1001234",
         "/swarm config clear",
         # The install's default model (providers stage 3); a chat's own

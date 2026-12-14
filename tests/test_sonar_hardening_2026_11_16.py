@@ -160,8 +160,8 @@ def test_the_gate_covers_every_character_bandit_flags():
 
 
 @pytest.mark.parametrize("url, expected", [
-    ("git@github.com:Mubder/kazma.git", ("Mubder", "kazma")),
-    ("https://github.com/Mubder/kazma", ("Mubder", "kazma")),
+    ("git@github.com:KazmaAI/kazma.git", ("KazmaAI", "kazma")),
+    ("https://github.com/KazmaAI/kazma", ("KazmaAI", "kazma")),
     ("https://github.com/../users", None),
     ("https://github.com/-bad/repo", None),
     ("https://github.com/a--b/repo", None),

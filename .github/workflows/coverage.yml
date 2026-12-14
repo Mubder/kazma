@@ -1,4 +1,4 @@
-# Test coverage, published to Codecov (app.codecov.io/gh/Mubder/kazma).
+# Test coverage, published to Codecov (app.codecov.io/gh/KazmaAI/kazma).
 #
 # Each job runs one of CI's suites again under coverage.py, and uploads it to
 # Codecov under its own flag, which Codecov merges into one report: the unit

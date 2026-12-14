@@ -226,7 +226,7 @@ All confirmed in code; anchors are where the invariant lives:
 22. `docs/DOCS_CONSOLIDATION_PLAN.md` moved to `docs/plans/done/` (3 stale
     references incl. AGENTS.md); `archive/` links point at a nonexistent dir;
     Docusaurus config + intro point at the wrong GitHub org (`kazma-ai/kazma` vs
-    `Mubder/kazma`).
+    `KazmaAI/kazma`).
 
 ---
 

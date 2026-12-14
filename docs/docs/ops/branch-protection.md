@@ -7,17 +7,19 @@ description: How main is protected, which checks it requires, and why no bot wri
 
 # Protecting `main`
 
-**State since 2026-09-27:** `main` is protected by the ruleset
-`KazmaLatestRule` (section 2): every check in section 1 must pass (21
-since 2026-10-15; the recovery drills check, added to CI on 2026-11-02,
-joins the ruleset when the owner adds it), force pushes and deletion are blocked, and the repository
-admin may bypass. Only the
-owner (and the agent working with the owner's credentials) pushes to `main`;
-no workflow writes to it (section 3). Before that day `main` had no protection
-at all.
+The merge queue is on for `main`. The `KazmaLatestRule` ruleset blocks
+force pushes and deletion. Only the owner changes the ruleset.
 
-Protection is a repository setting, and only the owner changes it. This page
-records what was set, and what has to stay in step with it.
+## How to merge
+
+Open a pull request against `main`. Once its required checks and reviews
+pass, choose **Merge when ready** and confirm to enqueue it. GitHub tests
+the proposed merge with the latest base and any earlier queued changes.
+If the checks pass, GitHub merges it automatically. If the queue removes
+the PR, inspect the failed checks, fix the cause and enqueue it again.
+
+Each `merge_group` request runs the full suite. A single PR's changed files
+cannot account for interactions with earlier entries in the queue.
 
 ## 1. The checks to require
 
@@ -55,19 +57,15 @@ checks for `.github/workflows/ci.yml`:
 | `Runtime hardening (windows-latest, Python 3.13)` | the same Windows acceptance set on Python 3.13 |
 | `Runtime hardening (windows-latest, Python 3.14)` | the same Windows acceptance set on Python 3.14 |
 
-The ruleset requires the other 21. The recovery drills check was added to CI
-on 2026-11-02 (roadmap theme 2) and joins the ruleset when the owner adds it
-(section 2). The nine recovery and compatibility checks were
-added to CI on 2026-10-05, then to the ruleset. The document worker check was
-the last one added to the ruleset, on 2026-10-15, with the owner's approval
-(`gh api -X PUT`, section 2). Only that approval changed the setting; this
-page itself does not. Matrix templates are expanded here: a literal `${{ matrix.os }}`
+Use the GitHub Actions source for each name.
+
+Matrix templates are expanded here: a literal `${{ matrix.os }}`
 is not a check name GitHub will report. The shards (`Tests, shard 1`,
 `Playwright, shard 1`, ...) and `README metrics` are not required themselves:
 their number may change, and the two aggregate checks above fail when any of
 them failed, was cancelled or was skipped (`tests/test_ci_shards.py`).
 
-### Pull requests and main
+### Pull requests, the queue and main
 
 Preview the PR plan with `python scripts/prepush.py --list`. CI includes every
 nearby test, even those beyond the local time budget, plus source and register
@@ -86,39 +84,17 @@ jobs and run link and closes it on recovery.
 
 ## 2. The ruleset
 
-**Settings → Rules → Rulesets → New branch ruleset**
+In **Settings → Rules → Rulesets**, select `KazmaLatestRule`. Check that
+enforcement is active, the target includes `main`, and **Require merge queue**,
+**Restrict deletions**, **Block force pushes** and **Require status checks
+to pass** are enabled. Compare the required names with section 1.
 
-- **Enforcement:** Active. **Target:** the default branch (`main`).
-- **Bypass list:** *Repository admin*. This keeps the owner's direct pushes —
-  the way this repository works (AGENTS.md, and the agent pushes with the
-  owner's credentials) — while everyone else must pass the checks.
-- **Rules:** Restrict deletions; Block force pushes; Require status checks
-  to pass, with the check NAMES in the table above, each added with
-  the GitHub Actions source. Leave "require branches to be up to date" off:
-  with direct pushes it would force a rebase-and-wait on every push for no
-  extra safety (the checks run on the pushed commit itself).
-
-The table is kept equal to CI's job names by a test
-(`tests/test_branch_protection_runbook.py`). That file is not a check: a
-required check must be a job name GitHub reports, or it never passes. On
-2026-09-27 the ruleset was first saved with that file name as its only
-required check, and targeting no branch.
-
-**As enabled (2026-09-27):** ruleset `KazmaLatestRule`, Active, targets
-`~DEFAULT_BRANCH` and `refs/heads/main`, bypass Repository admin (always),
-rules: restrict deletions, block force pushes, the eleven checks. The same
-settings as JSON, applied with
-`gh api -X PUT repos/Mubder/kazma/rulesets/<id> --input ruleset.json`:
-`name`, `target: branch`, `enforcement: active`, `conditions.ref_name.include`,
-`bypass_actors: [{actor_id: 5, actor_type: RepositoryRole, bypass_mode:
-always}]`, and `rules`: `deletion`, `non_fast_forward`,
-`required_status_checks` with each check as
-`{context: <name>, integration_id: 15368}` (15368 is the GitHub Actions app,
-so only a real CI run can satisfy a check).
-
-Verify afterwards: `gh api repos/Mubder/kazma/rulesets` lists the ruleset,
-and a push from an account without the bypass is rejected with
-"required status checks".
+Use `gh api repos/KazmaAI/kazma/rulesets` to find the ruleset ID. To review
+the active settings in `ruleset.json`, set `ID` to that number and run
+`gh api repos/KazmaAI/kazma/rulesets/$ID > ruleset.json`. Check that
+`merge_queue` is present and that each required check uses the GitHub Actions
+app (integration ID 15368). Confirm that a queued PR starts CI on its merge
+group and reports every check before the queue merges it.
 
 ## 3. Repository refreshes go through a pull request
 
@@ -129,7 +105,7 @@ the collection receipt, README and pending changelog entries on main
 
 When the check reports stale files, run `python scripts/refresh_repository.py`
 on a fresh branch from main. Open one PR with all the changes and wait for
-the required checks. The README metrics job checks live collection and the
+the required checks, then enqueue it. The README metrics job checks live collection and the
 published snapshot on every PR. It accepts direct changelog changes only
 when they reproduce the compiler output with its fragment deletions or the
 release script's version entry. The workflow never pushes to main.
@@ -139,5 +115,3 @@ release script's version entry. The workflow never pushes to main.
 - The check table above is held equal to CI's job names by
   `tests/test_branch_protection_runbook.py`. A job added to CI must be added
   to the ruleset too, or protection does not require it.
-- AGENTS.md §31 and `docs/KNOWN_GAPS.md` record the protection (updated
-  2026-09-27).

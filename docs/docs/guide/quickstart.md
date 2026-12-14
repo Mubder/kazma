@@ -31,7 +31,7 @@ Choose one path. All of them produce the same console scripts: `kazma`, `kazma-t
 
 ### Windows installer (no git, no terminal) {#windows-installer}
 
-From the release after 0.21.2 on, each [release](https://github.com/Mubder/kazma/releases)
+From the release after 0.21.2 on, each [release](https://github.com/KazmaAI/kazma/releases)
 carries `kazma-<version>-windows-setup.exe`. Run it, pick **Express** or
 **Full**, and it does the rest: it lays down that release's files in
 `%LOCALAPPDATA%\Programs\Kazma` and runs the same `setup.cmd` Path A runs, in
@@ -51,7 +51,7 @@ is `kazma update`, from the next release's signed source archive
 ### Path A — Bootstrap script (recommended)
 
 ```bash
-git clone https://github.com/Mubder/kazma.git
+git clone https://github.com/KazmaAI/kazma.git
 cd kazma
 ```
 
@@ -238,7 +238,7 @@ the list itself and carries on. Postgres as a service on its own is
 ### Path B — Editable install (manual)
 
 ```bash
-git clone https://github.com/Mubder/kazma.git kazma
+git clone https://github.com/KazmaAI/kazma.git kazma
 cd kazma
 python -m venv .venv
 ```

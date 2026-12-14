@@ -129,7 +129,7 @@ database host, so every boot warns when Kazma signs in as one
 setup's `POSTGRES_USER` is the server's first superuser, which is how most
 installs end up that way.
 
-[`deploy/postgres/kazma_app_role.sql`](https://github.com/Mubder/kazma/blob/main/deploy/postgres/kazma_app_role.sql)
+[`deploy/postgres/kazma_app_role.sql`](https://github.com/KazmaAI/kazma/blob/main/deploy/postgres/kazma_app_role.sql)
 makes the role `kazma_app` (no superuser, may not create roles, may create
 databases for the weekly restore rehearsal's scratch copy) and gives it the
 database, its schema and every table, sequence and function. It runs in one
@@ -152,7 +152,7 @@ whether every table holds its rule, and on one more line, in English and
 Arabic, whether the running Kazma armed it (read from the record that Kazma
 keeps, never from the database); `python scripts/row_security.py check`
 lists any difference. To take the lock out for good, run
-[`deploy/postgres/kazma_space_role_remove.sql`](https://github.com/Mubder/kazma/blob/main/deploy/postgres/kazma_space_role_remove.sql)
+[`deploy/postgres/kazma_space_role_remove.sql`](https://github.com/KazmaAI/kazma/blob/main/deploy/postgres/kazma_space_role_remove.sql)
 as the superuser: Kazma signs in as the tables' owner, which the policies
 never held back, so nothing it reads or writes changes. Every restore now
 also makes the function the policies call (`kazma_space_id`), with Spaces on
@@ -163,7 +163,7 @@ tables with the same table Kazma makes in a scratch database of its own.
 pgvector is not a trusted extension: only a superuser can make it, and
 `kazma_app` is not one. On a server whose Kazma keeps memory's vectors in
 pgvector, run
-[`deploy/postgres/kazma_vector_template.sql`](https://github.com/Mubder/kazma/blob/main/deploy/postgres/kazma_vector_template.sql)
+[`deploy/postgres/kazma_vector_template.sql`](https://github.com/KazmaAI/kazma/blob/main/deploy/postgres/kazma_vector_template.sql)
 once as the superuser (again after a pgvector upgrade). It makes the
 template `kazma_vector_template`: `template0` and pgvector, no one may
 connect to it. Kazma copies it for the comparison and refuses a copy that

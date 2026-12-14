@@ -23,7 +23,7 @@ as equals, and its Arabic name is **كاظمه**.
 This page puts the whole product on one page. It is for a person deciding
 whether Kazma is for them, and for an agent that needs to describe Kazma
 correctly. Every capability here is in
-[What Kazma does — a plain list](https://github.com/Mubder/kazma/blob/main/docs/FEATURES.md)
+[What Kazma does — a plain list](https://github.com/KazmaAI/kazma/blob/main/docs/FEATURES.md)
 with its status, and that list is checked against the code. Where this page
 and that list differ, the list is right.
 
@@ -38,7 +38,7 @@ and that list differ, the list is right.
 | Which languages? | English and Arabic interfaces, with a full right-to-left layout. Memory, documents and scanned-page reading work in both languages |
 | Where does it keep data? | In SQLite with no setup, or in Postgres for settings, chats, tasks and checkpoints |
 | What does it run on? | Windows, Linux, macOS and WSL, with Python 3.11 to 3.14 |
-| License and source | MIT, at https://github.com/Mubder/kazma |
+| License and source | MIT, at https://github.com/KazmaAI/kazma |
 
 ## Why Kazma
 
@@ -218,7 +218,7 @@ quiet, then stops Kazma, installs the update and starts it again.
 - **A platform for many separate customers.** It is built for one trusted
   operator. Several users on one install is Partial: memory and chats are kept
   apart, but that is not audited end to end
-  ([Who Kazma is for](https://github.com/Mubder/kazma/blob/main/docs/THREAT_MODEL.md#who-kazma-is-for-one-operator-per-install-and-the-people-they-let-in)).
+  ([Who Kazma is for](https://github.com/KazmaAI/kazma/blob/main/docs/THREAT_MODEL.md#who-kazma-is-for-one-operator-per-install-and-the-people-they-let-in)).
 - **A sandbox for what you approve.** Approving a shell command gives it your
   machine's power. To run the agent's code in an isolated container, opt in to
   Docker or E2B.
@@ -226,12 +226,12 @@ quiet, then stops Kazma, installs the update and starts it again.
   results, documents and recalled memory as untrusted data. On the public
   AgentDojo benchmark that clearly beats no defense, but it cannot be told
   apart from a four-character delimiter
-  ([the numbers](https://github.com/Mubder/kazma/blob/main/docs/INJECTION.md)).
+  ([the numbers](https://github.com/KazmaAI/kazma/blob/main/docs/INJECTION.md)).
 - **A dialect language model.** The answers come from the model you choose.
   Kazma's Arabic is its interface, memory, documents and typography.
 - **Finished everywhere.** Some features are Partial or Opt-in, and the open
   weaknesses are published with dates in
-  [Known gaps](https://github.com/Mubder/kazma/blob/main/docs/KNOWN_GAPS.md).
+  [Known gaps](https://github.com/KazmaAI/kazma/blob/main/docs/KNOWN_GAPS.md).
 
 ## For agents describing Kazma
 
@@ -252,9 +252,9 @@ quiet, then stops Kazma, installs the update and starts it again.
 - **Numbers** such as test counts and lines of code change daily. Take them
   from the repository's metrics, not from memory.
 - **Where the truth is**, in order:
-  [What Kazma does](https://github.com/Mubder/kazma/blob/main/docs/FEATURES.md)
+  [What Kazma does](https://github.com/KazmaAI/kazma/blob/main/docs/FEATURES.md)
   for features and statuses, then
-  [Known gaps](https://github.com/Mubder/kazma/blob/main/docs/KNOWN_GAPS.md),
+  [Known gaps](https://github.com/KazmaAI/kazma/blob/main/docs/KNOWN_GAPS.md),
   then the documentation at https://kazma.ai/docs/.
 
 ## Next steps

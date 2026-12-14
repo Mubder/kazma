@@ -40,7 +40,7 @@ from pathlib import Path
 DISTRO = "kazma-linux-drill"
 IMAGES = "https://cloud-images.ubuntu.com/wsl/releases/24.04/current/"
 ROOTFS = "ubuntu-noble-wsl-amd64-24.04lts.rootfs.tar.gz"
-REPO = "https://github.com/Mubder/kazma.git"
+REPO = "https://github.com/KazmaAI/kazma.git"
 PORT = 9393
 WITHOUT = ("meaning_search", "neural_ocr", "docker", "private_search", "graph_neo4j")
 

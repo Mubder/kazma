@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Alerts | 161 open on `Mubder/kazma` on 2026-12-06 (created 2026-11-18 to 2026-12-06), all CodeQL: 140 clear-text logging, 8 path injection, 4 stack-trace exposure, 5 URL substring checks (2 JavaScript), 2 clear-text storage, 1 weak hashing, 1 bad tag filter |
+| Alerts | 161 open on `KazmaAI/kazma` on 2026-12-06 (created 2026-11-18 to 2026-12-06), all CodeQL: 140 clear-text logging, 8 path injection, 4 stack-trace exposure, 5 URL substring checks (2 JavaScript), 2 clear-text storage, 1 weak hashing, 1 bad tag filter |
 | Analysis read | CodeQL 2.27.6, Python analysis `2325890826` of `main` at `1be2000e1` and JavaScript analysis `2326012159` at `e1032db00`, with their code flows (SARIF) |
 | Rules | AGENTS.md sections 66 (code scanning), 26 D and F (masking, answers), 32, 67, 69 |
 | Tests | `tests/test_codeql_triage_2026_12_06.py`, `tests/test_codeql_triage_2026_11_26.py` (widened), `tests/test_token_shapes_masked.py` |

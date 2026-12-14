@@ -15,6 +15,8 @@ from pathlib import Path
 
 import yaml
 
+from scripts import prepush
+
 REPO = Path(__file__).resolve().parents[1]
 CI = REPO / ".github" / "workflows" / "ci.yml"
 RUNBOOK = REPO / "docs" / "docs" / "ops" / "branch-protection.md"
@@ -56,6 +58,31 @@ def runbook_check_names(runbook_text: str) -> set[str]:
     return set(re.findall(r"^\| `([^`]+)` \|", section, re.M))
 
 
+def plan_selector(condition: str) -> str | None:
+    match = re.fullmatch(r"fromJSON\(needs\.plan\.outputs\.selection\)\.jobs\['([\w-]+)'\]", condition)
+    return match[1] if match else None
+
+
+def skipped_in_merge_group(jobs: dict) -> set[str]:
+    """Accept only unconditional jobs and selectors enabled by the full plan.
+
+    Include dependencies too. A skipped plan or shard breaks its aggregate.
+    """
+    enabled = prepush.full_plan("merge_group")["jobs"]
+    return {
+        key for key, job in jobs.items()
+        if "if" in job and job["if"] != "always()"
+        and (job.get("needs") != ["plan"] or not enabled.get(plan_selector(str(job["if"]))))
+    }
+
+
+def test_merge_group_reports_every_required_check():
+    jobs = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]
+    assert skipped_in_merge_group(jobs) == set()
+    jobs["compile-check"]["if"] = "github.event_name != 'merge_group'"
+    assert skipped_in_merge_group(jobs) == {"compile-check"}
+
+
 def test_the_runbook_lists_exactly_the_ci_checks():
     ci = ci_check_names(CI.read_text(encoding="utf-8"))
     runbook = runbook_check_names(RUNBOOK.read_text(encoding="utf-8"))
@@ -90,8 +117,6 @@ def test_only_a_job_whose_result_an_aggregate_reads_is_left_out():
 def test_required_names_survive_selected_and_full_runs():
     # Job if is evaluated before matrix expansion. Every conditional protected
     # job must have a literal name even when Actions skips it without a runner.
-    from scripts import prepush
-
     source = CI.read_text(encoding="utf-8")
     jobs = yaml.safe_load(source)["jobs"]
     required = runbook_check_names(RUNBOOK.read_text(encoding="utf-8"))
@@ -105,9 +130,8 @@ def test_required_names_survive_selected_and_full_runs():
             name = job["name"]
             condition = job.get("if", "")
             if condition and condition != "always()":
-                match = re.fullmatch(r"fromJSON\(needs\.plan\.outputs\.selection\)\.jobs\['([\w-]+)'\]", condition)
-                assert match and job["needs"] == ["plan"]
-                group = match[1]
+                group = plan_selector(condition)
+                assert group and job["needs"] == ["plan"]
                 assert key == group or key.startswith(group + "-")
                 assert flags[group] is full
                 assert job["steps"] == jobs[group]["steps"]

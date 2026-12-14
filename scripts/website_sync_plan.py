@@ -40,7 +40,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = "docs/website-pages.json"
-GITHUB_REPO_URL = "https://github.com/Mubder/kazma/"
+GITHUB_REPO_URL = "https://github.com/KazmaAI/kazma/"
 RECORD_SCHEMA = 1
 
 _LINK = re.compile(r"\]\(([^)\s]+)")
@@ -419,7 +419,7 @@ def _link_problem(
         if url.startswith(prefix):
             path = url[len(prefix) :].rstrip("/")
             if path and not path_exists(framework, path):
-                return "no such path in Mubder/kazma"
+                return "no such path in KazmaAI/kazma"
             return None
     if not url.startswith(("http://", "https://", "mailto:", "/")) and re.search(r"\.mdx?$", url):
         return "a link left in the source's form: point it at /docs/<page>/ or the GitHub file"

@@ -226,7 +226,7 @@ targets on every OCR case of the corpus; an independent review closed on
 2026-10-15 with one finding fixed; and a 48-hour soak passed on 2026-10-19 on
 the `process` profile with SQLite stores. See
 [Document Intelligence](document-intelligence) and the
-[hardening tracker](https://github.com/Mubder/kazma/blob/main/docs/plans/DOCUMENTS_INDUSTRIAL_HARDENING_GOAL.md).
+[hardening tracker](https://github.com/KazmaAI/kazma/blob/main/docs/plans/DOCUMENTS_INDUSTRIAL_HARDENING_GOAL.md).
 
 **New in 2026-10-10 through 2026-10-12 — local-first research with visible outcomes.**
 Page acquisition defaults to local HTTP/extraction and optional local Chromium.
@@ -252,7 +252,7 @@ with the required host controls; Windows strict rendering refuses launch, and
 Windows compatibility endurance remains unqualified. Local HTTP remains
 available. See [Web research](web-research#progress-and-result-alerts),
 [Configuration](configuration#research-and-crawler-alerts) and
-[Known gaps](https://github.com/Mubder/kazma/blob/main/docs/KNOWN_GAPS.md).
+[Known gaps](https://github.com/KazmaAI/kazma/blob/main/docs/KNOWN_GAPS.md).
 
 **New in 2026-10-10 — final answers stay final across chat apps.** Telegram,
 Discord and Slack deliver the shared graph's answer without adding a greeting
@@ -280,7 +280,7 @@ held, and a swarm worker cannot automatically replay after a recorded mutation.
 The IDE protects unsent drafts, workspace changes and Git operations. Docker
 execution under the Windows service uses the configured workspace correctly.
 See [Native chat commands](../ops/native-slash-commands),
-[IDE](../products/ide) and [Known gaps](https://github.com/Mubder/kazma/blob/main/docs/KNOWN_GAPS.md) for setup and limits.
+[IDE](../products/ide) and [Known gaps](https://github.com/KazmaAI/kazma/blob/main/docs/KNOWN_GAPS.md) for setup and limits.
 
 **New in 2026-10-05 — X subject and reply-language controls.** Start with a
 target and Support/Against; Advanced preserves scope, matching and permissions.
@@ -306,7 +306,7 @@ and English holdout accuracy. Synthetic examples do not establish accuracy
 or grant automatic-publishing qualification. The default agent prompt now
 separates source facts from inferences; missing readiness or approval details
 remain unknown. This improves grounding, but does not certify accuracy.
-See the [operator evaluation workflow](https://github.com/Mubder/kazma/blob/main/docs/DURABLE_SETTINGS_AND_LIVE_EVAL.md)
+See the [operator evaluation workflow](https://github.com/KazmaAI/kazma/blob/main/docs/DURABLE_SETTINGS_AND_LIVE_EVAL.md)
 and [X Studio dataset collection](x-evaluation-dataset).
 
 **New in 2026-09-30 — a database outage is not a restart.** When the
@@ -397,7 +397,7 @@ AgentDojo — the fence scores 10.4% attack success vs 18.1% undefended, and
 statistically ties the literature's 4-character delimiter; a fencing failure
 now fails **closed**, and the `"Error:"` prefix bypass is gone
 ([Security](./security-and-safety#10-the-prompt-fence--what-it-stops-measured),
-[the full numbers](https://github.com/Mubder/kazma/blob/main/docs/INJECTION.md)).
+[the full numbers](https://github.com/KazmaAI/kazma/blob/main/docs/INJECTION.md)).
 **Backups prove themselves**: the restore drill runs **daily** (5 min after
 boot, every 24 h from last *completed* run) and a weekly deep tier reads the
 bytes back — Postgres data sections streamed through `pg_restore`, `restic
@@ -421,11 +421,11 @@ asks for one provider key + model). `file_apply_patch_set` is one HITL card
 **New in 2026-09-01/02:** Turn Delivery V2 (journal + `close_turn`; the chat
 bubble **projects**). HITL Gate Registry (`hitl_gates.db` — one card, one
 row, 409 on a second Approve). Industrial audit waves 0–8 shipped
-([exec](https://github.com/Mubder/kazma/blob/main/docs/audits/AUDIT_DEEP_2026-09-01_EXEC.md)).
+([exec](https://github.com/KazmaAI/kazma/blob/main/docs/audits/AUDIT_DEEP_2026-09-01_EXEC.md)).
 SSRF pin-IP on direct scraping. Context integrity (scratchpad merge, stored
 proposals, trim summary net, `shift_explicit` vs inferred). FanOut HITL is
 **tri-state**. Reload: `kazma_guard.py --reload`. Guard 503 cause-quality is
-[deferred](https://github.com/Mubder/kazma/blob/main/docs/plans/GUARD_OPS_ALERTING_CAUSE_QUALITY.md).
+[deferred](https://github.com/KazmaAI/kazma/blob/main/docs/plans/GUARD_OPS_ALERTING_CAUSE_QUALITY.md).
 
 **New in 2026-08-31:** [X Studio](./x-publisher) (`/x`) is the compose and
 plan surface (Post now, Schedule, reschedule, threads, delete, saved
@@ -473,10 +473,10 @@ tools, Activity and Settings. The IDE starts under Agents & tools.
 | Area | What you get | Where |
 |------|--------------|-------|
 | **Providers control plane (2026-09-13)** | `/settings` providers page is master-detail: state pills, declared capability badges, wire facts, and **two real checks** (`GET /models` + a real completion — `reachable` ≠ `chat_ok`, latency + served model). One `/api/providers/*` surface; the duplicate `/api/settings/providers/*` is deleted. Key resolution goes through `ModelRegistry.resolve_provider_credentials` — the same path a real message uses. | [Web UI](../products/web-ui); [API & extension points](./api-and-extension-points) |
-| **Prompt fence, measured (2026-09-11/13)** | AgentDojo, 996 runs × 4: fence 10.4% attack success vs 18.1% undefended (p < 0.001); ties the 4-character spotlighting delimiter (p = 0.39). `"Error:"` prefix bypass removed — trust comes from the caller's `is_error` flag, never the content; fencing failure returns a placeholder, fail-closed. MCP tool names still classify, and a safe-looking name does not skip approval — allowlist the tool or approve the call. `KAZMA_PRODUCTION=1` does not allow the name. | [Security §10](./security-and-safety); [INJECTION.md](https://github.com/Mubder/kazma/blob/main/docs/INJECTION.md); [THREAT_MODEL.md](https://github.com/Mubder/kazma/blob/main/docs/THREAT_MODEL.md) |
-| **Self-proving backups (2026-09-13/14)** | Restore drill **daily** (24 h from last completed run) + weekly deep tier: Postgres data streamed through `pg_restore --file=-`, `restic check --read-data-subset=5%`, offsite HEAD read-back (a short upload and a complete one look identical from the sender). Manifest marks `proven_in_production=False` until a live drill result exists. The busiest database no longer misses the backup; a backup that cannot write offsite refuses to report success. | [Disaster recovery](../ops/disaster-recovery); [KNOWN_GAPS.md](https://github.com/Mubder/kazma/blob/main/docs/KNOWN_GAPS.md) |
+| **Prompt fence, measured (2026-09-11/13)** | AgentDojo, 996 runs × 4: fence 10.4% attack success vs 18.1% undefended (p < 0.001); ties the 4-character spotlighting delimiter (p = 0.39). `"Error:"` prefix bypass removed — trust comes from the caller's `is_error` flag, never the content; fencing failure returns a placeholder, fail-closed. MCP tool names still classify, and a safe-looking name does not skip approval — allowlist the tool or approve the call. `KAZMA_PRODUCTION=1` does not allow the name. | [Security §10](./security-and-safety); [INJECTION.md](https://github.com/KazmaAI/kazma/blob/main/docs/INJECTION.md); [THREAT_MODEL.md](https://github.com/KazmaAI/kazma/blob/main/docs/THREAT_MODEL.md) |
+| **Self-proving backups (2026-09-13/14)** | Restore drill **daily** (24 h from last completed run) + weekly deep tier: Postgres data streamed through `pg_restore --file=-`, `restic check --read-data-subset=5%`, offsite HEAD read-back (a short upload and a complete one look identical from the sender). Manifest marks `proven_in_production=False` until a live drill result exists. The busiest database no longer misses the backup; a backup that cannot write offsite refuses to report success. | [Disaster recovery](../ops/disaster-recovery); [KNOWN_GAPS.md](https://github.com/KazmaAI/kazma/blob/main/docs/KNOWN_GAPS.md) |
 | **`kazma mcp` (2026-09-11)** | Whole tool registry as an MCP server for any client; `tools/call` rides `LocalToolRegistry.execute()` — commitment auth, PreToolUse hooks, HITL bus. No approval path → danger tools withheld (fail-closed). `KAZMA_MCP_TOOLS` narrows; tiers map to `destructiveHint`/`readOnlyHint`. | [CLI §2.8](./cli-reference#28-kazma-mcp); `docs/MCP_SERVER.md` |
-| **Verifiable releases (2026-09-11)** | Wheel + sdist with Sigstore keyless signatures, SLSA build provenance (`gh attestation verify`), CycloneDX 1.6 SBOM from `--frozen uv.lock`, signed `SHA256SUMS`. | [SUPPLY_CHAIN.md](https://github.com/Mubder/kazma/blob/main/docs/SUPPLY_CHAIN.md) |
+| **Verifiable releases (2026-09-11)** | Wheel + sdist with Sigstore keyless signatures, SLSA build provenance (`gh attestation verify`), CycloneDX 1.6 SBOM from `--frozen uv.lock`, signed `SHA256SUMS`. | [SUPPLY_CHAIN.md](https://github.com/KazmaAI/kazma/blob/main/docs/SUPPLY_CHAIN.md) |
 | **OTel GenAI spans (2026-09-12)** | Standard GenAI semantic-convention spans for every LLM call and tool execution — appears in an existing OTel collector with no Kazma exporter. Opt-in via `OTEL_EXPORTER_OTLP_ENDPOINT`; installs its exporter; never replaces a provider you configured. | [OpenTelemetry (ops)](../ops/opentelemetry) |
 | **Config integrity fixes (2026-09-14)** | An empty write can no longer erase a stored secret (the guard's veto is honoured at every layer, the sqlite branch rolls back first). `atomic_update` holds an `RLock` — a swarm approval can no longer deadlock the whole process. Config writes with a dead SQLite settings DB warn about the live Postgres shadow. Vault detects divergent duplicate keys. | CHANGELOG 2026-09-12/14 |
 | **Hands 0.11 (2026-09-10)** | Chat is home. `file_apply_patch_set` (one HITL card, `-/+` hunks, optional pytest verify). Supervisor re-hops on `TESTS FAILED` (cap 3). ACP diffs + `session/cancel`. Docker jail `force`. | [IDE](../products/ide); [CLI](./cli-reference); `examples/hands-demo/` |
@@ -487,9 +487,9 @@ tools, Activity and Settings. The IDE starts under Agents & tools.
 | **X Studio (2026-08-31)** | First-class `/x` composer + X-only planner. Post now / Schedule / reschedule / thread hops / delete. Saved drafts stamp `proposal_id` (stored text wins). Chat `x_post` stays always-HITL. **All clocks** → `/scheduled` (mixed cron + X). | [X publisher](./x-publisher); sidebar → X Studio |
 | **Brand type + mark (2026-08-31)** | IBM Plex Sans / IBM Plex Sans Arabic across UI, docs, and generated documents (Amiri naskh fallback). Letterhead K is logo, favicon, avatar. PPTX/XLSX no longer hard-code Calibri. | [Arabic & cultural](./arabic-cultural-features); [Document rendering](./document-rendering) |
 | **Guard reload + stall fixes (2026-08-31)** | `--reload` stops the recorded child and port holder, skips crash backoff, waits the boot budget, kicks `KazmaAgent` only if the watcher is dead. `file_search` off the event loop. File-tool results capped at 32k. Plan-only hops stay out of the chat transcript. | `python scripts/service/kazma_guard.py --reload`; [Deployment](./deployment) |
-| **Chat as the product (2026-08-26)** | `/` is immersive (no Chat/Home/Chat header). Composer: attach + input + send; Long/YOLO/cost live under **⋯**. Sidebar stays the grouped Work / Activity / Settings list (More was reverted — it never collapsed). | [GOAL](https://github.com/Mubder/kazma/blob/main/docs/plans/CHAT_AS_PRODUCT_UI_GOAL.md); restart after pull |
+| **Chat as the product (2026-08-26)** | `/` is immersive (no Chat/Home/Chat header). Composer: attach + input + send; Long/YOLO/cost live under **⋯**. Sidebar stays the grouped Work / Activity / Settings list (More was reverted — it never collapsed). | [GOAL](https://github.com/KazmaAI/kazma/blob/main/docs/plans/CHAT_AS_PRODUCT_UI_GOAL.md); restart after pull |
 | **Sampling HITL + native CUA + CI smoke (2026-08-25)** | MCP sampling is a real Once card (`KAZMA_MCP_SAMPLING=1`). `computer_use` calls Anthropic CUA / Gemini function when that model is active. CI Playwright job: `/health/live` + `#chat-input`. | [MCP](./skills-mcp-and-tools#57-resources-prompts-sampling-roots); `KAZMA_CUA_PLANNER=0` |
-| **Post-industry leftovers (2026-08-25)** | MCP resources/prompts (fenced; sampling HITL). CUA planner adapters on `computer_use`. LiveKit TTS published into the room. 429 backoff on Anthropic. Router word-boundaries + `models.defaults`. Eval tool-trace. Bright Data/Oxylabs stubs. | [GOAL](https://github.com/Mubder/kazma/blob/main/docs/plans/POST_INDUSTRY_NON_SAAS_GOAL.md); [MCP](./skills-mcp-and-tools#57-resources-prompts-sampling-roots) |
+| **Post-industry leftovers (2026-08-25)** | MCP resources/prompts (fenced; sampling HITL). CUA planner adapters on `computer_use`. LiveKit TTS published into the room. 429 backoff on Anthropic. Router word-boundaries + `models.defaults`. Eval tool-trace. Bright Data/Oxylabs stubs. | [GOAL](https://github.com/KazmaAI/kazma/blob/main/docs/plans/POST_INDUSTRY_NON_SAAS_GOAL.md); [MCP](./skills-mcp-and-tools#57-resources-prompts-sampling-roots) |
 | **LiveKit duplex (web) (2026-08-25)** | Live button: WebRTC AEC + barge-in (interrupt TTS). Brain is still LangGraph. Needs `LIVEKIT_URL` + API key/secret. Telegram stays voice notes. | [Voice](./voice-and-media); `KAZMA_VOICE_DUPLEX=0` |
 | **LiteLLM optional gateway (2026-08-25)** | `KAZMA_LITELLM_URL` (or `llm.gateway.url`) sends OpenAI-compatible calls through a LiteLLM proxy. Native Anthropic/Azure/Bedrock/Gemini stay direct. Locals stay direct. Not exclusive. | [FAQ](./faq#do-i-need-litellm); `KAZMA_LITELLM=0` |
 | **Computer use + leftover polish (2026-08-25)** | `computer_use` screenshot→action loop (HITL). Langfuse **auto-on** with keys. Hosted embed fleet (`KAZMA_EMBED_FLEET=1`). Docling/LlamaParse salvage for hard PDFs (remote LlamaParse/Reducto upload only with `documents.security.remote_parse`, off by default). Voice is **turn-based**, not Realtime. | [Tools](../reference/tools-catalog); `KAZMA_COMPUTER_USE=0`; [Voice](./voice-and-media) |
@@ -527,7 +527,7 @@ anchors, FTS sweep, graph-clear bind), **pgvector dense recall** (when
 template fixes (MCP/skills buttons), the backup system (first universal
 backup ~2 min after boot), and the Windows tool fixes. Full engineering
 detail in `CHANGELOG.md` and `AGENTS.md` §21–§23. Audit:
-[`AUDIT_MEMORY_SYSTEM_2026-08-24.md`](https://github.com/Mubder/kazma/blob/main/docs/audits/AUDIT_MEMORY_SYSTEM_2026-08-24.md).
+[`AUDIT_MEMORY_SYSTEM_2026-08-24.md`](https://github.com/KazmaAI/kazma/blob/main/docs/audits/AUDIT_MEMORY_SYSTEM_2026-08-24.md).
 
 ---
 
@@ -575,7 +575,7 @@ detail in `CHANGELOG.md` and `AGENTS.md` §21–§23. Audit:
 - **Docs pass** — `AGENTS.md`, architecture, swarm, system map, security,
   memory, commitment, diagnosis, this page, production checklist.
 - Guard 503 still says `unreachable: Service Unavailable` (Docker/Postgres).
-  Deferred: [Guard/ops alerting](https://github.com/Mubder/kazma/blob/main/docs/plans/GUARD_OPS_ALERTING_CAUSE_QUALITY.md).
+  Deferred: [Guard/ops alerting](https://github.com/KazmaAI/kazma/blob/main/docs/plans/GUARD_OPS_ALERTING_CAUSE_QUALITY.md).
 
 The August tranche — beyond the items in the table above:
 
@@ -1017,5 +1017,5 @@ Then: `GET /health/deep` 200; HITL one-card Approve + 409 on the second click;
 | V2 + inject operator path | [Memory best path](./memory-best-path) |
 | Web surfaces | [Web UI](../products/web-ui) |
 | Multi-path debugging | [Diagnosis map](../ops/diagnosis-map) |
-| Build contract | [`AGENTS.md`](https://github.com/Mubder/kazma/blob/main/AGENTS.md) (§30–§33) |
-| Industrial audit | [`AUDIT_DEEP_2026-09-01_EXEC.md`](https://github.com/Mubder/kazma/blob/main/docs/audits/AUDIT_DEEP_2026-09-01_EXEC.md) |
+| Build contract | [`AGENTS.md`](https://github.com/KazmaAI/kazma/blob/main/AGENTS.md) (§30–§33) |
+| Industrial audit | [`AUDIT_DEEP_2026-09-01_EXEC.md`](https://github.com/KazmaAI/kazma/blob/main/docs/audits/AUDIT_DEEP_2026-09-01_EXEC.md) |

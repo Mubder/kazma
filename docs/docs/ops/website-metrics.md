@@ -125,7 +125,7 @@ bold.
 |---|---|
 | `schema_version` | `1`. The site must refuse a version it does not know. |
 | `generated_on` | Date of the run, `YYYY-MM-DD`. |
-| `repository` | `Mubder/kazma`. |
+| `repository` | `KazmaAI/kazma`. |
 | `commit` | `sha`, `short`, `subject`, `date` of the commit measured. |
 | `python` | `files`, `lines`, `code_lines`, `blank_lines`, `comment_lines` over every tracked `.py` file. `code_lines` excludes blank and comment lines. |
 | `areas` | `source` (the product packages), `tests`, `examples`, `archive`, `scripts`, `root`: each with `files`, `lines`, `code_lines`. |

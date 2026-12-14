@@ -1,8 +1,8 @@
 <div align="center">
 
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Mubder/kazma/main/kazma-ui/kazma_ui/static/img/kazma-logo-dark-theme.png">
-    <img src="https://raw.githubusercontent.com/Mubder/kazma/main/kazma-ui/kazma_ui/static/img/kazma-logo.png" alt="كاظمه" height="90">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/KazmaAI/kazma/main/kazma-ui/kazma_ui/static/img/kazma-logo-dark-theme.png">
+    <img src="https://raw.githubusercontent.com/KazmaAI/kazma/main/kazma-ui/kazma_ui/static/img/kazma-logo.png" alt="كاظمه" height="90">
   </picture>
 
   # كاظمه
@@ -16,13 +16,13 @@
   صراحةً بدل أن يختلق جوابًا.
 
   <p>
-    <a href="https://github.com/Mubder/kazma/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Mubder/kazma/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=white" alt="حالة CI"></a>
+    <a href="https://github.com/KazmaAI/kazma/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/KazmaAI/kazma/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=white" alt="حالة CI"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square" alt="رخصة MIT"></a>
     <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/Python-3.11%20%E2%80%93%203.14-3776AB.svg?style=flat-square&logo=python&logoColor=white" alt="Python من 3.11 إلى 3.14"></a>
     <a href="https://kazma.ai/ar/docs/security/prompt-injection/"><img src="https://img.shields.io/badge/Prompt_injection-measured-EF4444.svg?style=flat-square" alt="حقن التعليمات مقيس"></a>
     <a href="https://www.bestpractices.dev/projects/16743"><img src="https://img.shields.io/cii/level/16743?style=flat-square&label=OpenSSF%20Best%20Practices" alt="ممارسات OpenSSF الفضلى"></a>
-    <a href="https://scorecard.dev/viewer/?uri=github.com/Mubder/kazma"><img src="https://img.shields.io/ossf-scorecard/github.com/Mubder/kazma?style=flat-square&label=OpenSSF%20Scorecard" alt="بطاقة تقييم OpenSSF"></a>
-    <a href="https://app.codecov.io/gh/Mubder/kazma"><img src="https://img.shields.io/codecov/c/github/Mubder/kazma?style=flat-square&label=Coverage&logo=codecov&logoColor=white" alt="تغطية الاختبارات"></a>
+    <a href="https://scorecard.dev/viewer/?uri=github.com/KazmaAI/kazma"><img src="https://img.shields.io/ossf-scorecard/github.com/KazmaAI/kazma?style=flat-square&label=OpenSSF%20Scorecard" alt="بطاقة تقييم OpenSSF"></a>
+    <a href="https://app.codecov.io/gh/KazmaAI/kazma"><img src="https://img.shields.io/codecov/c/github/KazmaAI/kazma?style=flat-square&label=Coverage&logo=codecov&logoColor=white" alt="تغطية الاختبارات"></a>
     <a href="https://kazma.ai/ar/"><img src="https://img.shields.io/badge/Website-kazma.ai-06B6D4.svg?style=flat-square" alt="الموقع"></a>
   </p>
 
@@ -52,7 +52,7 @@ OpenRouter و[غيرها](https://kazma.ai/ar/docs/configuration/))، أو نم�
 **على Linux أو macOS أو WSL**
 
 ```bash
-git clone https://github.com/Mubder/kazma.git
+git clone https://github.com/KazmaAI/kazma.git
 cd kazma
 ./setup.sh
 ```
@@ -60,7 +60,7 @@ cd kazma
 **على Windows (PowerShell أو موجّه الأوامر)**
 
 ```powershell
-git clone https://github.com/Mubder/kazma.git
+git clone https://github.com/KazmaAI/kazma.git
 cd kazma
 .\setup.cmd
 ```
@@ -88,7 +88,7 @@ Python إن لم يكن على الجهاز)، ثم يسأل كيف تُثبَّ
 ### 2. Docker Compose
 
 ```bash
-git clone https://github.com/Mubder/kazma.git
+git clone https://github.com/KazmaAI/kazma.git
 cd kazma
 cp .env.example .env
 docker compose up -d --build
@@ -454,7 +454,7 @@ pytest tests/test_static_gates.py  # بوابات الفئات وحدها
 ```
 
 تعمل اختبارات الوحدات والتكامل والأمان والمتصفح (Playwright) في CI مع كل دفع،
-ونجاحها تُظهره [شارة CI](https://github.com/Mubder/kazma/actions/workflows/ci.yml)
+ونجاحها تُظهره [شارة CI](https://github.com/KazmaAI/kazma/actions/workflows/ci.yml)
 لا رقم مكتوب هنا. كل إصلاح يصل مع اختبار للخطأ، وبوابة لفئة الخطأ كلها، ودليل
 على أن البوابة تفشل على الشيفرة القديمة، والقواعد في [`AGENTS.md`](AGENTS.md).
 ولا يُسمح لعدد معالجات الاستثناءات العمياء إلا بالنقصان، وتُبقي بوابات ثابتة
@@ -476,7 +476,7 @@ pytest tests/test_static_gates.py  # بوابات الفئات وحدها
 
 - **المساهمة:** [CONTRIBUTING.md](CONTRIBUTING.md) · [سجل التغييرات](CHANGELOG.md) (بالإنجليزية)
 - **بلاغات الأمان:** [SECURITY.ar.md](SECURITY.ar.md)، أو
-  [بلاغ خاص](https://github.com/Mubder/kazma/security/advisories/new)، أو
+  [بلاغ خاص](https://github.com/KazmaAI/kazma/security/advisories/new)، أو
   [admin@kazma.ai](mailto:admin@kazma.ai)
 - **الموقع:** [kazma.ai](https://kazma.ai/ar/)
 - **التجارب والشراكات:** [admin@kazma.ai](mailto:admin@kazma.ai)

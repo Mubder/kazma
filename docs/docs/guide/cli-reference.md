@@ -537,7 +537,7 @@ Global flags (for completion data): `--model`, `--provider`, `--yolo`, `--verbos
 `.kazma/` per-project config (`main.py:289-328`, `project.py`). **Kazma does not
 read these files yet:** `init` creates them and `show` / `validate` check them,
 and no agent session uses them. Loading project rules into the agent is
-[issue #20](https://github.com/Mubder/kazma/issues/20). (Until 2026-09-28 the
+[issue #20](https://github.com/KazmaAI/kazma/issues/20). (Until 2026-09-28 the
 generated `rules.yaml` said its rules were "applied to every agent session".)
 
 | Subcommand | Args | Description |
@@ -646,7 +646,7 @@ manual `git pull` on production/git installs. Full guide:
 Auto-detects install type:
 
 - **release wheel** (pip-installed, no git checkout) → reads the newest
-  GitHub release of `Mubder/kazma`, downloads its wheel from the release,
+  GitHub release of `KazmaAI/kazma`, downloads its wheel from the release,
   and installs it (with the extras you already have) only when its SHA-256
   matches the release's `SHA256SUMS` and, where GitHub reports one, GitHub's
   own digest of the file, and its Sigstore signature (`<wheel>.sigstore.json`)
@@ -655,7 +655,7 @@ Auto-detects install type:
   SHA-256 only, and the command says so (a bundle one of them carries is still
   verified). Kazma is not on PyPI; `kazma update` never
   installs `kazma` from there. See
-  [SUPPLY_CHAIN.md](https://github.com/Mubder/kazma/blob/main/docs/SUPPLY_CHAIN.md).
+  [SUPPLY_CHAIN.md](https://github.com/KazmaAI/kazma/blob/main/docs/SUPPLY_CHAIN.md).
 - **git / monorepo** → preflight (main-only) → named stash → hard-reset
   `origin/main` → restore stash → reinstall extras → postflight (HEAD +
   `kazma_cli` import). Never hard-resets a feature branch in place.

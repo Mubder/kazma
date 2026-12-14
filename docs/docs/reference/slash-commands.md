@@ -884,7 +884,7 @@ All `/ide` commands drive the transport-neutral `IdeService` in
 /ide open kazma_core/ide/service.py → reads the file
 /ide edit config.yaml "key: value" → writes (HITL approval required)
 /ide run pytest -q                → runs tests (HITL approval required)
-/ide repo clone Mubder/kazma      → clones + activates as workspace
+/ide repo clone KazmaAI/kazma      → clones + activates as workspace
 /ide skill write-tests kazma_core/ide/service.py → generates tests via swarm
 ```
 

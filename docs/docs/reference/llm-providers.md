@@ -384,5 +384,5 @@ provider can answer for: switched on, with a key or on your network, listing
 the model. Settings shows which provider would serve each backup, refuses to
 save one nothing serves, and offers a model of each other working provider.
 A backup from the same vendor as the model in use is flagged: one outage
-stops both. See [AGENTS.md §1](https://github.com/Mubder/kazma/blob/main/AGENTS.md) for the model-registry
+stops both. See [AGENTS.md §1](https://github.com/KazmaAI/kazma/blob/main/AGENTS.md) for the model-registry
 invariants.

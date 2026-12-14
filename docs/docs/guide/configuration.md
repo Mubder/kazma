@@ -655,7 +655,7 @@ cross_division_rules:
 
 ### 7.2 `kazma-security.yaml` (removed)
 
-The file `kazma-security.yaml` was removed on 2026-11-27. It declared the security program for people (contacts, response windows, no paid bounty), and no code read it: its `scanning` and `hardening` keys looked like a schedule and never ran. The program is stated in root [`SECURITY.md`](https://github.com/Mubder/kazma/blob/main/SECURITY.md) and on [Security policy](../security/security-policy). The hardening report and the dependency scan run on demand through `GET /api/security/hardening` and `GET /api/security/deps` ([Security & Safety](security-and-safety)).
+The file `kazma-security.yaml` was removed on 2026-11-27. It declared the security program for people (contacts, response windows, no paid bounty), and no code read it: its `scanning` and `hardening` keys looked like a schedule and never ran. The program is stated in root [`SECURITY.md`](https://github.com/KazmaAI/kazma/blob/main/SECURITY.md) and on [Security policy](../security/security-policy). The hardening report and the dependency scan run on demand through `GET /api/security/hardening` and `GET /api/security/deps` ([Security & Safety](security-and-safety)).
 
 ### 7.3 `proxy.*` keys (scraping proxy provider addon)
 
@@ -698,7 +698,7 @@ and statements each have a five-second timeout. Normal queries retain their
 existing timeout policy. SQLite initialization makes up to four attempts.
 
 See [Settings save failed](troubleshooting-and-workarounds#settings-save-failed)
-and the [operator recovery and evaluation workflow](https://github.com/Mubder/kazma/blob/main/docs/DURABLE_SETTINGS_AND_LIVE_EVAL.md).
+and the [operator recovery and evaluation workflow](https://github.com/KazmaAI/kazma/blob/main/docs/DURABLE_SETTINGS_AND_LIVE_EVAL.md).
 
 ## Research and crawler alerts
 

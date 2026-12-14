@@ -279,8 +279,8 @@ def test_broken_and_unconverted_links(repos):
     fw, site, first = repos
     body = PAGE + (
         "\n[a](/docs/nowhere/) [b](../guide/alpha.md) [ok](/docs/alpha/#use) [ar](/ar/docs/alpha/)\n"
-        "[c](https://github.com/Mubder/kazma/blob/main/docs/docs/guide/alpha.md)\n"
-        "[d](https://github.com/Mubder/kazma/blob/main/docs/nope.md)\n"
+        "[c](https://github.com/KazmaAI/kazma/blob/main/docs/docs/guide/alpha.md)\n"
+        "[d](https://github.com/KazmaAI/kazma/blob/main/docs/nope.md)\n"
         "```md\n[e](/docs/also-nowhere/)\n```\n"
     )
     _write(site, "src/content/docs/alpha.md", body)
@@ -289,7 +289,7 @@ def test_broken_and_unconverted_links(repos):
     for lang in ("en", "ar"):
         assert (f"{lang}:alpha", "/docs/nowhere/") in found
         assert (f"{lang}:alpha", "../guide/alpha.md") in found
-        assert (f"{lang}:alpha", "https://github.com/Mubder/kazma/blob/main/docs/nope.md") in found
+        assert (f"{lang}:alpha", "https://github.com/KazmaAI/kazma/blob/main/docs/nope.md") in found
     # the same body on the Arabic page leads to the English alpha
     assert ("ar:alpha", "/docs/alpha/#use") in found
     assert len(found) == 7, found  # the valid links and the one in a code block are not flagged

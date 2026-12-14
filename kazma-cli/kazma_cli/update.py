@@ -132,17 +132,17 @@ _UPDATE_BOOL_FLAGS = {
 # Operator tracking branches that may hard-reset to origin/main.
 _TRACKING_BRANCHES = frozenset({"main", "master"})
 _UPDATE_REMOTE_REF = "origin/main"
-_GITHUB_REPO = "Mubder/kazma"
+_GITHUB_REPO = "KazmaAI/kazma"
 # Where a pip-installed Kazma learns of, and fetches, a newer version: the
 # canonical repo's newest release (get_latest_release). Never PyPI.
 _RELEASE_API = f"https://api.github.com/repos/{_GITHUB_REPO}/releases/latest"
 _RELEASE_DOWNLOAD_PREFIX = f"https://github.com/{_GITHUB_REPO}/releases/download/"
-#: Kazma's repository before and after its move to the KazmaAI organization.
+#: Current repository first, followed by the address used through v0.22.1.
 #: GitHub redirects the old API and git addresses after a transfer, but the
 #: release files are then served from the new address, so an install
 #: accepts both (release_signature.RELEASE_REPOSITORIES is the signing twin). After
 #: the move GitHub retires the old name, so no one else can publish there.
-_RELEASE_REPOSITORIES = ("Mubder/kazma", "KazmaAI/kazma")
+_RELEASE_REPOSITORIES = ("KazmaAI/kazma", "Mubder/kazma")
 _RELEASE_DOWNLOAD_PREFIXES = tuple(
     f"https://github.com/{repository}/releases/download/" for repository in _RELEASE_REPOSITORIES
 )
@@ -173,7 +173,7 @@ EDITS_NOT_RESTORED = "edits_not_restored"
 # execution on every operator who upgrades, refuse to update unless ``origin``
 # points at the canonical Kazma repo. Legitimate forks opt in via the
 # ``KAZMA_UPDATE_REMOTE_ALLOWLIST`` env var (comma-separated substrings).
-_CANONICAL_REMOTE_MARKERS = ("github.com/mubder/kazma", "github.com/kazmaai/kazma")
+_CANONICAL_REMOTE_MARKERS = ("github.com/kazmaai/kazma", "github.com/mubder/kazma")
 
 
 def _resolve_server_port() -> int:
