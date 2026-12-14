@@ -54,6 +54,8 @@ DECLARED: dict[str, str] = {
         "a grid of six cards that wraps into rows, not two columns",
     "x_studio.html: div.two-col-grid":
         "the Studio tab's three cards wrap into rows (drafts, queue, published), not two columns",
+    "components/sidebar.html: aside.chat-sidebar":
+        "the side menu's Chats view: it fills the menu's own column, sized by the menu's one handle",
 }
 
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}

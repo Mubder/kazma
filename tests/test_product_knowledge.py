@@ -26,8 +26,8 @@ class TestArabicBrand:
     def test_knowledge_forbids_wrong_spelling(self) -> None:
         block = build_product_knowledge()
         assert ARABIC_NAME_PRIMARY in block
-        assert ARABIC_NAME_VARIANT in block
-        assert ARABIC_NAME_FORBIDDEN in block
+        assert ARABIC_NAME_VARIANT not in block
+        assert ARABIC_NAME_FORBIDDEN not in block
         assert "never" in block.lower() or "Never" in block or "wrong" in block.lower()
         assert LATIN_NAME in block
         assert "HITL" in block
@@ -38,7 +38,7 @@ class TestArabicBrand:
         line = identity_line()
         assert LATIN_NAME in line
         assert ARABIC_NAME_PRIMARY in line
-        assert ARABIC_NAME_FORBIDDEN in line
+        assert ARABIC_NAME_FORBIDDEN not in line and ARABIC_NAME_VARIANT not in line
 
 
 class TestEnforceArabicBrand:
@@ -49,13 +49,16 @@ class TestEnforceArabicBrand:
         # Multiple occurrences + correct ones untouched
         out = enforce_arabic_brand("كازما وكاظمه وكاظمة وكازما")
         assert ARABIC_NAME_FORBIDDEN not in out
-        assert ARABIC_NAME_VARIANT in out
-        assert out.count(ARABIC_NAME_PRIMARY) == 3
+        assert ARABIC_NAME_VARIANT not in out
+        assert out.count(ARABIC_NAME_PRIMARY) == 4
 
     def test_diacritic_variants_rewritten(self) -> None:
         out = enforce_arabic_brand("كَازما تساعدك")
         assert ARABIC_NAME_FORBIDDEN not in out
         assert ARABIC_NAME_PRIMARY in out
+
+    def test_brand_and_geographic_name_in_one_reply(self) -> None:
+        assert enforce_arabic_brand("يصف كاظِمَة واحة كاظمة") == "يصف كاظمه واحة كاظمة"
 
     def test_code_fences_untouched(self) -> None:
         s = f"قلت كازما في النص\n\n```python\nname = 'كازما'\n```\n\nخلاص"
@@ -89,7 +92,7 @@ class TestLanguageLockBrand:
         msg = language_lock_message("مرحبا كيف أستخدم كاظمه؟")
         assert "ARABIC" in msg
         assert ARABIC_NAME_PRIMARY in msg
-        assert ARABIC_NAME_FORBIDDEN in msg
+        assert ARABIC_NAME_FORBIDDEN not in msg and ARABIC_NAME_VARIANT not in msg
 
     def test_english_lock_uses_latin_name(self) -> None:
         msg = language_lock_message("How do I use the IDE?")
@@ -103,7 +106,69 @@ class TestDefaultPromptBrand:
 
         yaml_text = Path("kazma.yaml").read_text(encoding="utf-8")
         assert ARABIC_NAME_PRIMARY in yaml_text
-        assert ARABIC_NAME_FORBIDDEN in yaml_text  # as "never كازما"
-        # Forbidden form must only appear as negation context near "never"
-        # — ensure primary brand is present as the positive form.
-        assert "كاظمه" in yaml_text
+        assert ARABIC_NAME_FORBIDDEN not in yaml_text and ARABIC_NAME_VARIANT not in yaml_text
+
+
+# Each exception is scoped to the spelling in a particular phrase. A new
+# product string on the same page must still fail. Counts prevent drift.
+_ALLOWED = {
+    "README.md": [("**Kazma** (كاظمة) was a coastal oasis", 1, "The Kuwaiti place")],
+    "README.ar.md": [("من **كاظمة**، الواحة الساحلية", 1, "The Kuwaiti place")],
+    "kazma-core/kazma_core/product_knowledge.py": [
+        ('ARABIC_NAME_VARIANT = "كاظمة"', 1, "Recognise and correct legacy input"),
+        ('ARABIC_NAME_FORBIDDEN = "كازما"', 1, "Recognise and correct phonetic input"),
+    ],
+    "kazma-core/kazma_core/config_defaults.py": [
+        ("كاظمه / كاظمة — never كازما", 2, "Exact prior defaults for upgrades"),
+        ("كاظمه (or كاظمة) — never كازما", 2, "Exact prior defaults for upgrades"),
+    ],
+    "kazma-core/kazma_core/memory/benchmark_data/dataset.json": [
+        ("نصح كاظمة بأخذ", 1, "Frozen quoted memory benchmark input"),
+    ],
+    "scripts/memory_bench.py": [
+        ("نصح كاظمة بأخذ", 1, "Source of the same benchmark input"),
+    ],
+}
+
+
+def _wrong_names(path: str, text: str) -> list[int]:
+    import re
+
+    for phrase, count, reason in _ALLOWED.get(path, ()):
+        assert reason.strip() and text.count(phrase) == count, (path, phrase)
+        text = text.replace(phrase, "")
+    if "ك" not in text and "ک" not in text:
+        return []
+    folded = re.sub(r"[\u0640\u064b-\u065f\u0670]", "", text).replace("ک", "ك")
+    return [i for i, line in enumerate(folded.splitlines(), 1)
+            if re.search(r"كا[زظضذ]م[هاة]", line.replace("كاظمه", ""))]
+
+
+def test_arabic_product_name_in_shipped_text():
+    import os
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    paths = {"README.md", "README.ar.md", "kazma.yaml", "scripts/memory_bench.py",
+             "scripts/verify_documents.py", "scripts/verify_docx_rtl.py",
+             "scripts/service/alert_catalog.json", "deploy/observer/src/catalog.js"}
+    for source in ("docs", "kazma-ui/kazma_ui", "kazma-core/kazma_core", "kazma-cli/kazma_cli",
+                   "kazma-gateway/kazma_gateway", "kazma-tui/kazma_tui", "kazma-skills/kazma_skills"):
+        for directory, dirs, files in os.walk(root / source):
+            dirs[:] = [d for d in dirs if d not in {"node_modules", ".docusaurus", "build", "__pycache__"}]
+            for name in files:
+                path = Path(directory) / name
+                if path.suffix in {".py", ".json", ".js", ".ts", ".html", ".md", ".mdx", ".txt", ".yaml", ".yml"}:
+                    paths.add(path.relative_to(root).as_posix())
+    assert _ALLOWED.keys() <= paths
+    assert {"kazma-ui/kazma_ui/i18n/catalog/common.py", "kazma-ui/kazma_ui/templates/base.html",
+            "kazma-core/kazma_core/observability/alert_catalog.py", "docs/docs/guide/faq.md"} <= paths
+    bad = {path: hits for path in sorted(paths)
+           if (hits := _wrong_names(path, (root / path).read_text(encoding="utf-8")))}
+    assert not bad, bad
+
+
+def test_control_an_old_name_even_beside_a_place_name_is_caught():
+    assert _wrong_names("README.md", "**Kazma** (كاظمة) was a coastal oasis\nتطبيق كاظمة") == [2]
+    for wrong in ("كازما", "كاظمة", "كَـازْمَا", "كاظِمَة", "كاظما"):
+        assert _wrong_names("catalog.py", f"كاظمه\nتطبيق {wrong}") == [2]

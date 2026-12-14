@@ -6,6 +6,12 @@ description: Dated changes and links to the Kazma upgrade guides.
 
 > This page is published at [kazma.ai/docs/release-notes/](https://kazma.ai/docs/release-notes/) ([Arabic](https://kazma.ai/ar/docs/release-notes/)).
 
+## What's new (2026-12-13): 0.22.1
+
+| Area | Change |
+|---|---|
+| **Updates** | Kazma's repository moves to the KazmaAI organization on GitHub. `kazma update` accepts releases from the new address and the old one, signed by either owner's release workflow, and refuses any other. Update to 0.22.1 to keep receiving updates after the move. |
+
 ## What's new (2026-12-04): 0.22.0
 
 | Area | Change |

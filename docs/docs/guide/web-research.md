@@ -179,7 +179,7 @@ ran no research, is not taken for a research paper.
 | **Eval API** | `GET /api/research/eval?path=research/reports/…/report.md` or `?session_id=rs_…`. Like every research route that reads a report a request names, it reads only a file inside a `research/reports` folder |
 | **Gateway `/research deep`** | Uses durable sessions + stage progress messages (not a silent multi-minute hang) |
 
-> **Arabic brand:** product name is **Kazma** / **كاظمه** (or **كاظمة**). Never **كازما**.
+> **Arabic brand:** product name is **Kazma** / **كاظمه**.
 
 ## How you use it
 

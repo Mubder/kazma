@@ -61,7 +61,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Nothing scheduled. New tasks and X posts appear here — from this page or from chat.",
     },
     "scheduled.hint": {
-        "ar": "كل ما سيشغّله كازما أو ينشره مستقبلًا — مهام مجدولة ومنشورات إكس المجدولة. أدرها هنا أو في المحادثة؛ يبقيان متزامنين.",
+        "ar": "كل ما سيشغّله كاظمه أو ينشره مستقبلًا — مهام مجدولة ومنشورات إكس المجدولة. أدرها هنا أو في المحادثة؛ يبقيان متزامنين.",
         "en": "Everything Kazma will run or post in the future — cron tasks and scheduled X posts. Manage them here or in chat; both stay in sync.",
     },
     "scheduled.kind_task": {
@@ -490,7 +490,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Could not load X activity",
     },
     "scheduled.x_activity_hint": {
-        "ar": "كل طلب أرسله كازما إلى إكس — منشورات وردود وحذف. اضغط صفًا لقراءة النص.",
+        "ar": "كل طلب أرسله كاظمه إلى إكس — منشورات وردود وحذف. اضغط صفًا لقراءة النص.",
         "en": "Every X API call Kazma made — posts, replies, deletions. Click a row to read the tweet.",
     },
     "scheduled.x_booked": {
@@ -498,7 +498,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "X post scheduled.",
     },
     "scheduled.x_fire_note": {
-        "ar": "يُنشر المنشور فقط أثناء تشغيل خادم كازما.",
+        "ar": "يُنشر المنشور فقط أثناء تشغيل خادم كاظمه.",
         "en": "The post fires only while the Kazma server is running.",
     },
     "scheduled.x_text": {

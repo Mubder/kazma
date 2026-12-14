@@ -81,6 +81,9 @@ def _dotted(func: ast.expr) -> str | None:
 #: F-4). The rule is about *blocking the loop*, so it names every way we do it.
 BLOCKING_CALLS = {
     "input", "open", "subprocess.Popen", "mkdir",
+    # open()'s twin for a descriptor: its buffered writer's close() writes
+    # what is left, so a `with os.fdopen(...)` block writes on the loop.
+    "os.fdopen",
     "sqlite3.connect",
     "_sqlite3.connect",
     # Waits for a child process. Use kazma_skills.native._subprocess.run_off_loop
@@ -161,10 +164,14 @@ def test_async_io_negative_control():
     open(path)
     path.parent.mkdir()
     subprocess.Popen(args)
+    with os.fdopen(fd, "wb") as handle:
+        await asyncio.to_thread(handle.write, data)
     await asyncio.to_thread(open, path)
+    await asyncio.to_thread(os.fdopen, fd, "wb")
 """)
     calls = _blocking_calls(REPO_ROOT / "kazma-ui" / "example.py", tree)
-    assert [line.split(" calls ")[1] for line in calls] == ["input", "open", "mkdir", "subprocess.Popen"]
+    assert [line.split(" calls ")[1] for line in calls] == [
+        "input", "open", "mkdir", "subprocess.Popen", "os.fdopen"]
 
 
 def test_no_blocking_db_driver_in_async():
