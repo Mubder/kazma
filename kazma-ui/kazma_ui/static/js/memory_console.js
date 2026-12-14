@@ -2007,15 +2007,8 @@
   }
 
   function _v2gZoomToIndex(idx) {
-    if (idx < 0 || !_v2gPts[idx]) return;
-    var p = _v2gPts[idx];
-    var size = _v2gCanvasSize();
-    if (size) {
-      _v2gView.scale = 2.5;
-      _v2gView.ox = size.w / 2 - p.x * 2.5;
-      _v2gView.oy = size.h / 2 - p.y * 2.5;
-    }
-    _v2gHeated();
+    if (idx < 0 || !_v2gPts[idx] || !_v2gMap) return;
+    _v2gMap.focusOn(_v2gPts[idx].id, 2.5);
     _v2gRepaint();
   }
 
@@ -2155,16 +2148,14 @@
   // high-stakes red halo, bi-temporal time slider, filter toggles.
 
   var _v2gPts = [], _v2gEdges = [], _v2gIds = {}, _v2gStructSig = '', _v2gLabelSig = '';
-  var _v2gView = { scale: 1, ox: 0, oy: 0 };
-  // User-dragged positions survive layout rebuilds / 30s refresh / filter retune.
-  // pinned: physics does not pull the node back after the user places it.
-  var _v2gPosCache = {};
-  var _v2gAlpha = 0, _v2gAnim = null, _v2gDrag = null, _v2gHover = -1, _v2gSelectedId = null;
+  // The drawing: a Cytoscape map (memory_map.js). It keeps where a person
+  // placed a dot, through reloads, filters and layouts.
+  var _v2gMap = null, _v2gMapPending = null, _v2gMapFailed = false;
+  var _v2gSelectedId = null;
   var _v2gInspectAllEdges = false;
   // As many dots as the filter keeps (_LOD_MAX, 200): at 80 the rest of a
   // larger memory was never drawn, and no line said so.
-  var _v2gCap = 200, _v2gNodeBaseR = 7;
-  var _v2gMinScale = 0.3, _v2gMaxScale = 4;
+  var _v2gCap = 200;
   var _v2gTimeRange = { min: 0, max: 0 };
   var _v2gFilters = { entity: {}, predicate: {} };
   // Cache the last full dataset so client-side filters don't need a re-fetch
@@ -2172,6 +2163,10 @@
   // F2: count of nodes that survived the entity-type filter but lost all their
   // links (dimmed, badged, not dropped). Exposed for the ops-bar indicator.
   var _v2gIsolatedCount = 0;
+  // Facts whose value is text, by the thing they are about (drawn as a
+  // count on its dot and listed in its details, never as dots).
+  var _v2gNotes = {};
+  function _v2gIsTextNode(n) { return !!n && (n.isValue || n.isVirtual) && !n.isEpisode; }
   // P2: view-only groupings (member → parent + tier) fetched at render so the
   // tree layout's group-spring has data. Populated by _v2gLoad.
   var _v2gGroups = [];
@@ -2220,7 +2215,7 @@
   };
   // A token's value is the text it was declared with: the accent shades are
   // color-mix() expressions since 2026-11-09 (kazma.css derives them from
-  // --accent), and _v2gHexAlpha only adds alpha to #rrggbb. So any value
+  // --accent), and the map's colours are #rrggbb. So any value
   // that is not a #rrggbb is painted on a 1x1 canvas and read back as one
   // (opaque tokens only: a translucent one would lose its alpha).
   var _v2gProbe = null;
@@ -2263,9 +2258,7 @@
     _v2gThemeCache = t;
     var c = function (name, fb) { return (t.byToken[name] = _v2gCss(name, fb || '--text-muted')); };
     t.accent = c('--accent');
-    t.accentLight = c('--accent-light', '--accent');
     t.secondary = c('--secondary', '--accent');
-    t.secondaryLight = c('--secondary-light', '--secondary');
     t.user = c(_V2G_USER_TOKEN);
     t.warning = c('--warning');
     t.danger = c('--danger');
@@ -2274,18 +2267,12 @@
     t.ink2 = c('--text-secondary');
     t.card = c('--surface-card');
     t.well = c('--surface-sunken', '--surface-card');
-    t.major = c(_V2G_MAJOR_TOKEN, '--accent');
-    t.type = {};
-    Object.keys(_V2G_TYPE_TOKENS).forEach(function (k) { t.type[k] = c(_V2G_TYPE_TOKENS[k], '--accent'); });
-    t.pred = {};
-    Object.keys(_V2G_PRED_TOKENS).forEach(function (k) { t.pred[k] = c(_V2G_PRED_TOKENS[k], '--accent'); });
     return t;
   }
   // Drop the resolved colours and paint again (theme or accent changed).
   function _v2gThemeChanged() {
     _v2gThemeCache = null;
-    _v2gRefreshPalette();
-    if (typeof _v2gRepaint === 'function' && _v2gPts && _v2gPts.length) _v2gRepaint();
+    if (_v2gMap) _v2gMap.restyle();
   }
   // A token as a CSS value, for HTML: follows a theme change with no repaint.
   function _v2gTokenVar(token) { return 'var(' + token + ')'; }
@@ -2295,21 +2282,6 @@
   function _v2gTypeVar(type) { return _v2gTokenVar(_V2G_TYPE_TOKENS[type] || '--accent'); }
   // Predicate colour as text (badges, inspector rows, filter dots).
   function _v2gPredVar(type) { return _V2G_PRED_TOKENS[type] ? _v2gInkVar(_V2G_PRED_TOKENS[type]) : ''; }
-  // Legacy maps rebuilt from theme (canvas paint reads them)
-  function _v2gTypeColors() {
-    var t = _v2gTheme();
-    return Object.assign({ user: t.user }, t.type);
-  }
-  function _v2gPredColors() {
-    return _v2gTheme().pred;
-  }
-  // Keep symbols for older call sites that read the maps directly
-  var _V2G_TYPE_COLORS = _v2gTypeColors();
-  var _V2G_PRED_COLORS = _v2gPredColors();
-  function _v2gRefreshPalette() {
-    _V2G_TYPE_COLORS = _v2gTypeColors();
-    _V2G_PRED_COLORS = _v2gPredColors();
-  }
   function _v2gIsUser(p) {
     if (!p) return false;
     if (p.isHub || p.isUser) return true;
@@ -2370,306 +2342,33 @@
   function _v2gNodeVar(p) {
     return _v2gInkVar(_v2gNodeToken(p));
   }
-  function _v2gHexAlpha(hex, a) {
-    // #rgb / #rrggbb → rgba()
-    if (!hex || hex[0] !== '#') return hex;
-    var h = hex.slice(1);
-    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
-    if (h.length !== 6) return hex;
-    var r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
-    return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
-  }
 
-  function _v2gSX(wx) { return wx * _v2gView.scale + _v2gView.ox; }
-  function _v2gSY(wy) { return wy * _v2gView.scale + _v2gView.oy; }
-  function _v2gWX(sx) { return (sx - _v2gView.ox) / _v2gView.scale; }
-  function _v2gWY(sy) { return (sy - _v2gView.oy) / _v2gView.scale; }
-  function _v2gFont(px) {
-    var fam = 'sans-serif'; var p = document.getElementById('v2g-canvas-wrap');
-    if (p) { var v = getComputedStyle(p).fontFamily; if (v && String(v).indexOf('var(') === -1) fam = v; }
-    return px + 'px ' + fam;
-  }
-
-  function _v2gCanvasSize() {
-    var wrap = document.getElementById('v2g-canvas-wrap');
-    var canvas = document.getElementById('v2g-canvas');
-    if (!wrap || !canvas) return null;
-    var rect = wrap.getBoundingClientRect();
-    var w = Math.max(320, Math.floor(rect.width));
-    var h = Math.max(240, Math.floor(rect.height));
-    var dpr = Math.max(1, window.devicePixelRatio || 1);
-    canvas.width = Math.floor(w * dpr); canvas.height = Math.floor(h * dpr);
-    canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
-    var ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    return { ctx: ctx, w: w, h: h };
-  }
-
-  function _v2gIsPinned(pt) {
-    return !!(pt && (pt.pinned || (_v2gPosCache[pt.id] && _v2gPosCache[pt.id].pinned)));
-  }
-
-  function _v2gRememberPos(pt) {
-    if (!pt || pt.id == null) return;
-    _v2gPosCache[pt.id] = {
-      x: pt.x,
-      y: pt.y,
-      pinned: !!pt.pinned,
+  // The theme's colours for the map (memory_map.js draws with them).
+  function _v2gMapTheme() {
+    var t = _v2gTheme();
+    return {
+      hub: t.user, accent: t.accent, secondary: t.secondary, card: t.card, well: t.well || t.card,
+      ink: t.ink, ink2: t.ink2, muted: t.muted, danger: t.danger, warning: t.warning,
     };
   }
 
-  // ── The radial hierarchy (2026-11-20, the owner: "make the MAIN node
-  // central and the Major nodes little smaller but little far from the
-  // center, and the smaller nodes which is the sub-nodes"). Three ranks:
-  //   1  the hub (you), held at the centre;
-  //   2  the major things -- the ones marked major, or, when none is marked,
-  //      the hub's most connected neighbours -- evenly spaced on an inner ring;
-  //   3  everything else, on an outer band, drawn towards the side of the
-  //      major thing it shares most lines with.
-  // Each rank has its size, its label and its pull; a dot the person placed
-  // stays where they put it.
-  var _V2G_RING = { r2: 170, r3: 340, lanes: 1, hub: -1, majors: [] };
-  var _V2G_AUTO_MAJORS = 5;
-  var _V2G_LANE = 58;
-
-  function _v2gRadiusFor(q) {
-    var bonus = Math.sqrt(q.beliefCount || 1);
-    if (q.rank === 1) return 22 + Math.min(6, bonus);
-    if (q.rank === 2) return 14 + Math.min(5, bonus * 0.8);
-    if (q.isBlob) return _v2gNodeBaseR - 3 + Math.min(4, bonus);
-    return (q.isEpisode ? _v2gNodeBaseR - 1 : _v2gNodeBaseR) + Math.min(5, bonus * 1.2);
+  // A fact's relation in the page's words: the catalog's word where it has
+  // one, else the relation as stored (underscores as spaces).
+  function _v2gPredWord(pred) {
+    var d = _mtData('memory.console.fact_', pred);
+    return d.attr ? String(pred || '').replace(/_/g, ' ') : d.text;
   }
 
-  function _v2gAssignRanks(W, H) {
-    var n = _v2gPts.length;
-    var hub = -1, i, q;
-    for (i = 0; i < n && hub < 0; i++) {
-      q = _v2gPts[i];
-      if (_v2gIsUser(q) && (q.isHub || String(q.id).toLowerCase() === 'user')) hub = i;
-    }
-    for (i = 0; i < n && hub < 0; i++) if (_v2gIsUser(_v2gPts[i])) hub = i;
-    var majors = [];
-    for (i = 0; i < n; i++) {
-      q = _v2gPts[i];
-      q.rank = 3; q.anchor = -1; q.autoMajor = false; q.ringAngle = undefined;
-      if (i === hub) { q.rank = 1; continue; }
-      if (q.isMajor && !_v2gIsUser(q)) { q.rank = 2; majors.push(i); }
-    }
-    if (!majors.length && hub >= 0) {
-      // Nothing marked major: the hub's most connected neighbours stand in.
-      var near = {};
-      _v2gEdges.forEach(function(ed) {
-        if (ed.a === hub) near[ed.b] = true;
-        if (ed.b === hub) near[ed.a] = true;
-      });
-      Object.keys(near).map(Number).filter(function(k) {
-        var c = _v2gPts[k];
-        return c && !c.isValue && !c.isVirtual && !c.isEpisode && !c.isBlob && (c.degree || 0) >= 3;
-      }).sort(function(a, b) {
-        return (_v2gPts[b].degree || 0) - (_v2gPts[a].degree || 0);
-      }).slice(0, _V2G_AUTO_MAJORS).forEach(function(k) {
-        _v2gPts[k].rank = 2; _v2gPts[k].autoMajor = true; majors.push(k);
-      });
-    }
-    // A sub-node's anchor: the major thing it shares most lines with.
-    var shared = {};
-    _v2gEdges.forEach(function(ed) {
-      var A = _v2gPts[ed.a], B = _v2gPts[ed.b];
-      if (!A || !B) return;
-      var minor = A.rank === 3 && B.rank === 2 ? ed.a : (B.rank === 3 && A.rank === 2 ? ed.b : -1);
-      if (minor < 0) return;
-      var major = minor === ed.a ? ed.b : ed.a;
-      shared[minor] = shared[minor] || {};
-      shared[minor][major] = (shared[minor][major] || 0) + 1;
-    });
-    Object.keys(shared).forEach(function(k) {
-      var best = -1, most = 0;
-      Object.keys(shared[k]).forEach(function(m) {
-        if (shared[k][m] > most) { most = shared[k][m]; best = Number(m); }
-      });
-      _v2gPts[Number(k)].anchor = best;
-    });
-    // The rings are as large as what they hold: majors at least 160px
-    // apart; the outer band about 54px of circle per dot, in up to four
-    // lanes, the most connected on the inner lane.
-    var m = majors.length;
-    var minors = [];
-    for (i = 0; i < n; i++) if (_v2gPts[i].rank === 3) minors.push(i);
-    var r2 = Math.max(170, (m * 160) / (2 * Math.PI));
-    var lanes = Math.max(1, Math.min(4, Math.ceil(minors.length / 60)));
-    var r3 = Math.max(r2 + 160, (minors.length * 54) / (2 * Math.PI * lanes) + (lanes - 1) * _V2G_LANE / 2);
-    _V2G_RING = { r2: r2, r3: r3, lanes: lanes, hub: hub, majors: majors };
-    majors.forEach(function(k, idx) {
-      _v2gPts[k].ringAngle = -Math.PI / 2 + idx * 2 * Math.PI / Math.max(1, m);
-      _v2gPts[k].ringR = r2;
-    });
-    minors.sort(function(a, b) { return (_v2gPts[b].degree || 0) - (_v2gPts[a].degree || 0); });
-    minors.forEach(function(k, idx) {
-      _v2gPts[k].ringR = r3 + ((idx % lanes) - (lanes - 1) / 2) * _V2G_LANE;
-    });
-    if (hub >= 0) _v2gPts[hub].ringR = 0;
-    for (i = 0; i < n; i++) _v2gPts[i].r = _v2gRadiusFor(_v2gPts[i]);
-    // First places: the hub at the centre, the majors on their ring, each
-    // sub-node on its lane by its major's side (a dot already placed, by the
-    // person or an earlier layout, and a grouped one keep theirs).
-    var cx = W / 2, cy = H / 2;
-    var spread = m ? (Math.PI / m) * 0.85 : Math.PI;
-    for (i = 0; i < n; i++) {
-      q = _v2gPts[i];
-      if (q.fromCache || (q.groupParent !== undefined && q.groupParent >= 0)) continue;
-      var ang;
-      if (q.rank === 1) { q.x = cx; q.y = cy; continue; }
-      if (q.rank === 2) ang = q.ringAngle;
-      else if (q.anchor >= 0 && _v2gPts[q.anchor].ringAngle !== undefined) {
-        // A deterministic place across the major's own sector.
-        var frac = ((i * 0.618034) % 1) * 2 - 1;
-        ang = _v2gPts[q.anchor].ringAngle + frac * spread;
-      } else {
-        ang = i * 2.39996;
-      }
-      q.x = cx + Math.cos(ang) * q.ringR;
-      q.y = cy + Math.sin(ang) * q.ringR;
-    }
-  }
-
-  // The length a line between two ranks rests at.
-  function _v2gLinkLen(A, B) {
-    var lo = Math.min(A.rank || 3, B.rank || 3), hi = Math.max(A.rank || 3, B.rank || 3);
-    if (lo === 1 && hi === 2) return _V2G_RING.r2;
-    if (lo === 1 && hi === 3) return _V2G_RING.r3;
-    if (lo === 2 && hi === 3) return Math.max(90, _V2G_RING.r3 - _V2G_RING.r2);
-    if (lo === 2 && hi === 2) return _V2G_RING.r2;
-    return 80;
-  }
-
-  // Force sim step: repulsion + spring + gravity + collision. Spaced for
-  // labels (2026-11-18 review): a dot's label sits under it, so lines are
-  // longer and dots keep a gap a label fits in.
-  function _v2gStep(W, H) {
-    var n = _v2gPts.length; if (!n) return;
-    var cx = W / 2, cy = H / 2;
-    // Repulsion (Coulomb) — O(n²) but capped at _v2gCap nodes. A larger
-    // dot pushes harder (the hub, then the majors), so the small ones fan out
-    // around them instead of crowding them.
-    var charge = n > 120 ? 1400 : 2200;
-    var push = { 1: 1.8, 2: 1.35, 3: 0.85 };
-    for (var i = 0; i < n; i++) {
-      for (var j = i + 1; j < n; j++) {
-        var a = _v2gPts[i], b = _v2gPts[j];
-        var dx = b.x - a.x, dy = b.y - a.y;
-        var d2 = dx * dx + dy * dy + 0.01;
-        var d = Math.sqrt(d2);
-        var force = charge * (push[a.rank] || 1) * (push[b.rank] || 1) * _v2gAlpha / d2;
-        // Collision: two dots closer than their radii and a label's gap push
-        // apart hard, so neither hides the other.
-        // Two dots of the outer band keep a label's width between them.
-        var minD = a.r + b.r + (a.rank === 3 && b.rank === 3 ? 56 : 26);
-        if (d < minD) force += (minD - d) * 0.35 * _v2gAlpha;
-        var fx = (dx / d) * force, fy = (dy / d) * force;
-        // Pinned / dragged nodes are fixed anchors (user layout sticks)
-        if (!(_v2gDrag && _v2gDrag.idx === i) && !_v2gIsPinned(a)) { a.vx -= fx; a.vy -= fy; }
-        if (!(_v2gDrag && _v2gDrag.idx === j) && !_v2gIsPinned(b)) { b.vx += fx; b.vy += fy; }
-      }
-    }
-    // Spring (Hooke) along edges, weighted by confidence
-    for (var e = 0; e < _v2gEdges.length; e++) {
-      var ed = _v2gEdges[e]; var A = _v2gPts[ed.a], B = _v2gPts[ed.b];
-      if (!A || !B) continue;
-      var dx = B.x - A.x, dy = B.y - A.y;
-      var d = Math.sqrt(dx * dx + dy * dy + 0.01);
-      var targetLen = _v2gLinkLen(A, B);
-      // A line from the hub to a sub-node is weak: the sub-node's ring holds
-      // it, and many such lines would pull the outer band inwards.
-      var hubToMinor = (A.rank === 1 && B.rank === 3) || (A.rank === 3 && B.rank === 1);
-      var k = (hubToMinor ? 0.008 : 0.035) * (0.5 + (ed.confidence || 0.5));
-      var f = (d - targetLen) * k * _v2gAlpha;
-      var fx = (dx / d) * f, fy = (dy / d) * f;
-      if (!(_v2gDrag && _v2gDrag.idx === ed.a) && !_v2gIsPinned(A)) { A.vx += fx; A.vy += fy; }
-      if (!(_v2gDrag && _v2gDrag.idx === ed.b) && !_v2gIsPinned(B)) { B.vx -= fx; B.vy -= fy; }
-    }
-    // P2d: group-spring — holds grouped children in a tier-relative orbit
-    // around their parent. Stiffer than belief-edges so a cross-cluster
-    // belief edge doesn't pull a child out of its cluster. Mutates vx/vy only
-    // (matches the existing force contract); reuses the same pinned/dragged
-    // guards. Ungrouped nodes (groupParent === -1) skip.
-    for (var gi = 0; gi < n; gi++) {
-      var gp = _v2gPts[gi];
-      if (!gp || gp.groupParent === undefined || gp.groupParent < 0) continue;
-      var par = _v2gPts[gp.groupParent];
-      if (!par) continue;
-      var gdx = par.x - gp.x, gdy = par.y - gp.y;
-      var gd = Math.sqrt(gdx * gdx + gdy * gdy + 0.01);
-      var gTarget = 60 + (gp.tier >= 0 ? gp.tier : 1) * 34;
-      var gk = 0.06 * _v2gAlpha;
-      var gf = (gd - gTarget) * gk;
-      var gfx = (gdx / gd) * gf, gfy = (gdy / gd) * gf;
-      // Pull the child toward the orbit distance; the parent stays anchored
-      // when pinned (the guard skips it), so dragged parents don't jump.
-      if (!(_v2gDrag && _v2gDrag.idx === gi) && !_v2gIsPinned(gp)) {
-        gp.vx += gfx; gp.vy += gfy;
-      }
-      if (!(_v2gDrag && _v2gDrag.idx === gp.groupParent) && !_v2gIsPinned(par)) {
-        par.vx -= gfx; par.vy -= gfy;
-      }
-    }
-    // Gravity + integration. The map is not boxed into the canvas: Show all
-    // fits whatever the layout needs (it squeezed a large map into the box).
-    for (var p = 0; p < n; p++) {
-      var pt = _v2gPts[p];
-      if (_v2gDrag && _v2gDrag.idx === p) { pt.vx = 0; pt.vy = 0; continue; }
-      if (_v2gIsPinned(pt)) {
-        // Stay exactly where the user left it (refresh cache continuously)
-        pt.vx = 0; pt.vy = 0;
-        _v2gRememberPos(pt);
-        continue;
-      }
-      if (pt.rank === 1) {
-        // The hub: held at the centre.
-        pt.vx += (cx - pt.x) * 0.25;
-        pt.vy += (cy - pt.y) * 0.25;
-      } else if (typeof pt.ringR === 'number') {
-        // Every other dot: pulled to its ring's radius...
-        var rx = pt.x - cx, ry = pt.y - cy;
-        var rd = Math.sqrt(rx * rx + ry * ry) + 0.01;
-        var rk = pt.rank === 2 ? 0.12 : 0.06;
-        var rf = (pt.ringR - rd) * rk * _v2gAlpha;
-        pt.vx += (rx / rd) * rf; pt.vy += (ry / rd) * rf;
-        // ...a major to its own place on the inner ring (evenly spaced), a
-        // sub-node towards the side of its major.
-        var side = pt.rank === 2 ? pt.ringAngle
-          : (pt.anchor >= 0 && _v2gPts[pt.anchor]
-            ? Math.atan2(_v2gPts[pt.anchor].y - cy, _v2gPts[pt.anchor].x - cx) : undefined);
-        if (side !== undefined) {
-          var sk = (pt.rank === 2 ? 0.05 : 0.012) * _v2gAlpha;
-          pt.vx += (cx + Math.cos(side) * pt.ringR - pt.x) * sk;
-          pt.vy += (cy + Math.sin(side) * pt.ringR - pt.y) * sk;
-        }
-      } else {
-        pt.vx += (cx - pt.x) * 0.003 * _v2gAlpha;
-        pt.vy += (cy - pt.y) * 0.003 * _v2gAlpha;
-      }
-      pt.vx *= 0.8; pt.vy *= 0.8;
-      var sp = Math.sqrt(pt.vx * pt.vx + pt.vy * pt.vy);
-      if (sp > 16) { pt.vx = pt.vx / sp * 16; pt.vy = pt.vy / sp * 16; }
-      pt.x += pt.vx; pt.y += pt.vy;
-    }
-    _v2gAlpha *= 0.982;
-    if (_v2gAlpha < 0.004) _v2gAlpha = 0;
-  }
-
-  function _v2gHeated() { _v2gAlpha = Math.max(_v2gAlpha, 0.2); }
-
+  // The things and facts the filter kept, handed to the map. A rename keeps
+  // the map where it is; a change of what is drawn places it again (a dot
+  // the person placed keeps its place).
   function _v2gDrawCanvas(nodes, links) {
-    var size = _v2gCanvasSize(); if (!size) return;
-    var ctx = size.ctx, W = size.w, H = size.h;
     var empty = document.getElementById('v2g-empty');
-    var canvas = document.getElementById('v2g-canvas');
-    var wrap = document.getElementById('v2g-canvas-wrap');
     if (!nodes || !nodes.length) {
-      ctx.clearRect(0, 0, W, H);
       if (empty) { empty.style.display = 'flex'; empty.style.flexDirection = 'column'; }
       _v2gPts = []; _v2gEdges = []; _v2gIds = {};
       _v2gStructSig = ''; _v2gLabelSig = '';
-      if (_v2gAnim) { cancelAnimationFrame(_v2gAnim); _v2gAnim = null; }
+      _v2gToMap([], [], {});
       return;
     }
     if (empty) empty.style.display = 'none';
@@ -2714,13 +2413,17 @@
     var idKey = ns.map(function(nd) { return String(nd.id); }).join('\0');
     var labelKey = ns.map(function(nd) {
       var d = _nodeDisplay(nd);
-      return String(nd.id) + '=' + d.display + (nd.isVirtual ? 'v' : '');
+      return String(nd.id) + '=' + d.display + (nd.isVirtual ? 'v' : '') + (nd.isolated ? 'i' : '') +
+        '#' + (_v2gNotes[nd.id] || []).length;
     }).join('|');
-    var structSig = ns.length + ':' + ((links && links.length) || 0) + ':' + idKey.slice(0, 600);
+    var linkKey = (links || []).map(function(l) { return String(l.id || '') + (l.superseded ? 's' : ''); }).join(',');
+    var structSig = ns.length + ':' + ((links && links.length) || 0) + ':' + idKey.slice(0, 600) + ':' + linkKey.slice(0, 600) +
+      ':' + (_v2gGroups || []).map(function(g) { return g.member + '>' + g.group_root + '@' + g.member_tier; }).join(',') +
+      ':' + ns.filter(function(nd) { return nd.isMajor; }).map(function(nd) { return nd.id; }).join(',');
     var labelSig = labelKey.slice(0, 1200);
-    // Rename-only refresh: same topology, new display names — update labels
-    // in place so the graph reflects list renames without resetting layout.
-    if (structSig === _v2gStructSig && _v2gPts.length && labelSig !== _v2gLabelSig) {
+    if (structSig === _v2gStructSig && _v2gPts.length) {
+      if (labelSig === _v2gLabelSig) return;
+      // Rename-only refresh: same topology, new display names.
       var nameById = {};
       ns.forEach(function(nd) { nameById[nd.id] = nd; });
       _v2gPts.forEach(function(p) {
@@ -2734,8 +2437,8 @@
         p.isValue = !!nd.isValue;
         p.isHighStakes = !!nd.isHighStakes;
         p.isolated = !!nd.isolated;
+        p.notes = _v2gNotes[nd.id] || [];
         p.type = nd.type || p.type;
-        // Keep tier in sync if the payload updated it (e.g. after a group op).
         if (typeof nd.tier === 'number') p.tier = nd.tier;
       });
       _v2gLabelSig = labelSig;
@@ -2744,544 +2447,128 @@
           if (_v2gPts[si].id === _v2gSelectedId) { _v2gInspect(_v2gPts[si]); break; }
         }
       }
-      _v2gRepaint();
-    } else if (structSig !== _v2gStructSig) {
-      var keepSel = _v2gSelectedId;
-      var keepView = { scale: _v2gView.scale, ox: _v2gView.ox, oy: _v2gView.oy };
-      var hadLayout = _v2gPts.length > 0;
-      // Snapshot live positions before rebuild so a data refresh does not
-      // fling user-arranged nodes back to the spiral layout.
-      _v2gPts.forEach(function(p) { _v2gRememberPos(p); });
-      _v2gStructSig = structSig;
-      _v2gLabelSig = labelSig;
-      _v2gIds = {};
-      _v2gPts = ns.map(function(nd, i) {
-        _v2gIds[nd.id] = i;
-        var ang = i * 2.39996, r = 20 + (i % 6) * 24;
-        var bc = nd.beliefCount || 1;
-        var d = _nodeDisplay(nd);
-        var rad = d.isUser ? 8 : r;
-        var cached = _v2gPosCache[nd.id];
-        var x = W / 2 + Math.cos(ang) * rad;
-        var y = H / 2 + Math.sin(ang) * rad;
-        var pinned = false;
-        if (cached && typeof cached.x === 'number' && typeof cached.y === 'number') {
-          x = cached.x; y = cached.y;
-          pinned = !!cached.pinned;
-        }
-        return {
-          x: x, y: y,
-          vx: 0, vy: 0, id: nd.id,
-          beliefCount: bc,
-          // Placed by the person or by an earlier layout of this page: the
-          // radial seed (_v2gAssignRanks) leaves it where it is.
-          fromCache: !!(cached && typeof cached.x === 'number' && typeof cached.y === 'number'),
-          name: d.rawName,
-          label: d.display.slice(0, 22),
-          fullLabel: d.display,
-          type: nd.type || 'entity',
-          isUser: d.isUser,
-          isHub: !!nd.isHub || d.isUser,
-          isHighStakes: !!nd.isHighStakes,
-          isMajor: !!nd.isMajor || !!nd.isHub,
-          isBlob: !!d.isBlob,
-          // Blob chips are compact: small radius so they don't dominate the
-          // canvas and the group-spring can move them against other forces.
-          r: d.isBlob ? _v2gNodeBaseR - 3
-            : (d.isUser ? _v2gNodeBaseR + 4
-              : (nd.isMajor ? _v2gNodeBaseR + 2
-                : (nd.isEpisode ? _v2gNodeBaseR - 1 : _v2gNodeBaseR)))
-              + Math.min(8, Math.sqrt(bc) * 1.5),
-          isVirtual: !!nd.isVirtual,
-          // One fact's literal value (true, 4): its id is not an entity.
-          isValue: !!nd.isValue,
-          isEpisode: !!nd.isEpisode,
-          // A thing the filter kept although none of its lines survived it.
-          isolated: !!nd.isolated,
-          degree: 0,
-          tier: (typeof nd.tier === 'number' ? nd.tier : -1),
-          pinned: pinned,
-        };
-      });
-      // P2b: stamp groupParent (parent point index) + tier onto each point
-      // from the view-only groupings. _v2gIds (id→index) is live here. The
-      // group-spring in _v2gStep reads pt.groupParent; -1 = ungrouped.
-      if (_v2gGroups && _v2gGroups.length) {
-        var memberTier = {};
-        var memberParent = {};
-        _v2gGroups.forEach(function(g) {
-          if (g.member) {
-            memberTier[g.member] = g.member_tier;
-            if (g.group_root) memberParent[g.member] = g.group_root;
-          }
-        });
-        _v2gPts.forEach(function(p) {
-          p.groupParent = -1;
-          if (memberParent[p.id] !== undefined) {
-            var pidx = _v2gIds[memberParent[p.id]];
-            if (pidx !== undefined) p.groupParent = pidx;
-          }
-          if (p.tier === undefined || p.tier < 0) {
-            var t = memberTier[p.id];
-            if (t !== undefined) p.tier = t;
-          }
-        });
-        // P2c: seed grouped (non-pinned) nodes in a ring around their parent,
-        // ignoring the stale pre-grouping cached position. Pinned nodes (user
-        // drag) keep their cache. The group-spring will hold this distance.
-        _v2gPts.forEach(function(p, i) {
-          if (p.groupParent >= 0 && !_v2gIsPinned(p)) {
-            var parent_1 = _v2gPts[p.groupParent];
-            if (parent_1) {
-              var tlen = 50 + (p.tier >= 0 ? p.tier : 1) * 30;
-              var seedAng = i * 2.39996;
-              p.x = parent_1.x + Math.cos(seedAng) * tlen;
-              p.y = parent_1.y + Math.sin(seedAng) * tlen;
-            }
-          }
-        });
-      }
-      _v2gEdges = [];
-      (links || []).forEach(function(l) {
-        var ai = _v2gIds[l.source];
-        var bi = _v2gIds[l.target];
-        if (ai !== undefined && bi !== undefined) {
-          _v2gEdges.push({
-            a: ai,
-            b: bi,
-            // Belief id (from graph API `id`) — required for edit/unlink
-            beliefId: l.id || l.belief_id || null,
-            label: String(l.label || l.predicate || '').slice(0, 18),
-            fullLabel: String(l.label || l.predicate || ''),
-            objectText: String(l.object_text || ''),
-            sourceId: l.source,
-            targetId: l.target,
-            type: l.type || 'set',
-            confidence: l.confidence || 0.5,
-            superseded: !!l.superseded,
-          });
+      _v2gToMap(_v2gPts, _v2gEdges, { labelsOnly: true });
+      return;
+    }
+    var keepSel = _v2gSelectedId;
+    _v2gStructSig = structSig;
+    _v2gLabelSig = labelSig;
+    _v2gIds = {};
+    _v2gPts = ns.map(function(nd, i) {
+      _v2gIds[nd.id] = i;
+      var d = _nodeDisplay(nd);
+      return {
+        id: nd.id,
+        beliefCount: nd.beliefCount || 1,
+        name: d.rawName,
+        label: d.display.slice(0, 22),
+        fullLabel: d.display,
+        type: nd.type || 'entity',
+        isUser: d.isUser,
+        isHub: !!nd.isHub || d.isUser,
+        isHighStakes: !!nd.isHighStakes,
+        isMajor: !!nd.isMajor || !!nd.isHub,
+        isBlob: !!d.isBlob,
+        isVirtual: !!nd.isVirtual,
+        // One fact's literal value (true, 4): its id is not an entity.
+        isValue: !!nd.isValue,
+        isEpisode: !!nd.isEpisode,
+        // A thing the filter kept although none of its lines survived it.
+        isolated: !!nd.isolated,
+        // Its facts whose value is text: a count on its dot, listed in its details.
+        notes: _v2gNotes[nd.id] || [],
+        degree: 0,
+        tier: (typeof nd.tier === 'number' ? nd.tier : -1),
+        groupParent: -1,
+        groupParentId: null,
+      };
+    });
+    // The view-only groupings (member -> parent + tier): a grouped thing is
+    // drawn near its parent, in its tier's colour.
+    if (_v2gGroups && _v2gGroups.length) {
+      var memberTier = {};
+      var memberParent = {};
+      _v2gGroups.forEach(function(g) {
+        if (g.member) {
+          memberTier[g.member] = g.member_tier;
+          if (g.group_root) memberParent[g.member] = g.group_root;
         }
       });
-      // How many lines meet each dot: the labels of the most connected are
-      // drawn first when they would overlap.
-      _v2gEdges.forEach(function(ed) {
-        if (_v2gPts[ed.a]) _v2gPts[ed.a].degree++;
-        if (_v2gPts[ed.b]) _v2gPts[ed.b].degree++;
+      _v2gPts.forEach(function(p) {
+        if (memberParent[p.id] !== undefined) {
+          var pidx = _v2gIds[memberParent[p.id]];
+          if (pidx !== undefined) { p.groupParent = pidx; p.groupParentId = memberParent[p.id]; }
+        }
+        if (p.tier === undefined || p.tier < 0) {
+          var t = memberTier[p.id];
+          if (t !== undefined) p.tier = t;
+        }
       });
-      // The radial hierarchy: you at the centre, the major things on the
-      // inner ring, the rest beyond them (sizes, rings and first places).
-      _v2gAssignRanks(W, H);
-      // Drop selected edge if topology rebuilt without it
-      if (_v2gOps.selectedEdgeIdx >= _v2gEdges.length) _v2gOps.selectedEdgeIdx = -1;
-      // Keep pan/zoom if we already had a layout; only reset on first paint.
-      if (hadLayout) {
-        _v2gView = keepView;
-        // Mild reheat so free (unpinned) nodes settle around pinned anchors
-        _v2gAlpha = Math.max(_v2gAlpha, 0.12);
-      } else {
-        _v2gView = { scale: 1, ox: 0, oy: 0 };
-        _v2gAlpha = 1;
-        // The first layout is fitted in view once it settles.
-        _v2gFitPending = true;
+    }
+    _v2gEdges = [];
+    (links || []).forEach(function(l) {
+      var ai = _v2gIds[l.source];
+      var bi = _v2gIds[l.target];
+      if (ai !== undefined && bi !== undefined && ai !== bi) {
+        _v2gEdges.push({
+          a: ai,
+          b: bi,
+          // Belief id (from graph API `id`) — required for edit/unlink
+          beliefId: l.id || l.belief_id || null,
+          label: String(l.label || l.predicate || '').slice(0, 18),
+          fullLabel: String(l.label || l.predicate || ''),
+          objectText: String(l.object_text || ''),
+          sourceId: l.source,
+          targetId: l.target,
+          type: l.type || 'set',
+          confidence: l.confidence || 0.5,
+          superseded: !!l.superseded,
+          // When the fact was learned (ms): the details panel and the
+          // map's new-facts pulse and replay read it.
+          t: _v2gWhenMs(l.valid_from),
+        });
       }
-      _v2gSelectedId = keepSel && _v2gIds[keepSel] !== undefined ? keepSel : null;
-    }
-    _v2gBindPointer(canvas, wrap);
-    if (!_v2gAnim) _v2gTick();
+    });
+    _v2gEdges.forEach(function(ed) {
+      _v2gPts[ed.a].degree++;
+      _v2gPts[ed.b].degree++;
+    });
+    // Drop selected edge if topology rebuilt without it
+    if (_v2gOps.selectedEdgeIdx >= _v2gEdges.length) _v2gOps.selectedEdgeIdx = -1;
+    _v2gSelectedId = keepSel && _v2gIds[keepSel] !== undefined ? keepSel : null;
+    _v2gToMap(_v2gPts, _v2gEdges, {});
   }
 
-  // The map moves only while its layout settles or something is dragged:
-  // no idle animation (a "breathing" hub and a pulsing ring kept a frame
-  // loop running for as long as the page was open). Once the first layout
-  // has settled, the whole map is fitted in view unless the person has
-  // already moved or zoomed it.
-  var _v2gFitPending = true;
-  var _v2gUserView = false;
-
-  function _v2gTick() {
-    var size = _v2gCanvasSize(); if (!size) { _v2gAnim = null; return; }
-    var ctx = size.ctx, W = size.w, H = size.h;
-    if (_v2gAlpha > 0) _v2gStep(W, H);
-    if (_v2gFitPending && !_v2gUserView && _v2gPts.length && _v2gAlpha < 0.05) {
-      _v2gFitPending = false;
-      _v2gFitView(W, H);
-    }
-    _v2gPaint(ctx, W, H);
-    if (_v2gAlpha > 0 || _v2gDrag) {
-      _v2gAnim = requestAnimationFrame(_v2gTick);
-    } else {
-      _v2gAnim = null;
-    }
+  // A stored time (seconds, milliseconds or ISO text) as milliseconds, 0 if none.
+  function _v2gWhenMs(v) {
+    if (v === undefined || v === null || v === '') return 0;
+    var x = Number(v);
+    if (isFinite(x)) return x < 1e12 ? x * 1000 : x;
+    var d = Date.parse(v);
+    return isFinite(d) ? d : 0;
   }
 
-  function _v2gRepaint() { if (!_v2gAnim) _v2gAnim = requestAnimationFrame(_v2gTick); }
-
-  // Fit every dot (and the label under it) in view, centred.
-  function _v2gFitView(W, H) {
-    if (!_v2gPts.length) return;
-    if (!W || !H) {
-      var size = _v2gCanvasSize();
-      if (!size) return;
-      W = size.w; H = size.h;
-    }
-    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (var i = 0; i < _v2gPts.length; i++) {
-      var p = _v2gPts[i];
-      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
-      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
-    }
-    var padX = 70, padTop = 36, padBottom = 54;
-    var bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY);
-    var scale = Math.min((W - padX * 2) / bw, (H - padTop - padBottom) / bh);
-    scale = Math.max(_v2gMinScale, Math.min(1.6, scale));
-    _v2gView.scale = scale;
-    _v2gView.ox = W / 2 - ((minX + maxX) / 2) * scale;
-    _v2gView.oy = (padTop + (H - padBottom)) / 2 - ((minY + maxY) / 2) * scale;
+  // Hand the map its things, once it is there (the library loads once).
+  function _v2gToMap(pts, edges, opts) {
+    if (!_v2gMap) { _v2gMapPending = { pts: pts, edges: edges, opts: opts }; return; }
+    _v2gMap.setGraph(pts, edges, opts);
     _v2gRepaint();
   }
 
-  // Zoom around a point of the canvas (the centre, from the buttons).
-  function _v2gZoomAt(factor, sx, sy) {
-    var size = _v2gCanvasSize();
-    if (!size) return;
-    if (sx == null) { sx = size.w / 2; sy = size.h / 2; }
-    var ns = Math.max(_v2gMinScale, Math.min(_v2gMaxScale, _v2gView.scale * factor));
-    if (ns === _v2gView.scale) return;
-    var wx = _v2gWX(sx), wy = _v2gWY(sy);
-    _v2gView.scale = ns; _v2gView.ox = sx - wx * ns; _v2gView.oy = sy - wy * ns;
-    _v2gUserView = true;
-    _v2gRepaint();
-  }
-
-  // Whether text reads right to left: its first strong letter is Arabic,
-  // Hebrew, Syriac, Thaana or N'Ko (the label is drawn and cut from that end).
-  var _V2G_RTL = /[֐-ࣿיִ-﷿ﹰ-﻿]/;
-  var _V2G_LTR = /[A-Za-zÀ-ɏͰ-ϿЀ-ӿ]/;
-  function _v2gIsRtl(text) {
-    var s = String(text || '');
-    for (var i = 0; i < s.length; i++) {
-      var ch = s.charAt(i);
-      if (_V2G_RTL.test(ch)) return true;
-      if (_V2G_LTR.test(ch)) return false;
-    }
-    return false;
-  }
-
-  // A label cut to *max* pixels, from its logical end: in a right-to-left
-  // label the ellipsis lands on the left, where that text ends.
-  function _v2gFit(ctx, text, max) {
-    var s = String(text || '');
-    if (ctx.measureText(s).width <= max) return s;
-    while (s.length > 2 && ctx.measureText(s + '…').width > max) s = s.slice(0, -1);
-    return s.replace(/\s+$/, '') + '…';
-  }
-
-  function _v2gRoundRect(ctx, x, y, w, h, r) {
-    ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') { ctx.roundRect(x, y, w, h, r); return; }
-    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
-  }
-
-  function _v2gOverlaps(rect, placed) {
-    for (var i = 0; i < placed.length; i++) {
-      var q = placed[i];
-      if (rect.x < q.x + q.w && rect.x + rect.w > q.x && rect.y < q.y + q.h && rect.y + rect.h > q.y) return true;
-    }
-    return false;
-  }
-
-  // The map, drawn flat in the theme's tokens: lines in the secondary ink,
-  // a dot in its kind's colour with a ring of the card colour, labels on a
-  // plate under the dot. A line's relation is written on it only when it
-  // matters (its dot chosen or hovered, the line chosen, or zoomed in on a
-  // small map); a label that would overlap another is left out, the most
-  // connected and the chosen ones first (2026-11-18 review: glows, a
-  // pulsing hub, hidden arrowheads and labels on top of each other).
-  function _v2gPaint(ctx, W, H) {
-    _v2gRefreshPalette();
-    var theme = _v2gTheme();
-    ctx.clearRect(0, 0, W, H);
-    ctx.lineCap = 'round';
-    ctx.shadowBlur = 0;
-
-    var hoverId = _v2gHover >= 0 && _v2gPts[_v2gHover] ? _v2gPts[_v2gHover].id : null;
-    var focusId = _v2gSelectedId || hoverId;
-    // The focus's neighbours, once per frame (dots, labels and lines ask).
-    var focusNbr = {};
-    if (focusId) {
-      for (var fe = 0; fe < _v2gEdges.length; fe++) {
-        var fa = _v2gPts[_v2gEdges[fe].a], fb = _v2gPts[_v2gEdges[fe].b];
-        if (!fa || !fb) continue;
-        if (fa.id === focusId) focusNbr[fb.id] = true;
-        if (fb.id === focusId) focusNbr[fa.id] = true;
-      }
-    }
-    var smallMap = _v2gEdges.length <= 60;
-    var edgeLabels = [];
-
-    // ── The orbits: faint rings where the majors and the rest sit, around
-    // the hub, so the hierarchy reads at a glance. ──
-    var hubPt = _V2G_RING.hub >= 0 ? _v2gPts[_V2G_RING.hub] : null;
-    if (hubPt) {
-      var hx = _v2gSX(hubPt.x), hy = _v2gSY(hubPt.y);
-      var orbits = [];
-      if (_V2G_RING.majors.length) orbits.push(_V2G_RING.r2);
-      if (_v2gPts.length > _V2G_RING.majors.length + 1) orbits.push(_V2G_RING.r3);
-      ctx.setLineDash([2, 7]);
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = _v2gHexAlpha(theme.ink2, focusId ? 0.07 : 0.14);
-      orbits.forEach(function(rad) {
-        ctx.beginPath(); ctx.arc(hx, hy, rad * _v2gView.scale, 0, 2 * Math.PI); ctx.stroke();
-      });
-      ctx.setLineDash([]);
-    }
-
-    // ── Lines ──
-    for (var e = 0; e < _v2gEdges.length; e++) {
-      var ed = _v2gEdges[e]; var A = _v2gPts[ed.a], B = _v2gPts[ed.b];
-      if (!A || !B) continue;
-      var ax = _v2gSX(A.x), ay = _v2gSY(A.y), bx = _v2gSX(B.x), by = _v2gSY(B.y);
-      var len = Math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
-      if (len < 1) continue;
-      var ux = (bx - ax) / len, uy = (by - ay) / len;
-      var edgeSelected = e === _v2gOps.selectedEdgeIdx;
-      var beliefHot = _v2gHighlightSubj && _v2gHighlightObj &&
-        ((A.id === _v2gHighlightSubj && B.id === _v2gHighlightObj) ||
-         (A.id === _v2gHighlightObj && B.id === _v2gHighlightSubj));
-      var pathHot = !!ed.pathHot || (_v2gPathIds[A.id] && _v2gPathIds[B.id]);
-      var opsEdge = (_v2gOps.sourceId && _v2gOps.targetId &&
-        ((A.id === _v2gOps.sourceId && B.id === _v2gOps.targetId) ||
-         (A.id === _v2gOps.targetId && B.id === _v2gOps.sourceId)));
-      var touchesFocus = focusId && (A.id === focusId || B.id === focusId);
-      var hot = edgeSelected || beliefHot || pathHot || touchesFocus;
-      var dimmed = focusId && !hot && !opsEdge;
-      var color, width, alpha;
-      if (edgeSelected || beliefHot) { color = theme.accent; width = 3; alpha = 1; }
-      else if (opsEdge) { color = theme.user; width = 2.6; alpha = 1; }
-      else if (hot) { color = theme.accent; width = 2.2; alpha = 0.9; }
-      else if (ed.superseded) { color = theme.muted; width = 1.2; alpha = 0.5; }
-      else if ((A.rank === 1 && B.rank === 2) || (A.rank === 2 && B.rank === 1)) {
-        // A spoke: the hub to one of its major things.
-        color = theme.major; width = 2.6; alpha = dimmed ? 0.15 : 0.55;
-      } else if ((A.rank === 2 && B.rank === 3) || (A.rank === 3 && B.rank === 2)) {
-        color = theme.ink2; width = 1.4; alpha = dimmed ? 0.12 : 0.4;
-      }
-      else { color = theme.ink2; width = 1.1 + (ed.confidence || 0.5) * 0.7; alpha = dimmed ? 0.12 : 0.28; }
-      // Start and end at the dots' edges, so the arrowhead is seen.
-      var x1 = ax + ux * (A.r + 2), y1 = ay + uy * (A.r + 2);
-      var x2 = bx - ux * (B.r + 3), y2 = by - uy * (B.r + 3);
-      ctx.strokeStyle = _v2gHexAlpha(color, alpha);
-      ctx.lineWidth = width;
-      ctx.setLineDash(ed.superseded ? [5, 4] : []);
-      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-      ctx.setLineDash([]);
-      // Arrowhead: from the fact's subject to its value.
-      var ah = hot ? 8 : 6, aw = 0.42;
-      var ang = Math.atan2(uy, ux);
-      ctx.fillStyle = _v2gHexAlpha(color, Math.min(1, alpha + 0.2));
-      ctx.beginPath();
-      ctx.moveTo(x2, y2);
-      ctx.lineTo(x2 - ah * Math.cos(ang - aw), y2 - ah * Math.sin(ang - aw));
-      ctx.lineTo(x2 - ah * Math.cos(ang + aw), y2 - ah * Math.sin(ang + aw));
-      ctx.closePath();
-      ctx.fill();
-      if (ed.fullLabel && (edgeSelected || beliefHot || touchesFocus || (smallMap && _v2gView.scale >= 1.5))) {
-        edgeLabels.push({ text: ed.fullLabel.replace(/_/g, ' '), x: (x1 + x2) / 2, y: (y1 + y2) / 2, hot: hot });
-      }
-    }
-
-    // ── Dots ──
-    for (var i = 0; i < _v2gPts.length; i++) {
-      var p = _v2gPts[i];
-      var x = _v2gSX(p.x), y = _v2gSY(p.y);
-      var r = p.r;
-      var isHover = (i === _v2gHover), isSel = (p.id === _v2gSelectedId);
-      var isUser = _v2gIsUser(p);
-      var onPath = !!_v2gPathIds[p.id];
-      // A value or a conversation has one colour each, as the legend says;
-      // a thing its kind's.
-      var color = p.isEpisode ? theme.secondary
-        : ((p.isValue || p.isVirtual) && !isUser ? theme.accent : _v2gNodeColor(p));
-      var faded = (p.isolated && !isSel && !isHover);
-      // Dots that do not touch the focus fade, so the eye goes to the chosen one.
-      var dim = focusId && !isSel && !isHover && p.id !== focusId && !focusNbr[p.id];
-      ctx.globalAlpha = faded ? 0.35 : (dim ? 0.45 : 1);
-      if (p.rank === 1 || p.rank === 2) {
-        // The hub glows; a major thing wears a soft halo of its colour.
-        var halo = p.rank === 1 ? r + 16 : r + 8;
-        var glow = ctx.createRadialGradient(x, y, r * 0.6, x, y, halo);
-        glow.addColorStop(0, _v2gHexAlpha(color, p.rank === 1 ? 0.32 : 0.24));
-        glow.addColorStop(1, _v2gHexAlpha(color, 0));
-        ctx.beginPath(); ctx.arc(x, y, halo, 0, 2 * Math.PI);
-        ctx.fillStyle = glow; ctx.fill();
-      }
-      if (p.isBlob && !isUser) {
-        // A long note: a small rounded chip, dashed, so it never reads as a
-        // person or a place.
-        var chipW = r * 2.6, chipH = r * 1.6;
-        _v2gRoundRect(ctx, x - chipW / 2, y - chipH / 2, chipW, chipH, 4);
-        ctx.fillStyle = theme.card; ctx.fill();
-        ctx.setLineDash([3, 2]); ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke(); ctx.setLineDash([]);
-      } else if (p.isVirtual || p.isValue || p.isEpisode) {
-        // A value (a fact's answer) or a conversation: a hollow dot.
-        ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI);
-        ctx.fillStyle = theme.card; ctx.fill();
-        ctx.setLineDash(p.isEpisode ? [3, 2] : []);
-        ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
-        ctx.setLineDash([]);
-      } else {
-        ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI);
-        ctx.fillStyle = color; ctx.fill();
-        ctx.strokeStyle = theme.card; ctx.lineWidth = 2; ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-      if (isUser) {
-        ctx.beginPath(); ctx.arc(x, y, r + 4, 0, 2 * Math.PI);
-        ctx.strokeStyle = _v2gHexAlpha(theme.user, 0.55); ctx.lineWidth = 2; ctx.stroke();
-      }
-      if (p.isHighStakes) {
-        ctx.beginPath(); ctx.arc(x, y, r + 5, 0, 2 * Math.PI);
-        ctx.setLineDash([3, 3]); ctx.strokeStyle = theme.danger; ctx.lineWidth = 1.5; ctx.stroke(); ctx.setLineDash([]);
-      }
-      if (p.isolated && !p.isVirtual) {
-        ctx.beginPath(); ctx.arc(x, y, r + 3, 0, 2 * Math.PI);
-        ctx.setLineDash([2, 3]); ctx.strokeStyle = theme.warning; ctx.lineWidth = 1.5; ctx.stroke(); ctx.setLineDash([]);
-      }
-      if (isSel || isHover || onPath) {
-        ctx.beginPath(); ctx.arc(x, y, r + (isUser ? 8 : 5), 0, 2 * Math.PI);
-        ctx.strokeStyle = isSel || onPath ? theme.accent : _v2gHexAlpha(theme.ink2, 0.6);
-        ctx.lineWidth = isSel ? 2.5 : 2; ctx.stroke();
-      }
-      if (_v2gOps.sourceId && p.id === _v2gOps.sourceId) {
-        ctx.beginPath(); ctx.arc(x, y, r + 10, 0, 2 * Math.PI);
-        ctx.strokeStyle = theme.accent; ctx.lineWidth = 2.4; ctx.stroke();
-      }
-      if (_v2gOps.targetId && p.id === _v2gOps.targetId) {
-        ctx.beginPath(); ctx.arc(x, y, r + 12, 0, 2 * Math.PI);
-        ctx.strokeStyle = theme.secondary; ctx.lineWidth = 2; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
-      }
-    }
-
-    // ── Labels: the chosen, the hovered, you, then the most connected;
-    // one that would overlap a label already placed is left out. ──
-    if (_v2gView.scale < 0.4) return;
-    var order = [];
-    for (var o = 0; o < _v2gPts.length; o++) order.push(o);
-    function rank(idx) {
-      var q = _v2gPts[idx];
-      if (q.id === _v2gSelectedId) return 1e9;
-      if (idx === _v2gHover) return 1e8;
-      if (_v2gIsUser(q)) return 1e7;
-      if (q.rank === 2) return 5e6 + (q.degree || 0);
-      if (focusNbr[q.id]) return 1e6 + (q.degree || 0);
-      return (q.isMajor ? 1e5 : 0) + (q.degree || 0) * 10 + (q.isVirtual ? 0 : 5);
-    }
-    var ranks = {};
-    for (var rk = 0; rk < order.length; rk++) ranks[rk] = rank(rk);
-    order.sort(function(a, b) { return ranks[b] - ranks[a]; });
-    var placed = [];
-    // Edge labels claim their space first when a dot is chosen (they are why
-    // it was chosen); the dots' own discs are never covered.
-    for (var di = 0; di < _v2gPts.length; di++) {
-      var dp = _v2gPts[di];
-      var ddx = _v2gSX(dp.x), ddy = _v2gSY(dp.y);
-      placed.push({ x: ddx - dp.r, y: ddy - dp.r, w: dp.r * 2, h: dp.r * 2 });
-    }
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'center';
-    for (var li = 0; li < edgeLabels.length; li++) {
-      var el = edgeLabels[li];
-      ctx.font = _v2gFont(11);
-      ctx.direction = _v2gIsRtl(el.text) ? 'rtl' : 'ltr';
-      var et = _v2gFit(ctx, el.text, 160);
-      var ew = ctx.measureText(et).width + 12, eh = 18;
-      var er = { x: el.x - ew / 2, y: el.y - eh / 2, w: ew, h: eh };
-      if (!el.hot && _v2gOverlaps(er, placed)) continue;
-      placed.push(er);
-      _v2gRoundRect(ctx, er.x, er.y, er.w, er.h, 9);
-      ctx.fillStyle = _v2gHexAlpha(theme.card, 0.94); ctx.fill();
-      ctx.strokeStyle = _v2gHexAlpha(el.hot ? theme.accent : theme.ink2, el.hot ? 0.55 : 0.2);
-      ctx.lineWidth = 1; ctx.stroke();
-      ctx.fillStyle = el.hot ? theme.ink : theme.ink2;
-      ctx.fillText(et, el.x, el.y + 0.5);
-    }
-    for (var n2 = 0; n2 < order.length; n2++) {
-      var idx = order[n2];
-      var q = _v2gPts[idx];
-      var qx = _v2gSX(q.x), qy = _v2gSY(q.y);
-      // You and the major things always have their names; their type is
-      // larger and bolder, the rest smaller.
-      var must = q.id === _v2gSelectedId || idx === _v2gHover || _v2gIsUser(q) || q.rank === 2;
-      var bold = _v2gIsUser(q) || q.id === _v2gSelectedId;
-      var size = q.rank === 1 ? 15 : (q.rank === 2 ? 13 : (bold ? 13 : 11));
-      var weight = q.rank === 1 ? '700 ' : (q.rank === 2 || bold ? '600 ' : '');
-      ctx.font = weight + _v2gFont(size);
-      var full = q.fullLabel || q.label || String(q.id || '');
-      ctx.direction = _v2gIsRtl(full) ? 'rtl' : 'ltr';
-      var lab = _v2gFit(ctx, full, must ? 220 : 150);
-      var lw = ctx.measureText(lab).width + 10, lh = size + 7;
-      // Under the dot first; when that place is taken, above it, then beside
-      // it (a crowded fan of small dots hid most of its names).
-      var spots = [
-        { x: qx - lw / 2, y: qy + q.r + 6 },
-        { x: qx - lw / 2, y: qy - q.r - 6 - lh },
-        { x: qx + q.r + 6, y: qy - lh / 2 },
-        { x: qx - q.r - 6 - lw, y: qy - lh / 2 },
-      ];
-      var rect = null;
-      for (var sp2 = 0; sp2 < (must ? 1 : spots.length); sp2++) {
-        var cand = { x: spots[sp2].x, y: spots[sp2].y, w: lw, h: lh };
-        if (must || !_v2gOverlaps(cand, placed)) { rect = cand; break; }
-      }
-      if (!rect) continue;
-      placed.push(rect);
-      var dimLabel = focusId && !must && ranks[idx] < 1e6;
-      _v2gRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, 6);
-      ctx.fillStyle = _v2gHexAlpha(theme.card, dimLabel ? 0.7 : 0.9); ctx.fill();
-      ctx.fillStyle = dimLabel ? _v2gHexAlpha(theme.ink, 0.55) : theme.ink;
-      ctx.fillText(lab, rect.x + rect.w / 2, rect.y + lh / 2 + 0.5);
-    }
-    ctx.direction = 'inherit';
-    ctx.textBaseline = 'alphabetic';
-  }
-
-  function _v2gHit(sx, sy) {
-    for (var i = _v2gPts.length - 1; i >= 0; i--) {
-      var p = _v2gPts[i];
-      var dx = sx - _v2gSX(p.x), dy = sy - _v2gSY(p.y);
-      if (dx * dx + dy * dy < (p.r + 4) * (p.r + 4)) return i;
-    }
-    return -1;
-  }
-
-  /** Distance from point to segment; used for edge pick (edit/unlink). */
-  function _v2gDistToSeg(px, py, x1, y1, x2, y2) {
-    var dx = x2 - x1, dy = y2 - y1;
-    var len2 = dx * dx + dy * dy;
-    if (len2 < 1e-6) {
-      var d0x = px - x1, d0y = py - y1;
-      return Math.sqrt(d0x * d0x + d0y * d0y);
-    }
-    var t = ((px - x1) * dx + (py - y1) * dy) / len2;
-    t = Math.max(0, Math.min(1, t));
-    var qx = x1 + t * dx, qy = y1 + t * dy;
-    var ex = px - qx, ey = py - qy;
-    return Math.sqrt(ex * ex + ey * ey);
-  }
-
-  function _v2gHitEdge(sx, sy) {
-    // Generous hit area so edges are easy to pick for edit/unlink
-    var best = -1, bestD = 14;
-    for (var e = 0; e < _v2gEdges.length; e++) {
-      var ed = _v2gEdges[e];
-      var A = _v2gPts[ed.a], B = _v2gPts[ed.b];
-      if (!A || !B) continue;
-      var d = _v2gDistToSeg(sx, sy, _v2gSX(A.x), _v2gSY(A.y), _v2gSX(B.x), _v2gSY(B.y));
-      if (d < bestD) { bestD = d; best = e; }
-    }
-    return best;
+  // The marks on the map: what is chosen, hovered, picked or searched.
+  function _v2gRepaint() {
+    if (!_v2gMap) return;
+    var searchEl = document.getElementById('v2g-search');
+    _v2gMap.setMarks({
+      selected: _v2gSelectedId,
+      edgeIdx: _v2gOps.selectedEdgeIdx,
+      subj: _v2gHighlightSubj,
+      obj: _v2gHighlightObj,
+      src: _v2gOps.sourceId,
+      tgt: _v2gOps.targetId,
+      qpath: _v2gPathIds,
+      search: searchEl && searchEl.value.trim() ? window.kazmaSearchFold(searchEl.value.trim()) : '',
+    });
   }
 
   // ── Graph ops helpers (link / merge / unlink / edit) ─────────────
@@ -3964,7 +3251,8 @@
       _v2gToast(newMajor
         ? _mt('memory.console.marked_major', 'Marked {id} as major', { id: _v2gShortId(p.id) })
         : _mt('memory.console.unmarked_major', 'Unmarked {id}', { id: _v2gShortId(p.id) }), 'success');
-      _v2gRepaint();
+      // A major thing has its own place on the ring: draw the map again.
+      _v2gReloadGraph();
       try {
         window.dispatchEvent(new CustomEvent('kazma:memory-ops-done', { detail: { op: 'major', id: p.id, major: newMajor } }));
       } catch (e) { /* ignore */ }
@@ -4027,7 +3315,6 @@
       _v2gOps.group = null;
       _v2gSyncOpsBar();
       await _v2gReloadGraph();
-      _v2gHeated();  // P2d: reheat so the new group-spring snaps the member into orbit
       _v2gSelectEntity(memberId, { notify: false });
       try {
         window.dispatchEvent(new CustomEvent('kazma:memory-ops-done', {
@@ -4252,7 +3539,7 @@
     var html = '<div class="mem-section-label" style="margin-bottom:6px;">' + _esc(_mt('memory.console.edge_belief', 'Fact')) + '</div>';
     html += '<div translate="no" dir="auto" style="font-size:0.85rem;line-height:1.5;margin-bottom:8px;color:var(--text-primary);">';
     html += '<bdi><b>' + _v2gEsc(_v2gDisplayName(A)) + '</b></bdi> ';
-    html += '<bdi dir="ltr" style="color:' + pcolor + ';">' + _v2gEsc(String(pred).replace(/_/g, ' ')) + '</bdi> ';
+    html += '<bdi style="color:' + pcolor + ';">' + _v2gEsc(_v2gPredWord(pred)) + '</bdi> ';
     html += '<bdi><b>' + _v2gEsc(_v2gDisplayName(B)) + '</b></bdi>';
     html += '</div>';
     html += '<div style="color:var(--text-muted);font-size:0.75rem;margin-bottom:10px;">';
@@ -4312,226 +3599,143 @@
     _v2gRepaint();
   }
 
-  function _v2gBindPointer(canvas, wrap) {
-    if (canvas._v2gBound) return; canvas._v2gBound = true;
-    function evToCanvas(ev) {
-      var rect = canvas.getBoundingClientRect();
-      return { sx: ev.clientX - rect.left, sy: ev.clientY - rect.top };
-    }
-    // Two fingers on a phone: pinch to zoom, and move the map with them.
-    var touches = {};
-    var pinch = null;
-    function touchCount() { return Object.keys(touches).length; }
-    function pinchState() {
-      var ids = Object.keys(touches);
-      var a = touches[ids[0]], b = touches[ids[1]];
-      return {
-        d: Math.max(1, Math.sqrt((b.sx - a.sx) * (b.sx - a.sx) + (b.sy - a.sy) * (b.sy - a.sy))),
-        mx: (a.sx + b.sx) / 2,
-        my: (a.sy + b.sy) / 2,
-      };
-    }
-    function liftTouch(ev) {
-      delete touches[ev.pointerId];
-      if (touchCount() < 2) pinch = null;
-    }
-    canvas.addEventListener('pointerdown', function(ev) {
-      var c = evToCanvas(ev);
-      if (ev.pointerType === 'touch') {
-        touches[ev.pointerId] = c;
-        if (touchCount() === 2) {
-          var st = pinchState();
-          pinch = { d0: st.d, scale0: _v2gView.scale, wx: _v2gWX(st.mx), wy: _v2gWY(st.my) };
-          // The first finger's drag (a dot or the map) gives way to the pinch.
-          _v2gDrag = null;
-          _v2gUserView = true;
-          return;
-        }
-      }
-      var idx = _v2gHit(c.sx, c.sy);
-      if (idx >= 0) {
-        var p = _v2gPts[idx];
-        // Link/merge pick mode: first/second node click assigns slots
-        if (_v2gOps.mode && !p.isEpisode) {
-          _v2gSelectedId = p.id;
-          _v2gOps.selectedEdgeIdx = -1;
-          _v2gHighlightSubj = null; _v2gHighlightObj = null;
-          _v2gInspect(p);
-          _v2gHandleNodePick(p);
-          canvas.setPointerCapture(ev.pointerId);
-          canvas.style.cursor = 'pointer';
-          _v2gHeated(); _v2gRepaint();
-          return;
-        }
-        // Shift+click: soft-pick into source/target without a formal mode
-        if (ev.shiftKey && !p.isEpisode) {
-          if (!_v2gOps.sourceId || (_v2gOps.sourceId && _v2gOps.targetId)) {
-            _v2gOps.targetId = null;
-            _v2gSetSlot('source', p.id);
-          } else {
-            _v2gSetSlot('target', p.id);
-          }
-        }
-        _v2gDrag = {
-          idx: idx,
-          wx: _v2gWX(c.sx) - p.x,
-          wy: _v2gWY(c.sy) - p.y,
-          sx0: c.sx,
-          sy0: c.sy,
-          moved: false,
-        };
-        _v2gSelectedId = p.id; _v2gInspectAllEdges = false; _v2gInspect(p); canvas.setPointerCapture(ev.pointerId);
-        canvas.style.cursor = 'grabbing';
-        // Clear belief-click highlight when selecting a node directly
-        _v2gHighlightSubj = null; _v2gHighlightObj = null;
-        _v2gOps.selectedEdgeIdx = -1;
-        // Do NOT jump the page to the entities list on single click —
-        // that blocks free explore/drag. List sync is double-click only.
-      } else {
-        // Prefer edge hit when not on a node (edit/unlink without leaving graph)
-        var eidx = _v2gHitEdge(c.sx, c.sy);
-        if (eidx >= 0) {
-          _v2gInspectEdge(eidx);
-          canvas.setPointerCapture(ev.pointerId);
-          canvas.style.cursor = 'pointer';
-          _v2gHeated(); _v2gRepaint();
-          return;
-        }
-        _v2gDrag = { pan: true, sx: c.sx, sy: c.sy, ox: _v2gView.ox, oy: _v2gView.oy };
-        canvas.style.cursor = 'grabbing';
-        _v2gInspectClose();
-      }
-      // Heat lightly so free nodes can settle; pinned nodes stay fixed.
-      _v2gHeated(); _v2gRepaint();
-    });
-    canvas.addEventListener('pointermove', function(ev) {
-      var c = evToCanvas(ev);
-      if (ev.pointerType === 'touch' && touches[ev.pointerId]) touches[ev.pointerId] = c;
-      if (pinch && touchCount() >= 2) {
-        var ps = pinchState();
-        var pscale = Math.max(_v2gMinScale, Math.min(_v2gMaxScale, pinch.scale0 * ps.d / pinch.d0));
-        _v2gView.scale = pscale;
-        _v2gView.ox = ps.mx - pinch.wx * pscale;
-        _v2gView.oy = ps.my - pinch.wy * pscale;
-        _v2gRepaint();
-        return;
-      }
-      if (_v2gDrag) {
-        if (_v2gDrag.pan) {
-          _v2gView.ox = _v2gDrag.ox + (c.sx - _v2gDrag.sx);
-          _v2gView.oy = _v2gDrag.oy + (c.sy - _v2gDrag.sy);
-          _v2gUserView = true;
-        } else {
-          var p = _v2gPts[_v2gDrag.idx];
-          if (p) {
-            if (Math.abs(c.sx - _v2gDrag.sx0) + Math.abs(c.sy - _v2gDrag.sy0) > 3) {
-              _v2gDrag.moved = true;
-            }
-            p.x = _v2gWX(c.sx) - _v2gDrag.wx; p.y = _v2gWY(c.sy) - _v2gDrag.wy;
-            p.vx = 0; p.vy = 0;
-          }
-        }
-        _v2gRepaint();
-      } else {
-        var idx = _v2gHit(c.sx, c.sy);
-        var eHover = idx < 0 ? _v2gHitEdge(c.sx, c.sy) : -1;
-        if (idx !== _v2gHover) { _v2gHover = idx; _v2gRepaint(); }
-        canvas.style.cursor = (idx >= 0 || eHover >= 0) ? 'pointer' : 'grab';
-        if (_v2gIsPhone()) {
-          var tipOff = document.getElementById('v2g-tooltip');
-          if (tipOff) tipOff.style.display = 'none';
-          return;
-        }
-        var tip = document.getElementById('v2g-tooltip');
-        if (idx >= 0 && tip) {
-          var p = _v2gPts[idx];
-          var tc = _v2gNodeVar(p);
-          var tLabel = _v2gTitle(_v2gDisplayName(p));
-          var modeHint = '';
-          if (_v2gOps.mode === 'link') modeHint = '<br><span style="color:var(--accent-light);">' + _v2gEsc(_mt('memory.console.tip_link_pick', 'link pick')) + '</span>';
-          else if (_v2gOps.mode === 'merge') modeHint = '<br><span style="color:var(--warning);">' + _v2gEsc(_mt('memory.console.tip_merge_pick', 'merge pick')) + '</span>';
-          // Name, then what it is and how many facts touch it, then what a
-          // click does. The id ("id: ent_4f2a…") meant nothing to anyone.
-          var kindText;
-          if (_v2gIsUser(p)) kindText = _mt('memory.page.tip_you', 'You: everything else connects to you');
-          else if (p.isEpisode) kindText = _mt('memory.page.legend_conversation', 'a conversation');
-          else if (p.isValue || p.isVirtual) kindText = _mt('memory.page.legend_value', 'a value');
-          else {
-            kindText = _mt('memory.page.tip_kind', '{kind} · {facts}', {
-              kind: _mtData('memory.console.etype_', p.type || 'entity').text,
-              facts: window.kazmaCount('memory.page.facts_n', p.degree || 0),
-            });
-          }
-          tip.innerHTML = '<b translate="no" dir="auto" style="display:block;color:' + tc + ';word-break:break-word;">' + _v2gEsc(tLabel) + '</b>' +
-            '<span style="color:var(--text-secondary);">' + _v2gEsc(kindText) +
-            (p.isHighStakes ? ' · ' + _v2gEsc(_mt('memory.console.tip_high_stakes', 'high-stakes')) : '') +
-            '</span><br><span style="color:var(--text-muted);font-size:0.72rem;">' +
-            _v2gEsc(_mt('memory.page.tip_click', 'Click to see its facts')) + '</span>' + modeHint;
-          tip.style.display = 'block';
-          tip.style.borderColor = '';
-          var rect = canvas.getBoundingClientRect();
-          tip.style.left = Math.min(c.sx + 12, rect.width - 200) + 'px';
-          tip.style.top = (c.sy + 12) + 'px';
-        } else if (eHover >= 0 && tip) {
-          var edh = _v2gEdges[eHover];
-          var Ah = _v2gPts[edh.a], Bh = _v2gPts[edh.b];
-          // The fact as a sentence (who, the relation, what), each part
-          // isolated so an Arabic name and an English relation keep their order.
-          tip.innerHTML = '<span translate="no" dir="auto" style="display:block;color:var(--text-primary);">' +
-            '<bdi><b>' + _v2gEsc(Ah ? _v2gDisplayName(Ah) : '?') + '</b></bdi> ' +
-            '<bdi dir="ltr" style="color:var(--accent-light);">' + _v2gEsc((edh.fullLabel || edh.label || '').replace(/_/g, ' ')) + '</bdi> ' +
-            '<bdi><b>' + _v2gEsc(Bh ? _v2gDisplayName(Bh) : '?') + '</b></bdi></span>' +
-            (edh.superseded ? '<span style="color:var(--text-muted);">' + _v2gEsc(_mt('memory.page.legend_ended', 'a fact that ended')) + '</span><br>' : '') +
-            '<span style="color:var(--text-muted);font-size:0.72rem;">' + _v2gEsc(_mt('memory.page.tip_line_click', 'Click to change or remove this fact')) + '</span>';
-          tip.style.display = 'block';
-          tip.style.borderColor = '';
-          var rect2 = canvas.getBoundingClientRect();
-          tip.style.left = Math.min(c.sx + 12, rect2.width - 200) + 'px';
-          tip.style.top = (c.sy + 12) + 'px';
-        } else if (tip) { tip.style.display = 'none'; }
-      }
-    });
-    canvas.addEventListener('pointerup', function(ev) {
-      if (ev.pointerType === 'touch') liftTouch(ev);
-      // After a real drag, pin the node so physics / refresh cannot yank it back.
-      if (_v2gDrag && !_v2gDrag.pan && _v2gDrag.moved && _v2gPts[_v2gDrag.idx]) {
-        var placed = _v2gPts[_v2gDrag.idx];
-        placed.pinned = true;
-        placed.vx = 0; placed.vy = 0;
-        _v2gRememberPos(placed);
-      }
-      _v2gDrag = null; canvas.style.cursor = 'grab'; _v2gRepaint();
-    });
-    canvas.addEventListener('pointercancel', function(ev) {
-      if (ev.pointerType === 'touch') liftTouch(ev);
-      _v2gDrag = null;
-    });
-    canvas.addEventListener('wheel', function(ev) {
-      ev.preventDefault(); var c = evToCanvas(ev);
-      _v2gZoomAt(ev.deltaY < 0 ? 1.15 : 1 / 1.15, c.sx, c.sy);
-    }, { passive: false });
-    canvas.addEventListener('dblclick', function(ev) {
-      var c = evToCanvas(ev); var idx = _v2gHit(c.sx, c.sy);
-      if (idx < 0) return;
-      var p = _v2gPts[idx];
+  function _v2gPtById(id) {
+    var i = _v2gIds[id];
+    return i === undefined ? null : _v2gPts[i];
+  }
+
+  // A tap on a dot: a pick while linking, merging, moving or grouping;
+  // shift picks it into From/To; otherwise it is chosen and its details
+  // open. Returns true when the tap was a pick (the map then does nothing
+  // more with it).
+  function _v2gOnNodeTap(id, ev) {
+    var p = _v2gPtById(id);
+    if (!p) return true;
+    _v2gHideTip();
+    if (_v2gOps.mode && !p.isEpisode) {
       _v2gSelectedId = p.id;
+      _v2gOps.selectedEdgeIdx = -1;
+      _v2gHighlightSubj = null; _v2gHighlightObj = null;
       _v2gInspect(p);
-      // Double-click: jump to the matching row in the entities/beliefs list.
-      // Single-click deliberately does not (keeps free explore + drag).
-      if (!p.isEpisode) {
-        _v2gNotifyList({
-          type: 'entity',
-          id: p.id,
-          name: _v2gDisplayName(p),
-          scrollOps: true,
-        });
-        try {
-          var ops = document.getElementById('mem-tab-entities');
-          if (ops) ops.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        } catch (e) { /* ignore */ }
-      }
+      _v2gHandleNodePick(p);
       _v2gRepaint();
+      return true;
+    }
+    // Shift+click: soft-pick into source/target without a formal mode
+    if (ev && ev.shift && !p.isEpisode) {
+      if (!_v2gOps.sourceId || (_v2gOps.sourceId && _v2gOps.targetId)) {
+        _v2gOps.targetId = null;
+        _v2gSetSlot('source', p.id);
+      } else {
+        _v2gSetSlot('target', p.id);
+      }
+    }
+    _v2gSelectedId = p.id;
+    _v2gInspectAllEdges = false;
+    // Clear belief-click highlight when selecting a node directly
+    _v2gHighlightSubj = null; _v2gHighlightObj = null;
+    _v2gOps.selectedEdgeIdx = -1;
+    _v2gInspect(p);
+    _v2gRepaint();
+    // Do NOT jump the page to the entities list on single click —
+    // that blocks free explore/drag. List sync is double-click only.
+    return !!(ev && ev.shift);
+  }
+
+  // Double-click: jump to the matching row in the entities/beliefs list.
+  function _v2gOnNodeDblTap(id) {
+    var p = _v2gPtById(id);
+    if (!p) return;
+    _v2gSelectedId = p.id;
+    _v2gInspect(p);
+    if (!p.isEpisode) {
+      _v2gNotifyList({
+        type: 'entity',
+        id: p.id,
+        name: _v2gDisplayName(p),
+        scrollOps: true,
+      });
+      try {
+        var ops = document.getElementById('mem-tab-entities');
+        if (ops) ops.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } catch (e) { /* ignore */ }
+    }
+    _v2gRepaint();
+  }
+
+  // A tap on the map's background closes the details.
+  function _v2gOnBackgroundTap() {
+    _v2gHideTip();
+    _v2gInspectClose();
+  }
+
+  // The tooltip for a dot or a line under the pointer (not on a phone).
+  function _v2gHideTip() {
+    var tip = document.getElementById('v2g-tooltip');
+    if (tip) tip.style.display = 'none';
+  }
+  function _v2gShowTip(kind, key, pos) {
+    var tip = document.getElementById('v2g-tooltip');
+    var wrap = document.getElementById('v2g-canvas-wrap');
+    if (!tip || !wrap || _v2gIsPhone() || !pos) { _v2gHideTip(); return; }
+    if (kind === 'node') {
+      var p = _v2gPtById(key);
+      if (!p) { _v2gHideTip(); return; }
+      var tc = _v2gNodeVar(p);
+      var tLabel = _v2gTitle(_v2gDisplayName(p));
+      var modeHint = '';
+      if (_v2gOps.mode === 'link') modeHint = '<br><span style="color:var(--accent-light);">' + _v2gEsc(_mt('memory.console.tip_link_pick', 'link pick')) + '</span>';
+      else if (_v2gOps.mode === 'merge') modeHint = '<br><span style="color:var(--warning);">' + _v2gEsc(_mt('memory.console.tip_merge_pick', 'merge pick')) + '</span>';
+      // Name, then what it is and how many facts touch it, then what a
+      // click does. The id ("id: ent_4f2a…") meant nothing to anyone.
+      var kindText;
+      if (_v2gIsUser(p)) kindText = _mt('memory.page.tip_you', 'You: everything else connects to you');
+      else if (p.isEpisode) kindText = _mt('memory.page.legend_conversation', 'a conversation');
+      else {
+        kindText = _mt('memory.page.tip_kind', '{kind} · {facts}', {
+          kind: _mtData('memory.console.etype_', p.type || 'entity').text,
+          facts: window.kazmaCount('memory.page.facts_n', p.degree || 0),
+        });
+      }
+      tip.innerHTML = '<b translate="no" dir="auto" style="display:block;color:' + tc + ';word-break:break-word;">' + _v2gEsc(tLabel) + '</b>' +
+        '<span style="color:var(--text-secondary);">' + _v2gEsc(kindText) +
+        (p.isHighStakes ? ' · ' + _v2gEsc(_mt('memory.console.tip_high_stakes', 'high-stakes')) : '') +
+        '</span><br><span style="color:var(--text-muted);font-size:0.72rem;">' +
+        _v2gEsc(_mt('memory.page.tip_click', 'Click to see its facts')) + '</span>' + modeHint;
+    } else {
+      var edh = _v2gEdges[key];
+      if (!edh) { _v2gHideTip(); return; }
+      var Ah = _v2gPts[edh.a], Bh = _v2gPts[edh.b];
+      // The fact as a sentence (who, the relation, what), each part
+      // isolated so an Arabic name and an English relation keep their order.
+      tip.innerHTML = '<span translate="no" dir="auto" style="display:block;color:var(--text-primary);">' +
+        '<bdi><b>' + _v2gEsc(Ah ? _v2gDisplayName(Ah) : '?') + '</b></bdi> ' +
+        '<bdi style="color:var(--accent-light);">' + _v2gEsc(_v2gPredWord(edh.fullLabel || edh.label || '')) + '</bdi> ' +
+        '<bdi><b>' + _v2gEsc(Bh ? _v2gDisplayName(Bh) : '?') + '</b></bdi></span>' +
+        (edh.superseded ? '<span style="color:var(--text-muted);">' + _v2gEsc(_mt('memory.page.legend_ended', 'a fact that ended')) + '</span><br>' : '') +
+        '<span style="color:var(--text-muted);font-size:0.72rem;">' + _v2gEsc(_mt('memory.page.tip_line_click', 'Click to change or remove this fact')) + '</span>';
+    }
+    tip.style.display = 'block';
+    var w = wrap.getBoundingClientRect().width;
+    tip.style.left = Math.max(0, Math.min(pos.x + 12, w - 200)) + 'px';
+    tip.style.top = (pos.y + 12) + 'px';
+  }
+
+  // 6. How are these connected: the path's steps in the details panel.
+  function _v2gShowPath(nodeIds, edgeIdxs) {
+    var names = nodeIds.map(function(id) { var p = _v2gPtById(id); return p ? _v2gDisplayName(p) : id; });
+    var html = '<div class="mem-section-label" style="margin-bottom:4px;">' + _esc(_mt('memory.page.map_path_title', 'How they connect')) + '</div>';
+    html += '<div style="color:var(--text-muted);font-size:0.75rem;margin-bottom:8px;">' +
+      _esc(window.kazmaCount('memory.page.map_path_steps', edgeIdxs.length)) + '</div>';
+    html += '<ol class="v2g-path-steps">';
+    edgeIdxs.forEach(function(idx, i) {
+      var ed = _v2gEdges[idx];
+      html += '<li><bdi translate="no"><b>' + _esc(names[i]) + '</b></bdi> <bdi class="v2g-path-pred">' +
+        _esc(ed ? _v2gPredWord(ed.fullLabel || ed.label) : '') + '</bdi> <bdi translate="no"><b>' + _esc(names[i + 1]) + '</b></bdi></li>';
     });
+    html += '</ol>';
+    _v2gSelectedId = null;
+    _v2gInspectSet(html, true);
   }
 
   function _v2gEsc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
@@ -4577,7 +3781,6 @@
     var el = document.getElementById('v2g-inspect');
     if (!el || !p) return;
     try {
-    _v2gRefreshPalette();
     _v2gOps.selectedEdgeIdx = -1;
     var phone = _v2gIsPhone();
     var color = _v2gNodeVar(p);
@@ -4678,11 +3881,16 @@
       html += '<div style="font-size:0.68rem;font-weight:600;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.03em;margin-bottom:4px;">' + _v2gEsc(_mt('memory.console.connections', 'Connections ({n})', { n: nodeEdges.length })) + '</div>';
       html += '<div class="v2g-inspect-edges" style="display:flex;flex-direction:column;gap:3px;">';
       var edgeLimit = (phone && !_v2gInspectAllEdges) ? 4 : nodeEdges.length;
-      for (var r = 0; r < Math.min(edgeLimit, nodeEdges.length); r++) {
-        var row = nodeEdges[r];
+      // Newest first, each with the day it was learned; a fact learned in
+      // the week before the newest one says so.
+      var newestT = 0;
+      _v2gEdges.forEach(function(x) { if (x.t > newestT) newestT = x.t; });
+      var rowsByAge = nodeEdges.slice().sort(function(a, b) { return (b.ed.t || 0) - (a.ed.t || 0); });
+      for (var r = 0; r < Math.min(edgeLimit, rowsByAge.length); r++) {
+        var row = rowsByAge[r];
         var ed = row.ed;
         var pcolor = _v2gPredVar(ed.type) || 'var(--accent-light)';
-        var predLabel = _v2gEsc((ed.fullLabel || ed.label || '').replace(/_/g, ' '));
+        var predLabel = _v2gEsc(_v2gPredWord(ed.fullLabel || ed.label || ''));
         var neighLabel = _v2gEsc(_v2gShortLabel(_v2gDisplayName(row.other), 30));
         var dir = row.outbound ? '→' : '←';
         var hubBadge = row.toHub
@@ -4694,7 +3902,10 @@
         html += '<div style="min-width:0;flex:1;">';
         html += '<span style="color:var(--text-muted);">' + dir + '</span> <b translate="no">' + neighLabel + '</b>' + hubBadge;
         html += '<div style="font-size:0.62rem;color:var(--text-muted);margin-top:1px;"><span translate="no" style="color:' + pcolor + ';">' + predLabel + '</span>' +
-          (ed.superseded ? _v2gEsc(_mt('memory.console.superseded', ' · superseded')) : '') + '</div>';
+          (ed.superseded ? _v2gEsc(_mt('memory.console.superseded', ' · superseded')) : '') +
+          (ed.t ? ' · <span class="v2g-fact-when">' + _v2gEsc(_memDay(ed.t / 1000)) + '</span>' : '') +
+          (!ed.superseded && ed.t && newestT && ed.t >= newestT - 7 * 86400000
+            ? ' · <span class="v2g-fact-new">' + _v2gEsc(_mt('memory.page.map_fact_new', 'new')) + '</span>' : '') + '</div>';
         html += '</div>';
         html += '<div style="display:flex;flex-direction:column;gap:3px;flex-shrink:0;" onclick="event.stopPropagation()">';
         html += '<button type="button" class="btn btn-sm btn-danger v2g-rel-act" data-act="cut" data-edge-idx="' + row.idx + '" style="font-size:0.62rem;padding:2px 8px;" title="' + _v2gEsc(_mt('memory.console.cut_this_edge_only', 'Cut this edge only')) + '">' + _v2gEsc(_mt('memory.console.cut', 'Cut')) + '</button>';
@@ -4708,8 +3919,26 @@
         html += '<button type="button" class="btn btn-sm btn-secondary" id="v2g-inspect-more-edges" style="font-size:0.65rem;padding:3px 8px;margin-top:2px;">' + _v2gEsc(_mt('memory.console.more_edges', '+{n} more', { n: nodeEdges.length - 4 })) + '</button>';
       }
       html += '</div>';
-    } else {
+    } else if (!(p.notes || []).length) {
       html += '<div style="color:var(--text-muted);font-size:0.7rem;">' + _v2gEsc(_mt('memory.console.no_direct_beliefs', 'No direct beliefs — use Link→ to connect it.')) + '</div>';
+    }
+    // Notes: its facts whose value is text, newest first, dated.
+    var notes = p.notes || [];
+    if (notes.length) {
+      html += '<div class="v2g-notes-head">' + _v2gEsc(window.kazmaCount('memory.page.notes_n', notes.length)) + '</div>';
+      html += '<div class="v2g-notes">';
+      notes.forEach(function(nt, ni) {
+        html += '<div class="v2g-note" data-note="' + ni + '">';
+        html += '<div class="v2g-note-meta"><span translate="no">' + _v2gEsc(_v2gPredWord(nt.predicate)) + '</span>' +
+          (nt.t ? ' · <span class="v2g-fact-when">' + _v2gEsc(_memDay(nt.t / 1000)) + '</span>' : '') +
+          (nt.superseded ? _v2gEsc(_mt('memory.console.superseded', ' · superseded')) : '') + '</div>';
+        html += '<div class="v2g-note-text" translate="no" dir="auto">' + _v2gEsc(nt.text) + '</div>';
+        html += '<div class="v2g-note-acts">' +
+          '<button type="button" class="btn btn-sm btn-secondary v2g-note-act" data-act="edit" data-note="' + ni + '">' + _v2gEsc(_mt('memory.console.edit', 'Edit')) + '</button>' +
+          '<button type="button" class="btn btn-sm btn-danger v2g-note-act" data-act="cut" data-note="' + ni + '">' + _v2gEsc(_mt('memory.console.cut', 'Cut')) + '</button>' +
+          '</div></div>';
+      });
+      html += '</div>';
     }
     el = _v2gInspectSet(html, true);
     if (!el) return;
@@ -4823,6 +4052,19 @@
             }
           });
         }
+      });
+    });
+
+    el.querySelectorAll('.v2g-note-act').forEach(function(btn) {
+      btn.addEventListener('click', function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var nt = notes[parseInt(btn.getAttribute('data-note'), 10)];
+        if (!nt) return;
+        var seed = { subject: nt.subject, predicate: nt.predicate, object: nt.text, objectText: nt.text,
+          sourceId: nt.subject, targetId: nt.targetId, label: nt.predicate, fullLabel: nt.predicate, beliefId: nt.beliefId };
+        if (btn.getAttribute('data-act') === 'edit') _v2gEditBeliefById(nt.beliefId, seed);
+        else _v2gUnlinkBelief(nt.beliefId, seed);
       });
     });
 
@@ -4947,7 +4189,7 @@
   // Refresh the canvas's screen-reader label with live node/edge counts so
   // the graph state is announced (the canvas itself is non-text). a11y.
   function _v2gUpdateCanvasAria(stats) {
-    var canvas = document.getElementById('v2g-canvas');
+    var canvas = document.getElementById('v2g-map');
     if (!canvas) return;
     var nodes = (stats && stats.nodes) || 0;
     var links = (stats && stats.links) || 0;
@@ -4964,6 +4206,8 @@
   // The map's own state over the canvas: loading (first load only), failed
   // (nothing drawn yet: never shown as an empty memory) or neither.
   function _v2gShowState(state) {
+    // The map's library could not load: nothing can be drawn, and the map says so.
+    if (_v2gMapFailed) state = 'failed';
     var loading = document.getElementById('v2g-loading');
     var failed = document.getElementById('v2g-failed');
     if (loading) loading.style.display = state === 'loading' ? 'flex' : 'none';
@@ -5036,11 +4280,6 @@
       _v2gUpdateCanvasAria(stats);
       _v2gRenderFilters();
       _v2gApplyFilters();
-      // If there are groupings AND the sim is cold (alpha=0), reheat once so
-      // the group-spring can pull children into orbit. Without this, the sim
-      // is settled on page load and groupings have no visible effect.
-      // Only fires when alpha is already 0 (avoids reheating every 30s poll).
-      if (_v2gGroups && _v2gGroups.length && _v2gAlpha < 0.01) _v2gHeated();
     } catch (e) {
       // A network failure is said like any other (it was swallowed, and the
       // map sat empty).
@@ -5048,14 +4287,14 @@
     }
   }
 
-  // thingsOnly (the legend): a fact's value and a conversation have legend
-  // entries of their own, and counted as "idea" they made its count wrong.
-  // The filter counts every dot its checkbox filters.
+  // A fact's text is no dot and counts nowhere. thingsOnly (the legend): a
+  // conversation has a legend entry of its own. The filter counts every dot
+  // its checkbox filters.
   function _v2gTypeCountsFromData(thingsOnly) {
     var counts = {};
     (_v2gRawNodes || []).forEach(function(n) {
       if (!n) return;
-      if (thingsOnly && (n.isValue || n.isVirtual || n.isEpisode)) return;
+      if (_v2gIsTextNode(n) || (thingsOnly && n.isEpisode)) return;
       var t = n.type || 'concept';
       counts[t] = (counts[t] || 0) + 1;
     });
@@ -5080,7 +4319,6 @@
     if (!leg) return;
     var raw = _v2gRawNodes || [];
     var hasUser = raw.some(function(n) { return n && (n.isHub || String(n.id || '').toLowerCase() === 'user'); });
-    var hasValue = raw.some(function(n) { return n && (n.isValue || n.isVirtual) && !n.isEpisode; });
     var hasEpisode = raw.some(function(n) { return n && n.isEpisode; });
     var hasEnded = (_v2gRawLinks || []).some(function(l) { return l && l.superseded; });
     function item(mark, text, count) {
@@ -5107,7 +4345,6 @@
     });
     parts.push(item('<span class="mem-legend-line" aria-hidden="true"></span>', _mt('memory.page.legend_line', 'a fact')));
     if (hasEnded) parts.push(item('<span class="mem-legend-line is-ended" aria-hidden="true"></span>', _mt('memory.page.legend_ended', 'a fact that ended')));
-    if (hasValue) parts.push(item(dot('--accent', ['is-hollow']), _mt('memory.page.legend_value', 'a value')));
     if (hasEpisode) parts.push(item(dot('--secondary', ['is-hollow', 'is-dashed']), _mt('memory.page.legend_conversation', 'a conversation')));
     leg.innerHTML = parts.join('');
   }
@@ -5135,6 +4372,24 @@
       });
     }
 
+    // A fact whose value is plain text (a sentence, an address, a note) or
+    // a literal (true, 4) is not a dot: it is listed on its subject, as a
+    // note (2026-12-14, the owner: the map shows the things, not text; 63%
+    // of a live map's dots were such text). Only things are drawn.
+    var textIds = {};
+    nodes.forEach(function(n) { if (_v2gIsTextNode(n)) textIds[n.id] = true; });
+    var textById = {};
+    nodes.forEach(function(n) { if (textIds[n.id]) textById[n.id] = n; });
+    var noteLinks = links.filter(function(l) { return textIds[l.target] || textIds[l.source]; });
+    links = links.filter(function(l) { return !textIds[l.target] && !textIds[l.source]; });
+    nodes = nodes.filter(function(n) { return !textIds[n.id]; });
+    if (activePred.length) noteLinks = noteLinks.filter(function(l) { return activePred.indexOf(l.type) >= 0; });
+    // A note's words find its subject.
+    var noteHits = !search ? [] : noteLinks.filter(function(l) {
+      var other = textById[l.target] || textById[l.source] || {};
+      return window.kazmaSearchFold((l.label || '') + ' ' + (l.object_text || '') + ' ' + (other.name || '')).indexOf(search) >= 0;
+    });
+
     // Filter links by predicate type + search
     if (activePred.length || search) {
       links = links.filter(function(l) {
@@ -5154,6 +4409,7 @@
     // the node vanish from the canvas even though it still exists in the DB.
     var nodeIds = new Set();
     links.forEach(function(l) { nodeIds.add(l.source); nodeIds.add(l.target); });
+    noteHits.forEach(function(l) { nodeIds.add(textIds[l.target] ? l.source : l.target); });
     if (search) {
       nodes.forEach(function(n) {
         var nm = window.kazmaSearchFold(n.name || n.label || n.id || '');
@@ -5181,6 +4437,31 @@
       links = links.filter(function(l) { return keepIds.has(l.source) && keepIds.has(l.target); });
     }
 
+    // The notes of the things drawn, newest first.
+    var drawn = {};
+    nodes.forEach(function(n) { drawn[n.id] = true; });
+    _v2gNotes = {};
+    var noteCount = 0;
+    noteLinks.forEach(function(l) {
+      var subject = textIds[l.target] ? l.source : l.target;
+      var other = textById[l.target] || textById[l.source] || {};
+      if (!drawn[subject]) return;
+      (_v2gNotes[subject] = _v2gNotes[subject] || []).push({
+        beliefId: l.id || null,
+        subject: subject,
+        predicate: String(l.label || l.predicate || ''),
+        text: String(l.object_text || other.name || ''),
+        targetId: textIds[l.target] ? l.target : l.source,
+        type: l.type || 'set',
+        superseded: !!l.superseded,
+        t: _v2gWhenMs(l.valid_from),
+      });
+      noteCount++;
+    });
+    Object.keys(_v2gNotes).forEach(function(k) {
+      _v2gNotes[k].sort(function(a, b) { return b.t - a.t; });
+    });
+
     var sl = document.getElementById('v2g-stats-line');
     // Expose the isolated count for the ops-bar indicator + tests.
     _v2gIsolatedCount = isolatedCount;
@@ -5192,6 +4473,7 @@
         things: window.kazmaCount('memory.page.things_n', nodes.length),
         facts: window.kazmaCount('memory.page.facts_n', links.length),
       })];
+      if (noteCount > 0) parts.push(window.kazmaCount('memory.page.notes_n', noteCount));
       if (isolatedCount > 0) parts.push(window.kazmaCount('memory.page.unconnected_n', isolatedCount));
       if (activeEnt.length || activePred.length || search) {
         parts.push(_mt('memory.page.stats_filtered', 'filtered, out of {all}', {
@@ -5219,7 +4501,7 @@
     _v2gUpdateLegend(_v2gTypeCountsFromData(true));
     // Let _v2gDrawCanvas compare signatures. Clearing always forced a full
     // spiral re-layout and wiped user-dragged positions on every 30s poll /
-    // filter pass. Positions are restored from _v2gPosCache on rebuild.
+    // filter pass. The map keeps the places a person gave its dots.
     _v2gDrawCanvas(nodes, links);
   }
 
@@ -5430,12 +4712,6 @@
         }
       }
     }
-    // Also mark edges between path nodes
-    for (var e = 0; e < _v2gEdges.length; e++) {
-      var ed = _v2gEdges[e], A = _v2gPts[ed.a], B = _v2gPts[ed.b];
-      if (A && B && _v2gPathIds[A.id] && _v2gPathIds[B.id]) ed.pathHot = true;
-      else ed.pathHot = false;
-    }
     if (window.showToast) {
       window.showToast(matched
         ? window.kazmaCount('memory.console.path_highlighted', matched)
@@ -5445,16 +4721,10 @@
     for (var j = 0; j < _v2gPts.length; j++) {
       if (_v2gPathIds[_v2gPts[j].id]) {
         _v2gSelectedId = _v2gPts[j].id;
-        var size = _v2gCanvasSize();
-        if (size) {
-          _v2gView.scale = 1.8;
-          _v2gView.ox = size.w / 2 - _v2gPts[j].x * 1.8;
-          _v2gView.oy = size.h / 2 - _v2gPts[j].y * 1.8;
-        }
+        if (_v2gMap) _v2gMap.focusOn(_v2gPts[j].id, 1.8);
         break;
       }
     }
-    _v2gHeated();
     _v2gRepaint();
   }
 
@@ -5479,23 +4749,20 @@
     }
   }
 
+  function _v2gDownload(name, href) {
+    var a = document.createElement('a');
+    a.download = name;
+    a.href = href;
+    a.click();
+  }
+
+  // What the map shows, on the theme's well, so its labels (this theme's
+  // ink) stay readable on any viewer.
   function _v2gExportPng() {
-    var canvas = document.getElementById('v2g-canvas');
-    if (!canvas) return;
+    if (!_v2gMap) return;
     try {
-      // The canvas is transparent; the export gets the theme's well behind
-      // it, so its labels (this theme's ink) stay readable on any viewer.
-      var out = document.createElement('canvas');
-      out.width = canvas.width; out.height = canvas.height;
-      var octx = out.getContext('2d');
       var theme = _v2gTheme();
-      octx.fillStyle = theme.well || theme.card;
-      octx.fillRect(0, 0, out.width, out.height);
-      octx.drawImage(canvas, 0, 0);
-      var a = document.createElement('a');
-      a.download = 'kazma-v2-topology.png';
-      a.href = out.toDataURL('image/png');
-      a.click();
+      _v2gDownload('kazma-v2-topology.png', _v2gMap.png(theme.well || theme.card));
       if (window.showToast) window.showToast(_mt('memory.console.png_downloaded', 'PNG downloaded'), 'success');
     } catch (e) {
       if (window.showToast) window.showToast(_mt('memory.console.png_export_failed', 'PNG export failed'), 'error');
@@ -5503,38 +4770,11 @@
   }
 
   function _v2gExportSvg() {
-    var W = 800, H = 500;
-    var size = _v2gCanvasSize();
-    if (size) { W = size.w; H = size.h; }
-    // The theme on screen: its well behind, its accent on edges, its ink on
-    // labels (the export used to be always dark).
-    var theme = _v2gTheme();
-    var parts = ['<?xml version="1.0" encoding="UTF-8"?>',
-      '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">',
-      '<rect width="100%" height="100%" fill="' + (theme.well || theme.card) + '"/>'];
-    for (var e = 0; e < _v2gEdges.length; e++) {
-      var ed = _v2gEdges[e], A = _v2gPts[ed.a], B = _v2gPts[ed.b];
-      if (!A || !B) continue;
-      parts.push('<line x1="' + _v2gSX(A.x).toFixed(1) + '" y1="' + _v2gSY(A.y).toFixed(1) +
-        '" x2="' + _v2gSX(B.x).toFixed(1) + '" y2="' + _v2gSY(B.y).toFixed(1) +
-        '" stroke="' + theme.accent + '" stroke-opacity="0.45" stroke-width="1.5"/>');
-    }
-    for (var i = 0; i < _v2gPts.length; i++) {
-      var p = _v2gPts[i];
-      var col = _v2gNodeColor(p);
-      parts.push('<circle cx="' + _v2gSX(p.x).toFixed(1) + '" cy="' + _v2gSY(p.y).toFixed(1) +
-        '" r="' + p.r + '" fill="' + col + '" fill-opacity="0.9"/>');
-      parts.push('<text x="' + _v2gSX(p.x).toFixed(1) + '" y="' + (_v2gSY(p.y) + p.r + 12).toFixed(1) +
-        '" fill="' + theme.ink + '" font-size="11" text-anchor="middle" font-family="sans-serif">' +
-        _v2gEsc(p.label || p.id).replace(/&/g, '&amp;') + '</text>');
-    }
-    parts.push('</svg>');
-    var blob = new Blob([parts.join('')], { type: 'image/svg+xml' });
-    var a = document.createElement('a');
-    a.download = 'kazma-v2-topology.svg';
-    a.href = URL.createObjectURL(blob);
-    a.click();
-    setTimeout(function() { URL.revokeObjectURL(a.href); }, 2000);
+    if (!_v2gMap) return;
+    var blob = new Blob([_v2gMap.svg(_v2gMapTheme())], { type: 'image/svg+xml' });
+    var href = URL.createObjectURL(blob);
+    _v2gDownload('kazma-v2-topology.svg', href);
+    setTimeout(function() { URL.revokeObjectURL(href); }, 2000);
     if (window.showToast) window.showToast(_mt('memory.console.svg_downloaded', 'SVG downloaded'), 'success');
   }
 
@@ -5542,7 +4782,17 @@
     var refresh = document.getElementById('v2g-refresh');
     if (refresh) refresh.addEventListener('click', _v2gLoad);
     var search = document.getElementById('v2g-search');
-    if (search) { var sto; search.addEventListener('input', function() { clearTimeout(sto); sto = setTimeout(_v2gApplyFilters, 250); }); }
+    if (search) {
+      var sto;
+      search.addEventListener('input', function() { clearTimeout(sto); sto = setTimeout(_v2gApplyFilters, 250); });
+      // Enter shows every thing the search found.
+      search.addEventListener('keydown', function(ev) {
+        if (ev.key !== 'Enter') return;
+        clearTimeout(sto);
+        _v2gApplyFilters();
+        if (_v2gMap) _v2gMap.fitMatches();
+      });
+    }
     document.getElementById('v2g-path-query')?.addEventListener('click', _v2gApplyPathFromQuery);
     document.getElementById('v2g-export-png')?.addEventListener('click', _v2gExportPng);
     document.getElementById('v2g-export-svg')?.addEventListener('click', _v2gExportSvg);
@@ -5638,11 +4888,29 @@
     }
     // The map's own buttons: zoom around the centre, and show everything.
     var zoomIn = document.getElementById('v2g-zoom-in');
-    if (zoomIn) zoomIn.addEventListener('click', function() { _v2gZoomAt(1.25); });
+    if (zoomIn) zoomIn.addEventListener('click', function() { if (_v2gMap) _v2gMap.zoomBy(1.25); });
     var zoomOut = document.getElementById('v2g-zoom-out');
-    if (zoomOut) zoomOut.addEventListener('click', function() { _v2gZoomAt(1 / 1.25); });
+    if (zoomOut) zoomOut.addEventListener('click', function() { if (_v2gMap) _v2gMap.zoomBy(1 / 1.25); });
     var fitBtn = document.getElementById('v2g-fit');
-    if (fitBtn) fitBtn.addEventListener('click', function() { _v2gFitView(); });
+    if (fitBtn) fitBtn.addEventListener('click', function() { if (_v2gMap) _v2gMap.fit(); });
+    // The two layouts: Rings (you in the centre) and Organic.
+    document.querySelectorAll('[data-v2g-layout]').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        if (_v2gMap) _v2gMap.run(btn.getAttribute('data-v2g-layout'));
+      });
+    });
+    // The Effects menu: a switch per effect, and Watch it grow.
+    document.querySelectorAll('#v2g-fx-menu input[data-fx]').forEach(function(box) {
+      box.addEventListener('change', function() {
+        if (_v2gMap) _v2gMap.setEffect(box.getAttribute('data-fx'), box.checked);
+      });
+    });
+    var growBtn = document.getElementById('v2g-fx-grow');
+    if (growBtn) growBtn.addEventListener('click', function() {
+      var menu = document.getElementById('v2g-fx-menu');
+      if (menu) menu.open = false;
+      if (_v2gMap) { _v2gInspectClose(); _v2gMap.grow(); }
+    });
     var retryBtn = document.getElementById('v2g-retry');
     if (retryBtn) retryBtn.addEventListener('click', function() { _v2gLoad(); });
     // The warning above the map opens the health panel it points to.
@@ -5656,27 +4924,24 @@
       });
     });
     // Keyboard a11y: pan / zoom / reset
-    var canvas = document.getElementById('v2g-canvas');
-    if (canvas && !canvas._v2gKeys) {
-      canvas._v2gKeys = true;
-      canvas.addEventListener('keydown', function(ev) {
+    var mapEl = document.getElementById('v2g-map');
+    if (mapEl && !mapEl._v2gKeys) {
+      mapEl._v2gKeys = true;
+      mapEl.addEventListener('keydown', function(ev) {
+        if (!_v2gMap) return;
         var step = 28;
         var handled = true;
-        if (ev.key === 'ArrowLeft') { _v2gView.ox += step; _v2gUserView = true; }
-        else if (ev.key === 'ArrowRight') { _v2gView.ox -= step; _v2gUserView = true; }
-        else if (ev.key === 'ArrowUp') { _v2gView.oy += step; _v2gUserView = true; }
-        else if (ev.key === 'ArrowDown') { _v2gView.oy -= step; _v2gUserView = true; }
-        else if (ev.key === '+' || ev.key === '=') {
-          _v2gZoomAt(1.15);
-        } else if (ev.key === '-' || ev.key === '_') {
-          _v2gZoomAt(1 / 1.15);
-        } else if (ev.key === 'Home') {
-          // Show everything (it set the view to 1:1 at the canvas's corner,
-          // which could put the whole map out of sight).
-          _v2gFitView();
-        } else if (ev.key === 'Escape') {
+        if (ev.key === 'ArrowLeft') _v2gMap.panBy(step, 0);
+        else if (ev.key === 'ArrowRight') _v2gMap.panBy(-step, 0);
+        else if (ev.key === 'ArrowUp') _v2gMap.panBy(0, step);
+        else if (ev.key === 'ArrowDown') _v2gMap.panBy(0, -step);
+        else if (ev.key === '+' || ev.key === '=') _v2gMap.zoomBy(1.15);
+        else if (ev.key === '-' || ev.key === '_') _v2gMap.zoomBy(1 / 1.15);
+        else if (ev.key === 'Home') _v2gMap.fit();
+        else if (ev.key === 'Escape') {
           _v2gPathIds = {};
           _v2gOps.mode = null;
+          _v2gMap.clearPath();
           _v2gInspectClose();
           _v2gSyncOpsBar();
         } else {
@@ -5740,7 +5005,7 @@
     }
     // Resize debouncer
     var rto;
-    _memOnWin('resize', function() { clearTimeout(rto); rto = setTimeout(function() { if (_v2gPts.length) _v2gRepaint(); }, 200); });
+    _memOnWin('resize', function() { clearTimeout(rto); rto = setTimeout(function() { if (_v2gMap) _v2gMap.resize(); }, 200); });
   }
 
   // Expose for Memory admin list ↔ graph bridge
@@ -5751,34 +5016,16 @@
   // because the value is recomputed each filter pass.
   window._v2gGetIsolatedCount = function() { return _v2gIsolatedCount; };
   // P2: positions by id (for tests + operator inspection of the tree layout).
-  window._v2gGetNodePos = function(id) {
-    for (var i = 0; i < _v2gPts.length; i++) {
-      if (_v2gPts[i].id === id) {
-        return { x: _v2gPts[i].x, y: _v2gPts[i].y, tier: _v2gPts[i].tier, groupParent: _v2gPts[i].groupParent,
-                 rank: _v2gPts[i].rank, r: _v2gPts[i].r, ringR: _v2gPts[i].ringR };
-      }
-    }
-    return null;
-  };
+  window._v2gGetNodePos = function(id) { return _v2gMap ? _v2gMap.nodePos(id) : null; };
   // The radial hierarchy's rings and who sits where (for tests).
-  window._v2gGetRings = function() {
-    return { r2: _V2G_RING.r2, r3: _V2G_RING.r3, lanes: _V2G_RING.lanes,
-             hub: _V2G_RING.hub >= 0 && _v2gPts[_V2G_RING.hub] ? _v2gPts[_V2G_RING.hub].id : null,
-             majors: _V2G_RING.majors.map(function(k) { return _v2gPts[k] && _v2gPts[k].id; }) };
-  };
-  // The view (scale and offset) and the drawn dots' screen boxes, for tests:
-  // zoom, Show all and label placement are read from here.
+  window._v2gGetRings = function() { return _v2gMap ? _v2gMap.rings() : null; };
+  // The view (scale and offset), how many dots are drawn and in view, the
+  // layout and the effects, for tests.
   window._v2gGetView = function() {
-    var wrap = document.getElementById('v2g-canvas-wrap');
-    var rect = wrap ? wrap.getBoundingClientRect() : { width: 0, height: 0 };
-    var inView = 0;
-    _v2gPts.forEach(function(p) {
-      var x = _v2gSX(p.x), y = _v2gSY(p.y);
-      if (x >= 0 && y >= 0 && x <= rect.width && y <= rect.height) inView++;
-    });
-    return { scale: _v2gView.scale, ox: _v2gView.ox, oy: _v2gView.oy, dots: _v2gPts.length,
-             inView: inView, settled: _v2gAlpha === 0 };
+    return _v2gMap ? _v2gMap.view() : { scale: 1, ox: 0, oy: 0, dots: 0, inView: 0, settled: false, layout: '', effects: {} };
   };
+  // The map itself (effects, layouts, the path), for tests.
+  window._v2gGetMap = function() { return _v2gMap; };
   window._v2gSelectEntity = _v2gSelectEntity;
   window._v2gSelectBelief = function(subj, obj, beliefId, opts) {
     opts = opts || {};
@@ -5822,10 +5069,74 @@
   window._v2gUngroup = _v2gUngroup;
   window._v2gToggleMajor = _v2gToggleMajor;
 
+  // The map: drawn once the vendored library is loaded. The hub shows the
+  // account's photo, else its initial (8. photo and icons).
+  function _v2gHubPhoto() {
+    if (!_v2gMap || typeof window.kazmaGetJson !== 'function') return;
+    Promise.all([window.kazmaGetJson('/api/account/photo'), window.kazmaGetJson('/api/auth/me')]).then(function(r) {
+      var d = r[0], me = r[1];
+      var photo = (d && d.version) ? '/api/account/photos/' + encodeURIComponent(d.account) + '?v=' + encodeURIComponent(d.version) : '';
+      var initial = (me && me.username) ? String(me.username).slice(0, 1).toUpperCase() : _mt('shell.brand', 'Kazma').slice(0, 1);
+      if (_v2gMap) _v2gMap.setHub(photo, initial);
+    });
+  }
+  function _v2gStartMap() {
+    var mapEl = document.getElementById('v2g-map');
+    if (!mapEl || !window.KazmaMemoryMap) return;
+    window.KazmaMemoryMap.ready().then(function() {
+      if (!document.body.contains(mapEl)) return;
+      _v2gMap = window.KazmaMemoryMap.create({
+        container: mapEl,
+        guides: document.getElementById('v2g-guides'),
+        badge: document.getElementById('v2g-grow-badge'),
+        hint: document.getElementById('v2g-path-hint'),
+        theme: _v2gMapTheme,
+        nodeColor: _v2gNodeColor,
+        typeColor: function(type) { return _v2gThemeColor(_V2G_TYPE_TOKENS[type] || '--accent'); },
+        displayName: _v2gDisplayName,
+        predicateWord: _v2gPredWord,
+        notesWord: function(n) { return window.kazmaCount('memory.page.notes_more', n); },
+        formatDay: _memDay,
+        onNodeTap: _v2gOnNodeTap,
+        onNodeDblTap: _v2gOnNodeDblTap,
+        onEdgeTap: function(idx) { _v2gHideTip(); _v2gInspectEdge(idx); },
+        onBackgroundTap: _v2gOnBackgroundTap,
+        onHover: function(kind, key, pos) { _v2gShowTip(kind, key, pos); },
+        onHoverOut: _v2gHideTip,
+        // How much of the map's foot a phone's details sheet covers.
+        coveredBelow: function() {
+          var el = document.getElementById('v2g-inspect');
+          if (!_v2gIsPhone() || !el || el.hidden) return 0;
+          var r = el.getBoundingClientRect();
+          return r.height + 16;
+        },
+        onPath: _v2gShowPath,
+        onPathClear: function() { if (!_v2gSelectedId) _v2gInspectSet('', false); },
+        onPathMode: function() { _v2gInspectClose(); },
+        onLayout: function(name) {
+          document.querySelectorAll('[data-v2g-layout]').forEach(function(b) {
+            b.setAttribute('aria-pressed', String(b.getAttribute('data-v2g-layout') === name));
+          });
+        },
+      });
+      _v2gHubPhoto();
+      if (_v2gMapPending) {
+        var pend = _v2gMapPending;
+        _v2gMapPending = null;
+        _v2gToMap(pend.pts, pend.edges, pend.opts);
+      }
+    }).catch(function() {
+      _v2gMapFailed = true;
+      _v2gShowState('failed');
+    });
+  }
+
   try {
     _v2gRenderFilters();
     _v2gWireControls();
+    _v2gStartMap();
     _v2gLoad();
+    _memOnWin('kazma:photo-changed', function() { _v2gHubPhoto(); });
     _memEvery(30000, function() { if (!document.hidden) _v2gLoad(); });
     // A theme or accent change repaints the canvas in the new tokens. The
     // shell announces it (kazma:themechange on document); a change of
@@ -5845,7 +5156,7 @@
     }
     var _prevCleanup = window.__kazmaMemConsoleCleanup;
     window.__kazmaMemConsoleCleanup = function () {
-      if (_v2gAnim) { try { cancelAnimationFrame(_v2gAnim); } catch (e2) { /* ignore */ } _v2gAnim = null; }
+      if (_v2gMap) { _v2gMap.destroy(); _v2gMap = null; }
       if (_v2gPlayTimer) { clearInterval(_v2gPlayTimer); _v2gPlayTimer = null; }
       document.removeEventListener('kazma:themechange', _v2gOnTheme);
       if (_v2gThemeObserver) { _v2gThemeObserver.disconnect(); _v2gThemeObserver = null; }

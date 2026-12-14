@@ -578,7 +578,7 @@ If unset, default graph provider stays **sqlite**. Server down → topology fall
 | Panel | Role |
 |-------|------|
 | Memory & Governance | Component health (V2 stack, Neo4j, KB inject, packages) |
-| V2 Cognitive Engine | KPIs, probe/federated, queue, topology canvas |
+| V2 Cognitive Engine | KPIs, probe/federated, queue, memory map |
 | Topology | SQLite paint; accent UI; path-from-query; episode overlay; PNG/SVG |
 
 ---
@@ -1058,18 +1058,18 @@ in view once settled. On a phone, two fingers pinch to zoom.
 | **Single belief edit** | belief row **Edit** | One modal form (subject/predicate/object), not a multi-step prompt. |
 | **Single ops bar** | graph Ops bar | The duplicate Link/merge slots card was removed — graph Ops bar is the one source of truth; row **Src**/**Tgt** buttons + Shift-click sync to it. |
 | **Multi-tenant** | env flag + posture | Tenants are enforced with `KAZMA_MEMORY_ENFORCE_TENANT=1`, in production (`KAZMA_PRODUCTION=1`) and with multi-user on. Then every `/api/memory` route reads, counts and changes only the request tenant's rows -- another tenant's id reads as not found -- including health, quality, hygiene, undo tokens and **graph-clear**; the engine's task queue, reconsolidation and golden eval are admin-only. A user bound to no tenant sees the install (single-tenant `default`). There is no all-tenants wipe. Entities are keyed by tenant and id (2026-10-15): each tenant has its own row of a name and its own hub; a database made earlier keeps one shared key until `scripts/memory_entity_key.py apply` changes it over (health: `entity_key`). |
-| **Group / Move / Tier / Ungroup** | graph inspect | View-only clustering (`POST/DELETE /api/memory/v2/graph/groups*`). Does not mutate beliefs. **Group under→** on a node that already has a parent moves it (`…/member/{id}/move`: the old parent goes and the nodes below shift with it); **Tier…** sets a grouped node's tier, 0 to 4 (`…/node/{id}/tier`). The 30s canvas poll uses groups already on `GET /api/memory/v2/graph` (no extra fetch). |
+| **Group / Move / Tier / Ungroup** | graph inspect | View-only clustering (`POST/DELETE /api/memory/v2/graph/groups*`). Does not mutate beliefs. **Group under→** on a node that already has a parent moves it (`…/member/{id}/move`: the old parent goes and the nodes below shift with it); **Tier…** sets a grouped node's tier, 0 to 4 (`…/node/{id}/tier`). The map's 30s poll uses groups already on `GET /api/memory/v2/graph` (no extra fetch). |
 
 **Performance:** entity `belief_count` / `graph_degree` are materialized columns
 (maintained on every write, self-healing from the `-1` sentinel), so the page
 reads precomputed counts instead of running O(entities×beliefs) correlated
 subqueries on every load — a ~10× page-open speedup at scale.
 
-### Graph invariants (canvas SoT)
+### Graph invariants (the map's source of truth)
 
 | Rule | Why |
 |------|-----|
-| **Unique node ids** in the payload | Canvas `_v2gIds[id]` is last-write-wins; duplicate ids orphan one node (the old “two shipx” bug). |
+| **Unique node ids** in the payload | The map's `_v2gIds[id]` is last-write-wins; duplicate ids orphan one node (the old “two shipx” bug). |
 | **Entity wins over virtual fact** | When a belief object text equals an entity id (`user → has_project → shipx`), emit **one** real entity node — never a second `isVirtual` twin with the same id. |
 | **No dangling links** | Link source/target must both survive filters (`entity_type`, limit). |
 | **Hub is always `id=user`** | Center “You” styling; display name comes from `entities.user.name` (e.g. **Mubder**). |
@@ -1081,7 +1081,7 @@ subqueries on every load — a ~10× page-open speedup at scale.
 - Canonical **id** stays stable so belief subjects/objects keep linking.  
 - Previous labels go into `aliases_json` (resolution still finds old nicknames).  
 - UI: graph inspect **Rename**, Entities table **Rename**.  
-- Canvas soft-updates labels when only names change (does not reset layout).
+- The map soft-updates labels when only names change (does not reset layout).
 
 ### Self / hub identity (User → Mubder)
 
@@ -1096,14 +1096,14 @@ identity* for the UI:
 | List row | `is_self: true`, `graph_id: "user"` — click focuses the hub |
 | Graph paint | Collapses self ids onto one hub node; label = hub display name |
 
-So renaming **User → Mubder** on `ent_…` makes the canvas hub show **Mubder**,
+So renaming **User → Mubder** on `ent_…` makes the map's hub show **Mubder**,
 not a hardcoded “You”.
 
 ### List ↔ graph bridge
 
 | From | To |
 |------|-----|
-| Click entity / belief row | Select + zoom on canvas (`_v2gSelectEntity` / `_v2gSelectBelief`) |
+| Click entity / belief row | Select + zoom on the map (`_v2gSelectEntity` / `_v2gSelectBelief`) |
 | **Double-click** graph node | Highlight matching list row + scroll ops (`kazma:memory-graph-select`) |
 | Single-click / drag node | Select + inspect only — **does not** jump the page (free explore) |
 | Drag node then release | Node is **pinned** at that position (survives refresh / filter retune) |
@@ -1162,7 +1162,8 @@ the hub, never from its code (`memory/entity_protection.py`).
 | `memory/worker_bootstrap.py` | Queue handlers + **eight** schedulers (single boot entry) |
 | `memory/v2_health.py` / `health.py` | Health APIs for Dashboard / Packages |
 | `kazma_ui/memory_api.py` | `/memory` admin routes (rename, edit, merge, hygiene) |
-| `kazma_ui/static/js/memory_console.js` | V2 canvas + inspect rename |
+| `kazma_ui/static/js/memory_console.js` | The map's data, filters, details panel and clean-up actions |
+| `kazma_ui/static/js/memory_map.js` | The map's drawing (Cytoscape.js, vendored): Rings and Organic layouts and the eight effects |
 | `kazma_ui/static/js/memory.js` | Entities/beliefs list + list↔graph bridge |
 
 ---

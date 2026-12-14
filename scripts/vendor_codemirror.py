@@ -248,6 +248,31 @@ def _bundle(pkg: Path, names: list[str], kind: str) -> str:
     return text
 
 
+#: npm's own record of the tarball (``npm view codemirror@5.65.16 dist.integrity``).
+CM_INTEGRITY = "sha512-br21LjYmSlVL0vFCPWPfhzUCT34FM/pAdK7rRIZwa0rrtrIdotvP4Oh4GUHsu2E3IrQMCfRkL/fN3ytMNxVQvg=="
+
+
+def _write_record(texts: dict[str, str]) -> None:
+    """``vendored.json``: what Settings -> Packages lists and
+    ``tests/test_browser_libraries_recorded.py`` checks. A file's SHA-256 is
+    taken with LF line ends, the repository's form of these text files."""
+    import hashlib
+    import json
+
+    record = {
+        "package": "codemirror",
+        "version": CM_VERSION,
+        "license": "MIT",
+        "source": f"https://registry.npmjs.org/codemirror/-/codemirror-{CM_VERSION}.tgz",
+        "integrity": CM_INTEGRITY,
+        "from": "bundled from the package's lib/, mode/ and addon/ files by scripts/vendor_codemirror.py",
+        "sha256": {name: hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+                   for name, text in texts.items()},
+        "rebuild": "python scripts/vendor_codemirror.py",
+    }
+    (OUT_DIR / "vendored.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         pkg = _fetch(Path(tmp))
@@ -261,6 +286,8 @@ def main() -> int:
         (OUT_DIR / "codemirror.bundle.css").write_text(css, encoding="utf-8")
         (OUT_DIR / "LICENSE").write_text(license_text, encoding="utf-8")
         (OUT_DIR / "VERSION").write_text(CM_VERSION + "\n", encoding="utf-8")
+        _write_record({"codemirror.bundle.js": js, "codemirror.bundle.css": css,
+                       "LICENSE": license_text, "VERSION": CM_VERSION + "\n"})
 
     print(f"wrote {OUT_DIR.relative_to(REPO)}")
     return 0
