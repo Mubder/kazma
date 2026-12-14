@@ -23,10 +23,7 @@ _HISTORY_OVERRIDE = (
     "not optional."
 )
 
-_name_ar = (
-    "NAME: In Arabic refer to yourself as كاظمه (or كاظمة). "
-    "Never write كازما."
-)
+_name_ar = "NAME: In Arabic refer to yourself only as كاظمه."
 
 # The lock governs the language of the reply's OWN words. It must never make
 # the model withhold, translate or paraphrase stored content: on 2026-09-25 an

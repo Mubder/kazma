@@ -53,11 +53,10 @@
    * and its stacked CSS does not read the variable.
    */
   var COLUMNS = {
-    // The side menu (expanded; the folded menu keeps its icon width) and the
-    // chat page's session list: the shell's own columns.
+    // The side menu (expanded; the folded menu keeps its icon width): its
+    // Pages and Chats views are one column with this one width.
     'shell-sidebar': { cssVar: '--col-shell-sidebar', min: 200, max: 480, side: 'start', mainMin: 640 },
     'chat-details': { cssVar: '--col-chat-details', min: 230, max: 480, side: 'end', mainMin: 360 },
-    'chat-sessions': { cssVar: '--col-chat-sessions', min: 180, max: 480, side: 'start', mainMin: 420 },
     // Settings: the section list beside the page, and Providers' list beside
     // the open provider (its handle track, 12px, is inside mainMin).
     'settings-nav': { cssVar: '--col-settings-nav', min: 180, max: 420, side: 'start', mainMin: 600 },
@@ -246,7 +245,6 @@
     var host = panel && panel.parentElement;
     if (!host) return 0;
     if (panel.classList.contains('sidebar')) return root.innerWidth || 0;
-    if (panel.classList.contains('chat-sidebar') && host.classList.contains('sidebar')) return root.innerWidth || 0;
     var w = host.getBoundingClientRect().width;
     var kids = host.children;
     for (var i = 0; i < kids.length; i++) {

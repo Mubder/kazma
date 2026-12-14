@@ -884,7 +884,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Spend and counts only: no one's chat or text.",
     },
     "dashboard.spend_people_kazma": {
-        "ar": "عمل كازما نفسه",
+        "ar": "عمل كاظمه نفسه",
         "en": "Kazma's own work",
     },
     "dashboard.spend_people_owner": {

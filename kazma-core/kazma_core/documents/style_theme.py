@@ -129,7 +129,7 @@ def localized_chrome(*, rtl: bool, numerals: str = "latn") -> dict[str, str]:
     """
     if rtl:
         return {
-            "brand": "منظومة كاظمة للذكاء الاصطناعي",
+            "brand": "منظومة كاظمه للذكاء الاصطناعي",
             "brand_short": "كاظمه",
             "toc": "المحتويات",
             "references": "المراجع",

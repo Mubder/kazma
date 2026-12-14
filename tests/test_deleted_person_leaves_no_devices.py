@@ -39,8 +39,9 @@ KEPT_AFTER_DELETE: dict[str, str] = {
 }
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def client():
+    """Start and stop the app inside conftest's per-test settings and session lifetime."""
     from fastapi.testclient import TestClient
     from kazma_ui.app import create_app
 
@@ -58,7 +59,11 @@ def world(client, monkeypatch):
     monkeypatch.setattr(scope, "_enforced", True)
     monkeypatch.setattr(push, "push_available", lambda: True)
     monkeypatch.setattr(ssrf, "_resolve_host_ips", lambda host: ["93.184.216.34"])
-    get_config_store().delete(push._SUBS_KEY)
+    # Both halves of the join belong to this test, including the first
+    # case in a process. Never depend on the previous case's teardown.
+    store = get_config_store()
+    store.delete(identity.REGISTRY_KEY)
+    store.delete(push._SUBS_KEY)
     person = people.create_person("gone-" + uuid.uuid4().hex[:6], "a-long-enough-password",
                                   by=OWNER_ACCOUNT_ID)
     devices: dict[str, str] = {}
@@ -82,8 +87,8 @@ def world(client, monkeypatch):
     try:
         yield {"person": person, "devices": devices}
     finally:
-        get_config_store().delete(push._SUBS_KEY)
-        get_config_store().delete(identity.REGISTRY_KEY)
+        store.delete(push._SUBS_KEY)
+        store.delete(identity.REGISTRY_KEY)
 
 
 def _endpoints() -> set[str]:
@@ -106,7 +111,12 @@ def keys_naming(account_id: str) -> set[str]:
 
 
 def test_a_deleted_persons_devices_are_removed(world) -> None:
-    assert world["devices"]["person"] in _endpoints()
+    from kazma_ui.push import list_subscriptions
+
+    assert {d["endpoint"]: d["_account"] for d in list_subscriptions()} == {
+        world["devices"]["person"]: world["person"]["id"],
+        world["devices"]["owner"]: OWNER_ACCOUNT_ID,
+    }
     people.delete_person(world["person"]["id"], by=OWNER_ACCOUNT_ID)
     assert world["devices"]["person"] not in _endpoints()
     assert world["devices"]["owner"] in _endpoints()  # nobody else's device goes
