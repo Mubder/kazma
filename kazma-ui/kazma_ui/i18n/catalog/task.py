@@ -12,9 +12,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تعذّر إيصال التوجيه. تحقّق من المهمة وأرسله مجددًا.",
     },
     "task.turn_timed_out": {
-        "en": "⚠️ Turn timed out after {seconds}s and was stopped. Try a shorter request or {where}. /long sets the budget for a tracked task once it starts.",
-        "ar": "⚠️ توقّف الدور بعد بلوغ الحد الزمني البالغ {seconds} ثانية. جرّب طلبًا أقصر أو {where}. يحدّد الأمر /long ميزانية المهمة المتتبّعة عند بدئها.",
+        "en": "⚠️ Turn timed out after {duration} and was stopped. Try a shorter request or {where}. /long sets the budget for a tracked task once it starts.",
+        "ar": "⚠️ توقّف الدور بعد بلوغ الحد الزمني البالغ {duration}. جرّب طلبًا أقصر أو {where}. يحدّد الأمر /long ميزانية المهمة المتتبّعة عند بدئها.",
     },
+    # The turn limit as a duration: the Arabic noun follows the count.
+    "task.turn_seconds.zero": {"en": "{n}s", "ar": "{n} ثانية"},
+    "task.turn_seconds.one": {"en": "{n}s", "ar": "ثانية واحدة"},
+    "task.turn_seconds.two": {"en": "{n}s", "ar": "ثانيتين"},
+    "task.turn_seconds.few": {"en": "{n}s", "ar": "{n} ثوانٍ"},
+    "task.turn_seconds.many": {"en": "{n}s", "ar": "{n} ثانية"},
+    "task.turn_seconds.other": {"en": "{n}s", "ar": "{n} ثانية"},
     "task.timeout_env": {
         "en": "raise {variable} in the server environment",
         "ar": "ارفع قيمة {variable} في بيئة الخادم",

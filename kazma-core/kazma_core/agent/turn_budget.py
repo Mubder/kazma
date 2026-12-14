@@ -199,12 +199,13 @@ def resolve_turn_budget(thread_id: str | None = None) -> TurnBudget | None:
 def _timed_out_text(budget: TurnBudget, asked: str | None = None) -> str:
     """The reply a cut turn gives, on every surface."""
     from kazma_core.language_lock import in_their_language
-    from kazma_ui.i18n import t
+    from kazma_ui.i18n import t, t_plural
 
     def words(lang: str) -> str:
         where = (t("task.timeout_env", lang, variable=TURN_TIMEOUT_ENV)
                  if budget.source == "env" else t("task.timeout_settings", lang))
-        return t("task.turn_timed_out", lang, seconds=budget.seconds, where=where)
+        duration = t_plural("task.turn_seconds", budget.seconds, lang)
+        return t("task.turn_timed_out", lang, duration=duration, where=where)
 
     return words("en") if asked is None else in_their_language(asked, words("en"), words("ar"))
 

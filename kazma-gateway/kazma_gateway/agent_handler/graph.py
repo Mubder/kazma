@@ -1241,10 +1241,11 @@ def create_graph_handler(
         from kazma_ui.i18n import t
 
         line = in_their_language(msg.text, t("task.steer_missed", "en"), t("task.steer_missed", "ar"))
-        await manager.send(OutboundMessage(
+        if not await manager.send(OutboundMessage(
             target_id=_build_target_id(msg.platform, msg.context_metadata),
             text=line, context_metadata=msg.context_metadata,
-        ))
+        )):
+            logger.warning("[agent-handler] the %s sender was not told their steer missed the task", msg.platform)
 
     async def _steer_task(msg: IncomingMessage, thread_id: str, text: str, action: str) -> bool | None:
         """``task_ledger.steer_running_task`` for the sender: True when the
