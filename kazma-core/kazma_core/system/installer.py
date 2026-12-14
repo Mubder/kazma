@@ -35,17 +35,14 @@ ALLOWED_PACKAGES: frozenset[str] = frozenset({
     "playwright",
     "textual",
     "python-bidi",
-    "fakeredis",
     "tree-sitter",
     "e2b-code-interpreter",
     "temporalio",
     "docling",
     "pywebpush",
-    "pytesseract",
     "weasyprint",
     "pymupdf",
     "pypdfium2",
-    "pdf2image",
     "pillow",
     "tree-sitter-python",
     "tree-sitter-javascript",
@@ -259,8 +256,6 @@ def _record_installed_extra(extra: str | None, package_name: str | None) -> None
         to_add = ["web"]
     elif package_name in ("textual", "python-bidi"):
         to_add = ["tui"]
-    elif package_name == "fakeredis":
-        to_add = ["test"]
 
     if not to_add:
         return

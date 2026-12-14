@@ -172,72 +172,53 @@ function autoRewriteCommand(commandStr) {
     return { command: tokens, rewritten: false, notice: '' };
 }
 
-function removalError(response, result) {
-    if (!response.ok) {
-        return (result && result.error) || _mcpT('mcp.ui.request_failed_status', 'Request failed ({status})', { status: response.status });
-    }
-    if (!result || result.status !== 'ok') {
-        return (result && result.error) || _mcpT('mcp.ui.removal_unconfirmed', 'The server did not confirm the removal.');
-    }
-    return '';
-}
-
+/* A card's Remove (templates/mcp.html, @click). Removing a server also
+   forgets the keys saved for it (the vault), so it is asked first, and a page
+   that cannot ask removes nothing. The delete goes through kazmaSave: the
+   card goes and "removed" is said only when the server answered
+   {"status": "ok"}; any other answer is said as an error and the card stays.
+   It was an htmx hx-delete that deleted at the first click and toasted
+   "removed" after any response, a refusal or a 500 included (2026-12-14,
+   tests/e2e/test_pages_load_clean.py, its test_mcp_remove_* tests). */
 async function removeMcpServer(button) {
-    var endpoint = button.getAttribute('hx-delete');
+    var endpoint = button && button.getAttribute('data-mcp-remove');
     if (!endpoint) return;
-    // Removing a server also forgets the keys saved for it (the vault), so
-    // it is asked first. It used to go at the first click.
+    if (typeof window === 'undefined' || typeof window.kazmaConfirm !== 'function'
+        || typeof window.kazmaSave !== 'function') return;
     var card = button.closest('.mcp-card');
     var title = card && card.querySelector('h3');
     var name = title ? title.textContent.trim() : '';
-    if (typeof window !== 'undefined' && typeof window.kazmaConfirm === 'function') {
-        var ok = await window.kazmaConfirm({
-            title: _mcpT('mcp.ui.remove_confirm_title', 'Remove {name}?', { name: name }),
-            message: _mcpT('mcp.ui.remove_confirm_body', 'Kazma stops this server and forgets its settings and any keys saved for it.'),
-            confirmText: _mcpT('common.remove', 'Remove'),
-            danger: true
-        });
-        if (!ok) return;
-    }
+    var ok = await window.kazmaConfirm({
+        title: _mcpT('mcp.ui.remove_confirm_title', 'Remove {name}?', { name: name }),
+        message: _mcpT('mcp.ui.remove_confirm_body', 'Kazma stops this server and forgets its settings and any keys saved for it.'),
+        confirmText: _mcpT('common.remove', 'Remove'),
+        danger: true
+    });
+    if (!ok) return;
 
     button.disabled = true;
     try {
-        var response = await fetch(endpoint, {
+        var result = await window.kazmaSave(endpoint, {
             method: 'DELETE',
             headers: { 'Accept': 'application/json' }
         });
-        var result = null;
-        try {
-            result = await response.json();
-        } catch (parseError) {
-            // Preserve the status-based message below for non-JSON failures.
+        if (!result || result.status !== 'ok') {
+            throw new Error((result && result.error)
+                || _mcpT('mcp.ui.removal_unconfirmed', 'The server did not confirm the removal.'));
         }
-        var error = removalError(response, result);
-        if (error) throw new Error(error);
-
         if (card) card.remove();
         notify(_mcpT('mcp.server_removed', 'Server removed'), 'success');
     } catch (error) {
-        notify(_mcpT('mcp.ui.remove_error', 'Failed to remove server: {error}', { error: error.message }), 'error');
+        var why = (error && error.message) || '';
+        // kazmaSave names a failure without a reason by its status alone.
+        if (error && error.status && why === 'HTTP ' + error.status) {
+            why = _mcpT('mcp.ui.request_failed_status', 'Request failed ({status})', { status: error.status });
+        }
+        notify(_mcpT('mcp.ui.remove_error', 'Failed to remove server: {error}', { error: why }), 'error');
         button.disabled = false;
     }
 }
-
-if (typeof document !== 'undefined') {
-    document.addEventListener('click', function(event) {
-        var target = event.target;
-        var button = target && target.closest
-            ? target.closest('button[hx-delete^="/api/mcp/servers/"]')
-            : null;
-        if (!button) return;
-
-        // The template's legacy htmx handler always toasts success after any
-        // response. Take ownership before htmx dispatches so failures remain visible.
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        removeMcpServer(button);
-    }, true);
-}
+if (typeof window !== 'undefined') window.removeMcpServer = removeMcpServer;
 
 function mcpApp() {
     return {
@@ -566,7 +547,6 @@ if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         parseCommand: parseCommand,
         autoRewriteCommand: autoRewriteCommand,
-        removalError: removalError,
         removeMcpServer: removeMcpServer,
         mcpApp: mcpApp,
         notify: notify

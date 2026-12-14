@@ -390,9 +390,9 @@ def register_system_routes(self: Any) -> None:
                 "priority": 10,
                 "description": _i18n(
                     "packages.extra.dev.desc",
-                    "Development tools — pytest, ruff, mypy, locust, pre-commit.",
+                    "Development tools — pytest, ruff, mypy, pre-commit.",
                 ),
-                "packages": ["pytest", "pytest-asyncio", "pytest-cov", "pytest-mock", "ruff", "mypy", "locust", "pre-commit"],
+                "packages": ["pytest", "pytest-asyncio", "pytest-cov", "pytest-mock", "ruff", "mypy", "pre-commit"],
                 "install_cmd": 'uv pip install -e ".[dev]"   # additive — won\'t remove other extras',
             },
             "test": {
@@ -402,7 +402,7 @@ def register_system_routes(self: Any) -> None:
                     "packages.extra.test.desc",
                     "Test-specific dependencies (lighter than dev; includes pytest-timeout).",
                 ),
-                "packages": ["pytest", "pytest-asyncio", "pytest-cov", "pytest-mock", "pytest-timeout", "fakeredis", "httpx"],
+                "packages": ["pytest", "pytest-asyncio", "pytest-cov", "pytest-mock", "pytest-timeout", "httpx"],
                 "install_cmd": 'uv pip install -e ".[test]"   # additive — won\'t remove other extras',
             },
             "tui": {
@@ -495,7 +495,7 @@ def register_system_routes(self: Any) -> None:
                     "Arabic-Indic digits (then: python scripts/ocr_models.py install). Also install "
                     "system tesseract-ocr.",
                 ),
-                "packages": ["pytesseract", "pdf2image", "pillow", "onnxruntime", "opencv-python-headless",
+                "packages": ["pillow", "onnxruntime", "opencv-python-headless",
                              "pyclipper", "numpy"],
                 "install_cmd": 'uv pip install -e ".[ocr]"   # plus OS Tesseract',
             },
@@ -548,7 +548,6 @@ def register_system_routes(self: Any) -> None:
             "arabic-reshaper": "Arabic text shaping for PDF/DOCX",
             "pymysql": "MySQL driver for database_client skill",
             "pymongo": "MongoDB driver for database_client skill",
-            "fakeredis": "In-memory Redis stub for tests",
             "httpx": "HTTP client (also listed in test extra for completeness)",
             "edge-tts": "The default read-aloud voice (Microsoft Edge text-to-speech)",
             "pre-commit": "Git hooks for import + static gates",
@@ -560,8 +559,6 @@ def register_system_routes(self: Any) -> None:
             "temporalio": "Temporal SDK for durable swarm steps",
             "docling": "Local hard-PDF salvage after PyMuPDF",
             "pywebpush": "Web Push (VAPID) for turn-complete",
-            "pytesseract": "Tesseract Python bindings",
-            "pdf2image": "PDF page rasterizer for OCR",
             "onnxruntime": "Runs the neural OCR engine's models",
             "opencv-python-headless": "Image operations of the neural OCR engine",
             "pyclipper": "Text-box geometry of the neural OCR engine",
@@ -578,7 +575,7 @@ def register_system_routes(self: Any) -> None:
         # ── Core dependencies (always installed via monorepo packages) ──
         CORE_PACKAGES = [
             "fastapi", "uvicorn", "langgraph", "langgraph-checkpoint-sqlite",
-            "pydantic", "langchain-core", "langgraph-sdk", "langsmith", "multidict", "werkzeug",
+            "pydantic", "langchain-core", "langgraph-sdk", "langsmith", "multidict",
             "aiosqlite", "langfuse", "pyyaml", "httpx", "cryptography",
             "PyJWT", "jinja2", "python-multipart", "textual", "psutil",
             "websockets", "duckduckgo-search", "trafilatura",
@@ -687,7 +684,7 @@ def register_system_routes(self: Any) -> None:
             core_list.append(info)
 
         # Extras — fully installed only when *every* member package is present.
-        # Partial (e.g. pytest from [dev] but no fakeredis) is reported so the
+        # Partial (e.g. pytest from [dev] but no pytest-timeout) is reported so the
         # UI does not look like a broken install when only one niche dep is missing.
         extras_list = []
         for group_name, group_data in EXTRA_GROUPS.items():

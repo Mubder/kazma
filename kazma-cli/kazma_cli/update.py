@@ -99,11 +99,11 @@ _EXTRA_MARKERS: dict[str, tuple[str, ...]] = {
     # mypy only: pytest is the test extra's (Express's tests part), and an
     # install with it alone must not gain dev's tools at its next update.
     "dev": ("mypy",),
-    "test": ("fakeredis",),
+    "test": ("pytest_timeout",),
     "push": ("pywebpush",),
     "postgres": ("psycopg",),
     "document": ("reportlab",),
-    "ocr": ("pytesseract",),
+    "ocr": ("cv2",),
     "convert": ("weasyprint",),
     "document-platform": ("fitz",),
     "docling": ("docling",),

@@ -421,7 +421,6 @@ def collect(runtime_tests: bool = True) -> dict:
     test_files = [
         f for f in py
         if f.startswith("tests/")
-        or f.startswith("loadtests/")
         or any(part.endswith("_tests") for part in Path(f).parts[:-1])
     ]
     examples = [f for f in py if f.startswith("examples/")]
@@ -630,7 +629,6 @@ def render(m: dict) -> str:
         a = m["areas"][name]
         label = {
             "source": f"Source ({len(m['packages'])} packages)",
-            "tests": "tests/ + loadtests/",
             "root": "root *.py",
         }.get(name, name + "/")
         lines.append(f"| {label} | {a['files']:,} | {a['total']:,} |")

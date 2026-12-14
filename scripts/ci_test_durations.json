@@ -1116,7 +1116,6 @@
   "tests/test_llm_stream.py": 1.5,
   "tests/test_llm_tool_count_limit.py": 1.0,
   "tests/test_load_by_path_registers_module.py": 0.3,
-  "tests/test_loadtest_routes.py": 1.7,
   "tests/test_local_voice_providers_stay_off_the_loop.py": 0.3,
   "tests/test_locomo_bench.py": 1.9,
   "tests/test_log_console_ends_with_its_test.py": 11.1,

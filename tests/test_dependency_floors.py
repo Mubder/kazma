@@ -10,8 +10,11 @@ The advisories are a recorded OSV answer for the versions live ran
 ``scripts/record_osv_advisories.py --python <live python> --write``). Each one
 with a fixed release must have a floor at or above it wherever pyproject
 names the package (and be named at least once), unless it is reviewed
-(``dependency_scanner.REVIEWED_ADVISORIES``). The negative control is the
-pyproject.toml before the floors.
+(``dependency_scanner.REVIEWED_ADVISORIES``) or ``uv.lock`` no longer holds the
+package: Kazma installs it nowhere, so no floor has a parent to move
+(locust's msgpack and werkzeug went with locust, 2026-12-14). The negative
+controls are the pyproject.toml before the floors, and the lock before
+locust left.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 from packaging.requirements import Requirement
@@ -34,6 +38,15 @@ def _advisories() -> list[dict]:
     return [a for a in record["advisories"] if a["fixed_version"] and a["vuln_id"] not in REVIEWED_ADVISORIES]
 
 
+def _norm(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _locked(lock: str) -> set[str]:
+    """Every package the lock resolves, in any extra or group."""
+    return {_norm(p["name"]) for p in tomllib.loads(lock)["package"]}
+
+
 def _floors(pyproject: str) -> dict[str, list[Version | None]]:
     """Each package's floors, every place pyproject names it (None: no floor)."""
     out: dict[str, list[Version | None]] = {}
@@ -42,17 +55,19 @@ def _floors(pyproject: str) -> dict[str, list[Version | None]]:
             req = Requirement(spec)
         except Exception:  # noqa: BLE001 - a string that is not a requirement
             continue
-        name = re.sub(r"[-_.]+", "-", req.name).lower()
+        name = _norm(req.name)
         lows = [Version(s.version) for s in req.specifier if s.operator in (">=", "==", "~=")]
         out.setdefault(name, []).append(max(lows) if lows else None)
     return out
 
 
-def _short_of(pyproject: str) -> list[str]:
+def _short_of(pyproject: str, locked: set[str]) -> list[str]:
     floors = _floors(pyproject)
     problems = []
     for a in _advisories():
-        name = re.sub(r"[-_.]+", "-", a["package"]).lower()
+        name = _norm(a["package"])
+        if name not in locked:
+            continue  # nothing Kazma installs brings it in
         fix = Version(a["fixed_version"])
         named = floors.get(name)
         if not named:
@@ -63,7 +78,8 @@ def _short_of(pyproject: str) -> list[str]:
 
 
 def test_every_advisory_has_a_floor_at_its_fix():
-    problems = _short_of((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    problems = _short_of((REPO / "pyproject.toml").read_text(encoding="utf-8"),
+                         _locked((REPO / "uv.lock").read_text(encoding="utf-8")))
     assert not problems, (
         "pyproject.toml lets an install keep a version OSV has an advisory for. Raise the "
         "floor (in the group that brings the package in) or review it in "
@@ -79,6 +95,15 @@ def test_the_floors_before_the_fix_let_them_through():
     """Negative control: pyproject.toml as it was before these floors."""
     old = subprocess.run(["git", "show", "938b325c:pyproject.toml"], cwd=REPO, capture_output=True,
                          text=True, check=True).stdout
-    problems = _short_of(old)
+    problems = _short_of(old, _locked((REPO / "uv.lock").read_text(encoding="utf-8")))
     assert any(p.startswith("pillow: a floor below 13.0.0") for p in problems)
+    assert any(p.startswith("brotli: no floor") for p in problems)
+
+
+def test_a_package_the_lock_still_holds_keeps_its_floor():
+    """Negative control: with locust's msgpack still locked, dropping its floor fails."""
+    lock = subprocess.run(["git", "show", "ee1f21957:uv.lock"], cwd=REPO, capture_output=True,
+                          text=True, check=True).stdout
+    assert "msgpack" in _locked(lock)
+    problems = _short_of((REPO / "pyproject.toml").read_text(encoding="utf-8"), _locked(lock))
     assert any(p.startswith("msgpack: no floor") for p in problems)

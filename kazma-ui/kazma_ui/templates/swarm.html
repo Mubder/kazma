@@ -924,7 +924,7 @@
      quote, newline or backslash threw and broke this page. #}
   window.KAZMA_WORKERS = {{ (workers or []) | tojson }};
 </script>
-<!-- Mermaid 10.9.8 vendored locally (matches htmx/alpine) — the CDN load
+<!-- Mermaid 10.9.8 vendored locally (as Alpine is) — the CDN load
      left window.mermaid undefined whenever the browser couldn't reach
      jsdelivr, breaking the Workflow Editor DAG ("Mermaid library not loaded"). -->
 <script src="/static/js/mermaid.min.js?v={{ js_version() }}"></script>

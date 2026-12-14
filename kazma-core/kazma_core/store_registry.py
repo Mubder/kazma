@@ -2163,7 +2163,7 @@ INSTALL_CODE_ENTRIES: frozenset[str] = frozenset({
     "kazma-core", "kazma-gateway", "kazma-ui", "kazma-tui", "kazma-cli", "kazma-skills",
     "scripts", "deploy", "serve.py", "run.sh", "setup.ps1", "setup.sh", "setup.cmd",
     # Its tests and what they load.
-    "tests", "fuzz", "loadtests", "conftest.py", "examples",
+    "tests", "fuzz", "conftest.py", "examples",
     # How it is built, locked, packaged and checked.
     "pyproject.toml", "uv.lock", "Dockerfile", "Dockerfile.demo", "docker-compose.yml",
     "docker-compose.ha.yml", "docker-compose.postgres.yml", "fly.toml", ".dockerignore",

@@ -116,7 +116,6 @@ kazma/
 ├── scripts/                 # backup, restore, migrate, smoke, entrypoint
 ├── docs/                    # Docusaurus site + audits + ops + this map
 ├── tests/                   # Root regression suite
-├── loadtests/               # k6/locust
 ├── examples/                # Sample skills + demos
 ├── kazma-core/              # Brain, swarm, tools, safety, db
 ├── kazma-ui/                # FastAPI web + static + SSE
