@@ -4290,15 +4290,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Task notifications",
     },
     "settings.push_state_on": {
-        "ar": "الإشعارات المدفوعة (Web Push) تعمل: كل متصفح سمح بالإشعارات يُبلَّغ عند انتهاء مهمة، حتى إذا أُغلق تبويب كازما أو كان على الهاتف.",
+        "ar": "الإشعارات المدفوعة (Web Push) تعمل: كل متصفح سمح بالإشعارات يُبلَّغ عند انتهاء مهمة، حتى إذا أُغلق تبويب كاظمه أو كان على الهاتف.",
         "en": "Web Push is on: each browser that allows notifications is told when a task finishes, even with Kazma's tab closed or on a phone.",
     },
     "settings.push_state_not_installed": {
-        "ar": "الإشعارات المدفوعة (Web Push) متوقفة: هذا التثبيت ليس فيه جزء الإشعارات المدفوعة. لتشغيلها أضف «الإشعارات المدفوعة» من الإعدادات ← الحزم، ثم أعد تحميل الخادم. حتى ذلك الحين يُقال انتهاء المهمة في تبويب كازما المفتوح فقط.",
+        "ar": "الإشعارات المدفوعة (Web Push) متوقفة: هذا التثبيت ليس فيه جزء الإشعارات المدفوعة. لتشغيلها أضف «الإشعارات المدفوعة» من الإعدادات ← الحزم، ثم أعد تحميل الخادم. حتى ذلك الحين يُقال انتهاء المهمة في تبويب كاظمه المفتوح فقط.",
         "en": "Web Push is off: this install does not have the push notifications part. To turn it on, add “Push notifications” in Settings → Packages, then reload the server. Until then a finished task is said only in an open Kazma tab.",
     },
     "settings.push_state_no_key": {
-        "ar": "الإشعارات المدفوعة (Web Push) متوقفة: تعذّر على كازما إنشاء مفتاح الإشعارات. السبب في السجل (الإعدادات ← النظام)؛ افتح هذه الصفحة مرة أخرى بعد إصلاحه. حتى ذلك الحين يُقال انتهاء المهمة في تبويب كازما المفتوح فقط.",
+        "ar": "الإشعارات المدفوعة (Web Push) متوقفة: تعذّر على كاظمه إنشاء مفتاح الإشعارات. السبب في السجل (الإعدادات ← النظام)؛ افتح هذه الصفحة مرة أخرى بعد إصلاحه. حتى ذلك الحين يُقال انتهاء المهمة في تبويب كاظمه المفتوح فقط.",
         "en": "Web Push is off: Kazma could not make its push key. The reason is in the log (Settings → System); open this page again once it is fixed. Until then a finished task is said only in an open Kazma tab.",
     },
     "settings.turn_spending_saved": {
@@ -4458,8 +4458,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Set by KAZMA_TURN_TIMEOUT_SECONDS in the server's environment; change it there.",
     },
     "settings.turn_timeout_hint": {
-        "ar": "ينطبق على كل الواجهات: محادثة الويب وتطبيقات المحادثة وسطر الأوامر والمهام المجدولة. يُحسب وقت تشغيل الدور فقط، ولا يُحسب أبدًا وقت انتظار موافقتك. الدور الذي يتجاوزه يتوقف ويقول ذلك، ويصلك تنبيه. الأمر /long يرفعه عن المحادثة. القيمة 0 تعني بلا حد (الافتراضي).",
-        "en": "Every surface applies it: the web chat, the chat apps, the command line and scheduled tasks. Only the time a turn runs counts, never the time it waits for your approval. A turn that runs past it is stopped and says so, and you get an alert. /long lifts it for a chat. 0 means no limit (the default).",
+        "ar": "ينطبق على كل الواجهات: محادثة الويب وتطبيقات المحادثة وسطر الأوامر والمهام المجدولة. يُحسب وقت تشغيل الدور فقط، ولا يُحسب أبدًا وقت انتظار موافقتك. الدور الذي يتجاوزه يتوقف ويقول ذلك، ويصلك تنبيه. تستخدم المهمة المتتبّعة ميزانيتها الخاصة عند بدئها. يبقى الحد ساريًا عند اختيار /long وحده. القيمة 0 تعني بلا حد (الافتراضي).",
+        "en": "Every surface applies it: the web chat, the chat apps, the command line and scheduled tasks. Only the time a turn runs counts, never the time it waits for your approval. A turn that runs past it is stopped and says so, and you get an alert. A tracked task uses its own budget once it starts. /long alone keeps this limit. 0 means no limit (the default).",
     },
     "settings.turn_timeout_saved": {
         "ar": "تم حفظ حد وقت الدور",
@@ -4478,8 +4478,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Stop a turn that spends more than (tokens)",
     },
     "settings.turn_token_budget_hint": {
-        "ar": "يُحسب كل استدعاء للنموذج في دور محادثة واحد. عند 70٪ يُطلب من النموذج أن ينهي بما لديه؛ وعند الحد يتوقف الدور ويقول ذلك، والرد بـ «كمل» يمنحه مرة ونصف الحد. الأمر /long يرفعه عن المحادثة. القيمة 0 تعني بلا حد؛ الافتراضي 500,000.",
-        "en": "Every model call of one chat turn counts. At 70% the model is asked to finish with what it has; at the limit the turn stops and says so, and replying “continue” gives it one and a half times the limit. /long lifts it for a chat. 0 means no limit; the default is 500,000.",
+        "ar": "يُحسب كل استدعاء للنموذج في دور محادثة واحد. عند 70٪ يُطلب من النموذج أن ينهي بما لديه؛ وعند الحد يتوقف الدور ويقول ذلك، والرد بـ «كمل» يبدأ دورًا جديدًا. تستخدم المهمة المتتبّعة ميزانيتها الخاصة عند بدئها. يبقى الحد ساريًا عند اختيار /long وحده. القيمة 0 تعني بلا حد؛ الافتراضي 500,000.",
+        "en": "Every model call of one chat turn counts. At 70% the model is asked to finish with what it has; at the limit the turn stops and says so, and replying “continue” starts a new turn. A tracked task uses its own budget once it starts. /long alone keeps this limit. 0 means no limit; the default is 500,000.",
     },
     "settings.uninstall": {
         "ar": "إزالة",
@@ -4582,7 +4582,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Every X API call — posts, replies, deletes, errors — with the tweet text and timestamp. Click a row to read the tweet.",
     },
     "settings.x_audit_moved": {
-        "ar": "كل طلب أرسله كازما إلى إكس مع النص الكامل — أصبح الآن في صفحة المهام المجدولة بجوار المنشورات التي أنتجته.",
+        "ar": "كل طلب أرسله كاظمه إلى إكس مع النص الكامل — أصبح الآن في صفحة المهام المجدولة بجوار المنشورات التي أنتجته.",
         "en": "Every X call Kazma made, with full content — now on the Scheduled page, next to the posts that produced it.",
     },
     "settings.x_audit_open": {
@@ -7420,7 +7420,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Save failed",
     },
     "settings.agentjs.memory_one_memory_saved": {
-        "ar": "حُفظ. يحفظ كازما ذاكرة واحدة من الدور التالي.",
+        "ar": "حُفظ. يحفظ كاظمه ذاكرة واحدة من الدور التالي.",
         "en": "Saved. Kazma keeps one memory from the next turn.",
     },
     "settings.agentjs.memory_knowledge_settings_saved": {

@@ -85,7 +85,7 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
                 title.wait_for()
                 toggle.click()
                 title.wait_for(state="hidden")
-                assert not pg.locator(".sidebar-header .logo-version").is_visible()
+                pg.locator(".sidebar-header .logo-version").wait_for(state="hidden")
                 folded = ".sidebar.collapsed .sidebar-header img.logo-img"
                 pg.locator(f"{folded}:visible").wait_for()
                 assert _visible_marks(pg, folded) == logo

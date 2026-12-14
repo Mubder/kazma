@@ -24,7 +24,7 @@ English and the two mixed:
     "my family"), and "جاري" is "in progress" as often as "my neighbour";
   - an English object pronoun ("I told her", "I met him") is no subject;
 * a sentence end closes the sentence's people: the next sentence starts
-  with no one named ("صديقي نصحني بكازما. ساكن في الكويت" is the user),
+  with no one named ("صديقي نصحني بكاظمه. ساكن في الكويت" is the user),
   except someone the user introduced by name ("عندي أخت اسمها نورة.
   انتقلت إلى روتردام"), who stays named until the speaker or someone else
   is;

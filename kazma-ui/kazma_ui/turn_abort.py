@@ -32,7 +32,7 @@ def _config(thread_id: str) -> dict[str, Any]:
     return {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
 
 
-async def _write_abandoned(graph_inst: Any, thread_id: str) -> None:
+async def _write_abandoned(graph_inst: Any, thread_id: str, *, stop: bool = False) -> None:
     """The checkpoint's turn marked abandoned under the thread's mutation
     lock (TT-04, as every rewriter): its request answered "cancelled"
     (``abort_messages``), no auto-continue, and memory rewound past the
@@ -46,6 +46,13 @@ async def _write_abandoned(graph_inst: Any, thread_id: str) -> None:
     async with thread_mutation(thread_id):
         snap = await graph_inst.aget_state(config)
         values = (snap.values if snap and snap.values else {})
+        if stop:
+            # Stop retains the plan and partial answer. Never mark a completed
+            # chat or a replacement turn that started while cancellation unwound.
+            from kazma_ui.active_turns import is_turn_running
+
+            if is_turn_running(thread_id) or not getattr(snap, "next", None):
+                return
         msgs = list(values.get("messages") or [])
         before = list(msgs)
         msgs = abort_messages(msgs)
@@ -53,12 +60,15 @@ async def _write_abandoned(graph_inst: Any, thread_id: str) -> None:
             "messages": msgs,
             "task_status": "abandoned",
             "auto_continue": False,
+            "tool_calls_pending": [],
         })
+        if stop:
+            return
         # A turn aborted before its answer leaves memory too (M09).
         await rewind_memory(thread_id, before, msgs, tenant_id=space_of_state(values))
 
 
-async def mark_turn_abandoned(thread_id: str, graph_inst: Any) -> bool:
+async def mark_turn_abandoned(thread_id: str, graph_inst: Any, *, stop: bool = False) -> bool:
     """End a cut turn in its checkpoint as :func:`abort_turn` does (the
     marker and the memory rewind), and nothing else: no cancel, no close.
     True when it was written; a failure is said at WARNING."""
@@ -68,7 +78,7 @@ async def mark_turn_abandoned(thread_id: str, graph_inst: Any) -> bool:
     from langgraph.errors import InvalidUpdateError
 
     try:
-        await _write_abandoned(graph_inst, thread_id)
+        await _write_abandoned(graph_inst, thread_id, stop=stop)
         return True
     except (*store_errors(), LookupError, InvalidUpdateError):  # the checkpointer's own; the caller goes on
         logger.warning("[turn] the abandonment marker of thread=%s was NOT written", thread_id[:12],
