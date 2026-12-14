@@ -27,7 +27,7 @@ added here first, then copied.
 | Documentation pages | `docs/docs/`, and the pages directly in `docs/` | `docs/website-pages.json` gives each page its place on the site, or says why it is not published. You copy and translate |
 | What Kazma does | `docs/FEATURES.md` | Every claim on the site's own pages must match it |
 | Known limits | `docs/KNOWN_GAPS.md` | Published as `security/known-gaps`; nothing on the site contradicts it |
-| What changed | `CHANGELOG.md` | Its new entries are what the site may announce |
+| What changed | `CHANGELOG.md` | The site's Changelog page (`changelog`, adapted): `scripts/build_changelog.py` in the website repository rebuilds it from every entry since release 0.21.0; its new entries are also what the site may announce |
 | Numbers | `scripts/generate_metrics.py` | `src/data/metrics.json` and `METRICS.md`, by a daily pull request ([Website metrics](website-metrics.md)). Never by hand |
 
 ## Where things live (the website repository)
@@ -40,7 +40,7 @@ added here first, then copied.
 | Redirects | `public/_redirects` (Cloudflare Pages) |
 | Record of the last sync | `src/data/docs-sync.json`, written only by the plan script |
 | Numbers | `src/data/metrics.json` (read by `src/data/metrics.ts`) and `src/data/METRICS.md` |
-| Claims outside the docs | The home page sections (`src/components/home/`), the Features, Security, FAQ and About pages (`src/components/pages/`; a page file under `src/pages/` and `src/pages/ar/` only names its component and language), `src/data/features.ts` (every line of `docs/FEATURES.md` with its status, English and Arabic), `src/data/faq.ts`, the legal pages in `src/pages/`, `public/llms.txt`, `public/llms-full.txt` and their `public/ar/` copies, and any component that prints a number or a feature |
+| Claims outside the docs | The home page sections (`src/components/home/`), the Features, Security, FAQ and About pages (`src/components/pages/`; a page file under `src/pages/` and `src/pages/ar/` only names its component and language), `src/data/features.ts` (every line of `docs/FEATURES.md` with its status, English and Arabic), `src/data/feature-cards.ts` (the Features page's ability cards, each with an example, written from FEATURES.md and the "What it can do" section of `docs/docs/guide/what-is-kazma.md`), `src/data/faq.ts`, the legal pages in `src/pages/`, `public/llms.txt`, `public/llms-full.txt` and their `public/ar/` copies, and any component that prints a number or a feature |
 | Screenshots | `public/screenshots/` (WebP, English and Arabic, a dark and a `-light` capture of each view; the site shows the one matching its theme): captures of Kazma on this repository's test harness with demo data, never of a live install. When the interface they show changes, retake them with `python scripts/site_screenshots.py --site <KazmaAI checkout>` (it runs `tests/site/test_site_screenshots.py` per language and theme, and changes the site's files only when every capture succeeded) |
 
 ## The procedure
@@ -81,7 +81,7 @@ machine-readable output).
 | SIDEBAR MISSING, SIDEBAR DEAD | Add the entry (English label and Arabic translation); remove the dead one |
 | LINKS | Point it at `/docs/<page>/` for a published page, or at `https://github.com/KazmaAI/kazma/blob/main/<path>` for anything else |
 | CLAIMS | `docs/FEATURES.md` changed: re-read it, then every claim location in the table above (step 5) |
-| NEWS | New CHANGELOG entries: `recent-features` is a synced page; update anything the home page announces |
+| NEWS | New CHANGELOG entries: `recent-features` is a synced page; update anything the home page announces. Since the CHANGELOG is published as the `changelog` page, its changes show as an UPDATE of that page instead: run `python scripts/build_changelog.py --framework <kazma checkout>` in the website repository, translate the entries it reports (`--export-missing FILE`, then `--merge FILE`), and treat its new entries as this row says |
 
 ### 3. Port a page
 
@@ -116,8 +116,11 @@ machine-readable output).
   or add. The plan compares the structure (ENGLISH DRIFT).
 - **Adapted pages** are the exception, marked `"adapted": true` in
   `docs/website-pages.json`: the site writes its own page from the source
-  instead of copying it. Today that is only the docs home (`index`, a landing
-  page with cards and "what is new"). The plan still shows its source's
+  instead of copying it. Today that is the docs home (`index`, a landing
+  page with cards and "what is new") and the Changelog (`changelog`, built
+  from `CHANGELOG.md` by the website's `scripts/build_changelog.py`, with
+  its Arabic kept per entry in `src/data/changelog-ar.json`, so a run
+  changes only the new entries). The plan still shows its source's
   changes (UPDATE); put them into the page in its own layout, from the source,
   `docs/FEATURES.md` and `CHANGELOG.md`. Its English and Arabic still match
   each other.
