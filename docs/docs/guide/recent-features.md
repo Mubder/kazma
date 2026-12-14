@@ -78,6 +78,8 @@ Spaces is built and stays off until it is switched on
 
 - **2026-12-08** Stopping a task ends its crawl too, and a task waiting on
   the crawl sees it.
+- **2026-12-06** A long task continues after a Deep research step finishes,
+  instead of stopping there ([Running work](running-work.md)).
 - **2026-11-13** Knowledge crawls run for hours, stop at a site that keeps
   refusing (Resume continues), and drop pages the site removed
   ([Knowledge Library](knowledge-library.md)).

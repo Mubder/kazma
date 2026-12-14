@@ -11,11 +11,12 @@ description: What Kazma does for you, in plain words, with an example of each ab
 
 ## What it does for you {#what-it-does-for-you}
 
-Kazma is an AI assistant that runs on your own computer, with the AI models
-you choose. You talk to it in your browser, your terminal or your chat apps,
-in English or Arabic. It reads your documents, researches the web, works on
-your code and remembers what you tell it. Before it does anything risky, it
-asks you first.
+**Kazma is the self-hosted AI agent that asks before it acts.** It is an AI
+assistant that runs on your own computer, with the AI models you choose. You
+talk to it in your browser, your terminal or your chat apps, in English or
+Arabic. It reads your documents, researches the web, works on your code and
+remembers what you tell it, and before it does anything risky, it asks you
+first.
 
 Kazma is open source (MIT) and built in Kuwait; its Arabic name is
 **كاظمه**. Every ability on this page is in
