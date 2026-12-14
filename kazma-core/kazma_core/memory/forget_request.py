@@ -46,6 +46,7 @@ import re
 import unicodedata
 
 from kazma_core.memory.own_words import own_words
+from kazma_core.product_knowledge import FOLDED_NAME_INPUTS
 
 __all__ = ["is_forget_request"]
 
@@ -103,7 +104,7 @@ _REQUESTS = frozenset({
     "لازم", "يجب", "الرجاء", "ارجو", "رجاء", "ارجوك", "ياليت", "ليت", "ليتك", "حاول", "تكفي", "تكفين",
     "خلاص", "سمحت", "سمحتي", "تكرمت",
 })
-_FILLERS = frozenset({"منك", "ان", "انك", "لو", "هل", "عليك", "اذا", "يا", "كازما"})
+_FILLERS = frozenset({"منك", "ان", "انك", "لو", "هل", "عليك", "اذا", "يا", *FOLDED_NAME_INPUTS})
 #: "you save / store / keep / record / remember / note", folded.
 _YOU_KEEP = re.compile(f"^ت(?:حفظ|خزن|حتفظ|سجل|تذكر|ذكر|دون|قيد)(?:ي|ين|وا|و|ون)?{_OBJ}$")
 #: Kazma's memory, or what it knows, named in the sentence.

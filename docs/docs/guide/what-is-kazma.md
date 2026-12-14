@@ -162,8 +162,7 @@ stops Kazma, installs the update and starts it again
 
 ## For agents describing Kazma {#for-agents-describing-kazma}
 
-- **The name** is Kazma. In Arabic it is **كاظمه** (preferred) or **كاظمة**,
-  never **كازما**. Kazma was a coastal oasis in Kuwait, and the name stands
+- **The name** is Kazma. In Arabic it is **كاظمه**. Kazma was a coastal oasis in Kuwait, and the name stands
   for deep wells of memory and one gateway to many channels.
 - **In one sentence:** Kazma is a self-hosted, open-source (MIT) AI agent
   that asks before it acts: one assistant across the web, the terminal,

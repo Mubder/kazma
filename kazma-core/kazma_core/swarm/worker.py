@@ -579,7 +579,7 @@ class InProcessWorker(SwarmWorker):
                         system_prompt = f"{base_soul}\n\n{fenced}" if base_soul.strip() else fenced
                 messages.append({"role": "system", "content": system_prompt})
 
-            # Branding + product family (short) so Arabic replies never use كازما.
+            # Branding + product family (short) so Arabic replies use كاظمه.
             try:
                 from kazma_core.product_knowledge import identity_line
 

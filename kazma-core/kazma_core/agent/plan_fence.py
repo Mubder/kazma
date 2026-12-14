@@ -169,7 +169,7 @@ def user_reply_text(text: str | None) -> str:
     (Telegram showed a raw code block glued to every tool-turn reply).
     A plan-only payload (no prose) is returned as-is so the caller's
     fallback text logic still sees content. The Arabic brand spelling
-    (كاظمه, never كازما) is enforced on the prose.
+    (كاظمه) is enforced on the prose.
     """
     prose = prose_for_user(text)
     if prose.strip():
@@ -182,7 +182,7 @@ def normalize_plan_fence(text: str | None) -> str:
 
     Closing ````` is always alone on a line. Never glue prose onto the fence.
     No-op (stripped original) when there is no plan. Also enforces the Arabic
-    brand spelling (كاظمه, never كازما) — every reply boundary (respond
+    brand spelling (كاظمه) — every reply boundary (respond
     persist, SSE/WS done.content, gateway) flows through here.
     """
     raw = str(text or "")

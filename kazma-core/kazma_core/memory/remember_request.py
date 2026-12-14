@@ -32,6 +32,7 @@ from __future__ import annotations
 import re
 
 from kazma_core.memory.own_words import own_words
+from kazma_core.product_knowledge import FOLDED_NAME_INPUTS
 
 __all__ = ["asks_to_remember", "is_remember_request"]
 
@@ -70,7 +71,7 @@ _ENGLISH_OPENERS = frozenset({
     "btw", "kazma", "yes", "yeah", "sure", "alright", "but", "then", "oh,",
 })
 _ARABIC_OPENERS = frozenset({
-    "و", "ف", "طيب", "اوكي", "اوك", "تمام", "زين", "بس", "عاد", "كازما", "يا", "تكفي", "تكفين", "بليز", "رجاء",
+    "و", "ف", "طيب", "اوكي", "اوك", "تمام", "زين", "بس", "عاد", *FOLDED_NAME_INPUTS, "يا", "تكفي", "تكفين", "بليز", "رجاء",
     "رجاءا", "ارجوك", "ارجوكي", "ارجو", "مرحبا", "هلا", "اهلا", "ايضا", "كمان", "وكمان", "بعد",
 })
 #: A way to ask: the request is one in a question too ("Can you remember
@@ -147,7 +148,7 @@ def _opens(lead: list[str], openers: frozenset[str], asking: tuple[str, ...]) ->
             word = lead[at].strip(",")
             if word not in openers:
                 if at > 0 and lead[at - 1] == "يا":
-                    at += 1  # a name called: "يا كازما حط ببالك"
+                    at += 1  # a name called: "يا كاظمه حط ببالك"
                     continue
                 return None
             at += 1

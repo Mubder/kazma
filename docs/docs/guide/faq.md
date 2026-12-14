@@ -22,7 +22,7 @@ Arabic, RTL (`agent.language: ar`, `agent.rtl: true`). Set to `en` for English. 
 
 ### What's "Kazma" mean?
 
-**Kazma** in Latin script; Arabic brand **كاظمه** (preferred) or **كاظمة**. The spelling **كازما** is wrong. The Majlis protocol (`majlis.py`) implements Gulf Arabic conversational rhythms.
+The name is **Kazma** in Latin script and **كاظمه** in Arabic. The Majlis protocol (`majlis.py`) implements Gulf Arabic conversational rhythms.
 
 ### Is web live voice a phone-call (duplex)?
 
