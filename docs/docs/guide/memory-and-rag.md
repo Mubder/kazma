@@ -1160,13 +1160,15 @@ accepts a proposal and applies it.
   `memory_tidy`). A review has a dollar cap (default US$1, at most US$10) and
   a token cap, and each call asks the person's daily limit
   (`daily_limits.call_refusal`); it stops before a call it cannot afford and
-  keeps what it found. About 750 things take about 15 calls. A review can be stopped, and it
+  keeps what it found. Measured on a synthetic graph of 750 things and 1,000 facts: 15 calls, about
+  81,000 prompt tokens and, at a realistic answer size, about 21,000 output tokens. A review can be stopped, and it
   is a run the supervisor watches (`runs/kinds.py`, `memory_tidy`).
 - **Forgetting is final.** A proposal holds ids and the model's reason,
   never a fact's text (the page reads facts by id). Every journaled forget
   drops its space's open proposals (`tidy_store.drop_after_forget`, from
   `forget_journal.mark_applied`, on its own path and replayed over a restored
-  copy); a review that read before a forget stores nothing. A rejected
+  copy), whatever the forget took: a reason may quote any fact of the batch the model read, and
+  the page then says a forget cleared the review. A review that read before a forget stores nothing. A rejected
   proposal is kept only as a salted hash, so it is never proposed again.
 - **Spaces.** A review reads and changes only its own space; in a shared
   space only an owner may run or apply one.

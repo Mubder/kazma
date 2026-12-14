@@ -435,7 +435,7 @@ def _merge(g: Graph, a: str, b: str, why: str, batch: Batch) -> Proposal | None:
     return Proposal("merge", source, target=target, reason=why)
 
 
-def rule_proposals(g: Graph) -> tuple[list[Proposal], set[str]]:
+def _rule_proposals(g: Graph) -> tuple[list[Proposal], set[str]]:
     """The rule pass: each sensitive fact proposed for forgetting (no model;
     its text is never shown to one). Returns them and their fact ids."""
     out, ids = [], set()
@@ -579,7 +579,7 @@ async def _propose(run_id: str, tenant: str, asker: str, client: Any, caps: Caps
 
     started = time.monotonic()
     seq, g = await asyncio.to_thread(read_space, tenant)
-    found, sensitive = rule_proposals(g)
+    found, sensitive = _rule_proposals(g)
     proposed = 0
 
     async def store(proposals: list[Proposal]) -> None:

@@ -615,7 +615,7 @@ def test_the_model_reads_the_memory_inside_a_fence_and_never_a_secret(mem) -> No
 def test_control_with_the_secret_left_in_the_model_would_read_it(mem) -> None:
     from kazma_core.memory import tidy_propose
 
-    mem.mp.setattr(tidy_propose, "rule_proposals", lambda g: ([], set()))
+    mem.mp.setattr(tidy_propose, "_rule_proposals", lambda g: ([], set()))
     mem.mp.setattr(tidy_propose, "for_model", lambda text: str(text or ""))
     _seed(mem.db, OWNER_SPACE_ID, "en")
     stub = StubModel(ANSWERS["en"])
