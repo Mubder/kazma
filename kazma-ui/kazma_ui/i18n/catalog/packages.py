@@ -8,6 +8,70 @@ One slice of the translation catalog, extracted from the former
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "packages.update.cannot_verify_stash": {
+        "ar": "تعذّر التحقق من حفظ التعديلات",
+        "en": "Cannot verify saved edits",
+    },
+    "packages.update.saved": {
+        "ar": "حُفظت التعديلات في نسخة Git المؤقتة {oid}",
+        "en": "Saved edits in stash {oid}",
+    },
+    "packages.update.apply": {
+        "ar": "لاستعادة التعديلات في نسخة عمل نظيفة",
+        "en": "Apply saved edits to a clean checkout",
+    },
+    "packages.update.retained": {
+        "ar": "راجع النسخة المحفوظة {oid}",
+        "en": "Check the retained stash {oid}",
+    },
+    "packages.update.restored": {
+        "ar": "أُعيدت التعديلات المحلية",
+        "en": "Local edits restored",
+    },
+    "packages.update.not_restored": {
+        "ar": "تعذّر استرجاع التعديلات المحلية",
+        "en": "Local edits were NOT reapplied",
+    },
+    "packages.update.conflicts": {
+        "ar": "عالج التعارضات قبل تشغيل كاظمه",
+        "en": "Resolve conflicts before starting Kazma",
+    },
+    "packages.update.cannot_verify_head": {
+        "ar": "تعذّر التحقق من نسخة العمل الحالية (HEAD)",
+        "en": "Cannot verify HEAD",
+    },
+    "packages.update.failed": {
+        "ar": "فشل التحديث عبر Git",
+        "en": "Git update failed",
+    },
+    "packages.update.back": {
+        "ar": "عادت نسخة العمل إلى الإصدار {commit}",
+        "en": "Checkout back at {commit}",
+    },
+    "packages.update.rollback_failed": {
+        "ar": "تعذّر التراجع عبر Git",
+        "en": "Git rollback failed",
+    },
+    "packages.update.incomplete": {
+        "ar": "تعذّر إكمال التراجع. HEAD = {head}",
+        "en": "Rollback incomplete. HEAD = {head}",
+    },
+    "packages.update.unknown_head": {
+        "ar": "تعذّر إكمال التراجع وتحديد الإصدار الحالي (HEAD).",
+        "en": "Rollback incomplete. HEAD is unknown.",
+    },
+    "packages.update.reset_help": {
+        "ar": "افحص حالة الملفات باستخدام git status واحفظ تعديلاتك وعالج أقفال الملفات قبل إعادة الضبط.",
+        "en": "Check git status, copy local edits and resolve file locks before resetting.",
+    },
+    "packages.update.packages_incomplete": {
+        "ar": "قد يكون استبدال الحزم غير مكتمل",
+        "en": "Packages may be half replaced",
+    },
+    "packages.update.stash_help": {
+        "ar": "تُحفظ التعديلات المحلية على الملفات المتتبَّعة وغير المتتبَّعة تلقائيًا ثم تُستعاد بالمعرّف.",
+        "en": "Local edits (tracked and untracked) are saved automatically and restored by ID.",
+    },
     "packages.advisories": {
         "ar": "تنبيهات أمنية",
         "en": "Security advisories",

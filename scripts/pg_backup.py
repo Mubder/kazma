@@ -90,9 +90,12 @@ def main() -> int:
         return 0
 
     if args.cmd == "restore":
+        from kazma_core.db.availability import kazma_database
         from kazma_core.db.backend import get_database_url
         from kazma_core.db.pg_backup import latest_pg_backup, pg_backup_dir
-        from kazma_core.migration.pg_bridge import PgBridgeError, PgToolNotFound, restore_database
+        from kazma_core.errors import described_error
+        from kazma_core.language_lock import operator_message
+        from kazma_core.migration.pg_bridge import PG_TOOL_ERRORS, restore_database
 
         dsn = get_database_url()
         if not dsn:
@@ -112,18 +115,24 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
-        size_mb = dump.stat().st_size / (1024 * 1024)
-        target = dsn.split("@")[-1]  # never print the userinfo (password)
-        if args.dry_run:
-            print(f"Would restore {dump.name} ({size_mb:.1f} MB) into {target}")
-            return 0
-        print(f"Restoring {dump.name} ({size_mb:.1f} MB) into {target} ...")
-        try:
-            warnings = restore_database(dump, dsn)
-        except (PgToolNotFound, PgBridgeError) as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
+        if not kazma_database(dsn, by_identity=False):
+            print(operator_message("settings.restore.target"), file=sys.stderr)
             return 1
-        print(f"Done ({warnings} warning line(s)). Only Kazma's own tables are touched.")
+
+        try:
+            size_mb = dump.stat().st_size / (1024 * 1024)
+            label = f"{dump.name} ({size_mb:.1f} MB)"
+            if args.dry_run:
+                print(operator_message("settings.restore.preview", dump=label))
+                return 0
+            print(operator_message("settings.restore.loading", dump=label))
+            lines = restore_database(dump, dsn)
+        except PG_TOOL_ERRORS as exc:
+            print(described_error(operator_message("settings.restore.failed"), exc), file=sys.stderr)
+            return 1
+        print(operator_message("settings.restore.done"))
+        if lines:
+            print(operator_message("settings.restore.diagnostics", count=lines))
         return 0
 
     return 1

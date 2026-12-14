@@ -51,6 +51,7 @@ from kazma_cli.release_signature import (
     must_be_signed,
     release_version,
 )
+from kazma_core.language_lock import operator_message
 
 logger = logging.getLogger(__name__)
 
@@ -1511,13 +1512,9 @@ def needs_extras_repair(cwd: str | None = None) -> bool:
 
 def _git_status_porcelain(cwd: str) -> str:
     """Return ``git status --porcelain`` output (empty if clean)."""
-    try:
-        result = _run_cmd(["git", "status", "--porcelain"], cwd=cwd)
-        if result.returncode == 0:
-            return (result.stdout or "").strip()
-    except Exception:
-        pass
-    return ""
+    result = _run_cmd(["git", "status", "--porcelain"], cwd=cwd)
+    result.check_returncode()
+    return result.stdout.strip()
 
 
 def _commits_ahead_of_origin(cwd: str) -> int:
@@ -1589,7 +1586,7 @@ def _write_update_state(cwd: str, **fields: object) -> None:
             encoding="utf-8",
         )
     except Exception:
-        logger.debug("Could not write update state", exc_info=True)
+        logger.warning("Could not write update state", exc_info=True)
 
 
 def _read_update_state(cwd: str) -> dict[str, object]:
@@ -1609,7 +1606,7 @@ def _clear_update_state(cwd: str) -> None:
         if path.is_file():
             path.unlink()
     except Exception:
-        logger.debug("Could not clear update state", exc_info=True)
+        logger.warning("Could not clear update state", exc_info=True)
 
 
 def _preflight_git(
@@ -1706,11 +1703,7 @@ def _preflight_git(
 
 
 def _stash_local_changes(cwd: str) -> str | None:
-    """Stash tracked + untracked local edits.
-
-    Returns the unique stash message (for later restore-by-ref), or None if
-    nothing was stashed / stash failed.
-    """
+    """Save tracked and untracked edits and return their immutable object ID."""
     status = _git_status_porcelain(cwd)
     if not status:
         return None
@@ -1730,94 +1723,58 @@ def _stash_local_changes(cwd: str) -> str | None:
     )
     # Include untracked so new local files don't block either.
     # Do NOT use -a (all): ignored files (secrets, .env) stay put.
-    result = _run_cmd(
-        ["git", "stash", "push", "-u", "-m", msg],
-        cwd=cwd,
+    before = _stash_ids(cwd)
+    result = _run_cmd(["git", "stash", "push", "-u", "-m", msg], cwd=cwd)
+    after = _stash_ids(cwd)
+    if result.returncode or not after or after[1:] != before:
+        console.print(
+            operator_message("packages.update.cannot_verify_stash") + "\n  git status\n  git stash list --format=%H"
+        )
+        return None
+    oid = after[0]
+    console.print(operator_message("packages.update.saved", oid=oid), soft_wrap=True)
+    return oid
+
+
+def _stash_ids(cwd: str) -> list[str]:
+    result = _run_cmd(["git", "stash", "list", "--format=%H"], cwd=cwd)
+    result.check_returncode()
+    return result.stdout.splitlines()
+
+
+def _show_saved_edits(oid: str) -> None:
+    console.print(
+        operator_message("packages.update.apply") + f"\n  git stash apply --index {oid}",
+        soft_wrap=True, markup=False,
     )
-    if result.returncode != 0:
-        console.print(
-            f"[red]Could not stash local changes:[/red]\n"
-            f"{(result.stderr or result.stdout or '').strip()}"
-        )
-        console.print(
-            "Fix manually:\n"
-            "  [cyan]git stash push -u -m 'my-local'[/cyan]\n"
-            "  [cyan]kazma update[/cyan]\n"
-            "  [cyan]git stash pop[/cyan]"
-        )
-        return None
-
-    if "No local changes to save" in (result.stdout or ""):
-        return None
-    console.print(f"[green]Stashed local changes[/green] [dim]({msg})[/dim]")
-    return msg
 
 
-def _find_stash_ref(cwd: str, message: str) -> str | None:
-    """Return ``stash@{n}`` whose message contains *message*, else None."""
-    result = _run_cmd(["git", "stash", "list"], cwd=cwd)
-    if result.returncode != 0:
-        return None
-    for line in (result.stdout or "").splitlines():
-        if message in line and line.startswith("stash@{"):
-            ref = line.split(":", 1)[0].strip()
-            if ref:
-                return ref
-    return None
+def _finish_stash(cwd: str, oid: str) -> None:
+    """Git drops by position only. Leave the copy alone if the stack moved."""
+    try:
+        if _stash_ids(cwd)[:1] == [oid]:
+            result = _run_cmd(["git", "stash", "drop", "stash@{0}"], cwd=cwd)
+            if not result.returncode:
+                return
+    except (OSError, subprocess.SubprocessError):
+        logger.warning("Could not remove update stash %s", oid, exc_info=True)
+    console.print(operator_message("packages.update.retained", oid=oid), soft_wrap=True)
 
 
-def _restore_stash(cwd: str, stash_message: str | None = None) -> bool:
-    """Apply the named update stash (or latest kazma-update if message missing).
-
-    On conflict the stash entry is kept. Returns True if restore fully OK.
-    """
-    console.print("[cyan]Restoring your local changes…[/cyan]")
-    ref: str | None = None
-    if stash_message:
-        ref = _find_stash_ref(cwd, stash_message)
-        if ref is None:
-            console.print(
-                f"[yellow]Could not find stash message {stash_message!r}.[/yellow]\n"
-                "  List: [cyan]git stash list[/cyan]"
-            )
-            listing = _run_cmd(["git", "stash", "list"], cwd=cwd)
-            first = (listing.stdout or "").splitlines()[:1]
-            if first and _STASH_MSG_PREFIX in first[0]:
-                ref = first[0].split(":", 1)[0].strip()
-            else:
-                return False
-
-    cmd = ["git", "stash", "pop"]
-    if ref:
-        cmd.append(ref)
-    result = _run_cmd(cmd, cwd=cwd)
-    out = ((result.stdout or "") + "\n" + (result.stderr or "")).strip()
+def _restore_stash(cwd: str, oid: str) -> bool:
+    """Apply once. Keep the saved copy through reinstall and guard resume."""
+    result = _run_cmd(["git", "stash", "apply", "--index", oid], cwd=cwd)
     if result.returncode == 0:
-        console.print("[green]Local changes restored on top of the update.[/green]")
-        if out:
-            console.print(f"[dim]{out[:500]}[/dim]")
+        console.print(operator_message("packages.update.restored"), style="green")
         return True
 
-    # A pop that conflicts leaves conflict markers in the tree, and the next
-    # boot reads them (FA-101). The stash entry is kept on a conflict, so the
-    # edits are safe there: the tree goes back to the commit it was updated
-    # to, and the operator is told which stash holds them.
+    # Do not let the next boot read conflict markers in configuration files.
+    console.print(operator_message("packages.update.not_restored"), style="yellow")
+    _show_saved_edits(oid)
     reset = _run_cmd(["git", "reset", "--hard", "HEAD"], cwd=cwd)
-    console.print(
-        "[yellow]Your local changes were NOT reapplied: they conflict with the update.[/yellow]\n"
-        f"They are kept in the git stash{f' ({ref})' if ref else ''}"
-        f"{f', message {stash_message!r}' if stash_message else ''}; the checkout is the "
-        "updated code, without them.\n"
-        "  List:   [cyan]git stash list[/cyan]\n"
-        "  Apply:  [cyan]git stash pop[/cyan]  (and resolve the conflict)\n"
-        "  Drop:   [cyan]git stash drop[/cyan]  (only after you copied what you need)\n"
-        f"[dim]{out[:600]}[/dim]"
-    )
-    if reset.returncode != 0:
+    if reset.returncode:
         console.print(
-            "[red]Could not clear the conflict from the checkout:[/red] "
-            f"{(reset.stderr or reset.stdout or '').strip()[:300]}\n"
-            "  Run [cyan]git reset --hard HEAD[/cyan] before starting Kazma."
+            operator_message("packages.update.conflicts") + "\n  git status", style="red"
         )
     return False
 
@@ -2356,7 +2313,7 @@ def do_git_update(
     Safety rules:
     * Only hard-resets main/master (use ``--sync-main`` to checkout main first).
     * Local commits ahead of origin require ``--accept-discard-local-commits``.
-    * Named stash so restore does not pop the wrong entry.
+    * Keep the exact stash until the update or rollback is complete.
     * Reinstall must leave ``kazma_cli`` importable or the update fails.
     """
     git_root = _find_git_root()
@@ -2383,10 +2340,8 @@ def do_git_update(
         return False
 
     cwd = str(git_root)
-    stash_msg: str | None = None
+    stash_oid: str | None = None
     edits_restored = True
-    from_commit = get_git_commit("HEAD")
-
     # Crash-recovery (audit): _write_update_state records the phase at every
     # transition, but nothing ever read it — so an update killed mid-flight
     # (Ctrl+C during reinstall, OOM) left kazma-data/update-state.json at e.g.
@@ -2403,6 +2358,8 @@ def do_git_update(
                 f"[cyan]{_update_command('--reinstall', '-y')}[/cyan]",
                 soft_wrap=True,
             )
+            if _prior.get("stash_oid"):
+                _show_saved_edits(str(_prior["stash_oid"]))
     except Exception:
         pass
 
@@ -2433,23 +2390,27 @@ def do_git_update(
         if not ok:
             return False
 
+        from_commit = _checkout_head(cwd)
+        if not from_commit:
+            console.print(operator_message("packages.update.cannot_verify_head"))
+            return False
         _write_update_state(
             cwd,
             phase="preflight_ok",
+            stash_oid=None,
             branch=branch,
             from_commit=from_commit,
             target=_UPDATE_REMOTE_REF,
         )
 
         if _git_status_porcelain(cwd):
-            stash_msg = _stash_local_changes(cwd)
-            if _git_status_porcelain(cwd) and stash_msg is None:
+            stash_oid = _stash_local_changes(cwd)
+            if not stash_oid or _git_status_porcelain(cwd):
                 console.print(
                     "[red]Working tree still dirty — cannot update safely.[/red]"
                 )
                 return False
-            if stash_msg:
-                _write_update_state(cwd, phase="stashed", stash_message=stash_msg)
+            _write_update_state(cwd, phase="stashed", stash_oid=stash_oid)
 
         console.print("[cyan]Fetching origin…[/cyan]")
         fetch = _run_cmd(["git", "fetch", "origin"], cwd=cwd)
@@ -2458,8 +2419,8 @@ def do_git_update(
                 f"[red]git fetch failed:[/red]\n"
                 f"{(fetch.stderr or fetch.stdout or '').strip()}"
             )
-            if stash_msg:
-                _restore_stash(cwd, stash_msg)
+            if stash_oid:
+                _restore_stash(cwd, stash_oid)
             return False
 
         ahead = _commits_ahead_of_origin(cwd)
@@ -2469,8 +2430,8 @@ def do_git_update(
                 f"{_UPDATE_REMOTE_REF}.[/red]\n"
                 "Re-run with [cyan]--accept-discard-local-commits[/cyan] to discard them."
             )
-            if stash_msg:
-                _restore_stash(cwd, stash_msg)
+            if stash_oid:
+                _restore_stash(cwd, stash_oid)
             return False
 
         console.print(
@@ -2488,8 +2449,8 @@ def do_git_update(
                     "signed by a trusted key.[/red]\n"
                     "Unset KAZMA_UPDATE_VERIFY_SIGNATURES to skip this check."
                 )
-                if stash_msg:
-                    _restore_stash(cwd, stash_msg)
+                if stash_oid:
+                    _restore_stash(cwd, stash_oid)
                 return False
             console.print("[green]Target commit signature verified.[/green]")
         _write_update_state(cwd, phase="resetting")
@@ -2502,8 +2463,8 @@ def do_git_update(
                 f"[red]git reset --hard {_UPDATE_REMOTE_REF} failed:[/red]\n"
                 f"{(result.stderr or result.stdout or '').strip()}"
             )
-            if stash_msg:
-                _restore_stash(cwd, stash_msg)
+            if stash_oid:
+                _restore_stash(cwd, stash_oid)
             return False
         console.print(
             f"[green]Now at {_UPDATE_REMOTE_REF}[/green] "
@@ -2515,22 +2476,16 @@ def do_git_update(
             to_commit=get_git_commit("HEAD"),
         )
 
-        if stash_msg:
+        if stash_oid:
             _write_update_state(cwd, phase="restoring_stash")
-            edits_restored = _restore_stash(cwd, stash_msg)
+            edits_restored = _restore_stash(cwd, stash_oid)
 
-    except FileNotFoundError:
-        console.print("[red]git not found. Is Git installed and on PATH?[/red]")
-        return False
-    except subprocess.TimeoutExpired:
-        console.print("[red]git update timed out.[/red]")
-        if stash_msg:
-            _restore_stash(cwd, stash_msg)
-        return False
     except Exception as exc:
-        console.print(f"[red]git update error:[/red] {exc}")
-        if stash_msg:
-            _restore_stash(cwd, stash_msg)
+        from kazma_core.errors import described_error
+
+        console.print(described_error(operator_message("packages.update.failed"), exc))
+        if stash_oid:
+            _show_saved_edits(stash_oid)
         return False
 
     # The server is stopped for the reinstall alone: the git work above runs
@@ -2538,13 +2493,11 @@ def do_git_update(
     # running at the deadline) puts the checkout back.
     hold = _ServerHold(command)
     if not hold.stop_for_update():
-        console.print(f"[yellow]Putting the checkout back at {from_commit}…[/yellow]")
-        _roll_back_checkout(cwd, from_commit, stash_msg)
-        _clear_update_state(cwd)
+        _roll_back_checkout(cwd, from_commit, stash_oid)
         return False
     ok = False
     try:
-        ok = _reinstall_after_reset(cwd, from_commit, stash_msg)
+        ok = _reinstall_after_reset(cwd, from_commit, stash_oid)
     finally:
         back = hold.resume_after_update(ok)
     if ok:
@@ -2555,22 +2508,69 @@ def do_git_update(
             f"  [cyan]{_update_command('--reinstall', '-y')}[/cyan]",
             soft_wrap=True,
         )
-    if ok and back and not edits_restored:
-        return EDITS_NOT_RESTORED
+    if ok and back:
+        if not edits_restored:
+            return EDITS_NOT_RESTORED
+        if stash_oid:
+            _finish_stash(cwd, stash_oid)
+        _clear_update_state(cwd)
+    elif ok and stash_oid:
+        _show_saved_edits(stash_oid)
     return ok and back
 
 
-def _roll_back_checkout(cwd: str, from_commit: str, stash_msg: str | None) -> None:
-    """Put the checkout back at *from_commit*, with the operator's stashed edits."""
+def _checkout_head(cwd: str) -> str:
+    head = _run_cmd(["git", "rev-parse", "--verify", "HEAD"], cwd=cwd)
+    return head.stdout.strip() if head.returncode == 0 else ""
+
+
+def _restore_original_tree(cwd: str, oid: str) -> None:
+    """Restore tracked content and index separately at the original base.
+
+    A second stash apply fails on untracked files already put back by the
+    first apply. They survive reset unless the update tracked the same name.
+    Restore only missing ones, never overwrite new work.
+    """
+    for tree, flags in ((oid, ["--staged", "--worktree"]), (oid + "^2", ["--staged"])):
+        result = _run_cmd(["git", "restore", "--source", tree, *flags, "--", "."], cwd=cwd)
+        result.check_returncode()
+    files = _run_cmd(["git", "ls-tree", "-rz", "--name-only", oid + "^3"], cwd=cwd)
+    files.check_returncode()
+    for name in files.stdout.split("\0"):
+        if name and not os.path.lexists(Path(cwd) / name):
+            result = _run_cmd(["git", "--literal-pathspecs", "restore", "--source", oid + "^3",
+                               "--worktree", "--", name], cwd=cwd)
+            result.check_returncode()
+
+
+def _roll_back_checkout(cwd: str, from_commit: str, stash_oid: str | None) -> None:
+    """Only report a verified reset, separately from package recovery."""
+    actual = ""
     try:
-        _run_cmd(["git", "reset", "--hard", from_commit], cwd=cwd)
-        if stash_msg:
-            _restore_stash(cwd, stash_msg)
-    except (OSError, subprocess.SubprocessError):  # git missing, or it timed out
-        logger.warning("Could not put the checkout back at %s", from_commit, exc_info=True)
+        reset = _run_cmd(["git", "reset", "--hard", from_commit], cwd=cwd)
+        actual = _checkout_head(cwd)
+        if not reset.returncode and actual == from_commit:
+            if stash_oid:
+                _restore_original_tree(cwd, stash_oid)
+            console.print(operator_message("packages.update.back", commit=from_commit), soft_wrap=True)
+            _clear_update_state(cwd)
+            return
+    except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
+        from kazma_core.errors import described_error
+
+        console.print(described_error(operator_message("packages.update.rollback_failed"), exc))
+    _write_update_state(cwd, phase="rollback_failed", actual_head=actual, stash_oid=stash_oid)
+    status = (operator_message("packages.update.incomplete", head=actual) if actual
+              else operator_message("packages.update.unknown_head"))
+    console.print(
+        status + "\n" + operator_message("packages.update.reset_help") + f"\n  git reset --hard {from_commit}",
+        soft_wrap=True, markup=False,
+    )
+    if stash_oid:
+        _show_saved_edits(stash_oid)
 
 
-def _reinstall_after_reset(cwd: str, from_commit: str, stash_msg: str | None) -> bool:
+def _reinstall_after_reset(cwd: str, from_commit: str, stash_oid: str | None) -> bool:
     """The git update's reinstall and postflight, with the server stopped."""
     _write_update_state(cwd, phase="reinstalling")
     if not _reinstall_via_subprocess(cwd):
@@ -2582,20 +2582,16 @@ def _reinstall_after_reset(cwd: str, from_commit: str, stash_msg: str | None) ->
         console.print(
             "[yellow]Reinstall failed — rolling HEAD back to pre-update commit…[/yellow]"
         )
-        _roll_back_checkout(cwd, from_commit, stash_msg)
-        console.print(
-            f"[red]Update aborted; the checkout is back at {from_commit}, and the "
-            "packages may be half replaced.[/red]"
-        )
+        _roll_back_checkout(cwd, from_commit, stash_oid)
+        console.print(operator_message("packages.update.packages_incomplete"), style="red")
         return False
 
     _write_update_state(cwd, phase="postflight")
     if not _postflight_ok(cwd):
         _write_update_state(cwd, phase="postflight_failed")
+        if stash_oid:
+            _show_saved_edits(stash_oid)
         return False
-
-    _write_update_state(cwd, phase="done")
-    _clear_update_state(cwd)
     return True
 
 
@@ -2625,9 +2621,7 @@ def print_help() -> None:
     console.print("[bold]Operator installs (git / main):[/bold]")
     console.print("  • Preferred command: [cyan]kazma update[/cyan] (not manual git pull)")
     console.print("  • Only hard-resets [cyan]main[/cyan]/[cyan]master[/cyan] to origin/main")
-    console.print(
-        "  • Local edits auto-stashed (tracked + untracked), then restored by name"
-    )
+    console.print("  • " + operator_message("packages.update.stash_help"))
     console.print(
         "  • Reinstall preserves optional extras; verifies [cyan]kazma_cli[/cyan] imports"
     )

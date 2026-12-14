@@ -214,19 +214,8 @@ def test_preflight_blocks_local_commits_without_flag(tmp_path):
     assert ok2 is True
 
 
-def test_find_stash_ref_by_message(tmp_path):
-    listing = (
-        "stash@{0}: On main: kazma-update-123-abcd\n"
-        "stash@{1}: On main: other-work\n"
-    )
-
-    def fake_run(cmd, cwd=None, timeout=None):
-        r = MagicMock()
-        r.returncode = 0
-        r.stderr = ""
-        r.stdout = listing if cmd[:3] == ["git", "stash", "list"] else ""
-        return r
-
-    with patch.object(upd, "_run_cmd", side_effect=fake_run):
-        assert upd._find_stash_ref(str(tmp_path), "kazma-update-123-abcd") == "stash@{0}"
-        assert upd._find_stash_ref(str(tmp_path), "missing") is None
+def test_update_cleanup_never_drops_an_intervening_stash(tmp_path):
+    listing = MagicMock(returncode=0, stdout="newer-id\nour-id\n")
+    with patch.object(upd, "_run_cmd", return_value=listing) as git:
+        upd._finish_stash(str(tmp_path), "our-id")
+        git.assert_called_once_with(["git", "stash", "list", "--format=%H"], cwd=str(tmp_path))

@@ -495,7 +495,6 @@ REVIEWED: dict[str, frozenset[str]] = {
         "kazma-core/kazma_core/backup/restic_repo.py::restore",
         "kazma-core/kazma_core/backup/restore.py::_find_backup_root",
         "kazma-core/kazma_core/backup/restore.py::_flatten_into_data_dir",
-        "kazma-core/kazma_core/backup/restore.py::_next_steps",
         "kazma-core/kazma_core/backup/restore.py::restore_files",
         "kazma-core/kazma_core/backup/universal.py::_links_paged_before",
         "kazma-core/kazma_core/backup/universal.py::_offsite_files",
