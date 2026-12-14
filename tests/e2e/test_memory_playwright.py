@@ -90,7 +90,12 @@ def memory_server(tmp_path_factory):
     ensure_ops_schema(o)
     o.close()
 
-    with background_memory_contained():
+    # The memory page needs no external MCP processes. Keep the app's
+    # startup and reconnect loop offline for the life of this test server.
+    from kazma_core.agent_runner import KazmaAgent
+
+    with background_memory_contained(), pytest.MonkeyPatch.context() as patch:
+        patch.setattr(KazmaAgent, "get_mcp_servers_config", lambda self: [])
         port = _free_port()
         app = create_app()
         config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")

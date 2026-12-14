@@ -365,6 +365,7 @@ class _Reader:
         #: More than half of the question, or the chat is not about it.
         self.enough = len(terms) // 2 + 1
         self._copied: dict[str, float] | None = None
+        self._forgotten_ids: set[str] | None = None
 
     def hit(self, row: dict[str, Any]) -> dict[str, Any] | None:
         title = str(row.get("title") or "")
@@ -461,9 +462,10 @@ class _Reader:
         whole, forgotten = forgotten_in_chat(self.tenant_id, (session_id, thread_id))
         if whole:
             return ""
-        uids = forgotten_uids_in_chat(self.tenant_id, (session_id, thread_id)) if forgotten else set()
-        if forgotten:
-            messages = _without_turns(messages, forgotten, uids)
+        if self._forgotten_ids is None:
+            self._forgotten_ids = forgotten_uids_in_chat(self.tenant_id, (session_id, thread_id))
+        if forgotten or self._forgotten_ids:
+            messages = _without_turns(messages, forgotten, self._forgotten_ids)
         since = self._copied_here().get(thread_id or session_id)
         if since is not None:
             # A chat copied here from another space (Spaces S2-12): what was
@@ -662,8 +664,9 @@ def _without_turns(messages: str, forgotten: set[tuple[int, str]], uids: set[str
         opening = rows[said[0]]
         forms = turn_forms(message_text(opening.get("content")),
                            [rows[i] for i in said[1:] if is_steer_row(rows[i])])
-        hidden = (bool(numbers.intersection(numbered)) or any(held_question(forgotten, form) for form in forms)
-                  or (uid_of(group[said[0]]) or uid_of(opening)) in uids)
+        uid = uid_of(group[said[0]]) or uid_of(opening)
+        hidden = uid in uids if uid else (
+            bool(numbers.intersection(numbered)) or any(held_question(forgotten, form) for form in forms))
         if not hidden:
             kept.extend(group)
     return json.dumps(kept, ensure_ascii=False)

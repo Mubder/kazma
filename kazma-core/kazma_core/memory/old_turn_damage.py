@@ -82,13 +82,16 @@ import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from kazma_core.memory.chat_history import STORE_ERRORS
 from kazma_core.memory.config import RELEARN_EMPTIED_FACTS_KEY
 from kazma_core.memory.forget import FORGOTTEN_TIER, KNOWLEDGE_PROMOTION_SOURCES, TURN_COPY, TURN_UID
 from kazma_core.spaces.row_work import install_statements
 from kazma_core.spaces.scope import space_of_record
+
+if TYPE_CHECKING:
+    from kazma_core.memory.file_turn_copies import _Memory as FileMemory
 
 logger = logging.getLogger(__name__)
 
@@ -105,9 +108,10 @@ __all__ = [
     "WRITTEN_BACK",
     "old_damage_counts",
     "run_old_damage_pass",
+    "shares_its_number",
 ]
 
-SWEEP_VERSION = 1
+SWEEP_VERSION = 2
 #: The three kinds, as the report and the marks name them.
 WRITTEN_BACK, KEPT_OUT, FACTS_EMPTIED = "written_back", "kept_out", "facts_emptied"
 #: A copy's verdict: ``{"version", "kind", "state", "reason", "at"}``; state
@@ -491,6 +495,10 @@ class _Chat:
             # chat's) when the message kept none: the turn was said by then.
             return WRITTEN_BACK, ""
         if turn is None:
+            if self.keep_outs:
+                # The chat update time on a reconcile copy can be later
+                # than "remember". It says nothing about the statement.
+                return "left", "time_unknown"
             named = self._named(copy)
             if not named:
                 return "kept", ""
@@ -512,30 +520,35 @@ class _Chat:
         own = self._shas_of(copy)
         return any(f.sha in own for f in self.forgets) or bool(self.kept_out_at(copy.created_at))
 
-    def shares_its_number(self, conn: sqlite3.Connection, copy: _Memory, keys: list[str]) -> bool:
-        """Whether the chat still remembers another memory, note or fact of
-        the copy's number: a forget of a turn from before ids takes them by
-        number, and they are another turn's."""
-        marks = ",".join("?" for _ in keys)
-        others = conn.execute(
-            f"SELECT 1 FROM episodes WHERE tenant_id = ? AND session_id IN ({marks}) AND turn_number = ? "
-            f"AND id != ? AND tier != ? AND {_NO_UID_SQL} LIMIT 1",
-            (copy.tenant, *keys, copy.turn, copy.id, FORGOTTEN_TIER)).fetchone()
-        if others is not None:
-            return True
-        notes = conn.execute(
-            f"SELECT 1 FROM episodes WHERE tenant_id = ? AND session_id = 'memory_store' AND tier != ? "
-            f"AND json_valid(metadata_json) AND json_extract(metadata_json, '$.chat') IN ({marks}) "
-            f"AND json_extract(metadata_json, '$.chat_turn') = ? AND {_NO_UID_SQL} LIMIT 1",
-            (copy.tenant, FORGOTTEN_TIER, *keys, copy.turn)).fetchone()
-        if notes is not None:
-            return True
-        # A fact the copy's own turn stated is stamped with its time.
-        facts = conn.execute(
-            f"SELECT 1 FROM beliefs WHERE tenant_id = ? AND source_session IN ({marks}) AND source_turn = ? "
-            f"AND object != '' AND {_NO_UID_SQL} AND abs(valid_from - ?) >= ? LIMIT 1",
-            (copy.tenant, *keys, copy.turn, copy.created_at, _SAME_TIME)).fetchone()
-        return facts is not None
+
+def shares_its_number(conn: sqlite3.Connection, copy: _Memory | FileMemory, keys: list[str]) -> bool:
+    """Whether the chat still remembers another memory, note or fact of
+    the copy's number: a forget of a turn from before ids takes them by
+    number, and they are another turn's."""
+    marks = ",".join("?" for _ in keys)
+    others = conn.execute(
+        f"SELECT 1 FROM episodes WHERE tenant_id = ? AND session_id IN ({marks}) AND turn_number = ? "
+        f"AND id != ? AND tier != ? AND {_NO_UID_SQL} LIMIT 1",
+        (copy.tenant, *keys, copy.turn, copy.id, FORGOTTEN_TIER)).fetchone()
+    if others is not None:
+        return True
+    notes = conn.execute(
+        f"SELECT 1 FROM episodes WHERE tenant_id = ? AND session_id = 'memory_store' AND tier != ? "
+        f"AND json_valid(metadata_json) AND json_extract(metadata_json, '$.chat') IN ({marks}) "
+        f"AND json_extract(metadata_json, '$.chat_turn') = ? AND {_NO_UID_SQL} LIMIT 1",
+        (copy.tenant, FORGOTTEN_TIER, *keys, copy.turn)).fetchone()
+    if notes is not None:
+        return True
+    # A fact the copy's own turn stated is stamped with its time.
+    from kazma_core.memory.forget import TURN_SHA, question_shas
+
+    facts = conn.execute(
+        f"SELECT json_extract({_META}, '$.{TURN_SHA}') FROM beliefs WHERE tenant_id = ? "
+        f"AND source_session IN ({marks}) AND source_turn = ? "
+        f"AND object != '' AND {_NO_UID_SQL} AND abs(valid_from - ?) >= ?",
+        (copy.tenant, *keys, copy.turn, copy.created_at, _SAME_TIME))
+    own = question_shas(copy.raw)
+    return any(sha not in own for (sha,) in facts)
 
 
 def _stored_turns(conversations: list[dict[str, Any]]) -> list[_Turn]:
@@ -637,7 +650,7 @@ def _sweep_chat(conn: sqlite3.Connection, first: _Memory, records: _Records, rep
         if verdict in (WRITTEN_BACK, KEPT_OUT):
             if forget_keys is None:
                 forget_keys = list(dict.fromkeys([*keys, *chat_keys(first.session, tenant_id=owner)]))
-            if chat.shares_its_number(conn, copy, forget_keys):
+            if shares_its_number(conn, copy, forget_keys):
                 _left(conn, [copy], verdict, "number_shared", report)
             elif _forget(copy, owner, verdict):
                 report[verdict] += 1
@@ -645,7 +658,7 @@ def _sweep_chat(conn: sqlite3.Connection, first: _Memory, records: _Records, rep
             else:
                 report["failed"] += 1
         elif verdict == "left":
-            _left(conn, [copy], WRITTEN_BACK if reason != "keep_out_unproven" else KEPT_OUT, reason, report)
+            _left(conn, [copy], KEPT_OUT if reason in ("keep_out_unproven", "time_unknown") else WRITTEN_BACK, reason, report)
         else:
             report["kept"] += _mark(conn, [copy], "", "kept")
     return {m.id for m in candidates}

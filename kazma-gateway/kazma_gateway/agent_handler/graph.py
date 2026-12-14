@@ -325,6 +325,9 @@ def _merge_transcript(existing: list, converted: list) -> list:
     """
     existing = [m for m in (existing or []) if isinstance(m, dict)]
     converted = [m for m in (converted or []) if isinstance(m, dict)]
+    from datetime import UTC, datetime
+
+    by_uid = {m["turn_uid"]: m for m in existing if m.get("turn_uid") and m.get("role") == "user"}
     by_turn: dict[str, dict[str, Any]] = {}
     by_key: dict[tuple[Any, str], dict[str, Any]] = {}
     for m in existing:
@@ -340,7 +343,10 @@ def _merge_transcript(existing: list, converted: list) -> list:
         row = dict(m)
         tid = str(row.get("turn_id") or "")
         prev = by_turn.get(tid) if tid else None
-        if prev is None:
+        if row.get("role") == "user" and row.get("turn_uid"):
+            # Repeated words can be a different turn, even in the same sync.
+            prev = by_uid.get(row["turn_uid"])
+        elif prev is None:
             prev = by_key.get((row.get("role"), str(row.get("content") or "")))
         if prev is not None:
             for key in _WEB_EXTRAS:
@@ -349,6 +355,8 @@ def _merge_transcript(existing: list, converted: list) -> list:
             prev_tid = str(prev.get("turn_id") or "")
             if prev_tid:
                 used_turns.add(prev_tid)
+        if row.get("role") == "user" and not row.get("ts") and prev is None:
+            row["ts"] = datetime.now(UTC).isoformat()
         used_keys.add((row.get("role"), str(row.get("content") or "")))
         if tid:
             used_turns.add(tid)

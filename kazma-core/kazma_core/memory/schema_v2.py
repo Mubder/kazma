@@ -683,6 +683,14 @@ def ensure_primary_schema(conn: Any) -> None:
     # its id in the key (2026-12).
     add_missing_columns(conn, "memory_fact_keepouts", (("question_sha", "TEXT NOT NULL DEFAULT ''"),))
     _keepouts_keyed_by_turn_uid(conn)
+    # Turn ids follow copies across chats. The old keys lead with the
+    # session, so a lookup by space and id otherwise scans the whole space.
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_forgotten_uid ON memory_forgotten(tenant_id, turn_uid)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_fact_keepouts_uid ON memory_fact_keepouts(tenant_id, turn_uid)")
+    from kazma_core.memory.forget import _EPISODE_TURN_UID
+
+    conn.execute(f"CREATE INDEX IF NOT EXISTS idx_episodes_uid ON episodes(tenant_id, {_EPISODE_TURN_UID})")
+    conn.execute(f"CREATE INDEX IF NOT EXISTS idx_beliefs_uid ON beliefs(tenant_id, {_EPISODE_TURN_UID})")
     # A summary's level: week, or a month or project roll-up (topic_rollups).
     add_missing_columns(conn, "memory_summaries", (("level", "TEXT NOT NULL DEFAULT 'week'"),))
     add_missing_columns(

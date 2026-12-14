@@ -457,8 +457,8 @@ def _forgotten_by_the_user(conn: sqlite3.Connection, row: Any, question: str | N
     # By its turn's id, else its question, whatever number this copy carries
     # (2026-12).
     uid = turn_uid_of(row["metadata_json"])
-    if uid and uid in forgotten_turn_uids(conn, tenant_id=space_of_record(row["tenant_id"]), keys=keys):
-        return True
+    if uid:
+        return uid in forgotten_turn_uids(conn, tenant_id=space_of_record(row["tenant_id"]), keys=keys)
     return held_question(turns, question)
 
 
