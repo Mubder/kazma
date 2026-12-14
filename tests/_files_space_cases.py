@@ -410,6 +410,7 @@ class _Page:
 
 def _browser_case(tool_name: str, **kwargs: Any) -> None:
     def run(w: World) -> None:
+        from kazma_core.security import ssrf
         from kazma_core.web_acquire import interactive
         from kazma_skills.native.browser_automation import tools as browser
 
@@ -422,14 +423,16 @@ def _browser_case(tool_name: str, **kwargs: Any) -> None:
         async def launchable() -> None:
             return None
 
+        # Keep URL validation real without resolving the stand-in page on the network.
+        w.patch.setattr(ssrf, "_resolve_host_ips", lambda host: ["93.184.216.34"] if host == "example.org" else [])
         w.patch.setattr(interactive, "open_page", open_page)
         w.patch.setattr(browser, "_refuse_if_unlaunchable", launchable)
         w.patch.setitem(browser._state, "page", None)
         w.patch.setitem(browser._state, "space", None)
         try:
             # B leaves a page open that shows B's marker.
-            w.tool("b", "browser_navigate", url=f"https://example.org/{w.marks.b}")
-            assert len(pages) == 1 and w.marks.b in pages[0].shown
+            opened = w.tool("b", "browser_navigate", url=f"https://example.org/{w.marks.b}")
+            assert len(pages) == 1 and w.marks.b in pages[0].shown, opened
             try:
                 shown = w.tool("a", tool_name, **kwargs)
             except Exception as exc:  # noqa: BLE001 -- a stand-in page's limits

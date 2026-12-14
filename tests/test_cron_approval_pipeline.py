@@ -219,7 +219,7 @@ async def test_deliver_valid_target_untouched(monkeypatch):
     s._store = _Store(sibling="telegram:OTHER")
     target = await s._resolve_target(_job(target="telegram:111"))
     assert target == "telegram:111"
-    assert await s._send({"job_id": "cron-x", "target": target, "body": "hello", "attempts": 1}) == (True, "")
+    assert await s._send({"job_id": "cron-x", "target": target, "body": "hello", "attempts": 1}) == "sent:telegram:111"
     assert sent == [("telegram:111", "hello")]
     assert s._store.repaired is None  # valid row never touched
 
@@ -233,8 +233,8 @@ async def test_deliver_undeliverable_logs_critical_never_crashes(monkeypatch):
     s = sched.CronScheduler.__new__(sched.CronScheduler)
     s._store = _Store(sibling="")  # no sibling, no session
     assert await s._resolve_target(_job(target="", thread="ghost")) == ""
-    ok, error = await s._send({"job_id": "cron-x", "target": "", "body": "text", "attempts": 1})
-    assert ok is False and "delivery target" in error
+    error = await s._send({"job_id": "cron-x", "target": "", "body": "text", "attempts": 1})
+    assert error.outcome == "not_sent" and "delivery target" in error
 
 
 # ── Item 3: denial notification ───────────────────────────────────────

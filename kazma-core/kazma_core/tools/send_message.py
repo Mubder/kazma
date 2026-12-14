@@ -20,9 +20,10 @@ import asyncio
 import contextvars
 import logging
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 __all__ = [
+    "SendResult",
     "register_message_backend",
     "send_message",
     "send_failed",
@@ -228,6 +229,62 @@ def web_gateway_block(thread_id: str) -> dict[str, str]:
     }
 
 
+class SendResult(str):
+    """A delivery receipt, also readable by existing text tools and plugins.
+
+    Only a definite refusal permits another attempt. Keep the distinction
+    even when a plugin passes the receipt through as plain text.
+    """
+
+    @classmethod
+    def from_backend(cls, answer: object, target: str, text: str) -> SendResult:
+        """Normalize an explicit legacy acknowledgement at the delivery boundary."""
+        if not isinstance(answer, str):
+            return cls.uncertain(text)
+        if answer == "ok":
+            return cls.sent(target)
+        receipt = cls(answer)
+        if receipt.outcome == "unknown" and not receipt.startswith("Error: [unknown]"):
+            return cls.uncertain(text)
+        return receipt
+
+    @classmethod
+    def sent(cls, target: str) -> SendResult:
+        return cls(f"sent:{target}")
+
+    @classmethod
+    def refused(cls, reason: str) -> SendResult:
+        return cls(f"Error: {reason}")
+
+    @classmethod
+    def uncertain(cls, text: str, *, partial: bool = False) -> SendResult:
+        from kazma_core.language_lock import in_their_language
+
+        if partial:
+            return cls("Error: [partial] " + in_their_language(
+                text, "Only part of the message was confirmed. Check the chat. Do not resend.",
+                "تأكّد وصول جزء من الرسالة فقط. تحقّق من المحادثة ولا تُعِد الإرسال.",
+            ))
+        return cls("Error: [unknown] " + in_their_language(
+            text, "Delivery is uncertain. Check the chat. Do not resend.",
+            "وصول الرسالة غير مؤكد. تحقّق من المحادثة ولا تُعِد الإرسال.",
+        ))
+
+    @property
+    def outcome(self) -> Literal["sent", "not_sent", "partial", "unknown"]:
+        if self.startswith("sent:") and self[5:].strip():
+            return "sent"
+        if self.startswith("Error: [partial]"):
+            return "partial"
+        if self.startswith("Error: [unknown]") or not self.startswith("Error:"):
+            return "unknown"
+        return "not_sent"
+
+    @property
+    def unconfirmed(self) -> bool:
+        return self.outcome in ("unknown", "partial")
+
+
 def register_message_backend(name: str, handler: Callable) -> None:
     """Register a platform send handler.
 
@@ -240,7 +297,7 @@ def register_message_backend(name: str, handler: Callable) -> None:
     _message_backends[name] = handler
 
 
-async def send_message(target_id: str, text: str, *, backend: str = "telegram", **kwargs: Any) -> str:
+async def send_message(target_id: str, text: str, *, backend: str = "telegram", **kwargs: Any) -> SendResult:
     """Send a message through the specified backend.
 
     Args:
@@ -256,12 +313,13 @@ async def send_message(target_id: str, text: str, *, backend: str = "telegram", 
     """
     handler = _message_backends.get(backend)
     if handler is None:
-        return f"Error: no backend '{backend}'"
-    return await handler(target_id, text, **kwargs)
+        return SendResult.refused(f"no backend '{backend}'")
+    result = await handler(target_id, text, **kwargs)
+    return SendResult.from_backend(result, target_id, text)
 
 
 def send_failed(result: object) -> bool:
-    """Whether a send's answer means the message was NOT delivered.
+    """Whether delivery is unconfirmed. Never use this alone to decide to retry.
 
     Backends answer ``sent:<target>`` or ``Error: ...``. The gateway's backend
     answered "sent" whatever the platform said until 2026-10-02, and the
@@ -269,7 +327,7 @@ def send_failed(result: object) -> bool:
     did not read the answer at all: a refused send was logged as delivered.
     Every caller reads it now (``tests/test_send_results_read.py``).
     """
-    return not isinstance(result, str) or result.startswith("Error")
+    return SendResult(result).outcome != "sent"
 
 
 #: Telegram's limit for a document a bot sends.

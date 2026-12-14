@@ -1921,6 +1921,26 @@ async def supervisor_node(
         }
 
     start = time.monotonic()
+
+    async def _record_call_failure(exc: Exception, started: float) -> None:
+        # Per-call ledger (observability §A): durable record of the failure.
+        # Off the loop: the ledger is a SQLite write per call, and its switch
+        # a settings read (arecord_llm_call runs both in a thread).
+        try:
+            from kazma_core.observability.llm_ledger import arecord_llm_call, provider_of
+
+            await arecord_llm_call(
+                thread_id=str(state.get("thread_id", "")),
+                iteration=int(state.get("iteration", 0) or 0),
+                provider=provider_of(turn_llm),
+                model=str(routed_model or ""),
+                duration_ms=(time.monotonic() - started) * 1000,
+                status="error",
+                error_kind=str(getattr(exc, "kind", "") or type(exc).__name__),
+            )
+        except Exception:
+            logger.warning("[Supervisor] Could not record model failure", exc_info=True)
+
     try:
         from kazma_core.llm_provider import LLMError
         from kazma_core.retry import friendly_llm_error, load_retry_config
@@ -2206,23 +2226,7 @@ async def supervisor_node(
         from kazma_core.agent.content_refusal import person_text
         from kazma_core.retry import friendly_llm_error
 
-        # Per-call ledger (observability §A): durable record of the failure.
-        # Off the loop: the ledger is a SQLite write per call, and its switch
-        # a settings read (arecord_llm_call runs both in a thread).
-        try:
-            from kazma_core.observability.llm_ledger import arecord_llm_call, provider_of
-
-            await arecord_llm_call(
-                thread_id=str(state.get("thread_id", "")),
-                iteration=int(state.get("iteration", 0) or 0),
-                provider=provider_of(turn_llm),
-                model=str(routed_model or ""),
-                duration_ms=(time.monotonic() - start) * 1000,
-                status="error",
-                error_kind=str(getattr(exc, "kind", "") or type(exc).__name__),
-            )
-        except Exception:
-            pass
+        await _record_call_failure(exc, start)
 
         # Name the endpoint that rejected us. `turn_llm` is the client
         # actually used for this call (registry-resolved, not the compile-time
@@ -2259,103 +2263,111 @@ async def supervisor_node(
             ],
         }
 
-    duration_ms = (time.monotonic() - start) * 1000
-    _prev_tokens = _turn_tokens_used
-    _turn_tokens_used = _ttb.add_call_tokens(_turn_tokens_used, response.usage)
-    _call_tokens = max(0, _turn_tokens_used - _prev_tokens)
-    _call_cost = float(response.cost_usd or 0.0)
-    _cost_known = bool(getattr(response, "cost_known", True))
-    _exempt_cost_breaker = False
-    _under_steps = False
-    _task_spent = ""
-    if _task_runtime_on and _active_task_ledger is not None:
-        def _record_task_spend() -> tuple[bool, bool, str]:
-            from kazma_core.agent.task_check import (
-                _budget_exceeded_reason,
-                _task_under_step_budget,
+    async def _account_call(reply: Any, client: Any, duration_ms: float, _served_model: str = "") -> tuple[bool, str]:
+        """Charge one response before deciding whether another call is allowed."""
+        nonlocal _turn_tokens_used, breaker_reset
+        _prev_tokens = _turn_tokens_used
+        _turn_tokens_used = _ttb.add_call_tokens(_turn_tokens_used, reply.usage)
+        _call_tokens = max(0, _turn_tokens_used - _prev_tokens)
+        _call_cost = float(reply.cost_usd or 0.0)
+        _cost_known = bool(getattr(reply, "cost_known", True))
+        _exempt_cost_breaker = False
+        _under_steps = False
+        _task_spent = ""
+        if _task_runtime_on and _active_task_ledger is not None:
+            def _record_task_spend() -> tuple[bool, bool, str]:
+                from kazma_core.agent.task_check import (
+                    _budget_exceeded_reason,
+                    _task_under_step_budget,
+                )
+
+                led = _get_ledger_store().active_for(_steer_tid)
+                if led is None or not led.task_id:
+                    return False, False, ""
+                led.spend["steps"] = int(led.spend.get("steps") or 0) + 1
+                led.spend["tokens"] = int(led.spend.get("tokens") or 0) + _call_tokens
+                led.spend["cost_usd"] = float(led.spend.get("cost_usd") or 0.0) + _call_cost
+                if not _cost_known:
+                    led.spend["unpriced_calls"] = int(led.spend.get("unpriced_calls") or 0) + 1
+                led.touch()
+                _get_ledger_store().save(led)
+                max_cap = float((led.budget or {}).get("max_cost_usd") or 0.0)
+                exempt = max_cap > 0.0 and float(led.spend["cost_usd"]) <= max_cap
+                # Spent steps, tokens or cost stop the tool loop here; task_check
+                # is not on that loop and would only see it after the extra calls.
+                spent = _budget_exceeded_reason(led)
+                return exempt, _task_under_step_budget(led) and not spent, spent
+
+            _exempt_cost_breaker, _under_steps, _task_spent = await asyncio.to_thread(
+                _record_task_spend
+            )
+        if not _exempt_cost_breaker:
+            cost_breaker.record_cost(reply.cost_usd)
+        breaker_reset = {
+            **breaker_reset,
+            "turn_tokens": _turn_tokens_used,
+            "task_check_nudge": False,
+            "task_under_step_budget": _under_steps,
+        }
+
+        # Per-call ledger (observability §A): durable record of the success,
+        # including failover attribution (failover_from = primary model).
+        # Off the loop: the ledger is a SQLite write per call, and its switch a
+        # settings read (arecord_llm_call runs both in a thread).
+        try:
+            from kazma_core.observability.llm_ledger import (
+                answered_with_own_key,
+                arecord_llm_call,
+                generation_ms_of,
+                generation_tokens_of,
+                provider_of,
             )
 
-            led = _get_ledger_store().active_for(_steer_tid)
-            if led is None or not led.task_id:
-                return False, False, ""
-            led.spend["steps"] = int(led.spend.get("steps") or 0) + 1
-            led.spend["tokens"] = int(led.spend.get("tokens") or 0) + _call_tokens
-            led.spend["cost_usd"] = float(led.spend.get("cost_usd") or 0.0) + _call_cost
-            if not _cost_known:
-                led.spend["unpriced_calls"] = int(led.spend.get("unpriced_calls") or 0) + 1
-            led.touch()
-            _get_ledger_store().save(led)
-            max_cap = float((led.budget or {}).get("max_cost_usd") or 0.0)
-            exempt = max_cap > 0.0 and float(led.spend["cost_usd"]) <= max_cap
-            # Spent steps, tokens or cost stop the tool loop here; task_check
-            # is not on that loop and would only see it after the extra calls.
-            spent = _budget_exceeded_reason(led)
-            return exempt, _task_under_step_budget(led) and not spent, spent
+            await arecord_llm_call(
+                thread_id=str(state.get("thread_id", "")),
+                iteration=int(state.get("iteration", 0) or 0),
+                provider=provider_of(client),
+                model=str(reply.model or _served_model or routed_model or ""),
+                usage=reply.usage,
+                cost_usd=float(reply.cost_usd or 0.0),
+                duration_ms=duration_ms,
+                status="ok",
+                failover_from=str(routed_model or "") if _served_model else "",
+                priced=bool(getattr(reply, "cost_known", True)),
+                own_key=answered_with_own_key(reply),
+                # The call's own generation time, never duration_ms above: that
+                # one is the supervisor's clock (retries and their waits too).
+                generation_ms=generation_ms_of(reply),
+                generation_tokens=generation_tokens_of(reply),
+            )
+        except Exception:
+            logger.warning("[Supervisor] Could not record model usage", exc_info=True)
 
-        _exempt_cost_breaker, _under_steps, _task_spent = await asyncio.to_thread(
-            _record_task_spend
-        )
-    if not _exempt_cost_breaker:
-        cost_breaker.record_cost(response.cost_usd)
-    breaker_reset = {
-        **breaker_reset,
-        "turn_tokens": _turn_tokens_used,
-        "task_check_nudge": False,
-        "task_under_step_budget": _under_steps,
-    }
-
-    # Per-call ledger (observability §A): durable record of the success,
-    # including failover attribution (failover_from = primary model).
-    # Off the loop: the ledger is a SQLite write per call, and its switch a
-    # settings read (arecord_llm_call runs both in a thread).
-    try:
-        from kazma_core.observability.llm_ledger import (
-            answered_with_own_key,
-            arecord_llm_call,
-            generation_ms_of,
-        generation_tokens_of,
-            provider_of,
-        )
-
-        _served_model = _served_by[-1] if _served_by else ""
-        await arecord_llm_call(
-            thread_id=str(state.get("thread_id", "")),
-            iteration=int(state.get("iteration", 0) or 0),
-            provider=provider_of(_served_clients[-1] if _served_clients else turn_llm),
-            model=str(response.model or _served_model or routed_model or ""),
-            usage=response.usage,
-            cost_usd=float(response.cost_usd or 0.0),
+        # Trace
+        tracer.trace_llm_call(
+            model=reply.model,
+            prompt=str(messages[-1].get("content", ""))[:500],
+            response=reply.content[:500],
+            tokens=reply.usage.get("total_tokens", 0),
+            cost=reply.cost_usd,
             duration_ms=duration_ms,
-            status="ok",
-            failover_from=str(routed_model or "") if _served_model else "",
-            priced=bool(getattr(response, "cost_known", True)),
-            own_key=answered_with_own_key(response),
-            # The call's own generation time, never duration_ms above: that
-            # one is the supervisor's clock (retries and their waits too).
-            generation_ms=generation_ms_of(response),
-            generation_tokens=generation_tokens_of(response),
+            priced=bool(getattr(reply, "cost_known", True)),
         )
-    except Exception:
-        pass
 
-    # Trace
-    tracer.trace_llm_call(
-        model=response.model,
-        prompt=str(messages[-1].get("content", ""))[:500],
-        response=response.content[:500],
-        tokens=response.usage.get("total_tokens", 0),
-        cost=response.cost_usd,
-        duration_ms=duration_ms,
-        priced=bool(getattr(response, "cost_known", True)),
-    )
+        logger.info(
+            "[Supervisor] LLM responded: model=%s tokens=%d cost=$%.4f duration=%.0fms tool_calls=%d",
+            reply.model,
+            reply.usage.get("total_tokens", 0),
+            reply.cost_usd,
+            duration_ms,
+            len(reply.tool_calls),
+        )
 
-    logger.info(
-        "[Supervisor] LLM responded: model=%s tokens=%d cost=$%.4f duration=%.0fms tool_calls=%d",
-        response.model,
-        response.usage.get("total_tokens", 0),
-        response.cost_usd,
-        duration_ms,
-        len(response.tool_calls),
+        return _under_steps, _task_spent
+
+    _under_steps, _task_spent = await _account_call(
+        response, _served_clients[-1] if _served_clients else turn_llm,
+        (time.monotonic() - start) * 1000, _served_by[-1] if _served_by else "",
     )
 
     # ── Task Ledger persistence: plan steps + declared next action ────
@@ -2433,7 +2445,49 @@ async def supervisor_node(
         # bubble text. Retry once with an explicit nudge on ANY iteration.
         # (Previously gated on `iteration > 0`, which let iteration=0 empty
         # replies reach respond_node and stream as empty — 2026-07-31.)
+        async def _empty_budget_stop() -> dict[str, Any] | None:
+            # The empty response can itself exhaust the budget.
+            from kazma_core.agent.turn_input import extract_latest_user_text
+            from kazma_core.language_lock import in_their_language
+            from kazma_core.spaces import daily_limits as _person_limits
+
+            user_text = extract_latest_user_text(messages, image_marker=False)
+            refusal = ""
+            token_stop = _token_limit and _turn_tokens_used >= _token_limit and _active_task_ledger is None
+            if _task_spent or cost_breaker.should_halt():
+                refusal = in_their_language(
+                    user_text, "The model returned no answer. The budget is spent, so I stopped.",
+                    "لم يُرجع النموذج إجابة. توقفت لنفاد الميزانية.",
+                )
+            elif token_stop:
+                refusal = _ttb.stop_text(user_text, _turn_tokens_used, _token_limit)
+            else:
+                daily = await asyncio.to_thread(_ttb.daily_limit_check)
+                if daily.get("over"):
+                    refusal = _ttb.daily_refusal_text(user_text, daily["spent"], daily["limit"])
+                elif _person_limits.may_apply():
+                    mine = await asyncio.to_thread(_person_limits.verdict)
+                    if mine and mine.get("over") and not await asyncio.to_thread(
+                        _person_limits.on_own_key, str(getattr(turn_llm, "provider_name", "") or ""),
+                    ):
+                        refusal = _person_limits.refusal_text(user_text, mine)
+            if refusal:
+                return {
+                    **breaker_reset,
+                    **_ec("terminal" if _task_spent else "budget"),
+                    "next_node": NodeName.RESPOND,
+                    "turn_budget_stopped": bool(token_stop),
+                    "messages": messages + [{"role": "assistant", "content": refusal}],
+                    "last_model": response.model,
+                    "last_tokens": response.usage.get("total_tokens", 0),
+                    "last_cost_usd": response.cost_usd,
+                }
+            return None
+
         if not content:
+            stop = await _empty_budget_stop()
+            if stop is not None:
+                return stop
             logger.warning(
                 "[Supervisor] LLM returned empty content "
                 "(iteration=%d) — retrying with pruned context nudge", iteration,
@@ -2455,6 +2509,7 @@ async def supervisor_node(
                     + _nudge_tail
                 )},
             ]
+            nudge_started = time.monotonic()
             try:
                 nudge_response = await invoke_llm_chat(
                     turn_llm,
@@ -2464,24 +2519,26 @@ async def supervisor_node(
                     **(await chat_reasoning_kwargs(turn_llm)),
                     thread_id=str(state.get("thread_id") or ""),
                 )
-                _turn_tokens_used = _ttb.add_call_tokens(_turn_tokens_used, nudge_response.usage)
-                breaker_reset = {**breaker_reset, "turn_tokens": _turn_tokens_used}
-                if nudge_response.content and nudge_response.content.strip():
-                    content = nudge_response.content.strip()
-                    # The first (empty) attempt was still billed — fold its
-                    # usage/cost into the nudge response so cost tracking
-                    # reflects both calls (audit: cost-breaker undercount).
-                    if response is not None:
-                        nudge_response.usage = LLMProvider._merge_usage(
-                            response.usage, nudge_response.usage
-                        )
-                        nudge_response.cost_usd += response.cost_usd
-                    response = nudge_response  # update for tracing/cost
-                    logger.info("[Supervisor] Nudge retry succeeded — content recovered (%d chars)", len(content))
-                else:
-                    logger.warning("[Supervisor] Nudge retry returned empty content — routing to synthesis fallback")
             except Exception as nudge_exc:
                 logger.warning("[Supervisor] Nudge retry failed: %s — routing to synthesis fallback", nudge_exc)
+                await _record_call_failure(nudge_exc, nudge_started)
+            else:
+                _under_steps, _task_spent = await _account_call(
+                    nudge_response, turn_llm, (time.monotonic() - nudge_started) * 1000,
+                )
+                # The per-call accounting above is separate. The turn's
+                # last-call summary includes both attempts, even two blanks.
+                nudge_response.usage = LLMProvider._merge_usage(response.usage, nudge_response.usage)
+                nudge_response.cost_usd += response.cost_usd
+                response = nudge_response
+                if nudge_response.content and nudge_response.content.strip():
+                    content = nudge_response.content.strip()
+                    logger.info("[Supervisor] Nudge retry succeeded — content recovered (%d chars)", len(content))
+                else:
+                    stop = await _empty_budget_stop()
+                    if stop is not None:
+                        return stop
+                    logger.warning("[Supervisor] Nudge retry returned empty content — routing to synthesis fallback")
 
         # Reject leaked tool-call markup / mid-thought stubs (not a real answer)
         if content and is_unusable_assistant_content(content):

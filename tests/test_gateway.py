@@ -371,21 +371,47 @@ class TestGatewayManager:
 
     @pytest.mark.asyncio
     async def test_graceful_drain(self) -> None:
-        """stop() drains remaining messages from the queue."""
+        """Every queued message gets an explanation, including its reply context."""
         manager = GatewayManager(max_queue_size=10)
-
-        drained: list[IncomingMessage] = []
-        original_drain = manager.queue.get_nowait
-
-        # Put messages on the queue before stopping
-        await manager.queue.put(IncomingMessage(platform="t", sender_id="t:1", text="msg1"))
-        await manager.queue.put(IncomingMessage(platform="t", sender_id="t:1", text="msg2"))
-
+        adapter = DummyAdapter()
+        manager.add_adapter(adapter)
         await manager.start()
+        for i, text in enumerate(("hello", "مرحبا")):
+            manager.queue.put_nowait(IncomingMessage(
+                platform="dummy", sender_id=f"dummy:{i}", text=text, context_metadata={"chat_id": i},
+            ))
         await manager.stop()
-
-        # Queue should be empty after stop()
         assert manager.queue.empty()
+        assert [o.context_metadata["chat_id"] for o in adapter.sent] == [0, 1]
+        assert "stopp" in adapter.sent[0].text.lower()
+        assert "توقف" in adapter.sent[1].text
+
+    async def test_consumer_propagates_cancel(self, monkeypatch):
+        manager = GatewayManager()
+        monkeypatch.setattr(manager.queue, "get", AsyncMock(side_effect=asyncio.CancelledError))
+        with pytest.raises(asyncio.CancelledError):
+            await manager._consume()
+
+    async def test_stop_while_waiting_for_chat_lock(self, monkeypatch):
+        monkeypatch.setattr("kazma_gateway.gateway._HANDLER_DRAIN_S", 0)
+        manager = GatewayManager()
+        adapter = DummyAdapter()
+        manager.add_adapter(adapter)
+        locked = asyncio.Lock()
+        waiting = asyncio.Event()
+
+        async def handler(msg):
+            waiting.set()
+            async with locked:
+                raise AssertionError("must not start")
+
+        manager.on_message(handler)
+        async with locked:
+            await manager.start()
+            manager.queue.put_nowait(IncomingMessage(platform="dummy", sender_id="dummy:7", text="hello"))
+            await waiting.wait()
+            await manager.stop()
+        assert [o.target_id for o in adapter.sent] == ["dummy:7"]
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -1002,3 +1028,22 @@ def test_group_add_announces_chat_id(monkeypatch) -> None:
         "message": {"text": "hi", "chat": {"id": 1804015016, "type": "private"}}
     }))
     assert len(sent) == 1
+
+
+async def test_shutdown_notice_survives_closed_adapter_and_restart(tmp_path):
+    from kazma_gateway.chat_outbox import ChatOutbox
+
+    manager = GatewayManager()
+    adapter = DummyAdapter()
+    manager.add_adapter(adapter)
+    path = tmp_path / "chat.db"
+    manager.set_outbox(ChatOutbox(path))
+    await manager.start()
+    manager.queue.put_nowait(IncomingMessage(platform="dummy", sender_id="dummy:7", text="hello"))
+    await manager.stop()
+    restarted = GatewayManager()
+    restarted.add_adapter(adapter)
+    restarted.set_outbox(ChatOutbox(path))
+    assert await restarted._drain_outbox_once() == 1
+    assert [o.target_id for o in adapter.sent] == ["dummy:7"]
+    assert "stopped" in adapter.sent[0].text

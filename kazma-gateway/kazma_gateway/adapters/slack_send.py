@@ -12,7 +12,7 @@ __all__ = [
     "sanitize_outbound",
 ]
 
-SLACK_MAX_MESSAGE_LEN = 3900  # leave headroom under 4000
+SLACK_MAX_MESSAGE_LEN = 40_000  # chat.postMessage truncates longer text
 
 # Audit G9b: agent/tool output is posted verbatim to Slack with mrkdwn=True, so
 # broadcast/mention markup is interpreted. A reply containing <!everyone> /
@@ -64,31 +64,6 @@ def chunk_message(text: str, limit: int = SLACK_MAX_MESSAGE_LEN) -> list[str]:
     and a split landing inside a ``` code fence is closed and reopened
     across chunks — the old fixed-width slice cut mid-markup (audit L-11).
     """
-    if not text:
-        return []
-    if len(text) <= limit:
-        return [text]
+    from kazma_gateway.adapters.message_parts import markdown_parts
 
-    chunks: list[str] = []
-    remaining = text
-    while remaining:
-        if len(remaining) <= limit:
-            chunks.append(remaining)
-            break
-
-        window = remaining[:limit]
-        cut = window.rfind("\n")
-        if cut < limit // 2:
-            cut = window.rfind(" ")
-        if cut < limit // 2:
-            cut = limit
-
-        chunk = remaining[:cut]
-        remaining = remaining[cut:].lstrip("\n") if remaining[cut:].startswith("\n") else remaining[cut:]
-
-        if chunk.count("```") % 2 == 1:
-            chunk += "\n```"
-            if remaining:
-                remaining = "```\n" + remaining
-        chunks.append(chunk)
-    return chunks or [text]
+    return markdown_parts(text, limit)

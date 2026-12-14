@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable
 import httpx
 
 from kazma_gateway import send_report
+from kazma_gateway.adapters.message_parts import boundary
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +100,7 @@ def _find_html_split(window: str, max_len: int) -> int:
         idx = window.rfind(marker)
         if idx >= min_keep:
             return idx + len(marker)
-    return max_len
+    return boundary(window)
 
 
 def chunk_html_message(text: str, max_len: int = TELEGRAM_MAX_MESSAGE_LEN) -> list[str]:
@@ -182,7 +183,9 @@ def chunk_message(
     chunks: list[str] = []
     rest = text
     while rest:
-        cut = max(1, telegram_cut(rest, max_len))
+        cut = max(1, telegram_cut(rest[:max_len], max_len))
+        if cut < len(rest):
+            cut = boundary(rest[:cut])
         chunks.append(rest[:cut])
         rest = rest[cut:]
     return chunks
@@ -306,6 +309,7 @@ async def send_chunks_with_retry(
                         payload["text"] = strip_telegram_html(chunk)
                     parse_mode_fallback_done = True
                     continue
+                send_report.part_failed(exc)
                 try:
                     err_body = exc.response.text[:300]
                 except Exception:

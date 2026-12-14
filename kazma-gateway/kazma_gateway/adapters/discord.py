@@ -994,6 +994,7 @@ class DiscordAdapter(SenderGate, BaseAdapter):
                     send_report.part_delivered()
                     break  # success — move to next chunk
                 except httpx.HTTPStatusError as exc:
+                    send_report.part_failed(exc)
                     logger.error("[discord] HTTP %d on send to %s: %s", exc.response.status_code, channel_id, exc.response.text[:200])
                     break
                 except Exception as exc:
@@ -1081,6 +1082,9 @@ class DiscordAdapter(SenderGate, BaseAdapter):
             )
             return True
         except Exception as exc:  # noqa: BLE001
+            from kazma_gateway import send_report
+
+            send_report.part_failed(exc)
             logger.warning("[discord] attachment send failed: %s", type(exc).__name__)
             return False
 

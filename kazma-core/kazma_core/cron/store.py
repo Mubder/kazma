@@ -51,6 +51,7 @@ from typing import Any
 import aiosqlite
 
 from kazma_core.cron.clock import SYSTEM_CLOCK, CronClock
+from kazma_core.tools.send_message import SendResult
 
 logger = logging.getLogger(__name__)
 
@@ -374,7 +375,7 @@ def _delivery_alert(delivery_id: int, job_id: str, *, state: str, purpose: str, 
     if state == "unknown":
         alert = {"ops_key": "cron.delivery_unknown",
                  "title": f"A scheduled message for job {job_id} may not have arrived",
-                 "detail": "Kazma stopped while sending it; check the chat. It is not resent.", "severity": "warn"}
+                 "detail": error or "Kazma stopped while sending it; check the chat. It is not resent.", "severity": "warn"}
     else:
         alert = {"ops_key": "cron.delivery_failed",
                  "title": f"A scheduled message for job {job_id} was not delivered",
@@ -855,7 +856,7 @@ class SQLiteCronStore:
                 cur = await db.execute(
                     "INSERT OR IGNORE INTO cron_deliveries (job_id, tenant_id, fire_key, purpose, target, body, "
                     "due_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (job_id, row["tenant_id"], fire_key, result.purpose, result.target, result.body[:4000],
+                    (job_id, row["tenant_id"], fire_key, result.purpose, result.target, result.body,
                      due, self.clock.time()))
                 delivery_id = cur.lastrowid if cur.rowcount else None
             failures = 0 if result.success else int(row["failure_count"] or 0) + 1
@@ -889,7 +890,7 @@ class SQLiteCronStore:
                 "delivery_state = ?, delivery_error = '' WHERE job_id = ?",
                 (status, norm_iso(nxt) if nxt is not None else row["next_run"], timing, prompt, series_start,
                  outside_text,
-                 (result.result_text or "")[:5000], result.outcome, now_iso, failures, finished,
+                 result.result_text or "", result.outcome, now_iso, failures, finished,
                  "pending" if delivery_id is not None else ("" if result.success else row["delivery_state"]),
                  job_id))
             event_id = await self._event(db, job_id, "fire_finished", source="scheduler", detail={
@@ -931,7 +932,7 @@ class SQLiteCronStore:
                 cur = await db.execute(
                     "INSERT OR IGNORE INTO cron_deliveries (job_id, tenant_id, fire_key, purpose, target, body, "
                     "due_at, created_at) VALUES (?, ?, ?, 'missed', ?, ?, ?, ?)",
-                    (job_id, row["tenant_id"], f"{job_id}:{due}:missed", target, notice[:4000], due,
+                    (job_id, row["tenant_id"], f"{job_id}:{due}:missed", target, notice, due,
                      self.clock.time()))
                 delivery_id = cur.lastrowid if cur.rowcount else None
             nxt = advance(str(row["timing"]), now, str(row["series_start"] or ""))
@@ -980,9 +981,9 @@ class SQLiteCronStore:
             claimed["state"] = "sending"
             return claimed
 
-    async def finish_delivery(self, delivery_id: int, *, owner: str, delivered: bool, error: str = "",
+    async def finish_delivery(self, delivery_id: int, *, owner: str, result: SendResult,
                               now: float | None = None, dropped: bool = False) -> dict[str, Any] | None:
-        """Acknowledge a send (``delivered``) or record a refused one.
+        """Settle a receipt atomically with the job, event and any alert.
 
         ``dropped``: the delivery's chat is no longer its person's (unlinked,
         deleted or disabled once Spaces is enforced): it ends ``dropped``,
@@ -1003,6 +1004,7 @@ class SQLiteCronStore:
                 return None
             job_id = row["job_id"]
             purpose = row["purpose"]
+            error = "" if result.outcome == "sent" else str(result)
             if dropped:
                 state = "dropped"
                 await db.execute(
@@ -1013,7 +1015,7 @@ class SQLiteCronStore:
                     "finished_at = CASE WHEN status = 'delivering' THEN ? ELSE finished_at END, "
                     "delivery_state = 'dropped', delivery_error = ? WHERE job_id = ?",
                     (self._now_iso(), error[:500], job_id))
-            elif delivered:
+            elif result.outcome == "sent":
                 state = "delivered"
                 await db.execute(
                     "UPDATE cron_deliveries SET state = 'delivered', finished_at = ?, lease_owner = '', "
@@ -1027,6 +1029,10 @@ class SQLiteCronStore:
                         "ELSE last_outcome END WHERE job_id = ?", (self._now_iso(), job_id))
                 else:
                     await db.execute("UPDATE cron_jobs SET delivery_state = 'delivered' WHERE job_id = ?", (job_id,))
+            elif result.unconfirmed:
+                state = "unknown"
+                notice = await self._delivery_unknown(db, row, ts, error)
+                await self._enqueue_alert(db, **notice)
             else:
                 attempts = int(row["attempts"])
                 terminal = (not row["target"]) or attempts >= DELIVERY_MAX_ATTEMPTS \
@@ -1040,8 +1046,9 @@ class SQLiteCronStore:
                     await db.execute(
                         "UPDATE cron_jobs SET status = CASE WHEN status = 'delivering' THEN 'undeliverable' "
                         "ELSE status END, finished_at = CASE WHEN status = 'delivering' THEN ? ELSE finished_at END, "
-                        "delivery_state = 'undeliverable', delivery_error = ?, last_outcome = 'undeliverable' "
-                        "WHERE job_id = ?", (self._now_iso(), error[:500], job_id))
+                        "delivery_state = 'undeliverable', delivery_error = ?, "
+                        "last_outcome = CASE WHEN ? = 'missed' THEN last_outcome ELSE 'undeliverable' END "
+                        "WHERE job_id = ?", (self._now_iso(), error[:500], purpose, job_id))
                     await self._enqueue_alert(db, **_delivery_alert(
                         delivery_id, str(job_id), state="undeliverable", purpose=str(purpose), error=error[:500]))
                 else:
@@ -1074,22 +1081,26 @@ class SQLiteCronStore:
             rows = [dict(r) for r in await cur.fetchall()
                     if not (r["lease_owner"] == owner and int(r["id"]) in keep)]
             for row in rows:
-                await db.execute(
-                    "UPDATE cron_deliveries SET state = 'unknown', finished_at = ?, lease_owner = '', "
-                    "last_error = 'Kazma stopped while sending; the message may or may not have arrived.' "
-                    "WHERE id = ? AND state = 'sending'", (ts, row["id"]))
-                await db.execute(
-                    "UPDATE cron_jobs SET status = CASE WHEN status = 'delivering' THEN 'delivery_unknown' "
-                    "ELSE status END, "
-                    "finished_at = CASE WHEN status = 'delivering' THEN ? ELSE finished_at END, "
-                    "delivery_state = 'unknown', last_outcome = 'delivery_unknown', "
-                    "delivery_error = 'Kazma stopped while sending; check the chat.' WHERE job_id = ?",
-                    (self._now_iso(), row["job_id"]))
+                notice = await self._delivery_unknown(db, row, ts, "")
+                await self._enqueue_alert(db, **notice)
                 await self._event(db, row["job_id"], "delivery_unknown", source="scheduler",
                                   detail={"delivery_id": row["id"]})
-                await self._enqueue_alert(db, **_delivery_alert(
-                    int(row["id"]), str(row["job_id"]), state="unknown", purpose=str(row["purpose"]), error=""))
             return rows
+
+    async def _delivery_unknown(self, db: Any, row: Any, ts: float, error: str) -> dict[str, Any]:
+        """Same terminal transition for a lost acknowledgement and a dead sender."""
+        detail = error or "Kazma stopped while sending; the message may or may not have arrived."
+        await db.execute(
+            "UPDATE cron_deliveries SET state = 'unknown', finished_at = ?, lease_owner = '', "
+            "lease_until = 0, last_error = ? WHERE id = ? AND state = 'sending'", (ts, detail, row["id"]))
+        await db.execute(
+            "UPDATE cron_jobs SET status = CASE WHEN status = 'delivering' THEN 'delivery_unknown' "
+            "ELSE status END, finished_at = CASE WHEN status = 'delivering' THEN ? ELSE finished_at END, "
+            "delivery_state = 'unknown', delivery_error = ?, "
+            "last_outcome = CASE WHEN ? = 'missed' THEN last_outcome ELSE 'delivery_unknown' END WHERE job_id = ?",
+            (self._now_iso(), detail, row["purpose"], row["job_id"]))
+        return _delivery_alert(
+            int(row["id"]), str(row["job_id"]), state="unknown", purpose=str(row["purpose"]), error=error)
 
     # ── the alert outbox ─────────────────────────────────────────────────
 

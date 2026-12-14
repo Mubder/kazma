@@ -188,3 +188,75 @@ def test_the_digest_reads_a_line_the_scheduler_writes():
     lines = emitted_app_lines(product_roots())
     assert any(daily_digest._CRON_LINE.search(line) for line in lines)
     assert not any(daily_digest._CRON_LINE.search(line) for line in ["[cron] fire done job=1 outcome=1"])
+
+
+@pytest.mark.parametrize("mode", ["uncertain", "partial", "raised", "refused"])
+async def test_gateway_delivery_outcomes(tmp_path, capture, monkeypatch, caplog, mode):
+    """Real adapter report → gateway backend → cron claim, settlement and alert."""
+    import httpx
+    from kazma_gateway import send_report
+    from kazma_gateway.agent_handler.graph import make_gateway_send_handler
+    from kazma_gateway.gateway import BaseAdapter, GatewayManager
+
+    attempts = []
+
+    class Telegram(BaseAdapter):
+        name = "telegram"
+
+        async def listen(self, queue, shutdown_event):
+            await shutdown_event.wait()
+
+        async def send(self, outbound):
+            attempts.append(outbound.text)
+            if mode == "raised":
+                raise TimeoutError("acknowledgement lost")
+            if mode == "partial":
+                send_report.part_delivered()
+            send_report.part_failed(httpx.ReadTimeout("lost") if mode == "uncertain" else httpx.ConnectError("no"))
+            return False
+
+    manager = GatewayManager()
+    manager.add_adapter(Telegram())
+    sm = importlib.import_module("kazma_core.tools.send_message")
+    monkeypatch.setitem(sm._message_backends, "telegram", make_gateway_send_handler(manager, None))
+    store, sched = await _setup(tmp_path, kind="reminder")
+    try:
+        await sched._execute(await store.get("cron-out"))
+        await _drain(sched)
+        job = await store.get("cron-out")
+        row, = await store.deliveries_for("cron-out")
+        if mode == "refused":
+            assert len(attempts) == row["attempts"] == store_mod.DELIVERY_MAX_ATTEMPTS
+            assert job.status == JobStatus.UNDELIVERABLE
+            assert [a[0] for a in capture["alerts"]] == ["cron.delivery_failed"]
+        else:
+            assert len(attempts) == row["attempts"] == 1
+            assert job.status == JobStatus.DELIVERY_UNKNOWN
+            assert job.delivery_state == row["state"] == "unknown"
+            assert [a[0] for a in capture["alerts"]] == ["cron.delivery_unknown"]
+            assert "NOT sent" not in caplog.text
+            assert "stopped" not in capture["alerts"][0][2]
+            assert "did not take" not in job.delivery_error
+            if mode == "partial":
+                assert "part" in job.delivery_error.lower()
+    finally:
+        await store.close()
+
+
+@pytest.mark.parametrize("word", ["word", "كلمة"])
+async def test_whole_scheduled_answer(tmp_path, capture, monkeypatch, word):
+    from types import SimpleNamespace
+
+    answer = "\n\n".join(f"{i} " + (word + " ") * 60 + word for i in range(25))
+
+    async def turn(**kwargs):
+        return SimpleNamespace(text=answer, error=None, turn_failed=False, interrupted=False)
+
+    monkeypatch.setattr("kazma_core.agent.turn.run_agent_turn", turn)
+    store, sched = await _setup(tmp_path)
+    try:
+        await sched._execute(await store.get("cron-out"))
+        assert capture["sent"] == [("telegram:42", answer)]
+        assert (await store.get("cron-out")).last_result == answer
+    finally:
+        await store.close()

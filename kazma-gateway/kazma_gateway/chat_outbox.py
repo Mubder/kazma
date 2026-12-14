@@ -20,6 +20,8 @@ chat (``OutboundMessage.durable``, the default) is written here first, in
   ``unknown`` or ``undeliverable`` opens with a line saying an earlier
   message may not have reached them in full (``take_notice``), in their
   language;
+* a batch reservation is still unattempted. Recovery returns it to pending
+  with its payload intact. Only start_attempt promotes it to sending.
 * a row left ``sending`` by a process that died is ``unknown`` at the next
   start (``recover``): it may have left before the process died, and the rule
   is never twice.
@@ -42,6 +44,8 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+
+from kazma_core.tools.send_message import SendResult
 
 logger = logging.getLogger(__name__)
 
@@ -165,8 +169,8 @@ class ChatOutbox:
 
     # -- one reply ----------------------------------------------------------------
 
-    def begin(self, outbound: Any, now: float | None = None) -> str | None:
-        """Record *outbound* as being sent now. Its row id, or None when it
+    def begin(self, outbound: Any, now: float | None = None, *, pending: bool = False) -> str | None:
+        """Record *outbound* for immediate sending or a later outbox pass. Its row id, or None when it
         cannot be kept (then it is sent once, as before)."""
         payload = _encode_outbound(outbound)
         if payload is None:
@@ -178,21 +182,34 @@ class ChatOutbox:
         platform = outbound.target_id.split(":", 1)[0]
         self._tx(lambda c: c.execute(
             "INSERT INTO outbox (id, target_id, platform, payload, state, owner, attempts, "
-            "created_at, next_attempt_at, lease_until) VALUES (?, ?, ?, ?, 'sending', ?, 1, ?, ?, ?)",
-            (row_id, outbound.target_id, platform, payload, self.owner, now, now, now + LEASE_S)))
+            "created_at, next_attempt_at, lease_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (row_id, outbound.target_id, platform, payload, "pending" if pending else "sending",
+             None if pending else self.owner, int(not pending), now, now, None if pending else now + LEASE_S)))
         return row_id
 
-    def finish(self, row_id: str, outcome: str, now: float | None = None, error: str = "") -> str:
+    def start_attempt(self, row_id: str) -> bool:
+        """Only this owner's reservation can cross the send boundary."""
+        return self._tx(lambda c: c.execute(
+            "UPDATE outbox SET state = 'sending', attempts = attempts + 1, lease_until = ? "
+            "WHERE id = ? AND state = 'reserved' AND owner = ?",
+            (time.time() + LEASE_S, row_id, self.owner)).rowcount == 1)
+
+    def finish(self, row_id: str, outcome: SendResult | str, now: float | None = None, error: str = "") -> str:
         """Record one try's *outcome* (``sent``, ``not_sent``, ``partial``,
         ``unknown``), or ``dropped`` -- a reply no longer to be sent (its
         chat's person was unlinked, S3-07; nothing owed). Returns the row's
         state now."""
         now = time.time() if now is None else now
 
+        if isinstance(outcome, SendResult):
+            outcome = outcome.outcome
+        if outcome not in {"sent", "not_sent", "unknown", "partial", "dropped"}:
+            raise ValueError("Unrecognized delivery outcome")
+
         def work(c: sqlite3.Connection) -> str:
-            row = c.execute("SELECT target_id, attempts, created_at, state FROM outbox WHERE id = ?",
+            row = c.execute("SELECT target_id, attempts, created_at, state, owner FROM outbox WHERE id = ?",
                             (row_id,)).fetchone()
-            if row is None or row["state"] != "sending":
+            if row is None or row["state"] not in ("sending", "reserved") or row["owner"] != self.owner:
                 return row["state"] if row is not None else "missing"
             if outcome in ("sent", "dropped"):
                 state = outcome
@@ -239,7 +256,7 @@ class ChatOutbox:
                     gave_up.append({"platform": row["platform"], "attempts": row["attempts"],
                                     "error": row["last_error"] or ""})
                     continue
-                c.execute("UPDATE outbox SET state = 'sending', owner = ?, attempts = attempts + 1, "
+                c.execute("UPDATE outbox SET state = 'reserved', owner = ?, "
                           "lease_until = ? WHERE id = ?", (self.owner, now + LEASE_S, row["id"]))
                 to_send.append((row["id"], row["payload"], row["created_at"]))
             return to_send, gave_up
@@ -260,6 +277,10 @@ class ChatOutbox:
         now = time.time() if now is None else now
 
         def work(c: sqlite3.Connection) -> int:
+            # A reservation precedes link checks and platform work. No send
+            # started, so retain both the payload and the original due time.
+            c.execute("UPDATE outbox SET state = 'pending', owner = NULL, lease_until = NULL "
+                      "WHERE state = 'reserved' AND owner != ?", (self.owner,))
             rows = c.execute("SELECT id, target_id FROM outbox WHERE state = 'sending' AND owner != ?",
                              (self.owner,)).fetchall()
             for row in rows:

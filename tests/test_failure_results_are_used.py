@@ -15,7 +15,7 @@ this is the class gate.
 a send or a delivery, and since 2026-11 (roadmap theme 1) for a write to the
 vault, the chat store or the swarm store: every module-level function and
 method defined in
-``SCOPE`` whose return annotation is ``bool`` or ``tuple[bool, ...]``, or
+``SCOPE`` whose return annotation is ``SendResult``, ``bool`` or ``tuple[bool, ...]``, or
 that returns a dict literal with an ``"ok"`` key or a call with an ``ok=``
 keyword.
 
@@ -127,7 +127,7 @@ def _answers(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     """Whether a function's result says if it worked."""
     if fn.returns is not None:
         ann = ast.unparse(fn.returns).replace(" ", "")
-        if ann == "bool" or ann.startswith("tuple[bool,"):
+        if ann in {"bool", "SendResult"} or ann.startswith("tuple[bool,"):
             return True
     for node in ast.walk(fn):
         if not isinstance(node, ast.Return) or node.value is None:
@@ -722,6 +722,8 @@ def test_the_scope_is_real() -> None:
     # The functions this gate was built from are in it.
     for target in (("kazma_core.memory.backup", "_backup_one"),
                    ("kazma_gateway.gateway", "GatewayManager.send"),
+                   ("kazma_gateway.gateway", "GatewayManager.send_result"),
+                   ("kazma_gateway.gateway", "send_once"),
                    ("kazma_core.backup.cloud_sync", "S3Sync.upload_file"),
                    ("kazma_gateway.adapters.telegram", "TelegramAdapter._send_attachment"),
                    ("kazma_core.cron.scheduler", "CronScheduler._send")):
@@ -884,6 +886,18 @@ def test_the_gate_sees_every_way_of_dropping_a_result() -> None:
     ])
     # Not findings: a result assigned, returned or tested; a parameter that
     # shadows the import; ws.send (NOT_OURS).
+
+
+def test_the_gate_sees_a_discarded_send_receipt():
+    found = _planted({
+        "kazma-gateway/kazma_gateway/gateway.py": "async def send_once(manager, msg) -> SendResult: ...",
+        "kazma-gateway/kazma_gateway/agent_handler/planted.py": (
+            "from kazma_gateway.gateway import send_once\n"
+            "async def lose(manager, msg):\n"
+            "    await send_once(manager, msg)\n"
+        ),
+    })
+    assert found == [("planted.py", "lose", "gateway.send_once")]
 
 
 def test_a_function_out_of_scope_is_not_judged() -> None:

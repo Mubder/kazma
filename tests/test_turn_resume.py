@@ -201,25 +201,29 @@ def test_without_the_start_pass_the_cut_turn_stays_cut(tmp_path, journal):
     asyncio.run(run())
 
 
-def test_a_chat_app_turn_goes_back_to_its_chat(tmp_path, journal):
+@pytest.mark.parametrize("platform", ["telegram", "whatsapp"])
+def test_a_chat_app_turn_goes_back_to_its_chat(tmp_path, journal, platform):
     async def run():
         async with AsyncSqliteSaver.from_conn_string(str(tmp_path / "cp.db")) as saver:
             graph, _calls, config = await _cut_turn(saver, "gw-tg")
             await graph.aupdate_state(config, {"messages": []})
-            turn = turn_resume.CutTurn(thread_id="gw-tg", at=time.time(), next=("second",), platform="telegram",
-                                       target="telegram:42", user_text="hello")
+            turn = turn_resume.CutTurn(thread_id="gw-tg", at=time.time(), next=("second",), platform=platform,
+                                       target=f"{platform}:42", user_text="hello")
             delivered = []
+            ready = asyncio.Event()
 
             async def continuer(**kw):
                 delivered.append(kw)
+                ready.set()
 
             turn_resume.register_chat_app_continuer(continuer)
             try:
                 started, _ = await turn_resume.continue_turn(graph, turn)
-                await asyncio.sleep(0.05)
+                assert started
+                await asyncio.wait_for(ready.wait(), timeout=1)
             finally:
                 turn_resume.register_chat_app_continuer(None)
-            assert started and delivered[0]["target_id"] == "telegram:42"
+            assert started and delivered[0]["target_id"] == f"{platform}:42"
             # No continuer registered (the chat apps not connected): refused, said.
             started, words = await turn_resume.continue_turn(graph, turn)
             assert not started and "not connected" in words

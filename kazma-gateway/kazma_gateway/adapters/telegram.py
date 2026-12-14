@@ -1898,6 +1898,9 @@ class TelegramAdapter(SenderGate, BaseAdapter):
             logger.info("[telegram] sent %s (%d bytes) to %d", endpoint, len(data), chat_id)
             return True
         except Exception as exc:  # noqa: BLE001
+            from kazma_gateway import send_report
+
+            send_report.part_failed(exc)
             logger.warning("[telegram] %s failed: %s", endpoint, type(exc).__name__)
             return False
 

@@ -25,6 +25,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from kazma_core.tools.send_message import SendResult
+
 __all__ = ["part_delivered", "part_failed", "reporting"]
 
 
@@ -35,26 +37,34 @@ class _SendReport:
     parts: int = 0
     uncertain: bool = False
 
+    def result(self, accepted: bool, target: str, text: str) -> SendResult:
+        if accepted and not self.uncertain:
+            return SendResult.sent(target)
+        if self.parts or self.uncertain:
+            return SendResult.uncertain(text, partial=bool(self.parts))
+        platform = target.partition(":")[0]
+        return SendResult.refused(f"{platform} did not take the message for {target}")
+
 
 _CURRENT: ContextVar[_SendReport | None] = ContextVar("kazma_send_report", default=None)
 
 # The request never left: nothing can have arrived.
 _NOT_SENT = (
     httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout,
-    httpx.WriteError, httpx.WriteTimeout, ConnectionRefusedError,
-)
-# The request went out and its answer was lost: it may have arrived.
-_MAYBE_SENT = (
-    httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError,
-    ConnectionResetError, BrokenPipeError, TimeoutError,
+    ConnectionRefusedError,
 )
 
 
 def _may_have_arrived(exc: BaseException) -> bool:
-    """True when a send that raised *exc* may still have reached the platform."""
+    """Only evidence of nondelivery permits another attempt."""
     if isinstance(exc, _NOT_SENT):
         return False
-    return isinstance(exc, _MAYBE_SENT)
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code >= 500 or exc.response.status_code == 408
+    # WhatsAppError carries Meta's HTTP status. A client-side refusal is
+    # definitive. A lost or malformed response and server errors are not.
+    status = getattr(exc, "status", None)
+    return not (isinstance(status, int) and 400 <= status < 500 and status != 408)
 
 
 @contextlib.contextmanager

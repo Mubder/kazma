@@ -323,3 +323,77 @@ async def test_a_spent_task_budget_stops_the_tool_loop_under_settings_cap(
         assert free_model.calls > 7
     finally:
         _cleanup(cs_mod, tl)
+
+
+@pytest.mark.parametrize("limit", ["task", "daily", "breaker", "tokens", "available", "ordinary", "two_blanks"])
+async def test_empty_reply_spend(tmp_path, monkeypatch, limit):
+    from unittest.mock import AsyncMock, Mock
+
+    from kazma_core.agent import turn_token_budget
+    from kazma_core.agent.graph_builder import build_supervisor_graph
+    from kazma_core.llm_provider import LLMResponse
+    from kazma_core.observability import llm_ledger
+    from tests._no_models import keep_models_out
+
+    keep_models_out(monkeypatch)
+    cs_mod, tl = _isolated(tmp_path, monkeypatch)
+    records = AsyncMock()
+    if limit == "tokens":
+        monkeypatch.setattr(turn_token_budget, "resolve_turn_token_budget", lambda *_: 100)
+    monkeypatch.setattr(llm_ledger, "arecord_llm_call", records)
+    monkeypatch.setattr(turn_token_budget, "daily_limit_check", lambda: {
+        "over": limit == "daily" and records.await_count > 0, "spent": 1, "limit": 1,
+    })
+
+    class Empty:
+        calls = 0
+
+        async def chat(self, *args, **kwargs):
+            self.calls += 1
+            return LLMResponse(
+                content="" if self.calls == 1 or limit == "two_blanks" else "Here is the requested summary of the notes, with all the main items.",
+                tool_calls=[], model="stub", finish_reason="stop", usage={"total_tokens": 100}, cost_usd=1.0,
+                cost_known=limit != "ordinary" or self.calls == 1,
+            )
+
+    try:
+        tid = "empty-reply"
+        task = limit in {"task", "available"}
+        if task:
+            _plant_long_task(tl, tid, steps=0)
+            led = tl.get_ledger_store().active_for(tid)
+            led.steps[0].kind = "synthesis"
+            led.spend["cost_usd"] = 29.5 if limit == "task" else 0.0
+            tl.get_ledger_store().save(led)
+        breaker = _CostBreaker()
+        breaker.record_cost = Mock()
+        breaker.should_halt = lambda: (limit == "breaker" and breaker.record_cost.called) or (
+            limit == "two_blanks" and breaker.record_cost.call_count == 2
+        )
+        model = Empty()
+        tracer = _Tracer()
+        tracer.trace_llm_call = Mock()
+        graph = build_supervisor_graph(
+            llm=model, system_prompt="Test.", tool_definitions=[], tool_executor=AsyncMock(),
+            cost_breaker=breaker, authority=_Authority(), tracer=tracer, task_runtime_on=task,
+        )
+        result = await graph.ainvoke(
+            {"messages": [{"role": "user", "content": "Summarise my notes."}], "thread_id": tid,
+             "iteration": 0, "max_iterations": 15},
+            {"configurable": {"thread_id": tid}, "recursion_limit": 100},
+        )
+        calls = 2 if limit in {"available", "ordinary", "two_blanks"} else 1
+        assert model.calls == calls
+        prices = [True, False] if limit == "ordinary" else [True] * calls
+        assert [a.kwargs["priced"] for a in tracer.trace_llm_call.call_args_list] == prices
+        assert [a.kwargs["priced"] for a in records.await_args_list] == prices
+        assert [a.kwargs["cost_usd"] for a in records.await_args_list] == [1.0] * calls
+        assert result["turn_tokens"] == 100 * calls
+        if task:
+            spend = tl.get_ledger_store().history(tid)[0].spend
+            assert spend["cost_usd"] == (30.5 if limit == "task" else 2.0)
+            assert spend["tokens"] == 100 * calls
+        else:
+            assert breaker.record_cost.call_count == calls
+    finally:
+        _cleanup(cs_mod, tl)

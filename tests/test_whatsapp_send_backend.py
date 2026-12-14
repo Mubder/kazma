@@ -191,6 +191,7 @@ def test_unknown_window_no_status_is_never_claimed_delivered(gateway, monkeypatc
     monkeypatch.setattr(whatsapp_send, "CONFIRM_S", 0.2)
     answer = asyncio.run(_send_then_status(gateway, None))
     assert send_failed(answer) and "did not confirm" in answer, answer
+    assert answer.outcome == "unknown"
 
 
 def test_control_trusting_metas_answer_alone_claims_a_message_past_the_window(gateway, monkeypatch) -> None:
@@ -240,3 +241,50 @@ def test_control_the_registration_of_before_misses_whatsapp() -> None:
     from kazma_core.spaces.chat_links import PLATFORMS
 
     assert missing_backends(PLATFORMS, {"telegram", "discord", "slack"}) == {"whatsapp"}
+
+
+async def _flattened_receipts(gateway, monkeypatch, backends):
+    """Exercise each registered backend with the same real gateway and adapter report."""
+    import httpx
+
+    from kazma_core.tools import send_message as sm
+    from kazma_gateway import send_report
+
+    gateway.adapter.heard_from(OWNER, time.time())
+    monkeypatch.setattr(gateway.manager, "adapter_named", lambda name: gateway.adapter)
+    problems = []
+    for expected in ("unknown", "partial"):
+        async def lose_answer(outbound, outcome=expected):
+            if outcome == "partial":
+                send_report.part_delivered()
+            send_report.part_failed(httpx.ReadTimeout("ack lost"))
+            return False
+
+        monkeypatch.setattr(gateway.adapter, "send", lose_answer)
+        for platform, backend in backends.items():
+            with monkeypatch.context() as local:
+                local.setitem(sm._message_backends, platform, backend)
+                receipt = await sm.send_message(f"{platform}:{OWNER}", EN_NOTICE, backend=platform)
+            if not isinstance(receipt, sm.SendResult) or receipt.outcome != expected:
+                problems.append((platform, expected, str(receipt)))
+    return problems
+
+
+async def test_all_registered_backends_preserve_uncertainty(gateway, monkeypatch):
+    from kazma_core.spaces.chat_links import PLATFORMS
+
+    assert set(PLATFORMS) <= set(gateway.backends)
+    assert await _flattened_receipts(gateway, monkeypatch, dict(gateway.backends)) == []
+
+
+async def test_control_flattening_a_receipt_fails_for_both_outcomes(gateway, monkeypatch):
+    from kazma_core.tools.send_message import send_failed
+
+    actual = gateway.backends["telegram"]
+
+    async def flattened(target, text, **kw):
+        answer = await actual(target, text, **kw)
+        return "Error: refused" if send_failed(answer) else answer
+
+    problems = await _flattened_receipts(gateway, monkeypatch, {"telegram": flattened})
+    assert problems == [("telegram", mode, "Error: refused") for mode in ("unknown", "partial")]

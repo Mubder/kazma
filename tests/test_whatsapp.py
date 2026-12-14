@@ -727,3 +727,43 @@ def test_no_whatsapp_source_names_a_token_in_a_url() -> None:
     for path in adapters.glob("whatsapp*.py"):
         src = path.read_text(encoding="utf-8")
         assert not re.search(r"access_token=|\?token=", src), path.name
+
+
+async def test_stop_during_media_read_accounts_for_the_whole_sender_chain(tmp_path, monkeypatch):
+    from kazma_core import bounded_cancel
+    from kazma_gateway.chat_outbox import ChatOutbox
+    from kazma_gateway.gateway import GatewayManager
+
+    rig = _Rig(FakeMeta())
+    gateway = GatewayManager()
+    gateway.add_adapter(rig.adapter)
+    path = tmp_path / "outbox.db"
+    gateway.set_outbox(ChatOutbox(path))
+    started = asyncio.Event()
+
+    async def download(mid):
+        started.set()
+        await asyncio.Event().wait()
+
+    async def grace_elapsed(task, *, what, wait):
+        return await bounded_cancel.cancel_and_wait(task, what=what)
+
+    monkeypatch.setattr(rig.adapter._client, "download_media", download)
+    monkeypatch.setattr(bounded_cancel, "wait_then_cancel", grace_elapsed)
+    await gateway.start()
+    image = {"from": OWNER, "id": "image-1", "type": "image", "timestamp": "1",
+             "image": {"id": "m-img", "caption": "look"}}
+    followup = _text("follow-up", "اشرح لي هذه الصورة")
+    body = json.dumps(_payload(image, followup, followup)).encode()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=rig.app), base_url="http://kazma") as client:
+        assert (await client.post(WEBHOOK_PATH, content=body, headers=_signed(body))).status_code == 200
+        await started.wait()
+        await gateway.stop()
+        assert (await client.post(WEBHOOK_PATH, content=body, headers=_signed(body))).status_code == 503
+
+    box = ChatOutbox(path)
+    rows, _ = box.claim_due()
+    assert len(rows) == 2
+    assert {item.target_id for _, item, _ in rows} == {f"whatsapp:{OWNER}"}
+    assert any("stopped" in item.text for _, item, _ in rows)
+    assert any("توقفت" in item.text for _, item, _ in rows)

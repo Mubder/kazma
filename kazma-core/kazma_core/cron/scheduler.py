@@ -53,6 +53,8 @@ from kazma_core.cron.store import (
     norm_iso,
 )
 
+from kazma_core.tools.send_message import SendResult
+
 __all__ = [
     "CronLimitError",
     "CronScheduler",
@@ -308,18 +310,18 @@ def compose_cron_delivery(summary: str | None, prompt: str | None) -> str:
 
     prose = (prose_for_user(summary) or "").strip()
     if prose:
-        return prose[:4000]
+        return prose
     body = _reminder_from_prompt(prompt)
     if body:
-        return f"⏰ Reminder\n\n{body}"[:4000]
+        return f"⏰ Reminder\n\n{body}"
     leftover = str(summary or "").strip()
-    return (leftover or "Scheduled task fired.")[:4000]
+    return (leftover or "Scheduled task fired.")
 
 
 def _reminder_body(prompt: str) -> str:
     """A reminder's message: the stored text, as booked (no model call)."""
     text = str(prompt or "").strip()
-    return f"⏰ Reminder\n\n{text}"[:4000] if text else "⏰ Reminder"
+    return f"⏰ Reminder\n\n{text}" if text else "⏰ Reminder"
 
 
 def _late_note(due: datetime | None, now: datetime, zone: tzinfo, zone_name: str) -> str:
@@ -1354,7 +1356,7 @@ class CronScheduler:
                                    if interrupted else "The turn failed."))
             logger.warning("[CronScheduler] %s: the agent turn failed: %s", job.job_id, reason[:200])
             return FireResult(success=False, outcome="turn_failed", result_text=f"Turn failed: {reason[:500]}")
-        summary = (getattr(turn, "text", "") or "")[:2000]
+        summary = getattr(turn, "text", "") or ""
         body = compose_cron_delivery(summary, job.prompt)
         if late:
             body = f"{body}\n\n{late}"
@@ -1471,30 +1473,32 @@ class CronScheduler:
                     # Its chat's person was unlinked, deleted or disabled
                     # (S3-07): ended quietly, recorded dropped -- never
                     # retried for two hours and paged (the stage 3 review, L8).
-                    ok, error, dropped = False, "the chat is no longer linked", True
+                    receipt = SendResult.refused("the chat is no longer linked")
+                    dropped = True
                 else:
-                    (ok, error), dropped = await self._send(row), False
-                res = await self._store.finish_delivery(row["id"], owner=self._owner, delivered=ok,
-                                                        error=error, dropped=dropped)
+                    receipt = await self._send(row)
+                    dropped = False
+                res = await self._store.finish_delivery(row["id"], owner=self._owner,
+                                                        result=receipt, dropped=dropped)
             finally:
                 self._sending.discard(int(row["id"]))
             if res is None:
                 continue
-            delivered += int(ok)
+            delivered += int(receipt.outcome == "sent")
             if res["state"] == "undeliverable":
                 logger.critical(
                     "[CronScheduler] UNDELIVERABLE job %s ('%.60s'): %s. Result NOT sent — fix the "
                     "job's delivery target or re-create it from a live conversation.",
-                    row["job_id"], row["body"], error or "no valid delivery target")
+                    row["job_id"], row["body"], receipt)
             logger.info("[cron] outcome job=%s outcome=delivery_%s status=-", row["job_id"], res["state"])
         return delivered
 
-    async def _send(self, row: dict[str, Any]) -> tuple[bool, str]:
-        """One send attempt. ``(True, "")`` only on ``sent:``."""
+    async def _send(self, row: dict[str, Any]) -> SendResult:
+        """One attempt. An exception alone cannot establish nondelivery."""
         target = str(row.get("target") or "")
         job_id = row.get("job_id")
         if not _valid_target(target):
-            return False, "no valid delivery target"
+            return SendResult.refused("no valid delivery target")
         from kazma_core.tools.send_message import send_failed, send_message
 
         try:
@@ -1502,14 +1506,14 @@ class CronScheduler:
             result = await send_message(target, str(row["body"]), backend=target.split(":", 1)[0])
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 — a send that raises is a refused send
-            logger.warning("[CronScheduler] delivery FAILED for %s -> %s: %s", job_id, target, exc)
-            return False, f"{type(exc).__name__}: {str(exc)[:300]}"
-        if send_failed(result) or not str(result).startswith("sent:"):
-            logger.warning("[CronScheduler] delivery FAILED for %s -> %s: %s", job_id, target, result)
-            return False, str(result)[:500]
-        logger.info("[CronScheduler] delivered %s -> %s", job_id, target)
-        return True, ""
+        except Exception as exc:
+            logger.warning("[CronScheduler] unconfirmed delivery for %s (%s)", job_id, type(exc).__name__)
+            return SendResult.uncertain(str(row["body"]))
+        if send_failed(result):
+            logger.warning("[CronScheduler] delivery FAILED or unconfirmed for %s -> %s: %s", job_id, target, result)
+        else:
+            logger.info("[CronScheduler] delivered %s -> %s", job_id, target)
+        return SendResult(result)
 
     # ── the alert outbox ─────────────────────────────────────────────────
 

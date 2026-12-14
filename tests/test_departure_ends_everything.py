@@ -563,6 +563,8 @@ RECIPIENT_PATHS: dict[tuple[str, str], str] = {
     ("kazma-core/kazma_core/spaces/approvals.py", "_answerers"): "who answers a card",
     ("kazma-core/kazma_core/spaces/approvals.py", "_space_owners"): "which owners answer a card of no asker",
     ("kazma-core/kazma_core/spaces/chat_apps.py", "chat_is_the_askers"): "which chat a person's work reaches",
+    ("kazma-gateway/kazma_gateway/gateway.py", "GatewayManager.send_result"): "a delivery receipt",
+    ("kazma-gateway/kazma_gateway/gateway.py", "send_once"): "a send with an external retry owner",
     ("kazma-gateway/kazma_gateway/gateway.py", "GatewayManager.send"): "a chat-app reply sent now",
     ("kazma-gateway/kazma_gateway/gateway.py", "GatewayManager._drain_outbox_once"): "a reply that waited",
     ("kazma-core/kazma_core/spaces/features.py", "grants_here"): "each tool call of a running turn",
@@ -574,7 +576,7 @@ RECIPIENT_PATHS: dict[tuple[str, str], str] = {
 #: function making one is a recipient path. ``_attempt`` is the gateway's
 #: one try at a platform.
 _SENDS = frozenset({"webpush", "list_subscriptions"})
-_GATEWAY_SENDS = frozenset({"_attempt"})
+_GATEWAY_SENDS = frozenset({"_attempt", "send_result"})
 
 #: Calls of ``identity.is_member`` that ask about membership only, and why
 #: it is not who may act.
@@ -680,7 +682,8 @@ def test_every_recipient_path_asks_who_may_act() -> None:
     assert _missing_asks(sources) == []
     found = set().union(*(senders(text, gateway=rel.startswith("kazma-gateway/"))
                           for rel, text in sources.items() if rel.endswith(("push.py", "gateway.py"))))
-    assert {"notify_push_approval", "notify_push_turn_complete", "GatewayManager.send"} <= found, \
+    assert {"notify_push_approval", "notify_push_turn_complete", "GatewayManager.send",
+            "GatewayManager.send_result", "send_once"} <= found, \
         "the gate reads no send"
 
 

@@ -50,6 +50,8 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from kazma_core.tools.send_message import SendResult
+
 if TYPE_CHECKING:
     from kazma_gateway.receive_log import ReceiveLog
 
@@ -59,6 +61,7 @@ logger = logging.getLogger(__name__)
 _HANDLER_DRAIN_S = 30.0
 
 __all__ = [
+    "send_once",
     "Attachment",
     "BaseAdapter",
     "GatewayManager",
@@ -370,6 +373,8 @@ class BaseAdapter(ABC):
     _receive: ReceiveLog | None = None
 
     def __init__(self) -> None:
+        # Admitted messages still in adapter work when its stop bound elapsed.
+        self.interrupted: list[IncomingMessage] = []
         self._task: asyncio.Task[None] | None = None
         self._running = False
         self._start_time: float = 0.0
@@ -718,6 +723,20 @@ async def _alert_undeliverable(platform: str, error: str) -> None:
     )
 
 
+async def send_once(manager: Any, outbound: OutboundMessage) -> SendResult:
+    """A caller that owns retries cannot also enqueue the same message here."""
+    outbound = dataclasses.replace(outbound, durable=False)
+    if hasattr(type(manager), "send_result"):
+        return await manager.send_result(outbound)
+    # External managers implementing the original acceptance-only API.
+    accepted = await manager.send(outbound)
+    if accepted is True:
+        return SendResult.sent(outbound.target_id)
+    if accepted is False:
+        return SendResult.refused(f"{outbound.target_id.partition(':')[0]} did not take the message")
+    return SendResult.from_backend(accepted, outbound.target_id, outbound.text)
+
+
 class GatewayManager:
     """Orchestrates all adapters and the unified message bus.
 
@@ -753,6 +772,8 @@ class GatewayManager:
         # Strong refs to per-message handler tasks (concurrent dispatch) so
         # CPython can't GC them mid-turn, and stop() can drain them.
         self._handler_tasks: set[asyncio.Task] = set()
+        self._unanswered: dict[asyncio.Task, IncomingMessage] = {}
+        self._dispatching: IncomingMessage | None = None
         self._started = False
         # Metrics
         self.metrics = MessageMetrics()
@@ -906,8 +927,8 @@ class GatewayManager:
         Shutdown sequence:
             1. Set the asyncio.Event — adapters see this and exit their loops.
             2. Wait for all adapter tasks to finish (with 5s timeout).
-            3. Drain remaining messages from the queue (best-effort).
-            4. Cancel the consumer task.
+            3. Stop the consumer and the outbox.
+            4. Account for queued messages and interrupted handlers.
         """
         if not self._started:
             return
@@ -927,18 +948,10 @@ class GatewayManager:
             if isinstance(result, Exception):
                 logger.warning("[%s] Adapter stop failed: %s", adapter.name, result)
 
-        # 3. Drain remaining messages (best-effort, don't block)
-        drained = 0
-        while not self.queue.empty():
-            try:
-                self.queue.get_nowait()
-                drained += 1
-            except asyncio.QueueEmpty:
-                break
-        if drained:
-            logger.info("Drained %d undelivered messages from queue", drained)
-
-        # 4. Stop the consumer, and the outbox loop (its rows stay for the
+        # The adapters may already have closed their HTTP clients. Queue
+        # shutdown notices for the next outbox pass, never replay a request
+        # whose handler could have started an effect.
+        # 3. Stop the consumer, and the outbox loop (its rows stay for the
         # next start).
         if self._outbox_task and not self._outbox_task.done():
             from kazma_core.bounded_cancel import cancel_and_wait
@@ -949,7 +962,18 @@ class GatewayManager:
 
             await cancel_and_wait(self._consumer_task, what="gateway message consumer")
 
-        # 5. Drain in-flight handler tasks (turns still being processed when
+        interrupted = []
+        for adapter in self.adapters:
+            if getattr(adapter, "interrupted", None):
+                interrupted.extend(adapter.interrupted)
+                adapter.interrupted.clear()
+        if self._dispatching is not None:
+            interrupted.append(self._dispatching)
+            self._dispatching = None
+        while not self.queue.empty():
+            interrupted.append(self.queue.get_nowait())
+
+        # 4. Drain in-flight handler tasks (turns still being processed when
         # shutdown began) so they finish rather than being abandoned -- within
         # a bound: a handler stuck for good (2026-10-23, a typing indicator's
         # absorbed cancel) held this wait until the guard killed the server,
@@ -965,33 +989,57 @@ class GatewayManager:
                     len(still), _HANDLER_DRAIN_S,
                 )
             for task in still:
+                msg = self._unanswered.get(task)
                 await cancel_and_wait(task, what=f"message handler {task.get_name()}")
+                if msg is not None and task.cancelled():
+                    interrupted.append(msg)
             for task in _done:
                 if not task.cancelled() and task.exception() is not None:
                     logger.debug("[Gateway] handler ended with %r", task.exception())
             self._handler_tasks.clear()
 
+        for msg in interrupted:
+            await self._shutdown_notice(msg)
         self._started = False
         logger.info("Gateway stopped cleanly")
 
+    async def _shutdown_notice(self, msg: IncomingMessage) -> None:
+        """Explain the interruption without promising that no action ran."""
+        from kazma_core.language_lock import in_their_language
+
+        text = in_their_language(
+            msg.text or "",
+            "Kazma stopped before I could confirm a reply. Check the chat before repeating your request.",
+            "توقفت كاظمه قبل أن أتمكن من تأكيد الرد. تحقّق من المحادثة قبل تكرار طلبك.",
+        )
+        context = dict(msg.context_metadata or {})
+        from kazma_gateway.adapters.markup import MARKUP_KEYS
+
+        for key in (*MARKUP_KEYS.values(), "native_reply_id", "voice_transcribed"):
+            context.pop(key, None)
+        notice = OutboundMessage(target_id=msg.reply_target(), text=text, context_metadata=context)
+        if self._outbox is not None:
+            try:
+                if await asyncio.to_thread(self._outbox.begin, notice, pending=True):
+                    return
+            except (sqlite3.Error, OSError) as exc:
+                logger.warning("[Gateway] could not queue shutdown notice (%s)", type(exc).__name__)
+                return
+        if not await self.send(notice):
+            logger.warning("[Gateway] shutdown notice unconfirmed on %s", msg.platform)
+
     async def send(self, outbound: OutboundMessage) -> bool:
-        """Route an outbound message to the correct adapter.
+        """Compatibility API for replies whose retry is owned by our outbox."""
+        return (await self.send_result(outbound)).outcome == "sent"
 
-        Parses the platform from outbound.target_id prefix
-        (e.g. "telegram:12345" → platform "telegram").
-
-        Args:
-            outbound: The OutboundMessage to deliver.
-
-        Returns:
-            True if delivered.
-        """
+    async def send_result(self, outbound: OutboundMessage) -> SendResult:
+        """Route one message. Preserve the receipt for the caller that owns retries."""
         if ":" not in outbound.target_id:
             logger.error(
                 "target_id must be platform:id format: %s",
                 outbound.target_id,
             )
-            return False
+            return SendResult.refused("invalid delivery target")
 
         platform = outbound.target_id.split(":", 1)[0]
         outbound = _with_its_person(outbound)
@@ -1002,18 +1050,17 @@ class GatewayManager:
             # reply), never sent on a guess.
             if self._outbox is not None and self._keeps(outbound):
                 try:
-                    row = await asyncio.to_thread(self._outbox.begin, outbound)
-                    if row is not None:
-                        await asyncio.to_thread(self._outbox.finish, row, "not_sent", None,
-                                                _waiting_for(left))
+                    row = await asyncio.to_thread(self._outbox.begin, outbound, pending=True)
+                    if row is None:
+                        logger.warning("[Gateway] could not keep a reply waiting for its link")
                 except (sqlite3.Error, OSError) as exc:
                     logger.warning("[Gateway] the chat outbox could not keep a reply: %s", exc)
             logger.info("[Gateway] a %s reply waits: %s", platform,
                         "its person's place cannot be read" if left is None
                         else "the chat-app links are not read yet")
-            return False
+            return SendResult.refused(_waiting_for(left))
         if left or _dropped_for_its_person(outbound.target_id):
-            return False
+            return SendResult.refused("the chat is no longer linked")
         # No chat app shows a markdown table: rows as lines (chat_tables).
         if outbound.text and "|" in outbound.text:
             from kazma_gateway.chat_tables import tables_to_lines
@@ -1026,7 +1073,7 @@ class GatewayManager:
         if adapter is None:
             logger.error("No adapter for platform '%s'", platform)
             await self.metrics.record_error()
-            return False
+            return SendResult.refused(f"no {platform} adapter")
 
         outbox = self._outbox if self._keeps(outbound) else None
         row_id = None
@@ -1037,10 +1084,10 @@ class GatewayManager:
                 row_id = await asyncio.to_thread(outbox.begin, outbound)
             except (sqlite3.Error, OSError) as exc:
                 logger.warning("[Gateway] the chat outbox could not keep a reply (sent once): %s", exc)
-        outcome, error = await self._attempt(adapter, outbound)
+        result = await self._attempt(adapter, outbound)
         if row_id is not None:
-            await self._settle(row_id, outcome, error, platform)
-        return outcome == "sent"
+            await self._settle(row_id, result, platform)
+        return result
 
     @staticmethod
     def _keeps(outbound: OutboundMessage) -> bool:
@@ -1050,41 +1097,31 @@ class GatewayManager:
             return False
         return not (outbound.context_metadata or {}).get("native_reply_id")
 
-    async def _attempt(self, adapter: BaseAdapter, outbound: OutboundMessage) -> tuple[str, str]:
-        """One try. ``(outcome, error)``: ``sent``; ``not_sent`` (nothing
-        reached the platform); ``partial`` (part did); ``unknown`` (a part's
-        answer was lost: it may have arrived). From the adapter's report
-        (``send_report``)."""
+    async def _attempt(self, adapter: BaseAdapter, outbound: OutboundMessage) -> SendResult:
+        """Combine accepted parts and transport evidence before any retry decision."""
+        import httpx
+
         from kazma_gateway import send_report
 
-        error = ""
         with send_report.reporting() as report:
             try:
                 ok = await adapter.send(outbound)
-            except TimeoutError:
-                ok, error = False, "timed out"
-                report.uncertain = True
-                logger.warning("[Gateway] Send timed out for %s (platform=%s)",
-                               outbound.target_id, adapter.name)
-            except ConnectionError as exc:
-                ok, error = False, type(exc).__name__
+            except (TimeoutError, ConnectionError, httpx.TransportError) as exc:
+                ok = False
                 send_report.part_failed(exc)
-                logger.warning("[Gateway] Connection issue for %s (platform=%s)",
-                               outbound.target_id, adapter.name)
-        if ok:
+                logger.warning("[Gateway] Send raised %s on %s", type(exc).__name__, adapter.name)
+        result = report.result(ok, outbound.target_id, outbound.text)
+        if result.outcome == "sent":
             await self.metrics.record_outbound()
-            return "sent", ""
-        await self.metrics.record_error()
-        if report.uncertain:
-            return "unknown", error or "an answer was lost"
-        if report.parts:
-            return "partial", error or "part of the reply was taken"
-        return "not_sent", error or "the platform did not take it"
+        else:
+            await self.metrics.record_error()
+        return result
 
-    async def _settle(self, row_id: str, outcome: str, error: str, platform: str) -> None:
+    async def _settle(self, row_id: str, result: SendResult, platform: str) -> None:
         """Record a try in the outbox, and say a reply that ran out of time."""
+        error = "" if result.outcome == "sent" else str(result)
         try:
-            state = await asyncio.to_thread(self._outbox.finish, row_id, outcome, None, error)
+            state = await asyncio.to_thread(self._outbox.finish, row_id, result, None, error)
         except (sqlite3.Error, OSError) as exc:
             logger.warning("[Gateway] the chat outbox could not record a send: %s", exc)
             return
@@ -1092,7 +1129,7 @@ class GatewayManager:
             logger.info("[Gateway] a %s reply was not taken; it is tried again shortly", platform)
         elif state in ("unknown", "partial"):
             logger.warning("[Gateway] a %s reply may not have arrived in full (%s); not sent again, "
-                           "the next reply says so", platform, outcome)
+                           "the next reply says so", platform, result.outcome)
         elif state == "undeliverable":
             await _alert_undeliverable(platform, error)
 
@@ -1119,12 +1156,14 @@ class GatewayManager:
                 continue
             adapter = self.adapter_named(platform)
             if adapter is None:
-                await self._settle(row_id, "not_sent", f"no {platform} adapter", platform)
+                await self._settle(row_id, SendResult.refused(f"no {platform} adapter"), platform)
                 continue
             if time.time() - first_tried > _LATE_AFTER_S:
                 outbound = dataclasses.replace(outbound, text=_late_reply_notice(outbound.text))
-            outcome, error = await self._attempt(adapter, outbound)
-            await self._settle(row_id, outcome, error, platform)
+            if not await asyncio.to_thread(outbox.start_attempt, row_id):
+                continue
+            result = await self._attempt(adapter, outbound)
+            await self._settle(row_id, result, platform)
         return len(to_send)
 
     async def _outbox_loop(self) -> None:
@@ -1145,15 +1184,18 @@ class GatewayManager:
         while not self._shutdown.is_set():
             msg: IncomingMessage | None = None
             try:
-                msg = await asyncio.wait_for(
-                    self.queue.get(),
-                    timeout=1.0,
-                )
+                # stop() cancels the consumer. A direct get leaves the item
+                # on the queue if cancelled before this task takes ownership.
+                msg = await self.queue.get()
+                self._dispatching = msg
+                if self._shutdown.is_set():
+                    return
                 await self.metrics.record_inbound()
 
                 # ── Rate feedback check ────────────────────────────
                 if self._rate_feedback is not None:
                     if self._rate_feedback.is_limited(msg.sender_id):
+                        self._dispatching = None
                         source = self.adapter_named(msg.platform)
                         if source is not None:
                             source.note_left_unanswered(msg, "rate_limited")
@@ -1224,19 +1266,24 @@ class GatewayManager:
                             except Exception:
                                 logger.debug("[Gateway] Suggestion detection failed")
 
-                    _t = asyncio.create_task(_handle_one())
+                    from kazma_core.background import spawn_background
+
+                    _t = spawn_background(_handle_one(), name="gateway-handler")
                     self._handler_tasks.add(_t)
+                    self._unanswered[_t] = msg
                     _t.add_done_callback(self._handler_tasks.discard)
+                    _t.add_done_callback(self._unanswered.pop)
+                    self._dispatching = None
                 else:
+                    self._dispatching = None
                     logger.warning(
                         "[Gateway] Message from %s dropped — no handler registered",
                         msg.sender_id,
                     )
-            except TimeoutError:
-                continue
             except asyncio.CancelledError:
-                break
+                raise
             except Exception:
+                self._dispatching = None
                 # One message must not end the consumer: a raise here (a rate
                 # limit of 0 divided by zero) killed gateway-consumer and
                 # every chat app stopped answering, said only by asyncio's

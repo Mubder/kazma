@@ -276,6 +276,7 @@ async def _rate():
 
 @pytest.mark.parametrize("exc, uncertain", [
     (httpx.ReadTimeout("lost"), True),
+    (httpx.WriteTimeout("lost"), True),
     (httpx.RemoteProtocolError("dropped"), True),
     (httpx.ConnectError("refused"), False),
     (httpx.ConnectTimeout("refused"), False),
@@ -415,3 +416,67 @@ def test_without_the_outbox_a_killed_process_loses_the_refused_reply(tmp_path):
     _run_child(tmp_path, "refused", outbox=False)
     assert not (tmp_path / "delivered.txt").exists()
     assert not (tmp_path / "chat_outbox.db").exists()
+
+
+async def test_shutdown_during_batch_preserves_unattempted_replies(tmp_path):
+    started = asyncio.Event()
+
+    class Slow(_Fake):
+        async def listen(self, queue, shutdown_event):
+            await shutdown_event.wait()
+
+        async def send(self, outbound):
+            self.delivered.append(outbound.text)
+            started.set()
+            await asyncio.Event().wait()
+
+    slow = Slow()
+    manager, box = _manager(tmp_path, slow)
+    for text in ("one", "two", "three"):
+        row = box.begin(_reply(text))
+        assert box.finish(row, "not_sent") == "pending"
+    _due(box, 40)
+    await manager.start()
+    await started.wait()
+    await manager.stop()
+    adapter = _Fake()
+    restarted, recovered = _manager(tmp_path, adapter)
+    assert recovered.recover() == 1
+    assert recovered.counts() == {"unknown": 1, "pending": 2}
+    assert await restarted._drain_outbox_once() == 2
+    assert sorted(slow.delivered + adapter.delivered) == ["one", "three", "two"]
+
+
+@pytest.mark.parametrize("word", ["paragraph", "المحادثات"])
+def test_platform_limits_and_word_boundaries(word):
+    from kazma_gateway.adapters import discord_send, slack_send, telegram_send, whatsapp_format
+
+    for split, limit in (
+        (telegram_send.chunk_message, 4096),
+        (whatsapp_format.split_for_whatsapp, 4096),
+        (discord_send.chunk_message, 2000),
+        (slack_send.chunk_message, 40_000),
+    ):
+        text = " ".join([word] * (limit // len(word) + 80))
+        parts = split(text)
+        assert len(parts) == 2
+        assert all(0 < len(part) <= limit for part in parts)
+        assert " ".join(parts).split() == text.split()
+    for split, limit in ((discord_send.chunk_message, 2000), (slack_send.chunk_message, 40_000)):
+        fenced = split("```\n" + "x" * (limit * 2) + "\n```")
+        assert all(len(part) <= limit for part in fenced)
+        assert sum(part.count("x") for part in fenced) == limit * 2
+
+
+def test_reserved_reply_is_still_pending_after_a_crash(tmp_path):
+    box = ChatOutbox(tmp_path / "reserved.db")
+    row = box.begin(_reply("keep this"), now=10)
+    assert box.finish(row, "not_sent", now=10) == "pending"
+    assert box.claim_due(now=50)[0][0][0] == row
+    restarted = ChatOutbox(box.path)
+    assert restarted.recover(now=51) == 0
+    assert not box.start_attempt(row)
+    claimed, _ = restarted.claim_due(now=51)
+    assert claimed[0][1].text == "keep this"
+    assert restarted.start_attempt(row)
+    assert not restarted.start_attempt(row)

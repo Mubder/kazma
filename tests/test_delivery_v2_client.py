@@ -925,7 +925,13 @@ class TestWebPushP5:
     def test_broker_terminal_hook_wired(self):
         src = (_UI / "delivery.py").read_text(encoding="utf-8")
         assert "notify_push_turn_complete" in src
-        assert '"turn_complete", "done"' in src
+        from kazma_ui import delivery
+
+        assert delivery._TURN_END_TYPES == {"done", "turn_complete"}
+        assert "push_end = ftype in _TURN_END_TYPES" in src
+        assert "if push_end:" in src
+        assert "spawn_background(self._push_terminal(summary, thread_id)" in src
+        assert "await notify_push_turn_complete(summary, thread_id=thread_id)" in src
 
     def test_push_routes_and_sw_scope(self):
         src = (_UI / "settings.py").read_text(encoding="utf-8")

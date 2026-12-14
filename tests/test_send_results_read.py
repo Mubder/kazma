@@ -267,14 +267,14 @@ async def test_a_reminder_says_whether_it_was_delivered(
     sched = CronScheduler(store=MagicMock(), graph_builder=lambda: None)
     job = _job("telegram:1")
     with caplog.at_level(logging.INFO, logger="kazma_core.cron.scheduler"):
-        ok, _err = await sched._send({"job_id": job.job_id, "target": job.delivery_target,
+        receipt = await sched._send({"job_id": job.job_id, "target": job.delivery_target,
                                       "body": "Done.", "attempts": 1})
     failed = [r for r in caplog.records if r.levelname == "WARNING" and "delivery FAILED" in r.getMessage()]
     delivered = [r for r in caplog.records if "delivered job-1" in r.getMessage()]
     if answer.startswith("Error"):
-        assert failed and not delivered and ok is False
+        assert failed and not delivered and receipt.outcome == "not_sent"
     else:
-        assert delivered and not failed and ok is True
+        assert delivered and not failed and receipt.outcome == "sent"
 
 
 def _post(target: str) -> Any:
@@ -364,3 +364,41 @@ async def test_send_file_without_a_bound_chat_uses_the_fallback(
     assert ok.startswith("File sent: notes.txt"), ok
     assert refused.startswith("Error: notes.txt was not sent"), refused
     assert sent == ["telegram:77", "telegram:77"]
+
+
+async def test_unconfirmed_post_notice_is_never_fanned_out(monkeypatch):
+    import kazma_core.swarm.bus as bus_mod
+    from kazma_core.x_api import scheduled_fire
+
+    async def unconfirmed(target_id, text, **kw):
+        return sm.SendResult.uncertain(text)
+
+    monkeypatch.setitem(sm._message_backends, "telegram", unconfirmed)
+    monkeypatch.setattr(bus_mod, "get_message_bus", lambda: pytest.fail("unsafe fallback"))
+    await scheduled_fire._deliver(_post("telegram:1"), "posted")
+
+
+async def test_legacy_acceptance_is_normalized_without_guessing(monkeypatch):
+    from kazma_gateway.gateway import OutboundMessage, send_once
+
+    target = "telegram:42"
+    message = OutboundMessage(target_id=target, text="hello")
+
+    class Manager:
+        async def send(self, outbound):
+            return answer
+
+    async def backend(*args, **kwargs):
+        return answer
+
+    monkeypatch.setitem(sm._message_backends, "telegram", backend)
+    for answer, outcome in (
+        ("ok", "sent"), ("sent:telegram:42", "sent"), ("Error: refused", "not_sent"),
+        (str(sm.SendResult.uncertain("hello", partial=True)), "partial"),
+        (None, "unknown"), ("accepted?", "unknown"), (object(), "unknown"),
+    ):
+        for receipt in (await sm.send_message(target, message.text), await send_once(Manager(), message)):
+            assert isinstance(receipt, sm.SendResult)
+            assert receipt.outcome == outcome, answer
+            if outcome == "sent":
+                assert receipt == "sent:telegram:42"
