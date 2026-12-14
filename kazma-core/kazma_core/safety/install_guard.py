@@ -652,9 +652,11 @@ def _name_itself(text, k, c, f):  # type: ignore[no-untyped-def]
 
 def _is_code(found, k, c):  # type: ignore[no-untyped-def]
     """Whether *found* (from :func:`_where`) is the install's code: under a
-    code root, a code entry of the checkout, a file or package at its top an
-    interpreter starting there would import, or the folder that carries the
-    guard into a child; "!unmapped" and "!bad" are."""
+    code root, a code entry of the checkout, a module or package at its top
+    an interpreter starting there would import (a module at any depth of a
+    folder an import can name, ``__init__.py`` or not: the install check's
+    own rule, ``store_registry._importable_at_top``), or the folder that
+    carries the guard into a child; "!unmapped" and "!bad" are."""
     (ty, issub, ident, t_str, t_bytes, t_int, str_str, every, int_int, os_error, perm_error,
      imp_error, length, attr_error, value_error, frame_type, thread_count) = k
     (windows, roots, checkout, entries, volumes, shares, system_root, hosts, fsenc, fserr,
@@ -678,6 +680,8 @@ def _is_code(found, k, c):  # type: ignore[no-untyped-def]
         return True
     if length(pieces) == 1:
         return first.endswith((".py", ".pyc", ".pyd", ".pyw", ".so", ".pth"))
+    if first.isidentifier() and pieces[-1].endswith((".py", ".pyc", ".pyd", ".pyw", ".so", ".pth")):
+        return True
     if pieces[1] == "__init__.py":
         return True
     try:

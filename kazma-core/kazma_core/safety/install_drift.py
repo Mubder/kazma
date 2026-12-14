@@ -151,9 +151,9 @@ def _install_changes() -> list[str] | None:
     configuration) and this module hashes the files itself; the only ignore
     rules are HEAD's own ``.gitignore``."""
     from kazma_core.store_registry import (
-        IMPORTABLE_SUFFIXES,
         INSTALL_CODE_ENTRIES,
         install_checkout_root,
+        untracked_code_at_top,
     )
 
     global _full_at
@@ -194,13 +194,9 @@ def _install_changes() -> list[str] | None:
     if added is None:
         return None
     found.update(added)
-    top = {p.split("/", 1)[0] for p in tracked}
-    for entry in checkout.iterdir():
-        if entry.name in top:
-            continue
-        if (entry.is_file() and entry.name.lower().endswith(IMPORTABLE_SUFFIXES)) or (
-                entry.is_dir() and (entry / "__init__.py").is_file()):
-            found.add(entry.name)
+    # What an interpreter started in the checkout would import that git does
+    # not hold: the install check's own rule (store_registry).
+    found.update(untracked_code_at_top(checkout, {p.split("/", 1)[0] for p in tracked}))
     found.update(_interpreter_changes())
     if record:
         found.update(_venv_changes(checkout, record.get("venv")))

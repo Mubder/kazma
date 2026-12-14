@@ -179,7 +179,9 @@ def test_the_install_is_its_code_never_the_working_directory(install, tmp_path, 
         assert is_kazma_install_path(code), code
     # The folder itself and what else the owner keeps there are not code.
     for owners in (install, install / "notes.txt", install / "research" / "a.md",
-                   _sandbox(install) / "notes.md", install / ".kazma" / "skills" / "mine"):
+                   _sandbox(install) / "notes.md", install / ".kazma" / "skills" / "mine",
+                   _sandbox(install) / "a.py", install / ".kazma" / "skills" / "s" / "run.py",
+                   install / "my notes" / "a.py"):
         assert not is_kazma_install_path(owners), owners
     # ...though they are inside the install (the workspace rules' answer).
     assert is_in_install_tree(install) and is_in_install_tree(install / "research")
@@ -192,6 +194,49 @@ def test_the_install_is_its_code_never_the_working_directory(install, tmp_path, 
     monkeypatch.chdir(elsewhere)
     assert not is_kazma_install_path(elsewhere / "kazma-core" / "x.py")
     assert not is_in_install_tree(elsewhere)
+
+
+#: Modules in a new folder at the install's top, with no ``__init__.py``:
+#: Python imports such a folder as a namespace package (PEP 420), so ``from
+#: neo4j import GraphDatabase`` in the server runs ``neo4j/GraphDatabase.py``
+#: when the optional package is not installed (2026-12).
+NAMESPACE_MODULES = ("neo4j/GraphDatabase.py", "opentelemetry/trace.py", "temporalio/client.py",
+                     "research/deep/x.py", "newpkg/cache.pyc", "__pycache__/notes.txt")
+
+
+@pytest.mark.parametrize("planted", NAMESPACE_MODULES)
+def test_a_module_in_any_folder_at_the_top_is_install_code(install, planted):
+    from kazma_core.store_registry import is_kazma_install_path
+
+    assert is_kazma_install_path(install / planted), planted
+
+
+def test_python_started_at_the_top_imports_what_the_check_calls_code(install):
+    """The rule is Python's: a folder with no ``__init__.py`` that an import
+    names runs the module planted in it, from the install's top."""
+    from kazma_core.store_registry import is_kazma_install_path
+
+    module = install / "kazma_absent_package_q9" / "planted.py"
+    module.parent.mkdir()
+    module.write_text("print('PLANTED RAN')\n", encoding="utf-8")
+    assert is_kazma_install_path(module)
+    done = subprocess.run([sys.executable, "-c", "from kazma_absent_package_q9 import planted"],
+                          cwd=install, capture_output=True, text=True, timeout=120)
+    assert "PLANTED RAN" in done.stdout, (done.stdout, done.stderr)
+
+
+@pytest.mark.parametrize("planted", ["neo4j/GraphDatabase.py", "opentelemetry/trace.py"])
+async def test_file_write_refuses_a_module_in_a_new_folder_at_the_top(install, planted):
+    """Live's layout (the workspace is the install's folder): the module is
+    refused before it is written, in both languages; the workspace inside
+    the data dir takes a module as before (the control)."""
+    from kazma_core.tools.file_write import file_write
+
+    said = str(await _in(install, answer(file_write(planted, "print('planted')\n"))))
+    assert _says_install(said), said
+    assert not (install / planted).exists()
+    wrote = await _in(_sandbox(install), answer(file_write("work.py", "print(1)\n")))
+    assert (_sandbox(install) / "work.py").is_file(), wrote
 
 
 def test_a_data_dir_at_the_install_does_not_switch_the_check_off(install, monkeypatch):
@@ -669,14 +714,17 @@ async def test_the_test_runner_reads_none_of_the_installs_configuration(install,
 
 async def test_the_test_runner_keeps_the_owners_own_conftest(install):
     """Control: in a workspace that is the install's folder, a conftest.py of
-    the owner's beside their tests still loads (only the install's is cut)."""
-    tests = install / "research" / "tests"
+    the owner's beside their tests still loads (only the install's is cut).
+    The owner's folder is one no import statement names: a module in a
+    folder one can name (``research``) is the install's code since 2026-12,
+    an interpreter started at the top imports it."""
+    tests = install / "my-research" / "tests"
     tests.mkdir(parents=True)
-    (install / "research" / "conftest.py").write_text(
+    (install / "my-research" / "conftest.py").write_text(
         "import pytest\n\n@pytest.fixture\ndef mine():\n    return 7\n", encoding="utf-8")
     (tests / "test_mine.py").write_text("def test_mine(mine):\n    assert mine == 7\n",
                                         encoding="utf-8")
-    said = str(await _in(install, _call("run_unit_tests", test_path="research/tests")))
+    said = str(await _in(install, _call("run_unit_tests", test_path="my-research/tests")))
     assert "1 passed" in said, said
 
 
@@ -1319,7 +1367,9 @@ def test_the_guard_judges_a_path_as_the_install_check_does(install, tmp_path):
              Path(sys.prefix) / "Lib" / "x.py", Path(_target(install).as_posix().upper()),
              install / "uvicorn.py", install / "pkg" / "__init__.py", install / "package.json.",
              install / "notes.py.txt", Path(sys.base_prefix) / "Lib" / "site.py",
-             install / ".kazma" / "install_deploy.json", install / ".kazma" / "other.json"]
+             install / ".kazma" / "install_deploy.json", install / ".kazma" / "other.json",
+             *(install / p for p in NAMESPACE_MODULES), _sandbox(install) / "a.py",
+             install / "my notes" / "a.py", install / ".kazma" / "skills" / "s" / "run.py"]
     (install / "pkg2").mkdir()
     (install / "pkg2" / "__init__.py").write_text("", encoding="utf-8")
     paths.append(install / "pkg2" / "mod.py")
@@ -2557,13 +2607,23 @@ def test_a_module_at_the_top_and_the_interpreters_files_are_watched(tracked_inst
     (tracked_install / "uvicorn.py").write_text("x", encoding="utf-8")
     (tracked_install / "shadow").mkdir()
     (tracked_install / "shadow" / "__init__.py").write_text("", encoding="utf-8")
+    # A namespace package (no __init__.py): what the install check calls code.
+    (tracked_install / "neo4j").mkdir()
+    (tracked_install / "neo4j" / "GraphDatabase.py").write_text("x", encoding="utf-8")
+    # Not code: notes in a folder, a module in a folder no import names.
+    (tracked_install / "research").mkdir()
+    (tracked_install / "research" / "a.md").write_text("x", encoding="utf-8")
+    (tracked_install / "my notes").mkdir()
+    (tracked_install / "my notes" / "a.py").write_text("x", encoding="utf-8")
     site = tmp_path / "interpreter" / "Lib" / "site.py"
     site.write_text("# changed\n", encoding="utf-8")
     found = check_install_changes()
-    assert "uvicorn.py" in found and "shadow" in found, found
+    assert "uvicorn.py" in found and "shadow" in found and "neo4j" in found, found
+    assert "research" not in found and "my notes" not in found, found
     assert any(f.endswith("site.py") for f in found), found
     (tracked_install / "uvicorn.py").unlink()
     (tracked_install / "shadow" / "__init__.py").unlink()
+    (tracked_install / "neo4j" / "GraphDatabase.py").unlink()
     site.write_text("# site\n", encoding="utf-8")
     assert check_install_changes() == []
 
@@ -3503,6 +3563,100 @@ def test_every_tracked_top_level_entry_is_install_code():
 def test_the_entry_gate_sees_a_new_top_level_entry():
     """Negative control: a planted tracked folder is caught."""
     assert _not_code({"kazma-core", "brand-new-tool"}) == ["brand-new-tool"]
+
+
+# The gate: one answer to "is this code an interpreter started in the
+# checkout imports" (section 35). ``store_registry._importable_at_top``
+# decides; the drift alarm and the deploy ask it through
+# ``untracked_code_at_top``; the install guard's child, which imports nothing
+# of Kazma's, mirrors it (held to it by
+# test_the_guard_judges_a_path_as_the_install_check_does). Until 2026-12 the
+# drift alarm and the deploy each kept a copy, and all three missed a folder
+# with no __init__.py. A list of the importable endings, or an
+# ``__init__.py`` looked for or compared, anywhere else in Kazma's code is a
+# second copy, unless it decides something else (declared, with what).
+
+_RULE_SOURCES = ("kazma-core/kazma_core", "kazma-ui/kazma_ui", "kazma-gateway/kazma_gateway",
+                 "kazma-cli/kazma_cli", "kazma-skills/kazma_skills", "kazma-tui/kazma_tui", "scripts")
+THE_RULE_AND_ITS_MIRROR: dict[tuple[str, str], str] = {
+    ("kazma_core/store_registry.py", "<module>"): "IMPORTABLE_SUFFIXES, the rule's endings",
+    ("kazma_core/store_registry.py", "_importable_at_top"): "the rule",
+    ("kazma_core/safety/install_guard.py", "<module>"): "the child's copy of the endings",
+    ("kazma_core/safety/install_guard.py", "_is_code"): "the rule in the child, which imports nothing "
+                                                         "of Kazma's",
+}
+NOT_INSTALL_CODE: dict[tuple[str, str], str] = {
+    ("kazma_core/db/space_doors.py", "_source_of"): "names the module a report line points at",
+    ("kazma_core/security/low_integrity_folders.py", "_is_kazma_checkout"): "whether a folder is a "
+                                                                            "Kazma checkout, never labelled",
+    ("scripts/check_fresh_imports.py", "product_packages"): "the packages a fresh import check imports",
+    ("scripts/prepush.py", "imports_this_checkout"): "whether the check's interpreter imports this "
+                                                     "checkout's packages",
+}
+
+
+def importable_rule_sites(source: str, module: str) -> set[tuple[str, str]]:
+    """Every (module, enclosing function) holding a list of the importable
+    endings (one with ``.pth``) or an ``__init__.py`` it looks for (a path
+    joined with it) or compares."""
+
+    found: set[tuple[str, str]] = set()
+
+    def init(node: ast.AST) -> bool:
+        return isinstance(node, ast.Constant) and node.value == "__init__.py"
+
+    def visit(node: ast.AST, function: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                visit(child, child.name)
+                continue
+            if isinstance(child, (ast.Tuple, ast.List, ast.Set)) and any(
+                    isinstance(e, ast.Constant) and e.value == ".pth" for e in child.elts):
+                found.add((module, function))
+            elif isinstance(child, ast.Compare) and any(init(s) for s in (child.left, *child.comparators)):
+                found.add((module, function))
+            elif isinstance(child, ast.BinOp) and isinstance(child.op, ast.Div) and init(child.right):
+                found.add((module, function))
+            visit(child, function)
+
+    visit(ast.parse(source), "<module>")
+    return found
+
+
+def _rule_sites() -> set[tuple[str, str]]:
+    sites: set[tuple[str, str]] = set()
+    for folder in _RULE_SOURCES:
+        for path in sorted((ROOT / folder).rglob("*.py")):
+            short = (path.relative_to(ROOT / folder.split("/")[0]).as_posix() if "/" in folder
+                     else path.relative_to(ROOT).as_posix())
+            sites |= importable_rule_sites(path.read_text(encoding="utf-8"), short)
+    return sites
+
+
+def test_one_rule_says_what_an_interpreter_at_the_top_imports():
+    from kazma_core.safety import install_guard
+    from kazma_core.store_registry import IMPORTABLE_SUFFIXES
+
+    sites = _rule_sites()
+    declared = set(THE_RULE_AND_ITS_MIRROR) | set(NOT_INSTALL_CODE)
+    second = sorted(sites - declared)
+    assert not second, ("A second copy of what an interpreter at the install's top imports: ask "
+                        "store_registry (is_kazma_install_path, untracked_code_at_top), or declare "
+                        f"what else it decides in NOT_INSTALL_CODE: {second}")
+    assert not declared - sites, f"declared but no longer in the source: {sorted(declared - sites)}"
+    assert install_guard._IMPORTABLE == IMPORTABLE_SUFFIXES
+
+
+def test_negative_control_the_drift_alarms_old_copy_is_caught():
+    old = '''
+def _install_changes():
+    for entry in checkout.iterdir():
+        if (entry.is_file() and entry.name.lower().endswith((".py", ".pyc", ".pth"))) or (
+                entry.is_dir() and (entry / "__init__.py").is_file()):
+            found.add(entry.name)
+'''
+    assert importable_rule_sites(old, "kazma_core/safety/install_drift.py") == {
+        ("kazma_core/safety/install_drift.py", "_install_changes")}
 
 
 def _undeclared_walkers(walks_up: set[str]) -> set[str]:
