@@ -212,10 +212,10 @@ async def drive_turn(
         if runtime_on and thread_id:
             from langgraph.types import Command as _LGCommand
 
-            if isinstance(graph_input, _LGCommand):
+            if graph_input is None or isinstance(graph_input, _LGCommand):
                 from kazma_core.agent.task_parking import resume_parked_task
 
-                await asyncio.to_thread(resume_parked_task, thread_id)
+                await asyncio.to_thread(resume_parked_task, thread_id, approval=graph_input is not None)
 
         events_seen = 0
         raw: Any = {}
@@ -248,13 +248,12 @@ async def drive_turn(
         finally:
             if runtime_on and thread_id:
                 _elapsed_s = max(0.0, _time.monotonic() - _t_start)
-                if _elapsed_s > 0:
-                    try:
-                        from kazma_core.agent.task_parking import record_active_seconds
+                try:
+                    from kazma_core.agent.task_parking import record_active_seconds
 
-                        await asyncio.to_thread(record_active_seconds, thread_id, _elapsed_s)
-                    except (RuntimeError, ValueError, OSError, LookupError):
-                        logger.debug("[task_driver] active_s update skipped", exc_info=True)
+                    await asyncio.to_thread(record_active_seconds, thread_id, _elapsed_s)
+                except (RuntimeError, ValueError, OSError, LookupError):
+                    logger.warning("[task_driver] active_s update skipped", exc_info=True)
 
         intr = _extract_interrupt_from_result(raw)
         if intr is None and hasattr(graph, "aget_state"):
@@ -262,7 +261,7 @@ async def drive_turn(
 
             intr = await peek_interrupt(graph, cfg)
 
-        if runtime_on and thread_id and intr is not None:
+        if runtime_on and thread_id and intr is not None and intr.get("type") != "hard_steer":
             try:
                 from kazma_core.agent.task_parking import park_task_for_approval
 

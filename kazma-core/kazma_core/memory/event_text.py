@@ -351,7 +351,7 @@ def puts_right(user_text: str, value: str) -> bool:
 
 
 #: A whole message that is "no" and a value: "No, Omar", "Nope, Omar", "No!
-#: Omar, I told you", "No - Omar", "لا، عمر", "لأ، عمر", "لا يا كازما، عمر"
+#: Omar, I told you", "No - Omar", "لا، عمر", "لأ، عمر", "لا يا كاظمه، عمر"
 #: (W4's left list, L3). Folded. One mark, then ``\W*``: a run of marks is
 #: read once (linear, step 4's review M2).
 _NO_THEN = re.compile(r"^\W*(?:(?:no|لا|لاء|كلا)(?:[ \t]*[,،.!-]|[ \t]+(?=يا ))|(?:nope|nah)(?:[ \t]*[,،.!-]|[ \t]))"

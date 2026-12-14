@@ -53,7 +53,7 @@
 - Tick `llm_stream.GenerationClock` on streamed text, reasoning and tool argument characters. Measure first-to-last with at least four chunks over 250 ms (`tests/test_turn_rate.py`).
 - Prorate output after first chunk by characters, excluding hidden reasoning. Ledger `generation_ms_of` and `generation_tokens_of` on each answered call (`tests/test_turn_rate.py`).
 - Render localized rate in its own bidi-isolated element via `_rateText` and `_paintMetaTail` (`tests/js/test_reply_rate_label.js`, `tests/e2e/test_reply_rate_browser.py`).
-- Resolve `KAZMA_TURN_TIMEOUT_SECONDS` before `agent.turn_timeout_seconds` via `resolve_turn_budget`. Zero, unset or active `/long` removes segment limits, preserving task and mission bounds.
+- Resolve `KAZMA_TURN_TIMEOUT_SECONDS` before `agent.turn_timeout_seconds` via `resolve_turn_budget`. Zero or unset removes segment limits. A running or waiting runtime task, even one created mid-segment, uses its own budget; a `/long` preset alone does not (`tests/test_turn_budget.py`).
 - Wrap graph readers and resumes in `turn_segment_budget`, including recovery and excluding approval waits. Exempt only `/compact` (`tests/test_turn_budget.py`).
 - Cancel timed-out turns like Stop. Checkpoint final failure without pending work, matching reply, terminal frame and reload. Page `turn.timed_out` once (`tests/e2e/test_turn_time_limit.py`).
 - Count all calls including failover and nudges into `SupervisorState.turn_tokens`. Default `agent.turn_token_budget` to 500,000. Disable for zero or active `/long` (`tests/test_turn_token_budget.py`).

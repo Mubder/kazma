@@ -32,8 +32,10 @@ user message.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections import deque
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -52,7 +54,14 @@ _soft_steer_buffers: dict[str, list[dict[str, str]]] = {}
 # Hard steer: FIFO deque of steer texts. The supervisor peeks the head before
 # calling interrupt(); on resume it pops the same item. One interrupt cycle
 # per item, so stacked hard steers each get their own pause/resume.
-_hard_steer_pending: dict[str, deque[str]] = {}
+@dataclass
+class _HardSteer:
+    text: str
+    taken: bool = False
+    settled: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+_hard_steer_pending: dict[str, deque[_HardSteer]] = {}
 
 
 # ── Soft steer ─────────────────────────────────────────────────────────
@@ -78,15 +87,17 @@ def drain_soft_steers(thread_id: str) -> list[dict[str, str]]:
 # ── Hard steer ─────────────────────────────────────────────────────────
 
 
-def push_hard_steer(thread_id: str, text: str) -> None:
+def push_hard_steer(thread_id: str, text: str) -> _HardSteer | None:
     """Queue a hard-steer text for *thread_id* (triggers an interrupt)."""
     tid = thread_id or "_default"
     val = str(text or "").strip()
     if not val:
         return
     dq = _hard_steer_pending.setdefault(tid, deque())
-    dq.append(val[:8000])
+    item = _HardSteer(val[:8000])
+    dq.append(item)
     logger.info("[steer] hard queued thread=%s pending=%d", tid[:12], len(dq))
+    return item
 
 
 def peek_hard_steer(thread_id: str) -> str | None:
@@ -99,7 +110,7 @@ def peek_hard_steer(thread_id: str) -> str | None:
     dq = _hard_steer_pending.get(tid)
     if not dq:
         return None
-    return dq[0]
+    return dq[0].text
 
 
 def pop_hard_steer(thread_id: str) -> str | None:
@@ -113,10 +124,24 @@ def pop_hard_steer(thread_id: str) -> str | None:
     dq = _hard_steer_pending.get(tid)
     if not dq:
         return None
-    val = dq.popleft()
+    item = dq.popleft()
+    item.taken = True
+    item.settled.set()
     if not dq:
         _hard_steer_pending.pop(tid, None)
-    return val
+    return item.text
+
+
+def withdraw_hard_steer(thread_id: str, item: _HardSteer | None) -> bool:
+    """Withdraw only this pending request. Never erase another steer."""
+    tid = thread_id or "_default"
+    dq = _hard_steer_pending.get(tid)
+    if not dq or dq[0] is not item:
+        return False
+    dq.popleft().settled.set()
+    if not dq:
+        _hard_steer_pending.pop(tid, None)
+    return True
 
 
 def has_hard_steer(thread_id: str) -> bool:
@@ -167,7 +192,8 @@ def clear_all_steers(thread_id: str) -> None:
     """Drop all pending soft + hard steers for *thread_id* (called on abort)."""
     tid = thread_id or "_default"
     _soft_steer_buffers.pop(tid, None)
-    _hard_steer_pending.pop(tid, None)
+    for item in _hard_steer_pending.pop(tid, ()):
+        item.settled.set()
 
 
 # ── Framing helpers ────────────────────────────────────────────────────

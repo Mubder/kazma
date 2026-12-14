@@ -38,6 +38,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "TURN_GONE",
+    "driven_threads",
     "driving",
     "end_task_without_a_turn",
     "take_unread_of_ended_task",
@@ -71,6 +72,12 @@ def driving(thread_id: str) -> Iterator[None]:
                 _drives[tid] = left
             else:
                 _drives.pop(tid, None)
+
+
+def driven_threads() -> frozenset[str]:
+    """Thread ids doing work here, including boot waits before registration."""
+    with _lock:
+        return frozenset(_drives)
 
 
 def _driven_here(thread_id: str) -> bool:

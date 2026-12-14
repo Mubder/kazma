@@ -117,26 +117,27 @@ def _format_effect_uncertain_question(ledger: TaskLedger, *, tool_name: str = ""
 
 
 def record_active_seconds(thread_id: str, elapsed_s: float) -> float:
-    """Add *elapsed_s* to ``ledger.spend['active_s']`` for a runtime task
-    still running or waiting.
+    """Close the segment on the same clock as TASK_CHECK.
 
-    A task that ended is left as it is: every later turn of the chat added
-    its own time to the ended task and rewrote its record, so a chat app
-    sent the card of a task stopped turns ago again, as changed in this turn
-    (2026-12; ``plan_card.frame_for``'s *since*)."""
-    if not thread_id or elapsed_s <= 0:
+    Only a legacy row with no clock needs the driver's elapsed duration.
+    A zero anchor means frozen, even before the first second of work.
+    """
+    from kazma_core.agent.task_check import _accrue_active_time
+
+    if not thread_id:
         return 0.0
     store = get_ledger_store()
     led = store.active_for(thread_id)
-    if led is None or not led.task_id or led.task_state not in ("running", "waiting"):
+    if led is None or not led.task_id or led.task_state != "running":
         return 0.0
-    if not isinstance(led.spend, dict):
-        led.spend = {"steps": 0, "tokens": 0, "cost_usd": 0.0, "unpriced_calls": 0, "active_s": 0.0}
-    new_val = round(float(led.spend.get("active_s") or 0.0) + float(elapsed_s), 3)
-    led.spend["active_s"] = new_val
+    if "running_since" not in led.spend:
+        led.spend["running_since"] = time.time() - max(0.0, elapsed_s)
+    _accrue_active_time(led, freeze=True)
     led.touch()
-    store.save(led)
-    return new_val
+    if not store.save(led):
+        logger.warning("[tasks] task changed before the segment clock could be closed")
+        return 0.0
+    return float(led.spend.get("active_s") or 0.0)
 
 
 def _finite_stamp(value: object) -> float | None:
@@ -187,10 +188,15 @@ def park_task_for_approval(thread_id: str, gate_id: str) -> tuple[bool, TaskLedg
         waiting["parked_at"] = parked_at
     elif not same:
         waiting["parked_at"] = time.time()
+    from kazma_core.agent.task_check import _accrue_active_time
+
+    _accrue_active_time(led, freeze=True)
     led.task_state = "waiting"
     led.waiting_on = waiting
     led.touch()
-    store.save(led)
+    if not store.save(led):
+        logger.warning("[tasks] task changed before the approval could be parked")
+        return False, None, False
     from kazma_core.agent.plan_card import notify_plan
 
     notify_plan(led.thread_id)
@@ -212,7 +218,8 @@ def remember_parked_at(thread_id: str, parked_at: float) -> None:
     waiting["parked_at"] = stamp
     led.waiting_on = waiting
     led.touch()
-    store.save(led)
+    if not store.save(led):
+        logger.warning("[tasks] task changed before the approval time could be recorded")
 
 
 def notices_reach_person(ledger: TaskLedger) -> bool:
@@ -292,28 +299,35 @@ async def notify_approval_parked(ledger: TaskLedger) -> bool:
             if cur is not None and isinstance(cur.waiting_on, dict) and cur.waiting_on.get("kind") == "approval":
                 cur.waiting_on["notified"] = True
                 cur.touch()
-                store.save(cur)
+                if not store.save(cur):
+                    logger.warning("[tasks] task changed before its approval notice could be recorded")
 
         await asyncio.to_thread(_mark)
     return sent
 
 
-def resume_parked_task(thread_id: str) -> bool:
-    """Return a parked runtime task to ``running`` when the human answers."""
+def resume_parked_task(thread_id: str, *, approval: bool = True) -> bool:
+    """Open a fresh active interval on checkpoint or approval resume.
+
+    A checkpoint continuation never answers a question. Only an approval
+    can release an approval wait, and an uncertain effect needs its own answer.
+    """
     if not thread_id:
         return False
     store = get_ledger_store()
     led = store.active_for(thread_id)
-    if led is None or not led.task_id or led.task_state != "waiting":
+    if led is None or not led.task_id:
         return False
-    # Only an approval park is resumed by an approval answer: an unknown
-    # outcome waits for the person's own retry / done / skip (the 3a-3f review).
-    if not isinstance(led.waiting_on, dict) or led.waiting_on.get("kind") != "approval":
+    if led.task_state == "waiting" and approval and led.waiting_on.get("kind") == "approval":
+        led.task_state = "running"
+        led.waiting_on = {}
+    elif led.task_state != "running":
         return False
-    led.task_state = "running"
-    led.waiting_on = {}
+    led.spend["running_since"] = time.time()
     led.touch()
-    store.save(led)
+    if not store.save(led):
+        logger.warning("[tasks] task changed before its clock could be resumed")
+        return False
     return True
 
 
@@ -332,8 +346,11 @@ def _park_task_effect_uncertain(
         return None, ""
     store = get_ledger_store()
     led = store.active_for(thread_id)
-    if led is None or not led.task_id:
+    if led is None or not led.task_id or led.task_state != "running":
         return None, ""
+    # At boot the previous anchor predates downtime. Keep only work
+    # already recorded by the last task check or segment close.
+    led.spend["running_since"] = 0.0
     led.task_state = "waiting"
     led.waiting_on = {
         "kind": "effect_uncertain",
@@ -342,7 +359,9 @@ def _park_task_effect_uncertain(
         "step_id": str(step_id or ""),
     }
     led.touch()
-    store.save(led)
+    if not store.save(led):
+        logger.warning("[tasks] task changed before the uncertain operation could be parked")
+        return None, ""
     from kazma_core.agent.plan_card import notify_plan
 
     notify_plan(led.thread_id)
@@ -421,6 +440,7 @@ def _apply_effect_uncertain_answer(ledger: TaskLedger, user_text: str, *,
             target_step.status = "running"
 
     ledger.task_state = "running"
+    ledger.spend["running_since"] = time.time()
     ledger.waiting_on = {}
     ledger.touch()
     return decision

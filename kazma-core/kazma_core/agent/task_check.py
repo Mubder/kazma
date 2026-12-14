@@ -422,8 +422,6 @@ def _accrue_active_time(
         ledger.spend["running_since"] = 0.0
         return
     since = float(ledger.spend.get("running_since") or 0.0)
-    if since <= 0.0 and ledger.task_created_at > 0 and float(ledger.spend.get("active_s") or 0.0) == 0.0:
-        since = float(ledger.task_created_at)
     if since > 0.0 and t > since:
         ledger.spend["active_s"] = float(ledger.spend.get("active_s") or 0.0) + (t - since)
     ledger.spend["running_since"] = 0.0 if freeze else t

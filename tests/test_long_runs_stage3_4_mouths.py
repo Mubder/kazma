@@ -360,7 +360,7 @@ class _OwnThreads:
         return None
 
 
-def _web_client(monkeypatch: pytest.MonkeyPatch, threads: set[str]):
+def _web_client(monkeypatch: pytest.MonkeyPatch, threads: set[str], graph=None):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -379,7 +379,7 @@ def _web_client(monkeypatch: pytest.MonkeyPatch, threads: set[str]):
             return None
 
     app = FastAPI()
-    app.include_router(create_sse_chat_router(graph=_Graph()))
+    app.include_router(create_sse_chat_router(graph=graph or _Graph()))
     return TestClient(app)
 
 
@@ -843,3 +843,108 @@ async def test_research_child_is_waited_and_a_plan_row_is_refused(tmp_path, monk
     finally:
         reset_current_thread_id(token)
         _shutdown()
+
+
+def test_web_stop_excludes_the_pending_call_from_restart(tmp_path, monkeypatch):
+    from kazma_core import checkpoint_retention
+    from kazma_ui import turn_resume
+
+    store = _enable(monkeypatch, tmp_path)
+    tid = "stop-before-tools"
+    led = store.get_or_create(tid)
+    led.task_id, led.task_state = "job", "running"
+    assert store.save(led)
+
+    class Graph:
+        values = {"messages": [{"role": "user", "content": "Send it"}],
+                  "tool_calls_pending": [{"id": "send"}], "auto_continue": True}
+
+        async def alist(self, config, limit):
+            yield SimpleNamespace(config={"configurable": {"thread_id": tid}})
+
+        async def aget_state(self, config):
+            return SimpleNamespace(values=self.values, next=("tools",), tasks=())
+
+        async def aupdate_state(self, config, values):
+            self.values.update(values)
+
+    graph = Graph()
+    monkeypatch.setattr(checkpoint_retention, "checkpoint_time", lambda _: 100)
+    monkeypatch.setattr(turn_resume, "_chat_archived", lambda _: False)
+    try:
+        client = _web_client(monkeypatch, {tid}, graph)
+        assert len(asyncio.run(turn_resume._find_cut_turns(graph, graph, now=101))) == 1
+        assert client.post("/api/chat/stop", json={"thread_id": tid}).status_code == 200
+        assert not asyncio.run(turn_resume._find_cut_turns(graph, graph, now=101))
+        assert graph.values["task_status"] == "abandoned"
+        assert not graph.values["auto_continue"] and not graph.values["tool_calls_pending"]
+        assert store.active_for(tid).task_state == "stopped"
+    finally:
+        _shutdown()
+
+
+@pytest.mark.parametrize("failure", ["", "race", "read", "write"])
+def test_hard_steer_fallback_only_acknowledges_a_task_inbox_write(tmp_path, monkeypatch, failure):
+    from kazma_core.agent import steer
+    from kazma_ui.active_turns import register_turn, unregister_turn
+
+    store = _enable(monkeypatch, tmp_path)
+    tid = "live-task"
+    led = store.get_or_create(tid)
+    led.task_id, led.task_state = "job", "running"
+    assert store.save(led)
+    def unavailable(*args, **kwargs):
+        raise OSError("task store unavailable")
+
+    accepted = not failure
+    if failure == "race":
+        monkeypatch.setattr(store, "append_steer", lambda *_: False)
+    elif failure == "read":
+        monkeypatch.setattr(store, "_connect", unavailable)
+    elif failure == "write":
+        monkeypatch.setattr(store, "append_steer", unavailable)
+    register_turn(tid, SimpleNamespace(done=lambda: False))
+    try:
+        client = _web_client(monkeypatch, {tid})
+        text = "أضف التواريخ"
+        result = client.post("/api/chat/steer", json={"thread_id": tid, "text": text, "mode": "hard"}).json()
+        assert result["ok"] is accepted
+        if failure != "read":
+            assert store.take_steers(tid, "job") == ([text] if accepted else [])
+        assert not steer.drain_soft_steers(tid)
+        assert not steer.has_hard_steer(tid)
+    finally:
+        unregister_turn(tid)
+        steer.clear_all_steers(tid)
+        _shutdown()
+
+
+@pytest.mark.parametrize("consumed", [True, False])
+def test_web_hard_steer_needs_the_resumed_node_to_take_it(monkeypatch, consumed):
+    from kazma_core.agent import steer
+    from kazma_ui import reply_sink
+    from kazma_ui.active_turns import register_turn, unregister_turn
+    from kazma_ui.sse_chat import _streaming
+
+    tid, text = "paused-steer", "Include dates"
+
+    class Graph:
+        async def aget_state(self, config):
+            intr = SimpleNamespace(value=steer.hard_steer_payload(text))
+            return SimpleNamespace(next=("supervisor",), tasks=[SimpleNamespace(interrupts=[intr])])
+
+    async def resume(*args, **kwargs):
+        if consumed:
+            assert steer.pop_hard_steer(tid) == text
+
+    monkeypatch.setattr(_streaming, "_drive_graph_to_journal", resume)
+    monkeypatch.setattr(reply_sink, "resolve_reply_turn", lambda *_: "reply")
+    register_turn(tid, SimpleNamespace(done=lambda: False))
+    try:
+        client = _web_client(monkeypatch, {tid}, Graph())
+        response = client.post("/api/chat/steer", json={"thread_id": tid, "mode": "hard", "text": text})
+        assert response.json()["ok"] is consumed
+        assert not steer.has_hard_steer(tid)
+    finally:
+        unregister_turn(tid)
+        steer.clear_all_steers(tid)

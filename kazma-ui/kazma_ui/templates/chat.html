@@ -178,7 +178,7 @@
         <span>{{ t('chat.attach_file') }}</span></button>
         {# No accept= filter — any file type (docx, pdf, images, …) is selectable without switching to "All Files" #}
         <input type="file" id="file-input" class="composer-file-input" aria-label="{{ t('chat.attach_file') }}" multiple>
-        <button id="voice-btn" class="btn-icon composer-icon-btn composer-voice-btn" title="{{ t('chat.record_voice_hint') }}" aria-label="{{ t('chat.record_voice') }}" type="button" onkeydown="if (event.key === ' ' &amp;&amp; !event.repeat) KazmaVoice.startRecording()" onkeyup="if (event.key === ' ') KazmaVoice.stopRecording()" onblur="KazmaVoice.stopRecording()" onmousedown="KazmaVoice.startRecording()" onmouseup="KazmaVoice.stopRecording()" onmouseleave="KazmaVoice.stopRecording()" ontouchstart="event.preventDefault(); KazmaVoice.startRecording();" ontouchend="KazmaVoice.stopRecording()">
+        <button id="voice-btn" data-unavailable class="btn-icon composer-icon-btn composer-voice-btn" title="{{ t('chat.record_voice_hint') }}" aria-label="{{ t('chat.record_voice') }}" type="button" onkeydown="if (event.key === ' ' &amp;&amp; !event.repeat) KazmaVoice.startRecording('keyboard')" onkeyup="if (event.key === ' ') KazmaVoice.stopRecording('keyboard')" onblur="KazmaVoice.stopRecording()" onmousedown="KazmaVoice.startRecording('mouse')" onmouseup="KazmaVoice.stopRecording('mouse')" onmouseleave="KazmaVoice.stopRecording('mouse')" ontouchstart="event.preventDefault(); KazmaVoice.startRecording('touch');" ontouchend="KazmaVoice.stopRecording('touch')" ontouchcancel="KazmaVoice.stopRecording('touch')">
           <svg id="mic-icon" width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
             <path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/>
             <path d="M19 10v2a7 7 0 01-14 0v-2"/>
@@ -189,7 +189,7 @@
             <circle cx="12" cy="12" r="10"/>
           </svg>
         <span>{{ t('chat.record_voice_hint') }}</span></button>
-        <button id="voice-live-btn" class="btn-icon composer-icon-btn composer-voice-btn" title="{{ t('chat.live_voice_hint') }}" aria-label="{{ t('chat.live_voice') }}" type="button" onclick="KazmaVoice.toggleLiveVoice()">
+        <button id="voice-live-btn" data-unavailable class="btn-icon composer-icon-btn composer-voice-btn" title="{{ t('chat.live_voice_hint') }}" aria-label="{{ t('chat.live_voice') }}" type="button" onclick="KazmaVoice.toggleLiveVoice()">
           <svg id="live-icon" width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
             <path stroke-linecap="round" stroke-linejoin="round" d="M19.114 5.636a9 9 0 010 12.728M16.463 8.288a5.25 5.25 0 010 7.424M6.75 8.25l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" />
           </svg>
@@ -230,6 +230,7 @@
              knows, and one mobile had been hiding anyway. #}
           <div class="capacity-group session-metrics" aria-label="{{ t('chat.session_usage') }}">
             <span id="composer-chars" class="capacity-stat char-badge is-empty" title="{{ t('chat.composer_chars') }}" hidden>0</span>
+            <span class="usage-divider" aria-hidden="true"></span>
             <span class="usage-cell usage-budget">
               <span class="usage-key"><span class="ki" data-icon="wallet" aria-hidden="true"></span>{{ t('chat.cap_budget') }}</span>
               <span id="capacity-status" data-unavailable="{{ t('common.unavailable') }}" class="capacity-status" title="{{ t('chat.cap_status_hint') }}">—</span>

@@ -75,6 +75,9 @@ _FOOTER_JS = """(i) => {
   const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return {left: r.left, right: r.right}; };
   return {
     text: meta.textContent || '',
+    stamp: time && time.dateTime,
+    shown: time && time.textContent,
+    rest: Array.from(meta.childNodes).filter(node => node !== time).map(node => node.textContent).join(''),
     rate: rate ? rate.textContent : '',
     rateTag: rate ? rate.tagName : '',
     rateTitle: rate ? (rate.getAttribute('title') || '') : '',
@@ -121,8 +124,30 @@ def _ask(page, text: str) -> dict:
             " meta: ((b.querySelector('.message-meta') || {}).textContent || ''),"
             " text: ((b.querySelector('.message-text') || {}).textContent || '').slice(0, 80)}))")
         raise AssertionError(f"the turn did not finish with its footer: {before} bubbles before; {state}") from exc
-    page.wait_for_timeout(800)  # the post-turn resync and its render pass
+    page.wait_for_function("() => !window.KazmaChat.isGenerating()", timeout=30000)
     return page.evaluate(_FOOTER_JS)
+
+
+def _check_midnight(page, live: dict) -> None:
+    # The live DOM timestamps the paint, the saved row timestamps the
+    # answer. These can straddle a minute or a day. Compare the complete
+    # non-time content from live onwards, and the exact stored instant
+    # across both sides of midnight, with the real formatter in each locale.
+    stored = _reloaded(page)
+    assert live["shown"] and live["stamp"] and stored["stamp"]
+    before, midnight = page.evaluate("""stamp => {
+      const d = new Date(stamp);
+      d.setHours(24, 0, 0, 0);
+      return [new Date(d.valueOf() - 1).toISOString(), d.toISOString()];
+    }""", stored["stamp"])
+    page.clock.set_fixed_time(before)
+    today = _reloaded(page)
+    page.clock.set_fixed_time(midnight)
+    yesterday = _reloaded(page)
+    assert today["shown"] and yesterday["shown"] and today["shown"] != yesterday["shown"]
+    for row in (stored, today, yesterday):
+        assert row["stamp"] == stored["stamp"]
+        assert row["rate"] == live["rate"] and row["rest"] == live["rest"]
 
 
 def _reloaded(page) -> dict:
@@ -133,7 +158,6 @@ def _reloaded(page) -> dict:
         " return !!m && (m.textContent || '').indexOf('$') >= 0; }",
         timeout=30000,
     )
-    page.wait_for_timeout(800)  # the post-load resync and its render pass
     return page.evaluate(_FOOTER_JS)
 
 
@@ -155,8 +179,7 @@ def test_the_footer_shows_the_rate_in_each_language(harness: Harness, lang: str)
             else:
                 assert time["left"] < rate["left"] < model["left"], live
             # A reload reads the stored row: the same line.
-            again = _reloaded(page)
-            assert again["rate"] == live["rate"] and again["text"] == live["text"], (live, again)
+            _check_midnight(page, live)
         finally:
             browser.close()
 
@@ -174,7 +197,6 @@ def test_no_output_tokens_no_rate(harness: Harness, lang: str) -> None:
         try:
             quiet = _ask(page, "a quiet one")
             assert quiet and quiet["rate"] == "" and "$" in quiet["text"], quiet
-            again = _reloaded(page)
-            assert again["rate"] == "" and again["text"] == quiet["text"], (quiet, again)
+            _check_midnight(page, quiet)
         finally:
             browser.close()
