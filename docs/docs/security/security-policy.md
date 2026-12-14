@@ -7,8 +7,8 @@ sidebar_position: 1
 > This page is published at [kazma.ai/docs/security/security-policy/](https://kazma.ai/docs/security/security-policy/) ([Arabic](https://kazma.ai/ar/docs/security/security-policy/)).
 
 This is the website copy of the repository's
-[`SECURITY.md`](https://github.com/Mubder/kazma/blob/main/SECURITY.md)
-(in Arabic, [`SECURITY.ar.md`](https://github.com/Mubder/kazma/blob/main/SECURITY.ar.md)),
+[`SECURITY.md`](https://github.com/KazmaAI/kazma/blob/main/SECURITY.md)
+(in Arabic, [`SECURITY.ar.md`](https://github.com/KazmaAI/kazma/blob/main/SECURITY.ar.md)),
 and says the same.
 
 Kazma is software you run for yourself. It can run code, write files and send
@@ -20,14 +20,14 @@ a weakness, and what happens after you do.
 ## 1. Report it privately
 
 Use GitHub's private form first:
-**[Report a vulnerability](https://github.com/Mubder/kazma/security/advisories/new)**.
+**[Report a vulnerability](https://github.com/KazmaAI/kazma/security/advisories/new)**.
 Only you and the maintainers see what you write there. If you cannot use
 GitHub, write to **admin@kazma.ai**. Never open a public issue, discussion or
 pull request about a security problem.
 
 There is no PGP key. If you need an encrypted channel, say so in your first
 message and we will arrange one. The same contacts are written for machines
-(RFC 9116) in [`.well-known/security.txt`](https://github.com/Mubder/kazma/blob/main/.well-known/security.txt), which
+(RFC 9116) in [`.well-known/security.txt`](https://github.com/KazmaAI/kazma/blob/main/.well-known/security.txt), which
 every install also serves at `/.well-known/security.txt`.
 
 A useful report holds:
@@ -54,7 +54,7 @@ mistakes, and from the web pages, documents and messages it reads. It does not
 protect an install from its own operator, who can switch any safeguard off.
 Until Spaces is on, anyone the operator lets in (a web login, or an account
 on a chat app's allowlist) acts with the operator's authority. Kazma is not a
-hosted service; it is provided as is, under the [MIT license](https://github.com/Mubder/kazma/blob/main/LICENSE).
+hosted service; it is provided as is, under the [MIT license](https://github.com/KazmaAI/kazma/blob/main/LICENSE).
 
 **Spaces**, which will let an operator share an install with a few people they
 know, each in a space of their own, is being built and is not in any release
@@ -63,7 +63,7 @@ not against its operator, who can read the disk, the databases and the
 backups. It has not been reviewed independently.
 
 The whole account, mechanism by mechanism, is the
-[threat model](https://github.com/Mubder/kazma/blob/main/docs/THREAT_MODEL.md).
+[threat model](https://github.com/KazmaAI/kazma/blob/main/docs/THREAT_MODEL.md).
 
 ## 3. What holds, and what does not
 
@@ -122,12 +122,12 @@ complied with nothing in either condition, so the fence's effect on them is
 not measurable.
 
 The method, the payloads that still get through and a free offline
-reproduction are in [docs/INJECTION.md](https://github.com/Mubder/kazma/blob/main/docs/INJECTION.md).
+reproduction are in [docs/INJECTION.md](https://github.com/KazmaAI/kazma/blob/main/docs/INJECTION.md).
 
 ## 5. Known gaps
 
 Weaknesses that are open, unproven or unfinished are listed, each with its
-evidence, in [docs/KNOWN_GAPS.md](https://github.com/Mubder/kazma/blob/main/docs/KNOWN_GAPS.md). They are published
+evidence, in [docs/KNOWN_GAPS.md](https://github.com/KazmaAI/kazma/blob/main/docs/KNOWN_GAPS.md). They are published
 beside the numbers so that a reader does not have to find them. This page
 names none of them, and no unfixed report is described anywhere before its fix
 is released.
@@ -161,7 +161,7 @@ is released.
   that verifies but was not built from this repository.
 - Code doing the opposite of what this page, the threat model or the switches
   table says.
-- A weakness already listed in [KNOWN_GAPS](https://github.com/Mubder/kazma/blob/main/docs/KNOWN_GAPS.md) counts only
+- A weakness already listed in [KNOWN_GAPS](https://github.com/KazmaAI/kazma/blob/main/docs/KNOWN_GAPS.md) counts only
   with a new way past the limit documented there.
 
 **Spaces, once it ships.** Spaces is not in any release yet. From the release
@@ -194,7 +194,7 @@ to whoever owns the code:
 
 | Version | Gets security fixes |
 |---|---|
-| The latest release on [GitHub Releases](https://github.com/Mubder/kazma/releases) | Yes |
+| The latest release on [GitHub Releases](https://github.com/KazmaAI/kazma/releases) | Yes |
 | `main` | Yes: a fix lands here first |
 | Any older release | No: update to the latest |
 
@@ -213,7 +213,7 @@ v0.11.0 published that way; v0.12.0 to v0.21.1 were uploaded by hand and carry
 no signatures. The check that matters most is one command:
 
 ```bash
-gh attestation verify kazma-<version>-py3-none-any.whl --repo Mubder/kazma
+gh attestation verify kazma-<version>-py3-none-any.whl --repo KazmaAI/kazma
 ```
 
 These prove where a file was built and from which commit. They do not make
@@ -221,7 +221,7 @@ the build reproducible, they are not a code review, and the SBOM lists
 dependencies, not their vulnerabilities. Kazma is not on PyPI: the names there
 are held, with no code, so that no one else can publish under them. Never
 install `kazma` from PyPI by name. The full procedure is in
-[docs/SUPPLY_CHAIN.md](https://github.com/Mubder/kazma/blob/main/docs/SUPPLY_CHAIN.md).
+[docs/SUPPLY_CHAIN.md](https://github.com/KazmaAI/kazma/blob/main/docs/SUPPLY_CHAIN.md).
 
 ## 9. Running it safely
 
@@ -279,11 +279,11 @@ date arrives.
 
 ## 11. Contact
 
-- A private report: [the GitHub form](https://github.com/Mubder/kazma/security/advisories/new),
+- A private report: [the GitHub form](https://github.com/KazmaAI/kazma/security/advisories/new),
   or **admin@kazma.ai**
-- Anything that is not sensitive: [issues](https://github.com/Mubder/kazma/issues)
-- This policy in the repository: [`SECURITY.md`](https://github.com/Mubder/kazma/blob/main/SECURITY.md)
-  · [`SECURITY.ar.md`](https://github.com/Mubder/kazma/blob/main/SECURITY.ar.md) (Arabic)
+- Anything that is not sensitive: [issues](https://github.com/KazmaAI/kazma/issues)
+- This policy in the repository: [`SECURITY.md`](https://github.com/KazmaAI/kazma/blob/main/SECURITY.md)
+  · [`SECURITY.ar.md`](https://github.com/KazmaAI/kazma/blob/main/SECURITY.ar.md) (Arabic)
 - How to report, on its own page: [Vulnerability reporting](./vulnerability-reporting)
 
 *Reviewed 2026-11-27.*

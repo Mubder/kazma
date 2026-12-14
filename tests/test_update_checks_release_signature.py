@@ -7,7 +7,7 @@ change the release's files could change all three. Now, from
 ``release_signature.SIGNED_FROM`` (0.21.2, the first release after v0.21.1)
 on, the wheel's ``.sigstore.json`` bundle must verify: chained to Sigstore, in
 its transparency log, over the wheel's SHA-256, and naming
-``.github/workflows/release.yml`` of ``Mubder/kazma``. An older release is
+``.github/workflows/release.yml`` of ``KazmaAI/kazma``. An older release is
 installed on its checksums, and the updater says so; a bundle an older release
 does carry is verified all the same. The cutoff is not v0.11.0, the first
 release the workflow signed: v0.12.0 to v0.21.1 were published by hand with no
@@ -38,7 +38,16 @@ SUMS_BUNDLE = FIXTURES / "kazma-0.11.0-SHA256SUMS.sigstore.json"
 OTHER_BUNDLE = FIXTURES / "rfc8785-0.1.4-py3-none-any.whl.sigstore.json"
 #: SHA-256 of rfc8785-0.1.4-py3-none-any.whl, the file OTHER_BUNDLE signs.
 OTHER_SHA256 = "520d690b448ecf0703691c76e1a34a24ddcd4fc5bc41d589cb7c58ec651bcd48"
-KAZMA_IDENTITY = "https://github.com/Mubder/kazma/.github/workflows/release.yml@refs/heads/main"
+RECORDED_IDENTITY = "https://github.com/Mubder/kazma/.github/workflows/release.yml@refs/heads/main"
+
+
+def test_release_defaults_and_legacy_addresses_stay_in_step():
+    from kazma_cli import release_signature, update
+
+    repositories = ("KazmaAI/kazma", "Mubder/kazma")
+    assert update._GITHUB_REPO == repositories[0]
+    assert update._RELEASE_REPOSITORIES == release_signature.RELEASE_REPOSITORIES == repositories
+    assert update._CANONICAL_REMOTE_MARKERS == tuple(f"github.com/{repo.lower()}" for repo in repositories)
 
 
 def _recorded_verifier() -> Any:
@@ -58,7 +67,7 @@ def test_a_release_the_workflow_signed_verifies():
     data = SUMS.read_bytes()
     assert hashlib.sha256(data).hexdigest() == "51b74d50fcd6eee5ced73b20f5d41b9727ef68d952168839aa16ab1376b3a440"
     signer = check_bundle(hashlib.sha256(data).digest(), SUMS_BUNDLE.read_bytes(), verifier=_recorded_verifier())
-    assert signer == KAZMA_IDENTITY
+    assert signer == RECORDED_IDENTITY
 
 
 def test_a_changed_file_is_refused():
@@ -153,14 +162,15 @@ def test_a_signature_names_one_owner_of_kazma_for_repository_and_workflow(reposi
 
 
 @pytest.mark.parametrize("uri, accepted", [
-    (KAZMA_IDENTITY, True),
-    ("https://github.com/Mubder/kazma/.github/workflows/release.yml@refs/tags/v0.22.0", True),
-    ("https://github.com/Mubder/kazma/.github/workflows/ci.yml@refs/heads/main", False),
-    ("https://github.com/Mubder/kazma/.github/workflows/release.yml@refs/heads/feature", False),
-    ("https://github.com/Mubder/kazma/.github/workflows/release.yml@refs/pull/7/merge", False),
-    ("https://github.com/Mubder/kazma-fork/.github/workflows/release.yml@refs/heads/main", False),
+    (RECORDED_IDENTITY, True),
+    ("https://github.com/KazmaAI/kazma/.github/workflows/release.yml@refs/heads/main", True),
+    ("https://github.com/KazmaAI/kazma/.github/workflows/release.yml@refs/tags/v0.22.0", True),
+    ("https://github.com/KazmaAI/kazma/.github/workflows/ci.yml@refs/heads/main", False),
+    ("https://github.com/KazmaAI/kazma/.github/workflows/release.yml@refs/heads/feature", False),
+    ("https://github.com/KazmaAI/kazma/.github/workflows/release.yml@refs/pull/7/merge", False),
+    ("https://github.com/KazmaAI/kazma-fork/.github/workflows/release.yml@refs/heads/main", False),
     ("https://github.com/evil/kazma/.github/workflows/release.yml@refs/heads/main", False),
-    (KAZMA_IDENTITY + "x", False),
+    (RECORDED_IDENTITY + "x", False),
 ])
 def test_only_kazmas_release_workflow_is_the_signer(uri, accepted):
     pytest.importorskip("sigstore")
@@ -407,7 +417,7 @@ def test_the_updater_installs_a_wheel_its_signature_proves(updater):
     assert release.problem == "" and release.bundle_url.endswith(".sigstore.json")
     assert do_pip_update(release) is True
     assert len(installed) == 1
-    assert any(KAZMA_IDENTITY in line for line in printed)
+    assert any(RECORDED_IDENTITY in line for line in printed)
     assert any(u.endswith(".sigstore.json") for u in fake.seen)
 
 
@@ -489,7 +499,7 @@ def test_a_bundle_an_older_release_carries_is_still_verified(updater):
 
     _fake, installed, printed = updater(SignedRelease(version="0.21.1", bundle=SUMS_BUNDLE.read_bytes()))
     assert do_pip_update(get_latest_release()) is True
-    assert any(KAZMA_IDENTITY in line for line in printed)
+    assert any(RECORDED_IDENTITY in line for line in printed)
     _fake, installed, printed = updater(SignedRelease(version="0.21.1", bundle=OTHER_BUNDLE.read_bytes()))
     assert do_pip_update(get_latest_release()) is False
     assert len(installed) == 1

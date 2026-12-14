@@ -1,7 +1,7 @@
 # Q04 review pack: Documents security profile
 
 Prepared 2026-10-15 against commit `83a89b4f` of
-[`Mubder/kazma`](https://github.com/Mubder/kazma) (public), for an independent
+[`KazmaAI/kazma`](https://github.com/KazmaAI/kazma) (public), for an independent
 reviewer named by the owner (decision D4 in
 `docs/plans/AUDIT_REMEDIATION_PROGRAM_2026-10-13.md`). Revised the same day
 after the authors' own defensive check of these claims, which found
@@ -113,7 +113,7 @@ the test.
 Any machine with Docker Engine or Docker Desktop 29+ and Python 3.11 to 3.14.
 
 ```bash
-git clone https://github.com/Mubder/kazma.git
+git clone https://github.com/KazmaAI/kazma.git
 cd kazma
 git checkout <the commit you review>
 pip install -e ".[test]" pymupdf

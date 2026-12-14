@@ -2,6 +2,7 @@
 ## Test isolation
 
 - Run focused tests with checkout packages and private temporary storage. Use `KAZMA_GATE_PYTHON` only for interpreter override. Apply testing-2 escalations (`scripts/wt_pytest.py`).
+- Retry flaky tests once. Always name the test and original failure in the handoff and PR notes, even after success (`scripts/prepush.py`).
 - Isolate settings, sessions and memory. Restore altered kazma.yaml and fail the test (`conftest.py`).
 - Record terminal flags and turn/chat identity only after formatting off-loop. Limit SQLite to 30 days and 10000 turns. Never send messages (`tests/test_answer_quality_monitor.py`).
 - Treat rechecks and plan blocks as review signals. Share bilingual paragraph predicates and exclusions. Skip failures for layout checks, pauses, cancellations and usage commands (`observability/answer_quality.py`).

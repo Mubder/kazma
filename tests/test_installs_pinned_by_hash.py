@@ -155,6 +155,38 @@ def test_the_new_forms_are_pinned(pinned):
     assert args is not None and not unpinned(args)
 
 
+def _go_installs(script: str) -> list[list[str]]:
+    installs = []
+    for words in _commands(script):
+        for i, word in enumerate(words):
+            if word.rsplit("/", 1)[-1] in ("go", "go.exe") and words[i + 1:i + 2] == ["install"]:
+                installs.append([arg for arg in words[i + 2:] if not arg.startswith("-")])
+    return installs
+
+
+def _go_pinned(packages: list[str]) -> bool:
+    return bool(packages) and all(re.fullmatch(r"[^@\s]+@[0-9a-f]{40}", p) for p in packages)
+
+
+def test_every_go_install_uses_full_commits_and_actionlint_matches_the_hook():
+    installs = [(where, packages) for where, script in _workflow_scripts()
+                for packages in _go_installs(script)]
+    assert not [(where, packages) for where, packages in installs if not _go_pinned(packages)]
+    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+    repo = next(r for r in config["repos"] if r["repo"] == "https://github.com/rhysd/actionlint")
+    assert any(h["id"] == "actionlint" for h in repo["hooks"])
+    tool = "github.com/rhysd/actionlint/cmd/actionlint@" + repo["rev"]
+    assert (".github/workflows/ci.yml", [tool]) in installs
+
+
+@pytest.mark.parametrize("suffix", ["", "@latest", "@v1.7.12", "@914e7df", "@" + "a" * 40 + "x"])
+def test_control_go_install_refuses_even_one_unpinned_package(suffix):
+    pinned = "example.org/first@" + "a" * 40
+    assert _go_pinned(_go_installs(f"go install {pinned}")[0])
+    packages, = _go_installs(f"echo start && /usr/bin/go install -v {pinned} example.org/second{suffix}")
+    assert not _go_pinned(packages)
+
+
 # ── Tools a job runs through uv (2026-11-16, SonarCloud S8541/S8544) ─────
 # `uvx --from sigstore==4.5.1` and `uv run --with` pinned the tool alone: its
 # dependencies came fresh from PyPI in the release job, which holds the

@@ -15,7 +15,7 @@ sidebar_position: 1
 ## Clone and install
 
 ```bash
-git clone https://github.com/Mubder/kazma.git
+git clone https://github.com/KazmaAI/kazma.git
 cd kazma
 
 # Create virtual environment

@@ -28,7 +28,7 @@ REPO = Path(__file__).resolve().parents[1]
 PACKAGES = ("kazma-core", "kazma-ui", "kazma-gateway", "kazma-cli", "kazma-skills", "kazma-tui")
 REMOVED = "kazma-security.yaml"
 
-FORM = "https://github.com/Mubder/kazma/security/advisories/new"
+FORM = "https://github.com/KazmaAI/kazma/security/advisories/new"
 EMAIL = "admin@kazma.ai"
 
 #: Every copy of the policy, and whether it carries the response targets.

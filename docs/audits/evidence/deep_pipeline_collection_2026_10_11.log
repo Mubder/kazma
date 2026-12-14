@@ -4506,7 +4506,7 @@ tests/test_error_redaction.py::test_secrets_and_paths_are_redacted[password=hunt
 tests/test_error_redaction.py::test_secrets_and_paths_are_redacted[token: ghp_abcdefghijkl1234-ghp_abcdefghijkl1234-]
 tests/test_error_redaction.py::test_a_url_without_credentials_survives[https://docs.example.com/guide]
 tests/test_error_redaction.py::test_a_url_without_credentials_survives[http://127.0.0.1:9090/health/ready]
-tests/test_error_redaction.py::test_a_url_without_credentials_survives[see https://github.com/Mubder/kazma/actions for the run]
+tests/test_error_redaction.py::test_a_url_without_credentials_survives[see https://github.com/KazmaAI/kazma/actions for the run]
 tests/test_error_redaction.py::test_negative_control_the_old_path_rule_ate_urls
 tests/test_eval_pack.py::test_eval_pack_case[qa_respond]
 tests/test_eval_pack.py::test_eval_pack_case[tool_file_read]

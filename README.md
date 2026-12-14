@@ -1,8 +1,8 @@
 <div align="center">
 
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Mubder/kazma/main/kazma-ui/kazma_ui/static/img/kazma-logo-dark-theme.png">
-    <img src="https://raw.githubusercontent.com/Mubder/kazma/main/kazma-ui/kazma_ui/static/img/kazma-logo.png" alt="Kazma" height="90">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/KazmaAI/kazma/main/kazma-ui/kazma_ui/static/img/kazma-logo-dark-theme.png">
+    <img src="https://raw.githubusercontent.com/KazmaAI/kazma/main/kazma-ui/kazma_ui/static/img/kazma-logo.png" alt="Kazma" height="90">
   </picture>
 
   # Kazma
@@ -16,14 +16,14 @@
   Kazma says so instead of inventing an answer.
 
   <p>
-    <a href="https://github.com/Mubder/kazma/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Mubder/kazma/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=white" alt="CI status"></a>
+    <a href="https://github.com/KazmaAI/kazma/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/KazmaAI/kazma/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=white" alt="CI status"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square" alt="MIT License"></a>
     <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/Python-3.11%20%E2%80%93%203.14-3776AB.svg?style=flat-square&logo=python&logoColor=white" alt="Python 3.11 to 3.14"></a>
-    <a href="https://github.com/Mubder/kazma/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/Tests-41%2C763-10B981.svg?style=flat-square&logo=pytest&logoColor=white" alt="Tests"></a>
+    <a href="https://github.com/KazmaAI/kazma/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/Tests-41%2C763-10B981.svg?style=flat-square&logo=pytest&logoColor=white" alt="Tests"></a>
     <a href="https://kazma.ai/docs/security/prompt-injection/"><img src="https://img.shields.io/badge/Prompt_injection-measured-EF4444.svg?style=flat-square" alt="Prompt injection measured"></a>
     <a href="https://www.bestpractices.dev/projects/16743"><img src="https://img.shields.io/cii/level/16743?style=flat-square&label=OpenSSF%20Best%20Practices" alt="OpenSSF Best Practices"></a>
-    <a href="https://scorecard.dev/viewer/?uri=github.com/Mubder/kazma"><img src="https://img.shields.io/ossf-scorecard/github.com/Mubder/kazma?style=flat-square&label=OpenSSF%20Scorecard" alt="OpenSSF Scorecard"></a>
-    <a href="https://app.codecov.io/gh/Mubder/kazma"><img src="https://img.shields.io/codecov/c/github/Mubder/kazma?style=flat-square&label=Coverage&logo=codecov&logoColor=white" alt="Test coverage"></a>
+    <a href="https://scorecard.dev/viewer/?uri=github.com/KazmaAI/kazma"><img src="https://img.shields.io/ossf-scorecard/github.com/KazmaAI/kazma?style=flat-square&label=OpenSSF%20Scorecard" alt="OpenSSF Scorecard"></a>
+    <a href="https://app.codecov.io/gh/KazmaAI/kazma"><img src="https://img.shields.io/codecov/c/github/KazmaAI/kazma?style=flat-square&label=Coverage&logo=codecov&logoColor=white" alt="Test coverage"></a>
     <a href="https://kazma.ai"><img src="https://img.shields.io/badge/Website-kazma.ai-06B6D4.svg?style=flat-square" alt="Website"></a>
   </p>
 
@@ -58,7 +58,7 @@ Ollama or LM Studio.
 **Linux, macOS or WSL**
 
 ```bash
-git clone https://github.com/Mubder/kazma.git
+git clone https://github.com/KazmaAI/kazma.git
 cd kazma
 ./setup.sh
 ```
@@ -66,7 +66,7 @@ cd kazma
 **Windows (PowerShell or Command Prompt)**
 
 ```powershell
-git clone https://github.com/Mubder/kazma.git
+git clone https://github.com/KazmaAI/kazma.git
 cd kazma
 .\setup.cmd
 ```
@@ -76,7 +76,7 @@ PowerShell scripts, and `setup.cmd` gets past that for this one run without
 changing any setting.
 
 **Windows, without git or a terminal:** from the release after 0.21.2 on,
-each [release](https://github.com/Mubder/kazma/releases) carries
+each [release](https://github.com/KazmaAI/kazma/releases) carries
 `kazma-<version>-windows-setup.exe`, which lays down that release and runs
 the same setup ([Windows installer](https://kazma.ai/docs/quickstart/#windows-installer)).
 
@@ -100,7 +100,7 @@ stopped. The parts: [Quickstart](https://kazma.ai/docs/quickstart/).
 ### 2. Docker Compose
 
 ```bash
-git clone https://github.com/Mubder/kazma.git
+git clone https://github.com/KazmaAI/kazma.git
 cd kazma
 cp .env.example .env    # set KAZMA_SECRET (openssl rand -hex 32) and a provider key
 docker compose up -d --build
@@ -459,7 +459,7 @@ pytest tests/test_static_gates.py  # the class gates on their own
 ```
 
 Unit, integration, security and browser (Playwright) tests run in CI on every
-push; whether they pass is the [CI badge](https://github.com/Mubder/kazma/actions/workflows/ci.yml),
+push; whether they pass is the [CI badge](https://github.com/KazmaAI/kazma/actions/workflows/ci.yml),
 not a number written here. Every fix lands with a test for the bug, a gate
 for its class of bug, and proof that the gate fails on the old code; the
 rules are in [`AGENTS.md`](AGENTS.md). Counts of blind exception handlers may
@@ -482,7 +482,7 @@ instead of brittle pipelines.
 
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 - **Security reports:** [SECURITY.md](SECURITY.md), a
-  [private advisory](https://github.com/Mubder/kazma/security/advisories/new),
+  [private advisory](https://github.com/KazmaAI/kazma/security/advisories/new),
   or [admin@kazma.ai](mailto:admin@kazma.ai)
 - **Website:** [kazma.ai](https://kazma.ai)
 - **Pilots and partnerships:** [admin@kazma.ai](mailto:admin@kazma.ai)

@@ -128,4 +128,4 @@ Both chokepoints, so coverage does not depend on call sites remembering:
 
 Every LLM call and every tool execution in Kazma passes through one of those
 two, which is the same property the approval gate relies on (see
-[Threat model](https://github.com/Mubder/kazma/blob/main/docs/THREAT_MODEL.md)).
+[Threat model](https://github.com/KazmaAI/kazma/blob/main/docs/THREAT_MODEL.md)).

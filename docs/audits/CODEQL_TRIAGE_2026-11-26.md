@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Alerts | 135 open on `Mubder/kazma` on 2026-11-26 (created 2026-11-16 to 2026-11-25): 133 CodeQL, 2 OpenSSF Scorecard |
+| Alerts | 135 open on `KazmaAI/kazma` on 2026-11-26 (created 2026-11-16 to 2026-11-25): 133 CodeQL, 2 OpenSSF Scorecard |
 | Analysis read | CodeQL 2.27.6, Python analysis `2256312367` of `main` at `049545f78`, with its code flows (SARIF) |
 | Rules | AGENTS.md sections 66 (code scanning), 26 D and F (masking, `safe_error`), 32, 67, 69 |
 | Tests | `tests/test_codeql_triage_2026_11_26.py`, `tests/test_route_errors_carry_no_exception_text.py`, `tests/test_sealed_zip.py`, `tests/test_ide_reads_refuse_kazma_files.py` |

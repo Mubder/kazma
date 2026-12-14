@@ -2,7 +2,7 @@
 """Tier 2 runs affected tests and CI's blocking Ruff check before handoff.
 
 Use --only to select tests, linux, browser, ruff, bandit or readme.
-Linux adds source and register gates, --whole runs the entire Linux suite.
+Linux runs the PR unit plan on Docker Desktop. --whole runs the entire Linux suite.
 Browser runs nearby files unless --all-browsers is explicit.
 Each part logs under .pytest-tmp/prepush/.
 Quiet (2026-12-02, the owner: "any pre-push and tests should be performed
@@ -143,13 +143,13 @@ SPLIT_BROWSER_SECONDS, SPLIT_BROWSER_WAYS = 200.0, 4
 TEST_GB, BROWSER_GB, LINUX_GB, LINUX_FILES_GB, LEFT_FREE_GB = 0.9, 0.8, 0.8, 2.0, 2.0
 
 #: Near tests are cut at this many measured minutes of one process (the
-#: nearest first); what is left is said and is CI's. A choice of files, not a
+#: nearest first). Linux and CI keep every match. A choice of files, not a
 #: time limit: the minutes are CI's, so a held run tests the same files, and
 #: its budgets, not this, grow.
 NEAR_MINUTES = 1.5
 
 IMAGE = "kazma-prepush"
-CONTEXTS = ("desktop-linux", "kazma-engine")
+DESKTOP_CONTEXT = "desktop-linux"
 
 #: The run's source and temporary files are in memory: every SQLite commit
 #: waits for the disk, and on Docker's overlay that held a container to one
@@ -702,9 +702,9 @@ def docker_exe() -> str:
 
 
 def docker_route(context: str):
-    """``docker <args>`` on *context*, the way Kazma runs it
-    (``docker_cli.docker_command``: Kazma's engine through wsl.exe, Docker
-    Desktop through the Windows CLI; a folder here as the engine reads it)."""
+    """Pin every Docker command, including builds and cleanup, to Desktop."""
+    if context != DESKTOP_CONTEXT:
+        raise ValueError("prepush requires Docker Desktop")
 
     def argv(args: list[str]) -> list[str]:
         try:
@@ -722,14 +722,12 @@ def docker_route(context: str):
 
 
 def docker_context() -> str:
-    """The first Docker that answers: Docker Desktop, else Kazma's own engine
-    (the live install's Neo4j and SearXNG run there). Never started here."""
-    for context in CONTEXTS:
-        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-            done = subprocess.run(docker_route(context)(["info", "--format", "{{.OSType}}"]),
-                                  capture_output=True, text=True, timeout=15)
-            if done.returncode == 0 and done.stdout.strip() == "linux":
-                return context
+    """Only a responding Docker Desktop Linux engine can run the suite."""
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        done = subprocess.run(docker_route(DESKTOP_CONTEXT)(["info", "--format", "{{.OSType}}"]),
+                              capture_output=True, text=True, timeout=15)
+        if done.returncode == 0 and done.stdout.strip() == "linux":
+            return DESKTOP_CONTEXT
     return ""
 
 
@@ -802,7 +800,7 @@ def send_file(docker: list[str], name: str, source: Path, target: str) -> str:
 
 def run_linux(part: Part, files: list[str], processes: int, whole: bool = False, near: Iterable[str] = (),
               quiet: Quiet | None = None) -> None:
-    """The near files and the gates in a Linux container. On a held run the
+    """The PR unit plan or full suite in a Linux container. On a held run the
     container gets the cores the run leaves it (``--cpus``), its
     ``fast_test.py`` is held to them as well (its threads and its budgets
     follow), and the container lives, and the run may take, longer."""
@@ -810,7 +808,7 @@ def run_linux(part: Part, files: list[str], processes: int, whole: bool = False,
     factor = quiet.container_factor()
     context = docker_context()
     if not context:
-        part.failures = f"no Docker answers (contexts {', '.join(CONTEXTS)}); start Docker Desktop, or --skip linux"
+        part.failures = "desktop-linux unavailable: start Docker Desktop, or --skip linux"
         return
     try:
         tag = ensure_image(context, part.log)
@@ -1056,7 +1054,7 @@ def specialists(changed: list[str], near: list[str], inputs: dict[str, set[str]]
 
 
 def pr_plan(changed: list[str], *, scan: dict[str, list[str]] | None = None) -> dict:
-    """One PR policy for the local preview and Actions. Never trim to Tier 2 time."""
+    """One PR policy for Linux, the local preview and Actions. Never trim to Tier 2 time."""
     import fast_test
 
     roots = fast_test.TEST_DIRS
@@ -1219,8 +1217,12 @@ def run_parts(args: argparse.Namespace, parts: list[str]) -> int:
     every_browser = args.all_browsers
     browser = plan["browser"] if every_browser else plan["browser near"]
     tests = sorted({*plan["near"], *(plan["gates"] if args.gates_here else [])})
-    linux = sorted({*plan["near"], *plan["gates"]})
-    count = sized(parts, args.whole, available_gb(), quiet)
+    all_near = plan["near"] + plan["left"]
+    selection = None
+    if args.list or ("linux" in parts and not args.whole):
+        selection = pr_plan(plan["changed"], scan={**plan, "near": all_near})
+    linux = None if args.whole or selection is None else selection["unit"]
+    count = sized(parts, linux is None and "linux" in parts, available_gb(), quiet)
     count = {**count, "tests": args.processes or count["tests"], "browser": args.browsers or count["browser"]}
     print(f"[prepush] {len(plan['changed'])} files changed against {args.base}: {len(plan['near'])} test files near them, "
           f"{len(plan['gates'])} source and register gates, {len(browser)} browser files; parts: {', '.join(parts)}", flush=True)
@@ -1229,8 +1231,11 @@ def run_parts(args: argparse.Namespace, parts: list[str]) -> int:
     print("[prepush] at a time: " + ", ".join(f"{p} {n}" for p, n in count.items() if p in parts), flush=True)
     if "browser" in parts and not every_browser:
         print(f"[prepush] browser: {len(browser)} near the change (--all-browsers for every file)", flush=True)
-    if plan["left"] and not args.whole:
-        print(f"[prepush] {len(plan['left'])} more test files refer to the change and are left to CI "
+    if "linux" in parts:
+        scope = "full suite" if linux is None else f"{len(linux)} PR unit files"
+        print(f"[prepush] linux: {scope} on Docker Desktop")
+    if plan["left"] and "tests" in parts:
+        print(f"[prepush] tests: {len(plan['left'])} more files outside the handoff budget "
               f"(--near-minutes {args.near_minutes:g}): {', '.join(plan['left'][:5])}...")
     for name in untracked_files():
         print(f"[prepush] git does not track {name}: the gates that read git do not see it (git add it)")
@@ -1239,11 +1244,10 @@ def run_parts(args: argparse.Namespace, parts: list[str]) -> int:
     if args.list:
         import ci_shards
 
-        preview = pr_plan(plan["changed"], scan={**plan, "near": plan["near"] + plan["left"]})
-        print("[prepush] PR plan: " + ci_shards.describe(preview))
+        print("[prepush] PR plan: " + ci_shards.describe(selection))
         for kind in ("unit", "e2e"):
-            if preview[kind] is not None:
-                print(f"PR {kind}: " + ", ".join(preview[kind]))
+            if selection[kind] is not None:
+                print(f"PR {kind}: " + ", ".join(selection[kind]))
         for title in ("near", "gates", "left"):
             print(f"\n{title}:\n  " + "\n  ".join(plan[title] or ["none"]))
         print("\nbrowser:\n  " + "\n  ".join(browser or ["none"]))
@@ -1255,7 +1259,7 @@ def run_parts(args: argparse.Namespace, parts: list[str]) -> int:
     slower = quiet.host_factor()
     work = {
         "tests": lambda p: run_tests(p, tests, count["tests"], plan["near"], quiet),
-        "linux": lambda p: run_linux(p, linux, count["linux"], args.whole, plan["near"], quiet),
+        "linux": lambda p: run_linux(p, linux or [], count["linux"], linux is None, all_near, quiet),
         "browser": lambda p: run_browser(p, browser, count["browser"], quiet),
         "ruff": lambda p: run_commands(p, [locked_tool("lint", c) for c in ci_commands("lint", "ruff")], slower),
         "bandit": lambda p: run_commands(p, [locked_tool("scan", c) for c in ci_commands("security", "bandit")], slower),
@@ -1263,7 +1267,7 @@ def run_parts(args: argparse.Namespace, parts: list[str]) -> int:
                                              [py, "-P", "scripts/check_js_syntax.py"], [py, "-P", "scripts/agents_md.py", "check"]],
                                          slower),
     }
-    empty = {"tests": not tests, "browser": not browser}
+    empty = {"tests": not tests, "linux": linux == [], "browser": not browser}
 
     def one(name: str) -> Part:
         part = Part(name)

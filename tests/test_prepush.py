@@ -222,8 +222,10 @@ def test_one_image_per_lock_and_dockerfile():
     assert len({a, prepush.image_tag("FROM x", "one==2"), prepush.image_tag("FROM y", "one==1")}) == 3
 
 
-def test_docker_desktop_first_and_no_docker_is_a_failure_not_a_skip(monkeypatch, tmp_path):
+def test_linux_probes_only_desktop_even_when_the_live_engine_answers(monkeypatch):
     asked: list[str] = []
+    with pytest.raises(ValueError, match="Docker Desktop"):
+        prepush.docker_route("kazma-engine")
 
     def docker(answers):
         def run(cmd, **kw):
@@ -233,16 +235,17 @@ def test_docker_desktop_first_and_no_docker_is_a_failure_not_a_skip(monkeypatch,
         return run
 
     monkeypatch.setattr(prepush, "docker_exe", lambda: "docker")
-    # The calls as the Windows CLI makes them (the wsl.exe route is docker_cli's, tested there).
-    monkeypatch.setattr(prepush, "docker_route", lambda context: (lambda args: ["docker", "--context", context, *args]))
+    monkeypatch.setattr(prepush._docker_cli_module(), "docker_command", lambda *args, **kwargs: None)
     monkeypatch.setattr(prepush.subprocess, "run", docker({"desktop-linux", "kazma-engine"}))
     assert prepush.docker_context() == "desktop-linux" and asked == ["desktop-linux"]
-    monkeypatch.setattr(prepush.subprocess, "run", docker({"kazma-engine"}))
-    assert prepush.docker_context() == "kazma-engine"
-    monkeypatch.setattr(prepush.subprocess, "run", docker(set()))
-    part = prepush.Part("linux")
-    prepush.run_linux(part, ["tests/test_a.py"], 2)
-    assert not part.ok and "no Docker answers" in part.failures
+    monkeypatch.setattr(prepush, "ensure_image", lambda *_: pytest.fail("attempted a build without Desktop"))
+    for answers in ({"kazma-engine"}, set()):
+        asked.clear()
+        monkeypatch.setattr(prepush.subprocess, "run", docker(answers))
+        part = prepush.Part("linux")
+        prepush.run_linux(part, ["tests/test_a.py"], 2)
+        assert asked == ["desktop-linux"]
+        assert not part.ok and "start Docker Desktop, or --skip linux" in part.failures
 
 
 # ── the refusals ─────────────────────────────────────────────────────────
@@ -317,19 +320,54 @@ def test_less_free_memory_is_fewer_at_a_time():
     assert prepush.sized(["linux"], True, 64)["linux"] == prepush.LINUX_WHOLE_PROCESSES
 
 
-def test_the_gates_run_on_linux_with_the_near_files_and_here_when_asked(monkeypatch, tmp_path):
-    seen: dict[str, list[str]] = {}
+def test_linux_runs_the_exact_pr_units_even_beyond_the_handoff_budget(monkeypatch, tmp_path):
+    import ci_shards
+    import fast_test
 
-    def note(name):
-        def run(part, files, *_):
-            seen[name] = files
-            part.ok = True
-        return run
+    changed = ["docs/example.md"]
+    near = ["tests/test_upgrade_drill.py", "tests/test_fresh_install_ready.py"]
+    gates = ["tests/test_setup_downloads_verified.py"]
+    scan = {"near": near, "gates": gates, "browser": ci_shards.e2e_files(), "browser near": [], "unmatched": []}
+    monkeypatch.setattr(prepush, "_scan", lambda *args, **kwargs: scan)
+    monkeypatch.setattr(prepush, "changed_files", lambda base: changed)
+    monkeypatch.setattr(prepush, "untracked_files", list)
+    monkeypatch.setattr(prepush, "lower_priority", lambda: None)
+    monkeypatch.setattr(prepush, "LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr(prepush.wt_pytest, "temp_root", lambda: tmp_path)
+    monkeypatch.setattr(fast_test, "read_schedule", lambda: None)
+    monkeypatch.setattr(ci_shards, "load_table", lambda kind: dict.fromkeys(near, 90))
+    seen = {}
 
-    runs = {name: note(name) for name in ("tests", "linux", "browser")}
-    assert _run_main(monkeypatch, tmp_path, **runs) == 0
-    assert seen == {"tests": ["tests/test_a.py"], "linux": ["tests/test_a.py", "tests/test_b.py"],
-                    "browser": ["tests/e2e/test_d.py"]}
+    def linux(part, files, processes, whole, nearby, quiet):
+        seen["linux"] = (files, whole)
+        assert nearby == near
+        part.ok = True
+
+    def host(part, files, *_):
+        seen["tests"] = files
+        part.ok = True
+
+    monkeypatch.setattr(prepush, "run_tests", host)
+    monkeypatch.setattr(prepush, "run_linux", linux)
+
+    def check(*flags):
+        seen.clear()
+        args = prepush.parser().parse_args(list(flags))
+        assert prepush.run_parts(args, prepush.selected_parts(args)) == 0
+
+    expected = prepush.pr_plan(changed)["unit"]
+    assert set(near + gates) < set(expected)  # even all nearby files and gates miss mandatory tests
+    check("--only", "linux")
+    assert seen["linux"] == (expected, False)
+    check("--only", "tests,linux", "--gates-here")
+    assert seen["tests"] == sorted(near[:1] + gates)
+    assert seen["linux"] == (expected, False)
+    check("--only", "linux", "--whole")
+    assert seen["linux"][1] is True
+    changed[:] = ["scripts/prepush.py"]
+    assert prepush.pr_plan(changed)["unit"] is None
+    check("--only", "linux")
+    assert seen["linux"][1] is True
 
 
 @pytest.mark.parametrize(("changed", "near", "every", "expected"), [
@@ -501,6 +539,8 @@ def _run_main(monkeypatch, tmp_path, *, cores: int | None = None, schedule: dict
     monkeypatch.setattr(prepush, "plan_files", lambda base, minutes, *, gates: {
         "changed": list(changed), "near": ["tests/test_a.py"], "left": [], "gates": ["tests/test_b.py"],
         "browser": ["tests/e2e/test_c.py", "tests/e2e/test_d.py"], "browser near": ["tests/e2e/test_d.py"]})
+    # These invented paths model a small run. The real planner treats a missing module as a deletion.
+    monkeypatch.setattr(prepush, "pr_plan", lambda changed, *, scan: {"unit": ["tests/test_a.py", "tests/test_b.py"]})
     monkeypatch.setattr(prepush, "untracked_files", list)
     for name, run in parts.items():
         monkeypatch.setattr(prepush, f"run_{name}", run)

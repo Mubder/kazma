@@ -66,7 +66,7 @@ spec:
         # The ClamAV signatures the image was built with, into the writable
         # folder freshclam refreshes (an emptyDir hides the image's copy).
         - name: clamav-signatures
-          image: ghcr.io/mubder/kazma:REPLACE_WITH_RELEASE
+          image: ghcr.io/kazmaai/kazma:REPLACE_WITH_RELEASE
           imagePullPolicy: IfNotPresent
           command: ["sh", "-c", "cp -a /var/lib/clamav/. /seed/"]
           securityContext:
@@ -79,7 +79,7 @@ spec:
               mountPath: /seed
       containers:
         - name: kazma
-          image: ghcr.io/mubder/kazma:REPLACE_WITH_RELEASE
+          image: ghcr.io/kazmaai/kazma:REPLACE_WITH_RELEASE
           imagePullPolicy: IfNotPresent
           args:
             - python

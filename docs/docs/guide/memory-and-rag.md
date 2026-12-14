@@ -7,7 +7,7 @@ description: Kazma V2 cognitive memory — beliefs, episodes, KB inject, /memory
 
 > This page is published at [kazma.ai/docs/memory-and-rag/](https://kazma.ai/docs/memory-and-rag/) ([Arabic](https://kazma.ai/ar/docs/memory-and-rag/)).
 
-> **Live SoT (2026-09).** V2 is the **only** chat memory stack. Invariants: [`AGENTS.md`](https://github.com/Mubder/kazma/blob/main/AGENTS.md) §15, §20 (source-trust), §29 (context integrity / shift).
+> **Live SoT (2026-09).** V2 is the **only** chat memory stack. Invariants: [`AGENTS.md`](https://github.com/KazmaAI/kazma/blob/main/AGENTS.md) §15, §20 (source-trust), §29 (context integrity / shift).
 >
 > - **Personal memory** — bi-temporal beliefs, 4-tier episodes, PPR, FTS5 + dense (sqlite-vec on one node; **pgvector** when Postgres is on), durable queue.
 > - **Knowledge Library** — separate store; **product merge** via labeled inject + federated search (not one table).
@@ -15,8 +15,8 @@ description: Kazma V2 cognitive memory — beliefs, episodes, KB inject, /memory
 > - **V1 4-layer RRF** (Chroma / L1–L4 concepts) was **removed**. Do not resurrect it in docs or UI copy. Earlier notes referencing `UnifiedMemoryAdapter` / `VectorMemory` are obsolete.
 
 Operator checklist: [Memory best path](./memory-best-path.md).  
-Scale backlog: [`docs/plans/MEMORY_REMAINING.md`](https://github.com/Mubder/kazma/blob/main/docs/plans/MEMORY_REMAINING.md).  
-System audit (2026-08-24, findings closed): [`AUDIT_MEMORY_SYSTEM_2026-08-24.md`](https://github.com/Mubder/kazma/blob/main/docs/audits/AUDIT_MEMORY_SYSTEM_2026-08-24.md).
+Scale backlog: [`docs/plans/MEMORY_REMAINING.md`](https://github.com/KazmaAI/kazma/blob/main/docs/plans/MEMORY_REMAINING.md).\
+System audit (2026-08-24, findings closed): [`AUDIT_MEMORY_SYSTEM_2026-08-24.md`](https://github.com/KazmaAI/kazma/blob/main/docs/audits/AUDIT_MEMORY_SYSTEM_2026-08-24.md).
 
 ---
 
@@ -50,7 +50,7 @@ Do **not** merge these — background consolidation must not WAL-contend with ch
 | Postgres state | Dual-mirror or `state.role=primary` | Off unless configured |
 | Dense vectors | sqlite-vec (one node) / **pgvector** (Postgres DSN) / Qdrant | Auto pgvector when you leave one node |
 
-**Physical one-table merge of KB + beliefs is wontfix** ([#79](https://github.com/Mubder/kazma/issues/79)). Chat unifies via inject; stores do not.
+**Physical one-table merge of KB + beliefs is wontfix** ([#79](https://github.com/KazmaAI/kazma/issues/79)). Chat unifies via inject; stores do not.
 
 ---
 
@@ -1220,9 +1220,9 @@ in Postgres and Neo4j keep cursors of their own.
 
 | Need | Tracking |
 |------|----------|
-| Full Postgres-primary recall | [#76](https://github.com/Mubder/kazma/issues/76) — adapter shipped; enable only after `reconcile_memory_mirror.py` is clean |
-| Multi-region + conflicts | [#77](https://github.com/Mubder/kazma/issues/77) |
-| Hosted embed-only fleet | [#78](https://github.com/Mubder/kazma/issues/78) |
+| Full Postgres-primary recall | [#76](https://github.com/KazmaAI/kazma/issues/76) — adapter shipped; enable only after `reconcile_memory_mirror.py` is clean |
+| Multi-region + conflicts | [#77](https://github.com/KazmaAI/kazma/issues/77) |
+| Hosted embed-only fleet | [#78](https://github.com/KazmaAI/kazma/issues/78) |
 
 Postgres dual-mirror and sparse ILIKE assist already exist as **optional** foundations. Tombstones propagate, and the 15-minute mirror sync pushes what changed (and, once a day, whatever the mirror is missing or holds stale; a row only the mirror holds is counted, never deleted).
 
@@ -1801,4 +1801,4 @@ danger tools, no permissions. Suppressed-recall turns skip it too.
 - [Diagnosis map](../ops/diagnosis-map.md)  
 - Plan: `docs/plans/MEMORY_REMAINING.md`  
 - Audit: `docs/audits/AUDIT_MEMORY_SYSTEM_2026-08-24.md` (M-01..M-17 closed)  
-- Invariants: [`AGENTS.md`](https://github.com/Mubder/kazma/blob/main/AGENTS.md) §15 (schedulers), §20 (source-trust), §29 (trim / shift / scratchpad)
+- Invariants: [`AGENTS.md`](https://github.com/KazmaAI/kazma/blob/main/AGENTS.md) §15 (schedulers), §20 (source-trust), §29 (trim / shift / scratchpad)

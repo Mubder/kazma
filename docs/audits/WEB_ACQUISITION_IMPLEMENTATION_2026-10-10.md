@@ -1594,7 +1594,7 @@ receipt). The earlier full campaign used development Python 3.12.9; this small
 check is not a second full campaign on Python 3.11.
 
 Hosted CI is **blocked before execution**. All 20 jobs in
-[run 38257255914](https://github.com/Mubder/kazma/actions/runs/38257255914)
+[run 38257255914](https://github.com/KazmaAI/kazma/actions/runs/38257255914)
 failed without steps; the Tests annotation says the account is locked due to a
 billing issue. The push response reported expected required checks and a rule
 bypass on the standing-order direct main push. No account, billing or repository

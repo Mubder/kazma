@@ -260,7 +260,7 @@ def count_human_contributors() -> int:
 
 
 # GitHub repo the metrics describe. Used for the Contributors API lookup.
-_GITHUB_REPO = "Mubder/kazma"
+_GITHUB_REPO = "KazmaAI/kazma"
 
 
 def _count_contributors_via_api() -> int | None:

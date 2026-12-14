@@ -3,7 +3,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: Report a security vulnerability (privately) · الإبلاغ عن ثغرة أمنية
-    url: https://github.com/Mubder/kazma/security/advisories/new
+    url: https://github.com/KazmaAI/kazma/security/advisories/new
     about: >-
       Only you and the maintainers see it. Please read SECURITY.md first; admin@kazma.ai if you cannot use GitHub.
       لا يراه سواك وسوى القائمين على المشروع. اقرأ SECURITY.ar.md أولًا.

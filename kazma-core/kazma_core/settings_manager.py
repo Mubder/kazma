@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 # Where Kazma learns of a newer version: the canonical repo's newest release.
 # ``kazma update`` holds the same URL in kazma_cli/update.py (it must run while
 # this package may not import); tests/test_no_pypi_kazma.py keeps them one.
-_RELEASE_REPO = "Mubder/kazma"
+_RELEASE_REPO = "KazmaAI/kazma"
 _RELEASE_API = f"https://api.github.com/repos/{_RELEASE_REPO}/releases/latest"
 
 

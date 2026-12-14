@@ -5,12 +5,12 @@
 
 **Tier 1**
 
-- Check staged Python with Ruff, parse JavaScript and run `python scripts/agents_md.py check` for guide changes. Keep commits under ten seconds (`.pre-commit-config.yaml`).
+- Keep pre-commit within 10 seconds after setup. Run Ruff, JavaScript parsing, actionlint and `python scripts/agents_md.py check` on applicable staged files (`.pre-commit-config.yaml`).
 
 **Tier 2**
 
-- Run `python scripts/prepush.py` before handoff or branch push against origin/main. Stage new files first. Never edit files under test (`scripts/prepush.py`).
-- Target 60–90 seconds. Select affected tests by 1.5 CI minutes plus blocking Ruff. Inspect --list and .pytest-tmp/prepush logs. Report all failures including successful retries (`scripts/prepush.py`).
+- Stage new files before handoff. Run `python scripts/prepush.py` against origin/main within 90 seconds. Never edit files under test.
+- Budget 1.5 CI minutes for affected tests alongside blocking Ruff. Inspect --list and .pytest-tmp/prepush logs. Report all failures (testing-1, `scripts/prepush.py`).
 - Add one `changelog.d/<slug>.md` fragment per change and never stage generated metrics. Refresh every 3-4 days through one refresh PR (`scripts/refresh_repository.py`).
 - Allow concurrent Tier 2 checkouts. Respect primary .kazma/fast_test.json CPU schedule. Never overlap full suites. --cores 0 selects all cores (`scripts/prepush.py`).
 - Expect machine locking for Linux, --whole, --all-browsers and --near-minutes above five (`scripts/prepush.py`).
@@ -28,8 +28,8 @@
 
 **Tier 3**
 
-- Integrator pushes branch and opens PR to main. Await required checks before merge. Never push directly to main. Push-disabled builders stop after Tier 2 (`.github/workflows/ci.yml`).
-- Use --only linux for source and register checks, --gates-here locally and --whole for full Linux. CI runs full suite for conftest changes (`scripts/prepush.py`).
+- Before pushing a PR branch, run `python scripts/prepush.py --only linux` outside the sandbox. For UI changes also run `pr_plan`'s browser selection (--list).
+- Linux uses only desktop-linux, never kazma-engine. Run `pr_plan` units, --whole for the full suite or --gates-here for additional local gates (`scripts/prepush.py`).
 - Use --only browser for nearby files and --all-browsers for all. Reproduce bandit and readme separately via --only (`scripts/prepush.py`).
 - Run `python scripts/fast_test.py` locally without --chunks or xdist. Bound parallelism, isolate workers, kill timed-out trees, retry crashes and report unmeasured files (`tests/test_fast_test_runner.py`).
 - Partition Tests into six shards with four chunks each and Playwright smoke into four. Assign by committed durations or path hash. Append browser files (`tests/test_ci_shards.py`).

@@ -30,12 +30,12 @@ __all__ = [
 # Nothing in Kazma reads these files yet: `kazma project init` creates them and
 # `show`/`validate` check them, and that is all. Until 2026-09-28 the templates
 # said the rules were "applied to every agent session". Loading them into agent
-# sessions is https://github.com/Mubder/kazma/issues/20; when that lands, the
+# sessions is https://github.com/KazmaAI/kazma/issues/20; when that lands, the
 # templates and tests/test_project_init.py change with it.
 
 DEFAULT_RULES = """# Project-specific agent rules (planned)
 # Kazma does not read this file yet: `kazma project init` only creates it.
-# Loading it into agent sessions is https://github.com/Mubder/kazma/issues/20
+# Loading it into agent sessions is https://github.com/KazmaAI/kazma/issues/20
 language: python
 test_command: python -m pytest tests/ -q
 git_branch: main
@@ -45,7 +45,7 @@ DEFAULT_CONTEXT = """# Project Context
 
 <!-- Planned: project context for agents, like .cursorrules.
      Kazma does not read this file yet: `kazma project init` only creates it
-     (https://github.com/Mubder/kazma/issues/20). Describe conventions,
+     (https://github.com/KazmaAI/kazma/issues/20). Describe conventions,
      architecture, key files and patterns unique to this project. -->
 
 ## Overview
@@ -58,7 +58,7 @@ DEFAULT_CONTEXT = """# Project Context
 """
 
 DEFAULT_PERSONALITY = """# Project-level personality override (planned)
-# Kazma does not read this file yet (https://github.com/Mubder/kazma/issues/20).
+# Kazma does not read this file yet (https://github.com/KazmaAI/kazma/issues/20).
 # Planned: override the default agent personality for this project; empty
 # would keep the global default.
 #
@@ -71,7 +71,7 @@ DEFAULT_PERSONALITY = """# Project-level personality override (planned)
 """
 
 DEFAULT_TOOLS = """# Enabled/disabled tools per project (planned)
-# Kazma does not read this file yet (https://github.com/Mubder/kazma/issues/20).
+# Kazma does not read this file yet (https://github.com/KazmaAI/kazma/issues/20).
 # Planned: list tool names to enable or disable for this project; an empty
 # enabled list would mean "use global defaults".
 #

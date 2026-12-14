@@ -907,7 +907,7 @@ save into temporary memory.
 The response includes `Retry-After: 5`, but the UI does not automatically
 resend the write. A save is confirmed only after durable storage accepts it.
 See [Configuration](configuration#settings-durability-and-outage-recovery)
-and the [operator runbook](https://github.com/Mubder/kazma/blob/main/docs/DURABLE_SETTINGS_AND_LIVE_EVAL.md).
+and the [operator runbook](https://github.com/KazmaAI/kazma/blob/main/docs/DURABLE_SETTINGS_AND_LIVE_EVAL.md).
 
 ## Research alerts, missing results and capacity
 

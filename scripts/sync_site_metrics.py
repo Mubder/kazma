@@ -160,7 +160,7 @@ def _commit_message(data: dict) -> str:
     return (
         f"chore(metrics): refresh from framework @ {c['short']}\n\n"
         f"{c['subject']}\n\n"
-        "Written by scripts/sync_site_metrics.py in Mubder/kazma."
+        "Written by scripts/sync_site_metrics.py in KazmaAI/kazma."
     )
 
 
@@ -168,7 +168,7 @@ def _pr_body(data: dict) -> str:
     c, t = data["commit"], data["tests"]
     return "\n".join(
         [
-            f"Metrics of `{data.get('repository', 'Mubder/kazma')}` at `{c['short']}` "
+            f"Metrics of `{data.get('repository', 'KazmaAI/kazma')}` at `{c['short']}` "
             f"({c['date']}): {c['subject']}",
             "",
             f"- `{SITE_DATA_DIR}/metrics.json`: what the site's build reads "
@@ -178,7 +178,7 @@ def _pr_body(data: dict) -> str:
             f"Headline: {data['python']['code_lines']:,} lines of Python code, "
             f"{t['collected']:,} tests collected, {data['git']['commits']:,} commits.",
             "",
-            "Merging deploys kazma.ai. The Sync Metrics workflow in Mubder/kazma "
+            "Merging deploys kazma.ai. The Sync Metrics workflow in KazmaAI/kazma "
             "replaces this branch on every refresh (daily, or when run by hand), "
             "so do not push to it.",
         ]

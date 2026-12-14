@@ -489,7 +489,7 @@ protection/rulesets; a workflow file alone is not merge enforcement.
 Record any administrative dependency honestly." Measured:
 
 ```
-$ gh api repos/Mubder/kazma/branches/main/protection
+$ gh api repos/KazmaAI/kazma/branches/main/protection
 {"message": "Branch not protected", "status": "404"}
 ```
 

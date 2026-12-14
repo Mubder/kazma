@@ -18,7 +18,7 @@ import pytest
 from kazma_core.x_api.publication_store import PublicationPolicyError, _PublicationStore
 
 ACCOUNT = "2064330455885791232"
-TEXT = "Kazma metrics · 2026-10-28 · tests & gates https://github.com/Mubder/kazma"
+TEXT = "Kazma metrics · 2026-10-28 · tests & gates https://github.com/KazmaAI/kazma"
 # A post id X made 3 s after the request below (see _post_id).
 _SENT = 1793208281.0
 _ASYNC_CLIENT = httpx.AsyncClient
@@ -132,8 +132,8 @@ async def test_a_post_x_shows_is_published_with_its_id(store, monkeypatch):
     op = _unknown(store)
     made = _post_id(_SENT + 3)
     # X's own spelling: the link as t.co, "&" escaped.
-    shown = {"id": made, "text": TEXT.replace("&", "&amp;").replace("https://github.com/Mubder/kazma", "https://t.co/abc"),
-             "entities": {"urls": [{"url": "https://t.co/abc", "expanded_url": "https://github.com/Mubder/kazma"}]}}
+    shown = {"id": made, "text": TEXT.replace("&", "&amp;").replace("https://github.com/KazmaAI/kazma", "https://t.co/abc"),
+             "entities": {"urls": [{"url": "https://t.co/abc", "expanded_url": "https://github.com/KazmaAI/kazma"}]}}
     other = {"id": _post_id(_SENT + 9), "text": "Something else"}
     fake = _X(timeline=[other, shown])
     _x(monkeypatch, fake)

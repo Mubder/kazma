@@ -169,5 +169,5 @@ def test_wikipedia_full_text_rows():
 
 def test_the_search_user_agent_names_a_contact():
     # Wikimedia answers 403 to a User-Agent with no contact; the old one had none.
-    assert "+https://github.com/Mubder/kazma" in search_http.USER_AGENT
+    assert "+https://github.com/KazmaAI/kazma" in search_http.USER_AGENT
     assert "+https://" not in "KazmaSearch/0.6"

@@ -238,6 +238,7 @@ def test_the_aggregates_keep_the_required_names_and_need_every_shard():
     ("    needs: [plan, tests, readme-metrics]\n", "    needs: [readme-metrics]\n"),
     ("\n    if: always()\n", "\n"),
     ("\n    if: always()\n", "\n    if: success()\n"),
+    ("\n    if: always()\n", "\n    if: github.event_name != 'merge_group'\n"),
     ("RESULTS: ${{ join(needs.*.result, ' ') }}", "RESULTS: success"),
     (".unit_shards }}", ".e2e_shards }}"),
     ("e2e --planned", "e2e"),
@@ -350,6 +351,7 @@ def queue_problems(ci: dict, coverage: dict, dependabot: dict) -> list[str]:
         problems.append("cancel superseded pushes and PRs only")
     events = ci.get(True) or ci.get("on") or {}
     if (events.get("push") != {"branches": ["main"]} or not events.get("schedule")
+            or events.get("merge_group") != {"types": ["checks_requested"]}
             or events.get("pull_request") != {"branches": ["main"],
                                               "types": ["opened", "synchronize", "reopened", "labeled", "unlabeled"]}):
         problems.append("missing or filtered full/PR trigger")
@@ -473,10 +475,18 @@ def test_every_specialist_tracks_its_inputs_and_rejects_unrelated_changes():
     assert inputs["playwright-smoke"] == set(browser_files_by_job(jobs)["playwright-smoke"])
 
 
+def test_merge_group_runs_every_shard_and_specialist():
+    plan = ci_shards.event_plan("merge_group", {"merge_group": {"base_sha": "base", "head_sha": "queued"}})
+    assert plan == prepush.full_plan("merge_group")
+    for kind in ("unit", "e2e"):
+        assert len(ci_shards.plan_shards(plan, kind)) == _full_count(kind)
+
+
 def test_control_triggers_cannot_filter_the_workflow_or_drop_nightly():
     ci = _workflow("ci.yml")
     triggers = ci[True]
-    for broken in ({**triggers, "schedule": []}, {**triggers, "pull_request": {"paths": ["tests/**"]}},
+    for broken in ({k: v for k, v in triggers.items() if k != "merge_group"},
+                   {**triggers, "schedule": []}, {**triggers, "pull_request": {"paths": ["tests/**"]}},
                    {**triggers, "push": {"branches": ["other"]}}):
         assert queue_problems({**ci, True: broken}, _workflow("coverage.yml"), {"updates": []})
 
