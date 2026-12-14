@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import ast
 import json
-import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -589,15 +588,30 @@ def test_the_alert_banner_shows_what_the_store_holds(harness: Harness) -> None:
 # said as an error, and the card stays.
 #
 # The DELETE is answered by the page (``page.route``): nothing is removed from
-# the harness's configuration. The negative control is the old button, run on
-# the htmx this checkout no longer ships (read from git): it says "removed" over
-# the refusal the new button reports.
+# the harness's configuration. The negative control is the old button, with a
+# stand-in for what htmx did with it (DELETE to ``hx-delete``, then run
+# ``hx-on::after-request`` whatever the answer): it says "removed" over the
+# refusal the new button reports.
 
 _MCP_NAME = "demo server"
 _MCP_DELETE = "**/api/mcp/servers/demo%20server"
 _MCP_REFUSAL = "Removed in-memory but not persisted: disk full"
-#: The last commit on main that shipped htmx (the negative control's library).
-_MCP_HTMX_AT = "ee1f21957:kazma-ui/kazma_ui/static/js/htmx.min.js"
+#: The template's Remove before 2026-12-14, and what htmx 2.0.4 did on its click:
+#: the DELETE, then the after-request handler on any response (htmx left with
+#: the button; CI's browser job has no git history to read it from).
+_MCP_OLD_REMOVE_JS = """(msg) => {
+    const now = document.querySelector('.mcp-card button.btn-danger');
+    const old = document.createElement('button');
+    old.className = 'btn btn-sm btn-danger old-remove';
+    old.setAttribute('hx-delete', '/api/mcp/servers/demo%20server');
+    old.setAttribute('hx-on::after-request', `showToast(${JSON.stringify(msg)}, 'success')`);
+    old.textContent = 'Remove';
+    old.addEventListener('click', async () => {
+        try { await fetch(old.getAttribute('hx-delete'), { method: 'DELETE' }); } catch (e) {}
+        new Function(old.getAttribute('hx-on::after-request'))();
+    });
+    now.replaceWith(old);
+}"""
 
 _MCP_WORDS = {
     "en": {"removed": "Server removed", "failed": "Failed to remove server: ",
@@ -719,31 +733,18 @@ def test_mcp_remove_asks_and_says_a_failure(lang, monkeypatch):
 
 
 def test_mcp_remove_control_the_old_button_says_removed_over_a_refusal(monkeypatch):
-    """Negative control: the button as it was, on the htmx it loaded, toasts
+    """Negative control: the button as it was, run as htmx ran it, toasts
     "Server removed" when the server refused the removal."""
     from kazma_core.agent_runner import KazmaAgent
     from playwright.sync_api import sync_playwright
 
-    old_htmx = subprocess.run(["git", "show", _MCP_HTMX_AT], cwd=REPO, capture_output=True,
-                              text=True, encoding="utf-8", check=True).stdout
     monkeypatch.setattr(KazmaAgent, "get_mcp_servers", _mcp_servers)
     with unified_turn_server() as h, sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         try:
             pg = browser.new_context(viewport={"width": 1366, "height": 900}).new_page()
             _mcp_open(pg, h.base)
-            pg.add_script_tag(content=old_htmx)
-            # The template's button before 2026-12-14, in place of the new one.
-            pg.evaluate("""(msg) => {
-                const now = document.querySelector('.mcp-card button.btn-danger');
-                const old = document.createElement('button');
-                old.className = 'btn btn-sm btn-danger old-remove';
-                old.setAttribute('hx-delete', '/api/mcp/servers/demo%20server');
-                old.setAttribute('hx-on::after-request', `showToast(${JSON.stringify(msg)}, 'success')`);
-                old.textContent = 'Remove';
-                now.replaceWith(old);
-                window.htmx.process(old);
-            }""", _MCP_WORDS["en"]["removed"])
+            pg.evaluate(_MCP_OLD_REMOVE_JS, _MCP_WORDS["en"]["removed"])
             pg.route(_MCP_DELETE, _mcp_answer(200, {"status": "error", "error": _MCP_REFUSAL}))
             with pg.expect_response(lambda r: r.request.method == "DELETE"):
                 pg.locator(".old-remove").click()
