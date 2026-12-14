@@ -281,6 +281,8 @@ async def test_a_restart_inside_30_minutes_still_parks_a_started_send(tmp_path, 
         graph = _FakeGraph({tid: _FakeSnap(values={"messages": [], "task_status": "in_progress"})})
         await tr.resume_cut_turns(lambda: graph, lambda: _EmptyCheckpointer(), delay_s=0.0)
         assert resumed == [], "a started send must never be continued"
+        await tr.resume_cut_turns(lambda: graph, lambda: _EmptyCheckpointer(), delay_s=0.0)
+        assert resumed == [], "the legacy pass must still respect the parked task on the next boot"
         parked = store.active_for(tid)
         assert parked.task_state == "waiting" and parked.waiting_on.get("kind") == "effect_uncertain"
         # The question reached the origin chat once (it was built and dropped).

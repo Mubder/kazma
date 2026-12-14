@@ -323,3 +323,149 @@ async def test_a_spent_task_budget_stops_the_tool_loop_under_settings_cap(
         assert free_model.calls > 7
     finally:
         _cleanup(cs_mod, tl)
+
+
+@pytest.mark.parametrize("recovery", ["unreadable", "stale", "readable", "no_plan"])
+async def test_watchdog_never_reissues_a_completed_send(tmp_path, monkeypatch, recovery):
+    """Fail the checkpoint write after dispatch, then optionally lose the recovery read."""
+    import asyncio
+
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from kazma_core.agent import turn
+    from kazma_core.agent.effect_journal import inspect_effects
+    from kazma_core.agent.graph_builder import build_supervisor_graph
+    from kazma_core.agent.nonstop import HealingConfig, NonStopConfig
+    from kazma_core.agent.supervisor_watchdog import supervised_invoke
+    from kazma_core.llm_provider import LLMResponse, ToolCall
+
+    from tests._no_models import keep_models_out
+
+    keep_models_out(monkeypatch)
+    tid = "watchdog-send"
+    cs, tl = _isolated(tmp_path, monkeypatch)
+
+    class Saver(InMemorySaver):
+        failed = False
+        lose_read = False
+
+        async def aput(self, config, checkpoint, metadata, new_versions):
+            messages = checkpoint["channel_values"].get("messages", [])
+            if not self.failed and any(m.get("role") == "tool" for m in messages):
+                self.failed = True
+                self.lose_read = recovery != "readable"
+                raise OSError("lost post-send checkpoint")
+            return await super().aput(config, checkpoint, metadata, new_versions)
+
+        async def aget_tuple(self, config):
+            if self.lose_read:
+                self.lose_read = False
+                if recovery == "stale":
+                    # Same turn, but only the input checkpoint is visible.
+                    async for item in self.alist(config):
+                        values = item.checkpoint["channel_values"]
+                        if values.get("messages") and not values.get("tool_calls_pending"):
+                            return item._replace(pending_writes=[])
+                    raise AssertionError("missing input checkpoint")
+                raise OSError("unreadable checkpoint")
+            return await super().aget_tuple(config)
+
+    class Model:
+        calls = 0
+
+        async def chat(self, messages, *args, **kwargs):
+            self.calls += 1
+            last = next(m for m in reversed(messages) if m["role"] != "system")
+            sent = last["role"] == "tool"
+            return LLMResponse(
+                content="I sent the report to the team as requested." if sent else "",
+                tool_calls=[] if sent else [ToolCall(
+                    id=f"send-{self.calls}", name="send_message", arguments={"target": "team", "text": "report"},
+                )],
+                finish_reason="stop" if sent else "tool_calls", model="fake",
+                usage={"total_tokens": 10}, cost_usd=0.0,
+            )
+
+    def start_task():
+        store = tl.get_ledger_store()
+        led = store.get_or_create(tid)
+        led.task_id, led.task_state = "report", "running"
+        assert store.save(led)
+
+    class Sender:
+        sends = 0
+
+        async def execute(self, name, args):
+            assert name == "send_message"
+            self.sends += 1
+            if recovery != "no_plan":
+                await asyncio.to_thread(start_task)
+            return {"content": "sent", "is_error": False}
+
+    try:
+        saver, sender = Saver(), Sender()
+        graph = build_supervisor_graph(
+            llm=Model(), system_prompt="Test.", tool_definitions=[{"type": "function", "function": {
+                "name": "send_message", "description": "send", "parameters": {"type": "object", "properties": {}},
+            }}], tool_executor=sender, cost_breaker=_CostBreaker(), authority=_Authority(), tracer=_Tracer(),
+            checkpointer=saver, task_runtime_on=False,
+        )
+        result = await supervised_invoke(
+            graph, {"messages": [{"role": "user", "content": "Send the report to the team."}],
+                    "thread_id": tid, "created_at": "2026-12-14T00:00:00", "iteration": 0, "max_iterations": 15},
+            {"configurable": {"thread_id": tid, "checkpoint_ns": ""}, "recursion_limit": 60},
+            nonstop_config=NonStopConfig(enabled=True, healing=HealingConfig(
+                max_recovery_attempts=2, backoff_base_seconds=0,
+            )), turn_timeout=0, invoke_fn=turn._ainvoke,
+        )
+        assert saver.failed and sender.sends == 1
+        receipts = await asyncio.to_thread(inspect_effects, tid)
+        assert len(receipts) == 1 and receipts[0]["state"] == "completed"
+        if recovery == "no_plan":
+            assert result["turn_failed"] and "send_message" in result["messages"][-1]["content"]
+        elif recovery != "readable":
+            led = await asyncio.to_thread(tl.get_ledger_store().active_for, tid)
+            assert led.task_state == "waiting"
+            assert led.waiting_on["ref"] == receipts[0]["effect_id"]
+            assert result["turn_failed"] and "send_message" in result["messages"][-1]["content"]
+        else:
+            assert "I sent" in result["messages"][-1]["content"]
+    finally:
+        _cleanup(cs, tl)
+
+
+async def test_steer_now_pauses_the_real_supervisor_before_the_model(tmp_path, monkeypatch):
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.types import Command
+
+    from kazma_core.agent import steer
+    from kazma_core.agent.graph_builder import build_supervisor_graph
+    from tests._no_models import keep_models_out
+
+    keep_models_out(monkeypatch)
+    cs, tl = _isolated(tmp_path, monkeypatch)
+    tid = "urgent"
+    seen = []
+
+    class Model(_CallingModel):
+        async def chat(self, messages, *args, **kwargs):
+            seen.append([m.get("content") for m in messages])
+            return await super().chat(messages, *args, **kwargs)
+
+    try:
+        graph = build_supervisor_graph(
+            llm=Model(stop_after=0), system_prompt="Test.", tool_definitions=[],
+            tool_executor=None, cost_breaker=_CostBreaker(), authority=_Authority(), tracer=_Tracer(),
+            checkpointer=InMemorySaver(), task_runtime_on=True,
+        )
+        cfg = {"configurable": {"thread_id": tid}}
+        steer.push_hard_steer(tid, "Include the totals")
+        await graph.ainvoke({"thread_id": tid, "messages": [{"role": "user", "content": "Write a report."}]}, cfg)
+        assert steer.is_hard_steer_interrupt(await graph.aget_state(cfg)) == "Include the totals"
+        assert not seen
+        await graph.ainvoke(Command(resume={"action": "apply"}), cfg)
+        assert seen[0].count(steer.hard_steer_note("Include the totals")) == 1
+        assert not steer.has_hard_steer(tid)
+    finally:
+        steer.clear_all_steers(tid)
+        _cleanup(cs, tl)

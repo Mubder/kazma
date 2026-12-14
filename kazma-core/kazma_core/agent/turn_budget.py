@@ -11,10 +11,8 @@ Now every graph run goes through :func:`turn_segment_budget`, which asks
 
 **The rule.** :func:`resolve_turn_budget` answers, for one thread:
 
-* a ``/long`` task active on the chat (``long_task``, budget or mission
-  mode, ``/unrestricted`` too): no time limit. The operator asked that chat
-  to run long; its raised step budget and the mission's hard wall still
-  bound it. ``long_task`` defines no wall-clock budget of its own.
+* a running or waiting runtime task uses its own budget, including when
+  created during this segment. A preset alone leaves the timer in force.
 * else ``KAZMA_TURN_TIMEOUT_SECONDS`` when it is set (whole seconds; ``0``
   is no limit; a value that is not a whole number from 0 to 86400 is ignored
   with one warning);
@@ -198,17 +196,17 @@ def resolve_turn_budget(thread_id: str | None = None) -> TurnBudget | None:
     return TurnBudget(seconds=seconds, source=str(current.get("source") or "setting"))
 
 
-def _timed_out_text(budget: TurnBudget) -> str:
+def _timed_out_text(budget: TurnBudget, asked: str | None = None) -> str:
     """The reply a cut turn gives, on every surface."""
-    if budget.source == "env":
-        where = f"raise {TURN_TIMEOUT_ENV} in the server's environment"
-    else:
-        where = "raise the turn time limit in Settings > System"
-    return (
-        f"⚠️ Turn timed out after {budget.seconds}s and was stopped. "
-        "Try a shorter request, send /long first for a task that needs longer "
-        f"(it lifts the limit for that chat), or {where}."
-    )
+    from kazma_core.language_lock import in_their_language
+    from kazma_ui.i18n import t
+
+    def words(lang: str) -> str:
+        where = (t("task.timeout_env", lang, variable=TURN_TIMEOUT_ENV)
+                 if budget.source == "env" else t("task.timeout_settings", lang))
+        return t("task.turn_timed_out", lang, seconds=budget.seconds, where=where)
+
+    return words("en") if asked is None else in_their_language(asked, words("en"), words("ar"))
 
 
 def timed_out_reply(state: Any) -> str:
@@ -335,28 +333,39 @@ async def _end_timed_out_segment(
     one-shot graph) keeps nothing to write. A checkpoint that cannot be read
     is not written over: the caller still shows the reply.
     """
-    text = _timed_out_text(budget)
+    from kazma_core.agent.turn_input import extract_latest_user_text
+
+    def timed_reply(values: dict[str, Any]) -> str:
+        source = input_state if isinstance(input_state, dict) and input_state.get("messages") else values
+        asked = extract_latest_user_text(list(source.get("messages") or []), image_marker=False)
+        return _timed_out_text(budget, asked)
+
     logger.error(
         "[turn] timed out after %ds (limit from %s, thread=%s); the run was cancelled",
         budget.seconds, budget.source, thread_id[:12],
     )
     _report_turn_timeout(budget.seconds, thread_id)
-    state = await _write_honest_end(graph, config, thread_id, input_state, text, what="timed-out")
-    return text, {**state, EXPIRED_KEY: budget.seconds}
+    state = await _write_honest_end(graph, config, thread_id, input_state, timed_reply, what="timed-out")
+    return state["error_message"], {**state, EXPIRED_KEY: budget.seconds}
 
 
 async def _write_honest_end(graph: Any, config: dict[str, Any], thread_id: str, input_state: Any,
-                            text: str, *, what: str, failed: bool = True) -> dict[str, Any]:
+                            text: str | Callable[[dict[str, Any]], str], *, what: str,
+                            failed: bool = True) -> dict[str, Any]:
     """Write *text* as the turn's end into the checkpoint and return the
     state it ends on. A graph without a checkpointer keeps nothing; a
     checkpoint that cannot be read or written is not written over: the
     caller still shows the reply."""
+    def reply(values: dict[str, Any]) -> dict[str, Any]:
+        line = text(values) if callable(text) else text
+        return _reply_update(values, input_state, line, failed=failed)
+
     values: dict[str, Any] = {}
     update: dict[str, Any] = {}
     if getattr(graph, "checkpointer", None) is not None:
         try:
             values = await _stored_values(graph, config)
-            update = _reply_update(values, input_state, text, failed=failed)
+            update = reply(values)
             await _write_reply(graph, config, thread_id, update)
         except Exception:  # noqa: BLE001 -- the reply still reaches the caller
             logger.warning(
@@ -364,7 +373,7 @@ async def _write_honest_end(graph: Any, config: dict[str, Any], thread_id: str, 
                 "thread=%s; the caller still shows it", what, thread_id[:12], exc_info=True,
             )
     if not update:
-        update = _reply_update(values, input_state, text, failed=failed)
+        update = reply(values)
     return {**values, **update}
 
 
@@ -437,11 +446,40 @@ async def _budget_window(graph: Any, cfg: dict[str, Any], tid: str, budget: Turn
     when it ends, and the honest end written (module doc)."""
     from kazma_core.spaces import threads as _threads
 
-    window = asyncio.timeout(budget.seconds)
+    from kazma_core.agent.task_ledger import turn_uses_task_budget
+    from kazma_core.background import spawn_background
+    from kazma_core.bounded_cancel import cancel_and_wait
+    from kazma_core.db.pg_helpers import store_errors
+
+    # Check before cancelling. Once the graph has unwound it cannot be
+    # restarted safely just because a plan appeared during this segment.
+    loop = asyncio.get_running_loop()
+    window = asyncio.timeout(None)
+    check = None
+
+    async def at_deadline() -> None:
+        try:
+            if await asyncio.to_thread(turn_uses_task_budget, tid):
+                segment.budget = None
+                return
+        except (*store_errors(), LookupError):
+            logger.warning("[turn-budget] task check failed, keeping the turn limit", exc_info=True)
+        window.reschedule(loop.time())
+
+    def fire() -> None:
+        nonlocal check
+        check = spawn_background(at_deadline(), name="turn-budget-check")
+
     try:
         async with window:
             with _threads.bound(turn_scope):
-                yield
+                timer = loop.call_later(budget.seconds, fire)
+                try:
+                    yield
+                finally:
+                    timer.cancel()
+                    if check is not None and not check.done():
+                        await cancel_and_wait(check, what="turn budget check")
     except TimeoutError:
         if not window.expired():
             raise

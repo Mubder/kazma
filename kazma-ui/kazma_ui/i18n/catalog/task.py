@@ -3,6 +3,26 @@
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "task.checkpoint_unavailable": {
+        "en": "I couldn't read the saved progress after {tool}, so I stopped without repeating it. {check}",
+        "ar": "تعذّرت قراءة التقدّم المحفوظ بعد {tool}، فتوقفت دون تكرارها. {check}",
+    },
+    "task.steer_missed": {
+        "en": "I couldn't deliver that instruction. Check the task and send it again.",
+        "ar": "تعذّر إيصال التوجيه. تحقّق من المهمة وأرسله مجددًا.",
+    },
+    "task.turn_timed_out": {
+        "en": "⚠️ Turn timed out after {seconds}s and was stopped. Try a shorter request or {where}. /long sets the budget for a tracked task once it starts.",
+        "ar": "⚠️ توقّف الدور بعد بلوغ الحد الزمني البالغ {seconds} ثانية. جرّب طلبًا أقصر أو {where}. يحدّد الأمر /long ميزانية المهمة المتتبّعة عند بدئها.",
+    },
+    "task.timeout_env": {
+        "en": "raise {variable} in the server environment",
+        "ar": "ارفع قيمة {variable} في بيئة الخادم",
+    },
+    "task.timeout_settings": {
+        "en": "raise the turn time limit in Settings > System",
+        "ar": "ارفع حد وقت الدور في الإعدادات > النظام",
+    },
     "task.approval_paused_step": {
         "en": "Paused at step {step} of {total}: waiting for your approval.",
         "ar": "توقفت المهمة عند الخطوة {step} من {total}: بانتظار موافقتك.",
