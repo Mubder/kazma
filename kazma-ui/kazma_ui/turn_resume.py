@@ -153,6 +153,19 @@ def _archived_in(manager: Any, thread_id: str) -> bool:
                 and not manager.another_chat_on(thread_id, row.session_id, showing=True))
 
 
+def _runnable(snapshot: Any, values: dict[str, Any], task_id: str = "") -> bool:
+    """An unfinished turn, with the expected plan when the checkpoint names one."""
+    from kazma_core.agent.turn_tasks import KEY, live_this_turn
+
+    if not values or not getattr(snapshot, "next", None) or values.get("turn_failed"):
+        return False
+    if values.get("task_status") == "abandoned":
+        return False
+    if any(getattr(task, "interrupts", None) for task in getattr(snapshot, "tasks", ()) or ()):
+        return False
+    return not task_id or not values.get(KEY) or task_id in live_this_turn(values)
+
+
 async def _find_cut_turns(checkpointer: Any, graph: Any, now: float | None = None, *,
                           archived: list[CutTurn] | None = None) -> list[CutTurn]:
     """Every chat whose newest checkpoint, written in the last 30 minutes,
@@ -183,12 +196,8 @@ async def _find_cut_turns(checkpointer: Any, graph: Any, now: float | None = Non
     for thread_id, at in recent:
         snapshot = await graph.aget_state({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})
         values = getattr(snapshot, "values", None) or {}
-        if not getattr(snapshot, "next", None) or values.get("turn_failed"):
+        if not _runnable(snapshot, values):
             continue
-        if any(getattr(task, "interrupts", None) for task in getattr(snapshot, "tasks", ()) or ()):
-            continue                      # paused for an approval: its card is the action
-        if str(values.get("task_status") or "") == "abandoned":
-            continue                      # Stop, or its chat going away, ended it
         archived_chat = await asyncio.to_thread(_chat_archived, thread_id)
         routing = values.get("_gateway") or {}
         platform = str(routing.get("platform") or "web").lower()
@@ -600,14 +609,10 @@ async def _resume_runtime_tasks(
         cfg = {"configurable": {"thread_id": tid, "checkpoint_ns": ""}}
         snapshot = await graph.aget_state(cfg)
         values = getattr(snapshot, "values", None) or {}
-        if not snapshot or not values:
-            continue
-        if any(getattr(task, "interrupts", None) for task in getattr(snapshot, "tasks", ()) or ()):
-            continue
-        if str(values.get("task_status") or "") == "abandoned":
-            continue
         if handled is not None:
             handled.add(tid)
+        if not _runnable(snapshot, values, led.task_id):
+            continue
 
         continued += await _continue_running_task(
             graph, store, led, tid, whose, refusal, identity_unread, values, snapshot, drive,
