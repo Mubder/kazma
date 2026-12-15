@@ -220,7 +220,7 @@ jobs:
           # ask again (what arrived is kept), then ask Ubuntu's main archive.
           if ! download 90 && ! download 90; then
             echo "::warning::the runner's Ubuntu mirror is slow or failing; using archive.ubuntu.com"
-            echo "http://archive.ubuntu.com/ubuntu/" | sudo tee /etc/apt/apt-mirrors.txt
+            echo "https://archive.ubuntu.com/ubuntu/" | sudo tee /etc/apt/apt-mirrors.txt
             sudo apt-get update
             download 900
           fi

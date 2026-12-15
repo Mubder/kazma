@@ -316,6 +316,7 @@ def test_a_slow_package_mirror_is_left_and_a_missing_package_still_fails(tmp_pat
     asked = re.findall(r"apt-get install .*", script)
     assert len(asked) == 2 and all('"${packages[@]}"' in line for line in asked)
     assert 'sudo timeout "$1" apt-get install' in script and re.findall(r"\bdownload (\d+)", script) == ["90", "90", "900"]
+    assert "https://archive.ubuntu.com/ubuntu/" in script and "http://" not in script
     # Control: a step that forgives its install is found by the same run.
     forgiving = script.replace('--no-install-recommends "${packages[@]}"\nfonts', '--no-install-recommends "${packages[@]}" || true\nfonts')
     assert forgiving != script
