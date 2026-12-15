@@ -92,7 +92,7 @@ def update_schedule(ident: str, *, expected_version: int, action: str, due_at: f
 
         if (not cfg.can_post() or not cfg.account_id or cfg.account_id != row["account_id"]
                 or credential_revision(cfg.credentials) != row["credential_revision"]):
-            raise PublicationPolicyError("Verify the original connected account before rescheduling this booking.")
+            raise PublicationPolicyError(record_hold(REASONS["identity_changed"], "reschedule", ident))
         if due_at is None:
             raise ValueError("A future publication time is required.")
         from kazma_core.x_api.references import source_review_hold
@@ -114,8 +114,12 @@ def update_schedule(ident: str, *, expected_version: int, action: str, due_at: f
                            stage="reschedule", operation_id=ident)
         if hold:
             raise PublicationPolicyError(hold)
-        changed = store.reschedule(ident, tenant_id=tenant, expected_version=expected_version,
-                                   due_at=due_at, max_day=cfg.max_posts_per_day, max_month=cfg.max_posts_per_month)
+        try:
+            changed = store.reschedule(ident, tenant_id=tenant, expected_version=expected_version,
+                                       due_at=due_at, max_day=cfg.max_posts_per_day, max_month=cfg.max_posts_per_month)
+        except PublicationPolicyError:
+            record_hold(REASONS["reservation"], "reschedule", ident)
+            raise
     else:
         raise ValueError("Unsupported queue action.")
     if changed:
@@ -196,6 +200,7 @@ def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
         try:
             basis = proposal_sources(metadata["proposal_id"], text)
         except ReferenceUnreadable as exc:
+            record_hold(REASONS["source_access"], "reserve")
             raise PublicationPolicyError(str(exc)) from exc
         if basis:
             stale = source_review_hold(basis, due_at=due_at)
@@ -203,6 +208,7 @@ def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
                 raise PublicationPolicyError(record_hold(stale, "reserve"))
             metadata["source_review"] = basis
     if origin == "reply" and not metadata.get("summon_id"):
+        record_hold(REASONS["claim"], "reply")
         raise PublicationPolicyError("A reply requires a stored summon.")
     if metadata.get("summon_id"):
         from kazma_core.x_api.reply import reply_target_id
@@ -213,12 +219,13 @@ def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
         rec = replies.get(metadata["summon_id"])
         if (rec is None or rec.status != "sending" or rec.draft_text != text
                 or reply_target_id(rec.summon_id, rec.parent_id) != reply_to_id):
+            record_hold(REASONS["claim"], "reply")
             raise PublicationPolicyError("Reply publication must bind a currently claimed stored draft.")
         from kazma_core.x_api.approval import binding_hold
 
         hold = binding_hold(rec.decision.get("approval_basis"))
         if hold:
-            raise PublicationPolicyError(hold)
+            raise PublicationPolicyError(record_hold(hold, "reply"))
         from kazma_core.x_api.consent import dispatch_hold
         from kazma_core.x_api.shadow import shadow_transport_blocked
 
@@ -242,10 +249,14 @@ def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
     if held:
         raise PublicationPolicyError(held)
     _backfill(cfg)
-    return get_publication_store().reserve(tenant_id=x_tenant_id(), account_id=cfg.account_id,
-        credential_revision=credential_revision(cfg.credentials), idempotency_key=idempotency_key,
-        text=text, reply_to_id=reply_to_id, due_at=due_at, origin=origin, origin_ref=origin_ref,
-        kind=kind, metadata=metadata, reply_limits=_reply_limits() if metadata.get("summon_id") else {}, **_limits(cfg))
+    try:
+        return get_publication_store().reserve(tenant_id=x_tenant_id(), account_id=cfg.account_id,
+            credential_revision=credential_revision(cfg.credentials), idempotency_key=idempotency_key,
+            text=text, reply_to_id=reply_to_id, due_at=due_at, origin=origin, origin_ref=origin_ref,
+            kind=kind, metadata=metadata, reply_limits=_reply_limits() if metadata.get("summon_id") else {}, **_limits(cfg))
+    except (PublicationConflictError, PublicationPolicyError):
+        record_hold(REASONS["reservation"], "reserve")
+        raise
 
 
 def _project_pending() -> dict[str, Any]:
@@ -604,21 +615,23 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
         await asyncio.to_thread(_project_pending)
         return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
     if row["origin"] == "schedule" and time.time() - row["due_at"] > 300:
-        await asyncio.to_thread(store.hold, ident, tenant_id=tenant,
-                               reason="Scheduled time was missed by more than five minutes. Review and reschedule; no automatic catch-up.")
+        reason = await asyncio.to_thread(record_hold, REASONS["missed_time"], "claim", ident)
+        await asyncio.to_thread(store.hold, ident, tenant_id=tenant, reason=reason)
         await asyncio.to_thread(_project_pending)
         return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
     cfg = cfg or await asyncio.to_thread(_config)
     if not cfg.account_id or row["account_id"] != cfg.account_id or row["credential_revision"] != credential_revision(cfg.credentials):
-        reason = "Account or credentials changed; verify the account and review this exact queued publication."
+        reason = await asyncio.to_thread(record_hold, REASONS["identity_changed"], "claim", ident)
         await asyncio.to_thread(store.hold, ident, tenant_id=tenant, reason=reason)
         await asyncio.to_thread(_project_pending)
         return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
     if row["origin"] == "schedule" and not x_schedule_enabled():
-        return False, {"posted": False, "operation_id": ident, "outcome": "not_sent", "error": "X scheduling is disabled."}
+        reason = await asyncio.to_thread(record_hold, REASONS["schedule_off"], "claim", ident)
+        return False, {"posted": False, "operation_id": ident, "outcome": "not_sent", "error": reason}
     policy = await asyncio.to_thread(evaluate_delete, cfg=cfg) if row["kind"] == "delete" else await asyncio.to_thread(
         evaluate_post, row["text"], cfg=cfg, reply_to_id=row["reply_to_id"], check_history=False)
     if not policy.allow:
+        await asyncio.to_thread(record_hold, REASONS["post_policy"], "claim", ident)
         await asyncio.to_thread(store.hold, ident, tenant_id=tenant, reason=policy.reason)
         await asyncio.to_thread(_project_pending)
         return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
@@ -628,6 +641,7 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
             credential_revision=credential_revision(cfg.credentials), max_day=cfg.max_posts_per_day, max_month=cfg.max_posts_per_month,
             reply_limits=await asyncio.to_thread(_reply_limits) if json.loads(row["metadata"]).get("summon_id") else {})
     except PublicationPolicyError as exc:
+        await asyncio.to_thread(record_hold, REASONS["reservation"], "claim", ident)
         await asyncio.to_thread(store.hold, ident, tenant_id=tenant, reason=str(exc))
         await asyncio.to_thread(_project_pending)
         return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
@@ -648,7 +662,8 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
         if expected_audience and expected_audience != live.audience:
             raise XWriteHeld(await asyncio.to_thread(record_hold, REASONS["audience"], "dispatch", ident))
         if not live.can_post() or (live.account_id and live.account_id != cfg.account_id) or credential_revision(live.credentials) != credential_revision(cfg.credentials):
-            await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason="Posting disabled or account changed before dispatch.")
+            reason = await asyncio.to_thread(record_hold, REASONS["identity_changed"], "dispatch", ident)
+            await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason=reason)
             await asyncio.to_thread(_project_pending)
             return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
         if row["kind"] in ("post", "repost"):
@@ -658,7 +673,7 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
 
                 replies = await asyncio.to_thread(get_reply_store)
                 rec = await asyncio.to_thread(replies.get, json.loads(row["metadata"])["summon_id"])
-                hold = "Reply claim is no longer available." if rec is None else await asyncio.to_thread(binding_hold, rec.decision.get("approval_basis"))
+                hold = REASONS["claim"] if rec is None else await asyncio.to_thread(binding_hold, rec.decision.get("approval_basis"))
                 if not hold:
                     hold = await asyncio.to_thread(evidence_binding_hold, rec.decision)
                 if not hold:
@@ -671,12 +686,14 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
                     await asyncio.to_thread(_project_pending)
                     return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
             policy_ok = True
-            reason = "Publication claim is no longer owned."
+            reason = REASONS["claim"]
+            code = "claim"
             if row["kind"] == "post":
                 live_policy = await asyncio.to_thread(
                     evaluate_post, row["text"], cfg=live, reply_to_id=row["reply_to_id"], check_history=False)
                 policy_ok = bool(live_policy.allow)
                 if not live_policy.allow:
+                    code = "post_policy"
                     reason = live_policy.reason
             try:
                 caps_ok = await asyncio.to_thread(store.validate_claim_caps, ident, tenant_id=tenant, owner=owner,
@@ -684,8 +701,10 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
                                                  reply_limits=await asyncio.to_thread(_reply_limits) if json.loads(row["metadata"]).get("summon_id") else {})
             except PublicationPolicyError as exc:
                 caps_ok = False
+                code = "reservation"
                 reason = str(exc)
             if not policy_ok or not caps_ok:
+                await asyncio.to_thread(record_hold, REASONS[code], "dispatch", ident)
                 await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason=reason)
                 await asyncio.to_thread(_project_pending)
                 return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
@@ -747,7 +766,7 @@ def _studio_review_problem(meta: dict[str, Any], cfg: XConfig, text: str) -> str
     if meta.get("expected_audience") and meta["expected_audience"] != cfg.audience:
         return record_hold(REASONS["audience"], "review")
     if review is not None and review != (cfg.account_id, text):
-        return "The X account or saved draft changed. Refresh X Studio and review the post again."
+        return record_hold(REASONS["review_changed"], "review")
     return ""
 
 
@@ -759,6 +778,7 @@ async def publish(*, text: str, reply_to_id: str = "", idempotency_key: str = ""
     body = (text or "").strip()
     decision = await asyncio.to_thread(evaluate_post, body, cfg=cfg, reply_to_id=reply_to_id, check_history=False)
     if not decision.allow:
+        await asyncio.to_thread(record_hold, REASONS["post_policy"], "review")
         return False, {"posted": False, "outcome": "not_sent", "error": decision.reason}
     meta = {"handle": cfg.handle, **(metadata or {})}
     problem = await asyncio.to_thread(_studio_review_problem, meta, cfg, body) or _quote_problem(meta, reply_to_id)
@@ -791,6 +811,7 @@ async def delete(*, tweet_id: str, idempotency_key: str = "") -> tuple[bool, dic
     cfg = await asyncio.to_thread(_config)
     decision = await asyncio.to_thread(evaluate_delete, cfg=cfg)  # settings (audit 2026-10-26 AUD-111)
     if not decision.allow:
+        await asyncio.to_thread(record_hold, REASONS["identity_changed"], "review")
         return False, {"deleted": False, "outcome": "not_sent", "error": decision.reason}
     try:
         cfg = await _verified_config(cfg)
@@ -843,6 +864,7 @@ def schedule(*, text: str, fire_at: float, reply_to_id: str = "", idempotency_ke
     body = (text or "").strip()
     decision = evaluate_post(body, cfg=cfg, reply_to_id=reply_to_id, check_history=False)
     if not decision.allow:
+        record_hold(REASONS["post_policy"], "reserve")
         return False, {"error": decision.reason}
     meta = dict(metadata or {})
     problem = _studio_review_problem(meta, cfg, body) or _quote_problem(meta, reply_to_id) or _media_hold(meta, due_at=fire_at)
@@ -917,6 +939,7 @@ def schedule_repost(*, tweet_id: str, fire_at: float, idempotency_key: str = "",
     if not tid.isascii() or not tid.isdigit():
         return False, {"error": "tweet_id must be a numeric X identifier."}
     if not x_schedule_enabled():
+        record_hold(REASONS["schedule_off"], "reserve")
         return False, {"error": "X post scheduling is disabled (KAZMA_X_SCHEDULE / KAZMA_X_POST)."}
     if not math.isfinite(fire_at) or fire_at <= time.time():
         return False, {"error": "Choose a future, finite publication time."}

@@ -20,8 +20,9 @@ An unchecked item here needs implementation or verification.
   including after authentication. Keep hard stops and one-time approvals.
 - [x] Store bilingual publishing holds with stable codes in Activity. Unavailable
   audit storage logs a warning. The refusal still stands.
-- [ ] Guarantee durable recording during an audit-store outage and cover
-  remaining free-text reasons from legacy checks.
+- [x] Keep a separate receipt during audit-store outages. Group legacy
+  account, scheduling, approval, source, quota and policy holds under
+  bilingual codes. Simulate lost confirmation and unavailable stores.
 - [x] Add scoped pauses, normal/watch/crisis policies, quiet hours, blackouts,
   reviewed holding statements and a resume flow that never drains stale work.
 - [x] Gate automated AI replies on account-specific X permission, disclosure,

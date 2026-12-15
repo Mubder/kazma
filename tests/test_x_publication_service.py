@@ -41,6 +41,29 @@ def env(tmp_path, monkeypatch):
     return publication_service, get_publication_store(), posts, scheduled, state
 
 
+async def test_legacy_policy_checks_record_only_bilingual_hold_categories(env, tmp_path, monkeypatch):
+    from kazma_core.x_api import audit
+    from kazma_core.x_api.approval import binding_hold, evidence_binding_hold
+    from kazma_core.x_api.governance import REASONS
+
+    service, _, _, _, state = env
+    store = audit.XAuditLog(tmp_path / "audit.db")
+    monkeypatch.setattr(audit, "_audit", store)
+    assert binding_hold(None) == REASONS["approval"]
+    assert evidence_binding_hold({"checks": [{"check": "evidence", "claims": [
+        {"kind": "fact", "source_ids": ["missing"]}]}]}) == REASONS["source_access"]
+    assert not (await service.publish(text="Private @one @two @three"))[0]
+    assert not (await service.publish(text="Private", metadata={"studio_review": ("999", "Private")}))[0]
+    row = service._reserve(state["cfg"], text="Private", reply_to_id="", due_at=time.time() - 400,
+                           idempotency_key="held", origin="schedule")
+    assert not (await service._dispatch_operation(row["id"]))[0]
+    assert not (await service.publish(text="Private", idempotency_key="duplicate"))[0]
+    rows = audit.query_x_audit(action="policy_hold")
+    assert [r["policy_code"] for r in rows] == ["reservation", "missed_time", "review_changed", "post_policy"]
+    assert all(r["error_detail"] == REASONS[r["policy_code"]] for r in rows)
+    assert "Private" not in str(rows) and not state["calls"]
+
+
 async def test_concurrent_same_intent_sends_once(env):
     service, store, posts, _, state = env
     outcomes = await asyncio.gather(*(service.publish(text="One intent", idempotency_key="same") for _ in range(2)))

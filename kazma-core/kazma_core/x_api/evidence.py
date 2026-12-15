@@ -8,6 +8,8 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
+STALE_EVIDENCE = "Source exceeds this card's permitted factual evidence age."
+
 
 def _publication_time(value: Any, *, now: float | None = None) -> float | None:
     """Accept a past finite epoch or an unambiguous ISO date/time, never truthiness."""
@@ -40,7 +42,7 @@ def source_hold(source: dict[str, Any], *, max_age_days: int = 30, now: float | 
     if stamp is None:
         return "Source publication time is missing, invalid or future-dated."
     if now - stamp > max_age_days * 86400:
-        return "Source exceeds this card's permitted factual evidence age."
+        return STALE_EVIDENCE
     content = source.get("content")
     if (source.get("truncated") is not False or not isinstance(content, str) or not content
             or source.get("content_hash") != hashlib.sha256(content.encode("utf-8")).hexdigest()):
