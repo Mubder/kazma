@@ -65,6 +65,29 @@ def test_unzip_never_checks_just_a_prefix(tmp_path):
     assert shell_paths._unzip_targets(["-l", "many.zip"], tmp_path) == []
 
 
+def test_low_launch_checks_secret_labels(monkeypatch):
+    from types import SimpleNamespace
+
+    from kazma_core.security import low_integrity as low
+
+    monkeypatch.setattr(low, "_low_wanted", lambda tool: True)
+    monkeypatch.setattr(low, "status", lambda: SimpleNamespace(secrets_open=["private"]))
+    with pytest.raises(low._LowIntegrityError, match="private"):
+        low.low_command(["test"], tool="shell_exec")
+
+
+def test_secret_replacement_labels_the_empty_sibling(tmp_path, monkeypatch):
+    from kazma_core.env_files import write_env_text
+    from kazma_core.security import integrity_labels, low_integrity
+
+    seen = []
+    monkeypatch.setattr(low_integrity, "armed", lambda: True)
+    monkeypatch.setattr(low_integrity, "supported", lambda: True)
+    monkeypatch.setattr(integrity_labels, "set_label", lambda p, label: seen.append((p.read_bytes(), label)))
+    assert write_env_text(tmp_path / "test.env", "TEST=value")
+    assert seen == [(b"", integrity_labels.NO_READ_UP_FILE)]
+
+
 def test_movable_store_register_has_every_database():
     import ast
     import inspect
