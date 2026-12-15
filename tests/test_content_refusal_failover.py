@@ -513,3 +513,22 @@ async def test_length_retry_keeps_one_effective_limit():
     await client._chat_inner([{"role": "user", "content": "test"}], max_tokens=128)
     assert [r.get("max_completion_tokens") for r in requests] == [128, 256]
     assert all("max_tokens" not in r for r in requests)
+
+
+def test_structured_refusal_is_permanent():
+    client = _client(lambda request: None)
+    choice = {"message": {"refusal": "declined", "content": None}, "finish_reason": "stop"}
+    with pytest.raises(LLMError) as raised:
+        client._parse_response({"choices": [choice]}, 0)
+    assert raised.value.kind == "content_refused" and not raised.value.transient
+
+
+async def test_stream_refusal_survives_a_later_stop(monkeypatch):
+    monkeypatch.setenv("KAZMA_LLM_STREAM", "1")
+    stream = ('data: {"choices":[{"delta":{"refusal":"declined"}}]}\n\n'
+              'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+    client = _client(lambda req: httpx.Response(200, text=stream, headers={"content-type": "text/event-stream"}))
+    with pytest.raises(LLMError) as raised:
+        async for _ in client.chat_stream([{"role": "user", "content": "test"}]):
+            pass
+    assert raised.value.kind == "content_refused" and not raised.value.transient

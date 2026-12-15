@@ -2260,9 +2260,11 @@ class LLMProvider:
                         continue
                     answered = True
                     choice = choices[0] if isinstance(choices[0], dict) else {}
-                    if choice.get("finish_reason"):
+                    if choice.get("finish_reason") and finish_reason != "refusal":
                         finish_reason = str(choice["finish_reason"])
                     delta = choice.get("delta") or {}
+                    if isinstance(delta, dict) and delta.get("refusal"):
+                        finish_reason = "refusal"
                     text = self._delta_text(delta)
                     # Output, timed for the reply's tokens per second: the
                     # answer, hidden reasoning (DeepSeek's reasoning_content,
@@ -2510,7 +2512,7 @@ class LLMProvider:
             raise _unusable_answer(self._describe_endpoint(), problem)
         choice = data["choices"][0]
         message = choice.get("message") or {}
-        finish_reason = choice.get("finish_reason", "")
+        finish_reason = "refusal" if message.get("refusal") else choice.get("finish_reason", "")
 
         # Reasoning a provider sent inside the content is not the answer.
         content, hidden = split_reasoning(text_of_parts(message.get("content")), cut=finish_reason == "length")
