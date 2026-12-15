@@ -273,6 +273,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # One step in those lines: {status} is the plan card's word for it (chat.plan_*).
     "task.stopped.step": {"en": "{id}: {title} [{status}]", "ar": "{id}: {title} [{status}]"},
     "task.stopped.list_sep": {"en": ", ", "ar": "، "},
+    "task.stopped.extend": {
+        "en": "Reply “continue” to resume at the open step and renew any exhausted task allowance.",
+        "ar": "أرسل «كمل» للمتابعة من الخطوة المفتوحة وتجديد أي حد استُنفد من ميزانية المهمة.",
+    },
     "task.stopped.continue": {
         "en": "Reply with how you want to continue.",
         "ar": "للمتابعة، أرسل رسالة توضّح ما تريد استكماله.",

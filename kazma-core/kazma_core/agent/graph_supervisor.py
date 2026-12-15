@@ -952,6 +952,12 @@ async def supervisor_node(
 
                         _led_store = _get_ledger_store()
                         _ledger = _led_store.active_for(_thread_id)
+                        if (_task_runtime_on and _ledger and _ledger.task_state == "stopped"
+                                and _ledger.task_id and _is_continue):
+                            from kazma_core.agent.task_check import resume_stopped_plan
+
+                            if not resume_stopped_plan(_led_store, _ledger, last_user_content):
+                                return _format_ledger_block(_ledger), True, False, 0
                         if _is_shift and _ledger is not None:
                             _ledger.supersede(by=(last_user_content or "")[:120])
                             _led_store.save(_ledger)

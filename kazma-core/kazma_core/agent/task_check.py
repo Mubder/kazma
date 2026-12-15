@@ -626,6 +626,55 @@ def format_unpriced_calls_note(ledger: TaskLedger, *, user_text: str = "") -> st
     return _said(user_text or ledger.goal, lambda lang: _unpriced_line(lang, unpriced))
 
 
+def _resumable(ledger: TaskLedger) -> bool:
+    reason = ledger.stop_reason.partition(":")[0]
+    return bool(ledger.task_id and ledger.task_state == "stopped"
+                and reason in ("budget", "no_progress", "max_iter", "blocked")
+                and not ledger.waiting_on)
+
+
+def resume_stopped_plan(store: Any, ledger: TaskLedger, text: str) -> bool:
+    """Resume the same plan on an explicit instruction from its person. Blocking."""
+    import time
+
+    from kazma_core.agent.effect_journal import pending_receipts
+    from kazma_core.agent.task_ledger import another_persons_task
+    from kazma_core.agent.turn_input import is_short_continuation
+
+    command = text.strip().casefold().rstrip(".!،")
+    if not _resumable(ledger) or another_persons_task(ledger):
+        return False
+    if not is_short_continuation(command) or command not in (
+        "continue", "resume", "proceed", "كمل", "كمّل", "تابع", "استمر", "أكمل",
+    ):
+        return False
+    step = next((s for status in ("running", "pending", "blocked") for s in ledger.steps
+                 if s.status == status and not s.blocked_reason.startswith("Skipped by user")), None)
+    if step is None:
+        return False
+    receipts = pending_receipts(ledger, ledger.task_created_at)
+    # Keep the original allowance. Adding the current ceiling would double it
+    # on every extension. Never clear the spend or extend an unspent limit.
+    allowance = ledger.counters.setdefault("allowance", dict(ledger.budget))
+    for key in ("steps", "tokens", "active_s", "cost_usd"):
+        cap = "max_" + key
+        used = ledger.spend.get(key, 0)
+        if 0 < ledger.budget.get(cap, 0) <= used:
+            ledger.budget[cap] = used + allowance[cap]
+    ledger.counters["no_progress"] = 0
+    ledger.stop_reason = ""
+    ledger.clarify_pending = False
+    step.status, step.blocked_reason = "running", ""
+    ledger.declare_next(step.title)
+    ledger.task_state = "running"
+    ledger.spend["running_since"] = time.time()
+    if receipts:
+        from kazma_core.agent.task_parking import wait_for_receipts
+
+        wait_for_receipts(ledger, receipts)
+    return store.save(ledger)
+
+
 def _stopped_summary_in(lang: str, ledger: TaskLedger) -> str:
     """The stopped summary in *lang*. A step is said with the plan card's
     word for it (``plan_card.step_status``): a step left open is "Not done",
@@ -659,7 +708,7 @@ def _stopped_summary_in(lang: str, ledger: TaskLedger) -> str:
     unpriced = int((ledger.spend or {}).get("unpriced_calls") or 0)
     if unpriced > 0:
         lines.append("- " + _unpriced_line(lang, unpriced))
-    lines.append(_word(lang, "task.stopped.continue"))
+    lines.append(_word(lang, "task.stopped.extend" if _resumable(ledger) else "task.stopped.continue"))
     return "\n".join(lines)
 
 

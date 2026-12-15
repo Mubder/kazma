@@ -333,6 +333,25 @@ def resume_parked_task(thread_id: str, *, approval: bool = True) -> bool:
     return True
 
 
+def wait_for_receipts(led: TaskLedger, rows: list[dict[str, Any]]) -> None:
+    """Make the first receipt the only question the next answer can settle."""
+    first, *remaining = rows
+    effect_id, tool_name, step_id = first["effect_id"], first["tool"], first.get("step_id", "")
+    # At boot the previous anchor predates downtime. Keep only work
+    # already recorded by the last task check or segment close.
+    led.spend["running_since"] = 0.0
+    led.task_state = "waiting"
+    led.waiting_on = {
+        "kind": "effect_uncertain",
+        "ref": str(effect_id or ""),
+        "tool": str(tool_name or ""),
+        "step_id": str(step_id or ""),
+        "remaining": [{"ref": row["effect_id"], "tool": row["tool"], "step_id": row.get("step_id", "")}
+                      for row in remaining or []],
+    }
+    led.touch()
+
+
 def _park_task_effect_uncertain(
     thread_id: str,
     effect_id: str,
@@ -351,19 +370,7 @@ def _park_task_effect_uncertain(
     led = store.active_for(thread_id)
     if led is None or not led.task_id or led.task_state != "running":
         return None, ""
-    # At boot the previous anchor predates downtime. Keep only work
-    # already recorded by the last task check or segment close.
-    led.spend["running_since"] = 0.0
-    led.task_state = "waiting"
-    led.waiting_on = {
-        "kind": "effect_uncertain",
-        "ref": str(effect_id or ""),
-        "tool": str(tool_name or ""),
-        "step_id": str(step_id or ""),
-        "remaining": [{"ref": row["effect_id"], "tool": row["tool"], "step_id": row.get("step_id", "")}
-                      for row in remaining or []],
-    }
-    led.touch()
+    wait_for_receipts(led, [{"effect_id": effect_id, "tool": tool_name, "step_id": step_id}, *(remaining or [])])
     if not store.save(led):
         logger.warning("[tasks] task changed before the uncertain operation could be parked")
         return None, ""

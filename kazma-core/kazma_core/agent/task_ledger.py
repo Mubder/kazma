@@ -255,6 +255,7 @@ class TaskLedger:
     #: still has this ``stop_gen`` and was not stopped since.
     _read_stop_gen: int | None = field(default=None, repr=False, compare=False)
     _read_task_state: str = field(default="", repr=False, compare=False)
+    _read_task_id: str = field(default="", repr=False, compare=False)
 
     # ── mutation helpers (the ONLY sanctioned writers) ────────────────
 
@@ -494,6 +495,7 @@ class TaskLedger:
             outside=[str(x) for x in _loads_list(row.get("outside", "[]")) if str(x)],
             _read_stop_gen=int(row.get("stop_gen", 0) or 0),
             _read_task_state=str(row.get("task_state", "") or ""),
+            _read_task_id=str(row.get("task_id", "") or ""),
         )
 
 
@@ -637,6 +639,8 @@ def _moved_since_read(ledger: TaskLedger, stored: Any) -> bool:
     if str(stored[1] or "") == "forgotten":
         return True
     stored_state = str(stored[2] or "")
+    if ledger._read_task_state == "stopped" and ledger.task_id == ledger._read_task_id:
+        return stored_state != "stopped" or stored[1] != "active" or ledger.task_id != stored[3]
     return stored_state in ENDED_STATES and ledger._read_task_state != stored_state
 
 
@@ -768,6 +772,7 @@ class TaskLedgerStore:
         ledger.stop_gen = int(row["stop_gen"])
         ledger._read_stop_gen = ledger.stop_gen
         ledger._read_task_state = str(ledger.task_state or "")
+        ledger._read_task_id = ledger.task_id
         return True
 
     def scrub_thread(
