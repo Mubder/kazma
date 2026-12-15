@@ -420,7 +420,7 @@ class XClient:
     async def verify_credentials(self) -> dict[str, Any]:
         data = await self._request(
             "GET",
-            "/2/users/me?user.fields=username,name,id",
+            "/2/users/me?user.fields=username,name,id,protected",
             audit_action="verify_credentials",
         )
         return data.get("data") or data

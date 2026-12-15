@@ -76,6 +76,7 @@ class XConfig:
     kill_switch: bool
     account_id: str = ""
     restore_paused: bool = False
+    audience: str = "unknown"
 
     def can_post(self) -> bool:
         return (
@@ -193,7 +194,9 @@ def get_x_config() -> XConfig:
         account_id = ""
     from kazma_core.x_api.restore import restore_paused
 
+    protected = account.get("protected") if account_id else None
     return XConfig(
+        audience="protected" if protected is True else "public" if protected is False else "unknown",
         restore_paused=restore_paused(),
         enabled=enabled,
         handle=handle,

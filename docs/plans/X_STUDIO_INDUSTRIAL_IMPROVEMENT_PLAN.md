@@ -10,7 +10,7 @@ An unchecked item here needs implementation or verification.
 
 ### 1. Safe publication
 
-- [ ] Confirm the exact account, audience, action, target, attachments, text
+- [x] Confirm the exact account, audience, action, target, attachments, text
   and schedule. Continue a thread only by explicit choice. Reject stale edits
   and account changes. Remove misleading engagement actions.
 - [x] Keep inconclusive remote outcomes uncertain. Test a lost response,
@@ -88,6 +88,9 @@ from these local results.
 - Setup has seven starting choices. They propose form values, never grant
   automatic authority. Current saved authority is per subject. A voice request
   recognizes a limited bilingual vocabulary. Unsupported input makes no change.
+- Audience means the last account visibility returned by X. An unknown
+  audience is labelled as such. Changes on X without re-verification remain
+  outside local detection.
 - The offline browser test loads local templates and Alpine with no server.
   It exercises English desktop and Arabic mobile from a simulated verified
   account through a simulated first preview. The five-minute threshold in that

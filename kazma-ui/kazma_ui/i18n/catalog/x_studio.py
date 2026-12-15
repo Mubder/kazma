@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "x_studio.audience_unknown": {"en": "Audience unverified. Treat this as public.", "ar": "الجمهور غير مؤكّد. تعامل مع المنشور على أنه علني."},
+    "x_studio.audience_protected": {"en": "At the last check, posts were protected. Current X settings apply.", "ar": "كانت المنشورات محمية عند آخر تحقق. تُطبّق إعدادات إكس الحالية."},
+    "x_studio.audience_public": {"en": "At the last check, anyone could see posts. Current X settings apply.", "ar": "كانت المنشورات علنية عند آخر تحقق. تُطبّق إعدادات إكس الحالية."},
     "x_studio.repost_target": {"en": "Repost of", "ar": "إعادة نشر للمنشور"},
     "x_studio.upload_image": {"en": "Upload image to X", "ar": "رفع صورة إلى إكس"},
     "x_studio.image_preview": {"en": "Image preview", "ar": "معاينة الصورة"},

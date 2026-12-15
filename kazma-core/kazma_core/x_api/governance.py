@@ -199,6 +199,11 @@ def transport_hold() -> str:
         import json
 
         metadata = json.loads(row["metadata"])
+        if metadata.get("expected_audience"):
+            from kazma_core.x_api.config import get_x_config
+
+            if get_x_config().audience != metadata["expected_audience"]:
+                return "The verified X audience changed. Cancel and review a new booking."
         if metadata.get("media_ids"):
             from kazma_core.x_api.media_receipts import attachment_hold
 

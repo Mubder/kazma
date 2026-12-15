@@ -160,7 +160,7 @@ def test_studio_review_binds_account_and_exact_saved_text(client, tmp_path, monk
 
     monkeypatch.setattr(publication_service, "_reserve", track)
     monkeypatch.setattr(publication_service, "_client", lambda cfg: Stub())
-    for change in ({"expected_account_id": "456"}, {"text": "another draft"}):
+    for change in ({"expected_account_id": "456"}, {"text": "another draft"}, {"expected_audience": "protected"}):
         refused = client.post(endpoint, json={**payload, **change}, headers=_CSRF)
         assert refused.status_code in (400, 409), refused.text
         assert refused.json()["ok"] is False

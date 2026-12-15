@@ -125,6 +125,21 @@ def test_a_booking_cannot_be_replayed_as_another_action_or_attachment_set(env, c
         store.reserve(**{**booking, **changed})
 
 
+async def test_a_reviewed_private_booking_does_not_dispatch_after_public_verification(env):
+    service, store, _, _, state = env
+    state["cfg"] = replace(state["cfg"], audience="protected")
+    row = service._reserve(state["cfg"], text="Followers only", reply_to_id="", due_at=time.time(),
+                           idempotency_key="audience", origin="schedule", metadata={"expected_audience": "protected"})
+    state["cfg"] = replace(state["cfg"], audience="public")
+    ok, result = await service._dispatch_operation(row["id"])
+    assert not ok and result["state"] == "awaiting_approval"
+    assert "audience" in result["error"] and state["calls"] == []
+    with pytest.raises(ValueError, match="audience"):
+        service.update_schedule(row["id"], expected_version=result["version"],
+                                action="reschedule", due_at=time.time() + 3600)
+    assert store.get(row["id"], tenant_id="default")["state"] == "awaiting_approval"
+
+
 async def test_unknown_response_is_not_resubmitted(env):
     from kazma_core.x_api.client import XApiError
 

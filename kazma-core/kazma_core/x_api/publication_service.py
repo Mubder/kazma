@@ -93,6 +93,9 @@ def update_schedule(ident: str, *, expected_version: int, action: str, due_at: f
             raise PublicationPolicyError("Verify the original connected account before rescheduling this booking.")
         if due_at is None:
             raise ValueError("A future publication time is required.")
+        expected = json.loads(row["metadata"]).get("expected_audience")
+        if expected and expected != cfg.audience:
+            raise PublicationPolicyError("The verified audience changed. Cancel this booking and review a new one.")
         if _media_ids(row):
             from kazma_core.x_api.media_receipts import attachment_hold
 
@@ -612,6 +615,9 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
     try:
         # Re-read live posting policy after claim, immediately before dispatch.
         live = await asyncio.to_thread(_config)
+        expected_audience = json.loads(row["metadata"]).get("expected_audience")
+        if expected_audience and expected_audience != live.audience:
+            raise XWriteHeld("The last verified X audience changed. Review the account again.")
         if not live.can_post() or (live.account_id and live.account_id != cfg.account_id) or credential_revision(live.credentials) != credential_revision(cfg.credentials):
             await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason="Posting disabled or account changed before dispatch.")
             await asyncio.to_thread(_project_pending)
@@ -708,6 +714,8 @@ def _studio_review_problem(meta: dict[str, Any], cfg: XConfig, text: str) -> str
     second copy of its text in operation metadata.
     """
     review = meta.pop("studio_review", None)
+    if meta.get("expected_audience") and meta["expected_audience"] != cfg.audience:
+        return "The last verified X audience changed. Review the account again."
     if review is not None and review != (cfg.account_id, text):
         return "The X account or saved draft changed. Refresh X Studio and review the post again."
     return ""

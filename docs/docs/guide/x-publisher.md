@@ -104,6 +104,11 @@ separately. With no known prices the dollar amount is unavailable.
 - **Thinking models**: every X model call (drafting and the checks) asks the model for its answer without hidden reasoning, where the provider has a switch for it (DeepSeek's API does). Each call's token limit is sized for the answer, and a thinking model's reasoning counts against it: with `deepseek-flash` the evidence check spent its whole limit thinking and returned nothing. A check whose reply is still cut off says "cut off at its token limit".
 - **Reply to** accepts a numeric post ID or an X post URL. Choose **Quote** for an immediate quote. After publication the next draft starts independently. **Continue thread** targets the post just published. Loading a saved text draft clears the previous target and media.
 - **Review** shows the text, account ID, action, target and any media IDs. Scheduling also shows the time in the browser's zone and UTC. Verify the account in Settings first. If the account or saved text changed, reload and review again.
+- **Audience** is the account visibility last returned by X. It can change on
+  X without Kazma knowing. Treat unknown visibility as public. If the recorded
+  audience changes before dispatch, cancel the old booking and review a new one.
+  يعتمد الجمهور على آخر حالة أعادها إكس. قد تتغيّر هناك دون علم الوكيل،
+  لذا تعامل مع الحالة المجهولة على أن المنشور علني.
 - **Use** on a saved `save_proposal` draft stamps `proposal_id`. On post or schedule the **stored** text wins over whatever is in the box; then **that draft** is marked used (posted or scheduled, with the tweet or booking id). Its siblings in the same set stay in **Drafts** — until 2026-09-25 posting one draft hid the whole set, and a partly posted set aged out on the 14-day clock meant for spent ones. Editing the box after Use clears the id on the client so a later type-in is not rewritten. An id that does not name exactly one saved draft (unknown, or a bare id of a multi-draft set) returns **400** — one post, one draft, the same rule the chat gate applies.
 
 **Planner (X-only)**

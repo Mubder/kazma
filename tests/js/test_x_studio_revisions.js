@@ -155,6 +155,8 @@ const deferred = () => {
     assert.strictEqual(page.text, "");
     assert.strictEqual(sent.reply_to_id, "654");
     assert.strictEqual(sent.expected_account_id, "123");
+    assert.equal(sent.expected_audience, "unknown");
+    assert(prompt.message.includes("x_studio.audience_unknown"));
     for (const part of ["@demo", "123", "654", "مرحبا"]) assert(prompt.message.includes(part));
     if (method === "schedule") assert(prompt.message.includes(sent.when));
     else {

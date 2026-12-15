@@ -399,6 +399,8 @@ def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cur
     try:
         from kazma_core.x_api.reply_store import get_reply_store
 
+        from kazma_core.x_api.reply import reply_target_id
+
         page = get_reply_store().conversation_page(limit=limit, query=query, state=state, cursor=cursor,
                                                    side=side, mood=mood)
         rows = page.pop("rows")
@@ -406,6 +408,7 @@ def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cur
         for r in rows:
             out.append({
                 "summon_id": r.summon_id,
+                "reply_to_id": reply_target_id(r.summon_id, r.parent_id),
                 "approval_token": r.approval_token,
                 "attempt_no": r.attempt_no,
                 "parent_id": r.parent_id,

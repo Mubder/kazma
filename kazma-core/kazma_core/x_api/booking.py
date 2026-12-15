@@ -95,6 +95,7 @@ def book_x_post(
     media_ids: list[str] | None = None,
     quote_tweet_id: str = "",
     studio_review: tuple[str, str] | None = None,
+    expected_audience: str = "",
 ) -> tuple[bool, dict[str, Any]]:
     """Validate + store a scheduled X post. Returns ``(ok, payload)``.
 
@@ -137,6 +138,7 @@ def book_x_post(
                     metadata={"thread_id": thread_id, "delivery_target": delivery_target,
                               "tz": zone_name, "proposal_id": proposal_id,
                               **({"studio_review": studio_review} if studio_review is not None else {}),
+                              **({"expected_audience": expected_audience} if expected_audience else {}),
                               **({"booker": booker} if booker else {}),
                               **({"media_ids": list(media_ids)} if media_ids else {}),
                               **({"quote_tweet_id": str(quote_tweet_id).strip()} if quote_tweet_id else {})})

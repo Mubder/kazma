@@ -309,7 +309,9 @@ function xStudioPage() {
       try {
         if (action !== 'review' && !await window.kazmaConfirm({
           title: this.t(action === 'publish' ? 'x_studio.thread_publish' : 'x_studio.thread_cancel'),
-          message: frozen.segments.map(segment => (segment.index + 1) + '. ' + segment.text + '\n' + this.t('x_studio.status_' + segment.state)).join('\n\n'),
+          message: [this.t('x_studio.posting_as') + ' ' + frozen.account_id, this.audienceNotice(),
+            ...frozen.segments.map(segment => (segment.index + 1) + '. ' + segment.text + '\n' +
+              this.t('x_studio.status_' + segment.state))].join('\n\n'),
           confirmText: this.t(action === 'publish' ? 'x_studio.thread_publish' : 'x_studio.thread_cancel'),
         })) return;
         const response = await fetch('/api/x/threads/' + encodeURIComponent(frozen.id) + '/' + action, {
@@ -406,7 +408,8 @@ function xStudioPage() {
             : (kind === 'delete'
               ? (posted ? this.t('x_studio.confirm_delete_on_x') : this.t('x_studio.confirm_remove_log'))
               : this.t('x_studio.confirm_discard')),
-          message: posted
+          message: kind === 'approve' ? this._reviewMessage({text: row.reply || '', reply_to_id: row.reply_to_id || id,
+            expected_account_id: this.status.verified_account_id || '—'}) : posted
             ? ((row.reply || '') + '\n\n' + this.t('x_studio.removes_tweet'))
             : (row.reply || row.reason || id),
           confirmText: kind === 'approve' ? this.t('common.approve') : (kind === 'delete' ? this.t('common.delete') : this.t('common.deny')),
@@ -807,12 +810,18 @@ function xStudioPage() {
       return String(this.mediaIds || '').split(/[\s,]+/).filter(Boolean);
     },
 
+    audienceNotice() {
+      const scope = ['protected', 'public'].includes(this.status.audience) ? this.status.audience : 'unknown';
+      return this.t('x_studio.audience_' + scope);
+    },
+
     _reviewMessage(payload) {
       const label = payload.kind === 'repost' ? 'x_studio.repost_target' : payload.quote_tweet_id ? 'x_studio.compose_quote'
         : payload.reply_to_id ? 'x_studio.compose_reply' : 'x_studio.new_post';
       const target = payload.quote_tweet_id || payload.reply_to_id;
       const lines = [this.t(label) + (target ? ' · ' + target : ''),
         this.t('x_studio.posting_as') + ' ' + (this.status.handle || '') + ' (' + payload.expected_account_id + ')'];
+      lines.push(this.audienceNotice());
       if (payload.media_ids) lines.push(this.t('x_studio.media_ids') + ' · ' + payload.media_ids.join(', '));
       if (payload.when) lines.push(this.fmtWhen(payload.when), payload.when);
       const [body, marks] = window.KazmaBidi ? window.KazmaBidi.markHidden(payload.text) : [payload.text, 0];
@@ -854,6 +863,7 @@ function xStudioPage() {
       const now = this._payload();
       return payload.text === now.text
         && payload.expected_account_id === now.expected_account_id
+        && payload.expected_audience === now.expected_audience
         && payload.reply_to_id === now.reply_to_id
         && (payload.quote_tweet_id || '') === (now.quote_tweet_id || '')
         && JSON.stringify(payload.media_ids || []) === JSON.stringify(now.media_ids || [])
@@ -1180,6 +1190,7 @@ function xStudioPage() {
       const quoteMode = this.composeMode === 'quote';
       const body = {
         expected_account_id: this.status.verified_account_id,
+        expected_audience: this.status.audience || 'unknown',
         text: (this.text || '').trim(),
         reply_to_id: quoteMode ? '' : this.parseTweetId(this.replyToId),
         quote_tweet_id: quoteMode ? this.parseTweetId(this.quoteOf) : '',
