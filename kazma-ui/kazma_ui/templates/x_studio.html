@@ -427,6 +427,30 @@
     </div>
   </div>
   <div id="xs-panel-insights" role="tabpanel" aria-labelledby="xs-tab-insights" x-show="tab === 'insights'" x-cloak>
+    <div class="card xs-card" style="margin-bottom:1rem">
+      <div class="xs-actions">
+        <h2>{{ t('x_studio.insights') }}</h2>
+        <button class="btn btn-secondary btn-sm" @click="loadBriefing()" :disabled="!!loadStates.briefing?.loading">{{ t('common.refresh') }}</button>
+      </div>
+      <p x-show="loadStates.briefing?.loading" role="status" x-cloak>{{ t('common.loading') }}</p>
+      <template x-if="briefing?.editorial && !loadStates.briefing?.error">
+        <div>
+          <p class="xs-meta">{{ t('x_studio.insight_scope') }} <bdi x-text="fmtWhen(briefing.as_of * 1000)"></bdi></p>
+          <div class="xs-totals">
+            {% for field in ['approved', 'denied', 'retried', 'resolved', 'answered', 'mean_seconds', 'holds', 'gaps', 'calls', 'tokens', 'missing_usage', 'unpriced'] %}
+            <div class="card-nested">
+              <span class="xs-meta">{{ t('x_studio.insight_' + field) }}</span>
+              <strong x-text="briefing.editorial.{{ field }} ?? t('x_studio.health_absent')"></strong>
+            </div>
+            {% endfor %}
+          </div>
+          <p>{{ t('x_studio.insight_cost') }}
+            <bdi dir="ltr" x-text="briefing.editorial.known_cost_usd == null ? t('x_studio.health_absent') : '$' + briefing.editorial.known_cost_usd.toFixed(6)"></bdi>
+          </p>
+          <p class="xs-meta">{{ t('x_studio.insight_cost_note') }}</p>
+        </div>
+      </template>
+    </div>
   <details class="card xs-card" style="margin-bottom:12px;" @toggle="if ($event.target.open) loadHealth()">
     <summary>{{ t('x_studio.health') }}</summary>
     <button type="button" class="btn btn-secondary btn-sm" @click="loadHealth()" :disabled="healthBusy">{{ t('common.refresh') }}</button>

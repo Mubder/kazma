@@ -3,6 +3,21 @@
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "x_studio.insight_scope": {"en": "Review events over 24 hours and the latest decision for each visible mention received in that period. Updated", "ar": "أحداث المراجعة خلال ٢٤ ساعة وآخر قرار لكل إشارة ظاهرة وردت خلالها. آخر تحديث"},
+    "x_studio.insight_approved": {"en": "Approved drafts", "ar": "مسودات معتمدة"},
+    "x_studio.insight_denied": {"en": "Declined drafts", "ar": "مسودات مرفوضة"},
+    "x_studio.insight_retried": {"en": "Retry requests", "ar": "طلبات إعادة المحاولة"},
+    "x_studio.insight_resolved": {"en": "Resolved cases", "ar": "حالات محلولة"},
+    "x_studio.insight_answered": {"en": "Replies posted", "ar": "ردود منشورة"},
+    "x_studio.insight_mean_seconds": {"en": "Mean seconds to post", "ar": "متوسط الثواني حتى النشر"},
+    "x_studio.insight_holds": {"en": "Automation holds", "ar": "ردود تلقائية معلّقة"},
+    "x_studio.insight_gaps": {"en": "Unanswered from notes", "ar": "أسئلة بلا إجابة في الملاحظات"},
+    "x_studio.insight_calls": {"en": "Model calls", "ar": "طلبات النموذج"},
+    "x_studio.insight_tokens": {"en": "Reported output tokens", "ar": "رموز المخرجات المبلّغ عنها"},
+    "x_studio.insight_missing_usage": {"en": "Missing token counts", "ar": "طلبات بلا عدد رموز"},
+    "x_studio.insight_unpriced": {"en": "Unpriced or failed calls", "ar": "طلبات غير مسعّرة أو فاشلة"},
+    "x_studio.insight_cost": {"en": "Known model cost in USD", "ar": "تكلفة النموذج المعروفة بالدولار"},
+    "x_studio.insight_cost_note": {"en": "Partial when prices are missing. Excludes earlier retries, separate previews and X charges.", "ar": "المبلغ جزئي عند غياب الأسعار. لا يشمل المحاولات السابقة والمعاينات المنفصلة ورسوم إكس."},
     "x_studio.calendar": {"en": "Calendar", "ar": "التقويم"},
     "x_studio.agent": {"en": "Agent", "ar": "الوكيل"},
     "x_studio.insights": {"en": "Insights", "ar": "المؤشرات"},

@@ -78,6 +78,16 @@ X Agent opens **Today** at `/x`. The daily briefing counts the last 24 hours of 
 
 Use **Studio** for drafts and threads, **Calendar** for scheduled posts, **Agent** for settings and evaluation, **Insights** for health and **Activity** for individual operations. Existing links to `?tab=threads`, `?tab=conversations` and `?tab=datasets` still open the corresponding workspace.
 
+**Insights** counts review events over 24 hours. Reply latency runs from the
+local mention claim to its posted status. Usage sums the latest decision on
+each visible mention received in the window. Earlier retries, standalone
+previews and X fees are outside this figure. Unpriced calls are counted
+separately. With no known prices the dollar amount is unavailable.
+
+تعرض **المؤشرات** أحداث المراجعة خلال يوم، ومتوسط الوقت من تسجيل الإشارة
+إلى نشر الرد. تشمل التكلفة المعروفة آخر قرار لكل إشارة ظاهرة وردت خلال اليوم،
+وتُعرض الطلبات غير المسعّرة منفصلة. لا يشمل المبلغ المعاينات أو رسوم إكس.
+
 افتح **الوارد** للمراجعة و**الاستوديو** للمسودات والسلاسل و**التقويم** لمتابعة المنشورات المجدولة. تجد إعدادات الوكيل وتقييمه في **الوكيل** وصحة التشغيل في **المؤشرات** وتفاصيل العمليات في **النشاط**.
 
 يفتح وكيل إكس على موجز اليوم. يعرض النشاط المحلي لآخر 24 ساعة والحالات المفتوحة والمنشورات القادمة. تفتح مراجعة الوارد المحادثات المعلّقة، ويحتوي الاستوديو على محرّر المنشورات.

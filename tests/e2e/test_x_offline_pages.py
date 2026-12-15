@@ -60,7 +60,7 @@ def _open(browser, language, width, settings, errors):
             }
             return {ok:true, json: async () => ({
                 ok:true, content:{}, subjects:[], libraries:[{id:'approved',name:'Harbor notes'}], rows:[], threads:[], dataset:[],
-                briefing:{gaps:[],next_due:[]}, caps:{}, items:[], count:0, drafts:[], entries:[], operations:[],
+                briefing:{gaps:[],next_due:[],editorial:{known_cost_usd:0.25}}, caps:{}, items:[], count:0, drafts:[], entries:[], operations:[],
                 loops:{}, publication:{states:{}}, replies:{}, usage:{}, can_post:false,
                 ai:{selection:'global'}, verified_account_id:'123'
             })};
