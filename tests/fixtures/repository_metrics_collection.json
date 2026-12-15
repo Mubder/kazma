@@ -1,9 +1,14 @@
 {
   "schema_version": 1,
-  "input_sha256": "0be989c7be1ec7afba8a53416c37f56b859981ad695413b377c6e87694dfa079",
+  "input_sha256": "d10af8e41c4058bc4a9a757e71abee964dbfcd678c609ba19dcf4388191de7e6",
   "collected_tests": 42165,
+<<<<<<< HEAD
   "source_commit": "07059770be5ceff035f15a26e693de8820626efc",
   "measured_at": "2026-12-15T12:36:54.649624+00:00",
+=======
+  "source_commit": "67bfda8652f5e606827279ec1cf59f87463607c5",
+  "measured_at": "2026-12-15T12:34:29.091003+00:00",
+>>>>>>> parent of 07059770b (chore: the live check's changelog entries folded in, metrics refreshed)
   "python": "3.12.16",
   "platform": "Windows",
   "command": "pytest --collect-only -q -p no:cacheprovider --ignore=tests/e2e",
