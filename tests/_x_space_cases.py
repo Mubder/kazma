@@ -428,6 +428,7 @@ _route("PUT /api/x/reply/subjects", {"subjects": []})
 _route("PUT /api/x/reply/qualification", {"report": {}}, the_admins=True)
 _route("POST /api/x/reply/policy/validate", {"subjects": []})
 _route("POST /api/x/reply/poll")
+_route("POST /api/x/reply/handoff", {"summon_id": "{summon_id}", "resolve": False}, check=_not_found)
 _route("POST /api/x/reply/preview", {"parent_text": "a post", "parent_handle": "someone"})
 _route("POST /api/x/reply/model-test", {"parent_text": "a post"})
 for _verb in ("approve", "delete", "deny", "retry"):

@@ -52,6 +52,13 @@ even after a handle change. The suppression record stores a digest of both X
 IDs and the time. A missing or unreadable identity cannot authorize automation.
 Polling cannot act on requests it has not received yet.
 
+The first pass looks for specific phrases indicating a safety concern, data
+loss, privacy incident, legal matter, official inquiry or complaint. It can
+miss paraphrases. These cases have no generated public reply. In Conversations,
+choose **Assign to me** and record the resolution for the team. Review targets
+are 15 minutes for safety, 30 minutes for data loss and privacy, two hours for
+legal or official inquiries and four hours for complaints.
+
 تتيح ضوابط النشر للمسؤول إيقاف كل إجراءات الكتابة على إكس أو تعليق الردود التلقائية أو المنشورات المجدولة فقط. بعد الاستئناف راجع الحجوزات السابقة وأعِد جدولتها. تُحسب ساعات الهدوء حسب المنطقة الزمنية المحددة وفترة منع النشر حسب الساعة المحلية للمتصفح.
 
 يتطلب الرد الآلي موافقة خطية مسبقة من إكس وإقرار المسؤول بالإفصاح عن الأتمتة وطريقة الإلغاء. تُعالج كلمة «توقف» قبل التحقق من عبارة التشغيل. يمكن للمسؤول عن المراجعة تولّي الحالات الحساسة وتسجيل الحل داخل المساحة دون نشر رد.

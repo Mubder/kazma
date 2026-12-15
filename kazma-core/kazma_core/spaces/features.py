@@ -511,6 +511,7 @@ NOT_A_TOOL_DOOR: dict[tuple[str | None, str], str] = {
     ("POST", "/api/x/preview$"): "a preview: nothing is sent",
     ("POST", "/api/x/reply/preview$"): "a preview: nothing is sent",
     ("POST", "/api/x/reply/deny$"): "declining a reply",
+    ("POST", "/api/x/reply/handoff$"): "taking or resolving a private X case",
     ("POST", "/api/x/reply/poll$"): "reading new mentions now",
     ("POST", "/api/x/reply/model-test$"): "testing the reply model",
     ("POST", "/api/x/reply/policy/validate$"): "checking a reply policy",

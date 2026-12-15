@@ -405,6 +405,30 @@ function xStudioPage() {
       }
     },
 
+    async handleCase(row, resolve) {
+      if (this.convBusy) return;
+      this.convBusy = row.summon_id;
+      const body = { summon_id: row.summon_id, approval_token: row.approval_token, resolve, note: '' };
+      try {
+        if (resolve) {
+          const note = await window.kazmaPrompt({
+            title: this.t('x_studio.resolve'), message: this.t('x_studio.private_note'),
+            confirmText: this.t('x_studio.resolve')
+          });
+          if (!note || !note.trim()) return;
+          body.note = note.trim();
+        }
+        const resp = await this._mutating('POST', '/api/x/reply/handoff', body);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.ok !== true) {
+          window.showToast(this.t(resp.status === 409 ? 'x_studio.case_changed' : 'common.request_failed'), 'error');
+        }
+        await this.loadConversations();
+      } catch (error) {
+        window.showToast(String(error.message || this.t('common.request_failed')), 'error');
+      } finally { this.convBusy = ''; }
+    },
+
     async convAction(kind, row) {
       const id = row && row.summon_id;
       if (!id || this.convBusy) return;

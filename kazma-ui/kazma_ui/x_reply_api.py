@@ -420,8 +420,10 @@ def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cur
                 "status": r.status,
                 "can_approve": bool(r.draft_text) and (r.status == "awaiting_approval" or
                                                        (r.status == "failed" and r.publish_outcome in ("rejected", "not_sent"))),
-                "can_retry": r.status in ("skipped", "failed", "awaiting_approval", "retry_pending") or
-                             (r.status == "drafting" and r.updated_at < time.time() - 600),
+                "can_retry": not r.decision.get("escalation") and (
+                    r.status in ("skipped", "failed", "awaiting_approval", "retry_pending") or
+                    (r.status == "drafting" and r.updated_at < time.time() - 600)),
+                "escalation": r.decision.get("escalation"),
                 "needs_reconciliation": r.status in ("sending", "outcome_unknown"),
                 "subject": r.subject_id,
                 "objective": (not (r.subject_id or "").strip()) and r.status != "skipped",
@@ -866,6 +868,23 @@ async def x_reply_poll() -> JSONResponse:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=502)
     except Exception as exc:  # noqa: BLE001
         return _safe_error(exc)
+
+
+class _HandoffBody(SummonIdBody):
+    resolve: bool = Field(strict=True)
+    note: str = Field(default="", max_length=1000)
+
+
+@protected_router.post("/handoff", dependencies=[Depends(_csrf)])
+def x_reply_handoff(body: _HandoffBody, request: Request) -> JSONResponse:
+    from kazma_core.x_api.reply_store import get_reply_store
+
+    changed = get_reply_store().handle_escalation(body.summon_id, token=body.approval_token,
+                                                  actor=_actor(request), resolve=body.resolve, note=body.note)
+    if not changed:
+        return JSONResponse({"ok": False, "code": "conflict", "error": "Review the current case and owner."},
+                            status_code=409)
+    return JSONResponse({"ok": True})
 
 
 @protected_router.post("/approve", dependencies=[Depends(_csrf)])

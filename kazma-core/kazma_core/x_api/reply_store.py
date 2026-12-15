@@ -426,11 +426,19 @@ class XReplyStore:
 
                     row = conn.execute("SELECT * FROM x_replies WHERE summon_id = ? AND tenant_id = ?", (str(summon_id), x_tenant_id())).fetchone()
                     rec = ReplyRecord(row)
-                    message = format_operator_card(
-                        "X", "info", f"X reply needs review — {rec.subject_id}",
-                        f"Source: https://x.com/i/web/status/{rec.parent_id}\n"
-                        f"{rec.reason}\n\n{rec.draft_text}\n\n"
-                        f"Approve this revision: /x approve {rec.summon_id} {rec.approval_token}")
+                    case = rec.decision.get("escalation")
+                    if case:
+                        message = format_operator_card(
+                            "X", "warning", "X needs a person · إكس يحتاج مراجعة بشرية",
+                            f"{case['priority']} · {case['category']}\n"
+                            f"X Studio → Inbox · {rec.summon_id}")
+                    else:
+                        approval = (f"Approve this revision: /x approve {rec.summon_id} {rec.approval_token}"
+                                    if rec.draft_text else "Review this conversation in X Studio.")
+                        message = format_operator_card(
+                            "X", "info", f"X reply needs review — {rec.subject_id}",
+                            f"Source: https://x.com/i/web/status/{rec.parent_id}\n"
+                            f"{rec.reason}\n\n{rec.draft_text}\n\n{approval}")
                     enqueue(conn, tenant=row["tenant_id"], key=f"reply:{summon_id}:{rec.revision}", message=message)
                 conn.commit()
             finally:
@@ -490,6 +498,37 @@ class XReplyStore:
                      allowed_statuses=(STATUS_DRAFTING,),
                      decision_json=json.dumps(decision or {}, ensure_ascii=False))
 
+    def handle_escalation(self, summon_id: str, *, token: str, actor: str, resolve: bool, note: str) -> bool:
+        """One owner, an exact revision and a private resolution, never a public send."""
+        from contextlib import closing
+
+        tenant = x_tenant_id()
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM x_replies WHERE tenant_id = ? AND summon_id = ? AND status = ? "
+                               "AND archived_at IS NULL", (tenant, summon_id, STATUS_AWAITING)).fetchone()
+            if not row:
+                return False
+            record = ReplyRecord(row)
+            case = record.decision.get("escalation")
+            if not case or not actor or token != record.approval_token:
+                return False
+            if resolve:
+                if case["owner"] != actor or not note.strip():
+                    return False
+                case.update(state="resolved", resolved_at=time.time(), note=note.strip())
+            elif case["owner"]:
+                return False
+            else:
+                case.update(state="assigned", owner=actor)
+            self._snapshot(conn, row, case["state"], actor)
+            conn.execute("UPDATE x_replies SET revision = revision + 1, updated_at = ?, decision_json = ?, "
+                         "status = ?, reason = ? WHERE tenant_id = ? AND summon_id = ?",
+                         (time.time(), json.dumps(record.decision, ensure_ascii=False),
+                          STATUS_SKIPPED if resolve else STATUS_AWAITING,
+                          "Resolved by operator" if resolve else "Assigned for human review", tenant, summon_id))
+            return True
+
     def deny_awaiting(self, summon_id: str, *, expected_updated_at: float, expected_revision: int, actor: str = "operator") -> bool:
         """Deny only an approval that no sender has claimed."""
         with self._lock:
@@ -498,6 +537,8 @@ class XReplyStore:
                 conn.execute("BEGIN IMMEDIATE")
                 before = conn.execute("SELECT * FROM x_replies WHERE summon_id = ? AND tenant_id = ? AND revision = ?",
                                       (str(summon_id), x_tenant_id(), expected_revision)).fetchone()
+                if before and ReplyRecord(before).decision.get("escalation"):
+                    return False
                 cur = conn.execute(
                     "UPDATE x_replies SET status = ?, reason = ?, updated_at = ?, revision = revision + 1 "
                     "WHERE summon_id = ? AND tenant_id = ? AND status = ? AND updated_at = ? AND revision = ?",

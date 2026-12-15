@@ -1198,6 +1198,16 @@ async def _handle_summon_claimed(
         return SummonResult(False, "skipped", reason=rail,
                             parent_id=parent_id, summon_id=summon_id)
 
+    from kazma_core.x_api.escalation import escalation_for
+
+    escalation = escalation_for(summon_text, parent_text)
+    if escalation:
+        reason = "Human review required before drafting."
+        await asyncio.to_thread(store.mark_awaiting, summon_id, draft="", subject_id="",
+                                decision={"escalation": escalation, "summon_context": summon_context or {}},
+                                reason=reason)
+        return SummonResult(False, "needs_review", reason=reason, parent_id=parent_id, summon_id=summon_id)
+
     from kazma_core.x_api.approval import capture_basis
     from kazma_core.x_api.qualification import qualification_hold
 
@@ -1695,6 +1705,9 @@ async def retry_summon(summon_id: str, *, actor: str = "operator") -> SummonResu
     if rec is None:
         return SummonResult(False, "failed", reason="unknown summon id",
                             summon_id=summon_id)
+    if rec.decision.get("escalation"):
+        return SummonResult(False, "needs_review", reason="This case requires a person in X Studio.",
+                            parent_id=rec.parent_id, summon_id=summon_id)
     if rec.status in (STATUS_POSTED, STATUS_SENDING, STATUS_UNKNOWN):
         return SummonResult(
             False, "skipped", reason="already posted — not retrying" if rec.status == STATUS_POSTED else f"{rec.status} — verify publication before any new send",

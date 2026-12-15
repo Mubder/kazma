@@ -676,7 +676,24 @@
           <span class="who">{{ t('x_studio.kazma_replied') }}</span>
           <span class="what" translate="no" :dir="textDir(c.reply)" x-text="c.reply"></span>
         </div>
-        <div class="xs-turn" x-show="!c.reply && c.reason" x-cloak>
+        <template x-if="c.escalation">
+          <div class="notice tone-warning">
+            <strong x-text="t('x_studio.case_' + c.escalation.category)"></strong>
+            <span x-text="t('x_studio.case_' + c.escalation.priority)"></span>
+            <bdi translate="no" x-text="c.escalation.owner"></bdi>
+            <span x-show="c.escalation.state !== 'resolved'" x-cloak>
+              {{ t('x_studio.case_due') }} <bdi x-text="fmtWhen(c.escalation.due_at * 1000)"></bdi>
+            </span>
+            <span x-show="c.escalation.state === 'resolved'" x-cloak>
+              {{ t('x_studio.resolved') }} <bdi translate="no" x-text="c.escalation.note"></bdi>
+            </span>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="!!convBusy"
+                    x-show="c.escalation.state === 'open'" x-cloak @click="handleCase(c, false)">{{ t('x_studio.take_case') }}</button>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="!!convBusy"
+                    x-show="c.escalation.state === 'assigned'" x-cloak @click="handleCase(c, true)">{{ t('x_studio.resolve') }}</button>
+          </div>
+        </template>
+        <div class="xs-turn" x-show="!c.escalation && !c.reply && c.reason" x-cloak>
           <span class="who">{{ t('x_studio.kazma_no_reply') }}</span>
           <span class="what" translate="no" style="color:var(--text-muted);" translate="no" :dir="textDir(c.reason)" x-text="c.reason"></span>
         </div>
@@ -702,7 +719,7 @@
                     :disabled="convBusy === c.summon_id"
                     @click="convAction('approve', c)">{{ t('common.approve') }}</button>
             <button class="btn btn-danger btn-sm"
-                    x-show="c.status === 'awaiting_approval'" x-cloak
+                    x-show="!c.escalation && c.status === 'awaiting_approval'" x-cloak
                     :disabled="convBusy === c.summon_id"
                     @click="convAction('deny', c)">{{ t('common.deny') }}</button>
             <button class="btn btn-secondary btn-sm"
