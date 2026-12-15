@@ -74,7 +74,9 @@ Optional env (overrides ConfigStore when set): `X_API_KEY`, `X_API_KEY_SECRET`, 
 
 ## X Studio (`/x`)
 
-The Web operator surface for posting. Alpine page `xStudioPage()` (`static/js/x_studio.js`); EN/AR strings in `i18n/catalog/x_studio.py`. Mutating calls send `X-Requested-With` and go through CSRF Origin checks.
+X Agent opens **Today** at `/x`. The daily briefing counts the last 24 hours of local activity in this space, outstanding reviews, overdue cases, uncertain sends and upcoming bookings. It groups unanswered questions by subject. It does not fetch X or run a model. **Review inbox** opens pending conversations. The **Studio** tab keeps the composer at `/x?tab=studio`.
+
+يفتح وكيل إكس على موجز اليوم. يعرض النشاط المحلي لآخر 24 ساعة والحالات المفتوحة والمنشورات القادمة. تفتح مراجعة الوارد المحادثات المعلّقة، ويحتوي الاستوديو على محرّر المنشورات.
 
 **Composer**
 

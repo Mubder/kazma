@@ -717,8 +717,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Tools",
     },
     "nav.x_studio": {
-        "ar": "استوديو إكس",
-        "en": "X Studio",
+        "ar": "وكيل إكس",
+        "en": "X Agent",
     },
     "nav.workspace": {
         "ar": "مساحة العمل",

@@ -72,11 +72,9 @@ function xStudioPage() {
     _loadSequence: {},
     loadStates: {},
 
-    // Two tabs: the studio (what Kazma posted) and conversations (what it
-    // was replying to). A reply read without its parent is a non-sequitur,
-    // which is why the posted list alone could never answer "why did it
-    // say that".
-    tab: 'studio',
+    tab: 'today',
+    tabs: ['today', 'studio', 'conversations', 'threads', 'datasets'],
+    briefing: null,
     conversations: [],
     conversationsNext: '',
     conversationQuery: '',
@@ -106,9 +104,11 @@ function xStudioPage() {
     t(key) { return (window.t && window.t(key)) || key; },
 
     selectTab(name) {
+      if (!this.tabs.includes(name)) return;
       this.tab = name;
       const url = new URL(window.location.href); url.searchParams.set('tab', name);
       window.history.replaceState(null, '', url);
+      if (name === 'today') this.loadBriefing();
       if (name === 'threads') this.loadThreads();
       if (name === 'conversations') {
         this.loadConversations();
@@ -117,7 +117,7 @@ function xStudioPage() {
     },
 
     tabsKeydown(event) {
-      const names = ['studio', 'conversations', 'threads', 'datasets'];
+      const names = this.tabs;
       const index = names.indexOf(this.tab);
       const direction = document.documentElement.dir === 'rtl' ? -1 : 1;
       const step = event.key === 'ArrowRight' ? direction : (event.key === 'ArrowLeft' ? -direction : 0);
@@ -126,6 +126,34 @@ function xStudioPage() {
       event.preventDefault();
       this.selectTab(names[next]);
       document.getElementById('xs-tab-' + names[next]).focus();
+    },
+
+    loadBriefing() {
+      return this._readSection('briefing', '/api/x/briefing', '', data => {
+        if (!data.briefing || !Array.isArray(data.briefing.gaps) || !Array.isArray(data.briefing.next_due)) {
+          throw new Error(this.t('common.request_failed'));
+        }
+        return data.briefing;
+      });
+    },
+
+    reviewInbox() {
+      this.conversationState = 'awaiting_approval';
+      this.conversationQuery = this.conversationSide = this.conversationMood = '';
+      this.selectTab('conversations');
+    },
+
+    openActivity() {
+      this.selectTab('studio');
+      this.operationQuery = '';
+      this.loadOperations();
+      this.$nextTick(() => document.getElementById('xs-operation-search')?.focus());
+    },
+
+    openCalendar() {
+      this.selectTab('studio');
+      this.loadQueue();
+      this.$nextTick(() => document.getElementById('xs-show-finished')?.focus());
     },
 
     async loadHealth() {
@@ -248,6 +276,7 @@ function xStudioPage() {
     },
 
     reloadSection(section) {
+      if (section === 'briefing') return this.loadBriefing();
       const actions = { status: 'loadStatus', queue: 'loadQueue', drafts: 'loadDrafts', audit: 'loadAudit', conversations: 'loadConversations', preview: 'refreshPreview', operations: 'loadOperations', threads: 'loadThreads' };
       if (actions[section]) return this[actions[section]]();
     },
@@ -538,7 +567,8 @@ function xStudioPage() {
 
     async init() {
       const requestedTab = new URL(window.location.href).searchParams.get('tab');
-      if (['studio', 'conversations', 'threads', 'datasets'].includes(requestedTab)) this.tab = requestedTab;
+      if (this.tabs.includes(requestedTab)) this.tab = requestedTab;
+      if (this.tab === 'today') this.loadBriefing();
       this.when = this._defaultWhen();
       this._unloadHandler = (event) => {
         if (this._composerLoaded && this._composerSignature() !== this._composerSaved) {

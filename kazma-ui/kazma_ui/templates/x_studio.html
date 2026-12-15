@@ -9,6 +9,8 @@
   [x-cloak] { display: none !important; }
   .xs-wrap { max-width: 1100px; margin: 0 auto; padding: 0 1rem; box-sizing: border-box; }
   .xs-head { margin-bottom: 1rem; }
+  .xs-totals { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr)); gap:.75rem; margin-block:.75rem 1.25rem; }
+  .xs-totals strong { display:block; font-size:1.55rem; font-variant-numeric:tabular-nums; }
   .xs-head .xs-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
   .xs-meta { font-size: .78rem; color: var(--text-muted); }
   /* Pills are the shared .badge; a failed check or post is .badge-danger. */
@@ -189,10 +191,13 @@
   </details>
 
   <div class="tabs xs-tabs" role="tablist" @keydown="tabsKeydown($event)" aria-label="{{ t('x_studio.title') }}">
+    <button id="xs-tab-today" class="tab" role="tab" :tabindex="tab === 'today' ? 0 : -1" :class="tab === 'today' ? 'active' : ''"
+            aria-controls="xs-panel-today" :aria-selected="tab === 'today'"
+            @click="selectTab('today')">{{ t('x_studio.today') }}</button>
     <button id="xs-tab-studio" class="tab" role="tab" :tabindex="tab === 'studio' ? 0 : -1" :class="tab === 'studio' ? 'active' : ''"
             aria-controls="xs-panel-studio"
             :aria-selected="tab === 'studio'"
-            @click="selectTab('studio')">{{ t('x_studio.title') }}</button>
+            @click="selectTab('studio')">{{ t('x_studio.studio') }}</button>
     <button id="xs-tab-conversations" class="tab" role="tab" :tabindex="tab === 'conversations' ? 0 : -1" :class="tab === 'conversations' ? 'active' : ''"
             aria-controls="xs-panel-conversations"
             :aria-selected="tab === 'conversations'"
@@ -204,6 +209,7 @@
     <button id="xs-tab-datasets" class="tab" role="tab" :tabindex="tab === 'datasets' ? 0 : -1" :class="tab === 'datasets' ? 'active' : ''" :aria-selected="tab === 'datasets'" aria-controls="xs-panel-datasets" @click="selectTab('datasets')">{{ t('x_dataset.title') }}</button>
   </div>
 
+  {% include "partials/x_today.html" %}
   <details class="card xs-card" style="margin-bottom:12px;" @toggle="if ($event.target.open) loadHealth()">
     <summary>{{ t('x_studio.health') }}</summary>
     <button type="button" class="btn btn-secondary btn-sm" @click="loadHealth()" :disabled="healthBusy">{{ t('common.refresh') }}</button>

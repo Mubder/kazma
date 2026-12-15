@@ -40,6 +40,7 @@ def test_composer_survives_reload_and_mobile_bilingual_layout():
                     page.goto(harness.base + "/x", wait_until="domcontentloaded")
                     _settle(page)
                     page.wait_for_function("() => Alpine.$data(document.querySelector('.xs-wrap'))._composerLoaded")
+                    page.locator("#xs-tab-studio").click()
                     for theme in ("dark", "light"):
                         if page.evaluate("() => document.documentElement.dataset.theme") != theme:
                             open_pages(page)
@@ -107,6 +108,8 @@ def test_composer_survives_reload_and_mobile_bilingual_layout():
                     assert page.locator("#xs-thread-0").input_value() == text + " 2"
                     assert page.locator("#xs-thread-1").input_value() == text
                     page.keyboard.press("Home")
+                    assert page.locator("#xs-tab-today").evaluate("element => element === document.activeElement")
+                    page.keyboard.press("ArrowRight" if language == "en" else "ArrowLeft")
                     assert page.locator("#xs-tab-studio").evaluate("element => element === document.activeElement")
                     health = "Operations health" if language == "en" else "صحة التشغيل"
                     page.locator("summary").filter(has_text=health).click()

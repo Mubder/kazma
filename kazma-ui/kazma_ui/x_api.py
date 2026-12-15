@@ -216,6 +216,16 @@ def _status_payload() -> dict[str, Any]:
     }
 
 
+@router.get("/briefing")
+def x_briefing() -> JSONResponse:
+    from kazma_core.x_api.briefing import briefing
+
+    try:
+        return JSONResponse({"ok": True, "briefing": briefing()})
+    except Exception as exc:
+        return _safe_error(exc)
+
+
 @router.get("/status")
 def x_status() -> JSONResponse:
     try:
