@@ -31,6 +31,17 @@ def _source_ids(case: dict[str, Any]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(key for key in keys if key))
 
 
+def _unexpired(cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Filter matching original identities, even after a restore or failed cleanup."""
+    from kazma_core.x_api.reply_store import get_reply_store
+
+    if not cases:
+        return []
+    identities = [_source_ids(c) for c in cases]
+    expired = get_reply_store().expired_mentions({key for keys in identities for key in keys})
+    return [case for case, keys in zip(cases, identities, strict=True) if expired.isdisjoint(keys)]
+
+
 def _case(raw: Any) -> dict[str, Any]:
     from kazma_core.x_api.shadow import _case_context
 
@@ -131,13 +142,59 @@ class DatasetStore:
         """)
         return conn
 
+    def expire_linked_cases(self) -> int:
+        """Retry derived cleanup even if the operator has since disabled new expiry."""
+        from kazma_core.config_store import get_config_store
+        from kazma_core.x_api.ownership import x_config_key
+        from kazma_core.x_api.reply_store import get_reply_store
+
+        if not get_reply_store().expired_mentions():
+            return 0
+        tenant = x_tenant_id()
+        settings = get_config_store()
+        key = x_config_key("connectors.x.reply.qualification")
+        report = settings.get(key)
+        if isinstance(report, dict) and isinstance(report.get("cases"), list):
+            cases = report["cases"]
+            if len(_unexpired(cases)) != len(cases):
+                settings.atomic_update(key, lambda current: {} if current == report else current, category="connectors")
+        if not self.path.is_file():
+            return 0
+        removed = 0
+        with closing(self._connect()) as conn:
+            documents = [row[0] for row in conn.execute("SELECT id FROM x_datasets WHERE tenant=?", (tenant,))]
+            for ident in documents:
+                row = conn.execute("SELECT revision, document FROM x_datasets WHERE tenant=? AND id=?",
+                                   (tenant, ident)).fetchone()
+                if not row:
+                    continue
+                doc = json.loads(row["document"])
+                remaining = _unexpired(doc["cases"])
+                count = len(doc["cases"]) - len(remaining)
+                if not count:
+                    continue
+                doc["cases"] = remaining
+                encoded = _encoded(doc)
+                revision = row["revision"]
+                with conn:
+                    updated = conn.execute("UPDATE x_datasets SET revision=?,document=?,updated_at=? "
+                                           "WHERE tenant=? AND id=? AND revision=?",
+                                           (revision + 1, encoded, time.time(), tenant, ident, revision))
+                    if updated.rowcount != 1:
+                        raise RuntimeError("X collection changed during cleanup. Recheck on the next cycle.")
+                    conn.execute("INSERT INTO x_dataset_events VALUES (?,?,?,?,?,?,?)",
+                                 (tenant, ident, revision + 1, "system", "expiry",
+                                  hashlib.sha256(encoded.encode()).hexdigest(), time.time()))
+                removed += count
+        return removed
+
     def list(self) -> list[dict[str, Any]]:
         with closing(self._connect()) as conn:
             rows = conn.execute("SELECT id,revision,document,updated_at FROM x_datasets WHERE tenant=? ORDER BY updated_at DESC LIMIT 100", (x_tenant_id(),)).fetchall()
         result = []
         for row in rows:
             doc = json.loads(row["document"])
-            cases = [c for c in doc["cases"] if not c.get("archived")]
+            cases = [c for c in _unexpired(doc["cases"]) if not c.get("archived")]
             result.append({"id": row["id"], "revision": row["revision"], "name": doc["name"],
                            "purpose": doc["purpose"], "cases": len(cases),
                            "reviewed": sum(c.get("human_reviewed") is True for c in cases),
@@ -158,7 +215,7 @@ class DatasetStore:
             doc = json.loads(records[key]["document"])
             if doc["purpose"] != "tuning" or not doc.get("fingerprint"):
                 raise ValueError("Compare two recorded tuning runs.")
-            active = {c["id"]: c for c in doc["cases"] if not c.get("archived")}
+            active = {c["id"]: c for c in _unexpired(doc["cases"]) if not c.get("archived")}
             if not active or any(not c.get("actual") for c in active.values()):
                 raise ValueError("Every active tuning case needs a recorded outcome.")
             runs.append(active)
@@ -191,12 +248,15 @@ class DatasetStore:
             row = conn.execute("SELECT revision,document FROM x_datasets WHERE tenant=? AND id=?", (x_tenant_id(), ident)).fetchone()
         if not row:
             raise KeyError("Dataset not found.")
-        return {**json.loads(row["document"]), "id": ident, "revision": row["revision"]}
+        doc = json.loads(row["document"])
+        return {**doc, "cases": _unexpired(doc["cases"]), "id": ident, "revision": row["revision"]}
 
     def _write(self, ident: str, doc: dict[str, Any], *, revision: int, actor: str, action: str) -> dict[str, Any]:
         encoded = _encoded(doc)
         if len(doc["cases"]) > 1000 or len(encoded.encode()) > 2_000_000:
             raise ValueError("Dataset limit: 1,000 cases and 2 MB. Split larger collections.")
+        if len(_unexpired(doc["cases"])) != len(doc["cases"]):
+            raise ValueError("An X conversation expired. Remove it before importing or saving.")
         tenant = x_tenant_id()
         conn = self._connect()
         try:
@@ -314,6 +374,8 @@ class DatasetStore:
 
     def require_independent(self, cases: list[dict[str, Any]]) -> None:
         """Recheck on export, installation and every later qualification decision."""
+        if len(_unexpired(cases)) != len(cases):
+            raise ValueError("A release conversation expired. Review a new independent evaluation.")
         seen: set[str] = set()
         for case in cases:
             keys = _source_ids(case)

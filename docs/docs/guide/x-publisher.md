@@ -438,7 +438,10 @@ first. The period starts at last update or archive, whichever was later.
 Posted and skipped conversations qualify, as do archived failed or pending
 drafts. Open escalations, active work and uncertain outcomes stay available
 for review. Expiry removes the local conversation, draft, review snapshots
-and reply notices. Identifiers remain for duplicate prevention. Restore over
+and reply notices. Linked evaluation cases disappear from reads, comparisons
+and exports. The hourly cycle removes their stored copies and withdraws
+affected release reports. Tuning exclusions and identifiers remain for
+duplicate prevention. Restore over
 this installation reapplies expiry. Published posts, the separate API audit,
 exported files and existing backup archives have separate lifetimes.
 
@@ -446,7 +449,8 @@ exported files and existing backup archives have separate lifetimes.
 30 أو 90 أو 180 أو 365 يومًا من آخر تحديث أو أرشفة، مع تأكيد مستقل.
 الخيار متوقّف افتراضيًا ويسري على جميع حسابات إكس في المساحة. تعالج
 الدورة حتى 500 سجل في الساعة. تبقى الحالات المفتوحة والنتائج غير المؤكدة
-ومعرّفات منع التكرار وطلبات إيقاف الردود. لا تُحذف المنشورات على إكس
+ومعرّفات منع التكرار وطلبات إيقاف الردود. تُحجب حالات التقييم المرتبطة
+وتحذف الدورة نسخها وتسحب تقارير التأهيل المتأثرة. لا تُحذف المنشورات على إكس
 أو سجلات واجهة البرمجة المستقلة أو الملفات المصدّرة أو النسخ الاحتياطية السابقة.
 
 When restoring a universal backup or importing a migration bundle over

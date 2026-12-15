@@ -83,9 +83,12 @@ An unchecked item here needs implementation or verification.
   authorship, Space and account continuity. Preserve missing counts.
 - [x] Measure explicit human ratings for factual support, language and tone
   on held-out candidates. Show coverage separately from engagement and approvals.
-- [ ] Enforce bounded retention, deletion and Space isolation for permitted
-  audience history, feedback, derived records and backups. Exercise fault
-  injection with isolated X and model transports.
+- [x] Enforce opt-in Space retention for closed conversation content,
+  feedback, notices and linked evaluation cases. Keep later expiry and
+  opt-outs across restore over this installation. Exercise fault injection
+  with isolated X and model transports.
+- [ ] Verify external backup expiry, independent audit retention and
+  recovery without the original installation against the operator's policy.
 
 ### 6. Controlled autonomy
 
@@ -122,10 +125,12 @@ from these local results.
 - Daily delivery is off by default. It uses only counts in the owner's space
   and a 15-minute local delivery window. An ambiguous result ends that day's
   attempt. No message was sent to a real channel during verification.
-- Archive keeps the deduplication record and local history. It hides records
-  from Inbox, history queries and visible editorial metrics. It cannot erase
-  backups. Before introducing irreversible pruning, define separate lifetimes
-  for content, evidence, review records, opt-outs and reconciliation receipts.
+- Archive hides local history. An optional, separately confirmed Space
+  setting expires closed conversations after 30, 90, 180 or 365 days.
+  Deduplication, suppression keys and uncertain sends remain protected.
+  Older backup files, exported reports, published content and the separate
+  API audit are outside this deletion. Restoring over an existing installation
+  reapplies the later protections available there.
 - The media receipt tests exercise isolated fake transfers, known expiry,
   missing lifetime, credentials, Space changes, cancellation and response loss.
   A successful upload proves only that transfer. The browser accepts JPEG and

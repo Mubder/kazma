@@ -246,6 +246,9 @@ class XReplyStore:
                 )
                 conn.commit()
                 self._migrate_tenant_uniqueness(conn)
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_x_expired ON x_replies(tenant_id,summon_id) "
+                             "WHERE retired_at IS NOT NULL")
+                conn.commit()
             finally:
                 if conn.in_transaction:
                     conn.rollback()
@@ -608,6 +611,23 @@ class XReplyStore:
                 if conn.in_transaction:
                     conn.rollback()
                 conn.close()
+
+    def expired_mentions(self, keys: set[str] | None = None) -> set[str]:
+        """A bounded lookup of expired source identities in the current Space."""
+        from contextlib import closing
+
+        tenant = x_tenant_id()
+        sql = "SELECT summon_id FROM x_replies WHERE tenant_id=? AND retired_at IS NOT NULL"
+        with closing(self._connect()) as conn:
+            if keys is None:
+                return {row[0] for row in conn.execute(sql + " LIMIT 1", (tenant,))}
+            items = list(keys)
+            found = set()
+            for offset in range(0, len(items), 400):
+                batch = items[offset:offset + 400]
+                marks = ",".join("?" for _ in batch)
+                found.update(row[0] for row in conn.execute(sql + f" AND summon_id IN ({marks})", (tenant, *batch)))
+            return found
 
     def history_tenants(self) -> list[str]:
         from contextlib import closing

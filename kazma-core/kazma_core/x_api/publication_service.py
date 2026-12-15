@@ -1076,6 +1076,7 @@ async def _work_scope(tenant: str, booker: str = "", *, tool: str = "") -> Any:
 async def _retain_reply_history() -> None:
     """Run independently of the scheduling switch, in each Space's own scope."""
     global _last_history_pass
+    from kazma_core.x_api.datasets import DatasetStore
     from kazma_core.x_api.reply_store import get_reply_store
 
     now = time.time()
@@ -1095,6 +1096,9 @@ async def _retain_reply_history() -> None:
                     removed = await asyncio.to_thread(replies.expire_history, now=now)
                     if removed:
                         logger.info("Expired %d closed X conversations", removed)
+                    linked = await asyncio.to_thread(lambda: DatasetStore().expire_linked_cases())
+                    if linked:
+                        logger.info("Expired %d linked X evaluation cases", linked)
         except Exception:
             logger.warning("Could not expire X history in a Space", exc_info=True)
 

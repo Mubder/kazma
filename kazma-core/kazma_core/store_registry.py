@@ -357,7 +357,7 @@ RETENTION: dict[str, str] = {
     "x_posts.db": "kept: the duplicate and daily-cap checks read every post published",
     "x_scheduled.db": "kept: every scheduled post and its outcome (the daily and monthly caps count them)",
     "x_replies.db": "closed reply content, history and notices by opt-in Space period on the X cycle. Keep deduplication, unresolved outcomes and suppression keys",
-    "x_datasets.db": "kept: the operator's annotation collections",
+    "x_datasets.db": "operator collections. Linked cases follow reply expiry on the hourly X cycle. Keep tuning exclusions",
     "x_audit.db": "kept: the X API audit log (purge_x_audit removes by age on request)",
     "x_publications.db": "ended operations after 90 days, media receipts at expiry (at most one day), hold receipts by purge_x_audit",
     "hitl_gates.db": "the gate retention sweep: decided gates after 90 days; a live one is kept",
