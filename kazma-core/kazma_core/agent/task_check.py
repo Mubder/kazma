@@ -764,6 +764,42 @@ async def task_check_node(state: SupervisorState) -> dict[str, Any]:
     return {**(await _check_live_task(ledger, state, thread_id, messages, exit_cause)), **seen}
 
 
+async def _settle_plan(ledger: TaskLedger, state: SupervisorState, messages: list[dict[str, Any]],
+                       exit_cause: str) -> dict[str, Any]:
+    """Drain steering and distinguish a successful plan from one with blockers."""
+    # Messages the person added since the supervisor last read the inbox
+    # reach this turn before the task ends: they were kept in a finished
+    # task's inbox, read by nothing, after "Added to the running task"
+    # (2026-12). One that comes after this is told as not read
+    # (graph_respond), and once the task is done none is taken.
+    came = await _steers_that_came(ledger)
+    if came is None:
+        return _gone_meanwhile(ledger)
+    if came:
+        from kazma_core.agent.steer import soft_steer_note
+
+        notes = [{"role": "user", "content": soft_steer_note(text)} for text in came]
+        return _back_to_supervisor([*messages, *notes], task_check_nudge=False, exit_cause="")
+    ledger.spend["running_since"] = 0.0
+    blocked = next((s for s in ledger.steps if s.status == "blocked"), None)
+    if blocked:
+        tools = list(dict.fromkeys(tool for _i, _c, tool in _declined_calls(state)))
+        ledger.task_state = "stopped"
+        ledger.stop_reason = (f"{DECLINED}:{','.join(tools)}" if tools else
+                              _budget_exceeded_reason(ledger) or "blocked")
+        ledger.declare_next(blocked.title)
+    else:
+        ledger.task_state = "done"
+        ledger.stop_reason = ""
+        ledger.complete()
+    if not await _save_ledger(ledger):
+        return _gone_meanwhile(ledger)
+    if not blocked and exit_cause == "claim_check":
+        # Let the supervisor write the final user-facing answer now that all steps are verified done.
+        return _back_to_supervisor(messages, task_check_nudge=False, exit_cause="")
+    return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
+
+
 async def _check_live_task(
     ledger: TaskLedger,
     state: SupervisorState,
@@ -802,31 +838,9 @@ async def _check_live_task(
     # Active time accounting: accumulate only while running; freeze while waiting.
     _accrue_active_time(ledger)
 
-    # Check if all steps are done or blocked.
+    # Drain late steering before deciding whether a settled plan succeeded.
     if ledger.steps and all(s.status in ("done", "blocked") for s in ledger.steps):
-        # Messages the person added since the supervisor last read the inbox
-        # reach this turn before the task ends: they were kept in a finished
-        # task's inbox, read by nothing, after "Added to the running task"
-        # (2026-12). One that comes after this is told as not read
-        # (graph_respond), and once the task is done none is taken.
-        came = await _steers_that_came(ledger)
-        if came is None:
-            return _gone_meanwhile(ledger)
-        if came:
-            from kazma_core.agent.steer import soft_steer_note
-
-            notes = [{"role": "user", "content": soft_steer_note(text)} for text in came]
-            return _back_to_supervisor([*messages, *notes], task_check_nudge=False, exit_cause="")
-        ledger.spend["running_since"] = 0.0
-        ledger.task_state = "done"
-        ledger.stop_reason = ""
-        ledger.complete()
-        if not await _save_ledger(ledger):
-            return _gone_meanwhile(ledger)
-        if exit_cause == "claim_check":
-            # Let the supervisor write the final user-facing answer now that all steps are verified done.
-            return _back_to_supervisor(messages, task_check_nudge=False, exit_cause="")
-        return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
+        return await _settle_plan(ledger, state, messages, exit_cause)
 
     # Immediate claim verification from TOOL_WORKER (task_plan(action='done')):
     # once verified and the next step is promoted to running, return to SUPERVISOR

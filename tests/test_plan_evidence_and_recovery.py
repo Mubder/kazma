@@ -41,3 +41,16 @@ def test_explicit_tool_and_target_survive_serialization():
     assert not claim(ledger, {"name": "file_write", "arguments": {"path": "b.txt"}})
     assert not claim(ledger, {"name": "file_edit", "arguments": {"path": "a.txt"}})
     assert claim(ledger, {"name": "file_write", "arguments": {"path": "a.txt"}})
+
+
+async def test_blocking_every_step_leaves_unfinished_work(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    ledger = plan()
+    ledger.steps[0].status = "blocked"
+    ledger.steps[0].blocked_reason = "Awaiting information"
+    monkeypatch.setattr(task_check, "_steers_that_came", AsyncMock(return_value=[]))
+    monkeypatch.setattr(task_check, "_save_ledger", AsyncMock(return_value=True))
+    await task_check._check_live_task(ledger, {}, ledger.thread_id, [], "model_done")
+    assert ledger.task_state == "stopped" and ledger.status != "done"
+    assert ledger.next_action == ledger.steps[0].title and ledger.stop_reason
