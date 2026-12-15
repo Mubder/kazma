@@ -58,7 +58,7 @@ ASKERS = {"may_change_fact", "_change_refusal", "_belief_change_refusal", "_clea
 #: Where a person reaches memory.
 PERSON_FACING = (_UI, "kazma-gateway/kazma_gateway/", "kazma-core/kazma_core/agent/tool_builtins/")
 #: What closes or changes a fact.
-_CLOSERS = {"invalidate_belief", "end_belief"}
+_CLOSERS = {"invalidate_belief", "end_belief", "forget_fact", "forget_belief_source"}
 _UPDATE_RE = re.compile(r"UPDATE\s+beliefs\s+SET\b", re.IGNORECASE)
 
 #: (file, function) that changes a fact without asking, and why.
@@ -304,3 +304,18 @@ def test_negative_control_the_old_decision_is_a_copy() -> None:
     assert [n for n, f, _d, _e in _functions(tree)
             if {"account_of_entry", "owns_space"} <= {_called(c) for c in ast.walk(f) if isinstance(c, ast.Call)}
             ] == ["_not_theirs_to_decide"]
+
+
+def test_forget_operations_guard_their_own_writes():
+    rules = {"forget_episode": "may_forget_turn", "forget_fact": "may_change_fact",
+             "forget_belief_source": "may_change_fact", "invalidate_belief": "may_change_fact",
+             "forget_mentions": "scan", "scan": "_own_account", "_own_account": "bound_asker"}
+    methods = {name: f for p, tree in _trees()
+               if p in {_M + file for file in ("forget.py", "hygiene.py", "forget_by_text.py")}
+               for name, f, *_ in _functions(tree) if name in rules}
+    for name, rule in rules.items():
+        assert rule in _calls(_own(methods[name])), name
+        bare = ast.parse(f"def {name}(): return delete()").body[0]
+        assert rule not in _calls(_own(bare))
+    for closer in ("forget_fact", "forget_belief_source"):
+        assert unasked_changes(f"def close(): return {closer}(bid)") == ["close"]
