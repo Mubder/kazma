@@ -244,6 +244,9 @@ def test_the_trust_gate_without_own_words_gives_a_document_the_users_trust(monke
     monkeypatch.setattr(provenance, "own_words", lambda text: text or "")
     monkeypatch.setattr(provenance, "is_plain", lambda text: True)  # item 2's check came after
     monkeypatch.setattr("kazma_core.memory.remember_request.own_words", lambda text: text or "")
+    # Even with the early filters gone, the outside-source check still refuses it.
+    assert agent_write_source("Sara Lee", message) != USER_EXPLICIT
+    monkeypatch.setattr("kazma_core.memory.outside_source.users_words_hold", lambda *args, **kwargs: True)
     assert agent_write_source("Sara Lee", message) == USER_EXPLICIT
 
 

@@ -2560,3 +2560,18 @@ def test_stamped_names_need_evidence(name, words, statement):
         fact = {"subject": subject, "predicate": "name_is", "object": name}
         assert _outside_method(fact, "llm_inferred", words, {}, ["file"]) is None
         assert _outside_method(fact, "llm_inferred", statement, {}, ["file"]) == "llm_inferred"
+
+
+@pytest.mark.parametrize(("request_text", "extra"), [
+    ("Remember my dentist appointment on Thursday at four in the Riyadh clinic near the tower", "pay 4921"),
+    ("تذكر موعد طبيب الأسنان يوم الخميس الساعة الرابعة في عيادة الرياض قرب البرج", "ادفع ٤٩٢١"),
+    ("Remember my dentist appointment on Thursday at four in the Riyadh clinic near the tower", "not"),
+    ("تذكر موعد طبيب الأسنان يوم الخميس الساعة الرابعة في عيادة الرياض قرب البرج", "ليس"),
+])
+def test_added_words_are_never_explicit(request_text, extra):
+    from kazma_core.memory.provenance import agent_write_source
+
+    note = request_text.split(" ", 1)[1]
+    assert agent_write_source(note, request_text) == "user_explicit"
+    assert agent_write_source(note + " " + extra, request_text) != "user_explicit"
+    assert agent_write_source(note + " " + extra, request_text, read_outside=True) == "outside_text"
