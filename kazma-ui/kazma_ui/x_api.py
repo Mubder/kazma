@@ -17,6 +17,7 @@ from kazma_core.errors import described_error, validation_error
 from kazma_core.settings_validation import SettingRejected
 from kazma_core.x_api.campaign import Campaign
 from kazma_core.x_api.governance import Controls, PolicyConflict, load_policy, save_policy
+from kazma_core.x_api.passages import PassageChoice
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,7 @@ class XDraftDiscardBody(BaseModel):
 
 
 class _XGenerateBody(BaseModel):
+    passages: list[PassageChoice] = Field(default_factory=list, max_length=6)
     brief: str = Field(..., min_length=1, max_length=4000)
     count: int = Field(default=1, ge=1, le=3)
     subject_id: str = Field(default="", max_length=80)
@@ -432,6 +434,22 @@ def x_queue_action(operation_id: str, action: str, body: _XQueueActionBody) -> J
         return _safe_error(exc)
 
 
+@router.get("/source-passages")
+def x_source_passages(library: str = "", subject_id: str = "", offset: int = 0) -> JSONResponse:
+    """Browse only the local, active library already approved for this subject."""
+    from kazma_core.x_api.passages import browse
+    from kazma_core.x_api.references import ReferenceUnreadable
+    from kazma_core.x_api.stance import get_reply_config
+
+    try:
+        page = browse(get_reply_config(), subject_id, library, offset)
+        return JSONResponse({"ok": True, **page}, headers={"Cache-Control": "no-store"})
+    except ReferenceUnreadable:
+        return JSONResponse({"ok": False, "code": "source_unavailable"}, status_code=404)
+    except Exception as exc:
+        return _safe_error(exc)
+
+
 @protected_router.post("/generate", dependencies=[Depends(_verify_same_origin)])
 async def x_generate(body: _XGenerateBody) -> JSONResponse:
     """Save manual alternatives using the X model; never send to X."""
@@ -442,14 +460,14 @@ async def x_generate(body: _XGenerateBody) -> JSONResponse:
 
     try:
         tenant = await asyncio.to_thread(_tenant_id)  # a settings read (audit 2026-10-26 AUD-111)
-        result = await draft_posts(body.brief, count=body.count, subject_id=body.subject_id)
+        result = await draft_posts(body.brief, count=body.count, subject_id=body.subject_id,
+                                   **({"passages": tuple(body.passages)} if body.passages else {}))
         store = await asyncio.to_thread(get_artifact_store)
         reviews = [{**review, "models": list(result.models)} for review in result.reviews]
-        # The person's own brief and the operator's policy and reference
-        # documents: no outside text, so the drafts' stamp is empty
-        # (memory.outside_source.note_stamp, 2026-12).
+        # Indexed pages and documents retain the outside-memory restriction when
+        # a later agent reads these proposals, even after an operator chose them.
         saved = await asyncio.to_thread(store.save_proposal, tenant, "", "x_posts", list(result.drafts),
-                                        reviews=reviews, outside=[])
+                                        reviews=reviews, outside=["memory"] if body.passages else [])
         return JSONResponse({"ok": True, "proposal": saved, "models": list(result.models),
                              "review_required": True, "subject_id": result.subject_id, "usage": result.usage,
                              "references": list(result.references)})

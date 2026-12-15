@@ -161,11 +161,13 @@ def proposal_sources(ref: str, text: str) -> dict[str, Any] | None:
     if item.get("used_via") == "discarded" or item["text"].strip() != text:
         raise ReferenceUnreadable("The reviewed X draft changed or was discarded.")
     review = item.get("review") or {}
-    refs = review.get("references")
-    if not refs:
+    refs = review.get("references") or []
+    passages = review.get("passages") or []
+    if not refs and not passages:
         return None
     try:
         return {"manifest": _manifest(refs), "subject": review.get("subject_id", ""),
+                **({"passages": passages} if passages else {}),
                 "revision": review.get("subject_revision", 0)}
     except (KeyError, TypeError) as exc:
         raise ReferenceUnreadable("The draft lacks a source version. Generate a fresh draft.") from exc
@@ -185,9 +187,15 @@ def source_review_hold(basis: dict[str, Any] | None, *, due_at: float = 0) -> st
         return REASONS["source_policy"]
     try:
         docs = load_references(cfg.drafting_references)
+        if basis.get("passages"):
+            from kazma_core.x_api.passages import PassageChoice, read_passages
+
+            choices = [PassageChoice.model_validate(item) for item in basis["passages"]]
+            read_passages(cfg, basis["subject"], choices, due_at=due_at)
     except (OSError, ValueError, PermissionError):
         return REASONS["source_access"]
-    if not docs or _manifest([doc.summary() for doc in docs]) != basis["manifest"]:
+    if ((not docs and not basis.get("passages"))
+            or _manifest([doc.summary() for doc in docs]) != basis["manifest"]):
         return REASONS["source_changed"]
     age = subject.evidence_max_age_days if subject else 30
     now = time.time()

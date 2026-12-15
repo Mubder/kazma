@@ -43,6 +43,14 @@ function xStudioPage() {
     generateError: '',
     generatedModels: [],
     generatedReferences: [],
+    draftSubject: '',
+    defaultLibrary: '',
+    sourceLibrary: '',
+    sourcePage: null,
+    sourceBusy: false,
+    sourceError: '',
+    sourceSequence: 0,
+    selectedPassages: [],
     qualification: null,
     qualificationBusy: false,
     qualificationError: '',
@@ -370,6 +378,7 @@ function xStudioPage() {
           throw new Error(data.error || this.t('common.request_failed'));
         }
         this.subjectCards = data.subjects;
+        this.defaultLibrary = data.use_knowledge ? data.knowledge_library || '' : '';
         this.subjectsError = '';
       } catch (error) {
         this.subjectsError = String(error.message || error);
@@ -731,13 +740,59 @@ function xStudioPage() {
       finally { this.busy = false; }
     },
 
+    get draftLibraries() {
+      if (!this.draftSubject) return this.defaultLibrary ? [this.defaultLibrary] : [];
+      const card = this.subjectCards.find(s => s.id === this.draftSubject && s.allow_draft);
+      return card?.libraries || [];
+    },
+
+    async readSourcePage(library, offset = 0) {
+      const seq = ++this.sourceSequence;
+      this.sourceLibrary = library;
+      this.sourcePage = null;
+      this.sourceError = '';
+      this.sourceBusy = false;
+      if (!library || !this.draftLibraries.includes(library)) return;
+      this.sourceBusy = true;
+      try {
+        const params = new URLSearchParams({library, offset, subject_id:this.draftSubject});
+        const response = await fetch('/api/x/source-passages?' + params, {credentials:'same-origin',cache:'no-store'});
+        const data = await response.json();
+        if (seq !== this.sourceSequence || this._destroyed) return;
+        if (!response.ok || !data.ok || !Array.isArray(data.passages)) throw new Error();
+        this.sourcePage = data;
+      } catch (_) {
+        if (seq === this.sourceSequence) this.sourceError = this.t('x_studio.source_error');
+      } finally {
+        if (seq === this.sourceSequence) this.sourceBusy = false;
+      }
+    },
+
+    passagePayload() {
+      return this.selectedPassages.map(({library, chunk, digest, publication_date}) =>
+        ({library, chunk, digest, publication_date: publication_date || ''}));
+    },
+
     async generateDrafts() {
       const brief = (this.draftBrief || '').trim();
       if (!brief || this.generateBusy) return;
       this.generateBusy = true;
       this.generateError = '';
       try {
-        const response = await this._mutating('POST', '/api/x/generate', { brief: brief, count: Number(this.draftCount) || 1 });
+        const request = {brief, count:Number(this.draftCount) || 1, subject_id:this.draftSubject, passages:this.passagePayload()};
+        if (request.passages.length) {
+          if (this.selectedPassages.some(p => !this.draftLibraries.includes(p.library) || (!p.published_at && !p.publication_date))) {
+            throw new Error(this.t('x_studio.source_error'));
+          }
+          const message = [this.t('x_studio.share_passages'), ...this.selectedPassages.map(p =>
+            [p.title, p.library, p.publication_date || this.fmtWhen(p.published_at * 1000)].join(' · '))].join('\n');
+          if (!await window.kazmaConfirm({title:this.t('x_studio.generate'), message, confirmText:this.t('x_studio.generate')})) return;
+          if (this._destroyed || brief !== this.draftBrief.trim() || this.draftSubject !== request.subject_id ||
+              Number(this.draftCount) !== request.count || JSON.stringify(request.passages) !== JSON.stringify(this.passagePayload())) {
+            throw new Error(this.t('x_studio.review_changed'));
+          }
+        }
+        const response = await this._mutating('POST', '/api/x/generate', request);
         const data = await response.json();
         if (!response.ok || !data || data.ok !== true) throw new Error((data && data.error) || this.t('common.request_failed'));
         this.generatedModels = data.models || [];

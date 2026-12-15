@@ -162,7 +162,22 @@ The local window ends at the earlier of X expiry or 24 hours, with a minute
 reserved before sending. Attachments are checked again when a booking fires.
 The transfer audit excludes the file bytes and description.
 
-For a generated post with configured reference files, booking binds the
+In **Studio → Choose supporting passages**, select a subject and one of
+its approved Knowledge libraries. The default voice uses the named default
+library when Knowledge is enabled. Read complete passages from indexed
+documents or saved web pages. Studio never fetches a URL here. Select up to
+six passages of up to 6,000 characters each, in priority order, within the
+40,000-character combined limit including files. For undated sources, enter
+the verified original publication date. If you cannot verify it, leave that
+passage out. Review the list before sending it to the configured models.
+
+في **الاستوديو ← اختيار نصوص داعمة** اختر الموضوع ومكتبة معتمدة واقرأ
+النصوص من المستندات أو صفحات الويب المحفوظة. لا يُفتح أي موقع. أضف حتى
+ستة نصوص حسب الأولوية، وأدخل تاريخ النشر الأصلي بعد التحقق منه إن لم يكن
+مسجّلًا. استبعد النص إذا تعذّر التحقق من تاريخه. راجع القائمة قبل إرسالها
+للنماذج المضبوطة.
+
+For a generated post with selected passages or reference files, booking binds the
 ordered sources and their versions. If a source changes, loses permission
 or ages out before publication, Kazma holds the post. Check the references
 and generate a new draft. The first version of a draft without file hashes

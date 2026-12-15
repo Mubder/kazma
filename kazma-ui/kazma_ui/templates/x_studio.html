@@ -31,6 +31,11 @@
   .xs-campaign-fields .form-input { box-sizing:border-box; width:100%; min-width:0; }
   .xs-campaign-slot { border-top:1px solid var(--card-hairline); padding-block:.65rem; overflow-wrap:anywhere; }
   .xs-reason { font-size: .78rem; color: var(--danger); margin-top: .5rem; }
+  .xs-sources { margin-block:.8rem; padding:.8rem; overflow-wrap:anywhere; }
+  .xs-sources summary { cursor:pointer; font-weight:600; }
+  .xs-sources .form-select { max-width:100%; width:100%; }
+  .xs-source { padding-block:.65rem; border-top:1px solid var(--card-hairline); }
+  .xs-source .passage { white-space:pre-wrap; max-height:12rem; overflow:auto; font-size:.86rem; }
   .xs-row { display: flex; justify-content: space-between; gap: .75rem; padding: .55rem 0; border-top: 1px solid var(--card-hairline); font-size: .82rem; align-items: flex-start; }
   .xs-row:first-of-type { border-top: 0; }
   .xs-body { flex: 1; min-width: 0; }
@@ -298,6 +303,74 @@
       <label for="xs-brief">{{ t('x_studio.draft_brief') }}</label>
       <textarea id="xs-brief" class="form-input" x-model="draftBrief" maxlength="4000" :dir="textDir(draftBrief)"
                 placeholder="{{ t('x_studio.brief_placeholder') }}"></textarea>
+      <details id="xs-sources" class="card-nested xs-sources" @toggle="if ($event.target.open) loadSubjects()">
+        <summary>{{ t('x_studio.choose_passages') }} · <span x-text="selectedPassages.length"></span>/6</summary>
+        <p class="xs-meta">{{ t('x_studio.passages_hint') }}</p>
+        <label for="xs-draft-subject">{{ t('x_studio.draft_subject') }}</label>
+        <select id="xs-draft-subject" class="form-select" x-model="draftSubject" @change="readSourcePage('')"
+                :disabled="generateBusy || !!selectedPassages.length">
+          <option value="">{{ t('x_studio.default_subject') }}</option>
+          <template x-for="subject in subjectCards.filter(s => s.allow_draft)" :key="subject.id">
+            <option :value="subject.id" x-text="subject.target || subject.id" dir="auto"></option>
+          </template>
+        </select>
+        <div x-show="subjectsError" role="alert">
+          <bdi x-text="subjectsError"></bdi>
+          <button type="button" class="btn btn-secondary btn-sm" @click="loadSubjects()">{{ t('common.retry') }}</button>
+        </div>
+        <a class="btn btn-secondary btn-sm" href="/settings?tab=x&amp;setup=sources" x-show="!draftLibraries.length">{{ t('x_studio.approve_library') }}</a>
+        <div x-show="draftLibraries.length">
+          <label for="xs-library">{{ t('x_studio.approved_library') }}</label>
+          <select id="xs-library" class="form-select" :disabled="generateBusy" x-model="sourceLibrary" @change="readSourcePage($event.target.value)">
+            <option value="">{{ t('x_studio.choose_library') }}</option>
+            <template x-for="library in draftLibraries" :key="library">
+              <option :value="library" x-text="library" dir="auto"></option>
+            </template>
+          </select>
+        </div>
+        <div x-show="sourceError" role="alert">
+          <span x-text="sourceError"></span>
+          <button type="button" class="btn btn-secondary btn-sm" @click="readSourcePage(sourceLibrary)">{{ t('common.retry') }}</button>
+        </div>
+        <p role="status" x-show="sourceBusy">{{ t('common.loading') }}</p>
+        <template x-if="sourcePage">
+          <div>
+            <p x-show="!sourcePage.passages.length">{{ t('x_studio.no_passages') }}</p>
+            <template x-for="p in sourcePage.passages" :key="p.digest">
+              <details class="xs-source">
+                <summary>
+                  <span class="xs-meta" x-text="t('x_studio.passage_' + p.kind)"></span>
+                  <bdi translate="no" x-text="p.title"></bdi> · <span x-text="p.position + 1"></span>
+                </summary>
+                <p class="passage" tabindex="0" dir="auto" translate="no" x-text="p.text"></p>
+                <p class="xs-meta" x-show="p.published_at" x-text="p.published_at ? fmtWhen(p.published_at * 1000) : ''"></p>
+                <button class="btn btn-secondary btn-sm" type="button" @click="selectedPassages.push({...p,publication_date:''})"
+                        :disabled="generateBusy || selectedPassages.length >= 6 || selectedPassages.some(item => item.chunk === p.chunk)">{{ t('x_studio.add_passage') }}</button>
+              </details>
+            </template>
+            <div class="xs-actions" x-show="sourcePage.more || sourcePage.offset">
+              <button class="btn btn-secondary btn-sm" type="button" :disabled="!sourcePage.offset"
+                      @click="readSourcePage(sourceLibrary, Math.max(0,sourcePage.offset-sourcePage.page_size))">{{ t('x_dataset.previous') }}</button>
+              <button class="btn btn-secondary btn-sm" type="button" :disabled="!sourcePage.more"
+                      @click="readSourcePage(sourceLibrary,sourcePage.offset+sourcePage.page_size)">{{ t('x_dataset.next') }}</button>
+            </div>
+          </div>
+        </template>
+        <p class="xs-meta" x-show="selectedPassages.length">{{ t('x_studio.passage_order') }}</p>
+        <template x-for="(p,i) in selectedPassages" :key="p.digest">
+          <div class="xs-source">
+            <bdi translate="no" x-text="(i+1) + ' · ' + p.title + ' · ' + p.library"></bdi>
+            <div class="xs-actions">
+              <label x-show="!p.published_at">{{ t('x_studio.passage_date') }}
+                <input type="date" class="form-input" x-model="p.publication_date" :disabled="generateBusy"></label>
+              <button class="btn btn-secondary btn-sm" type="button" :disabled="generateBusy || !i"
+                      @click="selectedPassages.splice(i-1,0,...selectedPassages.splice(i,1))">{{ t('x_studio.higher_priority') }}</button>
+              <button type="button" class="btn btn-secondary btn-sm" @click="selectedPassages.splice(i,1)"
+                      :disabled="generateBusy">{{ t('x_studio.subjects_remove') }}</button>
+            </div>
+          </div>
+        </template>
+      </details>
       <div class="xs-generation-actions">
         <div class="form-group">
           <label for="xs-draft-count">{{ t('x_studio.alternatives') }}</label>

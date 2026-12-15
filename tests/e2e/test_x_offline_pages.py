@@ -91,6 +91,62 @@ def _open(browser, language, width, settings, errors):
     return page
 
 
+def test_source_picker_reviews_the_exact_order_and_sends_only_identifiers():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors)
+            page.locator("#xs-tab-studio").click()
+            page.evaluate("""() => {
+                const original = window.fetch;
+                window.review = [];
+                window.kazmaConfirm = async options => { review.push(options.message); return review.length > 1; };
+                window.fetch = async (url, opts) => {
+                    const answer = data => ({ok:true,json:async () => ({ok:true,...data})});
+                    if (url === '/api/x/reply') return answer({subjects:[
+                        {id:'opening',target:'Harbor الميناء',allow_draft:true,libraries:['hours']}]});
+                    if (url.startsWith('/api/x/source-passages?library=hours')) return answer({
+                        offset:0,more:false,passages:['website','document'].map((kind, i) => ({
+                            kind, library:'hours', chunk:String(i),position:i,digest:String(i).repeat(64),
+                            title:['Page','Guide'][i],text:'Local text '+i,published_at:i ? 1700000000 : null
+                        }))
+                    });
+                    if (url === '/api/x/generate') {
+                        window.generated = JSON.parse(opts.body);
+                        return answer({references:[{name:'Guide'},{name:'Page'}]});
+                    }
+                    return original(url, opts);
+                };
+            }""")
+            page.locator("#xs-brief").fill("Hours ساعات العمل")
+            page.locator("#xs-sources > summary").click()
+            page.locator("#xs-draft-subject").select_option("opening")
+            page.locator("#xs-library").select_option("hours")
+            for index in range(2):
+                item = page.locator("#xs-sources details").nth(index)
+                item.locator("summary").click()
+                assert item.locator(".passage").text_content() == f"Local text {index}"
+                item.get_by_role("button").click()
+            page.locator('#xs-sources input[type="date"]:visible').fill("2030-01-01")
+            page.get_by_role("button", name=t("x_studio.higher_priority", language), exact=True).last.click()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            generate = page.locator(".xs-generation-actions button")
+            generate.click()
+            page.wait_for_function("window.review.length === 1")
+            assert not page.evaluate("window.generated")
+            generate.click()
+            page.wait_for_function("!!window.generated")
+            payload = page.evaluate("generated")
+            assert payload["subject_id"] == "opening"
+            assert [p["chunk"] for p in payload["passages"]] == ["1", "0"]
+            assert payload["passages"][1]["publication_date"] == "2030-01-01"
+            assert "Local text" not in str(payload)
+            assert not errors and not page.evaluate("writes")
+            page.context.close()
+
+
 def test_compare_tuning_runs_without_a_model_or_installation():
     with sync_playwright() as playwright, playwright.chromium.launch(
         headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]

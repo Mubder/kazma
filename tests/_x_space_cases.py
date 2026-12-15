@@ -374,6 +374,7 @@ def _not_found(w: World, answer: Any) -> None:
 
 _route("GET /api/x/status", check=_shows_mine)
 _route("GET /api/x/briefing")
+_route("GET /api/x/source-passages", check=_not_found)
 _route("GET /api/x/composer", check=_shows_mine)
 _route("GET /api/x/drafts", check=_shows_mine)
 _route("GET /api/x/queue", check=_shows_mine)

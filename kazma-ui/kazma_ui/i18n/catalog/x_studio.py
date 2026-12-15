@@ -3,6 +3,22 @@
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "x_studio.choose_passages": {"en": "Choose supporting passages", "ar": "اختيار نصوص داعمة"},
+    "x_studio.passages_hint": {"en": "Choose a subject, open a passage and read it before adding it. Only active documents and saved web pages from approved libraries appear here.", "ar": "اختر موضوعًا وافتح النص واقرأه قبل إضافته. تظهر هنا المستندات النشطة وصفحات الويب المحفوظة في المكتبات المعتمدة فقط."},
+    "x_studio.draft_subject": {"en": "Draft subject", "ar": "موضوع المسودة"},
+    "x_studio.default_subject": {"en": "Default voice", "ar": "الأسلوب الافتراضي"},
+    "x_studio.approve_library": {"en": "Choose libraries in Settings", "ar": "اختيار المكتبات في الإعدادات"},
+    "x_studio.approved_library": {"en": "Approved library", "ar": "المكتبة المعتمدة"},
+    "x_studio.choose_library": {"en": "Select a library", "ar": "اختر مكتبة"},
+    "x_studio.source_error": {"en": "Check access, the original publication date and the current passage. Select it again if it changed.", "ar": "تحقق من الصلاحية وتاريخ النشر الأصلي والنص الحالي. أعد اختياره إذا تغيّر."},
+    "x_studio.no_passages": {"en": "No eligible passages on this page. Only complete passages of up to 6,000 characters are shown.", "ar": "لا توجد نصوص مؤهلة في هذه الصفحة. تظهر فقط النصوص الكاملة التي لا تتجاوز ٦٠٠٠ حرف."},
+    "x_studio.passage_website": {"en": "Saved web page", "ar": "صفحة ويب محفوظة"},
+    "x_studio.passage_document": {"en": "Document", "ar": "مستند"},
+    "x_studio.add_passage": {"en": "Add passage", "ar": "إضافة النص"},
+    "x_studio.passage_order": {"en": "Highest priority first. If the date is missing, enter the verified original publication date. Remove all selections to switch subjects.", "ar": "الأعلى أولوية أولًا. عند غياب التاريخ أدخل تاريخ النشر الأصلي بعد التحقق منه. أزل جميع الاختيارات لتغيير الموضوع."},
+    "x_studio.passage_date": {"en": "Original publication date", "ar": "تاريخ النشر الأصلي"},
+    "x_studio.higher_priority": {"en": "Move up", "ar": "رفع الأولوية"},
+    "x_studio.share_passages": {"en": "Send the selected passages and brief to the configured X drafting and verification models? This saves drafts only.", "ar": "إرسال النصوص المختارة والفكرة إلى نماذج الصياغة والتحقق المضبوطة لإكس؟ سيتم حفظ مسودات فقط."},
     "x_studio.issues": {"en": "Why reviewers declined drafts", "ar": "أسباب رفض المسودات"},
     "x_studio.issue_optional": {"en": "Decline reason (optional)", "ar": "سبب الرفض (اختياري)"},
     "x_studio.issue_hint": {"en": "Only reasons selected when declining count here. Review settings yourself before adopting a change.", "ar": "تشمل الأعداد الأسباب التي اختارها المراجع عند الرفض فقط. راجع الإعدادات بنفسك قبل اعتماد أي تغيير."},
