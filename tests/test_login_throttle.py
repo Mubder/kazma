@@ -150,3 +150,22 @@ def test_undeclared_proxy_cannot_use_the_shared_login_window(login, monkeypatch)
                                json={"username": "alice", "password": "right"})
     assert answer.status_code == 403
     assert not login.seen["auth_on_loop"]
+
+
+def test_oidc_rejection_is_quiet(login, caplog):
+    answer = login.client.get("/api/auth/oidc/callback?code=unused&state=missing")
+    assert answer.status_code == 400
+    assert not any(record.exc_info for record in caplog.records)
+
+
+def test_login_limits_hash_workers(login, monkeypatch):
+    from kazma_ui.routes_direct import auth
+
+    class Full:
+        def acquire(self, blocking):
+            assert not blocking
+            return False
+
+    monkeypatch.setattr(auth, "_PASSWORD_SLOTS", Full(), raising=False)
+    assert login.attempt("192.0.2.5", username="alice", password="right") == 429
+    assert not login.seen["auth_on_loop"]
