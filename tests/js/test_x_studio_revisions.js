@@ -16,6 +16,32 @@ const deferred = () => {
 (async () => {
   global.location = { href: "http://localhost/x" };
   global.addEventListener = global.removeEventListener = () => {};
+  const navigation = xStudioPage();
+  global.history = {state: {current: 1}, replaceState(state, _, url) {
+    assert.equal(state.current, 1);
+    global.location.href = url.href;
+  }};
+  global.fetch = async () => response({ok: true, threads: [], items: [], operations: [], entries: []});
+  navigation.selectTab('threads');
+  assert.equal(navigation.activeTab, 'studio');
+  assert.equal(new URL(global.location.href).searchParams.get('tab'), 'threads');
+  navigation.selectTab('agent');
+  assert.equal(navigation.tab, 'datasets');
+  navigation.selectTab('invalid');
+  assert.equal(navigation.tab, 'datasets');
+  assert.equal(navigation.requestedPanel('inbox'), 'conversations');
+  let focus;
+  document.getElementById = name => ({ focus() { focus = name; } });
+  for (const dir of ['rtl', 'ltr']) {
+    document.documentElement.dir = dir;
+    navigation.tabsKeydown({ key: 'End', preventDefault() {} });
+    assert.equal(focus, 'xs-tab-activity');
+    navigation.tabsKeydown({ key: dir === 'rtl' ? 'ArrowRight' : 'ArrowLeft', preventDefault() {} });
+    assert.equal(focus, 'xs-tab-insights');
+    navigation.tabsKeydown({ key: 'Home', preventDefault() {} });
+    assert.equal(focus, 'xs-tab-today');
+  }
+  global.location.href = 'http://localhost/x';
   // A menu jump can destroy the Alpine scope before the first reads settle.
   for (const leave of [true, false]) {
     const studio = xStudioPage(), pendingRead = deferred();

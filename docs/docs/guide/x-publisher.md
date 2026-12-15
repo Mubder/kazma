@@ -74,7 +74,11 @@ Optional env (overrides ConfigStore when set): `X_API_KEY`, `X_API_KEY_SECRET`, 
 
 ## X Studio (`/x`)
 
-X Agent opens **Today** at `/x`. The daily briefing counts the last 24 hours of local activity in this space, outstanding reviews, overdue cases, uncertain sends and upcoming bookings. It groups unanswered questions by subject. It does not fetch X or run a model. **Review inbox** opens pending conversations. The **Studio** tab keeps the composer at `/x?tab=studio`.
+X Agent opens **Today** at `/x`. The daily briefing counts the last 24 hours of local activity in this space, outstanding reviews, overdue cases, uncertain sends and upcoming bookings. It groups unanswered questions by subject. It does not fetch X or run a model. **Review inbox** opens pending conversations.
+
+Use **Studio** for drafts and threads, **Calendar** for scheduled posts, **Agent** for settings and evaluation, **Insights** for health and **Activity** for individual operations. Existing links to `?tab=threads`, `?tab=conversations` and `?tab=datasets` still open the corresponding workspace.
+
+افتح **الوارد** للمراجعة و**الاستوديو** للمسودات والسلاسل و**التقويم** لمتابعة المنشورات المجدولة. تجد إعدادات الوكيل وتقييمه في **الوكيل** وصحة التشغيل في **المؤشرات** وتفاصيل العمليات في **النشاط**.
 
 يفتح وكيل إكس على موجز اليوم. يعرض النشاط المحلي لآخر 24 ساعة والحالات المفتوحة والمنشورات القادمة. تفتح مراجعة الوارد المحادثات المعلّقة، ويحتوي الاستوديو على محرّر المنشورات.
 

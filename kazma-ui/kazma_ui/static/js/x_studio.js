@@ -76,7 +76,8 @@ function xStudioPage() {
     loadStates: {},
 
     tab: 'today',
-    tabs: ['today', 'studio', 'conversations', 'threads', 'datasets'],
+    tabs: ['today', 'conversations', 'studio', 'calendar', 'datasets', 'insights', 'activity'],
+    calendarZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     briefing: null,
     conversations: [],
     conversationsNext: '',
@@ -102,12 +103,24 @@ function xStudioPage() {
 
     t(key) { return (window.t && window.t(key)) || key; },
 
+    get activeTab() { return this.tab === 'threads' ? 'studio' : this.tab; },
+
+    requestedPanel(name) {
+      if (name === 'agent') return 'datasets';
+      if (name === 'inbox') return 'conversations';
+      return name === 'threads' || this.tabs.includes(name) ? name : '';
+    },
+
     selectTab(name) {
-      if (!this.tabs.includes(name)) return;
+      name = this.requestedPanel(name);
+      if (!name) return;
       this.tab = name;
       const url = new URL(window.location.href); url.searchParams.set('tab', name);
-      window.history.replaceState(null, '', url);
-      if (name === 'today') this.loadBriefing();
+      window.history.replaceState(window.history.state, '', url);
+      if (name === 'today' || name === 'insights') this.loadBriefing();
+      if (name === 'insights') this.loadHealth();
+      if (name === 'calendar') this.loadQueue();
+      if (name === 'activity') { this.loadOperations(); this.loadAudit(); }
       if (name === 'threads') this.loadThreads();
       if (name === 'conversations') {
         this.loadConversations();
@@ -117,7 +130,7 @@ function xStudioPage() {
 
     tabsKeydown(event) {
       const names = this.tabs;
-      const index = names.indexOf(this.tab);
+      const index = names.indexOf(this.activeTab);
       const direction = document.documentElement.dir === 'rtl' ? -1 : 1;
       const step = event.key === 'ArrowRight' ? direction : (event.key === 'ArrowLeft' ? -direction : 0);
       const next = event.key === 'Home' ? 0 : (event.key === 'End' ? names.length - 1 : (index + step + names.length) % names.length);
@@ -143,15 +156,13 @@ function xStudioPage() {
     },
 
     openActivity() {
-      this.selectTab('studio');
       this.operationQuery = '';
-      this.loadOperations();
+      this.selectTab('activity');
       this.$nextTick(() => document.getElementById('xs-operation-search')?.focus());
     },
 
     openCalendar() {
-      this.selectTab('studio');
-      this.loadQueue();
+      this.selectTab('calendar');
       this.$nextTick(() => document.getElementById('xs-show-finished')?.focus());
     },
 
@@ -485,9 +496,9 @@ function xStudioPage() {
     },
 
     async init() {
-      const requestedTab = new URL(window.location.href).searchParams.get('tab');
-      if (this.tabs.includes(requestedTab)) this.tab = requestedTab;
-      if (this.tab === 'today') this.loadBriefing();
+      const requestedTab = this.$el?.dataset?.tab ?? new URL(window.location.href).searchParams.get('tab');
+      this.tab = this.requestedPanel(requestedTab) || 'today';
+      if (this.tab === 'today' || this.tab === 'insights') this.loadBriefing();
       this.when = this._defaultWhen();
       this._unloadHandler = (event) => {
         if (this._composerLoaded && this._composerSignature() !== this._composerSaved) {

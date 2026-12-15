@@ -1,5 +1,25 @@
 {% from "components/col_resizer.html" import col_resizer, split_style with context %}
 <div id="xs-panel-datasets" role="tabpanel" aria-labelledby="xs-tab-datasets" x-show="tab === 'datasets'" x-cloak>
+  <div class="card xs-card" style="margin-bottom:1rem;">
+    <h2>{{ t('x_studio.agent') }}</h2>
+    <p>{{ t('x_studio.settings_hint') }}</p>
+    <div class="xs-actions">
+      {% for step in ['model','sources','voice','limits','preview'] %}
+      <a class="btn btn-secondary btn-sm" href="/settings?tab=x&amp;setup={{ step }}">{{ t('settings.xt.setup_' + step) }}</a>
+      {% endfor %}
+    </div>
+  </div>
+  <h2>{{ t('x_studio.testing') }}</h2>
+  <details class="card xs-card" style="margin-bottom:1rem;">
+    <summary>{{ t('x_studio.qualification_title') }}</summary>
+    <p>{{ t('x_studio.qualification_description') }}</p>
+    <p x-show="qualification" x-cloak translate="no" x-text="qualification ? (qualification.qualified ? t('x_studio.qualification_passed') : qualification.reason) : ''"></p>
+    <code x-show="qualification" x-cloak translate="no" x-text="qualification ? qualification.fingerprint : ''" style="overflow-wrap:anywhere;"></code>
+    <label for="xs-qualification">{{ t('x_studio.qualification_upload') }}</label>
+    <input id="xs-qualification" type="file" accept="application/json,.json" @change="uploadQualification($event)" :disabled="qualificationBusy">
+    <p x-show="qualificationError" role="alert" x-cloak translate="no" :dir="textDir(qualificationError)" x-text="qualificationError"></p>
+  </details>
+
   <section x-data="xDatasetPage()" class="xd-workspace" aria-label="{{ t('x_dataset.title') }}">
     <div class="card xs-card">
       <h2>{{ t('x_dataset.title') }}</h2>

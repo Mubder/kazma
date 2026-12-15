@@ -1,0 +1,134 @@
+"""Render the operator panels directly, with Chromium offline and no server."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
+from kazma_ui.i18n import TRANSLATIONS, t
+from playwright.sync_api import sync_playwright
+
+pytestmark = [pytest.mark.e2e, pytest.mark.slow]
+UI = Path(__file__).resolve().parents[2] / "kazma-ui" / "kazma_ui"
+
+
+def _render(language: str, settings: bool) -> str:
+    base = "{% block head %}{% endblock %}{% block content %}{% endblock %}"
+    env = Environment(loader=ChoiceLoader([DictLoader({"base.html": base}),
+                                           FileSystemLoader(UI / "templates")]), autoescape=True)
+    if settings:
+        source = (UI / "templates/settings.html").read_text(encoding="utf-8")
+        section = source[source.index('    <div class="x-controls"'):].split("    {% endif %}", 1)[0]
+        template = env.from_string("""{% from 'components/x_reply_style.html' import style_controls with context %}
+            <div id="settings-root" class="settings-shell" x-data="settingsStub()">""" + section + "</div>")
+    else:
+        template = env.get_template("x_studio.html")
+    body = template.render(t=lambda key: t(key, language), lang=lambda: language,
+                           request=SimpleNamespace(query_params={"setup": "job"}))
+    direction = "rtl" if language == "ar" else "ltr"
+    return f'<html lang="{language}" dir="{direction}"><body>{body}</body></html>'
+
+
+def _open(browser, language, width, settings, errors):
+    context = browser.new_context(offline=True, viewport={"width": width, "height": 870}, service_workers="block")
+    context.route("**/*", lambda route: route.abort())
+    page = context.new_page()
+    page.set_default_timeout(4500)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.set_content(_render(language, settings))
+    page.add_style_tag(content=(UI / "static/css/kazma.css").read_text(encoding="utf-8"))
+    page.evaluate("""catalog => {
+        window.t = key => catalog[key] || key;
+        window.tOr = (key, fallback) => catalog[key] || fallback;
+        window.kazmaCount = key => t(key);
+        window.kazmaConfirm = async () => true;
+        window.KazmaIcons = {get: () => ''};
+        window.showToast = () => {};
+        history.replaceState = () => {};
+        window.writes = [];
+        window.fetch = async (url, options) => {
+            if (url === '/api/x/preview') return {ok:true, json:async () => ({ok:true, chars:0})};
+            if (url === '/api/x/reply/preview') {
+                window.previewRequest = JSON.parse(options.body);
+                return {ok:true, json:async () => ({ok:true, draft:'Harbor · الميناء',weighted_chars:16,max_chars:400})};
+            }
+            if (options?.method && options.method !== 'GET') {
+                window.writes.push(url);
+                throw Error('Unexpected write');
+            }
+            return {ok:true, json: async () => ({
+                ok:true, content:{}, subjects:[], libraries:[{id:'approved',name:'Harbor notes'}], rows:[], threads:[], dataset:[],
+                briefing:{gaps:[],next_due:[]}, caps:{}, items:[], count:0, drafts:[], entries:[], operations:[],
+                loops:{}, publication:{states:{}}, replies:{}, usage:{}, can_post:false,
+                ai:{selection:'global'}, verified_account_id:'123'
+            })};
+        };
+    }""", {key: value[language] for key, value in TRANSLATIONS.items()
+           if key.startswith(("settings.", "x_studio.", "x_dataset.", "common.")) and language in value})
+    scripts = ["settings_core", "settings_integrations"] if settings else ["x_datasets", "x_studio"]
+    for name in ["auth-guard", *scripts]:
+        page.add_script_tag(content=(UI / f"static/js/{name}.js").read_text(encoding="utf-8"))
+    if settings:
+        page.add_script_tag(content="""function settingsStub() {
+            const m = KazmaSettingsMixins;
+            return Object.assign(m.core(), m.integrations(), {tab:'x', init() {
+                this.xStatus.verified_account_id = '123'; this.xSetupIdentity('123');
+            }, _fetch: async url => (await fetch(url)).json()});
+        }""")
+    page.add_script_tag(content=(UI / "static/js/alpine.min.js").read_text(encoding="utf-8"))
+    return page
+
+
+def test_operator_navigation_and_guided_setup_offline():
+    with sync_playwright() as driver, driver.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors)
+            page.locator("#xs-tab-today").wait_for()
+            for tab in ("today", "conversations", "studio", "calendar", "datasets", "insights", "activity"):
+                page.locator("#xs-tab-" + tab).click()
+                page.locator("#xs-panel-" + tab).wait_for()
+                assert not errors
+                assert page.locator('[role="tabpanel"]:visible').count() == 1
+                assert page.locator("#xs-panel-" + tab).is_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (language, tab)
+            page.keyboard.press("Home")
+            assert page.locator("#xs-tab-today").evaluate("el => el === document.activeElement")
+            assert not page.evaluate("window.writes")
+            page.context.close()
+            page = _open(browser, language, width, True, errors)
+            page.locator("#xr-job-support").click()
+            assert not errors
+            page.locator("#x-account-handle").wait_for()
+            for step, target in (("model", "#xr-model-section"), ("sources", "#xr-refs"),
+                                 ("limits", "#xr-day"), ("voice", "#xr-voice-request"),
+                                 ("preview", "#xr-preview-text")):
+                page.locator("#xr-step-" + step).click()
+                assert not errors
+                page.locator(target).wait_for()
+                if step == "sources":
+                    page.get_by_role("button", name=t("settings.xt.add_subject", language), exact=True).click()
+                    assert not errors
+                    assert page.evaluate("Alpine.$data(document.querySelector('#settings-root')).xReply.subjects.length") == 1
+                    page.locator("#xr-target-0").fill("Harbor")
+                    page.get_by_label("Harbor notes").check()
+                if step == "voice":
+                    page.locator(target).fill("رد بالفصحى، اختصر" if language == "ar" else "Reply in formal Arabic, keep it short")
+                    page.get_by_role("button", name=t("settings.xt.voice_review", language), exact=True).click()
+                    assert page.locator("#xr-style-global-dialect").input_value() == "الفصحى"
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (language, step)
+            page.locator("#xr-preview-text").fill("When does Harbor open? متى يفتح الميناء؟")
+            page.get_by_role("button", name=t("settings.xt.draft_reply", language), exact=True).click()
+            page.get_by_text("Harbor · الميناء", exact=True).wait_for()
+            page.get_by_text("16/400", exact=True).wait_for()
+            assert page.evaluate("window.previewRequest.subject.libraries") == ["approved"]
+            assert page.evaluate("window.previewRequest.reply_style.length") == "short"
+            elapsed = page.evaluate("Alpine.$data(document.querySelector('#settings-root')).xSetupSeconds")
+            assert elapsed is not None and 0 <= elapsed <= 300
+            assert not page.evaluate("window.writes")
+            assert not errors
+            page.context.close()

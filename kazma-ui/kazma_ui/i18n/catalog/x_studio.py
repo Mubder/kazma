@@ -3,6 +3,16 @@
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "x_studio.calendar": {"en": "Calendar", "ar": "التقويم"},
+    "x_studio.agent": {"en": "Agent", "ar": "الوكيل"},
+    "x_studio.insights": {"en": "Insights", "ar": "المؤشرات"},
+    "x_studio.activity_tab": {"en": "Activity", "ar": "النشاط"},
+    "x_studio.settings_tab": {"en": "Settings", "ar": "الإعدادات"},
+    "x_studio.single": {"en": "Single post", "ar": "منشور واحد"},
+    "x_studio.testing": {"en": "Test your agent", "ar": "اختبر وكيلك"},
+    "x_studio.settings_hint": {"en": "Connect X, choose subjects and preview the voice before enabling replies.", "ar": "اربط إكس وحدّد المواضيع وعاين أسلوب الكتابة قبل تفعيل الردود."},
+    "x_studio.calendar_scope": {"en": "The week shows the loaded bookings in your device’s time zone.", "ar": "يعرض الأسبوع الحجوزات المحمّلة بتوقيت جهازك."},
+    "x_studio.receipt_status": {"en": "Publication results", "ar": "نتائج النشر"},
     "x_studio.filter_side": {"en": "Position", "ar": "الموقف"},
     "x_studio.all_sides": {"en": "All positions", "ar": "كل المواقف"},
     "x_studio.filter_mood": {"en": "Tone", "ar": "النبرة"},
@@ -463,8 +473,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "When",
     },
     "x_studio.tab_conversations": {
-        "ar": "المحادثات",
-        "en": "Conversations",
+        "ar": "الوارد",
+        "en": "Inbox",
     },
     "x_studio.writes_only": {
         "ar": "الكتابات فقط",
