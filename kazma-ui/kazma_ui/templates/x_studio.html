@@ -196,6 +196,12 @@
           <p class="xs-meta">{{ t('x_studio.daily_hint') }}</p>
           <button type="button" class="btn btn-secondary btn-sm" x-show="controls.daily_at" @click="controls.daily_at = ''">{{ t('x_studio.stop_daily') }}</button>
         </div>
+        <label for="xs-history-days">{{ t('x_studio.history_days') }}</label>
+        <select class="form-input" id="xs-history-days" x-model.number="controls.history_days">
+          <option value="0">{{ t('x_studio.history_keep') }}</option>
+          {% for period in [30,90,180,365] %}<option value="{{ period }}">{{ period }}</option>{% endfor %}
+        </select>
+        <p class="xs-meta">{{ t('x_studio.history_notice') }}</p>
         <fieldset x-show="subjectCards.length || savedSubjectPauses.length || subjectsError" x-cloak>
           <legend>{{ t('x_studio.subject_pauses') }}</legend>
           <p role="alert" x-show="subjectsError" x-text="subjectsError"></p>

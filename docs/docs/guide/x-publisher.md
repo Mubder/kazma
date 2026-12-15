@@ -430,6 +430,25 @@ and create a new thread. The review history retains actors and revisions.
 
 ## Operations and recovery
 
+**Publishing controls → Delete closed conversation content** is off by
+default. An administrator can choose 30, 90, 180 or 365 days and confirm
+permanent cleanup separately. It covers all X accounts in this Space.
+The hourly X cycle processes up to 500 eligible records per Space, oldest
+first. The period starts at last update or archive, whichever was later.
+Posted and skipped conversations qualify, as do archived failed or pending
+drafts. Open escalations, active work and uncertain outcomes stay available
+for review. Expiry removes the local conversation, draft, review snapshots
+and reply notices. Identifiers remain for duplicate prevention. Restore over
+this installation reapplies expiry. Published posts, the separate API audit,
+exported files and existing backup archives have separate lifetimes.
+
+في **ضوابط النشر** يستطيع المسؤول اختيار حذف محتوى المحادثات المغلقة بعد
+30 أو 90 أو 180 أو 365 يومًا من آخر تحديث أو أرشفة، مع تأكيد مستقل.
+الخيار متوقّف افتراضيًا ويسري على جميع حسابات إكس في المساحة. تعالج
+الدورة حتى 500 سجل في الساعة. تبقى الحالات المفتوحة والنتائج غير المؤكدة
+ومعرّفات منع التكرار وطلبات إيقاف الردود. لا تُحذف المنشورات على إكس
+أو سجلات واجهة البرمجة المستقلة أو الملفات المصدّرة أو النسخ الاحتياطية السابقة.
+
 When restoring a universal backup or importing a migration bundle over
 an existing installation, Kazma carries later local X opt-outs into the
 restored data. Suppression keys stay in their original Space. A backup on

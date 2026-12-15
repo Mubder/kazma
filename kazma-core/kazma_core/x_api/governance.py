@@ -24,6 +24,7 @@ class Controls(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, allow_inf_nan=False)
     pause_all: bool = False
+    history_days: int = Field(default=0, strict=True)
     pause_auto: bool = False
     paused_subjects: list[str] = Field(default_factory=list, max_length=256)
     statement: str = Field(default="", max_length=1000)
@@ -40,6 +41,8 @@ class Controls(BaseModel):
 
     @model_validator(mode="after")
     def valid_windows(self) -> Controls:
+        if self.history_days not in (0, 30, 90, 180, 365):
+            raise ValueError("Choose an available X history period.")
         if bool(self.daily_at) != bool(self.daily_account):
             raise ValueError("Briefings require a time and verified account.")
         if bool(self.statement) != bool(self.statement_account) or self.statement != self.statement.strip():
@@ -87,7 +90,7 @@ def load_policy() -> Policy:
 
 
 def save_policy(controls: Controls, *, expected_revision: int, permission_account: str | None = None,
-                disclosure_confirmed: bool = False) -> Policy:
+                disclosure_confirmed: bool = False, confirm_history_days: int | None = None) -> Policy:
     """Never release old queue entries merely because an emergency ended."""
     from kazma_core.config_store import get_config_store
     from kazma_core.x_api.config import get_x_config
@@ -106,6 +109,8 @@ def save_policy(controls: Controls, *, expected_revision: int, permission_accoun
         previous = Policy() if raw is None else Policy.model_validate(raw)
         if previous.revision != expected_revision:
             raise PolicyConflict("X controls changed. Refresh before saving.")
+        if previous.history_days != controls.history_days and confirm_history_days != controls.history_days:
+            raise PolicyConflict("Review the Space history period before changing it.")
         if (controls.daily_at and (controls.daily_at, controls.daily_account, controls.zone)
                 != (previous.daily_at, previous.daily_account, previous.zone)
                 and controls.daily_account != verified):

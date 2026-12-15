@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "x_studio.history_days": {"en": "Delete closed conversation content after this many days", "ar": "حذف محتوى المحادثات المغلقة بعد هذا العدد من الأيام"},
+    "x_studio.history_keep": {"en": "Keep until I change this setting", "ar": "الاحتفاظ حتى أغيّر هذا الإعداد"},
+    "x_studio.history_notice": {"en": "Applies to all X accounts in this Space. Permanently removes old reply text, feedback and notices. Keeps open work, uncertain sends, duplicate protection and opt-outs. Separate audit logs, published posts and external copies have their own lifetimes.", "ar": "يسري على جميع حسابات إكس في هذه المساحة. يحذف نصوص الردود والملاحظات والإشعارات القديمة نهائيًا. تبقى الأعمال المفتوحة والإرسالات غير المؤكدة ومنع التكرار وطلبات إيقاف الردود. لسجل التدقيق والمنشورات والنسخ الخارجية مدد مستقلة."},
+    "x_studio.history_confirm": {"en": "Confirm permanent cleanup for this Space", "ar": "تأكيد الحذف النهائي لهذه المساحة"},
     "x_studio.post_counts": {"en": "Public post counts", "ar": "الأرقام العامة للمنشورات"},
     "x_studio.counts_hint": {"en": "One budgeted X read for up to ten recent posts and replies published here. Only counts returned for the verified author appear. Missing counts are unknown. These numbers measure engagement, not accuracy.", "ar": "طلب واحد من ميزانية قراءة إكس لآخر عشرة منشورات وردود نُشرت هنا بحد أقصى. تظهر أرقام الكاتب الموثّق فقط. القيم المفقودة غير معروفة. تقيس هذه الأرقام التفاعل ولا تقيس الدقة."},
     "x_studio.counts_fetch": {"en": "Read counts from X", "ar": "قراءة الأرقام من إكس"},

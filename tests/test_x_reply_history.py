@@ -14,6 +14,82 @@ def claim(store, **kwargs):
     return store.claim(summon_id="123", parent_id="456", target_handle="target", summoner="owner", **kwargs)
 
 
+def test_expiry_requires_specific_review_then_erases_closed_copies_across_restore(tmp_path):
+    import time
+    from contextlib import closing
+
+    from kazma_core.backup.newer_kept import keep_newer
+    from kazma_core.x_api import governance as gov
+
+    current, older = tmp_path / "current.db", tmp_path / "prior.db"
+    store = XReplyStore(current)
+    restored = XReplyStore(older)
+    later = time.time() + 31 * 86400
+    for target in (store, restored):
+        with tenant_scope("history-one"):
+            assert claim(target, parent_text="Private question", summon_text="Private mention")
+            target.mark_awaiting("123", draft="Private answer", subject_id="topic", decision={"info": "Private"})
+            row = target.get("123")
+            assert target.deny_awaiting("123", expected_revision=row.revision, expected_updated_at=row.updated_at,
+                                       issue="tone", actor="person")
+            target.suppress("a" * 64)
+        with tenant_scope("history-two"):
+            assert claim(target, parent_text="Keep here")
+            target.mark_skipped("123", "Unrelated")
+    with tenant_scope("history-one"):
+        assert store.expire_history(now=later) == 0
+        with pytest.raises(gov.PolicyConflict):
+            gov.save_policy(gov.Controls(history_days=30), expected_revision=0, confirm_history_days=90)
+        gov.save_policy(gov.Controls(history_days=30), expected_revision=0, confirm_history_days=30)
+        assert not store.expire_history(now=time.time() + 29 * 86400)
+        assert store.expire_history(now=later) == 1
+        assert store.expire_history(now=later) == 0
+        assert keep_newer("x_replies.db", older, current) == 1
+        assert keep_newer("x_replies.db", older, current) == 0
+    for target in (store, restored):
+        with tenant_scope("history-one"):
+            assert not claim(target) and not target.release("123")
+            assert target.is_suppressed("a" * 64)
+            target.mark_posted("123", tweet_id="111", draft="Private late writer")
+            assert target.get("123") is None
+            with closing(target._connect()) as conn:
+                row = conn.execute("SELECT * FROM x_replies WHERE tenant_id='history-one'").fetchone()
+                assert "Private" not in str(dict(row)) and not row["target_handle"] and not row["summoner"]
+                assert not conn.execute("SELECT 1 FROM x_reply_history WHERE tenant_id='history-one'").fetchone()
+                assert not conn.execute("SELECT 1 FROM x_notification_outbox WHERE tenant_id='history-one'").fetchone()
+        with tenant_scope("history-two"):
+            assert target.get("123").parent_text == "Keep here"
+
+
+async def test_hourly_cleanup_protects_unresolved_outcomes_and_other_spaces(tmp_path, monkeypatch):
+    import time
+    from contextlib import closing
+
+    from kazma_core.x_api import governance, publication_service, reply_store
+
+    store = XReplyStore(tmp_path / "replies.db")
+    monkeypatch.setattr(reply_store, "get_reply_store", lambda: store)
+    monkeypatch.setattr(publication_service, "_last_history_pass", 0)
+    with tenant_scope("history-active"):
+        governance.save_policy(governance.Controls(history_days=90), expected_revision=0, confirm_history_days=90)
+        for ident in ("open", "sending", "unknown", "posted", "pending"):
+            assert store.claim(summon_id=ident, parent_id="1", summoner="user", target_handle="account")
+        store.mark_awaiting("open", draft="", subject_id="")
+        store.mark_awaiting("pending", draft="Review", subject_id="")
+        store.mark_sending("sending", draft="Sending", subject_id="")
+        store.mark_publish_failure("unknown", "lost response", outcome="unknown")
+        store.mark_posted("posted", draft="Old", tweet_id="123")
+        with closing(store._connect()) as conn, conn:
+            conn.execute("UPDATE x_replies SET updated_at=?", (time.time() - 91 * 86400,))
+            conn.execute("UPDATE x_replies SET status='skipped',decision_json=? WHERE summon_id='open'",
+                         ('{"escalation":{"state":"assigned"}}',))
+        await publication_service._retain_reply_history()
+        assert store.get("posted") is None
+        assert all(store.get(ident) for ident in ("open", "sending", "unknown", "pending"))
+        monkeypatch.setattr(store, "history_tenants", lambda: pytest.fail("second pass within one hour"))
+        await publication_service._retain_reply_history()
+
+
 def test_same_public_mention_is_independent_per_tenant(tmp_path):
     store = XReplyStore(tmp_path / "replies.db")
     with tenant_scope("one"):

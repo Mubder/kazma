@@ -1076,6 +1076,7 @@ function xStudioPage() {
       this.loadSubjects();
       this.savedSubjectPauses = [...(policy.paused_subjects || [])];
       this.controls = { ...policy,
+        history_days: policy.history_days || 0,
         statement: policy.statement_account === this.status.verified_account_id ? policy.statement || '' : '',
         daily_at: policy.daily_account === this.status.verified_account_id ? policy.daily_at || '' : '',
         paused_subjects: [...(policy.paused_subjects || [])],
@@ -1110,14 +1111,24 @@ function xStudioPage() {
           controls.daily_account = controls.daily_at ? account : '';
           controls.blackout_start = start ? Date.parse(this._scheduleInstant(start)) / 1000 : 0;
           controls.blackout_end = end ? Date.parse(this._scheduleInstant(end)) / 1000 : 0;
+          if (controls.history_days !== (this.status.governance.history_days || 0)) {
+            const days = controls.history_days;
+            if (days && !await window.kazmaConfirm({
+              title:this.t('x_studio.history_confirm'), danger:true,
+              message:[this.t('x_studio.history_days'),String(days),this.t('x_studio.history_notice')].join('\n')
+            })) return;
+            if (this._destroyed || this.controls?.history_days !== days) return;
+            body.confirm_history_days = days;
+          }
           const ok = await window.kazmaConfirm({
             title: this.t('x_studio.controls'), message: [this.t('x_studio.controls_confirm'),
+              this.t('x_studio.history_days') + ' · ' + (controls.history_days || this.t('x_studio.history_keep')),
               this.t('x_studio.' + controls.level), this.t('x_studio.subject_pauses') + ' · ' +
               (controls.paused_subjects.join(', ') || '—'), controls.statement_account, controls.statement,
               controls.daily_at ? [this.t('x_studio.daily_hint'), account, controls.zone, controls.daily_at].join(' · ') : ''].join('\n'),
             confirmText: this.t('x_studio.apply_controls')
           });
-          if (!ok || this._destroyed) return;
+          if (!ok || this._destroyed || this.controls?.history_days !== controls.history_days) return;
         }
         const response = await this._mutating('PUT', '/api/x/governance', body);
         const data = await response.json().catch(() => ({}));

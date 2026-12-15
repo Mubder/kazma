@@ -289,6 +289,7 @@ def x_status() -> JSONResponse:
 
 
 class _ControlUpdate(BaseModel):
+    confirm_history_days: int | None = Field(default=None, strict=True)
     expected_revision: int = Field(ge=0, strict=True)
     controls: Controls
     permission_account: str | None = Field(default=None, pattern=r"^[0-9]{0,20}$")
@@ -299,6 +300,7 @@ class _ControlUpdate(BaseModel):
 def x_governance(body: _ControlUpdate) -> JSONResponse:
     try:
         policy = save_policy(body.controls, expected_revision=body.expected_revision,
+                             confirm_history_days=body.confirm_history_days,
                              permission_account=body.permission_account,
                              disclosure_confirmed=body.disclosure_confirmed)
     except PolicyConflict:

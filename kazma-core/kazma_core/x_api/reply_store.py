@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS x_replies (
     updated_at REAL NOT NULL,
     publish_outcome TEXT NOT NULL DEFAULT '',
     archived_at REAL,
+    retired_at REAL,
     decision_json TEXT NOT NULL DEFAULT '{}',
     attempt_no INTEGER NOT NULL DEFAULT 1,
     revision INTEGER NOT NULL DEFAULT 1,
@@ -237,6 +238,7 @@ class XReplyStore:
                         ('summon_text', "TEXT NOT NULL DEFAULT ''"),
                         ('publish_outcome', "TEXT NOT NULL DEFAULT ''"),
                         ('archived_at', "REAL"),
+                        ('retired_at', "REAL"),
                         ('decision_json', "TEXT NOT NULL DEFAULT '{}'"),
                         ('attempt_no', "INTEGER NOT NULL DEFAULT 1"),
                         ('revision', "INTEGER NOT NULL DEFAULT 1"),
@@ -428,7 +430,8 @@ class XReplyStore:
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 cur = conn.execute(
-                    f"UPDATE x_replies SET {cols}, revision = revision + 1 WHERE summon_id = ? AND tenant_id = ?{condition}",
+                    f"UPDATE x_replies SET {cols}, revision = revision + 1 WHERE summon_id = ? AND tenant_id = ? "
+                    f"AND retired_at IS NULL{condition}",
                     (*fields.values(), str(summon_id), x_tenant_id(), *allowed_statuses),
                 )
                 if cur.rowcount and fields.get("status") == STATUS_AWAITING:
@@ -605,6 +608,50 @@ class XReplyStore:
                 if conn.in_transaction:
                     conn.rollback()
                 conn.close()
+
+    def history_tenants(self) -> list[str]:
+        from contextlib import closing
+
+        with closing(self._connect()) as conn:
+            return [row[0] for row in conn.execute("SELECT DISTINCT tenant_id FROM x_replies WHERE tenant_id<>''")]
+
+    @staticmethod
+    def _retire(conn: sqlite3.Connection, tenant: str, ident: str, at: float) -> None:
+        """Drop reply content and approval copies together. The identity still prevents reprocessing."""
+        conn.execute("DELETE FROM x_reply_history WHERE tenant_id=? AND summon_id=?", (tenant, ident))
+        prefix = "reply:" + ident + ":"
+        conn.execute("DELETE FROM x_notification_outbox WHERE tenant_id=? AND event_key>=? AND event_key<? "
+                     "AND substr(event_key,?,1) GLOB '[0-9]' AND substr(event_key,?) NOT GLOB '*[^0-9]*'",
+                     (tenant, prefix, prefix[:-1] + ";", len(prefix) + 1, len(prefix) + 1))
+        conn.execute("UPDATE x_replies SET parent_text='',summon_text='',target_handle='',summoner='',"
+                     "draft_text='',proposal_id='',reason='',decision_json='{}',parent_id='',subject_id='',"
+                     "retired_at=?,archived_at=COALESCE(archived_at,?),revision=revision+1 "
+                     "WHERE tenant_id=? AND summon_id=?", (at, at, tenant, ident))
+
+    def expire_history(self, *, now: float) -> int:
+        """One bounded pass. Pending approvals and unconfirmed outcomes are always protected."""
+        from contextlib import closing
+
+        from kazma_core.x_api.governance import load_policy
+
+        tenant = x_tenant_id()
+        days = load_policy().history_days
+        if not days:
+            return 0
+        cutoff = now - days * 86400
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute(
+                "SELECT summon_id FROM x_replies WHERE tenant_id=? AND retired_at IS NULL AND updated_at<? "
+                "AND COALESCE(archived_at,updated_at)<? AND publish_outcome IN ('','confirmed','rejected','not_sent') "
+                "AND (status='skipped' OR (status='posted' AND tweet_id<>'') OR "
+                "(status IN ('failed','awaiting_approval') AND archived_at IS NOT NULL)) "
+                "AND CASE WHEN json_valid(decision_json) THEN json_type(decision_json,'$.escalation') IS NULL "
+                "OR json_extract(decision_json,'$.escalation.state')='resolved' ELSE 0 END "
+                "ORDER BY updated_at, id LIMIT 500", (tenant, cutoff, cutoff)).fetchall()
+            for row in rows:
+                self._retire(conn, tenant, row["summon_id"], now)
+            return len(rows)
 
     def forget(self, summon_id: str, *, expected_updated_at: float | None = None, expected_revision: int | None = None) -> bool:
         """Archive locally while preserving the original receipt and deduplication record."""
@@ -933,7 +980,7 @@ _store_lock = threading.Lock()
 
 
 def keep_reply_protections(installed: Path, current: Path) -> int:
-    """Merge opt-outs into a staged restore, without copying conversation text."""
+    """Merge opt-outs and expired identities into a staged restore without copying text."""
     from contextlib import closing
 
     from kazma_core.db.sqlite_session import NotReadableError, connect_read_only
@@ -945,7 +992,10 @@ def keep_reply_protections(installed: Path, current: Path) -> int:
     with closing(source):
         if not source.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='x_reply_opt_outs'").fetchone():
             return 0
-        if not source.execute("SELECT 1 FROM x_reply_opt_outs LIMIT 1").fetchone():
+        columns = {r[1] for r in source.execute("PRAGMA table_info(x_replies)")}
+        expired = "retired_at" in columns and source.execute(
+            "SELECT 1 FROM x_replies WHERE retired_at IS NOT NULL LIMIT 1").fetchone()
+        if not expired and not source.execute("SELECT 1 FROM x_reply_opt_outs LIMIT 1").fetchone():
             return 0
         target = XReplyStore(installed)
         with closing(target._connect()) as conn:
@@ -958,6 +1008,24 @@ def keep_reply_protections(installed: Path, current: Path) -> int:
                     conn.execute("INSERT INTO x_reply_opt_outs(tenant_id,recipient,created_at) VALUES(?,?,?) "
                                  "ON CONFLICT(tenant_id,recipient) DO NOTHING", (tenant, key, created))
                 count = conn.total_changes
+                if expired:
+                    for tenant, ident, at in source.execute(
+                            "SELECT tenant_id, summon_id, retired_at FROM x_replies WHERE retired_at IS NOT NULL"):
+                        previous = conn.execute("SELECT status, retired_at, publish_outcome FROM x_replies "
+                                                "WHERE tenant_id=? AND summon_id=?", (tenant, ident)).fetchone()
+                        if previous and previous["retired_at"] is not None:
+                            continue
+                        if previous and (previous["status"] in (STATUS_UNKNOWN, STATUS_SENDING)
+                                         or previous["publish_outcome"] == "unknown"):
+                            raise ValueError("An expired conversation conflicts with an unresolved X receipt.")
+                        if previous:
+                            conn.execute("UPDATE x_replies SET status='skipped' WHERE tenant_id=? AND summon_id=? "
+                                         "AND status<>'posted'", (tenant, ident))
+                        else:
+                            conn.execute("INSERT INTO x_replies(tenant_id,summon_id,status,created_at,updated_at) "
+                                         "VALUES(?,?,'skipped',?,?)", (tenant, ident, at, at))
+                        target._retire(conn, tenant, ident, at)
+                        count += 1
             if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
                 raise ValueError("Cannot checkpoint the restored X protections.")
             return count

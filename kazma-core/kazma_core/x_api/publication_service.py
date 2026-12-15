@@ -33,6 +33,7 @@ _NOT_SENT_ATTEMPTS = 3
 #: older than this are pruned, at most once an hour (SCH-E13).
 _RETENTION_DAYS = 90
 _last_retention = 0.0
+_last_history_pass = 0.0
 
 
 def _retain() -> dict[str, int]:
@@ -1072,6 +1073,32 @@ async def _work_scope(tenant: str, booker: str = "", *, tool: str = "") -> Any:
     return why
 
 
+async def _retain_reply_history() -> None:
+    """Run independently of the scheduling switch, in each Space's own scope."""
+    global _last_history_pass
+    from kazma_core.x_api.reply_store import get_reply_store
+
+    now = time.time()
+    if now - _last_history_pass < 3600:
+        return
+    _last_history_pass = now
+    try:
+        replies = await asyncio.to_thread(get_reply_store)
+        tenants = await asyncio.to_thread(replies.history_tenants)
+    except Exception:
+        logger.warning("Could not check X reply history retention", exc_info=True)
+        return
+    for tenant in tenants:
+        try:
+            if callable(scope := await _work_scope(tenant)):
+                with scope():
+                    removed = await asyncio.to_thread(replies.expire_history, now=now)
+                    if removed:
+                        logger.info("Expired %d closed X conversations", removed)
+        except Exception:
+            logger.warning("Could not expire X history in a Space", exc_info=True)
+
+
 async def fire_due_operations() -> None:
     from kazma_core.x_api.notifications import drain_notifications
     from kazma_core.x_api.schedule import get_x_scheduled_store
@@ -1098,6 +1125,7 @@ async def fire_due_operations() -> None:
 
     if not x_schedule_enabled():
         await drain_notifications()
+        await _retain_reply_history()
         return
     due = await asyncio.to_thread(store.due)
     for row in due:
@@ -1130,3 +1158,4 @@ async def fire_due_operations() -> None:
                     logger.warning("[x-publication] could not hold %s", row["id"], exc_info=True)
     await drain_notifications()
     await asyncio.to_thread(_retain)
+    await _retain_reply_history()

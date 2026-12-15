@@ -91,6 +91,39 @@ def _open(browser, language, width, settings, errors):
     return page
 
 
+def test_history_cleanup_has_a_separate_exact_confirmation():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors)
+            page.evaluate("""() => {
+                const original = window.fetch;
+                window.review = [];
+                window.kazmaConfirm = async opts => {review.push(opts); return review.length > 1;};
+                window.fetch = async (url, opts) => {
+                    if (url !== '/api/x/governance') return original(url,opts);
+                    writes.push(JSON.parse(opts.body));
+                    return {ok:true,json:async () => ({ok:true,governance:{revision:2,history_days:90}})};
+                };
+            }""")
+            page.get_by_role("button", name=t("x_studio.controls", language), exact=True).click()
+            select = page.locator("#xs-history-days")
+            assert select.input_value() == "0"
+            select.select_option("90")
+            save = page.get_by_role("button", name=t("x_studio.apply_controls", language), exact=True)
+            save.click()
+            assert not page.evaluate("writes")
+            assert page.evaluate("review[0].danger && review[0].message.includes('90')")
+            save.click()
+            page.wait_for_function("writes.length === 1")
+            body = page.evaluate("writes[0]")
+            assert body["confirm_history_days"] == body["controls"]["history_days"] == 90
+            assert not errors
+            page.context.close()
+
+
 def test_metrics_require_a_click_and_distinguish_missing_counts_from_zero():
     with sync_playwright() as playwright, playwright.chromium.launch(
         headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
