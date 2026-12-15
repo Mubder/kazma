@@ -1750,7 +1750,35 @@
     }
     if (status === 'blocked') return '<span class="' + cls + '" data-mark="blocked" aria-hidden="true">!</span>';
     if (status === 'failed') return '<span class="' + cls + '" data-mark="failed" aria-hidden="true">\u2715</span>';
+    if (status === 'unfinished') return '<span class="' + cls + '" data-mark="unfinished" aria-hidden="true">\u2013</span>';
     return '<span class="' + cls + '" data-mark="pending" aria-hidden="true"></span>';
+  }
+
+  /**
+   * The plan as a FINISHED turn shows it: a step still running or pending
+   * is "unfinished" (not done), unless the task waits for the person. No
+   * turn drives it any more; the card showed step 1 running under a
+   * "Completed" header (live 2026-12-15). The server says the same of a
+   * task that ended (plan_card.step_status); this also holds for a turn
+   * stored before that, or one whose task never recorded its end.
+   */
+  function planAtTurnEnd(part) {
+    if (!part || part.waiting || !Array.isArray(part.steps)) return part;
+    var changed = false;
+    var steps = part.steps.map(function (s) {
+      var st = String((s && s.status) || '');
+      if (st !== 'running' && st !== 'pending') return s;
+      changed = true;
+      var copy = {};
+      for (var k in s) if (Object.prototype.hasOwnProperty.call(s, k)) copy[k] = s[k];
+      copy.status = 'unfinished';
+      return copy;
+    });
+    if (!changed) return part;
+    var out = {};
+    for (var key in part) if (Object.prototype.hasOwnProperty.call(part, key)) out[key] = part[key];
+    out.steps = steps;
+    return out;
   }
 
   /** The turn's plan part (the last `plan` with steps), or null. */
@@ -1889,6 +1917,7 @@
     hydrateMessage: hydrateMessage,
     replaceToolPart: replaceToolPart,
     planCardHtml: planCardHtml,
+    planAtTurnEnd: planAtTurnEnd,
     runningPlanStep: runningPlanStep,
     planStepKey: planStepKey,
     planOf: planOf,

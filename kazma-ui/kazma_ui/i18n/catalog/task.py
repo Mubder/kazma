@@ -223,4 +223,90 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Your new message is answered below.",
         "ar": "رسالتك الجديدة مُجاب عنها أدناه.",
     },
+    # A long task's stopped summary (agent/task_check.format_stopped_task_summary),
+    # in the language of the person's message. {reason} is the stop's code.
+    "task.stopped.head": {
+        "en": "Task stopped before completion (reason: {reason}).",
+        "ar": "توقّفت المهمة قبل اكتمالها ({reason}).",
+    },
+    # The person declined a tool on its approval card and the model answered
+    # without it (stop reason declined:<tools>). Read through t_plural: {n} is
+    # how many tools were declined, {tools} their names.
+    "task.stopped.declined.zero": {
+        "en": "Task stopped before completion: you declined the tools {tools}, so they did not run, "
+              "and anything above was written without them.",
+        "ar": "توقّفت المهمة قبل اكتمالها: رُفض تشغيل الأدوات {tools}، فلم تعمل، وما ورد أعلاه كُتب من دونها.",
+    },
+    "task.stopped.declined.one": {
+        "en": "Task stopped before completion: you declined the tool {tools}, so it did not run, "
+              "and anything above was written without it.",
+        "ar": "توقّفت المهمة قبل اكتمالها: رُفض تشغيل الأداة {tools}، فلم تعمل، وما ورد أعلاه كُتب من دونها.",
+    },
+    "task.stopped.declined.two": {
+        "en": "Task stopped before completion: you declined the tools {tools}, so they did not run, "
+              "and anything above was written without them.",
+        "ar": "توقّفت المهمة قبل اكتمالها: رُفض تشغيل الأداتين {tools}، فلم تعملا، وما ورد أعلاه كُتب من دونهما.",
+    },
+    "task.stopped.declined.few": {
+        "en": "Task stopped before completion: you declined the tools {tools}, so they did not run, "
+              "and anything above was written without them.",
+        "ar": "توقّفت المهمة قبل اكتمالها: رُفض تشغيل الأدوات {tools}، فلم تعمل، وما ورد أعلاه كُتب من دونها.",
+    },
+    "task.stopped.declined.many": {
+        "en": "Task stopped before completion: you declined the tools {tools}, so they did not run, "
+              "and anything above was written without them.",
+        "ar": "توقّفت المهمة قبل اكتمالها: رُفض تشغيل الأدوات {tools}، فلم تعمل، وما ورد أعلاه كُتب من دونها.",
+    },
+    "task.stopped.declined.other": {
+        "en": "Task stopped before completion: you declined the tools {tools}, so they did not run, "
+              "and anything above was written without them.",
+        "ar": "توقّفت المهمة قبل اكتمالها: رُفض تشغيل الأدوات {tools}، فلم تعمل، وما ورد أعلاه كُتب من دونها.",
+    },
+    "task.stopped.done": {
+        "en": "- Completed steps ({done}/{total}): {steps}",
+        "ar": "- الخطوات المكتملة ({done}/{total}): {steps}",
+    },
+    "task.stopped.open": {
+        "en": "- Open steps ({n}): {steps}",
+        "ar": "- الخطوات المتبقية ({n}): {steps}",
+    },
+    # One step in those lines: {status} is the plan card's word for it (chat.plan_*).
+    "task.stopped.step": {"en": "{id}: {title} [{status}]", "ar": "{id}: {title} [{status}]"},
+    "task.stopped.list_sep": {"en": ", ", "ar": "، "},
+    "task.stopped.continue": {
+        "en": "Reply with how you want to continue.",
+        "ar": "للمتابعة، أرسل رسالة توضّح ما تريد استكماله.",
+    },
+    # Read through t_plural: {n} model calls of the task had no configured price.
+    "task.unpriced_calls.zero": {
+        "en": "Note: {n} model calls had no configured price ($0 recorded).",
+        "ar": "ملاحظة: لم تتضمّن المهمة أي استدعاء بدون سعر مسجّل.",
+    },
+    "task.unpriced_calls.one": {
+        "en": "Note: {n} model call had no configured price ($0 recorded).",
+        "ar": "ملاحظة: تضمّنت المهمة استدعاءً واحدًا بدون سعر مسجّل.",
+    },
+    "task.unpriced_calls.two": {
+        "en": "Note: {n} model calls had no configured price ($0 recorded).",
+        "ar": "ملاحظة: تضمّنت المهمة استدعاءين بدون سعر مسجّل.",
+    },
+    "task.unpriced_calls.few": {
+        "en": "Note: {n} model calls had no configured price ($0 recorded).",
+        "ar": "ملاحظة: تضمّنت المهمة {n} استدعاءات بدون سعر مسجّل.",
+    },
+    "task.unpriced_calls.many": {
+        "en": "Note: {n} model calls had no configured price ($0 recorded).",
+        "ar": "ملاحظة: تضمّنت المهمة {n} استدعاءً بدون سعر مسجّل.",
+    },
+    "task.unpriced_calls.other": {
+        "en": "Note: {n} model calls had no configured price ($0 recorded).",
+        "ar": "ملاحظة: تضمّنت المهمة {n} استدعاء بدون سعر مسجّل.",
+    },
+    # The read-only question of a task whose plan writes ({names}: those steps).
+    "task.read_only_question": {
+        "en": "This task is currently set to read-only, but the plan includes write/external step(s) "
+              "({names}). Keep read-only (blocking write steps), or allow writes for this task?",
+        "ar": "هذه المحادثة مضبوطة على وضع القراءة فقط، لكن الخطة تتضمن خطوات كتابة أو إرسال ({names}). "
+              "هل تريد الإبقاء على وضع القراءة فقط (تُعلّق خطوات الكتابة)، أم السماح بالكتابة لهذه المهمة؟",
+    },
 }

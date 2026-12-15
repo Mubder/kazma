@@ -3,8 +3,13 @@
 A scripted turn records a two-step plan. The card shows each step's status
 from the catalog and each title in its own direction. The scripted model
 answers without closing the steps, so the check stops the task and the
-person is told how to continue. With the runtime switch off, the page has
-no card. Reached by the sidebar.
+person is told how to continue; its answers, kept as narration, read as
+Markdown. With the runtime switch off, the page has no card. Reached by the
+sidebar.
+
+A plan whose tool the person declines on its card (live 2026-12-15): the
+model answers by hand, the answer reads as Markdown with the stop note after
+it once, and the card shows no step running under the finished turn.
 """
 
 from __future__ import annotations
@@ -31,7 +36,35 @@ _SHOTS = Path(__file__).resolve().parents[2] / ".pytest-tmp" / "plan-card"
 
 _TITLE = {"en": "Check the date", "ar": "تحقق من التاريخ"}
 _SECOND = {"en": "Check the time", "ar": "تحقق من الوقت"}
-_FINAL = {"en": "It is Tuesday.", "ar": "اليوم الثلاثاء."}
+_FINAL = {"en": "It is **Tuesday**.", "ar": "اليوم **الثلاثاء**."}
+_BOLD = {"en": "Tuesday", "ar": "الثلاثاء"}
+
+# The declined plan. The prompt names it (_DECLINED_MARK); the model plans
+# three steps, asks for python_exec, and answers by hand once it is declined.
+_DECLINED_MARK = ("add 17 and 25", "اجمع 17 و25")
+_DECLINED_PROMPT = {
+    "en": "Plan this first, then do the steps in order: 1) add 17 and 25, "
+          "2) multiply the result by 3, 3) write the final number in Arabic words.",
+    "ar": "خطط أولًا ثم نفّذ الخطوات بالترتيب: اجمع 17 و25، ثم اضرب الناتج في 3، "
+          "ثم اكتب الرقم النهائي بالكلمات. عربي",
+}
+_DECLINED_STEPS = {
+    "en": ["Add 17 and 25", "Multiply the result by 3", "Write the final number in Arabic words"],
+    "ar": ["اجمع 17 و25", "اضرب الناتج في 3", "اكتب الرقم النهائي بالكلمات"],
+}
+_BY_HAND = {
+    "en": "Python was declined, so I did the steps by hand:\n\n"
+          "1. **Add 17 and 25:** 42\n2. **Multiply by 3:** 126\n3. **In Arabic words:** مئة وستة وعشرون",
+    "ar": "رُفض تشغيل بايثون، فنفّذت الخطوات يدويًا:\n\n"
+          "1. **جمع 17 و25:** 42\n2. **الضرب في 3:** 126\n3. **بالكلمات:** مئة وستة وعشرون",
+}
+_BY_HAND_HEAD = {"en": "Python was declined, so I did the steps by hand:", "ar": "رُفض تشغيل بايثون، فنفّذت الخطوات يدويًا:"}
+_BY_HAND_BOLD = {"en": "Add 17 and 25:", "ar": "جمع 17 و25:"}
+_DECLINED_NOTE = {"en": "you declined the tool python_exec", "ar": "رُفض تشغيل الأداة python_exec"}
+_WORD = {
+    "en": {"blocked": "Blocked", "unfinished": "Not done"},
+    "ar": {"blocked": "موقوف", "unfinished": "لم تُنجز"},
+}
 _CONTINUE = {
     "en": "Reply with how you want to continue.",
     "ar": "للمتابعة، أرسل رسالة توضّح ما تريد استكماله.",
@@ -59,6 +92,8 @@ class _PlanScript(Script):
             1 for m in messages or []
             if isinstance(m, dict) and str(m.get("role") or "") == "tool"
         )
+        if any(mark in asked for mark in _DECLINED_MARK):
+            return _declined_plan(lang, done)
         if done >= 1:
             return LLMResponse(content=_FINAL[lang], finish_reason="stop", model="harness")
         resp = super().respond(messages)
@@ -71,6 +106,21 @@ class _PlanScript(Script):
                 ],
             }
         return resp
+
+
+def _declined_plan(lang: str, done: int) -> Any:
+    """The declined plan, from the tool results so far: plan, ask, answer."""
+    from kazma_core.llm_provider import LLMResponse, ToolCall
+
+    if done == 0:
+        steps = [{"title": title, "kind": "synthesis" if i == 2 else "read"}
+                 for i, title in enumerate(_DECLINED_STEPS[lang])]
+        call = ToolCall(id="call_plan_declined", name="task_plan", arguments={"action": "create", "steps": steps})
+    elif done == 1:
+        call = ToolCall(id="call_python_declined", name="python_exec", arguments={"code": "print((17 + 25) * 3)"})
+    else:
+        return LLMResponse(content=_BY_HAND[lang], finish_reason="stop", model="harness")
+    return LLMResponse(content="", tool_calls=[call], finish_reason="tool_calls", model="harness")
 
 
 @pytest.fixture(scope="module")
@@ -195,6 +245,85 @@ def test_the_plan_card_shows_each_step(harness: Harness, lang: str) -> None:
             assert _SECOND[lang] in done
             assert _CONTINUE[lang] in done
             assert page.locator(".task-plan-card").count() == 1
+            # The model's answers, kept as narration beside the stop summary,
+            # read as Markdown: they showed their asterisks (live 2026-12-15).
+            assert "**" not in done, done
+            bold = page.locator(".message-assistant").last.locator(".turn-narration strong")
+            assert bold.count() >= 1, done
+            assert _BOLD[lang] in (bold.first.text_content() or "")
+            # Nothing runs under the finished turn.
+            assert page.locator(".task-plan-step[data-status='running']").count() == 0
+        finally:
+            browser.close()
+
+
+def _declined_turn(page, lang: str) -> dict[str, Any]:
+    """What the last turn shows: its card's rows, its text and the answer's bold."""
+    return page.evaluate(
+        """() => {
+          const b = document.querySelectorAll('.message-assistant');
+          const last = b[b.length - 1];
+          const rows = Array.from(last.querySelectorAll('.task-plan-step')).map((r) => ({
+            status: r.getAttribute('data-status') || '',
+            word: ((r.querySelector('.task-plan-status') || {}).textContent || '').trim(),
+          }));
+          const answer = last.querySelector('.message-text');
+          return {
+            rows: rows,
+            text: last.innerText || '',
+            bold: Array.from((answer || last).querySelectorAll('strong')).map((s) => s.textContent || ''),
+            narration: last.querySelectorAll('.turn-narration').length,
+            completed: !!last.querySelector('.turn-header.is-completed'),
+          };
+        }"""
+    )
+
+
+def _assert_declined_turn(page, lang: str, when: str) -> None:
+    seen = _declined_turn(page, lang)
+    assert seen["completed"], (when, seen)
+    # The card: the step whose tool was declined is blocked, the rest are
+    # not done; none runs under the finished turn.
+    assert [r["status"] for r in seen["rows"]] == ["blocked", "unfinished", "unfinished"], (when, seen["rows"])
+    assert [r["word"] for r in seen["rows"]] == [
+        _WORD[lang]["blocked"], _WORD[lang]["unfinished"], _WORD[lang]["unfinished"]], (when, seen["rows"])
+    text = seen["text"]
+    # The answer reads as Markdown, once, with the stop note after it, once.
+    assert "**" not in text, (when, text)
+    assert _BY_HAND_BOLD[lang] in seen["bold"], (when, seen["bold"])
+    assert text.count(_BY_HAND_HEAD[lang]) == 1, (when, text)
+    assert text.count(_DECLINED_NOTE[lang]) == 1, (when, text)
+    assert text.index(_BY_HAND_HEAD[lang]) < text.index(_DECLINED_NOTE[lang]), (when, text)
+    assert text.count(_CONTINUE[lang]) == 1, (when, text)
+    assert seen["narration"] == 0, (when, text)
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_declined_tool_ends_the_plan_with_its_answer(harness: Harness, lang: str) -> None:
+    """The person declines python_exec on its card; the model answers by hand."""
+    from playwright.sync_api import sync_playwright
+
+    _runtime(True)
+    with sync_playwright() as p:
+        browser, page = _open(p, harness, lang)
+        try:
+            _send(page, _DECLINED_PROMPT[lang])
+            deny = ".turn-approvals-rows .hitl-approval-card .hitl-deny:not([disabled])"
+            page.locator(deny).first.wait_for(state="visible", timeout=60000)
+            page.locator(deny).first.click()
+            page.wait_for_function(
+                "() => { const b = document.querySelectorAll('.message-assistant');"
+                " const last = b[b.length - 1];"
+                " return !!last && !!last.querySelector('.turn-header.is-completed'); }",
+                timeout=60000,
+            )
+            _assert_declined_turn(page, lang, "live")
+            page.reload(wait_until="domcontentloaded")
+            page.locator(".task-plan-card").first.wait_for(state="attached", timeout=20000)
+            _assert_declined_turn(page, lang, "reloaded")
+            for theme in _THEMES:
+                _theme(page, theme)
+                _assert_contrast(page)
         finally:
             browser.close()
 

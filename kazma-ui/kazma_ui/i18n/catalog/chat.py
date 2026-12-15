@@ -792,6 +792,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "فشل",
         "en": "Failed",
     },
+    # A step left open when its task ended (stopped or failed), or under a
+    # finished turn: it is not running, and that task will not run it.
+    "chat.plan_unfinished": {
+        "ar": "لم تُنجز",
+        "en": "Not done",
+    },
     "chat.plan_waiting": {
         "ar": "بانتظارك",
         "en": "Waiting",
