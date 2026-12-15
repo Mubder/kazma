@@ -834,9 +834,9 @@
                     x-show="c.can_retry" x-cloak
                     :disabled="convBusy === c.summon_id"
                     @click="convAction('retry', c)">{{ t('common.retry') }}</button>
-            <button class="btn btn-danger btn-sm"
-                    :disabled="convBusy === c.summon_id"
-                    @click="convAction('delete', c)">{{ t('common.delete') }}</button>
+            <button class="btn btn-sm" x-show="c.can_archive" x-cloak
+                    :class="c.tweet_id ? 'btn-danger' : 'btn-secondary'" :disabled="convBusy === c.summon_id"
+                    @click="convAction('delete', c)" x-text="t(c.tweet_id ? 'x_studio.delete_archive' : 'x_studio.archive')"></button>
           </span>
         </div>
         <div x-show="c.historyOpen" x-cloak>

@@ -109,6 +109,15 @@ draft, but cannot count as eligible for automatic posting. A simulated
 approval cannot override the current pause, subject rules or a withdrawal.
 Production checks activation and qualification again before sending.
 
+**Archive** hides an exchange and its history from Inbox. It preserves the
+local record, including the protection against a second reply. **Delete on X
+and archive** requires confirmed deletion of the posted reply first. Neither
+action erases backups. Unresolved cases and uncertain sends stay visible.
+
+تُخفي **الأرشفة** المحادثة وسجلها من الوارد مع حفظ السجل المحلي لمنع تكرار
+الرد. يتطلب **حذف في إكس وأرشفة** تأكيد حذف الرد المنشور أولًا. لا يمسح أي
+من الإجراءين النسخ الاحتياطية. تبقى الحالات المفتوحة ونتائج الإرسال المجهولة ظاهرة.
+
 تعيد المحاكاة فحص الطلب الأصلي وإذن الرد. يمكن استخدام الأمثلة القديمة
 التي تفتقر إلى هذه الأدلة لصياغة مسودة فقط. وتبقى قيود الإيقاف وإلغاء
 الاشتراك وصلاحيات المواضيع سارية أثناء المحاكاة.

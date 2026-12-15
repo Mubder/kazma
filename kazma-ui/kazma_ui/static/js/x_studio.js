@@ -405,19 +405,22 @@ function xStudioPage() {
       if (!id || this.convBusy) return;
       this.convBusy = id;
       const revision = row.approval_token || '';
+      const remoteDelete = kind === 'delete' && !!row.tweet_id;
       try {
       if (kind === 'approve' || kind === 'deny' || kind === 'delete') {
-        const posted = kind === 'delete' && row.status === 'posted' && row.tweet_id;
+        if (kind === 'delete' && !row.can_archive) return;
         const ok = await window.kazmaConfirm({
           title: kind === 'approve' ? this.t('x_studio.confirm_post_reply')
             : (kind === 'delete'
-              ? (posted ? this.t('x_studio.confirm_delete_on_x') : this.t('x_studio.confirm_remove_log'))
+              ? (remoteDelete ? this.t('x_studio.confirm_delete_on_x') : this.t('x_studio.confirm_remove_log'))
               : this.t('x_studio.confirm_discard')),
           message: kind === 'approve' ? this._reviewMessage({text: row.reply || '', reply_to_id: row.reply_to_id || id,
-            expected_account_id: this.status.verified_account_id || '—'}) : posted
-            ? ((row.reply || '') + '\n\n' + this.t('x_studio.removes_tweet'))
+            expected_account_id: this.status.verified_account_id || '—'}) : kind === 'delete'
+            ? [row.reply || row.reason || id, remoteDelete ? this.t('x_studio.removes_tweet') + ' ' + row.tweet_id : '',
+               this.t('x_studio.archive_hint')].filter(Boolean).join('\n\n')
             : (row.reply || row.reason || id),
-          confirmText: kind === 'approve' ? this.t('common.approve') : (kind === 'delete' ? this.t('common.delete') : this.t('common.deny')),
+          confirmText: kind === 'approve' ? this.t('common.approve') : (kind === 'delete'
+            ? this.t(remoteDelete ? 'x_studio.delete_archive' : 'x_studio.archive') : this.t('common.deny')),
           danger: kind !== 'approve',
         });
         if (!ok) return;
@@ -425,10 +428,10 @@ function xStudioPage() {
         const resp = await this._mutating('POST', '/api/x/reply/' + kind,
           { summon_id: id, approval_token: revision });
         const data = await resp.json().catch(function () { return {}; });
-        if (resp.ok && data.ok !== false) {
+        if (resp.ok && data.ok === true) {
           const msg = kind === 'approve' && data.url
             ? this.t('x_studio.posted_url').replace('{url}', data.url)
-            : (kind === 'delete' ? (data.reason || this.t('x_studio.reply_deleted'))
+            : (kind === 'delete' ? this.t(remoteDelete ? 'x_studio.reply_deleted' : 'x_studio.archived')
               : (kind === 'deny' ? this.t('x_studio.denied') : (data.action === 'awaiting_approval' ? this.t('x_studio.redrafted') : (data.reason || this.t('x_studio.done')))));
           window.showToast(msg, data.action === 'failed' ? 'error' : 'success');
         } else {

@@ -252,6 +252,22 @@ const deferred = () => {
   assert.strictEqual(requests[0].body.approval_token, "old-revision");
   assert.strictEqual(page.convBusy, "");
 
+  const removals = [], results = [];
+  global.kazmaConfirm = async options => { removals.push(options); return true; };
+  global.showToast = (text, type) => results.push(type);
+  page._mutating = async () => response({});
+  await page.convAction("delete", {...row, can_archive:false});
+  assert.strictEqual(removals.length, 0);
+  await page.convAction("delete", {...row, can_archive:true, tweet_id:""});
+  assert.strictEqual(removals[0].confirmText, "x_studio.archive");
+  assert.ok(removals[0].message.includes("x_studio.archive_hint"));
+  assert.strictEqual(results[0], "error");
+  page._mutating = async () => response({ok:true});
+  await page.convAction("delete", {...row, can_archive:true, tweet_id:"99333"});
+  assert.strictEqual(removals[1].confirmText, "x_studio.delete_archive");
+  assert.ok(removals[1].message.includes("99333"));
+  assert.strictEqual(results[1], "success");
+
   page = xStudioPage();
   const cancelConfirm = deferred();
   global.kazmaConfirm = () => cancelConfirm.promise;

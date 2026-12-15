@@ -179,10 +179,19 @@ class ReplyRecord:
         }
 
     @property
+    def can_archive(self) -> bool:
+        """Keep unfinished work visible to the Inbox operator."""
+        case = self.decision.get("escalation")
+        return (self.status in (STATUS_AWAITING, STATUS_SKIPPED, STATUS_FAILED, STATUS_POSTED)
+                and (not case or case.get("state") == "resolved")
+                and (self.status != STATUS_POSTED or bool(self.tweet_id)))
+
+    @property
     def approval_token(self) -> str:
         """Revision identifier for the exact conversation card an operator saw."""
         payload = [self.tenant_id, self.id, self.attempt_no, self.revision, self.updated_at,
-                   self.summon_id, self.parent_id, self.draft_text, self.subject_id, self.decision]
+                   self.summon_id, self.parent_id, self.draft_text, self.subject_id, self.decision,
+                   self.status, self.tweet_id]
         return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -541,7 +550,7 @@ class XReplyStore:
                     return False
                 cur = conn.execute(
                     "UPDATE x_replies SET status = ?, reason = ?, updated_at = ?, revision = revision + 1 "
-                    "WHERE summon_id = ? AND tenant_id = ? AND status = ? AND updated_at = ? AND revision = ?",
+                    "WHERE summon_id = ? AND tenant_id = ? AND status = ? AND updated_at = ? AND revision = ? AND archived_at IS NULL",
                     (STATUS_SKIPPED, "operator denied", time.time(), str(summon_id), x_tenant_id(), STATUS_AWAITING, expected_updated_at, expected_revision),
                 )
                 if cur.rowcount == 1:
@@ -589,13 +598,13 @@ class XReplyStore:
                 conn.close()
 
     def forget(self, summon_id: str, *, expected_updated_at: float | None = None, expected_revision: int | None = None) -> bool:
-        """Remove a row from the log. Posted tweets must be deleted on X first."""
+        """Archive locally while preserving the original receipt and deduplication record."""
         with self._lock:
             conn = self._connect()
             try:
                 cur = conn.execute(
                     "UPDATE x_replies SET archived_at = ? WHERE summon_id = ? AND tenant_id = ? "
-                    "AND (? IS NULL OR updated_at = ?) AND (? IS NULL OR revision = ?)",
+                    "AND archived_at IS NULL AND (? IS NULL OR updated_at = ?) AND (? IS NULL OR revision = ?)",
                     (time.time(), str(summon_id), x_tenant_id(), expected_updated_at, expected_updated_at, expected_revision, expected_revision),
                 )
                 conn.commit()
@@ -636,7 +645,9 @@ class XReplyStore:
             conn = self._connect()
             try:
                 rows = conn.execute(
-                    "SELECT * FROM x_reply_history WHERE tenant_id = ? AND summon_id = ? ORDER BY id DESC LIMIT ?",
+                    "SELECT h.* FROM x_reply_history h JOIN x_replies r "
+                    "ON r.tenant_id = h.tenant_id AND r.summon_id = h.summon_id "
+                    "WHERE h.tenant_id = ? AND h.summon_id = ? AND r.archived_at IS NULL ORDER BY h.id DESC LIMIT ?",
                     (x_tenant_id(), str(summon_id), max(1, min(200, int(limit)))),
                 ).fetchall()
                 return [{"attempt_no": row["attempt_no"], "event": row["event"],

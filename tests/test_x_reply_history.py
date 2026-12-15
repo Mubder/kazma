@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from kazma_core.tenant_context import tenant_scope
 from kazma_core.x_api.reply_store import XReplyStore
 
@@ -92,6 +93,36 @@ def test_unknown_and_archived_attempts_cannot_reopen(tmp_path):
     assert store.history("123") == []
     store.forget("123")
     assert not claim(store)
+
+
+@pytest.mark.parametrize("kind", ["sending", "unknown", "case", "declined"])
+async def test_archive_action_keeps_open_work_visible_and_hides_archived_history(tmp_path, monkeypatch, kind):
+    from kazma_core.x_api import reply_store
+    from kazma_core.x_api.escalation import escalation_for
+    from kazma_core.x_api.reply import forget_summon
+
+    store = XReplyStore(tmp_path / "replies.db")
+    monkeypatch.setattr(reply_store, "get_reply_store", lambda: store)
+    assert claim(store)
+    decision = {"escalation": escalation_for("official inquiry")} if kind == "case" else {}
+    store.mark_awaiting("123", draft="" if decision else "Reviewed", subject_id="", decision=decision)
+    row = store.get("123")
+    if kind == "declined":
+        assert store.deny_awaiting("123", expected_updated_at=row.updated_at, expected_revision=row.revision)
+        assert store.history("123")
+    elif kind != "case":
+        assert store.claim_approval("123", expected_updated_at=row.updated_at, expected_revision=row.revision)
+        if kind == "unknown":
+            store.mark_publish_failure("123", "lost", outcome="unknown")
+    current = store.get("123")
+    result = await forget_summon("123", approval_token=current.approval_token)
+    assert result.ok == current.can_archive == (kind == "declined")
+    assert store.seen("123")
+    if result.ok:
+        assert not store.history("123") and store.get("123") is None
+        assert store.get("123", include_archived=True).draft_text == "Reviewed"
+    else:
+        assert store.get("123").status == current.status
 
 
 def test_cursor_is_bound_to_account_and_tenant_without_adopting_legacy(tmp_path):

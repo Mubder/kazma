@@ -1636,6 +1636,9 @@ async def forget_summon(summon_id: str, *, approval_token: str = "", allow_remot
                             summon_id=summon_id)
     if not approval_token or approval_token != rec.approval_token:
         return SummonResult(False, "failed", reason="Conversation revision changed. Review the current record before deleting or archiving.", summon_id=summon_id)
+    if not rec.can_archive:
+        return SummonResult(False, "failed", reason="Resolve the active case or pending send before archiving.",
+                            summon_id=summon_id)
     x_err = ""
     if rec.tweet_id:
         if not allow_remote:
@@ -1653,9 +1656,9 @@ async def forget_summon(summon_id: str, *, approval_token: str = "", allow_remot
     if not archived:
         return SummonResult(False, "failed", reason="Conversation changed during this action. Refresh to review its current state.", summon_id=summon_id)
     if rec.tweet_id and not x_err:
-        reason = "deleted on X and removed from the log"
+        reason = "Deleted on X and archived locally."
     else:
-        reason = "removed from the log"
+        reason = "Archived locally."
     return SummonResult(
         True, "deleted", reason=reason, draft=rec.draft_text,
         subject_id=rec.subject_id, parent_id=rec.parent_id,

@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "x_studio.archive": {"en": "Archive", "ar": "أرشفة"},
+    "x_studio.archived": {"en": "Archived locally.", "ar": "أُرشفت المحادثة محليًا."},
+    "x_studio.delete_archive": {"en": "Delete on X and archive", "ar": "حذف في إكس وأرشفة"},
+    "x_studio.archive_hint": {"en": "Archiving hides this conversation from Inbox. Local records and backups may retain its contents.", "ar": "تُخفي الأرشفة هذه المحادثة من الوارد. قد يبقى محتواها في السجلات المحلية والنسخ الاحتياطية."},
     "x_studio.policy_hold": {"en": "Held before sending", "ar": "عُلّق قبل الإرسال"},
     "x_studio.campaign_rate_error": {"en": "Enter a whole number of US cents between 0 and 100,000,000, or clear the rate to save.", "ar": "أدخل عددًا صحيحًا من السنتات الأمريكية بين ٠ و١٠٠٬٠٠٠٬٠٠٠ أو امسح السعر للحفظ."},
     "x_studio.campaign_start": {"en": "Plan a campaign", "ar": "خطّط لحملة"},
@@ -621,8 +625,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Delete this reply on X?",
     },
     "x_studio.confirm_remove_log": {
-        "ar": "إزالته من السجل؟",
-        "en": "Remove from the log?",
+        "ar": "أرشفة هذه المحادثة؟",
+        "en": "Archive this conversation?",
     },
     "x_studio.confirm_discard": {
         "ar": "تجاهل هذه المسودة؟",
@@ -637,8 +641,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Posted: {url}",
     },
     "x_studio.reply_deleted": {
-        "ar": "حُذف.",
-        "en": "Deleted.",
+        "ar": "حُذف الرد في إكس وأُرشفت المحادثة محليًا.",
+        "en": "Deleted on X and archived locally.",
     },
     "x_studio.denied": {
         "ar": "رُفض.",

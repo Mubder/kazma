@@ -428,6 +428,7 @@ def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cur
                     (r.status == "drafting" and r.updated_at < time.time() - 600)),
                 "escalation": r.decision.get("escalation"),
                 "needs_reconciliation": r.status in ("sending", "outcome_unknown"),
+                "can_archive": r.can_archive,
                 "subject": r.subject_id,
                 "objective": (not (r.subject_id or "").strip()) and r.status != "skipped",
                 "checks": r.decision.get("checks", []),
