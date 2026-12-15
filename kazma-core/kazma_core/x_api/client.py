@@ -104,6 +104,11 @@ async def _audit(**fields: Any) -> None:
     from kazma_core.x_api.operation_context import current_operation_id
 
     fields["operation_id"] = current_operation_id()
+    if fields.get("action") in ("media_append", "media_alt_text"):
+        # Neither image bytes nor accessibility text belong in audit or backups.
+        body = fields.get("request_body") or {}
+        fields["request_body"] = {"segment_index": body.get("segment_index")} if "segment_index" in body else {}
+        fields["response_body"] = {}
     await asyncio.to_thread(log_x_event, **fields)
 
 
@@ -492,6 +497,8 @@ class XClient:
         attaches. Each step is one write, never retried."""
         if not str(alt_text or "").strip():
             raise XApiError("Alt text is required before an upload.", outcome="not_sent")
+        if len(alt_text.strip()) > 1000:
+            raise XApiError("Shorten alt text to 1,000 characters before uploading.", outcome="not_sent")
         if not data:
             raise XApiError("The file is empty.", outcome="not_sent")
         started = await self._request(
@@ -501,7 +508,7 @@ class XClient:
         )
         media = started.get("data") or {}
         media_id = str(media.get("id") or "")
-        if not media_id.isascii() or not media_id.isdigit():
+        if not media_id.isascii() or not media_id.isdigit() or len(media_id) > 20:
             raise XApiError("X did not give the upload an id.", outcome="unknown")
         import base64
 
@@ -528,16 +535,20 @@ class XClient:
                 audit_action="media_status",
             )
             info = (status.get("data") or {}).get("processing_info") or {}
+        if info and info.get("state") not in ("succeeded", "failed"):
+            raise XApiError("X returned an unrecognized upload state. Check before continuing.", outcome="unknown")
         if info.get("state") == "failed":
             error = (info.get("error") or {}).get("message") or "X could not process the file."
             raise XApiError(f"X could not process the upload: {error}", outcome="rejected")
         if alt_text.strip():
             await self._request(
                 "POST", "/2/media/metadata",
-                json_body={"id": media_id, "metadata": {"alt_text": {"text": alt_text.strip()[:1000]}}},
+                json_body={"id": media_id, "metadata": {"alt_text": {"text": alt_text.strip()}}},
                 audit_action="media_alt_text", max_response=_MAX_READ_RESPONSE_BYTES,
             )
-        return {"media_id": media_id, "media_key": media.get("media_key"), "category": category}
+        expiry = (done.get("data") or {}).get("expires_after_secs", media.get("expires_after_secs"))
+        return {"media_id": media_id, "media_key": media.get("media_key"), "category": category,
+                "expires_after_secs": expiry if type(expiry) is int and expiry > 0 else None}
 
     async def get_account(self, *, auth: str = "user") -> dict[str, Any]:
         """``GET /2/users/me`` with ``public_metrics``: the account's id,
