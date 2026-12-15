@@ -514,11 +514,9 @@ async def _continue_running_task(
     if refusal:
         return 0
 
-    active_children = [
-        c for c in (led.child_runs or [])
-        if isinstance(c, dict)
-        and str(c.get("state") or "").lower() in ("pending", "running", "queued", "resuming")
-    ]
+    from kazma_core.agent.task_ledger import live_child_runs
+
+    active_children = live_child_runs(led.child_runs)
     if active_children:
         spawn_background(
             _reattach_and_continue(graph, turn, active_children, drive=drive),

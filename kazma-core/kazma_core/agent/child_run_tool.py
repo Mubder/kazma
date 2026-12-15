@@ -47,7 +47,6 @@ _RESEARCH_TERMINAL = frozenset({"done", "partial", "error", "cancelled", "interr
 _CRAWL_TERMINAL = frozenset(
     {"completed", "partial", "done", "failed", "error", "cancelled", "interrupted", "stopped"}
 )
-_SWARM_ACTIVE = frozenset({"running", "pending"})
 
 _active_waiters: set[tuple[str, str]] = set()
 _active_waiters_lock = threading.Lock()
@@ -159,7 +158,9 @@ def _query_swarm(child_id: str) -> tuple[bool, str, bool, dict[str, Any]]:
     if found is None or not task_of_this_space(found):
         return False, "not_found", True, {}
     state = str(getattr(found, "status", "pending")).lower().replace("taskstatus.", "")
-    is_term = state not in _SWARM_ACTIVE
+    from kazma_core.swarm.task import is_terminal
+
+    is_term = is_terminal(state)
     result = getattr(found, "result", None)
     details: dict[str, Any] = {
         "error": str(getattr(result, "error", "") or "")[:500] if result else "",
@@ -319,7 +320,7 @@ async def wait_for_child_run_impl(
                 )
             await asyncio.to_thread(_record_child_in_ledger, tid, norm_kind, child_id, state)
 
-        if norm_kind == "swarm":
+        if norm_kind == "swarm" and found and is_term:
             from kazma_core.swarm.chat_delivery import note_result_handed
 
             note_result_handed(child_id)
