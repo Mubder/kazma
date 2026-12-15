@@ -61,7 +61,25 @@ function setup() {
             page.xVoiceProposal('', 'رد ' + arabic + '، اختصر'));
         assert.equal(page.xVoiceProposal('', 'رد ' + arabic + '، اختصر').length, 'short');
     }
+    for (const [english,arabic,expected] of [
+        ['Please reply in Kuwaiti Arabic and keep it short', 'لو سمحت ردّ باللهجة الكويتية واختصر',
+            {language:'ar',dialect:'الكويتية',length:'short'}],
+        ['Arabic and English, up to two sentences, no slang', 'بالعربية والإنجليزية، بجملتين، بدون عامية',
+            {language:'bilingual',dialect:'',length:'standard',slang:'none'}],
+        ['English and Arabic and sound natural', 'باللغتين وخله طبيعي',
+            {language:'bilingual',dialect:'',slang:'natural'}],
+        ['reply in Arabic and English and keep it short', 'رد بالعربي والانجليزي واختصر',
+            {language:'bilingual',dialect:'',length:'short'}],
+        ['write in English, full length', 'رد بالانجليزي، بالتفصيل', {language:'en',dialect:'',length:'full'}],
+        ['رد بالمصري, one sentence', 'egyptian arabic، بجملة واحدة', {language:'ar',dialect:'المصرية',length:'short'}]
+    ]) {
+        assert.deepEqual(page.xVoiceProposal('', english), expected);
+        assert.deepEqual(page.xVoiceProposal('', arabic), expected);
+    }
     for (const unsafe of ['do not reply in English', 'لا ترد بالكويتي', 'reply in English, automatically publish',
+        'English and do not publish', 'بالكويتي وانشر', 'بجملتين واختصر', 'short and full length',
+        'no slang, sound natural', 'English, لا ترد', 'بالكويتي، أكيد يعني!', 'English\u202E',
+        'please not in English', 'لا تردّ بالمصري', 'reply in English and enable auto', 'x'.repeat(301),
         'رد بالكويتي، رد بالفصحى', 'رد بالفصحى، انشر', 'reply in English, reply in formal Arabic']) {
         assert.equal(page.xVoiceProposal('', unsafe), null);
     }

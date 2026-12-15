@@ -20,7 +20,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.xt.hold.job_draft": {"en": "This job allows drafts only. Review the active job for this account.", "ar": "تسمح هذه المهمة بالمسودات فقط. راجع المهمة النشطة لهذا الحساب."},
     "settings.xt.subjects_saved": {"en": "Subjects saved. Other changes remain in the editor.", "ar": "حُفظت المواضيع. بقيت التغييرات الأخرى في المحرّر."},
     "settings.xt.voice_request": {"en": "Describe the change", "ar": "صِف التغيير"},
-    "settings.xt.voice_examples": {"en": "Try “Reply in Kuwaiti Arabic, keep it short” or “Reply in Arabic and English, keep it formal”. Separate requests with commas.", "ar": "جرّب «رد بالكويتي، اختصر» أو «رد بالعربية والإنجليزية، خلك رسمي». افصل الطلبات بفواصل."},
+    "settings.xt.voice_examples": {"en": "Try “Please reply in Kuwaiti Arabic and keep it short” or “Arabic and English, up to two sentences, no slang”. Review the proposed changes before applying.", "ar": "جرّب «لو سمحت رد باللهجة الكويتية واختصر» أو «بالعربية والإنجليزية، بجملتين، بدون عامية». راجع التغييرات المقترحة قبل تطبيقها."},
     "settings.xt.voice_unknown": {"en": "I couldn’t match the whole request to voice settings. Choose a voice or try one of the examples.", "ar": "لم أتمكن من مطابقة الطلب كاملًا بإعدادات الأسلوب. اختر أسلوبًا أو جرّب أحد الأمثلة."},
     "settings.xt.voice_review": {"en": "Review voice changes", "ar": "مراجعة تغييرات الأسلوب"},
     "settings.xt.voice_review_hint": {"en": "This changes the default voice in the editor. Check the preview before saving. Subject overrides stay in effect.", "ar": "يعدّل هذا الأسلوب الافتراضي في المحرّر. راجع المعاينة قبل الحفظ. تبقى إعدادات المواضيع الخاصة سارية."},

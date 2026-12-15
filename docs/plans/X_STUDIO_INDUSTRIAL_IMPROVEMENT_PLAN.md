@@ -54,8 +54,10 @@ An unchecked item here needs implementation or verification.
 - [x] Turn supported bilingual voice instructions into reviewable changes.
   Preview source language, English, bilingual, formal Arabic, Kuwaiti, Saudi,
   Emirati, Gulf and Egyptian voices.
-- [ ] Extend beyond the supported phrases and measure sarcasm, negation and
-  mixed-script behavior with real human-reviewed cases.
+- [x] Combine language, length and formality requests in English, Arabic and
+  mixed scripts. Reject unsupported or conflicting clauses as a whole.
+- [ ] Measure sarcasm, negation and mixed-script behavior with real
+  human-reviewed cases.
 - [x] Check library evidence on replies and the ordered workspace reference
   list on linked proposals. Hold affected bookings when source versions,
   access, subject policy or freshness no longer match.

@@ -88,6 +88,17 @@ after setup, automation stays held until the job is reviewed again.
 
 Optional env (overrides ConfigStore when set): `X_API_KEY`, `X_API_KEY_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET`. Kill-switches: **`KAZMA_X_POST=0`** (all posting), **`KAZMA_X_SCHEDULE=0`** (scheduling only).
 
+Under **Voice**, combine language, length and formality in one request.
+Try “Please reply in Kuwaiti Arabic and keep it short” or “English,
+بجملتين، بدون عامية”. Check the proposed fields before applying. The editor
+matches a limited vocabulary locally. Conflicting or unrecognized clauses
+leave the form unchanged. This control cannot change publishing authority.
+
+في **الأسلوب** اجمع اللغة والطول ودرجة الرسمية، مثل «رد بالعربي
+والإنجليزي واختصر». راجع التعديلات قبل تطبيقها. يتعرّف المحرّر محليًا
+على عبارات محددة، ولا يغيّر الإعدادات إذا تعارضت التعليمات أو لم يفهمها
+بالكامل. ولا يمكن لهذا الحقل تغيير صلاحيات النشر.
+
 ## X Studio (`/x`)
 
 X Agent opens **Today** at `/x`. The daily briefing counts the last 24 hours of local activity in this space, outstanding reviews, overdue cases, uncertain sends and upcoming bookings. It groups unanswered questions by subject. It does not fetch X or run a model. **Review inbox** opens pending conversations.

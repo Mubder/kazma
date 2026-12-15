@@ -1187,13 +1187,54 @@
                 ['keep it short', 'short'], ['اختصر', 'short'],
                 ['keep it formal', 'formal'], ['خلك رسمي', 'formal']
             ]);
-            const parts = voice ? [voice] : request.normalize('NFKC').toLowerCase().split(/[,،\n]/u)
-                .map(piece => phrases.get(piece.trim().replace(/\.$/u, '')));
+            if (!voice && (typeof request !== 'string' || request.length > 300)) return null;
+            const variants = {
+                en:['english','use english','بالإنجليزي','بالانجليزي','بالانجليزية','بالإنجليزية'],
+                msa:['formal arabic','modern standard arabic','الفصحى','بالعربية الفصحى','بالفصحى'],
+                kw:['kuwaiti','kuwaiti arabic','باللهجة الكويتية','بالكويتي'],
+                sa:['saudi','saudi arabic','باللهجة السعودية','بالسعودي'],
+                ae:['emirati','emirati arabic','باللهجة الإماراتية','بالإماراتي','بالاماراتي'],
+                gulf:['gulf arabic','باللهجة الخليجية','بالخليجي'],
+                eg:['egyptian arabic','باللهجة المصرية','بالمصري'],
+                bilingual:['bilingual','in both languages','باللغتين','بالعربي والإنجليزي','بالعربي والانجليزي',
+                    'بالعربية والإنجليزية','بالعربية والانجليزية','arabic and english','english and arabic'],
+                source:['match the post language','same language','بنفس لغة المنشور','بلغة المنشور'],
+                short:['one sentence','in one sentence','keep it brief','make it short','بجملة واحدة','جملة واحدة','خله قصير','خلي الرد قصير'],
+                standard:['up to two sentences','two sentences','في جملتين','بجملتين','جملتين'],
+                full:['as long as needed','full length','بالتفصيل','حسب الحاجة'],
+                formal:['no slang','formal tone','without slang','بدون عامية','بأسلوب رسمي','رسمي'],
+                natural:['conversational tone','keep it conversational','sound natural','بأسلوب طبيعي','خله طبيعي','خلك عفوي']
+            };
+            for (const [key, options] of Object.entries(variants)) {
+                for (const option of options) phrases.set(option, key);
+            }
+            const match = clause => phrases.get(clause) || phrases.get(clause.replace(
+                /^(?:reply in |answer in |write in |respond in |رد |اكتب |جاوب |أجب )/u, ''));
+            const parts = [];
+            if (voice) parts.push(voice);
+            else {
+                // Resolve language pairs before separating adjacent instructions.
+                const text = request.normalize('NFKC').toLowerCase().replace(/[ـ\u064B-\u0652]/gu, '')
+                    .replace(/[ \t]+/gu, ' ').trim().replace(/^(?:please |لو سمحت |من فضلك )/u, '');
+                for (let clause of text.split(/[,،\n;؛]/u)) {
+                    clause = clause.trim().replace(/\.$/u, '');
+                    if (match(clause)) parts.push(match(clause));
+                    else {
+                        clause = clause.replace(/(?:arabic and english|english and arabic)/gu, 'bilingual');
+                        clause = clause.replace(/بالعربي(?:ة)? وال[إا]نجليزي(?:ة)?/gu, 'باللغتين');
+                        parts.push(...clause.split(/ and | و ?/u).map(match));
+                    }
+                }
+            }
             const changes = {};
             for (const part of parts) {
-                if (part === 'short') changes.length = 'short';
-                else if (part === 'formal') changes.slang = 'none';
-                else if (changes.language || !part) return null;
+                if (['short','standard','full'].includes(part)) {
+                    if (changes.length) return null;
+                    changes.length = part;
+                } else if (part === 'formal' || part === 'natural') {
+                    if (changes.slang) return null;
+                    changes.slang = part === 'formal' ? 'none' : 'natural';
+                } else if (changes.language || !part) return null;
                 else if (Object.hasOwn(dialects, part)) {
                     Object.assign(changes, { language: 'ar', dialect: dialects[part] });
                 } else if (['en', 'source', 'bilingual'].includes(part)) {
