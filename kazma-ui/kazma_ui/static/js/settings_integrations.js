@@ -1717,6 +1717,45 @@
             });
         },
 
+        async saveXSubjectsOnly() {
+            if (!this.xReply.can_edit_subjects || !this.xReplyLoaded || this.xReplySaving ||
+                this.xReplyLoading || this.xReplyPolicyStaged) return;
+            if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
+            const subjects = this.xReplySubjectPayload();
+            const revision = this.xReply.settings_revision;
+            const snapshot = JSON.stringify(subjects);
+            const baseline = JSON.parse(this.xReplySavedSignature);
+            this.xReplySaving = true;
+            this.xReplyProblems = [];
+            try {
+                const resp = await fetch('/api/x/reply/subjects', {
+                    method: 'PUT', credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    body: JSON.stringify({ expected_revision: revision, subjects })
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok || !data.ok || !Array.isArray(data.subjects) || data.settings_revision !== revision + 1) {
+                    this.xReplyProblems = data.problems || [data.error || root.t('common.request_failed')];
+                    showToast(this.xReplyProblems[0], 'error');
+                    return;
+                }
+                if (this.xReply.settings_revision !== revision) {
+                    showToast(root.t('settings.xt.preview_changed'), 'warning');
+                    return;
+                }
+                this.xReply.settings_revision = data.settings_revision;
+                this.xReplyPolicyBaseline = JSON.parse(JSON.stringify(data.subjects));
+                if (snapshot === JSON.stringify(this.xReplySubjectPayload())) {
+                    this.xReply.subjects = data.subjects;
+                    baseline.subjects = this.xReplySubjectPayload();
+                } else baseline.subjects = JSON.parse(snapshot);
+                this.xReplySavedSignature = JSON.stringify(baseline);
+                showToast(root.t('settings.xt.subjects_saved'), 'success');
+            } catch (error) {
+                showToast(root.t('common.request_failed'), 'error');
+            } finally { this.xReplySaving = false; }
+        },
+
         async saveXReply() {
             if (this.xReplySaving || this.xReplyLoading || this.xReplyLoaded === false) return;
             if (this.xSetupStep && this.xReply.mode === 'auto') return;

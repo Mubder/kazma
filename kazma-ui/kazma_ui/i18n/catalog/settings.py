@@ -8,6 +8,7 @@ One slice of the translation catalog, extracted from the former
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "settings.xt.subjects_saved": {"en": "Subjects saved. Other changes remain in the editor.", "ar": "حُفظت المواضيع. بقيت التغييرات الأخرى في المحرّر."},
     "settings.xt.voice_request": {"en": "Describe the change", "ar": "صِف التغيير"},
     "settings.xt.voice_examples": {"en": "Try “Reply in Kuwaiti Arabic, keep it short” or “Reply in Arabic and English, keep it formal”. Separate requests with commas.", "ar": "جرّب «رد بالكويتي، اختصر» أو «رد بالعربية والإنجليزية، خلك رسمي». افصل الطلبات بفواصل."},
     "settings.xt.voice_unknown": {"en": "I couldn’t match the whole request to voice settings. Choose a voice or try one of the examples.", "ar": "لم أتمكن من مطابقة الطلب كاملًا بإعدادات الأسلوب. اختر أسلوبًا أو جرّب أحد الأمثلة."},

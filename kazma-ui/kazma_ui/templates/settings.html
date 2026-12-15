@@ -5260,7 +5260,7 @@
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-top:20px;">
                     <h5 style="margin:0;" id="xr-subjects-section">{{ t('settings.xt.subjects') }} <span style="color:var(--text-tertiary);font-weight:400;"
                         x-text="'(' + (xReply.subjects ? xReply.subjects.length : 0) + ')'"></span>
-                        <a href="/x?tab=conversations" style="font-weight:400;font-size:0.8rem;margin-inline-start:0.6rem;">{{ t('x_studio.subjects_title') }}</a></h5>
+                    </h5>
                     <button class="btn btn-sm btn-secondary" @click="xReplyAddSubject()">{{ t('settings.xt.add_subject') }}</button>
                 </div>
 
@@ -5439,6 +5439,10 @@
                     </div>
                 </template>
 
+                <button type="button" class="btn btn-secondary" x-cloak
+                        x-show="xReply.can_edit_subjects && !xReplyPolicyStaged && !xSetupStep"
+                        :disabled="xReplySaving || !xReplyPolicyChanges().length"
+                        @click="saveXSubjectsOnly()">{{ t('x_studio.subjects_save') }}</button>
                 </div>
                 <template x-if="xReplyProblems.length">
                     <ul style="margin-top:12px;color:var(--danger);font-size:0.85rem;">

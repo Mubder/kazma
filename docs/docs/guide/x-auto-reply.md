@@ -167,12 +167,15 @@ budgets, so model selection and locality still matter.
 
 ## Subjects
 
-X Studio → Conversations is where an administrator edits subjects. The fields
+In X Agent open **Subjects and sources** from the inbox or guided setup.
+The same editor serves both entry points. The fields
 are the target, the stance (Support, Against, or Informative), the matching
 words, the tone, and, for Informative, the libraries. Objective is not a
-card you save. Settings → X keeps connection, caps, and models, and links
-here. A person who is not an administrator can read the cards. Save is
-hidden, and the save request returns 403.
+card you save. In **All settings** an administrator can choose **Save subjects**
+to leave other changes in the editor. The inbox shows a read-only summary.
+
+افتح **المواضيع والمصادر** من الوارد أو من خطوات الإعداد. في **كل الإعدادات**
+يمكن للمسؤول حفظ المواضيع وحدها وإبقاء التغييرات الأخرى في المحرّر.
 
 Imported legacy cards keep their text. New Support and Against cards are
 opinion-only unless you set evidence to required. A library from another
