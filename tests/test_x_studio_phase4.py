@@ -51,12 +51,17 @@ def world(tmp_path, monkeypatch):
 
 def _allow_media() -> None:
     from kazma_core.x_api.capabilities import probe_media
+    from kazma_core.x_api.config import get_x_config
+    from kazma_core.x_api.media_receipts import _finish, _start
 
     class Stub:
         def media_capability_probe(self) -> str:
             return "allowed"
 
     probe_media(Stub())
+    cfg = get_x_config()
+    claim = _start(cfg, b"harbor photo", "tweet_image", "The harbor")
+    _finish(cfg, claim, {"media_id": "555", "expires_after_secs": 3600})
 
 
 async def test_an_unknown_quote_post_is_not_retried(world):

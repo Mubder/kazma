@@ -194,14 +194,21 @@ def transport_hold() -> str:
             return REASONS["unavailable"]
         action = action_for(row)
         held = hold_reason(action)
-        if held or row["origin"] != "reply":
+        if held:
             return held
         import json
 
+        metadata = json.loads(row["metadata"])
+        if metadata.get("media_ids"):
+            from kazma_core.x_api.media_receipts import attachment_hold
+
+            held = attachment_hold(metadata["media_ids"])
+        if held or row["origin"] != "reply":
+            return held
         from kazma_core.x_api.consent import dispatch_hold
         from kazma_core.x_api.reply_store import get_reply_store
 
-        summon_id = json.loads(row["metadata"])["summon_id"]
+        summon_id = metadata["summon_id"]
         record = get_reply_store().get(summon_id)
         if not record or record.status != "sending" or record.draft_text != row["text"]:
             return REASONS["unavailable"]

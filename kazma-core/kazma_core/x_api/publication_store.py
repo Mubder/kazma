@@ -93,6 +93,9 @@ class _PublicationStore:
             from kazma_core.x_api.thread_store import SCHEMA as THREAD_SCHEMA
 
             conn.executescript(THREAD_SCHEMA)
+            from kazma_core.x_api.media_receipts import SCHEMA as MEDIA_SCHEMA
+
+            conn.executescript(MEDIA_SCHEMA)
             from kazma_core.db.sqlite_columns import add_missing_columns
 
             add_missing_columns(conn, "x_projection_outbox", (("operation_version", "INTEGER NOT NULL DEFAULT 1"),))
@@ -584,6 +587,7 @@ class _PublicationStore:
         """
         cutoff = (time.time() if now is None else now) - max(1, older_than_days) * 86400
         with self._connection(transaction=True) as conn:
+            conn.execute("DELETE FROM x_media_receipts WHERE expires_at <= ?", (time.time() if now is None else now,))
             ids = [r["id"] for r in conn.execute(
                 "SELECT id FROM x_operations WHERE state IN ('cancelled', 'failed_permanent', 'expired') "
                 "AND updated_at < ?", (cutoff,))]

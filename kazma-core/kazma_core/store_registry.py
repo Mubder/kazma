@@ -359,7 +359,7 @@ RETENTION: dict[str, str] = {
     "x_replies.db": "kept: one row per mention and account-bound suppression keys to honor opt-outs",
     "x_datasets.db": "kept: the operator's annotation collections",
     "x_audit.db": "kept: the X API audit log (purge_x_audit removes by age on request)",
-    "x_publications.db": "ended operations after 90 days, by the publication fire cycle (hourly)",
+    "x_publications.db": "ended operations after 90 days, media receipts at expiry (at most one day), by the hourly publication cycle",
     "hitl_gates.db": "the gate retention sweep: decided gates after 90 days; a live one is kept",
     "run_incidents.db": "the run incident retention sweep",
     "thread_scopes.db": "kept while its chat is: one small row of ids per chat thread (no title, "
@@ -816,6 +816,7 @@ SPACE_RULES: dict[str, SpaceRule] = {
         content={
             "x_operations": ("text", "reason", "metadata"),
             "x_operation_events": ("detail",),
+            "x_media_receipts": ("digest", "alt_digest", "media_id"),
             "x_decisions": ("record",),
             "x_composers": ("content",),
             "x_composer_history": ("content",),
@@ -1140,7 +1141,7 @@ TOOL_WRITES: dict[str, Write] = {
     "x_post": Write(("external:x", "x_posts.db", "x_publications.db"), ("x_status",)),
     "x_delete_post": Write(("external:x", "x_posts.db", "x_publications.db"), ("x_status",)),
     "x_download_media": Write(("workspace",), ("file_list",)),
-    "x_upload_media": Write(("external:x",), ("x_api_read",)),
+    "x_upload_media": Write(("external:x", "x_publications.db"), ("x_api_read",)),
     "x_api_act": Write(("external:x",), ("x_api_read",)),
     "download_image": Write(("workspace",), ("file_list", "analyze_image")),
     "x_schedule_post": Write(("x_scheduled.db", "x_publications.db"), ("x_list_scheduled",)),

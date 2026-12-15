@@ -92,6 +92,12 @@ def update_schedule(ident: str, *, expected_version: int, action: str, due_at: f
             raise PublicationPolicyError("Verify the original connected account before rescheduling this booking.")
         if due_at is None:
             raise ValueError("A future publication time is required.")
+        if _media_ids(row):
+            from kazma_core.x_api.media_receipts import attachment_hold
+
+            expired = attachment_hold(_media_ids(row), due_at=due_at)
+            if expired:
+                raise PublicationPolicyError(expired)
         hold = hold_reason(Action(scheduled=True, booking=True, reviewed_at=time.time(), due_at=due_at))
         if hold:
             raise PublicationPolicyError(hold)
@@ -459,16 +465,14 @@ def _quote_problem(metadata: dict[str, Any], reply_to_id: str) -> str:
     return ""
 
 
-def _media_hold(metadata: dict[str, Any]) -> str:
+def _media_hold(metadata: dict[str, Any], *, due_at: float = 0) -> str:
     """Media ids are not sent until a capability check allows them."""
     ids = metadata.get("media_ids")
     if not isinstance(ids, list) or not any(str(item).strip() for item in ids):
         return ""
-    from kazma_core.x_api.capabilities import media_capability
+    from kazma_core.x_api.media_receipts import attachment_hold
 
-    if media_capability() != "allowed":
-        return "Media stays off until a capability check allows it."
-    return ""
+    return attachment_hold(ids, due_at=due_at)
 
 
 def _quote_from_row(row: dict[str, Any]) -> str:
@@ -802,7 +806,7 @@ def schedule(*, text: str, fire_at: float, reply_to_id: str = "", idempotency_ke
     if not decision.allow:
         return False, {"error": decision.reason}
     meta = dict(metadata or {})
-    problem = _studio_review_problem(meta, cfg, body) or _quote_problem(meta, reply_to_id) or _media_hold(meta)
+    problem = _studio_review_problem(meta, cfg, body) or _quote_problem(meta, reply_to_id) or _media_hold(meta, due_at=fire_at)
     if problem:
         return False, {"error": problem}
     quote = _quote_id(meta)

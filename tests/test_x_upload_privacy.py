@@ -42,3 +42,78 @@ async def test_alt_text_cannot_be_silently_truncated_and_unknown_processing_is_h
     with pytest.raises(client.XApiError, match="unrecognized"):
         await api.upload_media(b"photo", media_type="image/png", category="tweet_image", alt_text="وصف")
     assert len(steps) == 3
+
+
+@pytest.fixture
+def account(monkeypatch):
+    from dataclasses import replace
+
+    from kazma_core.x_api import config
+
+    state = [replace(config.get_x_config(), enabled=True, account_id="121", handle="harbor", kill_switch=False,
+                     credentials=XCredentials("a", "b", "c", "d"))]
+    monkeypatch.setattr(config, "get_x_config", lambda: state[0])
+    return state
+
+
+async def test_upload_receipt_is_bound_to_account_space_bytes_description_and_expiry(account, monkeypatch):
+    import time
+    from dataclasses import replace
+
+    from kazma_core.tenant_context import tenant_scope
+    from kazma_core.x_api.media_receipts import attachment_hold, media_inventory, upload
+
+    transfers = []
+
+    async def send(self, data, **kwargs):
+        transfers.append(data)
+        return {"media_id": "991", "expires_after_secs": 900}
+
+    monkeypatch.setattr(client.XClient, "upload_media", send)
+    options = dict(media_type="image/png", category="tweet_image", alt_text="وصف الميناء")
+    cfg = account[0]
+    with tenant_scope("a"):
+        assert attachment_hold(["991"])
+        receipt = await upload(cfg, b"file data", **options)
+        assert receipt["expires_at"] > time.time()
+        assert (await upload(cfg, b"file data", **options))["replayed"]
+        assert not attachment_hold(["991"])
+        assert attachment_hold(["991"], due_at=time.time() + 880)
+        assert attachment_hold(["991", "991"]) and attachment_hold(["991", "992"])
+        assert "file data" not in str(media_inventory(cfg)) and "الميناء" not in str(media_inventory(cfg))
+        with pytest.raises(client.XApiError):
+            await upload(cfg, b"file data", **{**options, "alt_text": "different description"})
+        account[0] = replace(cfg, account_id="122")
+        assert attachment_hold(["991"])
+        account[0] = replace(cfg, credentials=XCredentials("new", "b", "c", "d"))
+        assert attachment_hold(["991"])
+        account[0] = cfg
+    with tenant_scope("b"):
+        assert not media_inventory(cfg) and attachment_hold(["991"])
+    assert transfers == [b"file data"]
+
+
+@pytest.mark.parametrize("failure", ["lost", "missing_expiry", "cancelled"])
+async def test_partial_transfer_never_authorizes_a_post_or_an_automatic_retry(account, monkeypatch, failure):
+    import asyncio
+
+    from kazma_core.x_api.media_receipts import attachment_hold, media_inventory, upload
+
+    calls = []
+
+    async def incomplete(self, data, **kwargs):
+        calls.append(1)
+        if failure == "cancelled":
+            raise asyncio.CancelledError()
+        if failure == "lost":
+            raise client.XApiError("response lost", outcome="unknown")
+        return {"media_id": "45"}
+
+    monkeypatch.setattr(client.XClient, "upload_media", incomplete)
+    options = dict(media_type="image/png", category="tweet_image", alt_text="A boat")
+    with pytest.raises(asyncio.CancelledError if failure == "cancelled" else client.XApiError):
+        await upload(account[0], b"boat", **options)
+    with pytest.raises(client.XApiError, match="Do not repeat"):
+        await upload(account[0], b"boat", **options)
+    assert calls == [1] and attachment_hold(["45"])
+    assert media_inventory(account[0])[0]["state"] == "unconfirmed"
