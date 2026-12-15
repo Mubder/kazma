@@ -25,6 +25,7 @@ class Controls(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, allow_inf_nan=False)
     pause_all: bool = False
     pause_auto: bool = False
+    paused_subjects: list[str] = Field(default_factory=list, max_length=256)
     pause_schedule: bool = False
     level: Literal["normal", "watch", "crisis"] = "normal"
     zone: str = Field(default="UTC", min_length=1, max_length=96)
@@ -35,6 +36,9 @@ class Controls(BaseModel):
 
     @model_validator(mode="after")
     def valid_windows(self) -> Controls:
+        if (len(set(self.paused_subjects)) != len(self.paused_subjects)
+                or any(not sid.strip() or len(sid) > 200 for sid in self.paused_subjects)):
+            raise ValueError("Choose distinct X subject identifiers.")
         try:
             ZoneInfo(self.zone)
         except (ZoneInfoNotFoundError, ValueError) as exc:
@@ -107,6 +111,7 @@ class Action:
     booking: bool = False
     reviewed_at: float = 0
     due_at: float = 0
+    subjects: tuple[str, ...] = ()
 
 
 def action_for(row: dict[str, Any]) -> Action:
@@ -143,6 +148,8 @@ def decide(policy: Policy, action: Action, *, now: float) -> str:
         return "crisis"
     if action.automatic_reply and (policy.pause_auto or policy.level == "watch"):
         return "pause_auto"
+    if action.automatic_reply and set(action.subjects).intersection(policy.paused_subjects):
+        return "pause_subject"
     if action.scheduled:
         if policy.pause_schedule:
             return "pause_schedule"
@@ -157,6 +164,7 @@ def decide(policy: Policy, action: Action, *, now: float) -> str:
 REASONS = {
     "pause_all": "All X writes are paused.",
     "pause_auto": "Automatic replies are paused. Review this reply.",
+    "pause_subject": "Automatic replies are paused for a matched subject. Review this reply.",
     "pause_schedule": "Scheduled X publishing is paused.",
     "review_schedule": "Review and reschedule this booking after the pause.",
     "crisis": "Crisis mode is holding outgoing X actions.",

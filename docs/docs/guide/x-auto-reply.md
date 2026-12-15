@@ -62,6 +62,11 @@ Open **Publishing controls** in X Studio as an administrator. **Pause all X writ
 stops new API writes in this space, including deletes, generic actions and upload
 steps. A request already sent may finish. You can still read and draft. The
 smaller switches pause automatic replies or scheduled publishing separately.
+Select individual subjects to require manual review. A combined response
+stays for review if any matched subject is paused. Clearing a subject pause
+does not publish drafts already waiting for review.
+إذا كان أحد المواضيع المطابقة معلّقًا فالمراجعة مطلوبة للرد كاملًا. رفع
+التعليق لا ينشر المسودات التي تنتظر المراجعة.
 Watch requires a person to review replies. Crisis holds all writes. Resuming
 does not override environment switches or a restore hold. Review and reschedule
 bookings made before a scheduled pause ended.

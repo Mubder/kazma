@@ -27,6 +27,15 @@ def test_scoped_pauses_and_precedence(level, expected):
     assert not gov.decide(gov.Policy(pause_schedule=True), auto, now=_at(1))
 
 
+def test_one_paused_subject_holds_a_combined_answer_and_leaves_unrelated_work_alone():
+    controls = gov.Policy(paused_subjects=["coffee"])
+    assert gov.decide(controls, gov.Action(automatic_reply=True, subjects=("tea", "coffee")), now=_at(1)) == "pause_subject"
+    assert not gov.decide(controls, gov.Action(automatic_reply=True, subjects=("tea",)), now=_at(1))
+    assert not gov.decide(controls, gov.Action(subjects=("coffee",)), now=_at(1))
+    with pytest.raises(ValueError):
+        gov.Controls(paused_subjects=["coffee", "coffee"])
+
+
 def test_civil_windows_cross_midnight_and_hold_late_posts():
     policy = gov.Policy(quiet_start="22:00", quiet_end="05:00", zone="Asia/Kuwait",
                         blackout_start=int(_at(9)), blackout_end=int(_at(11)))

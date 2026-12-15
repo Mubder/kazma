@@ -1248,7 +1248,8 @@ async def _handle_summon_claimed(
     if mode == MODE_AUTO:
         from kazma_core.x_api.governance import Action, hold_reason
 
-        auto_hold = await asyncio.to_thread(hold_reason, Action(automatic_reply=True))
+        auto_hold = await asyncio.to_thread(hold_reason, Action(
+            automatic_reply=True, subjects=tuple(item.id for item in subjects)))
         if not auto_hold:
             auto_hold = await asyncio.to_thread(qualification_hold, cfg) if all(item.allow_auto for item in subjects) else "This subject permits drafts only."
         if not auto_hold:

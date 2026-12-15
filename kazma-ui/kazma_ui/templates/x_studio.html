@@ -166,6 +166,22 @@
           <label><input type="checkbox" x-model="controls.disclosure" :disabled="!controls.account"> {{ t('x_studio.disclosure') }}</label>
         </div>
         <p class="xs-meta">{{ t('x_studio.permission_hint') }}</p>
+        <fieldset x-show="subjectCards.length || savedSubjectPauses.length || subjectsError" x-cloak>
+          <legend>{{ t('x_studio.subject_pauses') }}</legend>
+          <p role="alert" x-show="subjectsError" x-text="subjectsError"></p>
+          <template x-for="card in subjectCards" :key="card.id">
+            <label class="checkbox-label">
+              <input type="checkbox" :value="card.id" x-model="controls.paused_subjects">
+              <bdi translate="no" x-text="card.target || card.id"></bdi>
+            </label>
+          </template>
+          <template x-for="sid in savedSubjectPauses.filter(id => !subjectCards.some(card => card.id === id))" :key="sid">
+            <label class="checkbox-label">
+              <input type="checkbox" :value="sid" x-model="controls.paused_subjects">
+              <bdi translate="no" x-text="sid"></bdi>
+            </label>
+          </template>
+        </fieldset>
         <div class="xs-actions">
           <button type="button" class="btn btn-primary" @click="saveControls()">{{ t('x_studio.apply_controls') }}</button>
           <button type="button" class="btn btn-secondary" @click="controls = null; controlsError = ''">{{ t('common.cancel') }}</button>

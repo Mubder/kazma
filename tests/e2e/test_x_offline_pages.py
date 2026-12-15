@@ -60,6 +60,7 @@ def _open(browser, language, width, settings, errors):
             }
             return {ok:true, json: async () => ({
                 ok:true, content:{}, subjects:[], libraries:[{id:'approved',name:'Harbor notes'}], rows:[], threads:[], dataset:[],
+                governance:{level:'normal',revision:1,paused_subjects:['archived-topic'],zone:'UTC'},
                 briefing:{gaps:[],next_due:[],editorial:{known_cost_usd:0.25}}, caps:{}, items:[], count:0, drafts:[], entries:[], operations:[],
                 loops:{}, publication:{states:{}}, replies:{}, usage:{}, can_post:false,
                 ai:{selection:'global'}, verified_account_id:'123'
@@ -98,6 +99,12 @@ def test_operator_navigation_and_guided_setup_offline():
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (language, tab)
             page.keyboard.press("Home")
             assert page.locator("#xs-tab-today").evaluate("el => el === document.activeElement")
+            page.get_by_role("button", name=t("x_studio.controls", language), exact=True).click()
+            page.get_by_label("archived-topic").uncheck()
+            assert page.evaluate("Alpine.$data(document.querySelector('.xs-wrap')).controls.paused_subjects") == []
+            page.get_by_label("archived-topic").check()
+            assert page.evaluate("Alpine.$data(document.querySelector('.xs-wrap')).status.governance.paused_subjects") == ["archived-topic"]
+            assert not errors
             assert not page.evaluate("window.writes")
             page.context.close()
             page = _open(browser, language, width, True, errors)

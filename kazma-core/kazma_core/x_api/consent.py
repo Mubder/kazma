@@ -109,14 +109,14 @@ def dispatch_hold(record: Any, *, automatic: bool) -> str:
         return reason
     if not asks_for_reply(record.summon_text, get_x_config().handle):
         return "No direct request for an automated reply was verified."
-    held = hold_reason(Action(automatic_reply=True))
+    ids = decision.get("subject_ids")
+    held = hold_reason(Action(automatic_reply=True, subjects=tuple(ids) if isinstance(ids, list) else ()))
     if held:
         return held
     cfg = get_reply_config()
     shadow = shadow_transport_blocked()
     if _killed() or cfg.config_errors or (not shadow and (not cfg.enabled or cfg.mode != MODE_AUTO)):
         return "Automatic replies are disabled."
-    ids = decision.get("subject_ids")
     if not isinstance(ids, list) or not ids or any(
         not (subject := cfg.subject_by_id(sid)) or not subject.allow_draft or not subject.allow_auto
         for sid in ids

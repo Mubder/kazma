@@ -4,6 +4,7 @@ function xStudioPage() {
   return {
     status: { can_post: false, handle: '', caps: {} },
     controls: null,
+    savedSubjectPauses: [],
     controlsBusy: false,
     controlsError: '',
     text: '',
@@ -930,7 +931,10 @@ function xStudioPage() {
     editControls() {
       const policy = this.status.governance;
       if (!policy) return;
+      this.loadSubjects();
+      this.savedSubjectPauses = [...(policy.paused_subjects || [])];
       this.controls = { ...policy,
+        paused_subjects: [...(policy.paused_subjects || [])],
         permission: !!policy.permission_account && policy.permission_account === this.status.verified_account_id,
         disclosure: !!policy.disclosure_confirmed && policy.permission_account === this.status.verified_account_id,
         account: this.status.verified_account_id || '',
@@ -960,7 +964,9 @@ function xStudioPage() {
           controls.blackout_start = start ? Date.parse(this._scheduleInstant(start)) / 1000 : 0;
           controls.blackout_end = end ? Date.parse(this._scheduleInstant(end)) / 1000 : 0;
           const ok = await window.kazmaConfirm({
-            title: this.t('x_studio.controls'), message: this.t('x_studio.controls_confirm'),
+            title: this.t('x_studio.controls'), message: [this.t('x_studio.controls_confirm'),
+              this.t('x_studio.' + controls.level), this.t('x_studio.subject_pauses') + ' · ' +
+              (controls.paused_subjects.join(', ') || '—')].join('\n'),
             confirmText: this.t('x_studio.apply_controls')
           });
           if (!ok || this._destroyed) return;
