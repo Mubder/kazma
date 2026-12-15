@@ -192,6 +192,7 @@ class _EffectJournal:
                 ("operation", "TEXT NOT NULL DEFAULT ''"),
                 ("task_id", "TEXT NOT NULL DEFAULT ''"),
                 ("step_id", "TEXT NOT NULL DEFAULT ''"),
+                ("call_id", "TEXT NOT NULL DEFAULT ''"),
             ))
             conn.execute("CREATE INDEX IF NOT EXISTS effect_operation ON tool_effects(operation)")
             ready = True
@@ -226,6 +227,7 @@ class _EffectJournal:
         self, effect_id: str, request_hash: str, thread_id: str, tool: str,
         *, turn_id: str = "", space: str = "", operation: str = "",
         proof: dict[str, str] | None = None, task_id: str = "", step_id: str = "",
+        call_id: str = "", pending_call_ids: frozenset[str] = frozenset(),
         retries: frozenset[str] = frozenset(),
     ) -> dict[str, Any] | None:
         with closing(self._connect()) as conn:
@@ -233,22 +235,45 @@ class _EffectJournal:
                 conn.execute("BEGIN IMMEDIATE")
                 if operation:
                     previous = conn.execute(
-                        "SELECT effect_id FROM tool_effects WHERE effect_id = ? OR operation = ? "
-                        "ORDER BY (effect_id = ?) DESC LIMIT 1", (effect_id, operation, effect_id),
+                        "SELECT effect_id, call_id, state, result_json FROM tool_effects "
+                        "WHERE effect_id = ? OR operation = ? "
+                        "ORDER BY (effect_id = ?) DESC, started_at DESC LIMIT 1",
+                        (effect_id, operation, effect_id),
                     ).fetchone()
-                    if previous and previous[0] != effect_id and previous[0] in retries:
-                        # The plan's owner approved one fresh attempt. Keep the old
-                        # receipt intact, transferring only the logical reservation.
-                        conn.execute("UPDATE tool_effects SET operation = '' WHERE effect_id = ?", (previous[0],))
-                    elif previous:
-                        effect_id = previous[0]
+                    if previous and previous[0] != effect_id:
+                        if previous[0] in retries:
+                            # The plan's owner approved one fresh attempt. Keep the old
+                            # receipt intact, transferring only the logical reservation.
+                            conn.execute(
+                                "UPDATE tool_effects SET operation = '' WHERE effect_id = ?", (previous[0],)
+                            )
+                        else:
+                            try:
+                                saved_result = json.loads(previous[3]) if previous[3] is not None else None
+                            except (TypeError, ValueError):
+                                saved_result = None
+                            uncertain = not isinstance(saved_result, dict) or bool(
+                                saved_result.get("effect_uncertain")
+                            )
+                            if (previous[2] != "completed" or previous[1] in pending_call_ids or uncertain):
+                                # An unfinished/uncertain operation remains held. A
+                                # completed result is reusable only while its call is
+                                # still pending in this checkpoint.
+                                effect_id = previous[0]
+                            else:
+                                # This is a new identical write, not a checkpoint replay.
+                                # Move the logical reservation to its new receipt.
+                                conn.execute(
+                                    "UPDATE tool_effects SET operation = '' WHERE effect_id = ?", (previous[0],)
+                                )
                 if proof is not None:
                     proof["effect_id"] = effect_id
                 cur = conn.execute(
                     "INSERT OR IGNORE INTO tool_effects "
-                    "(effect_id, request_hash, thread_id, tool, state, started_at, turn_id, space, operation, task_id, step_id) "
-                    "VALUES (?, ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?)",
-                    (effect_id, request_hash, thread_id, tool, time.time(), turn_id or "", space or "", operation, task_id, step_id),
+                    "(effect_id, request_hash, thread_id, tool, state, started_at, turn_id, space, operation, task_id, step_id, call_id) "
+                    "VALUES (?, ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?)",
+                    (effect_id, request_hash, thread_id, tool, time.time(), turn_id or "", space or "", operation,
+                     task_id, step_id, call_id or ""),
                 )
                 if cur.rowcount == 1:
                     return None
@@ -276,7 +301,9 @@ class _EffectJournal:
                     "UPDATE tool_effects SET state = 'completed', result_json = ?, completed_at = ?, "
                     "operation = CASE WHEN ? THEN '' ELSE operation END "
                     "WHERE effect_id = ? AND state = 'started'",
-                    (encoded, time.time(), bool(result.get("refused") and not result.get("effect_uncertain")), effect_id),
+                    (encoded, time.time(), bool(
+                        (result.get("refused") or result.get("is_error")) and not result.get("effect_uncertain")
+                    ), effect_id),
                 )
                 if cur.rowcount != 1:
                     raise EffectUncertain(
@@ -501,7 +528,13 @@ async def execute_effect(
             str(state.get("thread_id") or ""), name,
             turn_id=turn_id, space=space_of_state(state),
             operation=_operation(state, name, request_hash, task_id), proof=proof,
-            task_id=task_id, step_id=step_id, retries=retries,
+            task_id=task_id, step_id=step_id, call_id=str(call.get("id") or ""),
+            pending_call_ids=frozenset(
+                str(pending.get("id") or "")
+                for pending in state.get("tool_calls_pending") or ()
+                if isinstance(pending, dict) and pending.get("id")
+            ),
+            retries=retries,
         )
     except EffectUncertain as exc:
         raise exc.for_call(name, arguments)

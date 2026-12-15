@@ -38,6 +38,81 @@ async def test_completed_result_is_reused_without_dispatch():
 
 
 @pytest.mark.asyncio
+async def test_distinct_identical_write_is_not_deduped_by_old_result():
+    executor = Mock(execute=AsyncMock(side_effect=[{"content": "first"}, {"content": "second"}]))
+    first_call = _call()
+    second_call = {**first_call, "id": "call-2"}
+
+    first = await execute_effect(executor, _state(), first_call, first_call["arguments"])
+    second = await execute_effect(
+        executor, {**_state(), "iteration": 3}, second_call, second_call["arguments"],
+    )
+
+    assert first == {"content": "first"}
+    assert second == {"content": "second"}
+    assert executor.execute.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_pending_call_reuses_matching_operation_result():
+    executor = Mock(execute=AsyncMock(return_value={"content": "written"}))
+    first_call = _call()
+    second_call = {**first_call, "id": "call-2"}
+    state = {**_state(), "tool_calls_pending": [first_call, second_call]}
+
+    first = await execute_effect(executor, state, first_call, first_call["arguments"])
+    second = await execute_effect(executor, state, second_call, second_call["arguments"])
+
+    assert first == second == {"content": "written"}
+    assert executor.execute.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_known_error_releases_operation_for_identical_retry():
+    executor = Mock(execute=AsyncMock(side_effect=[
+        {"content": "failed", "is_error": True}, {"content": "written", "is_error": False},
+    ]))
+    first_call = _call()
+    second_call = {**first_call, "id": "call-2"}
+
+    failed = await execute_effect(executor, _state(), first_call, first_call["arguments"])
+    retried = await execute_effect(executor, _state(), second_call, second_call["arguments"])
+
+    assert failed["is_error"]
+    assert not retried["is_error"]
+    assert executor.execute.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_refusal_releases_operation_for_identical_retry():
+    executor = Mock(execute=AsyncMock(side_effect=[
+        {"content": "refused", "refused": True}, {"content": "written"},
+    ]))
+    first_call = _call()
+    second_call = {**first_call, "id": "call-2"}
+
+    refused = await execute_effect(executor, _state(), first_call, first_call["arguments"])
+    retried = await execute_effect(executor, _state(), second_call, second_call["arguments"])
+
+    assert refused["refused"]
+    assert retried == {"content": "written"}
+    assert executor.execute.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_uncertain_error_keeps_operation_reserved():
+    executor = Mock(execute=AsyncMock(return_value={"is_error": True, "effect_uncertain": True}))
+    first_call = _call()
+    second_call = {**first_call, "id": "call-2"}
+
+    with pytest.raises(EffectUncertain, match="reported a failure"):
+        await execute_effect(executor, _state(), first_call, first_call["arguments"])
+    with pytest.raises(EffectUncertain, match="recorded tool failure"):
+        await execute_effect(executor, _state(), second_call, second_call["arguments"])
+    assert executor.execute.await_count == 1
+
+
+@pytest.mark.asyncio
 async def test_same_identity_cannot_change_arguments():
     executor = Mock(execute=AsyncMock(return_value={"content": "written"}))
     call = _call()
