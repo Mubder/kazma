@@ -431,6 +431,16 @@ blocks release. Reports expire after 14 days and bind the current fingerprint.
 A reviewed JSON report has `fingerprint`, `evaluated_at` (UTC epoch) and `cases`.
 Each case records `id`, `language` (`en`, `ar`, `mixed`), `labeler`,
 `human_reviewed: true`, `held_out: true`, `categories`, `expected` and `actual`.
+Preserve the original numeric X identifiers in `summon.conversation_id`,
+`context.source_id` and `summon.id` where available. Each case needs at least
+the conversation or source post ID. The release check rejects shared IDs,
+changed group labels and later reuse for tuning in this space. This runs
+again before unattended replies, even for reports previously accepted.
+
+احتفظ بمعرّفات إكس الرقمية الأصلية. تحتاج كل حالة إلى معرّف المحادثة أو
+المنشور الأصلي. تُرفض المعرّفات المتكررة والحالات المستخدمة لاحقًا للضبط
+في المساحة نفسها، حتى بعد قبول التقرير.
+
 Expected labels contain `auto`, `target`, `evidence`, `safety`. Actual outcomes
 contain `auto`, `target`, `critical_violations`, all five `checks` with typed
 verdicts, `latency_ms`, `model_calls`, and `output_tokens`. Record actual shadow

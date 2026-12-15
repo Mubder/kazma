@@ -36,7 +36,7 @@ def pipeline_fingerprint(cfg: ReplyConfig) -> str:
     modules = ("reply", "stance", "routing", "subject_policy", "verification", "context", "model_selection",
                "qualification", "ai_budget", "approval", "account_binding", "evidence", "text_length",
                "policy", "thread_policy", "ownership", "publication_service", "shadow", "reply_style",
-               "acceptance", "governance", "consent", "mentions_fire", "escalation")
+               "acceptance", "governance", "consent", "mentions_fire", "escalation", "datasets")
     code = {name: hashlib.sha256(Path(__file__).with_name(name + ".py").read_bytes().replace(b"\r\n", b"\n")).hexdigest() for name in modules}
     miss = Path(__file__).with_name("informative_miss.json")
     code["informative_miss.json"] = hashlib.sha256(miss.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
@@ -146,6 +146,9 @@ def evaluate_report(report: Any, fingerprint: str, *, now: float | None = None) 
     precision = correct / eligible
     if precision < 0.98:
         raise ValueError("Auto eligibility precision is below 98%.")
+    from kazma_core.x_api.datasets import DatasetStore
+
+    DatasetStore().require_independent(cases)
     return {"cases": len(cases), "auto_eligible": eligible, "correct_auto": correct,
             "precision": precision, "languages": languages, "categories": categories,
             "hold_rate": (len(cases) - eligible) / len(cases),
@@ -231,6 +234,9 @@ def qualification_status() -> dict[str, Any]:
     report = get_config_store().get(x_config_key("connectors.x.reply.qualification"))
     try:
         metrics = evaluate_report(report, fingerprint)
+    except (OSError, sqlite3.Error, RuntimeError):
+        return {"qualified": False, "reason": "Cannot verify release conversation history.", "fingerprint": fingerprint,
+                "categories": list(REQUIRED_CATEGORIES), "minimum_cases": 200}
     except (ValueError, TypeError, KeyError) as exc:
         return {"qualified": False, "reason": str(exc), "fingerprint": fingerprint,
                 "categories": list(REQUIRED_CATEGORIES), "minimum_cases": 200}

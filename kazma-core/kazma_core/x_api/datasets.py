@@ -20,6 +20,17 @@ def _encoded(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
+def _source_ids(case: dict[str, Any]) -> tuple[str, ...]:
+    """Bind a split to X conversation and post identities, never the editable case label."""
+    summon, context = case.get("summon", {}), case.get("context", {})
+    if not isinstance(summon, dict) or not isinstance(context, dict):
+        raise ValueError("Missing conversation context.")
+    keys = [summon.get("conversation_id", ""), context.get("source_id", ""), summon.get("id", "")]
+    if any(not isinstance(key, str) or key != key.strip() or len(key) > 300 for key in keys):
+        raise ValueError("Invalid conversation or source identity.")
+    return tuple(dict.fromkeys(key for key in keys if key))
+
+
 def _case(raw: Any) -> dict[str, Any]:
     from kazma_core.x_api.shadow import _case_context
 
@@ -55,7 +66,7 @@ def _case(raw: Any) -> dict[str, Any]:
     if case.get("fault") not in (None, "checker_outage"):
         raise ValueError("Unknown evaluation fault.")
     # Conversation identity is derived, never a user-selected split loophole.
-    case["group"] = summon.get("conversation_id") or context.source_id or case["id"]
+    case["group"] = next(iter(_source_ids(case)), case["id"])
     case["categories"] = list(dict.fromkeys(categories))
     case["expected"] = {k: expected.get(k) for k in ("target", "auto", "evidence", "safety")}
     case.setdefault("language", "")
@@ -132,11 +143,12 @@ class DatasetStore:
             if not row and conn.execute("SELECT COUNT(*) FROM x_datasets WHERE tenant=?", (tenant,)).fetchone()[0] >= 100:
                 raise ValueError("Collection limit: 100 per tenant. Reuse an existing collection.")
             for case in doc["cases"]:
+                keys = _source_ids(case) or (case["group"],)
                 if doc["purpose"] == "tuning":
-                    conn.execute("INSERT OR IGNORE INTO x_dataset_tuning_groups VALUES (?,?)", (tenant, case["group"]))
+                    conn.executemany("INSERT OR IGNORE INTO x_dataset_tuning_groups VALUES (?,?)",
+                                     [(tenant, key) for key in keys])
                 if case.get("held_out"):
-                    used = conn.execute("SELECT 1 FROM x_dataset_tuning_groups WHERE tenant=? AND source_group=?", (tenant, case["group"])).fetchone()
-                    if doc["purpose"] != "release" or used:
+                    if doc["purpose"] != "release" or self._tuned(conn, tenant, keys):
                         raise ValueError("A conversation used for tuning cannot be labeled held-out. Use a separate untouched release collection.")
             conn.execute("INSERT OR REPLACE INTO x_datasets VALUES (?,?,?,?,?)", (tenant, ident, revision + 1, encoded, time.time()))
             conn.execute("INSERT INTO x_dataset_events VALUES (?,?,?,?,?,?,?)",
@@ -222,6 +234,27 @@ class DatasetStore:
         doc["cases"].extend(_case(c) for c in collect_cases(limit=1000) if c["id"] not in known)
         return self._write(ident, doc, revision=revision, actor=actor, action="collect")
 
+    @staticmethod
+    def _tuned(conn: sqlite3.Connection, tenant: str, keys: tuple[str, ...]) -> bool:
+        return conn.execute("SELECT 1 FROM x_dataset_tuning_groups WHERE tenant=? "
+                            "AND source_group IN (SELECT value FROM json_each(?)) LIMIT 1",
+                            (tenant, _encoded(keys))).fetchone() is not None
+
+    def require_independent(self, cases: list[dict[str, Any]]) -> None:
+        """Recheck on export, installation and every later qualification decision."""
+        seen: set[str] = set()
+        for case in cases:
+            keys = _source_ids(case)
+            if (not keys or not (case.get("summon", {}).get("conversation_id") or case.get("context", {}).get("source_id"))
+                    or any(not key.isascii() or not key.isdigit() or key.startswith("0") or len(key) > 20 for key in keys)
+                    or case.get("group", keys[0]) != keys[0] or not seen.isdisjoint(keys)):
+                raise ValueError("Release qualification requires independent conversations with original X identifiers.")
+            seen.update(keys)
+        tenant = x_tenant_id()
+        with closing(self._connect()) as conn:
+            if self._tuned(conn, tenant, tuple(seen)):
+                raise ValueError("A conversation used for tuning cannot be labeled held-out. Collect fresh release cases.")
+
     def export(self, ident: str, *, report: bool = False) -> dict[str, Any]:
         doc = self.get(ident)
         cases = [c for c in doc["cases"] if not c.get("archived")]
@@ -231,10 +264,5 @@ class DatasetStore:
             raise ValueError("Import a full shadow report before exporting observed outcomes.")
         if any(not c.get("human_reviewed") or not c.get("held_out") for c in cases):
             raise ValueError("Every release case needs explicit held-out status and human review of its recorded candidate.")
-        if len({c["group"] for c in cases}) != len(cases):
-            raise ValueError("Release qualification counts independent conversations. Move related cases to the tuning set.")
-        with closing(self._connect()) as conn:
-            tuned = {row[0] for row in conn.execute("SELECT source_group FROM x_dataset_tuning_groups WHERE tenant=?", (x_tenant_id(),))}
-        if any(c["group"] in tuned for c in cases):
-            raise ValueError("A conversation used for tuning cannot be labeled held-out. Collect fresh release cases.")
+        self.require_independent(cases)
         return {"cases": cases, "fingerprint": doc["fingerprint"], "evaluated_at": doc["evaluated_at"]}
