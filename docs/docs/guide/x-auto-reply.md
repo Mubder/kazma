@@ -34,14 +34,18 @@ Existing subjects keep their own rules. Custom keeps the current form values.
 Try a sample before saving. A preview can use the configured model and its
 budget. It cannot post. The timer measures this page from verified identity
 to the first successful preview. It resets on reload or account change.
-The job is a starting point for the form. Saving persists the individual
-settings. Only **All settings** offers automatic mode.
+Use **Limits** to review the selected job's maximum reply permission.
+Every new job starts with drafts only. The saved limits belong to the
+verified account. Switching jobs requires a new evaluation before automation.
+Only **All settings** offers automatic mode.
 
 من وكيل إكس اختر **الإعداد خطوة بخطوة**. راجع اقتراحات المهمة ثم اربط الحساب
 واختبر الاتصال. اختر النموذج والمواضيع والمكتبات والأسلوب والحدود. جرّب مسودة
 قبل الحفظ. قد تستهلك المعاينة من ميزانية النموذج ولا تنشر شيئًا على إكس.
 يبدأ قياس الوقت بعد التحقق من الحساب وينتهي عند أول معاينة ناجحة في الصفحة.
-الرد التلقائي متاح من **كل الإعدادات** فقط.
+راجع في **الحدود** أقصى صلاحية للرد لكل مهمة. تبدأ المهام الجديدة
+بالمسودات فقط وترتبط الحدود بالحساب الموثّق. يتطلب تغيير المهمة تقييمًا
+جديدًا قبل التشغيل التلقائي. الرد التلقائي متاح من **كل الإعدادات** فقط.
 
 ### Voice preview
 
@@ -115,8 +119,9 @@ username and review the new evaluation fingerprint before enabling automation.
 تستخدم الردود التلقائية والمحاكاة آخر اسم مستخدم تحققت منه منصة إكس.
 عند تغييره تحقّق من الاسم الجديد وراجع بصمة التقييم الجديدة قبل التفعيل.
 
-**Archive** hides an exchange and its history from Inbox. It preserves the
-local record, including the protection against a second reply. **Delete on X
+**Archive** hides an exchange and its history from Inbox. A Space can set a
+[retention period](./x-publisher.md#operations-and-recovery) for closed
+conversations. Duplicate protection survives expiry. **Delete on X
 and archive** requires confirmed deletion of the posted reply first. Neither
 action erases backups. Unresolved cases and uncertain sends stay visible.
 
@@ -129,7 +134,8 @@ model. Archived conversations drop out of the visible totals.
 تعرض **المؤشرات** قرارات المراجعين خلال آخر ٢٤ ساعة وتربطها بالإعدادات المناسبة.
 لا تُعدّل الملاحظات المواضيع ولا تُدرّب نموذجًا. تُستبعد المحادثات المؤرشفة.
 
-تُخفي **الأرشفة** المحادثة وسجلها من الوارد مع حفظ السجل المحلي لمنع تكرار
+تُخفي **الأرشفة** المحادثة وسجلها من الوارد. يمكن تحديد مدة الاحتفاظ
+بالمحادثات المغلقة في ضوابط النشر. يبقى معرّف المحادثة لمنع تكرار
 الرد. يتطلب **حذف في إكس وأرشفة** تأكيد حذف الرد المنشور أولًا. لا يمسح أي
 من الإجراءين النسخ الاحتياطية. تبقى الحالات المفتوحة ونتائج الإرسال المجهولة ظاهرة.
 

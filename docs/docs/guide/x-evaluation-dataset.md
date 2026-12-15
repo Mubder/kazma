@@ -42,6 +42,20 @@ the actual critical-violation count after inspection. Saving without review
 keeps your annotations and clears any previous human-review status. Partial
 cases do not count toward release qualification.
 
+For a recorded held-out candidate, optionally assess factual support,
+language and tone together. Use **No factual claims** to exclude an opinion
+from the factual denominator. Unrated drafts do not earn a pass. A failed
+human rating on a candidate predicted eligible for automatic posting blocks
+release. The editor shows coverage and results by language for independent
+conversations. Insights shows the current qualifying report. When a linked
+conversation expires, Kazma excludes it and withdraws affected reports.
+
+يمكنك تقييم التوثيق واللغة والأسلوب معًا لمسودة مسجّلة من حالات الاختبار
+المستقلة. استبعد الرأي الخالي من الادعاءات الواقعية من حساب التوثيق.
+لا تنال مسودة بلا تقييم درجة نجاح. يمنع إخفاق المسودة المرشّحة للرد
+التلقائي اجتياز التقييم. يعرض المحرّر التغطية والنتائج حسب اللغة.
+يُستبعد سجل المحادثة المنتهية صلاحيته وتُسحب التقارير المرتبطة به.
+
 Save failures retain your edits and show an error beside Save, including missing
 review fields, invalid values and server errors. A successful save closes the
 editor and displays a confirmation. Mark source completeness only after
