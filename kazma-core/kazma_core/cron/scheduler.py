@@ -1035,7 +1035,7 @@ class CronScheduler:
                 from kazma_core.cron.settings import cron_settings
 
                 settings = await asyncio.to_thread(cron_settings)
-            if self._is_missed(job, now, settings.catchup_seconds):
+            if job.fire_window(now, settings.catchup_seconds) == "missed":
                 await self._record_missed(job, now)
                 continue
             if availability.is_away() and (job.kind != "reminder" or spaces_enforced()):
@@ -1141,18 +1141,6 @@ class CronScheduler:
         takes none."""
         return job.kind != "reminder"
 
-    @staticmethod
-    def _is_missed(job: ScheduledJob, now: datetime, default_catchup_s: int) -> bool:
-        """Due longer ago than the job's catch-up window (a day, a reload...)."""
-        try:
-            due = datetime.fromisoformat(str(job.next_run))
-        except (TypeError, ValueError):
-            return False
-        if due.tzinfo is None:
-            due = due.replace(tzinfo=UTC)
-        window = job.catchup_seconds or default_catchup_s
-        return (now - due).total_seconds() > window
-
     # ── recovery ─────────────────────────────────────────────────────────
 
     async def _recover(self, *, boot: bool) -> None:
@@ -1207,7 +1195,8 @@ class CronScheduler:
         # 15-minute task fire outlived its own lease (audit 2026-10-26 AUD-019).
         lease = max(_FIRE_LEASE_MIN_S, float(settings.task_budget_seconds) + _FIRE_LEASE_MARGIN_S)
         claimed = await self._store.claim_job(job.job_id, owner=self._owner, lease_seconds=lease,
-                                              expected_version=job.version)
+                                              expected_version=job.version,
+                                              default_catchup_s=settings.catchup_seconds)
         if not claimed:
             self._in_flight.discard(job.job_id)
             logger.debug("[CronScheduler] %s claimed by another instance or changed — skipping", job.job_id)

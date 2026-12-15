@@ -111,7 +111,9 @@ async def _plant(store, *, tenant: str, creator: str, kind: str = "reminder", pr
 async def _fire(sched, store, job_id: str) -> ScheduledJob:
     job = await store.get(job_id)
     assert job is not None
-    await sched._execute(job)
+    from tests.test_cron_clock import fire_when_due
+
+    await fire_when_due(sched, store, job)
     after = await store.get(job_id)
     assert after is not None
     return after

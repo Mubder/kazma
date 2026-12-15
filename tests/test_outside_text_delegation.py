@@ -435,7 +435,9 @@ async def _book_and_fire(tmp_path, monkeypatch, *, booked_after_outside_text: bo
         assert booked["ok"], booked
         job = await store.get(booked["job_id"])
         assert bool(job.outside_text) is booked_after_outside_text
-        await sched._execute(job)
+        from tests.test_cron_clock import fire_when_due
+
+        await fire_when_due(sched, store, job)
     finally:
         await store.close()
     return fetched

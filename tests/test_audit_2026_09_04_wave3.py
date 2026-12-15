@@ -95,8 +95,10 @@ async def test_cron_failure_budget_and_alerts(tmp_path):
     await store.init()
     scheduler = CronScheduler(store=store, graph_builder=lambda: _FailingGraph())
 
+    from tests.test_cron_clock import fire_when_due
+
     job = ScheduledJob(
-        job_id="failing_job",
+        job_id="failing_job", next_run=store.clock.now().isoformat(),
         timing="daily at 9am",
         prompt="fail me",
         platform="telegram",
@@ -108,7 +110,7 @@ async def test_cron_failure_budget_and_alerts(tmp_path):
 
     with patch("kazma_core.observability.ops_alerts.alert") as mock_alert:
         # First failure
-        await scheduler._execute(await store.get("failing_job"))
+        await fire_when_due(scheduler, store, await store.get("failing_job"))
         jobs = await store.list_active()
         assert len(jobs) == 1
         assert jobs[0].failure_count == 1
@@ -117,13 +119,13 @@ async def test_cron_failure_budget_and_alerts(tmp_path):
         assert "cron.job_failure" in mock_alert.call_args[0]
 
         # Second failure
-        await scheduler._execute(await store.get("failing_job"))
+        await fire_when_due(scheduler, store, await store.get("failing_job"))
         jobs = await store.list_active()
         assert jobs[0].failure_count == 2
         assert jobs[0].status == JobStatus.PENDING
 
         # Third failure - failure budget exceeded
-        await scheduler._execute(await store.get("failing_job"))
+        await fire_when_due(scheduler, store, await store.get("failing_job"))
         # Should now be marked FAILED (no longer in list_active)
         active_jobs = await store.list_active()
         assert len(active_jobs) == 0
@@ -135,7 +137,7 @@ async def test_cron_failure_budget_and_alerts(tmp_path):
     # Test success resets failure count (a reminder's fire succeeds without a
     # model; its delivery is the outbox's business, not the fire's).
     job2 = ScheduledJob(
-        job_id="flaky_job",
+        job_id="flaky_job", next_run=store.clock.now().isoformat(),
         timing="daily at 9am",
         prompt="recover me",
         platform="telegram",
@@ -149,7 +151,7 @@ async def test_cron_failure_budget_and_alerts(tmp_path):
     assert job2_active.failure_count == 1
 
     with patch("kazma_core.observability.ops_alerts.alert"):
-        await scheduler._execute(job2_active)
+        await fire_when_due(scheduler, store, job2_active)
     job2_final = await store.get(job2.job_id)
     assert job2_final.failure_count == 0
     await store.close()

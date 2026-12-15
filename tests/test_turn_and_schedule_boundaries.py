@@ -69,3 +69,29 @@ async def test_repeated_scheduled_occurrence_has_one_write(tmp_path, monkeypatch
         assert graph.calls == 3 and writes.execute.await_count == 2
     finally:
         await store.close()
+
+
+@pytest.mark.parametrize("shift", [-10, 61])
+async def test_job_must_still_be_due_after_queue(tmp_path, shift):
+    from datetime import UTC, datetime
+
+    from kazma_core.cron.scheduler import CronScheduler
+    from kazma_core.cron.store import SQLiteCronStore
+    from tests.test_cron_clock import _FakeClock
+    from tests.test_cron_fire_record import _insert, _job
+
+    clock = _FakeClock(datetime(2027, 1, 1, tzinfo=UTC))
+    store = SQLiteCronStore(db_path=str(tmp_path / "cron.db"), clock=clock)
+    await store.init()
+    try:
+        await _insert(store, job_id="late", timing="daily at 9am", next_run=clock.now().isoformat(),
+                      catchup_seconds=60)
+        sched = CronScheduler(store=store)
+        job = await _job(store, "late")
+        clock.advance(shift)
+        sched._produce = AsyncMock(side_effect=AssertionError("outside fire window"))
+        await sched._execute(job)
+        sched._produce.assert_not_called()
+        assert not sched.active_fire_count()
+    finally:
+        await store.close()
