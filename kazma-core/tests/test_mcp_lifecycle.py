@@ -190,14 +190,16 @@ async def test_legacy_client_stdio_read_uses_configured_timeout() -> None:
         name="slow",
         transport="stdio",
         command=["server"],
-        timeout=0.05,
+        # Long enough for the read's thread to start on a busy machine: at
+        # 0.05 s the timeout fired before it did (CI, 2026-12-15).
+        timeout=1.0,
     )
     client._process = SimpleNamespace(
         stdin=SimpleNamespace(write=lambda _data: None, flush=lambda: None),
         stdout=SimpleNamespace(readline=readline),
     )
     try:
-        with pytest.raises(MCPConnectionError, match="timed out after 0.05s"):
+        with pytest.raises(MCPConnectionError, match="timed out after 1s"):
             await client._send_stdio('{"id": 1}\n')
         assert read_started.is_set()
         assert client.connected is False
