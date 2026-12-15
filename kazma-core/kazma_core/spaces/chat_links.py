@@ -701,7 +701,7 @@ def is_their_address(account_id: str, target: Any, space_id: str = "") -> bool:
 # ── What the sender is told ─────────────────────────────────────────────
 
 _WHERE_EN = "Kazma: Settings → My account → Chat apps"
-_WHERE_AR = "Kazma: الإعدادات ← حسابي ← تطبيقات الدردشة"
+_WHERE_AR = "كاظمه: الإعدادات ← حسابي ← تطبيقات الدردشة"
 
 
 def reply_text(redemption: Redemption, user_text: str | None = None) -> str:
@@ -716,15 +716,15 @@ def reply_text(redemption: Redemption, user_text: str | None = None) -> str:
         en = (f"Linked: this {label} account is now the Kazma account of {who}, and what you "
               f"send here runs as {who}. If that is not you, ask whoever runs this Kazma to "
               "remove the link.")
-        ar = (f"تمّ الربط: حساب {label} هذا صار حساب {who_ar} في Kazma، وما ترسله هنا يُنفَّذ "
-              f"باسم {who_ar}. إن لم يكن هذا أنت فاطلب ممّن يدير Kazma هذا إزالة الربط.")
+        ar = (f"تمّ الربط: حساب {label} هذا صار حساب {who_ar} في كاظمه، وما ترسله هنا يُنفَّذ "
+              f"باسم {who_ar}. إن لم يكن هذا أنت فاطلب ممّن يدير هذا التثبيت من كاظمه إزالة الربط.")
     elif outcome == "already_linked":
         en = f"This {label} account is already the Kazma account of {who}."
-        ar = f"حساب {label} هذا هو حساب {who_ar} في Kazma من قبل."
+        ar = f"حساب {label} هذا هو حساب {who_ar} في كاظمه من قبل."
     elif outcome == "linked_elsewhere":
         en = (f"This {label} account is linked to another Kazma account. Unlink it there first "
               f"({_WHERE_EN}).")
-        ar = f"حساب {label} هذا مربوط بحساب آخر في Kazma. فُكّ ربطه هناك أولًا ({_WHERE_AR})."
+        ar = f"حساب {label} هذا مربوط بحساب آخر في كاظمه. فُكّ ربطه هناك أولًا ({_WHERE_AR})."
     elif outcome == "wrong_platform":
         en = (f"That code was made for {other}, and it can no longer be used. Get a code for "
               f"{label} in {_WHERE_EN}.")
@@ -736,10 +736,10 @@ def reply_text(redemption: Redemption, user_text: str | None = None) -> str:
               f"جديد من {_WHERE_AR}، وأرسله إليّ مباشرة.")
     elif outcome == "account_gone":
         en = "That code's Kazma account is disabled or no longer exists. Nothing was linked."
-        ar = "حساب Kazma صاحب ذلك الرمز معطّل أو لم يعد موجودًا. لم يُربط شيء."
+        ar = "حساب كاظمه صاحب ذلك الرمز معطّل أو لم يعد موجودًا. لم يُربط شيء."
     elif outcome == "unavailable":
         en = "Kazma could not link right now. Get a new code and try again in a minute."
-        ar = "تعذّر على Kazma الربط الآن. احصل على رمز جديد وحاول بعد دقيقة."
+        ar = "تعذّر على كاظمه الربط الآن. احصل على رمز جديد وحاول بعد دقيقة."
     else:  # wrong_code, used, expired
         en = ("That code does not work. A code works once, for ten minutes. Get a new one in "
               f"{_WHERE_EN}.")

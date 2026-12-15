@@ -28,7 +28,7 @@ PUBLISHED_UNDO = "a PUBLISHED post: deleting it cannot be undone"
 _PUBLISHED_UNDO_AR = "منشور منشور: حذفه لا يمكن التراجع عنه"
 
 _MISSING_EN = "The post's text is not in Kazma's records and could not be read."
-_MISSING_AR = "نص المنشور غير موجود في سجلات Kazma ولم يُقرأ."
+_MISSING_AR = "نص المنشور غير موجود في سجلات كاظمه ولم يُقرأ."
 
 _IRREVERSIBLE_OPS = frozenset({"deletePosts", "unrepostPost"})
 

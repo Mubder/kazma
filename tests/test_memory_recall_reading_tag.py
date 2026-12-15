@@ -5,7 +5,7 @@ from a turn stays the model's (``llm_inferred``), and so do the facts a
 memory tool or a system tool wrote. The recall block injected into a turn
 showed every fact the same way, so the model could not tell the facts the
 user stated from Kazma's readings. A fact whose source is not the user's own
-words now carries "(Kazma's reading)", or "(قراءة Kazma)" when the fact is
+words now carries "(Kazma's reading)", or "(قراءة كاظمه)" when the fact is
 Arabic; one whose source is not recorded, "(source unknown)"
 (``recall._reading_tag``).
 

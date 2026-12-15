@@ -156,7 +156,7 @@ COMMANDS: tuple[Command, ...] = (
     Command(
         "report",
         "Report a problem to Kazma's makers (you see it first)",
-        "الإبلاغ عن مشكلة لصانعي Kazma (تراها أولاً)",
+        "الإبلاغ عن مشكلة لصانعي كاظمه (تراها أولاً)",
         web=True,
         page=None,
         arguments="<what happened>",

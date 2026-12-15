@@ -286,7 +286,7 @@ def _beside_note(query: str) -> str:
 #: ``recall.MIRROR_UNREAD`` and ``MIRROR_UNREAD_LOCAL_WHOLE`` in Arabic: the
 #: mirror's sentence was English whatever the question (the recheck of
 #: 2081c77fa).
-_MIRROR_UNREAD_AR = "تعذّرت الآن قراءة الذكريات التي كتبتها تثبيتات Kazma الأخرى (لم تُجب نسخة Postgres)"
+_MIRROR_UNREAD_AR = "تعذّرت الآن قراءة الذكريات التي كتبتها تثبيتات كاظمه الأخرى (لم تُجب نسخة Postgres)"
 _MIRROR_WHOLE_AR = "وبُحث في ذكريات هذا التثبيت كلها"
 
 

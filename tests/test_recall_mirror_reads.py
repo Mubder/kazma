@@ -327,7 +327,7 @@ def test_nothing_found_with_the_mirror_unread_is_no_failure(local: sqlite3.Conne
 
 @pytest.mark.parametrize(("query", "unread", "whole"), [
     (QUESTION, "could not be read just now", "searched in full"),
-    ("متى ينتهي جوازي", "تعذّرت الآن قراءة الذكريات التي كتبتها تثبيتات Kazma الأخرى", "بُحث في ذكريات هذا التثبيت كلها"),
+    ("متى ينتهي جوازي", "تعذّرت الآن قراءة الذكريات التي كتبتها تثبيتات كاظمه الأخرى", "بُحث في ذكريات هذا التثبيت كلها"),
 ])
 def test_the_mirrors_sentence_is_in_the_questions_language(local: sqlite3.Connection,
                                                           monkeypatch: pytest.MonkeyPatch, query: str,
