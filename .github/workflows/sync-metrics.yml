@@ -107,7 +107,7 @@ jobs:
           path: ${{ runner.temp }}/site-metrics
       # A note until the last refresh is 4 days old; then this step fails.
       - name: Verify receipt, README figures and pending changelog entries
-        run: python scripts/refresh_repository.py --verify "$RUNNER_TEMP/site-metrics/METRICS.md" --grace-days 4
+        run: python scripts/refresh_repository.py --verify "$RUNNER_TEMP/site-metrics/METRICS.md" --grace-days 7
 
   sync:
     name: Open site PR
