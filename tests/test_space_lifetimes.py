@@ -40,6 +40,19 @@ def test_install_names_in_space_settings():
     assert _pointer_belongs_to(name, "voice.livekit.api_secret")
 
 
+def test_children_only_see_jobs_here(monkeypatch):
+    from kazma_core.agent.child_run_tool import _query_crawl
+    from kazma_core.web_acquire import crawl_jobs
+
+    monkeypatch.setattr(crawl_jobs, "failure_reason", lambda row: "")
+    monkeypatch.setattr(crawl_jobs, "jobs_here", lambda: {"mine"})
+    monkeypatch.setattr(crawl_jobs, "inspect_jobs",
+                        lambda key, within=None: {} if within is None or key in within else None)
+    with scope.as_if_enforced(), scope.bind_scope("team", "member"):
+        assert not _query_crawl("legacy")[0]
+        assert _query_crawl("mine")[0]
+
+
 def test_removed_crawler_cannot_fetch(monkeypatch):
     from kazma_core.spaces import identity
     from kazma_core.stores.knowledge_ingest import _knowledge_off_now
