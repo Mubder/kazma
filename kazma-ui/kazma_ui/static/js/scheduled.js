@@ -18,7 +18,7 @@
 
 /* The page's status classes. kazma_ui/scheduled_api.py SCHEDULED_STATUS_CLASS
  * is the same map (tests/test_scheduled_presentation.py holds them equal). */
-const STATUS_CLASS = {
+var STATUS_CLASS = {
     // cron jobs
     pending: 'upcoming',
     running: 'upcoming',
@@ -40,7 +40,7 @@ const STATUS_CLASS = {
     expired: 'failed',
 };
 
-const STATUS_TONE = {
+var STATUS_TONE = {
     upcoming: 'badge-info',
     attention: 'badge-warning',
     done: 'badge-success',
@@ -57,7 +57,7 @@ function statusClass(task) {
 // The tabs' rows and the counts beside them, from one list each (resilience
 // plan I): the page said "3 Completed" next to "History (4)" -- a cancelled
 // job was in the History tab and in no count.
-const HISTORY_CLASSES = ['done', 'failed', 'cancelled'];
+var HISTORY_CLASSES = ['done', 'failed', 'cancelled'];
 
 function scheduledPage() {
     return {

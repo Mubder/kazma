@@ -312,7 +312,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Clear the saved steps of every chat? The chats and their messages stay, and each continues from its messages. Approvals waiting in any chat are cancelled. This cannot be undone.",
     },
     "dashboard.confirm_delete_session": {
-        "ar": "حذف المحادثة «{title}»؟ تُحذف رسائلها وخطواتها المحفوظة، ويبقى في الذاكرة ما تعلّمه Kazma منها.",
+        "ar": "حذف المحادثة «{title}»؟ تُحذف رسائلها وخطواتها المحفوظة، ويبقى في الذاكرة ما تعلّمه كاظمه منها.",
         "en": "Delete the chat “{title}”? Its messages and saved steps are deleted. What Kazma remembered from it stays in memory.",
     },
     "dashboard.confirm_restore": {
@@ -1208,7 +1208,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "problems.todo.integrity": {
         "en": "Run the command it names on the PC that runs Kazma, then open the security report.",
-        "ar": "شغّل الأمر الذي تذكره على الحاسوب الذي يشغّل Kazma، ثم افتح تقرير الأمان.",
+        "ar": "شغّل الأمر الذي تذكره على الحاسوب الذي يشغّل كاظمه، ثم افتح تقرير الأمان.",
     },
     "problems.todo.observer": {
         "en": "Open Settings → Alerts to see what Kazma Watch saw from outside.",
@@ -1236,6 +1236,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "problems.resolved.observer": {
         "en": "It closes when the outside observer sees Kazma healthy again.",
-        "ar": "تُغلق عندما يرى المراقب الخارجي أن Kazma سليم مجدداً.",
+        "ar": "تُغلق عندما يرى المراقب الخارجي أن كاظمه سليم مجدداً.",
     },
 }

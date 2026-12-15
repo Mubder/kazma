@@ -16,6 +16,8 @@
 from __future__ import annotations
 
 import re
+
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +28,7 @@ _X_STATES = {"scheduled", "deferred", "sending", "outcome_unknown", "published",
 
 def _js_map() -> dict[str, str]:
     src = (JS_DIR / "scheduled.js").read_text(encoding="utf-8")
-    body = src.split("const STATUS_CLASS = {", 1)[1].split("};", 1)[0]
+    body = re.split(r"(?:const|let|var) STATUS_CLASS = \{", src, maxsplit=1)[1].split("};", 1)[0]
     return dict(re.findall(r"^\s*([a-z_]+):\s*'([a-z]+)'", body, re.M))
 
 

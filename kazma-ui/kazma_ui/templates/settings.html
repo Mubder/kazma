@@ -2,7 +2,7 @@
 {% set active_page = "settings" %}
 {% from 'components/x_reply_style.html' import style_controls with context %}
 {% from "components/col_resizer.html" import col_resizer with context %}
-{% block title %}Kazma — {{ t('settings.title') }}{% endblock %}
+{% block title %}{{ t('shell.brand') }} — {{ t('settings.title') }}{% endblock %}
 {% block page_title %}{{ t('settings.title') }}{% endblock %}
 
 {% macro list_retry(key, message, loader) %}

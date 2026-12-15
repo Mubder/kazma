@@ -76,13 +76,13 @@ function memoryTidy() {
         const seen = new IntersectionObserver((entries) => {
           if (entries.some((e) => e.isIntersecting)) {
             seen.disconnect();
-            self.load();
+            void self.reload();
           }
         });
         seen.observe(this.$el);
         this._seen = seen;
       } else {
-        this.load();
+        void this.reload();
       }
       if (typeof window.kazmaAddLeaveHook === "function") {
         window.kazmaAddLeaveHook(() => {
@@ -90,6 +90,17 @@ function memoryTidy() {
           if (self._seen) self._seen.disconnect();
         });
       }
+    },
+
+    // Every read of the review goes through here: a read that throws (the
+    // network, a page left mid-read) shows the failed state and stops the
+    // polling, as a refused answer does, instead of rejecting unseen.
+    reload() {
+      return this.load().catch(() => {
+        this.failed = true;
+        this.loaded = false;
+        this.stopPolling();
+      });
     },
 
     async load() {
@@ -117,7 +128,7 @@ function memoryTidy() {
     startPolling() {
       if (this._timer) return;
       const self = this;
-      this._timer = setInterval(() => { self.load(); }, POLL_MS);
+      this._timer = setInterval(() => { void self.reload(); }, POLL_MS);
     },
     stopPolling() {
       if (this._timer) clearInterval(this._timer);
@@ -141,7 +152,11 @@ function memoryTidy() {
     },
 
     async stop() {
-      if (!this.run || this.busy) return;
+      if (this.busy) return;
+      // Pressed before the section has read its run (it reads once it is on
+      // screen): read it now, so Stop never does nothing in silence.
+      if (!this.run) await this.reload();
+      if (!this.run) return;
       this.busy = true;
       try {
         const d = await post("/api/memory/v2/tidy/runs/" + encodeURIComponent(this.run.id) + "/cancel", {});

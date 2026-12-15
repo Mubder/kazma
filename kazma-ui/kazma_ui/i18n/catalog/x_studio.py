@@ -374,11 +374,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "@{who} summoned",
     },
     "x_studio.kazma_replied": {
-        "ar": "ردّ Kazma",
+        "ar": "ردّ كاظمه",
         "en": "Kazma replied",
     },
     "x_studio.kazma_no_reply": {
-        "ar": "لم يردّ Kazma",
+        "ar": "لم يردّ كاظمه",
         "en": "Kazma did not reply",
     },
     "x_studio.status_awaiting_approval": {

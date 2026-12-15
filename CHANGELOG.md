@@ -2,6 +2,369 @@
 
 **December 2026**
 
+## The account button shows your name and your role (2026-12-15)
+
+**Web UI** · The account button at the foot of the menu shows the name you choose in My account and your role as a coloured badge.
+
+Settings → My account has a Display name field beside your username, which you still sign in with; Arabic, English and mixed names read in their own direction, and the button changes as soon as you save. Roles read Admin, Operator and Viewer, each in its own colour in both themes, and a shared space's members show Owner and Member the same way.
+
+## A module in any folder at the top of Kazma's install is Kazma's own code (2026-12-15)
+
+**Security** · Kazma's tools no longer write a Python module into a new folder at the top of Kazma's install, where an interpreter started there would import it.
+
+Kazma refuses its tools any change to its own install's code, and the one check that decides what that code is counted a folder at the top of the install only when it held `__init__.py`. Python also imports a folder without one (a namespace package), so a module written to `neo4j/GraphDatabase.py` in an install whose workspace is the install's own folder could run inside Kazma the next time it imported that optional package. A module at any depth of any top-level folder that an import can name is now install code: the tools refuse it before their approval card, the install guard refuses it at run time, and the drift alarm and the deploy report such a module that git does not track. They all ask the same check, and a test fails on a second copy of it. A folder no import can name, such as the data folder, and notes and other files that are not modules stay the owner's. In an install whose workspace is still the install's own folder, write code in a project folder outside the install or in the data folder's workspace.
+
+## Python code run on this computer loads no unchecked native code (2026-12-15)
+
+**Security** · Code that `python_exec` runs on this computer can no longer use a package's native code to write into Kazma's own install.
+
+When `python_exec` runs code on this computer (no container), a guard inside the process refuses any change to Kazma's install as it happens. It sees what Python itself does, but not what a package's compiled code does: PyMuPDF, tokenizers and OpenCV could each write text of the code's choosing into Kazma's own files from that compiled code, past the guard, once a person approved the run or an approval window was open. The guard now loads compiled modules only from Python's own library and from the packages known to write files only through Python, each declared with why: numpy, pandas, Pillow, and matplotlib with its two helpers. Any other compiled module is refused with a message in English and Arabic, unless the process runs at Windows' Low integrity level, where Windows itself holds every write. Test runs keep every package, and code in a container is unchanged. The tool's description names the packages.
+
+## Shared spaces disconnect accounts when a member leaves (2026-12-15)
+
+**Spaces** · When someone leaves a shared space or is removed, Kazma disconnects the mail, calendar, GitHub and X accounts they linked there.
+
+Deleting a person applies the same rule in every shared space they belonged to. Other members can still connect their own accounts during the removal. Kazma removes local credentials before changing membership and leaves the accounts at the provider intact.
+
+## Kazma checks the Spaces setting before serving requests (2026-12-15)
+
+**Spaces** · A failed settings read at startup can no longer put members in the owner's space.
+
+During a database outage, Kazma reads the Spaces setting from its local copy before starting chat apps in read-only mode. If a settings read fails, Kazma raises an alert and retries once. If the setting remains unreadable, startup stops before anyone can sign in.
+
+## One Arabic name for Kazma (2026-12-14)
+
+**Web UI** · Kazma now uses كاظمه throughout the Arabic interface, generated documents and guides.
+
+The default instructions use the same spelling. Earlier spellings are still recognised in requests, and upgrades preserve custom prompts.
+
+## Voice holds survive the Add sheet opening (2026-12-14)
+
+**Chat** · A voice recording held with the Space key keeps recording when the Add sheet opens or the mouse moves away.
+
+The Add sheet no longer moves focus away when focus is already inside it, and only the input that started a recording (keyboard, mouse or touch) can end it. The voice buttons stay unavailable until the page knows whether voice is allowed. Browser tests cover the keyboard and mouse paths in English and Arabic.
+
+## Chat switches wait for the current budget (2026-12-14)
+
+**Chat** · Long and Mission now wait for the saved budget before accepting another tap.
+
+The composer offers voice, Plan, YOLO and Unrestricted according to the current person’s permissions. An active mode can still be turned off when permission to start it changes. Stopping live voice releases the microphone even if the browser grants access later.
+
+## Chat and navigation controls stay in one place (2026-12-14)
+
+**Web UI** · Open the space menu below the logo and the account menu at the bottom of the sidebar or phone drawer.
+
+Choose a model in the message box on either screen. Open the chat title for its space, memory, modes, budget and usage. Refreshing Chat no longer shows an extra sessions column. Switching between Long and Mission updates the active label and its screen reader name.
+
+## Waiting replies survive a restart (2026-12-14)
+
+**Chat apps** · Replies waiting for another attempt keep their text when Kazma stops.
+
+If a restart interrupts a batch, Kazma resumes the replies it had yet to try. It leaves an interrupted send alone because the message may have arrived.
+
+## Chat apps explain interrupted requests (2026-12-14)
+
+**Chat apps** · Kazma sends a notice for each queued or interrupted request at shutdown.
+
+The chat outbox holds the notices until the app reconnects. WhatsApp can also continue a saved turn after a restart when it is safe to do so.
+
+## Desktop usage figures stay on one line (2026-12-14)
+
+**Chat** · Budget, cost, context and tokens now line up across both rows, with equal space on either side of the divider.
+
+On a desktop window the figures no longer wrap to a second line, at any width from 821 pixels, in English and Arabic. The phone layout is unchanged.
+
+## Compact work pages and phone controls (2026-12-14)
+
+**Web UI** · Activity keeps each result beside its person on phones, and the Swarm summary leaves more room for tasks.
+
+Settings, People, Memory, Documents, Scheduled and the IDE use tighter layouts. Sign-in and setup have larger touch targets, and short confirmations open at the bottom of the phone.
+
+## The Dashboard's refresh answers a space's own sign-ins only (2026-12-14)
+
+**Security** · An API token below admin no longer reads the start of the owner's latest messages and tool results from the Dashboard.
+
+The Dashboard's refresh (`GET /api/dashboard/status`) answers with the bound space's totals and the first 200 characters of each of its newest model and tool calls. It was classed as one of the install's routes, so the rule that keeps a viewer or operator token out of a space's routes never judged it, and such a token read the owner's own words and what their tools read there, while the Dashboard's live feed refused the same token. The route is now a space's route, like its page and its live feed: a person's own sign-in sees their space's entries, the install's secret and an admin token see them as before, and a token below admin is refused with `own_sign_in_only`. The test of every route a member reaches among the install's routes now also asks each one with a token, the owner's words planted in a trace.
+
+## Document worker dependencies match the tested versions (2026-12-14)
+
+**Documents** · The document worker now uses the same Markdown, PDF and OCR library versions as the test suite.
+
+The worker and its OCR model build stage both use ONNX Runtime 1.32.0 and packaging 26.4. The build stage also updates filelock to 4.4.1.
+
+## Usage includes empty-answer retries (2026-12-14)
+
+**Chat** · Kazma checks the remaining budget before asking a model to retry an empty answer.
+
+Usage records each call separately. Both calls count toward token and spending limits, including the active task’s budget.
+
+## Local Linux checks follow the pull request test plan (2026-12-14)
+
+**Developer** · The Linux check runs the same unit tests as CI and stops if Docker Desktop is unavailable.
+
+The handoff check still runs affected tests and Ruff. Before pushing a branch,
+run `python scripts/prepush.py --only linux`. For UI changes, also run the
+browser tests listed by the PR plan. Pre-commit checks staged workflows
+with actionlint, and CI checks every workflow with the same version.
+
+## Every loopback address is this computer to Kazma's peer checks (2026-12-14)
+
+**Security** · A program on this computer is judged the same whichever loopback address it connects from.
+
+While Kazma's tools run at Windows' Low integrity level, Kazma refuses a request from a program below its own level. That check looked up only three loopback addresses, so a tool that connected from another one, such as 127.0.0.2, passed it, and with `KAZMA_TRUST_LAN=1` it was signed in as the owner. One rule now decides whether a peer is loopback (every address of 127.0.0.0/8, `::1` and their IPv4-mapped forms), and the integrity check, the automatic sign-in on this computer, the local-network sign-in, the rebinding check and the local activity check all ask it. A loopback address is never taken for a device on the local network, and a peer at the server's own address is looked up too.
+
+## Memory repair checks for reused turn numbers (2026-12-14)
+
+**Memory** · Repairing old copies of file messages protects facts from other turns that shared their number.
+
+When an old copy cannot be safely removed, the repair report lists the shared number as the reason. The repair pass also revisits chats that had memory switched off and reports copies whose original statement time is unknown.
+
+## A new memory map (2026-12-14)
+
+**Memory** · The Memory page draws its map again, with you in the centre, your major things on a ring, and each smaller thing beside its major.
+
+Switch to Organic for a free layout. Hover a thing to bring it and what it touches forward; click it for its facts, newest first and dated (a bottom sheet on a phone). The search finds Arabic names in any usual spelling. The Effects menu has a switch for each effect: the map blooming open, the thing under the pointer lifting, the ring turning to the major you click, new facts pulsing, the map growing in the order you told it things, the path between two things, ring guides, and your photo in the centre with an icon per kind. Dragging, groups, the time slider, filters, the clean-up actions, double-click to the list, the keyboard and the exports work as before.
+
+## Private turns stay out when memory comes back on (2026-12-14)
+
+**Memory** · Turning memory back on in a chat app or a Time Travel fork keeps private turns out of memory.
+
+Kazma records which turns were already present when you switched memory off. Forks keep the original turn IDs, so forgetting a turn also removes its identified copies in the same space. Restoring a backup replays the exclusions even if the chat is gone.
+
+## Forgetting reaches turns waiting to be saved (2026-12-14)
+
+**Memory** · Forgetting a phrase now keeps matching queued turns out of memory during recovery.
+
+Kazma records each matching turn before clearing its queued text. When you forget a memory or a fact and its source by ID, the request itself stays out even if Kazma misses the wording in English or Arabic. A separate statement updating a fact can still be remembered.
+
+## Kazma proposes a tidy-up of your memory, and you decide (2026-12-14)
+
+**Memory** · On the Memory page, in Clean up memory → Tidy up, "Review my memory" has Kazma's model read your memory and propose clean-ups. Nothing changes until you accept a proposal and apply it.
+
+<details>
+<summary>Details</summary>
+
+- It proposes six kinds of change, each with its reason and the facts it touches: what kind each thing is (person, place, project, tool, organisation, event or concept), the main things in your life, links that are missing (a feature to its project), duplicates to join (an English and an Arabic spelling of one name included), clutter to retire (sentence pieces, tickets, operational records), and secrets to forget.
+- Secrets are found by their shape without the model: a fact that holds a password, a key or a token never reaches it, and the page shows it masked.
+- You accept or reject each proposal, or a whole group, and see the numbers now and after (things with a kind, main things, things hanging by one link, facts kept as text). Apply asks first and says which joins and forgets cannot be undone.
+- Applying uses the page's own operations: the merge, Major, ending facts, forgetting a fact. A link is saved as Kazma's reading, never as something you said, and never about you. A proposal whose things changed since is left alone.
+- Forgetting is final here too: any forget clears the review's undecided proposals, so no reason the model wrote outlives what it was about, and the page says a forget cleared them; a review that read your memory before a forget keeps nothing. A proposal you rejected is not proposed again.
+- A review has a spending limit you set (one dollar by default) and counts toward your daily limit; it shows its calls, tokens and cost, and can be stopped. Each call is in the model-call ledger. It reads and changes only the space it runs in; in a shared space only an owner can run one.
+
+</details>
+
+## Migrations save the target Postgres database (2026-12-14)
+
+**Install** · Import keeps a recovery dump beside the local database backups.
+
+Kazma checks the dump before replacing data and restores it if a later import step fails. If recovery fails, the error identifies the saved copy.
+
+## Postgres restores stop on the first error (2026-12-14)
+
+**Install** · A failed database load now rolls back the table replacements.
+
+The backup command, migration import and restore rehearsal treat every nonzero exit as failure. The restore command exits unsuccessfully even when the archive cannot be opened.
+
+## Four tests that failed now and then are fixed at their cause (2026-12-14)
+
+**Developer** · Four tests that failed on a busy machine now hold their own state, read the clock they set, or say why they failed.
+
+The device deletion test starts with its own settings and session lifetime. The container test reads its file openly, so a missing mount fails with its error instead of an empty run. Reply footer tests cross midnight in both languages. Windows snapshot tests cover long Git pack paths.
+
+## Reloads respect work resumed at startup (2026-12-14)
+
+**Install** · The guard counts tasks waiting for a child after a restart and retries inconclusive activity checks before reloading or stopping.
+
+Each turn counts once as it passes from recovery to the chat. If the server answers health checks but activity stays unknown, the guard skips the request at the deadline. It proceeds if the server is down or an older build reports the activity route missing.
+
+## Reminders ask when saved dates disagree (2026-12-14)
+
+**Memory** · A reminder before an event asks which date to use when memory holds conflicting dates for that event.
+
+The Memory page reports failed reads and edits. A failed discard confirmation keeps typed input open.
+Skill installation and server restart move blocking work off the event loop.
+
+## Kazma moves to the KazmaAI organization (2026-12-14)
+
+**Developer** · Updates and project links now point to `KazmaAI/kazma`.
+
+Existing checkouts and signatures from releases through v0.22.1 remain valid.
+The merge queue runs the full CI suite on each combined commit before merging.
+
+## File restores check the database generation (2026-12-14)
+
+**Install** · A restore refuses an unrelated Postgres dump.
+
+Kazma checks the dump named by the file backup and refuses newer dumps. Without a recorded name, the timestamps must match. The cloud drill checks the same pairing.
+
+## Scheduled sends stop when delivery is uncertain (2026-12-14)
+
+**Chat apps** · Kazma asks you to check the chat when it cannot confirm all of a scheduled message.
+
+A lost acknowledgement or a partial delivery ends the send with one warning. Kazma still retries a message the platform definitely refused.
+
+## Scheduled answers arrive in full (2026-12-14)
+
+**Chat apps** · Scheduled reports and reminders can span several messages.
+
+Kazma saves the full answer and splits it at paragraphs or words to fit each chat app. A single word longer than a message continues in the next one.
+
+## Sort models in narrow Settings panels (2026-12-14)
+
+**Web UI** · When Settings shows models as cards, you can still sort by model name, context window, price or calls over the last 30 days.
+
+The redesigned card layout had hidden the only sorting controls. All four are back, sized for touch, in English and Arabic on phones and desktops.
+
+## The side menu keeps one width, and its menus line up with it (2026-12-14)
+
+**Web UI** · Pages and Chats now share the side menu's width, and the space and account menus open at the width of the sidebar.
+
+Dragging the side menu's edge in either view resizes both, and a reload keeps it. A menu opened from the folded sidebar keeps its own width.
+
+## Kazma's version shows beside its name (2026-12-14)
+
+**Web UI** · The sidebar shows Kazma's version next to its name, on desktop and in the phone drawer.
+
+Hover it for the build. The About dialog in the account menu still lists the version, the build and when the server started.
+
+## A flood of failed sign-ins no longer locks everyone out (2026-12-14)
+
+**Security** · A full table of failed sign-ins never refuses a sign-in by itself, the owner's included.
+
+Kazma counts failed sign-ins per address (an IPv6 network by its /64) in tables of at most 4,096 entries. When every entry was near its limit, a full table refused each new address, so a stranger with 4,096 IPv6 /64 networks and five wrong attempts from each could keep the owner and every member from signing in, even with the right secret or password. A full table now makes room fairly: entries with no recent failure go first, then the network holding the most entries gives up its oldest one. A flood drops its own entries, a single address keeps its count, and a right sign-in from a new address always goes through.
+
+## A finished reply alerts each device once (2026-12-14)
+
+**Chat** · A completed reply sends one web push to each subscribed device.
+
+The two completion events for one turn share a notification. A later turn still alerts you even if the answer is identical.
+
+## Site screenshots follow the new navigation (2026-12-14)
+
+**Developer** · The website's screenshot script captures the new navigation in both languages and both themes.
+
+It shows the full desktop menu with every group open, the account menu and the chat details, on desktop and phone. It keeps the double-resolution pixels (3200×2520 desktop, 780×1688 phone) without resizing, runs offline with the chat apps off, and uses readable demo names.
+
+## Regex linearity: telegram inline-code sweep check (2026-12-14)
+
+**Developer** · Added hostile-input linearity checks for the Telegram inline-code regex to the S8786 regex sweep.
+
+The `kazma_gateway.telegram_format._INLINE_CODE_RE` pattern is now exercised by
+`tests/test_sonar_regexes_linear.py::test_hostile_inputs_finish_at_once` against
+backtick-heavy input, so the pattern stays linear as the code evolves.
+
+## Steer now pauses the supervisor (2026-12-14)
+
+**Chat** · Steer now pauses the graph before its next model call.
+
+If a pause cannot be reached, the web and chat apps send the instruction to the running task’s inbox. A refused delivery is reported to the sender.
+
+## Stopped turns stay stopped after a restart (2026-12-14)
+
+**Web UI** · Stop marks the turn abandoned and clears pending tool calls.
+
+The restart scan leaves the turn alone. Stop keeps the plan and its progress available for review.
+
+## Long tasks count only active time (2026-12-14)
+
+**Chat** · Approval waits and time offline no longer use up a task’s active time budget.
+
+Each step records work since the last check. At a pause the driver adds only the remaining time, and a resumed task starts a fresh interval.
+
+## New plans take over the turn timer (2026-12-14)
+
+**Chat** · A task created during a turn can use its own time budget immediately.
+
+The ordinary timer still applies before a tracked task starts. The timeout reply and Settings explain what /long changes in English and Arabic.
+
+## Streamed narration stays in place during tool calls (2026-12-14)
+
+**Developer** · Chat preserves earlier narration when the next step starts, and the observer test now counts work independently of runner speed.
+
+Chat cancels a pending answer update when a tool turns that paragraph into narration. A browser test checks this sequence in English and Arabic. The observer test counts the characters matched at each possible start of a URL scheme and distinguishes the old unbounded pattern from the bounded one.
+
+## Unused dependencies removed; the MCP page's Remove asks first (2026-12-14)
+
+**Install** · An install carries 23 fewer Python packages and every page loads 50 KB less, and removing an MCP server now asks first and says when it failed.
+
+The `ocr` extra no longer installs pytesseract or pdf2image (Kazma runs the Tesseract program itself), and the `test` extra no longer installs fakeredis. The `dev` extra drops locust, and the load tests that used it are gone, with the security minimums only locust's packages needed (werkzeug and msgpack). Settings → Packages lists the extras without them. Packages an existing install already has stay until you remove them.
+
+The htmx browser library served one button: Remove on the MCP page, which removed a server without asking and said "Server removed" even when the removal failed. Remove now asks, in English or Arabic, and shows the server's error when it does not remove it.
+
+## Updates keep local edits through rollback (2026-12-14)
+
+**Install** · A refused server stop or failed reinstall preserves your local changes.
+
+Kazma keeps the Git stash until the update finishes and uses its object ID to recover staged and unstaged edits. Older stashes stay untouched.
+
+## Updates check the checkout after rollback (2026-12-14)
+
+**Install** · A failed rollback now shows the current Git commit and recovery steps.
+
+If a lock prevents the reset, Kazma keeps the recovery record and shows how to return to the previous commit. Package repair is reported separately.
+
+## A document upload is closed off the event loop (2026-12-14)
+
+**Documents** · Receiving an upload no longer writes to disk on the server's event loop.
+
+The upload was spooled through a buffered file whose last chunk (or a whole upload under 8 KiB) was written when the file closed, and that close ran on the event loop. The file is now opened, written and closed in a worker thread, as the history import already does. The off-loop check now names `os.fdopen` beside `open`, with a negative control.
+
+## Recovery preserves the original tool call (2026-12-14)
+
+**Chat** · The non-stop watchdog pauses a task for review when it cannot read its checkpoint.
+
+A readable pending call retains its identity and receipt. If the checkpoint is unavailable after a send, Kazma asks you to check the outcome and leaves the receipt intact.
+
+## Pull requests run affected tests and main runs the full suite (2026-12-13)
+
+**Developer** · A pull request runs the tests and specialist jobs its change can affect; preview them with `python scripts/prepush.py --list`.
+
+Source and register checks run on every pull request. Specialist jobs such as the runtime matrix, install and upgrade drills, Postgres and the document worker run only when their paths change, and still report their required checks. Shared interface changes run every browser test. Add the `full-ci` label to request every job. Pushes to main coalesce so only the newest commit gets the full run, and a nightly run covers everything. A failing main opens or updates one issue that closes on recovery.
+
+## Instant chat replies stay complete when the socket answers first (2026-12-13)
+
+**Chat** · An older text frame arriving after the answer can no longer send a completed turn back to “thinking”.
+
+- The chat checks the journal sequence for both kinds of text update. A late copy of the answer used to reopen the turn until the next server check.
+- The short swarm soak now waits for an idle worker to be removed within its drain budget. The regex sweep confirms slow samples on the matching thread’s CPU clock before reporting them.
+
+## Updates keep working after the move to the KazmaAI organization (2026-12-13)
+
+**Install** · `kazma update` accepts releases from both the current GitHub address and the KazmaAI organization's.
+
+After the repository moves, GitHub serves release files from the new address and new releases are signed by the new owner's release workflow. The updater accepts files from either address, and the signature check accepts either owner's release workflow as long as the certificate names that same owner's repository. A release from any other owner is refused before anything is downloaded.
+
+## A new chat shows its modes and limits before its first message (2026-12-13)
+
+**Chat** · A chat not sent yet shows the modes and limits a new chat starts with, instead of saying it could not check them.
+
+<details>
+<summary>Details</summary>
+
+- The chat bar's modes and limits (Chat, Long, Plan, YOLO, the turn budget) now show for a chat not sent yet: what every new chat starts with, and the install's budgets. Before, the read answered that it could not check them until the first message.
+- The answer for a chat not sent yet is the same, to the byte, as for another person's or another space's chat, and for an id that exists nowhere: it says nothing of whether a chat exists or whose it is, and the read saves nothing.
+- A read that cannot be answered still says so: no chat id, an id no chat can have, a request tied to no space once Spaces is on, or a chat store or settings that cannot be read.
+
+</details>
+
+## Repository metrics and changelog entries move to a shared refresh PR (2026-12-13)
+
+**Developer** · Each change now gets its own changelog fragment, so parallel PRs can add tests without rewriting the same four files.
+
+The daily check on main reports pending entries and stale figures. The maintainer runs `python scripts/refresh_repository.py` on a branch from main to compile the entries and regenerate the metrics together. Website publication continues independently.
+
+## Retry a provider list that failed to load in Settings (2026-12-13)
+
+**Web UI** · Settings now explains when it cannot load the provider list and offers Retry in English and Arabic.
+
+Retry fetches the list again without reloading the page. Provider counts and the empty list message appear only after a successful read. Other affected Settings lists, including saved profiles, connectors, skills and backups, offer the same recovery.
+
+## Swarm cancellation tests wait for dispatch to start (2026-12-13)
+
+**Developer** · The direct dispatch and handoff tests now wait for the worker to enter dispatch before cancelling.
+
+Both tests check that the worker has one task in flight before cancellation and is idle afterward. Slow setup could previously fail the direct test or let the handoff test pass without running its target.
+
 ## A reloaded chat no longer redraws replies that already ended (2026-12-13)
 
 **Chat** · Reloading Chat no longer leaves a finished reply stuck as working or empty; the security report also opens twice as fast.
@@ -40,6 +403,17 @@
 
 - The deploy's own git commands on the live install pointed git's hooks at `nul`, which git on Windows reads as a folder inside the checkout, so a hook placed there could be found at a deploy's pull. They now take Kazma's one no-hook setting: the null device by its full name, with every hook event switched off, including hooks a git configuration names.
 - The check that only one place in Kazma sets git's hooks path now reads the operator scripts too, so a script cannot keep a hooks path of its own.
+
+</details>
+
+## Compact chat (2026-12-12)
+
+**Web UI** · The model picker sits in the message field on desktop and beside the chat title on a phone; files and voice open from Add.
+
+<details>
+<summary>Details</summary>
+
+- Choose a model in the desktop message field or beside the chat title on a phone. Open Add for files and voice. The folded sidebar shows the Kazma logo. Phones keep active modes and usage in view while the switches live in Add.
 
 </details>
 

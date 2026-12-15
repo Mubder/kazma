@@ -761,7 +761,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "documents.isolation_action.remove_environment_override": {
         "en": "KAZMA_DOCUMENT_WORKER_ISOLATION in the environment overrides the setting: remove it from .env, then restart Kazma.",
-        "ar": "المتغيّر KAZMA_DOCUMENT_WORKER_ISOLATION في البيئة يتقدّم على الإعداد: احذفه من ‎.env ثم أعد تشغيل Kazma.",
+        "ar": "المتغيّر KAZMA_DOCUMENT_WORKER_ISOLATION في البيئة يتقدّم على الإعداد: احذفه من ‎.env ثم أعد تشغيل كاظمه.",
     },
     "documents.isolation_action.fix_environment": {
         "en": "KAZMA_DOCUMENT_WORKER_ISOLATION must be process or container.",
@@ -777,11 +777,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "documents.isolation_action.restart_guard": {
         "en": "The guard running Kazma started before it could run the document broker: restart the guard once (see the document processing operations guide).",
-        "ar": "بدأ الحارس الذي يشغّل Kazma قبل أن يصبح قادرًا على تشغيل وسيط المستندات: أعد تشغيل الحارس مرة واحدة (راجع دليل تشغيل معالجة المستندات).",
+        "ar": "بدأ الحارس الذي يشغّل كاظمه قبل أن يصبح قادرًا على تشغيل وسيط المستندات: أعد تشغيل الحارس مرة واحدة (راجع دليل تشغيل معالجة المستندات).",
     },
     "documents.isolation_action.start_guard": {
         "en": "The guard that started Kazma is not running, so nothing runs the document broker: start it.",
-        "ar": "الحارس الذي شغّل Kazma متوقف، فلا شيء يشغّل وسيط المستندات: شغّله.",
+        "ar": "الحارس الذي شغّل كاظمه متوقف، فلا شيء يشغّل وسيط المستندات: شغّله.",
     },
     "documents.isolation_action.wait": {
         "en": "The guard is starting the document broker; it checks its containers first.",
@@ -793,7 +793,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "documents.isolation_action.start_kazma_engine": {
         "en": "Kazma's container engine does not answer: the guard runs its KazmaEngine task and keeps trying. If it stays down, repair it with the command below.",
-        "ar": "محرّك الحاويات الخاص بـ Kazma لا يستجيب: يشغّل الحارس مهمته KazmaEngine ويواصل المحاولة. إن بقي متوقفًا فأصلحه بالأمر أدناه.",
+        "ar": "محرّك الحاويات الخاص بـ كاظمه لا يستجيب: يشغّل الحارس مهمته KazmaEngine ويواصل المحاولة. إن بقي متوقفًا فأصلحه بالأمر أدناه.",
     },
     "documents.isolation_action.start_docker_desktop": {
         "en": "Docker Desktop does not answer: it starts only when someone signs in to this PC. Sign in, or start Docker Desktop; the guard keeps trying.",
@@ -809,11 +809,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "documents.isolation_action.run_broker": {
         "en": "Nothing runs a document broker: run Kazma under the guard, which runs one, or run a broker and point Kazma at it.",
-        "ar": "لا شيء يشغّل وسيط مستندات: شغّل Kazma تحت الحارس فهو يشغّله، أو شغّل وسيطًا ووجّه Kazma إليه.",
+        "ar": "لا شيء يشغّل وسيط مستندات: شغّل كاظمه تحت الحارس فهو يشغّله، أو شغّل وسيطًا ووجّه كاظمه إليه.",
     },
     "documents.isolation_action.check_external_broker": {
         "en": "The document broker Kazma is set to use does not answer or is not attested: check it and its log.",
-        "ar": "وسيط المستندات الذي تستخدمه Kazma لا يستجيب أو لم يُثبت سلامة حاوياته: افحصه وسجلّه.",
+        "ar": "وسيط المستندات الذي تستخدمه كاظمه لا يستجيب أو لم يُثبت سلامة حاوياته: افحصه وسجلّه.",
     },
     "documents.convert_to": {
         "ar": "تحويل إلى",
@@ -850,10 +850,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "documents.files.err.project_folder": {"en": 'A space with a project folder keeps a repository: its files are not moved between spaces.', "ar": 'المساحة ذات مجلد المشروع تحفظ مستودعًا: لا تُنقل ملفاتها بين المساحات.'},
     "documents.files.err.space_limit": {"en": "The other space's files have reached their limit.", "ar": 'بلغت ملفات المساحة الأخرى حدّها.'},
     "documents.files.err.spaces_off": {"en": 'Files move between spaces once Spaces is on.', "ar": 'تُنقل الملفات بين المساحات بعد تشغيل المساحات.'},
-    "documents.files.err.too_large": {"en": 'That file is larger than Kazma moves.', "ar": 'هذا الملف أكبر مما ينقله Kazma.'},
-    "documents.files.err.unfinished": {"en": "The move is not finished yet. Kazma finishes it by itself; look again in a while.", "ar": "لم يكتمل النقل بعد. يكمله Kazma بنفسه؛ تحقق بعد قليل."},
+    "documents.files.err.too_large": {"en": 'That file is larger than Kazma moves.', "ar": 'هذا الملف أكبر مما ينقله كاظمه.'},
+    "documents.files.err.unfinished": {"en": "The move is not finished yet. Kazma finishes it by itself; look again in a while.", "ar": "لم يكتمل النقل بعد. يكمله كاظمه بنفسه؛ تحقق بعد قليل."},
     "documents.files.failed": {"en": "The files could not be read.", "ar": "تعذّرت قراءة الملفات."},
-    "documents.files.intro": {"en": "The files Kazma keeps in this space's own folder. Share one of yours with a shared space, or take back one you shared.", "ar": 'الملفات التي يحفظها Kazma في مجلد هذه المساحة. شارك ملفًا من ملفاتك مع مساحة مشتركة، أو استعد ملفًا شاركته.'},
+    "documents.files.intro": {"en": "The files Kazma keeps in this space's own folder. Share one of yours with a shared space, or take back one you shared.", "ar": 'الملفات التي يحفظها كاظمه في مجلد هذه المساحة. شارك ملفًا من ملفاتك مع مساحة مشتركة، أو استعد ملفًا شاركته.'},
     "documents.files.lost_gone": {"en": "The answer did not arrive. The file is no longer in this space: look for it in the other one.", "ar": "لم يصل الرد. لم يعد الملف في هذه المساحة: ابحث عنه في الأخرى."},
     "documents.files.lost_here": {"en": "The answer did not arrive. The file is still in this space; check again in a moment before you try again.", "ar": "لم يصل الرد. ما زال الملف في هذه المساحة؛ تحقق بعد قليل قبل أن تحاول مرة أخرى."},
     "documents.files.lost_unknown": {"en": "The answer did not arrive, and it is not known whether the file moved. Look in both spaces.", "ar": "لم يصل الرد، ولا يُعرف هل نُقل الملف. ابحث في المساحتين."},

@@ -12,14 +12,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.intro": {
         "en": "What Kazma remembers from your conversations and what it has learned about you. Look through it, "
               "correct it, or make Kazma forget.",
-        "ar": "ما يتذكره Kazma من محادثاتك وما تعلّمه عنك. تصفّحه، أو صحّحه، أو اجعل Kazma ينساه.",
+        "ar": "ما يتذكره كاظمه من محادثاتك وما تعلّمه عنك. تصفّحه، أو صحّحه، أو اجعل كاظمه ينساه.",
     },
     "memory.page.status_checking": {"en": "Checking…", "ar": "جارٍ التحقق…"},
     "memory.page.status_checking_desc": {"en": "Checking whether memory is on.", "ar": "جارٍ التحقق من أن الذاكرة تعمل."},
     "memory.page.status_on": {"en": "On", "ar": "تعمل"},
     "memory.page.status_on_desc": {
         "en": "Kazma remembers your conversations and the facts you tell it.",
-        "ar": "يتذكر Kazma محادثاتك والحقائق التي تخبره بها.",
+        "ar": "يتذكر كاظمه محادثاتك والحقائق التي تخبره بها.",
     },
     "memory.page.status_problem": {"en": "Needs attention", "ar": "تحتاج إلى انتباه"},
     "memory.page.status_problem_desc": {
@@ -29,7 +29,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.status_unknown": {"en": "Unknown", "ar": "غير معروف"},
     "memory.page.status_unknown_desc": {
         "en": "Kazma could not read memory's status. It tries again in a few seconds.",
-        "ar": "تعذّر على Kazma قراءة حالة الذاكرة. سيحاول مجددًا بعد ثوانٍ.",
+        "ar": "تعذّر على كاظمه قراءة حالة الذاكرة. سيحاول مجددًا بعد ثوانٍ.",
     },
     "memory.page.settings_link": {"en": "Memory settings", "ar": "إعدادات الذاكرة"},
     "memory.page.refresh_status": {"en": "Check again", "ar": "تحقّق مجددًا"},
@@ -40,7 +40,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.map_intro": {
         "en": "Each dot is a person, place or thing Kazma knows of; each line is a fact that joins two of them. "
               "Click a dot or a line to see its facts and change them.",
-        "ar": "كل نقطة شخص أو مكان أو شيء يعرفه Kazma، وكل خط حقيقة تربط بين اثنين منها. "
+        "ar": "كل نقطة شخص أو مكان أو شيء يعرفه كاظمه، وكل خط حقيقة تربط بين اثنين منها. "
               "انقر نقطة أو خطًا لترى حقائقه وتغيّرها.",
     },
     "memory.page.map_find": {"en": "Find on the map…", "ar": "ابحث في الخريطة…"},
@@ -75,13 +75,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.map_loading": {"en": "Loading the map…", "ar": "جارٍ تحميل الخريطة…"},
     "memory.page.map_empty": {
         "en": "Nothing here yet. The map fills in as Kazma learns facts from your conversations.",
-        "ar": "لا شيء هنا بعد. تمتلئ الخريطة كلما تعلّم Kazma حقائق من محادثاتك.",
+        "ar": "لا شيء هنا بعد. تمتلئ الخريطة كلما تعلّم كاظمه حقائق من محادثاتك.",
     },
     "memory.page.map_empty_filtered": {
         "en": "Nothing on the map matches. Clear the search or the filters to see everything again.",
         "ar": "لا شيء في الخريطة يطابق. امسح البحث أو عوامل التصفية لترى كل شيء مجددًا.",
     },
-    "memory.page.map_teach": {"en": "Tell Kazma something", "ar": "أخبر Kazma بشيء"},
+    "memory.page.map_teach": {"en": "Tell Kazma something", "ar": "أخبر كاظمه بشيء"},
     "memory.page.map_failed": {
         "en": "The map could not be loaded. This is not an empty memory.",
         "ar": "تعذّر تحميل الخريطة. هذا لا يعني أن الذاكرة فارغة.",
@@ -231,7 +231,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.connect_confirm_title": {"en": "Add this fact?", "ar": "إضافة هذه الحقيقة؟"},
     "memory.page.connect_confirm": {
         "en": "Kazma will remember: {from} {relation} {to}.",
-        "ar": "سيتذكر Kazma: {from} {relation} {to}.",
+        "ar": "سيتذكر كاظمه: {from} {relation} {to}.",
     },
     "memory.page.merge_confirm_title": {"en": "Join into one? This cannot be undone", "ar": "دمج في واحد؟ لا يمكن التراجع"},
     "memory.page.merge_confirm": {
@@ -251,11 +251,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.filter_when": {"en": "As it was on", "ar": "كما كانت في"},
     "memory.page.filter_when_hint": {
         "en": "Drag back to see what Kazma knew on an earlier day",
-        "ar": "اسحب إلى الوراء لترى ما كان Kazma يعرفه في يوم سابق",
+        "ar": "اسحب إلى الوراء لترى ما كان كاظمه يعرفه في يوم سابق",
     },
     "memory.page.filter_play_hint": {"en": "Play the map's history from the start", "ar": "شغّل تاريخ الخريطة من البداية"},
     "memory.page.filter_now": {"en": "Now", "ar": "الآن"},
-    "memory.page.filter_now_hint": {"en": "Back to what Kazma knows now", "ar": "عُد إلى ما يعرفه Kazma الآن"},
+    "memory.page.filter_now_hint": {"en": "Back to what Kazma knows now", "ar": "عُد إلى ما يعرفه كاظمه الآن"},
     "memory.page.filter_reset": {"en": "Clear filters", "ar": "امسح التصفية"},
     "memory.page.filter_remove": {"en": "Remove this filter", "ar": "أزل هذه التصفية"},
     "memory.page.recalled_n.zero": {"en": "recalled {n} times", "ar": "لم تُسترجع بعد"},
@@ -266,20 +266,20 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.recalled_n.other": {"en": "recalled {n} times", "ar": "استُرجعت {n} مرة"},
 
     # ── Facts ──
-    "memory.page.facts_title": {"en": "What Kazma knows", "ar": "ما يعرفه Kazma"},
+    "memory.page.facts_title": {"en": "What Kazma knows", "ar": "ما يعرفه كاظمه"},
     "memory.page.facts_intro": {
         "en": "The facts Kazma has learned, and the changes made to the facts you told it.",
-        "ar": "الحقائق التي تعلّمها Kazma، والتغييرات التي طرأت على الحقائق التي أخبرته بها.",
+        "ar": "الحقائق التي تعلّمها كاظمه، والتغييرات التي طرأت على الحقائق التي أخبرته بها.",
     },
     "memory.page.known_title": {"en": "Facts", "ar": "الحقائق"},
     "memory.page.known_hint": {
         "en": "Facts Kazma holds now. Click one to see where it came from, show it on the map, or remove it.",
-        "ar": "الحقائق التي يحتفظ بها Kazma الآن. انقر إحداها لترى مصدرها، أو تعرضها في الخريطة، أو تزيلها.",
+        "ar": "الحقائق التي يحتفظ بها كاظمه الآن. انقر إحداها لترى مصدرها، أو تعرضها في الخريطة، أو تزيلها.",
     },
     "memory.page.known_search": {"en": "Search the facts…", "ar": "ابحث في الحقائق…"},
     "memory.page.known_empty": {
         "en": "No facts yet. Tell Kazma something about yourself and it will remember.",
-        "ar": "لا حقائق بعد. أخبر Kazma بشيء عنك وسيتذكره.",
+        "ar": "لا حقائق بعد. أخبر كاظمه بشيء عنك وسيتذكره.",
     },
     "memory.page.known_none_match": {"en": "No fact holds these words.", "ar": "لا توجد حقيقة تحوي هذه الكلمات."},
     "memory.page.known_failed": {
@@ -290,12 +290,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.remove_fact": {"en": "Remove this fact", "ar": "أزل هذه الحقيقة"},
     "memory.page.remove_fact_hint": {
         "en": "Kazma stops using this fact. It stays in the record of past facts.",
-        "ar": "يتوقف Kazma عن استخدام هذه الحقيقة. وتبقى في سجل الحقائق السابقة.",
+        "ar": "يتوقف كاظمه عن استخدام هذه الحقيقة. وتبقى في سجل الحقائق السابقة.",
     },
     "memory.page.remove_fact_confirm": {
         "en": "Remove this fact? Kazma stops using it. It stays in the record of past facts, and a later "
               "statement of yours can bring it back.",
-        "ar": "إزالة هذه الحقيقة؟ سيتوقف Kazma عن استخدامها. وتبقى في سجل الحقائق السابقة، "
+        "ar": "إزالة هذه الحقيقة؟ سيتوقف كاظمه عن استخدامها. وتبقى في سجل الحقائق السابقة، "
               "ويمكن لقولٍ لاحق منك أن يعيدها.",
     },
     "memory.page.remove": {"en": "Remove", "ar": "إزالة"},
@@ -304,11 +304,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.show_on_map": {"en": "Show on map", "ar": "اعرض في الخريطة"},
 
     # ── Conversations ──
-    "memory.page.conv_title": {"en": "Conversations Kazma remembers", "ar": "محادثات يتذكرها Kazma"},
+    "memory.page.conv_title": {"en": "Conversations Kazma remembers", "ar": "محادثات يتذكرها كاظمه"},
     "memory.page.conv_intro": {
         "en": "What Kazma kept from your conversations, a summary of each week, and a search of all of it. "
               "Forget anything you don't want it to keep.",
-        "ar": "ما احتفظ به Kazma من محادثاتك، وملخص لكل أسبوع، وبحث في ذلك كله. انسَ أي شيء لا تريده أن يحتفظ به.",
+        "ar": "ما احتفظ به كاظمه من محادثاتك، وملخص لكل أسبوع، وبحث في ذلك كله. انسَ أي شيء لا تريده أن يحتفظ به.",
     },
     "memory.page.memories_hint": {
         "en": "One memory per question and answer. Forget removes it and the facts learned from it.",
@@ -318,13 +318,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.refresh_memories": {"en": "Reload the memories", "ar": "أعد تحميل الذكريات"},
     "memory.page.summaries_hint": {
         "en": "Written by Kazma a day after each week ends, one per topic.",
-        "ar": "يكتبها Kazma بعد يوم من نهاية كل أسبوع، ملخص لكل موضوع.",
+        "ar": "يكتبها كاظمه بعد يوم من نهاية كل أسبوع، ملخص لكل موضوع.",
     },
     "memory.page.refresh_summaries": {"en": "Reload the summaries", "ar": "أعد تحميل الملخصات"},
     "memory.page.search_title": {"en": "Search memory", "ar": "ابحث في الذاكرة"},
     "memory.page.search_hint": {
         "en": "Ask a question and see what Kazma would recall for it. Nothing is changed.",
-        "ar": "اطرح سؤالًا وانظر ما سيستدعيه Kazma له. لا يتغيّر شيء.",
+        "ar": "اطرح سؤالًا وانظر ما سيستدعيه كاظمه له. لا يتغيّر شيء.",
     },
     "memory.page.search_include_kb": {"en": "Include the Knowledge Library", "ar": "اشمل مكتبة المعرفة"},
     "memory.page.search_placeholder": {"en": "What colour do I like?", "ar": "ما اللون الذي أحبه؟"},
@@ -351,17 +351,17 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.tab_tidy": {"en": "Tidy up", "ar": "الترتيب"},
     "memory.page.tab_facts_hint": {
         "en": "Every fact Kazma holds now. Tick facts to remove several at once.",
-        "ar": "كل الحقائق التي يحتفظ بها Kazma الآن. حدّد حقائق لتزيل عدة حقائق دفعة واحدة.",
+        "ar": "كل الحقائق التي يحتفظ بها كاظمه الآن. حدّد حقائق لتزيل عدة حقائق دفعة واحدة.",
     },
     "memory.page.tab_things_hint": {
         "en": "The people, places and things Kazma knows of. Rename one, protect it, or delete a name that "
               "holds nothing.",
-        "ar": "الأشخاص والأماكن والأشياء التي يعرفها Kazma. أعد تسمية أحدها، أو احمِه، أو احذف اسمًا لا يحمل شيئًا.",
+        "ar": "الأشخاص والأماكن والأشياء التي يعرفها كاظمه. أعد تسمية أحدها، أو احمِه، أو احذف اسمًا لا يحمل شيئًا.",
     },
     "memory.page.tab_joins_hint": {
         "en": "Pairs Kazma thinks are the same thing under two names. Joining moves every fact to one of them "
               "and cannot be undone.",
-        "ar": "أزواج يظن Kazma أنها الشيء نفسه باسمين. الدمج ينقل كل الحقائق إلى أحدهما ولا يمكن التراجع عنه.",
+        "ar": "أزواج يظن كاظمه أنها الشيء نفسه باسمين. الدمج ينقل كل الحقائق إلى أحدهما ولا يمكن التراجع عنه.",
     },
     "memory.page.tab_tidy_hint": {
         "en": "Clean-ups you can run by hand. Pick the ones you want, then run them.",
@@ -383,7 +383,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.col_status": {"en": "Notes", "ar": "ملاحظات"},
     "memory.page.col_join": {"en": "Join", "ar": "ادمج"},
     "memory.page.col_into": {"en": "Into", "ar": "في"},
-    "memory.page.col_why": {"en": "Why Kazma thinks so", "ar": "لماذا يظن Kazma ذلك"},
+    "memory.page.col_why": {"en": "Why Kazma thinks so", "ar": "لماذا يظن كاظمه ذلك"},
     "memory.page.col_confidence": {"en": "Confidence", "ar": "الثقة"},
     "memory.page.things_search": {"en": "Search the things…", "ar": "ابحث في الأشياء…"},
     "memory.page.things_caption": {
@@ -424,7 +424,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "memory.page.joins_caption": {
         "en": "Suggested joins: two names Kazma thinks are one thing.",
-        "ar": "دمج مقترح: اسمان يظن Kazma أنهما شيء واحد.",
+        "ar": "دمج مقترح: اسمان يظن كاظمه أنهما شيء واحد.",
     },
     "memory.page.joins_none": {"en": "No joins to decide.", "ar": "لا يوجد دمج بانتظار قرارك."},
     "memory.page.join_yes": {"en": "Join them", "ar": "ادمجهما"},
@@ -442,7 +442,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.merge_tier_exact": {"en": "Same name", "ar": "الاسم نفسه"},
     "memory.page.merge_tier_alias": {"en": "Same name written another way", "ar": "الاسم نفسه بكتابة أخرى"},
     "memory.page.merge_tier_vector": {"en": "Very close in meaning", "ar": "قريبان جدًا في المعنى"},
-    "memory.page.merge_tier_llm": {"en": "Kazma's reading", "ar": "قراءة Kazma"},
+    "memory.page.merge_tier_llm": {"en": "Kazma's reading", "ar": "قراءة كاظمه"},
     "memory.page.tidy_empty": {"en": "Delete names that hold no facts", "ar": "احذف الأسماء التي لا تحمل حقائق"},
     "memory.page.tidy_empty_hint": {
         "en": "A name stays after its last fact goes. Protected names and the names that keep a join working "
@@ -453,7 +453,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.tidy_dupes_hint": {
         "en": "Notes Kazma saved that say almost the same thing; the newest of each group stays. The number is "
               "how many groups.",
-        "ar": "ملاحظات حفظها Kazma تقول الشيء نفسه تقريبًا؛ تبقى أحدث ملاحظة في كل مجموعة. الرقم عدد المجموعات.",
+        "ar": "ملاحظات حفظها كاظمه تقول الشيء نفسه تقريبًا؛ تبقى أحدث ملاحظة في كل مجموعة. الرقم عدد المجموعات.",
     },
     "memory.page.tidy_archive": {"en": "Move ended facts to the archive", "ar": "انقل الحقائق المنتهية إلى الأرشيف"},
     "memory.page.tidy_archive_hint": {
@@ -497,19 +497,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.reconsolidate": {"en": "Merge duplicate facts now", "ar": "ادمج الحقائق المكرّرة الآن"},
     "memory.page.reconsolidate_hint": {
         "en": "Kazma does this every day. Run it now to merge facts stored twice and refresh their search data.",
-        "ar": "يقوم Kazma بهذا كل يوم. شغّله الآن لدمج الحقائق المحفوظة مرتين وتحديث بيانات البحث فيها.",
+        "ar": "يقوم كاظمه بهذا كل يوم. شغّله الآن لدمج الحقائق المحفوظة مرتين وتحديث بيانات البحث فيها.",
     },
     "memory.page.reconsolidate_confirm_title": {"en": "Merge duplicate facts now?", "ar": "دمج الحقائق المكرّرة الآن؟"},
     "memory.page.reconsolidate_confirm": {
         "en": "Facts stored twice are merged into one, for everyone using this Kazma. It runs in the background "
               "and cannot be undone.",
-        "ar": "تُدمج الحقائق المحفوظة مرتين في واحدة، لكل من يستخدم Kazma هذا. يعمل في الخلفية ولا يمكن التراجع عنه.",
+        "ar": "تُدمج الحقائق المحفوظة مرتين في واحدة، لكل من يستخدم كاظمه هذا. يعمل في الخلفية ولا يمكن التراجع عنه.",
     },
     "memory.page.reconsolidate_go": {"en": "Merge now", "ar": "ادمج الآن"},
     "memory.page.procedures_title": {"en": "Learned procedures", "ar": "الإجراءات المتعلَّمة"},
     "memory.page.procedures_hint": {
         "en": "Sequences of tool steps that worked, which Kazma reuses for similar tasks.",
-        "ar": "سلاسل من خطوات الأدوات نجحت، يعيد Kazma استخدامها لمهام مشابهة.",
+        "ar": "سلاسل من خطوات الأدوات نجحت، يعيد كاظمه استخدامها لمهام مشابهة.",
     },
     "memory.page.refresh_procedures": {"en": "Reload the procedures", "ar": "أعد تحميل الإجراءات"},
     "memory.page.tiers_title": {"en": "How memories are kept", "ar": "كيف تُحفظ الذكريات"},
@@ -522,7 +522,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.backups_hint": {
         "en": "Kazma backs memory up every 6 hours by itself. Back up now before a big change, or bring back an "
               "earlier copy.",
-        "ar": "ينسخ Kazma الذاكرة احتياطيًا كل 6 ساعات من تلقاء نفسه. انسخها الآن قبل تغيير كبير، أو استعد نسخة سابقة.",
+        "ar": "ينسخ كاظمه الذاكرة احتياطيًا كل 6 ساعات من تلقاء نفسه. انسخها الآن قبل تغيير كبير، أو استعد نسخة سابقة.",
     },
     "memory.page.backups_show": {"en": "Show backups", "ar": "اعرض النسخ"},
     "memory.page.backups_hide": {"en": "Hide backups", "ar": "أخفِ النسخ"},
@@ -547,7 +547,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.backup_col_file": {"en": "File", "ar": "الملف"},
     "memory.page.backups_none": {
         "en": "No backups yet. Kazma makes one every 6 hours, or back up now above.",
-        "ar": "لا نسخ احتياطية بعد. ينشئ Kazma نسخة كل 6 ساعات، أو انسخ الآن من الأعلى.",
+        "ar": "لا نسخ احتياطية بعد. ينشئ كاظمه نسخة كل 6 ساعات، أو انسخ الآن من الأعلى.",
     },
     "memory.page.backup_made": {"en": "Backed up: {files}", "ar": "نُسخت احتياطيًا: {files}"},
     "memory.page.backup_nothing": {
@@ -570,32 +570,32 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.page.restore_confirm": {
         "en": "Bring memory back to the copy made {when}? What Kazma learned since is replaced; the "
               "conversations since are read again, and what you asked it to forget stays forgotten.",
-        "ar": "إعادة الذاكرة إلى النسخة المنشأة {when}؟ سيُستبدل ما تعلّمه Kazma منذ ذلك الحين؛ وتُقرأ المحادثات "
+        "ar": "إعادة الذاكرة إلى النسخة المنشأة {when}؟ سيُستبدل ما تعلّمه كاظمه منذ ذلك الحين؛ وتُقرأ المحادثات "
               "منذئذ من جديد، ويبقى منسيًا ما طلبت منه نسيانه.",
     },
 
     # ── What Kazma knows about you (part H, memory/about_you.py) ──
-    "memory.you.title": {"en": "What Kazma knows about you", "ar": "ما يعرفه Kazma عنك"},
+    "memory.you.title": {"en": "What Kazma knows about you", "ar": "ما يعرفه كاظمه عنك"},
     "memory.you.intro": {
         "en": "The facts Kazma holds about you: where each came from, since when, and what it was before. "
               "Correct one in your own words, or say it is no longer true.",
-        "ar": "الحقائق التي يحتفظ بها Kazma عنك: من أين جاءت كل واحدة، ومنذ متى، وما كانت قبل ذلك. "
+        "ar": "الحقائق التي يحتفظ بها كاظمه عنك: من أين جاءت كل واحدة، ومنذ متى، وما كانت قبل ذلك. "
               "صحّح أيًّا منها بكلماتك، أو قل إنها لم تعد صحيحة.",
     },
-    "memory.you.open": {"en": "What Kazma knows about you", "ar": "ما يعرفه Kazma عنك"},
+    "memory.you.open": {"en": "What Kazma knows about you", "ar": "ما يعرفه كاظمه عنك"},
     "memory.you.back": {"en": "Back to Memory", "ar": "العودة إلى الذاكرة"},
-    "memory.you.loading": {"en": "Reading what Kazma knows…", "ar": "جارٍ قراءة ما يعرفه Kazma…"},
+    "memory.you.loading": {"en": "Reading what Kazma knows…", "ar": "جارٍ قراءة ما يعرفه كاظمه…"},
     "memory.you.failed": {
         "en": "Kazma could not read what it knows about you. Try again in a moment.",
-        "ar": "تعذّر على Kazma قراءة ما يعرفه عنك. حاول مجددًا بعد قليل.",
+        "ar": "تعذّر على كاظمه قراءة ما يعرفه عنك. حاول مجددًا بعد قليل.",
     },
     "memory.you.empty": {
         "en": "Kazma holds no facts about you yet. Tell it something about yourself in a chat.",
-        "ar": "لا يحتفظ Kazma بأي حقيقة عنك بعد. أخبره بشيء عن نفسك في محادثة.",
+        "ar": "لا يحتفظ كاظمه بأي حقيقة عنك بعد. أخبره بشيء عن نفسك في محادثة.",
     },
     "memory.you.source_you": {"en": "You said it", "ar": "قلتها أنت"},
-    "memory.you.source_reading": {"en": "Kazma's reading of a conversation", "ar": "قراءة Kazma لمحادثة"},
-    "memory.you.source_agent": {"en": "Kazma noted it", "ar": "دوّنها Kazma"},
+    "memory.you.source_reading": {"en": "Kazma's reading of a conversation", "ar": "قراءة كاظمه لمحادثة"},
+    "memory.you.source_agent": {"en": "Kazma noted it", "ar": "دوّنها كاظمه"},
     "memory.you.source_tool": {"en": "A tool reported it", "ar": "أفادت بها أداة"},
     "memory.you.source_outside": {"en": "Read from a page, file or message you shared",
                                   "ar": "مقروءة من صفحة أو ملف أو رسالة شاركتها"},
@@ -608,7 +608,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.you.when_was_planned": {
         "en": "Was planned for {day} (noted {since})", "ar": "كان مخططًا له في {day} (دُوّنت في {since})",
     },
-    "memory.you.day_reading": {"en": "The date is Kazma's reading.", "ar": "التاريخ قراءة Kazma."},
+    "memory.you.day_reading": {"en": "The date is Kazma's reading.", "ar": "التاريخ قراءة كاظمه."},
     "memory.you.period": {"en": "{from} to {until}", "ar": "من {from} إلى {until}"},
     "memory.you.history_count.zero": {"en": "Before: {n} values", "ar": "قبل ذلك: لا قيم"},
     "memory.you.history_count.one": {"en": "Before: 1 value", "ar": "قبل ذلك: قيمة واحدة"},
@@ -624,7 +624,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.you.end_title": {"en": "No longer true?", "ar": "لم تعد صحيحة؟"},
     "memory.you.end_message": {
         "en": "Kazma will stop treating this as true. It stays in the history.",
-        "ar": "سيتوقف Kazma عن اعتبار هذا صحيحًا. سيبقى في السجل.",
+        "ar": "سيتوقف كاظمه عن اعتبار هذا صحيحًا. سيبقى في السجل.",
     },
     "memory.you.corrected": {
         "en": "Corrected. You can undo it under Changes on the Memory page.",
@@ -640,11 +640,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "memory.you.err_no_account": {
         "en": "Sign in as yourself to see what Kazma knows about you here.",
-        "ar": "سجّل الدخول بحسابك لترى ما يعرفه Kazma عنك هنا.",
+        "ar": "سجّل الدخول بحسابك لترى ما يعرفه كاظمه عنك هنا.",
     },
     "memory.you.err_empty": {"en": "Write the value.", "ar": "اكتب القيمة."},
     "memory.you.err_too_long": {"en": "That is too long for one fact.", "ar": "هذا أطول من أن يكون حقيقة واحدة."},
-    "memory.you.err_unchanged": {"en": "That is what Kazma already holds.", "ar": "هذا ما يحتفظ به Kazma أصلًا."},
-    "memory.you.err_refused": {"en": "Kazma could not change this fact.", "ar": "تعذّر على Kazma تغيير هذه الحقيقة."},
-    "memory.you.err_failed": {"en": "Kazma could not save this. Try again.", "ar": "تعذّر على Kazma حفظ هذا. حاول مجددًا."},
+    "memory.you.err_unchanged": {"en": "That is what Kazma already holds.", "ar": "هذا ما يحتفظ به كاظمه أصلًا."},
+    "memory.you.err_refused": {"en": "Kazma could not change this fact.", "ar": "تعذّر على كاظمه تغيير هذه الحقيقة."},
+    "memory.you.err_failed": {"en": "Kazma could not save this. Try again.", "ar": "تعذّر على كاظمه حفظ هذا. حاول مجددًا."},
 }
