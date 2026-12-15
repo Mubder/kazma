@@ -108,7 +108,7 @@ def _open_effects(thread_id: str, since: float) -> list[str]:
     from kazma_core.paths import data_dir
 
     unknown = []
-    for row in _EffectJournal(data_dir() / "tool_effects.db").inspect(thread_id):
+    for row in _EffectJournal(data_dir() / "tool_effects.db").inspect(thread_id, unresolved=True):
         if float(row.get("started_at") or 0) < since - 1:
             continue
         if row.get("state") != "completed" or row.get("result_uncertain"):
@@ -492,7 +492,11 @@ async def _continue_running_task(
 
     # Check effect journal FIRST: any 'started' receipt -> park effect_uncertain, never re-run.
     since = float(led.task_created_at or 0.0) or _created_epoch(values.get("created_at"))
-    unknown = await asyncio.to_thread(_open_effects, tid, since)
+    from kazma_core.agent.effect_journal import pending_receipts
+
+    with as_the_asker(whose):
+        receipts = await asyncio.to_thread(pending_receipts, led, since)
+    unknown = [row["tool"] for row in receipts]
     origin = led.origin if isinstance(led.origin, dict) else {}
     routing = values.get("_gateway") or {}
     platform = str(origin.get("platform") or routing.get("platform") or "web").lower()
@@ -517,8 +521,10 @@ async def _continue_running_task(
                 parked, question = await asyncio.to_thread(
                     _park_task_effect_uncertain,
                     tid,
-                    unknown[0],
+                    receipts[0]["effect_id"],
                     tool_name=unknown[0],
+                    step_id=receipts[0].get("step_id", ""),
+                    remaining=receipts[1:],
                 )
         # The question goes to the origin chat once (the 3a-3f review: it
         # was built and dropped, so nobody was ever asked).

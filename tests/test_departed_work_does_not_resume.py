@@ -254,7 +254,9 @@ async def test_a_started_send_of_one_who_left_is_stopped_and_nobody_is_asked(tea
     monkeypatch.setattr(tr, "continue_turn", team["stub_continue"])
     tid = f"t-unknown-{how}-{'ar' if goal == _AR_GOAL else 'en'}"
     _reems_task(team, tid, goal=goal)
-    ej._EffectJournal(team["tmp"] / "tool_effects.db").begin(f"eff-{tid}", "h", tid, "email_send")
+    ej._EffectJournal(team["tmp"] / "tool_effects.db").begin(
+        f"eff-{tid}", "h", tid, "email_send", space=team["space"],
+    )
     _depart(team, how)
 
     assert await _start([tid]) == 0
@@ -279,7 +281,9 @@ async def test_a_started_send_of_one_who_acts_is_parked_and_they_are_asked(team,
     lang = "ar" if goal == _AR_GOAL else "en"
     tid = f"t-unknown-here-{lang}"
     _reems_task(team, tid, goal=goal)
-    ej._EffectJournal(team["tmp"] / "tool_effects.db").begin(f"eff-{tid}", "h", tid, "email_send")
+    ej._EffectJournal(team["tmp"] / "tool_effects.db").begin(
+        f"eff-{tid}", "h", tid, "email_send", space=team["space"],
+    )
 
     assert await _start([tid]) == 0
     row = _row(team, tid)
