@@ -2542,3 +2542,21 @@ def test_negative_control_an_arabic_shape_read_wrong_fails_the_table(monkeypatch
     wrong = [shape for path, shape, english, arabic, answer in SHAPES
              if path == "fact" and _through(path, arabic) != _through(path, english)]
     assert {"denied", "past", "wished"} <= set(wrong)
+
+
+@pytest.mark.parametrize(("name", "words", "statement"), [
+    ("Will", "I will rely on this file.", "My name is Will."),
+    ("May", "May I rely on this file?", "Call me May."),
+    ("Mark", "Please mark this page.", "My name is Mark."),
+    ("mark", "Please mark this page.", "My name is Mark."),
+    ("will", "I will go tomorrow.", "Call me Will."),
+    ("أسماء", "اكتب اسماء الملفات.", "اسمي أسماء."),
+    ("آية", "اية صفحة تقصد؟", "نادني آية."),
+])
+def test_stamped_names_need_evidence(name, words, statement):
+    from kazma_core.memory.belief_extractor import _outside_method
+
+    for subject in ("user", "member_sara"):
+        fact = {"subject": subject, "predicate": "name_is", "object": name}
+        assert _outside_method(fact, "llm_inferred", words, {}, ["file"]) is None
+        assert _outside_method(fact, "llm_inferred", statement, {}, ["file"]) == "llm_inferred"

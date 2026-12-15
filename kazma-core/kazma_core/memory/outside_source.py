@@ -762,7 +762,24 @@ def users_words_hold(value: str | None, text: str | None, *, names: object = ())
     tail."""
     from kazma_core.memory.own_words import own_words
 
-    return text_holds(value, own_words(_users_words(text)), names=names)
+    from kazma_core.memory.query_terms import _EN_STOPWORDS
+
+    mine = own_words(_users_words(text))
+    word = str(value or "").strip()
+    if word.isascii() and word.isalpha() and (word.istitle() or word.lower() in _EN_STOPWORDS or word.lower() == "mark"):
+        # A capital on a sentence opener alone does not establish a name.
+        for token in re.finditer(r"\b[A-Za-z]+\b", mine):
+            if token.group().casefold() != word.casefold():
+                continue
+            lead = mine[max(0, token.start() - 32):token.start()].rstrip(" \t")
+            if lead.lower().endswith(("my name is", "call me", "i am", "i'm")):
+                break
+            if token.group().istitle() and ((lead and lead[-1] not in ".!?\n")
+                                          or mine[token.end():token.end() + 7].lower() == " and i "):
+                break
+        else:
+            return False
+    return text_holds(word, mine, names=names)
 
 
 def text_holds(value: str | None, text: str | None, *, names: object = ()) -> bool:

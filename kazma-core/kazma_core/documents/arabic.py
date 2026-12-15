@@ -400,15 +400,15 @@ def _fold_once(text: str, table: dict[int, Any]) -> str:
     return _WS_RE.sub(" ", folded).strip().casefold()
 
 
-#: The search fold without alef maqsura and taa marbuta: what
+#: Keep hamza and madda, and the alef maqsura and taa marbuta that
 #: :func:`fold_keeping_word_ends` folds inside a word only.
-_LIGHT_TRANSLATE = {k: v for k, v in _SEARCH_TRANSLATE.items() if k not in (ord("ى"), ord("ة"))}
+_LIGHT_TRANSLATE = {k: v for k, v in _SEARCH_TRANSLATE.items() if chr(k) not in "ىةأإآؤئ"}
 #: Alef maqsura or taa marbuta inside a word, where neither ends one.
 _INNER_ENDS_RE = re.compile(r"[ىة](?=\w)")
 
 
 def fold_keeping_word_ends(text: str) -> str:
-    """:func:`fold_for_search`, except that a word's last letter keeps ى apart
+    """:func:`fold_for_search`, preserving hamza and madda. A final ى stays apart
     from ي and ة apart from ه: the search fold makes "على" (on) the name
     "علي", "مني" (from me) the name "منى", "رحمه" (his mercy) the name "رحمة".
 
