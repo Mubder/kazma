@@ -981,22 +981,19 @@ def _apply_restore(plan: RestorePlan, store: Any) -> int:
     from kazma_core.config_store import carrying_stored_pointers
 
     before, _ = _stored_rows(store)
-    with carrying_stored_pointers():  # the backup's own pointers, as stored
-        written = store.batch_set(plan.writes)
-    after, _ = _stored_rows(store)
     record = {
         "at": _now(),
         "backup": dict(plan.meta),
         "keys": {
-            key: {"existed": key in before, "before": before.get(key), "after": after.get(key)}
-            for key, _value, _category in plan.writes
+            key: {"existed": key in before, "before": before.get(key), "after": value}
+            for key, value, _category in plan.writes
         },
     }
-    try:
-        # As JSON text: a mapping would be walked for nested secrets on the way in.
-        store.set(UNDO_KEY, json.dumps(record, ensure_ascii=False, default=str), category="internal")
-    except (OSError, RuntimeError, ValueError, TypeError):
-        logger.warning("[restore] the undo record could not be saved", exc_info=True)
+    # The plan carries stored pointers. Keep its undo record as JSON text
+    # in the same transaction, without counting it as a restored setting.
+    undo_row = (UNDO_KEY, json.dumps(record, ensure_ascii=False, default=str), "internal")
+    with carrying_stored_pointers():
+        written = store.batch_set([*plan.writes, undo_row]) - 1
     logger.info(
         "[restore] %d setting(s) restored from a backup; kept as they are: %d runtime, "
         "%d credential(s), %d key(s); %d key(s) brought back from the vault, %d to enter again, "
