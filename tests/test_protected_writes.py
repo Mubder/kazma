@@ -1,6 +1,8 @@
 """Install paths, relocated files and child process boundaries."""
 from __future__ import annotations
 
+import zipfile
+
 import pytest
 
 
@@ -51,6 +53,16 @@ def test_relocated_database_and_sidecars(tmp_path, monkeypatch, key):
     monkeypatch.setenv(key, str(path))
     for suffix in ("", "-wal", "-shm", "-journal"):
         assert is_kazma_store(str(path) + suffix)
+
+
+def test_unzip_never_checks_just_a_prefix(tmp_path):
+    from kazma_core.safety import shell_paths
+
+    with zipfile.ZipFile(tmp_path / "many.zip", "w") as archive:
+        for i in range(512):
+            archive.writestr(f"{i}.txt", "")
+    assert isinstance(shell_paths._unzip_targets(["many.zip"], tmp_path), str)
+    assert shell_paths._unzip_targets(["-l", "many.zip"], tmp_path) == []
 
 
 def test_movable_store_register_has_every_database():

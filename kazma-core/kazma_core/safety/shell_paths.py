@@ -795,7 +795,9 @@ def _unzip_targets(words: list[str], cwd: Path) -> list[tuple[str, Path]] | str:
         path = path.with_suffix(".zip")
     try:
         with zipfile.ZipFile(path) as zf:
-            names = zf.namelist()[:20_000]
+            names = zf.namelist()
+            if len(names) > _ZIP_TARGET_LIMIT:
+                return _TOO_MANY_MEMBERS
     except (OSError, zipfile.BadZipFile, ValueError):
         return []  # unzip cannot read it either
     out: list[tuple[str, Path]] = []
@@ -812,6 +814,9 @@ _UNZIP_NAMES_ONLY = "ltvZz"
 
 #: Most members of one archive read for the check below.
 _MEMBERS_READ = 20_000
+# Every created path needs a full check including links and existing hard links.
+_ZIP_TARGET_LIMIT = 128
+_TOO_MANY_MEMBERS = "Too many archive members to check before extraction."
 
 
 def _unzip_archive(words: list[str], cwd: Path) -> Path | None:
@@ -876,7 +881,8 @@ def _extracted_members(
             return None
         try:
             with zipfile.ZipFile(archive) as zf:
-                return archive, zf.namelist()[:_MEMBERS_READ]
+                names = zf.namelist()
+                return _TOO_MANY_MEMBERS if len(names) > _MEMBERS_READ else (archive, names)
         except (OSError, zipfile.BadZipFile, ValueError):
             return None  # unzip cannot read it either
     if binary == "tar":
@@ -896,8 +902,8 @@ def _extracted_members(
             with tarfile.open(archive, "r:*") as tf:
                 for member in tf:
                     members.append(member.name)
-                    if len(members) >= _MEMBERS_READ:
-                        break
+                    if len(members) > _MEMBERS_READ:
+                        return _TOO_MANY_MEMBERS
         except (OSError, tarfile.TarError, EOFError, ValueError):
             return (f"shell_exec could not read which files the archive {archive.name} holds, so it does "
                     "not extract it: an archive of Kazma's own stores is never extracted here.")
@@ -1056,7 +1062,9 @@ def path_refusal(
         created = _copy_targets(binary, words, root)
     elif binary == "unzip":
         targets = _unzip_targets(words, root)
-        created = targets if isinstance(targets, list) else []
+        if isinstance(targets, str):
+            return targets
+        created = targets
     for word, target in created:
         real = _real(target)
         if is_kazma_store(real, write=True):
