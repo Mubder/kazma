@@ -262,6 +262,11 @@ def _auth_disabled_behind_proxy_response() -> JSONResponse:
     )
 
 
+def undeclared_forwarding(request: Request) -> bool:
+    """Forwarding from an unknown peer cannot identify a login throttle bucket."""
+    return not _is_trusted_proxy(_peer_host(request)) and _arrived_through_a_proxy(request)
+
+
 def _note_forwarded_headers(request: Request) -> None:
     """Detect a reverse proxy the operator did not declare, and fail closed.
 

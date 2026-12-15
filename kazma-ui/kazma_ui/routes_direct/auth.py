@@ -402,9 +402,12 @@ def register_auth_routes(self: Any) -> None:
             _is_https,
             aget_kazma_secret,
             client_address,
+            undeclared_forwarding,
             verify_secret,
         )
 
+        if undeclared_forwarding(request):
+            return _JSONResponse({"error": "undeclared_proxy"}, status_code=403)
         # Counted per address, an IPv6 address by its /64 (_login_throttle_key).
         client_ip = _login_throttle_key(client_address(request) or "unknown")
         now = _time.time()
