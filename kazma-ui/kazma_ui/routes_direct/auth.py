@@ -382,6 +382,14 @@ def register_auth_routes(self: Any) -> None:
             {"detail": "Too many failed login attempts — try again later"},
             status_code=429,
         )
+
+    def _busy() -> Response:
+        """Every password check is taken: this one never ran. Not a failure."""
+        return _JSONResponse(
+            {"detail": "Sign-in is busy. Try again in a moment.", "error": "sign_in_busy"},
+            status_code=503, headers={"Retry-After": "2"},
+        )
+
     def _language_cookie(request: Request, resp: Response, session_uid: Any) -> None:
         """Set the language cookie of a sign-in (``page_language``). Blocking.
 
@@ -490,6 +498,7 @@ def register_auth_routes(self: Any) -> None:
         from kazma_core.spaces.scope import spaces_enforced
 
         account_key = named if named and spaces_enforced() else ""
+        account_slot: tuple[dict[str, list[float]], str] | None = None
         if account_key:
             real = await asyncio.to_thread(_is_account, account_key)
             table = _login_failures_account if real else _login_failures_unknown
@@ -504,6 +513,7 @@ def register_auth_routes(self: Any) -> None:
                     await asyncio.to_thread(_note_paused, account_key)
                 return _too_many()
             account_recent.append(now)
+            account_slot = (table, account_key)
             if not real:
                 account_key = ""  # nothing of a name with no account is kept or released
 
@@ -514,7 +524,15 @@ def register_auth_routes(self: Any) -> None:
             try:
                 pu = await asyncio.to_thread(_check_password, username, password)
                 if pu is _BUSY:
-                    return _too_many()
+                    # Nothing was checked, so nothing failed: every slot
+                    # reserved above is given back (a right password while
+                    # others were being checked counted as a failure).
+                    _release(_login_failures, client_ip, now)
+                    if user_key:
+                        _release(_login_failures_user, user_key, now)
+                    if account_slot:
+                        _release(*account_slot, now)
+                    return _busy()
                 if pu is not None:
                     authenticated = True
                     session_user = pu.username

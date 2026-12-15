@@ -216,7 +216,8 @@
             return;
           }
           if (!res.ok) {
-            err.textContent = data.detail || data.message || data.error || {{ t('login.failed') | tojson }};
+            err.textContent = data.error === 'sign_in_busy' ? {{ t('login.busy') | tojson }}
+              : data.detail || data.message || data.error || {{ t('login.failed') | tojson }};
             err.classList.add('show');
             if (btn) btn.disabled = false;
             return;

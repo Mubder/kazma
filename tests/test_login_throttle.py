@@ -166,6 +166,15 @@ def test_login_limits_hash_workers(login, monkeypatch):
             assert not blocking
             return False
 
+    real = auth._PASSWORD_SLOTS
     monkeypatch.setattr(auth, "_PASSWORD_SLOTS", Full(), raising=False)
-    assert login.attempt("192.0.2.5", username="alice", password="right") == 429
+    # Busy is not a failure: more than a window's worth of them, then the
+    # right password signs in (review of 16 Dec).
+    for _ in range(12):
+        answer = login.client.post("/api/auth/login", json={"username": "alice", "password": "right"},
+                                   headers={"x-test-addr": "192.0.2.5"})
+        assert answer.status_code == 503 and answer.json()["error"] == "sign_in_busy"
+        assert answer.headers["Retry-After"]
     assert not login.seen["auth_on_loop"]
+    monkeypatch.setattr(auth, "_PASSWORD_SLOTS", real)
+    assert login.attempt("192.0.2.5", username="alice", password="right") == 200
