@@ -187,7 +187,9 @@ class _EffectJournal:
             add_missing_columns(conn, "tool_effects", (
                 ("turn_id", "TEXT NOT NULL DEFAULT ''"),
                 ("space", "TEXT NOT NULL DEFAULT ''"),
+                ("operation", "TEXT NOT NULL DEFAULT ''"),
             ))
+            conn.execute("CREATE INDEX IF NOT EXISTS effect_operation ON tool_effects(operation)")
             ready = True
             return conn
         finally:
@@ -218,15 +220,26 @@ class _EffectJournal:
 
     def begin(
         self, effect_id: str, request_hash: str, thread_id: str, tool: str,
-        *, turn_id: str = "", space: str = "",
+        *, turn_id: str = "", space: str = "", operation: str = "",
+        proof: dict[str, str] | None = None,
     ) -> dict[str, Any] | None:
         with closing(self._connect()) as conn:
             with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if operation:
+                    previous = conn.execute(
+                        "SELECT effect_id FROM tool_effects WHERE effect_id = ? OR operation = ? "
+                        "ORDER BY (effect_id = ?) DESC LIMIT 1", (effect_id, operation, effect_id),
+                    ).fetchone()
+                    if previous:
+                        effect_id = previous[0]
+                if proof is not None:
+                    proof["effect_id"] = effect_id
                 cur = conn.execute(
                     "INSERT OR IGNORE INTO tool_effects "
-                    "(effect_id, request_hash, thread_id, tool, state, started_at, turn_id, space) "
-                    "VALUES (?, ?, ?, ?, 'started', ?, ?, ?)",
-                    (effect_id, request_hash, thread_id, tool, time.time(), turn_id or "", space or ""),
+                    "(effect_id, request_hash, thread_id, tool, state, started_at, turn_id, space, operation) "
+                    "VALUES (?, ?, ?, ?, 'started', ?, ?, ?, ?)",
+                    (effect_id, request_hash, thread_id, tool, time.time(), turn_id or "", space or "", operation),
                 )
                 if cur.rowcount == 1:
                     return None
@@ -251,9 +264,10 @@ class _EffectJournal:
         with closing(self._connect()) as conn:
             with conn:
                 cur = conn.execute(
-                    "UPDATE tool_effects SET state = 'completed', result_json = ?, completed_at = ? "
+                    "UPDATE tool_effects SET state = 'completed', result_json = ?, completed_at = ?, "
+                    "operation = CASE WHEN ? THEN '' ELSE operation END "
                     "WHERE effect_id = ? AND state = 'started'",
-                    (encoded, time.time(), effect_id),
+                    (encoded, time.time(), bool(result.get("refused") and not result.get("effect_uncertain")), effect_id),
                 )
                 if cur.rowcount != 1:
                     raise EffectUncertain(
@@ -352,7 +366,7 @@ async def execute_operation(
     state = {
         "thread_id": namespace + ":" + actor,
         "tenant_id": require_space_id(),
-        "created_at": namespace, "iteration": 0,
+        "created_at": namespace, "iteration": 0, "_explicit_operation": True,
     }
     return await execute_effect(Executor(), state, {"id": operation_id, "name": tool}, arguments)
 
@@ -389,8 +403,21 @@ def checkpoint_has_effect(values: dict[str, Any], receipt: str) -> bool:
     return False
 
 
+def _operation(state: dict[str, Any], tool: str, request_hash: str) -> str:
+    """Collapse reissued writes within one plan or, without a plan, one turn."""
+    from kazma_core.agent.turn_tasks import live_this_turn
+
+    if state.get("_explicit_operation"):
+        return ""  # execute_operation has its own deliberate operation id
+    tasks = sorted(live_this_turn(state))
+    scope = ["plan", tasks[-1]] if tasks else ["turn", str(state["created_at"])]
+    parts = [space_of_state(state), state["thread_id"], scope, tool, request_hash]
+    return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
+
+
 async def execute_effect(
     executor: Any, state: dict[str, Any], call: dict[str, Any], arguments: dict[str, Any],
+    *, proof: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Dispatch reads normally; fence checkpoint replays of mutating tools."""
     from kazma_core.safety.side_effects import is_read_only
@@ -425,6 +452,7 @@ async def execute_effect(
             journal.begin, identity, request_hash,
             str(state.get("thread_id") or ""), name,
             turn_id=turn_id, space=space_of_state(state),
+            operation=_operation(state, name, request_hash), proof=proof,
         )
     except EffectUncertain as exc:
         raise exc.for_call(name, arguments)

@@ -383,6 +383,10 @@ def _verify_pending_claims(
         if tr is None:
             refusals.append(f"Step {step.id} refused: call_id '{cid}' was not found in this task's tool results.")
             continue
+        effect_id = tr.get("effect_id")
+        if effect_id and any(s.evidence.get("effect_id") == effect_id for s in ledger.steps):
+            refusals.append(f"Step {step.id} refused: that operation was already used by another step.")
+            continue
         if not _is_successful_tool_result(tr):
             refusals.append(f"Step {step.id} refused: call_id '{cid}' failed or was refused.")
             continue
@@ -407,6 +411,8 @@ def _verify_pending_claims(
             "tool": tool_name,
             "summary": f"{tool_name} succeeded (iter {int(tr_iter)})"[:MAX_EVIDENCE_SUMMARY_CHARS],
         }
+        if effect_id:
+            step.evidence["effect_id"] = effect_id
         used_call_ids.add(cid)
         any_accepted = True
 

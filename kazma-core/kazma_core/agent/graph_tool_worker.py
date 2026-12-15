@@ -1375,6 +1375,7 @@ async def tool_worker_node(
                 from kazma_core.agent.tool_registry import _graph_hitl_gate_ctx, call_authority
                 from kazma_core.bounded_cancel import wait_for_bounded
 
+                proof: dict[str, str] = {}
                 # A task this call starts (a sub-agent, a swarm task, a
                 # scheduled task) carries what the turn had read
                 # (safety.outside_text_fetch.delegation_state).
@@ -1387,12 +1388,12 @@ async def tool_worker_node(
                     ):
                         if _tool_timeout and _tool_timeout > 0:
                             result = await wait_for_bounded(
-                                execute_effect(tool_executor, state, tc, _args),
+                                execute_effect(tool_executor, state, tc, _args, proof=proof),
                                 timeout=_tool_timeout,
                                 what=f"tool {tc['name']}",
                             )
                         else:
-                            result = await execute_effect(tool_executor, state, tc, _args)
+                            result = await execute_effect(tool_executor, state, tc, _args, proof=proof)
             except (EffectUncertain, asyncio.TimeoutError) as exc:
                 duration_ms = (time.monotonic() - start) * 1000
                 uncertain_effect = isinstance(exc, EffectUncertain)
@@ -1508,6 +1509,7 @@ async def tool_worker_node(
                 is_error=result.get("is_error", False),
                 duration_ms=duration_ms,
             )
+            final.update(proof)
             # Refused before anything ran (the registry says so): the loop
             # breaker counts it apart from tool failures (plan D1). Never
             # for a call whose effects are unknown.
