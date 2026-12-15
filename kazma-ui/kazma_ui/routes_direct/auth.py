@@ -11,6 +11,7 @@ import asyncio
 import logging
 import sqlite3
 import threading
+import time
 from typing import Any
 
 from fastapi import Request, Response
@@ -29,6 +30,10 @@ __all__ = ["LOGIN_TABLE_MAX", "register_auth_routes"]
 #: table makes room is :func:`_reserve`'s rule.
 LOGIN_TABLE_MAX = 4096
 _PASSWORD_SLOTS = threading.BoundedSemaphore(4)
+#: How long a sign-in waits for a password check to come free, and how many
+#: may wait at once; past either it is answered busy.
+_PASSWORD_WAIT_S = 5.0
+_PASSWORD_WAITERS = 16
 
 
 def _check_password(username: str, password: str) -> Any:
@@ -383,6 +388,26 @@ def register_auth_routes(self: Any) -> None:
             status_code=429,
         )
 
+    waiting = 0
+
+    async def _checked(username: str, password: str) -> Any:
+        """The password's check, waiting its turn for a bounded while:
+        ``_BUSY`` when none came free. The wait holds no thread, so waiting
+        sign-ins never use up the pool every other route reads through."""
+        nonlocal waiting
+        answer = await asyncio.to_thread(_check_password, username, password)
+        if answer is not _BUSY or waiting >= _PASSWORD_WAITERS:
+            return answer
+        waiting += 1
+        try:
+            until = time.monotonic() + _PASSWORD_WAIT_S
+            while answer is _BUSY and time.monotonic() < until:
+                await asyncio.sleep(0.05)
+                answer = await asyncio.to_thread(_check_password, username, password)
+            return answer
+        finally:
+            waiting -= 1
+
     def _busy() -> Response:
         """Every password check is taken: this one never ran. Not a failure."""
         return _JSONResponse(
@@ -522,7 +547,7 @@ def register_auth_routes(self: Any) -> None:
         # (0.2 s) froze every chat stream per attempt (audit AUD-002).
         if username and password:
             try:
-                pu = await asyncio.to_thread(_check_password, username, password)
+                pu = await _checked(username, password)
                 if pu is _BUSY:
                     # Nothing was checked, so nothing failed: every slot
                     # reserved above is given back (a right password while

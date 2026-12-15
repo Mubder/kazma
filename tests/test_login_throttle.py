@@ -168,6 +168,7 @@ def test_login_limits_hash_workers(login, monkeypatch):
 
     real = auth._PASSWORD_SLOTS
     monkeypatch.setattr(auth, "_PASSWORD_SLOTS", Full(), raising=False)
+    monkeypatch.setattr(auth, "_PASSWORD_WAIT_S", 0.0)
     # Busy is not a failure: more than a window's worth of them, then the
     # right password signs in (review of 16 Dec).
     for _ in range(12):
@@ -178,3 +179,42 @@ def test_login_limits_hash_workers(login, monkeypatch):
     assert not login.seen["auth_on_loop"]
     monkeypatch.setattr(auth, "_PASSWORD_SLOTS", real)
     assert login.attempt("192.0.2.5", username="alice", password="right") == 200
+
+
+def test_a_sign_in_waits_for_a_password_check_to_come_free(login, monkeypatch):
+    """Every check taken for a moment: the sign-in waits its turn and goes
+    through; it is not sent away as busy."""
+    from kazma_ui.routes_direct import auth
+
+    real, refused = auth._PASSWORD_SLOTS, []
+
+    class FreeAfterThree:
+        def acquire(self, blocking):
+            if len(refused) < 3:
+                refused.append(1)
+                return False
+            return real.acquire(blocking=blocking)
+
+        def release(self):
+            real.release()
+
+    monkeypatch.setattr(auth, "_PASSWORD_SLOTS", FreeAfterThree())
+    assert login.attempt("192.0.2.6", username="alice", password="right") == 200
+    assert len(refused) == 3
+
+
+def test_only_so_many_sign_ins_wait_at_once(login, monkeypatch):
+    """Past the waiting limit a sign-in is answered busy at once."""
+    from kazma_ui.routes_direct import auth
+
+    tries = []
+
+    class Full:
+        def acquire(self, blocking):
+            tries.append(1)
+            return False
+
+    monkeypatch.setattr(auth, "_PASSWORD_SLOTS", Full())
+    monkeypatch.setattr(auth, "_PASSWORD_WAITERS", 0)
+    assert login.attempt("192.0.2.7", username="alice", password="right") == 503
+    assert len(tries) == 1
