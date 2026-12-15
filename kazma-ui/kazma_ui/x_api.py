@@ -174,6 +174,7 @@ def _placeholder(value: str) -> bool:
 def _status_payload() -> dict[str, Any]:
     import time
 
+    from kazma_core.spaces.scope import OWNER_SPACE_ID
     from kazma_core.x_api.ai_budget import budget_status
     from kazma_core.x_api.config import get_x_config
     from kazma_core.x_api.ledger import get_ledger
@@ -195,6 +196,7 @@ def _status_payload() -> dict[str, Any]:
         "handle": cfg.handle,
         "can_post": cfg.can_post() and not policy.pause_all and policy.level != "crisis",
         "governance": policy.model_dump(),
+        "daily_available": _tenant_id() == OWNER_SPACE_ID,
         "restore_paused": cfg.restore_paused,
         "verified_account_id": cfg.account_id,
         "audience": cfg.audience,

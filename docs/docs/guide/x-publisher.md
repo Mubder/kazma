@@ -84,6 +84,17 @@ each visible mention received in the window. Earlier retries, standalone
 previews and X fees are outside this figure. Unpriced calls are counted
 separately. With no known prices the dollar amount is unavailable.
 
+Daily chat delivery is off by default. In the owner's space an administrator
+can set a time under **Publishing controls**. This approves sending counts
+only to the owner's configured operations channels in the selected time zone.
+Clear the time to turn it off. The X scheduler has a 15-minute delivery
+window. There is no catch-up or automatic repeat after an uncertain result.
+Other spaces keep their briefings on Today.
+
+الإرسال اليومي متوقف مبدئيًا. يمكن للمسؤول في مساحة المالك تحديد وقت من ضوابط
+النشر للموافقة على إرسال الأعداد فقط إلى قنوات التشغيل المضبوطة للمالك. امسح
+الوقت للإيقاف. لا يُعاد الإرسال عند عدم التأكد، ولا تُرسل بيانات المساحات الأخرى.
+
 تعرض **المؤشرات** أحداث المراجعة خلال يوم، ومتوسط الوقت من تسجيل الإشارة
 إلى نشر الرد. تشمل التكلفة المعروفة آخر قرار لكل إشارة ظاهرة وردت خلال اليوم،
 وتُعرض الطلبات غير المسعّرة منفصلة. لا يشمل المبلغ المعاينات أو رسوم إكس.

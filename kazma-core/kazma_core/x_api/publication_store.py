@@ -139,6 +139,10 @@ class _PublicationStore:
 
     def notification_current(self, notice: dict[str, Any]) -> bool:
         parts = notice["event_key"].split(":")
+        if parts[0] == "daily":
+            from kazma_core.x_api.briefing import current_daily
+
+            return current_daily(notice)
         with self._connection() as conn:
             if parts[0] == "health" and len(parts) == 4 and parts[1] in ("mentions", "scheduler"):
                 latest = conn.execute("SELECT MAX(id) FROM x_notification_outbox WHERE tenant_id = ? AND event_key LIKE ?",
@@ -596,8 +600,8 @@ class _PublicationStore:
                 conn.execute("DELETE FROM x_projection_outbox WHERE operation_id = ?", (ident,))
                 conn.execute("DELETE FROM x_operations WHERE id = ?", (ident,))
             notices = conn.execute(
-                "DELETE FROM x_notification_outbox WHERE delivered_at IS NOT NULL AND delivered_at < ?",
-                (cutoff,)).rowcount
+                "DELETE FROM x_notification_outbox WHERE (delivered_at IS NOT NULL AND delivered_at < ?) "
+                "OR (event_key LIKE 'daily:%' AND created_at < ?)", (cutoff, cutoff)).rowcount
             projections = conn.execute(
                 "DELETE FROM x_projection_outbox WHERE done_at IS NOT NULL AND done_at < ?", (cutoff,)).rowcount
         return {"operations": len(ids), "notices": int(notices or 0), "projections": int(projections or 0)}

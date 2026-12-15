@@ -7,7 +7,9 @@ import sqlite3
 import time
 from collections import Counter
 from contextlib import closing
+from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from kazma_core.x_api.ownership import x_tenant_id
 
@@ -106,3 +108,79 @@ def briefing(*, now: float | None = None) -> dict[str, Any]:
     return {"as_of": at, "since": since, "editorial": editorial, **dict(counts), **dict(pending),
             "published": outcomes["post"], "reposted": outcomes["repost"],
             "next_due": [dict(row) for row in next_due], "gaps": [dict(row) for row in misses]}
+
+
+def _daily_key(now: float) -> str:
+    """One civil date, even when the delivery hour repeats after a clock change."""
+    from kazma_core.spaces.scope import OWNER_SPACE_ID
+    from kazma_core.x_api.config import get_x_config
+    from kazma_core.x_api.governance import load_policy
+
+    if x_tenant_id() != OWNER_SPACE_ID:
+        return ""
+    policy = load_policy()
+    if not policy.daily_at:
+        return ""
+    cfg = get_x_config()
+    if not cfg.enabled or cfg.restore_paused or not cfg.account_id or cfg.account_id != policy.daily_account:
+        return ""
+    local = datetime.fromtimestamp(now, ZoneInfo(policy.zone))
+    hour, minute = map(int, policy.daily_at.split(":"))
+    elapsed = (local.hour - hour) * 60 + local.minute - minute
+    if elapsed % 1440 >= 15:
+        return ""
+    day = local.date() - timedelta(days=int(elapsed < 0))
+    return f"daily:{cfg.account_id}:{day.isoformat()}"
+
+
+def queue_daily(*, now: float | None = None) -> None:
+    """Owner-only, counts-only notice through the existing X outbox. No X or model request."""
+    from kazma_core.observability.alert_card import format_operator_card
+    from kazma_core.x_api.notifications import enqueue
+    from kazma_core.x_api.publication_store import get_publication_store
+
+    at = time.time() if now is None else now
+    key = _daily_key(at)
+    if not key:
+        return
+    tenant, store = x_tenant_id(), get_publication_store()
+    with store._connection() as conn:
+        if conn.execute("SELECT 1 FROM x_notification_outbox WHERE tenant_id=? AND event_key=?", (tenant, key)).fetchone():
+            return
+    day = briefing(now=at)
+    body = (f"Review / للمراجعة · {day['awaiting']}\n"
+            f"Overdue cases / حالات متأخرة · {day['overdue']}\n"
+            f"Unconfirmed / غير مؤكّد · {day['uncertain']}\n"
+            f"Scheduled next 24h / مجدول خلال يوم · {day['upcoming']}\n"
+            f"Published last 24h / نُشر خلال يوم · {day['published']}")
+    card = format_operator_card("X", "info", "Daily briefing · الموجز اليومي", body)
+    with store._connection(transaction=True) as conn:
+        enqueue(conn, tenant=tenant, key=key, message=card)
+
+
+def current_daily(notice: dict[str, Any]) -> bool:
+    from kazma_core.spaces.scope import OWNER_SPACE_ID
+    from kazma_core.x_api.ownership import x_work_scope
+
+    if notice["tenant_id"] != OWNER_SPACE_ID or notice["attempts"]:
+        return False
+    try:
+        with x_work_scope(OWNER_SPACE_ID)():
+            return bool(notice["event_key"] and notice["event_key"] == _daily_key(time.time()))
+    except Exception:
+        logger.warning("Could not verify the owner or X briefing approval", exc_info=True)
+        return False
+
+
+def prepare_owner_briefing() -> None:
+    """The owner is the only destination of the ops channel. Never route another space there."""
+    from kazma_core.spaces.scope import OWNER_SPACE_ID, current_scope
+    from kazma_core.tenant_context import get_current_tenant_id
+    from kazma_core.x_api.ownership import x_work_scope
+
+    bound = current_scope()
+    if ((bound is not None and bound.space_id != OWNER_SPACE_ID)
+            or get_current_tenant_id() not in (None, OWNER_SPACE_ID)):
+        return
+    with x_work_scope(OWNER_SPACE_ID)():
+        queue_daily()

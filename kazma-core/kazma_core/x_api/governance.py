@@ -28,6 +28,8 @@ class Controls(BaseModel):
     paused_subjects: list[str] = Field(default_factory=list, max_length=256)
     statement: str = Field(default="", max_length=1000)
     statement_account: str = Field(default="", pattern=r"^[0-9]{0,20}$")
+    daily_at: str = Field(default="", pattern=f"^$|{_CLOCK}")
+    daily_account: str = Field(default="", pattern=r"^[0-9]{0,20}$")
     pause_schedule: bool = False
     level: Literal["normal", "watch", "crisis"] = "normal"
     zone: str = Field(default="UTC", min_length=1, max_length=96)
@@ -38,6 +40,8 @@ class Controls(BaseModel):
 
     @model_validator(mode="after")
     def valid_windows(self) -> Controls:
+        if bool(self.daily_at) != bool(self.daily_account):
+            raise ValueError("Briefings require a time and verified account.")
         if bool(self.statement) != bool(self.statement_account) or self.statement != self.statement.strip():
             raise ValueError("A holding statement needs the reviewed account.")
         if (len(set(self.paused_subjects)) != len(self.paused_subjects)
@@ -88,7 +92,13 @@ def save_policy(controls: Controls, *, expected_revision: int, permission_accoun
     from kazma_core.config_store import get_config_store
     from kazma_core.x_api.config import get_x_config
 
-    verified = get_x_config().account_id if permission_account or controls.statement else ""
+    verified = get_x_config().account_id if permission_account or controls.statement or controls.daily_at else ""
+    if controls.daily_at:
+        from kazma_core.spaces.scope import OWNER_SPACE_ID
+        from kazma_core.x_api.ownership import x_tenant_id
+
+        if x_tenant_id() != OWNER_SPACE_ID:
+            raise PolicyConflict("Daily X notices use the owner's configured ops channels.")
     if permission_account and (not disclosure_confirmed or permission_account != verified):
         raise PolicyConflict("Verify the X account and disclosure before confirming permission.")
 
@@ -96,6 +106,10 @@ def save_policy(controls: Controls, *, expected_revision: int, permission_accoun
         previous = Policy() if raw is None else Policy.model_validate(raw)
         if previous.revision != expected_revision:
             raise PolicyConflict("X controls changed. Refresh before saving.")
+        if (controls.daily_at and (controls.daily_at, controls.daily_account, controls.zone)
+                != (previous.daily_at, previous.daily_account, previous.zone)
+                and controls.daily_account != verified):
+            raise PolicyConflict("Verify the account before enabling X briefings.")
         if (controls.statement and (controls.statement, controls.statement_account)
                 != (previous.statement, previous.statement_account)):
             from kazma_core.x_api.text_length import validate_text

@@ -173,6 +173,12 @@
         <textarea class="form-input" rows="3" maxlength="1000" id="xs-statement"
                   dir="auto" x-model="controls.statement" :disabled="!controls.account"></textarea>
         <p class="xs-meta">{{ t('x_studio.statement_hint') }}</p>
+        <div x-show="status.daily_available" x-cloak>
+          <label for="xs-daily">{{ t('x_studio.daily_time') }}</label>
+          <input type="time" id="xs-daily" class="form-input" x-model="controls.daily_at" :disabled="!controls.account">
+          <p class="xs-meta">{{ t('x_studio.daily_hint') }}</p>
+          <button type="button" class="btn btn-secondary btn-sm" x-show="controls.daily_at" @click="controls.daily_at = ''">{{ t('x_studio.stop_daily') }}</button>
+        </div>
         <fieldset x-show="subjectCards.length || savedSubjectPauses.length || subjectsError" x-cloak>
           <legend>{{ t('x_studio.subject_pauses') }}</legend>
           <p role="alert" x-show="subjectsError" x-text="subjectsError"></p>

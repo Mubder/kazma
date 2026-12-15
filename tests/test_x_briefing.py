@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 
+import pytest
 from kazma_core.tenant_context import tenant_scope
 from kazma_core.x_api.briefing import briefing
 
@@ -66,3 +67,73 @@ def test_editorial_numbers_use_visible_decisions_and_preserve_unknown_costs(tmp_
         assert briefing()["editorial"]["calls"] == 2
     with tenant_scope("other"):
         assert not briefing()["editorial"]["approved"] and not briefing()["editorial"]["calls"]
+
+
+@pytest.mark.parametrize("changed", ["none", "account", "revoked", "late", "unconfirmed"])
+async def test_chat_briefing_needs_owner_opt_in_and_cannot_repeat_after_loss(tmp_path, monkeypatch, changed):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from kazma_core.observability import ops_alerts
+    from kazma_core.x_api import briefing as daily
+    from kazma_core.x_api import config, governance, notifications, publication_store, reply_store
+
+    now = [datetime(2030, 1, 2, 9, 0, tzinfo=timezone.utc).timestamp()]
+    monkeypatch.setattr(daily, "time", SimpleNamespace(time=lambda: now[0]))
+    cfg = SimpleNamespace(account_id="721", enabled=True, restore_paused=False)
+    monkeypatch.setattr(config, "get_x_config", lambda: cfg)
+    pubs = publication_store._PublicationStore(tmp_path / "publications.db")
+    replies = reply_store.XReplyStore(tmp_path / "replies.db")
+    monkeypatch.setattr(publication_store, "get_publication_store", lambda: pubs)
+    monkeypatch.setattr(reply_store, "get_reply_store", lambda: replies)
+    messages = []
+
+    async def fake_delivery(message):
+        messages.append(message)
+        return changed != "unconfirmed"
+
+    monkeypatch.setattr(ops_alerts, "deliver_acknowledged", fake_delivery)
+    controls = governance.Controls(daily_at="12:00", daily_account="721", zone="Asia/Kuwait")
+    with tenant_scope("other"):
+        with pytest.raises(governance.PolicyConflict):
+            governance.save_policy(controls, expected_revision=0)
+        daily.queue_daily()
+    with tenant_scope("default"):
+        daily.queue_daily()
+        assert pubs.claim_notification(owner="test") is None
+        governance.save_policy(controls, expected_revision=0)
+        with tenant_scope("other"):
+            daily.prepare_owner_briefing()
+        assert pubs.claim_notification(owner="test") is None
+        assert replies.claim(summon_id="1", parent_id="2", summoner="private-name", target_handle="user",
+                             parent_text="private original text")
+        daily.queue_daily()
+        daily.queue_daily()
+        if changed == "account":
+            cfg.account_id = "722"
+        elif changed == "revoked":
+            governance.save_policy(governance.Controls(), expected_revision=1)
+        elif changed == "late":
+            now[0] += 901
+        assert await notifications._drain_store(pubs) == int(changed == "none")
+        daily.queue_daily()
+        assert await notifications._drain_store(pubs) == 0
+    assert len(messages) == int(changed in ("none", "unconfirmed"))
+    for message in messages:
+        assert "Daily briefing" in message and "الموجز اليومي" in message and "private" not in message
+
+
+def test_late_evening_briefing_keeps_the_approved_date_across_midnight(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from kazma_core.x_api import briefing as daily
+    from kazma_core.x_api import config, governance
+
+    cfg = SimpleNamespace(account_id="721", enabled=True, restore_paused=False)
+    monkeypatch.setattr(config, "get_x_config", lambda: cfg)
+    with tenant_scope("default"):
+        governance.save_policy(governance.Controls(daily_at="23:59", daily_account="721"), expected_revision=0)
+        start = datetime(2030, 1, 2, 23, 59, tzinfo=timezone.utc).timestamp()
+        assert daily._daily_key(start - 60) == daily._daily_key(start + 900) == ""
+        assert daily._daily_key(start) == daily._daily_key(start + 120) == "daily:721:2030-01-02"

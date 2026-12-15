@@ -958,6 +958,7 @@ function xStudioPage() {
       this.savedSubjectPauses = [...(policy.paused_subjects || [])];
       this.controls = { ...policy,
         statement: policy.statement_account === this.status.verified_account_id ? policy.statement || '' : '',
+        daily_at: policy.daily_account === this.status.verified_account_id ? policy.daily_at || '' : '',
         paused_subjects: [...(policy.paused_subjects || [])],
         permission: !!policy.permission_account && policy.permission_account === this.status.verified_account_id,
         disclosure: !!policy.disclosure_confirmed && policy.permission_account === this.status.verified_account_id,
@@ -987,12 +988,14 @@ function xStudioPage() {
           body.disclosure_confirmed = !!disclosure;
           controls.statement = controls.statement.trim();
           controls.statement_account = controls.statement ? account : '';
+          controls.daily_account = controls.daily_at ? account : '';
           controls.blackout_start = start ? Date.parse(this._scheduleInstant(start)) / 1000 : 0;
           controls.blackout_end = end ? Date.parse(this._scheduleInstant(end)) / 1000 : 0;
           const ok = await window.kazmaConfirm({
             title: this.t('x_studio.controls'), message: [this.t('x_studio.controls_confirm'),
               this.t('x_studio.' + controls.level), this.t('x_studio.subject_pauses') + ' · ' +
-              (controls.paused_subjects.join(', ') || '—'), controls.statement_account, controls.statement].join('\n'),
+              (controls.paused_subjects.join(', ') || '—'), controls.statement_account, controls.statement,
+              controls.daily_at ? [this.t('x_studio.daily_hint'), account, controls.zone, controls.daily_at].join(' · ') : ''].join('\n'),
             confirmText: this.t('x_studio.apply_controls')
           });
           if (!ok || this._destroyed) return;

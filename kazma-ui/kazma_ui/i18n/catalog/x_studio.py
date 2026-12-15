@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "x_studio.daily_time": {"en": "Daily briefing time (optional)", "ar": "وقت الموجز اليومي (اختياري)"},
+    "x_studio.daily_hint": {"en": "Approve daily counts for the owner’s configured operations channels in the time zone above. Clear the time to stop.", "ar": "الموافقة على إرسال الأعداد يوميًا إلى قنوات التشغيل المضبوطة للمالك وفق المنطقة الزمنية أعلاه. امسح الوقت للإيقاف."},
+    "x_studio.stop_daily": {"en": "Stop daily briefings", "ar": "إيقاف الموجز اليومي"},
     "x_studio.statement": {"en": "Public holding statement", "ar": "بيان مؤقت للنشر العام"},
     "x_studio.stage_statement": {"en": "Prepare statement", "ar": "تجهيز البيان"},
     "x_studio.statement_hint": {"en": "Up to 280 weighted characters for this account. Keep private details out. A pause still prevents publication.", "ar": "حتى ٢٨٠ حرفًا موزونًا لهذا الحساب. تجنّب التفاصيل الخاصة. يظل النشر ممنوعًا أثناء الإيقاف."},
