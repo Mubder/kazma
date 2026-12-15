@@ -325,6 +325,9 @@ def _merge_transcript(existing: list, converted: list) -> list:
     """
     existing = [m for m in (existing or []) if isinstance(m, dict)]
     converted = [m for m in (converted or []) if isinstance(m, dict)]
+    from datetime import UTC, datetime
+
+    by_uid = {m["turn_uid"]: m for m in existing if m.get("turn_uid") and m.get("role") == "user"}
     by_turn: dict[str, dict[str, Any]] = {}
     by_key: dict[tuple[Any, str], dict[str, Any]] = {}
     for m in existing:
@@ -340,7 +343,10 @@ def _merge_transcript(existing: list, converted: list) -> list:
         row = dict(m)
         tid = str(row.get("turn_id") or "")
         prev = by_turn.get(tid) if tid else None
-        if prev is None:
+        if row.get("role") == "user" and row.get("turn_uid"):
+            # Repeated words can be a different turn, even in the same sync.
+            prev = by_uid.get(row["turn_uid"])
+        elif prev is None:
             prev = by_key.get((row.get("role"), str(row.get("content") or "")))
         if prev is not None:
             for key in _WEB_EXTRAS:
@@ -349,6 +355,8 @@ def _merge_transcript(existing: list, converted: list) -> list:
             prev_tid = str(prev.get("turn_id") or "")
             if prev_tid:
                 used_turns.add(prev_tid)
+        if row.get("role") == "user" and not row.get("ts") and prev is None:
+            row["ts"] = datetime.now(UTC).isoformat()
         used_keys.add((row.get("role"), str(row.get("content") or "")))
         if tid:
             used_turns.add(tid)
@@ -1236,6 +1244,17 @@ def create_graph_handler(
         await manager.send(OutboundMessage(
             target_id=_build_target_id(msg.platform, ctx), text=out_text, context_metadata=out_ctx))
 
+    async def _steer_missed(msg: IncomingMessage) -> None:
+        from kazma_core.language_lock import in_their_language
+        from kazma_ui.i18n import t
+
+        line = in_their_language(msg.text, t("task.steer_missed", "en"), t("task.steer_missed", "ar"))
+        if not await manager.send(OutboundMessage(
+            target_id=_build_target_id(msg.platform, msg.context_metadata),
+            text=line, context_metadata=msg.context_metadata,
+        )):
+            logger.warning("[agent-handler] the %s sender was not told their steer missed the task", msg.platform)
+
     async def _steer_task(msg: IncomingMessage, thread_id: str, text: str, action: str) -> bool | None:
         """``task_ledger.steer_running_task`` for the sender: True when the
         chat's running task took *text*, False when there is none to take it,
@@ -1243,11 +1262,14 @@ def create_graph_handler(
         a member's plain message steered another member's task, or answered
         its question) -- the sender was told whose it is (*action*
         ``message`` or ``steer`` says which line)."""
-        from kazma_core.agent.task_ledger import TaskOfAnotherPerson, steer_running_task
+        from kazma_core.agent.task_ledger import SteerNotTaken, TaskOfAnotherPerson, steer_running_task
         from kazma_ui.hitl_answerers import task_refusal
 
         try:
-            return await asyncio.to_thread(steer_running_task, thread_id, text)
+            return await asyncio.to_thread(steer_running_task, thread_id, text, explicit=action == "steer")
+        except SteerNotTaken:
+            await _steer_missed(msg)
+            return None
         except TaskOfAnotherPerson as other:
             code, name = await asyncio.to_thread(task_refusal, other.asker, action)
             logger.info("[agent-handler] %s on thread=%s refused: the task is another person's",
@@ -1720,8 +1742,9 @@ def create_graph_handler(
 
         if _steer_kind is not None:
             from kazma_core.agent.steer import (
-                clear_all_steers,
+                has_hard_steer,
                 is_hard_steer_interrupt,
+                withdraw_hard_steer,
                 push_hard_steer,
                 push_soft_steer,
             )
@@ -1763,7 +1786,10 @@ def create_graph_handler(
                 return
 
             # ── hard steer: queue, wait for the interrupt, resume ──
-            push_hard_steer(thread_id, _steer_text)
+            if has_hard_steer(thread_id):
+                await _steer_missed(msg)
+                return
+            item = push_hard_steer(thread_id, _steer_text)
             _p_text, _p_ctx = _prepare_tg_outbound(
                 msg, "⏸️ Pausing the task to apply your steer…", ctx,
             )
@@ -1786,19 +1812,29 @@ def create_graph_handler(
 
             if _paused is None:
                 # Turn never paused (finalizing) — demote to soft.
-                clear_all_steers(thread_id)
-                push_soft_steer(thread_id, _steer_text)
-                logger.info("[agent-handler] /steer! demoted to soft thread=%s", thread_id[:12])
-                _d_text, _d_ctx = _prepare_tg_outbound(
-                    msg,
-                    "⚠️ The task was finalizing, so I noted your steer for the "
-                    "next step instead of pausing.",
-                    ctx,
-                )
+                if not withdraw_hard_steer(thread_id, item):
+                    await _steer_missed(msg)
+                    return
+                taken = await _steer_task(msg, thread_id, _steer_text, "steer")
+                if taken is None:
+                    return
+                if not taken:
+                    from kazma_core.agent.task_liveness import task_is_driven
+
+                    if not await asyncio.to_thread(task_is_driven, thread_id):
+                        await _steer_missed(msg)
+                        return
+                    push_soft_steer(thread_id, _steer_text)
+                from kazma_core.agent.task_ledger import steered_ack_text
+
+                _d_text, _d_ctx = _prepare_tg_outbound(msg, steered_ack_text(_steer_text), ctx)
                 await manager.send(OutboundMessage(
-                    target_id=_build_target_id(msg.platform, ctx),
-                    text=_d_text, context_metadata=_d_ctx,
+                    target_id=_build_target_id(msg.platform, ctx), text=_d_text, context_metadata=_d_ctx,
                 ))
+                return
+            if item is None or _paused != item.text or item.settled.is_set():
+                withdraw_hard_steer(thread_id, item)
+                await _steer_missed(msg)
                 return
 
             # Resume under cmd_lock (free: the paused turn released it).
@@ -1879,6 +1915,7 @@ def create_graph_handler(
                         "messages": _msgs,
                         "task_status": "abandoned",
                         "auto_continue": False,
+                        "tool_calls_pending": [],
                     })
                     # A turn aborted before its answer leaves memory too (M09).
                     from kazma_core.memory.forget import rewind_memory

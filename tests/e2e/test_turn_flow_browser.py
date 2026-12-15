@@ -211,11 +211,14 @@ def test_stepped_turn_keeps_every_part_in_place(harness: Harness, lang: str) -> 
                 path=str(_SHOTS / f"{lang}-mid.png")
             )
             page.wait_for_function(
-                "() => { const t = document.querySelector('.message-assistant .message-text');"
-                " return !!t && (t.textContent || '').indexOf(%s) >= 0; }" % json.dumps(final),
+                """final => {
+                  const frame = window.__flow.at(-1);
+                  return document.querySelector('.message-assistant .turn-header.is-completed')
+                    && frame && frame.some(p => p.kind === 'answer' && !p.hidden && p.text.includes(final));
+                }""",
+                arg=final,
                 timeout=90000,
             )
-            page.wait_for_timeout(400)
             page.evaluate(
                 "() => { const w = document.getElementById('setup-wall');"
                 " if (w) w.style.display = 'none'; }"
@@ -255,6 +258,38 @@ def test_stepped_turn_keeps_every_part_in_place(harness: Harness, lang: str) -> 
                 }"""
             )
             assert again == order, (order, again)
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_pending_answer_paint_cannot_overwrite_narration(harness: Harness, lang: str) -> None:
+    """A tool can change the answer slot into narration before its next paint."""
+    from playwright.sync_api import sync_playwright
+
+    first, second = _NARR[lang]
+    partial = second[:12].strip()
+    with sync_playwright() as p:
+        browser, page = _open(p, harness, lang)
+        try:
+            page.clock.install()
+            page.evaluate(
+                """([first, second]) => {
+                  const send = (seq, ev) => window.KazmaChat.applyTurnEvent({
+                    turn_id: 'queued-paint', seq, ...ev
+                  });
+                  // The first token paints immediately, the next queues a paint.
+                  send(1, {type: 'token', content: first.slice(0, 4)});
+                  send(2, {type: 'token', content: first.slice(4)});
+                  send(3, {type: 'tool_start', tool_name: 'current_datetime', tool_call_id: 'c1'});
+                  send(4, {type: 'token', content: second});
+                }""",
+                [first, partial],
+            )
+            paragraphs = page.locator(".message-assistant .turn-narration")
+            assert paragraphs.all_text_contents() == [first, partial]
+            page.clock.run_for(150)  # Fire the queued live paint before another token can repair it.
+            assert paragraphs.all_text_contents() == [first, partial]
         finally:
             browser.close()
 

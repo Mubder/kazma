@@ -1571,7 +1571,7 @@ def _locally_forgotten(rows: dict[str, dict[str, Any]], *, tenant_id: str) -> se
     M06). The local database is the truth for what the user took back."""
     if not rows:
         return set()
-    from kazma_core.memory.forget import FORGOTTEN_TIER, forgotten_turns, held_question
+    from kazma_core.memory.forget import FORGOTTEN_TIER, forgotten_turn_uids, forgotten_turns, held_question, turn_uid_of
     from kazma_core.paths import primary_memory_db
 
     gone: set[str] = set()
@@ -1584,13 +1584,15 @@ def _locally_forgotten(rows: dict[str, dict[str, Any]], *, tenant_id: str) -> se
         marks = ",".join("?" for _ in ids)
         gone |= {str(r[0]) for r in conn.execute(
             f"SELECT id FROM episodes WHERE id IN ({marks}) AND tier = ?", (*ids, FORGOTTEN_TIER))}
+        uids = forgotten_turn_uids(conn, tenant_id=tenant_id, keys=(r.get("session_id") for r in rows.values()))
         for eid, row in rows.items():
             session = str(row.get("session_id") or "")
             if not session or eid in gone:
                 continue
             _whole, turns = forgotten_turns(conn, tenant_id=tenant_id, keys=[session])
             # By its question, whatever number a copy carries (2026-12).
-            if held_question(turns, row.get("user_text")):
+            uid = turn_uid_of(row.get("metadata_json"))
+            if (uid in uids if uid else held_question(turns, row.get("user_text"))):
                 gone.add(eid)
     except sqlite3.Error:
         logger.warning("[recall] could not check the shared store's memories against this install's forgets",

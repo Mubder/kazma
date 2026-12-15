@@ -406,6 +406,8 @@ def _projected_transcript(messages: list[Any]) -> list[dict[str, Any]]:
     results (file contents, keys) -- and the gateway projected its own way
     (TT-07). One projection now.
     """
+    from kazma_core.agent.turn_identity import carry
+
     out: list[dict[str, Any]] = []
     for m in messages or []:
         if not isinstance(m, dict):
@@ -416,7 +418,10 @@ def _projected_transcript(messages: list[Any]) -> list[dict[str, Any]]:
         text = _text(m.get("content")).strip()
         if not text:
             continue  # a tool-call shell
-        out.append({"role": role, "content": text})
+        row = carry(m, {"role": role, "content": text})
+        if m.get("ts"):
+            row["ts"] = m["ts"]
+        out.append(row)
     return out
 
 
@@ -580,7 +585,13 @@ def _fork_rows(thread_id: str, state: list[Any], at: float | None = None) -> lis
     # By the step's own time alone: a place read from the texts is a guess.
     timed = at is not None and all(epoch_of(m.get("ts")) is not None for m in said if _role(m) == "user")
     cut = _transcript_cut(said, state, at) if timed else None
-    return carry_authors(said if cut is None else said[:cut], rows, one_person=_one_person(said), among=said)
+    source = said if cut is None else said[:cut]
+    times = {m["turn_uid"]: m["ts"] for m in source
+             if _role(m) == "user" and m.get("turn_uid") and m.get("ts")}
+    for row in rows:
+        if row["role"] == "user" and row.get("turn_uid") in times:
+            row["ts"] = times[row["turn_uid"]]
+    return carry_authors(source, rows, one_person=_one_person(said), among=said)
 
 
 def _one_person(rows: list[Any]) -> bool:

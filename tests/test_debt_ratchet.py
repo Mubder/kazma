@@ -90,11 +90,11 @@ BASELINE = {
     # except Exception / except BaseException / bare except, any body.
     # 3289 since 2026-12-09: stage 6 removed the progress sender's handlers.
     # 3287 since 2026-12-10: the swarm bus asks standing_approval (one try).
-    "blind_except": 3284,
+    "blind_except": 3283,
     # ...whose body is only `pass` (or a docstring): the error vanishes.
     # 364 since 2026-12-09: the progress sender and the YOLO slide are gone.
     # 363 since 2026-12-10: the swarm bus's silent YOLO check is gone.
-    "silent_except": 359,
+    "silent_except": 358,
 }
 
 #: Structural debt, 2026-09-25 (see the module docstring). Same rules.
@@ -144,7 +144,8 @@ STRUCTURAL_BASELINE = {
     # or deleted. Nothing new is module-local.
     # 495 since 2026-12-09: the turn-view redesign merged with stage 6.
     # The chat capacity snapshot now asks plan_mode_enabled directly.
-    "module_local_public_symbols": 490,
+    # Web and gateway now ask has_hard_steer before queuing another pause.
+    "module_local_public_symbols": 489,
     "patched_value_imports": 71,
     "sleep_then_assert": 50,
     "bare_module_attr_assignments": 0,

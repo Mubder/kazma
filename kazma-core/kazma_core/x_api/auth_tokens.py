@@ -168,8 +168,13 @@ def oauth2_access_token() -> str:
         refresh = _get(REFRESH_KEY)
         if not refresh:
             return ""
+        from kazma_core.spaces.connected_accounts import keeping_refresh
+
         answer = _refresh(refresh)
-        save_oauth2_tokens(answer)
+        with keeping_refresh():
+            if _get(REFRESH_KEY) != refresh:
+                return ""
+            save_oauth2_tokens(answer)
         logger.info("[x] the OAuth 2.0 sign-in was refreshed")
         return str(answer.get("access_token") or "")
 

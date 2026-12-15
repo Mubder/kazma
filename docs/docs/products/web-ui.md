@@ -21,13 +21,28 @@ python serve.py
 
 Open `http://127.0.0.1:9090` (or your `KAZMA_HOST`/`KAZMA_PORT`).
 
+## Navigation {#navigation}
+
+Every page shares one frame: a header, the side menu, and on Chat the message
+box (`templates/components/header.html`, `sidebar.html`, `shell_menus.html`).
+
+| Part | What it holds |
+|------|---------------|
+| **Header** | Only the page's title, **Search** (Ctrl+K), **New Chat** (Ctrl+N) and **Notifications**. On Chat the title is the chat's name: click it for **Chat details**. On a phone a menu button opens the side menu as a drawer. |
+| **Space menu** | Under the logo at the top of the side menu (or the phone's drawer). It lists your spaces and marks the current one, starts a **New private chat** from a shared space, and links to **Manage spaces** (for someone who manages the install). |
+| **Side menu** | **Pages** and **Chats** are two views of one column with one width: the pages in their groups (with **Find a page** and **Arrange menu**), or your chats. Drag the column's edge to resize it; Ctrl+B folds it to icons. Kazma's version shows beside its name; hover it for the build. |
+| **Account menu** | The account button at the bottom of the side menu: **My account**, **Language** (English or العربية), **Theme** (Light, Dark, System), **Keyboard Shortcuts**, **Report a problem**, **About Kazma** (the version, the build and since when Kazma has been up) and **Sign out**. The old header buttons for language, theme and help, and the old card at the foot of the side menu, are gone. |
+| **Model** | One picker, in the message box, on a desktop and on a phone: it sets the model of this chat only. The install's default model is set in Settings → Providers & Connectors → Models. The side menu has no model list. |
+| **Chat details** | Opened from the chat's title: the chat's space, model, memory, modes, budget and usage. A side panel on a desktop, a sheet on a phone. |
+| **Chat bar** | Under the message box: **Memory** (in a new chat, before its first message: whether Kazma remembers it), **Read-only**, **Plan**, **Long**, **Mission** and **Reset**. Each mode turns off again with one click. A mode the server does not allow is not offered (**YOLO** and **Unrestricted** appear only where it allows them). On a phone the modes sit behind the **Modes** button. |
+
 ## Main pages
 
 | Page | Path | Purpose |
 |------|------|---------|
 | Chat | `/` or chat route | SSE streaming agent chat (`sse_chat/`, `streaming.js`) |
 | Dashboard | `/dashboard` | Observability + **Memory & Governance** (health board, L2 property graph explorer, backups) |
-| Settings | `/settings` | Models, providers, safety, account, **Voice** (`?tab=voice` — STT/TTS pickers; keys stay on Providers), **Email** (`?tab=email`), **Documents** (`?tab=documents`), **About me** (Memory tab), **Chat step history** and **Swarm task history** retention, the **Turn time limit** (how long a turn may run before it is stopped, on every surface; 0 = no limit, `/long` lifts it for a chat), **Reasoning before a chat answer** (how much the model thinks before each chat answer: the provider's default, off, low, high or max; it reaches DeepSeek's own API, and other providers keep their own), **Show the model's thinking in the chat** (off by default; when on, the model's thinking text shows in a "Thinking" block above each answer, apart from it, for every model that sends it, and stays with the chat) and **Proxy Provider** (System tab), and **Download / Restore settings backup** with **Undo last restore** (System tab; the restore shows what will change first and keeps your keys, [Configuration](../guide/configuration#settings-backup)) |
+| Settings | `/settings` | Models, providers, safety, account, **Voice** (`?tab=voice` — STT/TTS pickers; keys stay on Providers), **Email** (`?tab=email`), **Documents** (`?tab=documents`), **About me** (Memory tab), **Chat step history** and **Swarm task history** retention, the **Turn time limit** (how long a turn may run before it is stopped, on every surface; 0 = no limit, a tracked task switches to its own budget when it starts, even mid-turn), **Reasoning before a chat answer** (how much the model thinks before each chat answer: the provider's default, off, low, high or max; it reaches DeepSeek's own API, and other providers keep their own), **Show the model's thinking in the chat** (off by default; when on, the model's thinking text shows in a "Thinking" block above each answer, apart from it, for every model that sends it, and stays with the chat) and **Proxy Provider** (System tab), and **Download / Restore settings backup** with **Undo last restore** (System tab; the restore shows what will change first and keeps your keys, [Configuration](../guide/configuration#settings-backup)) |
 | Providers control plane | `/settings?tab=providers_connectors` | Master-detail over every provider: state pill + edge stripe per row, declared capability badges, wire facts (base URL, API version read off it), and **Test** — `GET /models` plus a real **chat** completion (`reachable` vs `chat_ok`). Speech models (Whisper) are omitted; STT lives on the Voice tab. Key/model resolution rides the same registry paths a real message uses. |
 | Swarm / Command Center | `/swarm` | Workers, live tasks, dispatch UI |
 | Time Travel | `/replay` | Snapshot timeline browser, restore (rewind), fork (branch), compare diff, live SSE snapshot events |
@@ -171,9 +186,9 @@ SERP). Local SearXNG, Jina/Firecrawl APIs, and LLM traffic stay direct.
 - Live config — a Settings change takes effect without a restart.
 
 API: `GET/PUT /api/settings/proxy`, `POST /api/settings/proxy/test`.  
-Coverage matrix: [Recent features → Proxy](../guide/recent-features#2-shared-web-acquisition--proxy-provider) · [Web research](../guide/web-research#bulletproof-scraping-proxy-provider-addon-ipua-rotation).
+Coverage matrix: [Web research](../guide/web-research#bulletproof-scraping-proxy-provider-addon-ipua-rotation).
 
-## Non-Stop Execution & Self-Healing (Settings → Agent)
+## Non-Stop Execution & Self-Healing (Settings → Agent) {#non-stop-execution}
 
 Configurable self-healing supervisor watchdog and model failover controls for long-running autonomous workflows:
 
@@ -185,7 +200,6 @@ Configurable self-healing supervisor watchdog and model failover controls for lo
 - Full EN/AR i18n support and live re-read (`get_nonstop_config()`) — settings apply immediately without server restart.
 
 API: `GET/PUT /api/settings/agent/nonstop`.
-Coverage matrix: [Recent features → Non-Stop Execution](../guide/recent-features#4d-non-stop-execution--self-healing-engine-2026-08).
 
 ## Auth
 
@@ -245,7 +259,7 @@ in `kazma.v5.css`. The docs site keeps its own copy of the palette
 | **Single token table** | One source of truth per theme — the old v4 cyan palette and the "Abyss" set were **folded into one table** so they no longer fight (design-token unification, P1). |
 | **Server-authoritative theme** | Theme is resolved **server-side**, not just client-side, so your choice **persists across devices and browsers** (a switch on one machine holds on another). |
 | **Real dark canvas** | `<html>` carries `color-scheme: only <theme>` and is painted with the theme background, so iOS Safari can no longer paint its dark system canvas over Kazma Light. |
-| **Mobile chrome** | Opaque header + dock (no see-through), keyboard-aware composer, retired hamburger, and the 769–1280px icon-rail dead strip is gone. |
+| **Mobile chrome** | Opaque header + dock (no see-through), keyboard-aware composer, a menu button that opens the side menu as a drawer, and the 769–1280px icon-rail dead strip is gone. |
 | **Forced HTML revalidation** | Templates send cache-busting headers so a stale cached page can't survive a deploy. |
 | **No `x-show` blink** | `x-cloak` is global; any `x-show` panel also carries `x-cloak`, and inline `display:flex` never sits on an `x-show` element (flex lives in a class). |
 

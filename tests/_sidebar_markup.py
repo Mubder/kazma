@@ -22,9 +22,11 @@ def rendered_sidebar(
     layout: dict[str, Any] | None = None,
     shown: Callable[[Any], bool] | None = None,
     active_page: str = "",
+    extra: dict[str, Any] | None = None,
 ) -> str:
     """``components/sidebar.html`` rendered with *layout* (None: the default
-    menu), the items *shown* keeps (every one by default), in *lang*."""
+    menu), the items *shown* keeps (every one by default), in *lang*, with
+    *extra* template globals."""
     from jinja2 import Environment, FileSystemLoader, select_autoescape
     from kazma_ui import nav_menu
     from kazma_ui.i18n import t
@@ -35,6 +37,7 @@ def rendered_sidebar(
         nav_menu=lambda: nav_menu.arranged(layout, shown or (lambda _item: True)),
         nav_menu_state=lambda: {"layout": layout, "default": [], "always_shown": ["settings"]},
     )
+    env.globals.update(extra or {})  # the app's own globals a test needs (kazma_version...)
     return env.get_template("components/sidebar.html").render(active_page=active_page)
 
 

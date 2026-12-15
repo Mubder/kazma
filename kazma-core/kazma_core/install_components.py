@@ -202,7 +202,7 @@ COMPONENTS: tuple[Component, ...] = (
 EXTRA_ALIASES: dict[str, str] = {
     "tui": "textual and python-bidi are base dependencies: the TUI is always installed",
     "document": "its libraries are base dependencies",
-    "dev": ("the tools for working on Kazma itself (ruff, mypy, locust, pre-commit; the test extra with "
+    "dev": ("the tools for working on Kazma itself (ruff, mypy, pre-commit; the test extra with "
             "them): a checkout's setup.ps1 and setup.sh sync it, and no install part needs it"),
     "convert": "part of document-platform (the documents part)",
     "all": "every extra at once (the Full install)",

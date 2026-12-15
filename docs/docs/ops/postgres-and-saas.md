@@ -523,8 +523,10 @@ shared database):
   [Disaster recovery](disaster-recovery)).
 - **Manual dump now:** `python scripts/pg_backup.py backup`
 - **Restore:** `python scripts/pg_backup.py restore --latest`
-  (`--file <name>`, `--dry-run`, `list`). Restores only Kazma's own tables —
-  a foreign app sharing the database is never touched.
+  (`--file <name>`, `--dry-run`, `list`). Cleanup and reload share one
+  transaction. Any error stops the restore and returns a nonzero exit code.
+  Scheduled dumps contain only Kazma tables. A migration dump supplied by
+  absolute path can cover the whole database.
 - **Boot guard:** if a required table is missing at boot, the server logs a
   CRITICAL with the restore command instead of limping along with
   `UndefinedTable` errors.

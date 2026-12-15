@@ -90,7 +90,12 @@ def memory_server(tmp_path_factory):
     ensure_ops_schema(o)
     o.close()
 
-    with background_memory_contained():
+    # The memory page needs no external MCP processes. Keep the app's
+    # startup and reconnect loop offline for the life of this test server.
+    from kazma_core.agent_runner import KazmaAgent
+
+    with background_memory_contained(), pytest.MonkeyPatch.context() as patch:
+        patch.setattr(KazmaAgent, "get_mcp_servers_config", lambda self: [])
         port = _free_port()
         app = create_app()
         config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
@@ -142,8 +147,8 @@ def test_memory_page_loads_and_renders(memory_server: str) -> None:
             page = browser.new_context().new_page()
             page.goto(memory_server + "/memory", timeout=15000)
 
-            # Graph canvas mounts.
-            page.wait_for_selector("#v2g-canvas", timeout=8000)
+            # The map mounts (Cytoscape draws its canvases into #v2g-map).
+            page.wait_for_selector("#v2g-map canvas", timeout=8000)
             # The clean-up tabs are folded away (2026-11-18): opened first.
             page.click("#memory-cleanup > summary")
             # Ops strip tabs exist (Entities is the default tab).
@@ -231,7 +236,7 @@ def test_memory_graph_isolation_safe_under_filter(memory_server: str) -> None:
         try:
             page = browser.new_context().new_page()
             page.goto(memory_server + "/memory", timeout=15000)
-            page.wait_for_selector("#v2g-canvas", timeout=8000)
+            page.wait_for_selector("#v2g-map", timeout=8000)
             page.wait_for_function(
                 "() => typeof window._v2gGetIsolatedCount === 'function'",
                 timeout=10000,

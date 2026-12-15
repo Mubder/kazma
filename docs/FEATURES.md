@@ -156,7 +156,7 @@ Every line below describes that setup.
 |---|---|---|
 | A supervisor that restarts on real failure, reloads gracefully and pages you over Telegram | Shipped | `scripts/service/kazma_guard.py` |
 | Kazma Watch: a watcher outside the computer, on your own Cloudflare account, that tells you on Telegram when the machine, the tunnel or Kazma stops answering; set up in one command | Opt-in — a free Cloudflare account and a Telegram bot | `kazma observer setup`, [Outside watch](docs/ops/outside-watch.md) |
-| Report a problem from anywhere: you see the whole report first, and it holds nothing private (a chat only if you tick it) | Shipped | the ? beside the bell, `kazma report`, `/report` |
+| Report a problem from anywhere: you see the whole report first, and it holds nothing private (a chat only if you tick it) | Shipped | Report a problem in the account menu, `kazma report`, `/report` |
 | The port of Kazma's page chosen at install (9090 by default) and changed later with one command; the supervisor and every `kazma` command follow it | Shipped | `kazma setup port`, [Quickstart](docs/guide/quickstart.md) |
 | On Windows, Kazma installs its own container engine (Docker as a service in a WSL distro of its own), which starts at boot with nobody signed in; Docker Desktop stays a choice | Shipped | `kazma setup engine`, Settings → System, [Quickstart](docs/guide/quickstart.md) |
 | An install whose containers run on Docker Desktop moves them to Kazma's engine in one command: only Kazma's own, their data checked file by file, and everything put back if a step fails | Shipped | `kazma setup engine --move-from-desktop`, [CLI reference](docs/guide/cli-reference.md) |

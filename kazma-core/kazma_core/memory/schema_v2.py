@@ -397,6 +397,41 @@ CREATE TABLE IF NOT EXISTS memory_changes (
 CREATE INDEX IF NOT EXISTS idx_memory_changes_tenant
   ON memory_changes(tenant_id, state, created_at);
 
+-- The memory tidy-up's proposals and the person's rejections
+-- (memory/tidy_store.py). kind: type | major | link | merge | retire |
+-- forget. state: open | accepted | rejected | applied | failed | stale.
+-- Ids and the model's one-line reason, never a fact's text; every journaled
+-- forget drops its space's open ones (tidy_store.drop_after_forget). A
+-- rejection is a salted hash, never text.
+CREATE TABLE IF NOT EXISTS memory_tidy_proposals (
+  id          TEXT PRIMARY KEY,
+  tenant_id   TEXT NOT NULL DEFAULT 'default',
+  run_id      TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  state       TEXT NOT NULL DEFAULT 'open',
+  fingerprint TEXT NOT NULL,
+  entity_id   TEXT NOT NULL DEFAULT '',
+  target      TEXT NOT NULL DEFAULT '',
+  predicate   TEXT NOT NULL DEFAULT '',
+  fact_ids    TEXT NOT NULL DEFAULT '[]',
+  reason      TEXT NOT NULL DEFAULT '',
+  source      TEXT NOT NULL DEFAULT 'model',
+  sensitive   INTEGER NOT NULL DEFAULT 0,
+  created_at  REAL NOT NULL,
+  decided_at  REAL,
+  decided_by  TEXT NOT NULL DEFAULT '',
+  applied_at  REAL,
+  outcome     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_memory_tidy_proposals_tenant
+  ON memory_tidy_proposals(tenant_id, state, kind);
+CREATE TABLE IF NOT EXISTS memory_tidy_rejections (
+  tenant_id   TEXT NOT NULL DEFAULT 'default',
+  fingerprint TEXT NOT NULL,
+  rejected_at REAL NOT NULL,
+  PRIMARY KEY (tenant_id, fingerprint)
+);
+
 -- One row per tenant and week the summaries were queued for.
 -- status: queued | done | failed (queued too many times without finishing).
 CREATE TABLE IF NOT EXISTS memory_summary_periods (
@@ -563,6 +598,34 @@ CREATE TABLE IF NOT EXISTS memory_deep_passes (
 CREATE INDEX IF NOT EXISTS idx_deep_passes_at
   ON memory_deep_passes(at);
 
+-- The memory tidy-up's runs (memory/tidy_store.py): work, beside the queue.
+-- status: running | done | capped | cancelled | failed | outdated |
+-- interrupted. Ids, counts, spend and a stop code.
+CREATE TABLE IF NOT EXISTS memory_tidy_runs (
+  id            TEXT PRIMARY KEY,
+  tenant_id     TEXT NOT NULL DEFAULT 'default',
+  asker         TEXT NOT NULL DEFAULT '',
+  status        TEXT NOT NULL DEFAULT 'running',
+  model         TEXT NOT NULL DEFAULT '',
+  started_at    REAL NOT NULL,
+  progress_at   REAL NOT NULL,
+  ended_at      REAL,
+  batches_done  INTEGER NOT NULL DEFAULT 0,
+  batches_total INTEGER NOT NULL DEFAULT 0,
+  calls         INTEGER NOT NULL DEFAULT 0,
+  tokens        INTEGER NOT NULL DEFAULT 0,
+  cost_usd      REAL NOT NULL DEFAULT 0,
+  cost_known    INTEGER NOT NULL DEFAULT 1,
+  max_tokens    INTEGER NOT NULL DEFAULT 0,
+  max_cost_usd  REAL NOT NULL DEFAULT 0,
+  proposed      INTEGER NOT NULL DEFAULT 0,
+  cancel_asked  INTEGER NOT NULL DEFAULT 0,
+  stop_reason   TEXT NOT NULL DEFAULT '',
+  owner_pid     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_memory_tidy_runs_tenant
+  ON memory_tidy_runs(tenant_id, started_at);
+
 -- Memory's own incidents (part H): one row while a condition lasts, paged
 -- once when it opens and once when it closes (memory/quality_watch.py).
 CREATE TABLE IF NOT EXISTS memory_incidents (
@@ -683,6 +746,14 @@ def ensure_primary_schema(conn: Any) -> None:
     # its id in the key (2026-12).
     add_missing_columns(conn, "memory_fact_keepouts", (("question_sha", "TEXT NOT NULL DEFAULT ''"),))
     _keepouts_keyed_by_turn_uid(conn)
+    # Turn ids follow copies across chats. The old keys lead with the
+    # session, so a lookup by space and id otherwise scans the whole space.
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_forgotten_uid ON memory_forgotten(tenant_id, turn_uid)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_fact_keepouts_uid ON memory_fact_keepouts(tenant_id, turn_uid)")
+    from kazma_core.memory.forget import _EPISODE_TURN_UID
+
+    conn.execute(f"CREATE INDEX IF NOT EXISTS idx_episodes_uid ON episodes(tenant_id, {_EPISODE_TURN_UID})")
+    conn.execute(f"CREATE INDEX IF NOT EXISTS idx_beliefs_uid ON beliefs(tenant_id, {_EPISODE_TURN_UID})")
     # A summary's level: week, or a month or project roll-up (topic_rollups).
     add_missing_columns(conn, "memory_summaries", (("level", "TEXT NOT NULL DEFAULT 'week'"),))
     add_missing_columns(

@@ -45,6 +45,86 @@ def test_the_copy_holds_the_settings_and_refuses_every_write(settings, tmp_path)
     assert load_snapshot(tmp_path / "none.yaml") is None
 
 
+def test_copy_snapshots_match_live_prefix_reads(settings, tmp_path, monkeypatch):
+    from kazma_core.security import vault
+    from kazma_core.settings_snapshot import SnapshotSettings
+
+    path = tmp_path / "settings_snapshot.yaml"
+    assert write_snapshot(settings, path) > 0
+    copy = load_snapshot(path)
+    view = copy.snapshot("connectors")
+    assert isinstance(view, config_store.SettingsSnapshot)
+    assert view.get("connectors.telegram") == settings.snapshot("connectors").get("connectors.telegram")
+    view.get("connectors.telegram")["enabled"] = False
+    assert view.get("connectors.telegram.enabled") is True
+    assert view.get("connectors.absent", "fallback") == "fallback"
+    with pytest.raises(ValueError):
+        view.get("agent.language")
+    with pytest.raises(ValueError):
+        copy.snapshot("connectors.")
+
+    # Only a matching pointer of a selected key may reach the vault.
+    seen = []
+    monkeypatch.setattr(vault, "get_vault", lambda: SimpleNamespace(retrieve=lambda k: seen.append(k) or "ok"))
+    copy = SnapshotSettings({"a.token": "vault://cfg:a.token", "a.other": "vault://cfg:a.token",
+                             "ab.token": "vault://cfg:ab.token"}, written_at=1)
+    assert copy.snapshot("a").get("a") == {"token": "ok", "other": None}
+    assert seen == ["cfg:a.token"]
+
+
+def test_document_and_crawl_readers_can_use_the_copy(monkeypatch):
+    from kazma_core.documents.config import get_document_config
+    from kazma_core.settings_snapshot import SnapshotSettings
+    from kazma_core.web_acquire import crawl_jobs
+
+    copy = SnapshotSettings({"documents.enabled": False, crawl_jobs._job_key("test"): {"evicted": True},
+                             crawl_jobs._rev_key("test"): 3}, written_at=1)
+    monkeypatch.setattr(config_store, "get_config_store", lambda: copy)
+    assert get_document_config(required=True).enabled is False
+    assert crawl_jobs._read_job(copy, "test") == (None, 3)
+
+
+def _switch_at_gateway(settings, tmp_path, monkeypatch, enabled):
+    from fastapi.testclient import TestClient
+    from kazma_core import settings_snapshot
+    from kazma_core.spaces import identity, scope
+
+    seen = []
+
+    async def gateway(snapshot, state):
+        seen.append(scope.spaces_enforced())
+
+    path = tmp_path / "settings_snapshot.yaml"
+    settings.set(identity.ENFORCED_KEY, enabled)
+    assert write_snapshot(settings, path) > 0
+    monkeypatch.setattr(settings_snapshot, "_snapshot_path", lambda: path)
+    monkeypatch.setattr(identity, "_watched", [])
+    monkeypatch.setattr(scope, "_enforced", not enabled)
+    monkeypatch.setattr(rom, "_start_gateway", gateway)
+    app = rom.create_read_only_app(rom.ReadOnlyStart(time.time()), probe=lambda: False)
+    try:
+        with TestClient(app) as client:
+            assert client.get("/health/live").status_code == 200
+        return seen
+    finally:
+        config_store.reset_config_store()
+
+
+def test_read_only_start_enforces_spaces_before_the_gateway(settings, tmp_path, monkeypatch):
+    assert _switch_at_gateway(settings, tmp_path, monkeypatch, True) == [True]
+
+
+def test_read_only_start_respects_spaces_off(settings, tmp_path, monkeypatch):
+    assert _switch_at_gateway(settings, tmp_path, monkeypatch, False) == [False]
+
+
+def test_control_without_reading_the_switch_the_gateway_keeps_the_wrong_answer(settings, tmp_path, monkeypatch):
+    from kazma_core.spaces import identity
+
+    monkeypatch.setattr(identity, "watch_enforcement", lambda: None)
+    assert _switch_at_gateway(settings, tmp_path, monkeypatch, True) == [False]
+
+
 def test_a_minute_into_an_outage_with_a_copy_the_boot_stops_waiting(monkeypatch):
     import kazma_core.settings_snapshot as ss
 

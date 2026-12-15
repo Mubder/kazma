@@ -13,8 +13,14 @@ person was never told.
 Now a real account's window is kept in a table of its own that nothing but
 real accounts enter; a name with no account is counted alike in a decoy table
 (so the answers never say which names exist); a request with no password and
-no secret counts nowhere; a read never adds a key; and a full table never
-drops a key at or near its limit -- it refuses the new key instead.
+no secret counts nowhere; a read never adds a key.
+
+A full table never refuses (2026-12). It refused every new key once all its
+keys were near their limit, and a stranger with 4,096 IPv6 /64s, five wrong
+secrets each, kept every new sign-in out, the owner's with the right secret
+too. It makes room fairly now: stale keys first, then the network with the
+most keys gives up its oldest, so a flood drops its own keys and a lone
+address keeps its window.
 
 Through the real sign-in route (``register_auth_routes``) with a fake user
 store; the old route is the negative control of each test.
@@ -122,32 +128,63 @@ def test_a_name_with_no_account_is_paused_like_a_real_one(login) -> None:
         assert login.attempt(_net(500 if name == "victim" else 600), username=name, password="wrong") == 429
 
 
-def test_a_full_table_keeps_the_keys_near_their_limit(login, monkeypatch) -> None:
-    monkeypatch.setattr(login.routes, "LOGIN_TABLE_MAX", 8)
-    for n in range(8):
-        for _ in range(5):  # half of the ten an address may fail
+def test_a_full_table_never_refuses_a_right_sign_in(login) -> None:
+    """The flood at its real size: 4,096 IPv6 /64s of one network, five
+    wrong secrets each (half the limit; the first sixteen through the route,
+    the rest planted in the same shape). The owner's right secret from a new
+    address and a member's right password sign in; a wrong secret from a
+    new address is counted, never refused for room."""
+    import time
+
+    table = login.tables["_login_failures"]
+    for n in range(16):
+        for _ in range(5):
             assert login.attempt(_net(n), secret="wrong") == 401
-    kept = dict(login.tables["_login_failures"])
-    assert len(kept) == 8
-    assert login.attempt(_net(99), secret="wrong") == 429, "a new key took the place of a live one"
-    assert login.tables["_login_failures"] == kept
-    # The ones that were there go on counting to their own limit.
-    for _ in range(5):
-        assert login.attempt(_net(0), secret="wrong") == 401
-    assert login.attempt(_net(0), secret="wrong") == 429
+    now = time.time()
+    for n in range(16, login.routes.LOGIN_TABLE_MAX):
+        table[login.routes._login_throttle_key(_net(n))] = [now] * 5
+    assert len(table) == login.routes.LOGIN_TABLE_MAX
+    assert login.attempt("198.51.100.7", secret=SECRET) == 200, "the owner was refused for room"
+    assert login.attempt("2001:db8:ffff::1", username="victim", password="right") == 200
+    assert login.attempt("198.51.100.8", secret="wrong") == 401
+    assert len(table) <= login.routes.LOGIN_TABLE_MAX
 
 
-def test_room_is_made_from_stale_keys_then_ones_far_from_their_limit(login, monkeypatch) -> None:
+def test_a_flood_drops_its_own_keys_never_a_lone_window(login, monkeypatch) -> None:
+    monkeypatch.setattr(login.routes, "LOGIN_TABLE_MAX", 8)
+    lone = "198.51.100.20"
+    for _ in range(9):
+        assert login.attempt(lone, secret="wrong") == 401
+    for n in range(20):  # twenty /64s of one network, each near its limit
+        for _ in range(5):
+            assert login.attempt(_net(n), secret="wrong") == 401, f"the {n}th /64 was refused for room"
+    assert len(login.tables["_login_failures"]) == 8
+    # The lone address's window was kept: its tenth failure counts, then its limit holds.
+    assert login.attempt(lone, secret="wrong") == 401
+    assert login.attempt(lone, secret="wrong") == 429
+
+
+def test_room_is_made_from_stale_keys_then_the_network_with_the_most(login, monkeypatch) -> None:
     monkeypatch.setattr(login.routes, "LOGIN_TABLE_MAX", 4)
     reserve = login.routes._reserve
-    table = {"stale": [0.0], "far-old": [750.0], "far-new": [900.0], "near": [800.0] * 6}
-    assert reserve(table, "a", 1000.0, 300.0, 10) == []
-    assert set(table) == {"far-old", "far-new", "near", "a"}, "the stale key goes first"
-    table["a"].append(1000.0)
-    assert reserve(table, "b", 1000.0, 300.0, 10) == []
-    assert set(table) == {"far-new", "near", "a", "b"}, "then the oldest far from its limit"
+    a, b, c = "2001:db8:1:1::/64", "2001:db8:1:2::/64", "2001:db8:1:3::/64"  # one /48
+    lone = "198.51.100.7"
+    table = {"stale": [0.0], a: [900.0], b: [950.0], lone: [800.0] * 9}
+    assert reserve(table, "x", 1000.0, 300.0, name="test") == []
+    assert set(table) == {a, b, lone, "x"}, "the stale key goes first"
+    table["x"].append(1000.0)
+    assert reserve(table, c, 1000.0, 300.0, name="test") == []
+    assert set(table) == {b, lone, "x", c}, "then the network with the most keys gives up its oldest"
+    # Networks of one key each: the oldest last failure goes, whatever its count.
+    singles = {"198.51.100.1": [700.0], "203.0.113.1": [600.0] * 9, "192.0.2.1": [650.0], "10.9.9.9": [990.0]}
+    assert reserve(singles, "10.8.8.8", 1000.0, 500.0, name="test") == []
+    assert "203.0.113.1" not in singles and len(singles) == 4
+    # A name@address key is judged by its address's network; a name by itself.
+    assert login.routes._network("bob@2001:db8:1:7::/64") == "2001:db8:1::/48"
+    assert login.routes._network("bob@198.51.100.9") == "198.51.100.0/24"
+    assert login.routes._network("victim") == "victim"
     # A read adds nothing.
-    assert login.routes._live(table, "c", 1000.0, 300.0) == [] and "c" not in table
+    assert login.routes._live(table, "y", 1000.0, 300.0) == [] and "y" not in table
 
 
 # -- the gate: every bounded table on the way to sign-in ---------------------------
@@ -167,11 +204,13 @@ SIGN_IN_PATH = (
 
 #: Every ``len(<x>) <compare> <a name with MAX>`` on that path, by
 #: (module, function, the MAX name), and why it is safe. A table keyed by
-#: what a caller chooses is bounded only by ``_reserve`` (never drops a key
-#: at or near its limit) or the rate limiter's own two maps.
+#: what a caller chooses is bounded only by ``_reserve`` (never refuses;
+#: the network with the most keys gives up its oldest) or the rate
+#: limiter's own two maps.
 DECLARED = {
     ("routes_direct/auth.py", "_reserve", "LOGIN_TABLE_MAX"):
-        "the one bound of the login failure tables: never a key at or near its limit",
+        "the one bound of the login failure tables: never refuses, the network with the most keys "
+        "gives up its oldest",
     ("routes_direct/auth.py", "_auth_login", "_LOGIN_MAX_FAILS"):
         "a key's own count against its limit, not a table bound",
     ("routes_direct/auth.py", "_auth_login", "ACCOUNT_MAX_FAILS"):

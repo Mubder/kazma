@@ -18,11 +18,11 @@ The core agent, swarm orchestration, HITL gates, gateways, and chat memory (V2 c
 
 ### What language is the UI in by default?
 
-Arabic, RTL (`agent.language: ar`, `agent.rtl: true`). Set to `en` for English. The language switch sets it per browser without a restart, and saves it on your account, so another browser or a private window signs you in to your own language.
+Arabic, RTL (`agent.language: ar`, `agent.rtl: true`). Set to `en` for English. **Language** in the web app's account menu sets it per browser without a restart, and saves it on your account, so another browser or a private window signs you in to your own language.
 
 ### What's "Kazma" mean?
 
-**Kazma** in Latin script; Arabic brand **كاظمه** (preferred) or **كاظمة**. The spelling **كازما** is wrong. The Majlis protocol (`majlis.py`) implements Gulf Arabic conversational rhythms.
+The name is **Kazma** in Latin script and **كاظمه** in Arabic. The Majlis protocol (`majlis.py`) implements Gulf Arabic conversational rhythms.
 
 ### Is web live voice a phone-call (duplex)?
 

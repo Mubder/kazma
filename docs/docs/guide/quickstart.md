@@ -280,14 +280,14 @@ Optional extras (only install the ones you need; Settings → Packages can add t
 | Extra | Packages | Enables |
 |---|---|---|
 | `[rag]` | `chromadb`, `sentence-transformers`, `sqlite-vec` | Vector memory / dense recall |
-| `[dev]` | `pytest`, `pytest-asyncio`, `pytest-cov`, `pytest-mock`, `ruff`, `mypy`, `locust`, `pre-commit` | Tests + lint + git hooks |
-| `[test]` | pytest stack + `pytest-timeout` + `fakeredis` | CI-lighter than `dev` |
+| `[dev]` | `pytest`, `pytest-asyncio`, `pytest-cov`, `pytest-mock`, `ruff`, `mypy`, `pre-commit` | Tests + lint + git hooks |
+| `[test]` | pytest stack + `pytest-timeout` | CI-lighter than `dev` |
 | `[tui]` | `textual`, `python-bidi` | Terminal dashboard (`kazma-tui`; `textual` is also core) |
 | `[observability]` | `prometheus-client` | `/metrics` scrape endpoint |
 | `[web]` | `playwright` | Browser-automation skill (then `playwright install chromium`) |
 | `[push]` | `pywebpush` | Web Push for turn-complete (self-disables if missing) |
 | `[document]` | `reportlab`, `python-docx`, `openpyxl`, `pypdf`, … | Same libs as core; extra kept for explicit installs |
-| `[ocr]` | `pytesseract`, `pdf2image`, `pillow` | OCR (needs system Tesseract) |
+| `[ocr]` | `pillow`, `onnxruntime`, `opencv-python-headless`, `pyclipper`, `numpy` | OCR: the neural engine (then `python scripts/ocr_models.py install`); Kazma runs the system Tesseract program itself |
 | `[convert]` | `weasyprint` | HTML→PDF (needs OS fonts / GTK on some hosts) |
 | `[document-platform]` | `document` + `ocr` + `convert` + `pymupdf` + `pypdfium2` | Full Document Intelligence engines |
 | `[docling]` | `docling` | Local hard-PDF salvage after PyMuPDF |

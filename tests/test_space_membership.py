@@ -23,6 +23,7 @@ import pytest
 from kazma_core.spaces import identity, people
 from kazma_core.spaces.scope import OWNER_ACCOUNT_ID
 
+from tests.test_connected_accounts_spaces import vault  # noqa: F401
 from tests.test_memory_speakers import OMAR, SARA, TEAM, _current, _say, _shown, team  # noqa: F401
 
 
@@ -62,6 +63,247 @@ def _gone_but_messages_stay(team, gone: str, stays: str, stays_city: str) -> Non
 
 
 # ── Leaving, being taken out, being deleted ─────────────────────────────
+
+
+def _leavers_connections(vault, departure):
+    from kazma_core.config_store import get_config_store
+    from kazma_core.spaces import connected_accounts, space_move
+    from kazma_core.spaces.scope import bind_scope
+    from kazma_core.x_api.auth_tokens import bearer_token
+    from kazma_gateway.routers.github_client import get_github_token
+    from kazma_skills.native.calendar import credentials as calendar
+    from kazma_skills.native.email_manager import accounts, credentials, refreshed_grants
+
+    store = get_config_store()
+    keys = [connected_accounts.space_setting_key(key, TEAM)
+            for key, kind in space_move._MOVED_SETTINGS.items() if kind == "secret"]
+    mail = "email.gmail.refresh_token"
+    with bind_scope("sara-own", SARA), connected_accounts.connecting():
+        assert credentials.vault_store(mail, "private")
+    with bind_scope(TEAM, SARA), connected_accounts.connecting():
+        assert credentials.vault_store(mail, "shared")
+        assert credentials.vault_store(calendar.VAULT_GOOGLE_REFRESH, "calendar")
+        credentials.set_account_env("EMAIL_IMAP_HOST", "mail.example.test")
+        accounts.add_password_account("extra", "imap", "extra@example.test", "password")
+        for key in keys:
+            store.set(key, "shared-token", category="connectors")
+    with bind_scope(TEAM, OMAR):
+        assert refreshed_grants.keep_refreshed_google_grant("shared", "renewed", "refreshed") == ["gmail"]
+        assert credentials.vault_store("email.microsoft.refresh_token", "stays")
+
+        def visible():
+            return {name for name, value in {
+                "mail": credentials.cred("EMAIL_GMAIL_REFRESH_TOKEN", mail),
+                "access": credentials.cred("EMAIL_GMAIL_ACCESS_TOKEN", "email.gmail.access_token"),
+                "calendar": calendar.google_refresh_token(),
+                "environment": credentials.account_env("EMAIL_IMAP_HOST"),
+                "alias": accounts.stored_account("extra"),
+                "github": get_github_token(),
+                "x": bearer_token(),
+            }.items() if value}
+
+        before = visible()
+        assert len(before) == 7
+    departure()
+    with bind_scope("sara-own", SARA):
+        assert credentials.vault_retrieve(mail) == "private"
+    with bind_scope(TEAM, OMAR):
+        assert credentials.vault_retrieve("email.microsoft.refresh_token") == "stays"
+        remaining = visible()
+        remaining.update(key for key in keys if store.get(key))
+        remaining.update(row["name"] for row in vault._space_rows(TEAM)
+                         if vault._stored_by(row["name"], row["tenant_id"])[1] == SARA)
+        return remaining
+
+
+def test_removal_disconnects_every_account_the_member_connected(team, vault):
+    assert not _leavers_connections(vault, lambda: people.remove_member(TEAM, SARA, by=OWNER_ACCOUNT_ID))
+
+
+def test_leaving_disconnects_every_account_the_member_connected(team, vault):
+    assert not _leavers_connections(vault, lambda: people.leave_space(TEAM, by=SARA))
+
+
+def test_deletion_disconnects_every_account_the_member_connected(team, vault):
+    assert not _leavers_connections(vault, lambda: people.delete_person(SARA, by=OWNER_ACCOUNT_ID))
+
+
+def test_control_omitting_the_vault_step_leaves_every_kind_connected(team, vault, monkeypatch):
+    monkeypatch.setattr(vault, "disconnect_accounts", lambda *_: set())
+    left = _leavers_connections(vault, lambda: people.leave_space(TEAM, by=SARA))
+    assert {"mail", "calendar", "environment", "alias", "github", "x"} <= left
+
+
+def test_a_failed_disconnect_refuses_departure_before_membership_changes(team, vault, monkeypatch):
+    from kazma_core.memory import forget_journal
+
+    def locked(*args):
+        raise OSError("locked")
+
+    monkeypatch.setattr(vault, "disconnect_accounts", locked)
+    before = forget_journal.pending(team.db)
+    with pytest.raises(people.PeopleRefused) as exc:
+        people.remove_member(TEAM, SARA, by=OWNER_ACCOUNT_ID)
+    assert (exc.value.code, exc.value.status) == ("disconnect_failed", 503)
+    assert identity.may_act_here(SARA, TEAM)
+    assert forget_journal.pending(team.db) == before
+
+
+def test_deletion_refused_in_the_last_space_journals_nothing(team, vault, monkeypatch):
+    from kazma_core.memory import forget_journal
+
+    identity.create_space("Other", created_by=OWNER_ACCOUNT_ID, space_id="other")
+    identity.add_member("other", SARA)
+    calls = []
+    disconnect = vault.disconnect_accounts
+
+    def fail_second(space, account):
+        calls.append(space)
+        if len(calls) == 2:
+            raise OSError("locked")
+        return disconnect(space, account)
+
+    monkeypatch.setattr(vault, "disconnect_accounts", fail_second)
+    before = forget_journal.pending(team.db)
+    with pytest.raises(people.PeopleRefused) as exc:
+        people.delete_person(SARA, by=OWNER_ACCOUNT_ID)
+    assert exc.value.code == "disconnect_failed" and set(calls) == {TEAM, "other"}
+    assert all(identity.may_act_here(SARA, space) for space in calls)
+    assert forget_journal.pending(team.db) == before
+
+
+def test_crash_after_journaling_leaves_no_connection_for_replay(team, vault, monkeypatch):
+    from kazma_core.memory import forget, forget_journal
+    from kazma_core.spaces import connected_accounts
+    from kazma_core.spaces.scope import bind_scope
+    from kazma_skills.native.email_manager import credentials
+
+    _both_said_where_they_live(team)
+    token = "email.gmail.refresh_token"
+    with bind_scope(TEAM, SARA), connected_accounts.connecting():
+        assert credentials.vault_store(token, "shared")
+    append = people._journal_entry_forget
+
+    def crash(space, account):
+        assert append(space, account)
+        raise SystemExit
+
+    monkeypatch.setattr(people, "_journal_entry_forget", crash)
+    with pytest.raises(SystemExit):
+        people.leave_space(TEAM, by=SARA)
+    assert any(e.kind == "entry" and e.tenant_id == TEAM for e in forget_journal.pending(team.db))
+    forget.converge(team.db)
+    team.db.commit()
+    assert not any(e.kind == "entry" for e in forget_journal.pending(team.db))
+    assert SARA in _members() and _entry_facts(team.db, SARA) == 1
+    with bind_scope(TEAM, OMAR):
+        assert not credentials.vault_retrieve(token)
+
+
+def test_journal_failure_reports_that_connections_may_already_be_gone(team, vault, monkeypatch):
+    from kazma_core.memory import forget_journal
+    from kazma_core.spaces import connected_accounts
+    from kazma_core.spaces.scope import bind_scope
+    from kazma_skills.native.email_manager import credentials
+    from kazma_ui import i18n
+
+    def locked(*args, **kwargs):
+        raise OSError("locked")
+
+    token = "email.gmail.refresh_token"
+    with bind_scope(TEAM, SARA), connected_accounts.connecting():
+        assert credentials.vault_store(token, "shared")
+    monkeypatch.setattr(forget_journal, "append", locked)
+    for lang in ("ar", "en"):
+        monkeypatch.setattr(i18n, "current_language", lambda: lang)
+        with pytest.raises(people.PeopleRefused) as exc:
+            people.leave_space(TEAM, by=SARA)
+        assert (exc.value.code, exc.value.status) == ("memory_unavailable", 503)
+        assert exc.value.message == i18n.t("settings.people_err.memory_unavailable", lang)
+    assert SARA in _members()
+    with bind_scope(TEAM, OMAR):
+        assert not credentials.vault_retrieve(token)
+
+
+def test_only_the_departing_member_cannot_connect_during_removal(team, vault, monkeypatch):
+    from kazma_core.spaces import connected_accounts
+    from kazma_core.spaces.scope import bind_scope
+    from kazma_skills.native.email_manager import credentials
+
+    disconnect = vault.disconnect_accounts
+    token = "email.gmail.refresh_token"
+
+    def during_removal(space, account):
+        names = disconnect(space, account)
+        with connected_accounts.connecting():
+            with bind_scope(space, account), pytest.raises(credentials.VaultWriteFailed):
+                credentials.vault_store(token, "late")
+            with bind_scope(space, OMAR):
+                assert credentials.vault_store(token, "stays")
+            with bind_scope("sara-own", account):
+                assert credentials.vault_store(token, "personal")
+        return names
+
+    with bind_scope(TEAM, SARA), connected_accounts.connecting():
+        assert credentials.vault_store(token, "shared")
+    monkeypatch.setattr(vault, "disconnect_accounts", during_removal)
+    people.remove_member(TEAM, SARA, by=OWNER_ACCOUNT_ID)
+    with bind_scope(TEAM, OMAR):
+        assert credentials.vault_retrieve(token) == "stays"
+    with bind_scope("sara-own", SARA):
+        assert credentials.vault_retrieve(token) == "personal"
+
+
+def test_disconnect_refusal_still_has_a_code_without_the_ui(team, vault, monkeypatch):
+    import sys
+
+    def locked(*args):
+        raise OSError("locked")
+
+    monkeypatch.setitem(sys.modules, "kazma_ui.i18n", None)
+    monkeypatch.setattr(vault, "disconnect_accounts", locked)
+    with pytest.raises(people.PeopleRefused) as exc:
+        people.leave_space(TEAM, by=SARA)
+    assert (exc.value.status, exc.value.message) == (503, "settings.people_err.disconnect_failed")
+
+
+def test_an_x_refresh_in_flight_cannot_sign_the_departed_member_back_in(team, vault, monkeypatch):
+    from kazma_core.spaces import connected_accounts
+    from kazma_core.spaces.scope import bind_scope
+    from kazma_core.x_api import auth_tokens
+
+    with bind_scope(TEAM, SARA), connected_accounts.connecting():
+        auth_tokens.save_oauth2_tokens({"access_token": "old", "refresh_token": "refresh", "expires_in": 1})
+
+    def refresh(token):
+        assert token == "refresh"
+        result = people.remove_member(TEAM, SARA, by=OWNER_ACCOUNT_ID)
+        assert result["disconnected"] == 1
+        return {"access_token": "renewed", "refresh_token": "replacement"}
+
+    monkeypatch.setattr(auth_tokens, "_refresh", refresh)
+    with bind_scope(TEAM, OMAR):
+        assert not auth_tokens.oauth2_access_token()
+        assert not auth_tokens.oauth2_access_token()
+
+
+def test_deletion_disconnects_in_every_shared_space_even_if_forgetting_fails(team, vault, monkeypatch):
+    from kazma_core.memory import forget
+    from kazma_core.spaces import connected_accounts
+    from kazma_core.spaces.scope import bind_scope
+    from kazma_skills.native.email_manager import credentials
+
+    other = people.create_shared_space("Other", by=OWNER_ACCOUNT_ID)["id"]
+    people.add_member(other, SARA, by=OWNER_ACCOUNT_ID)
+    for space in (TEAM, other):
+        with bind_scope(space, SARA), connected_accounts.connecting():
+            assert credentials.vault_store("email.gmail.refresh_token", "grant")
+    monkeypatch.setattr(forget, "forget_entry", lambda *a, **kw: {"ok": False})
+    with pytest.raises(people.PeopleRefused, match="facts"):
+        people.delete_person(SARA, by=OWNER_ACCOUNT_ID)
+    for space in (TEAM, other):
+        with bind_scope(space, OWNER_ACCOUNT_ID):
+            assert not credentials.vault_retrieve("email.gmail.refresh_token")
 
 
 def test_a_member_who_leaves_loses_their_entry_and_keeps_their_messages(team) -> None:

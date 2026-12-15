@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sqlite3
 import subprocess
 from pathlib import Path
 
@@ -226,12 +227,124 @@ def test_the_stored_switch_reaches_the_process(monkeypatch) -> None:
         store.delete(identity.ENFORCED_KEY)
 
 
+def test_first_read_failure_never_places_a_member_in_the_owners_space(monkeypatch) -> None:
+    from kazma_core.config_store import get_config_store
+    from kazma_core.observability import ops_alerts
+    from kazma_core.spaces import identity, people
+    from kazma_ui.space_binding import space_for_request
+
+    store = get_config_store()
+    monkeypatch.setattr(store, "_change_listeners", [], raising=False)
+    monkeypatch.setattr(identity, "_watched", [])
+    monkeypatch.setattr(scope, "_enforced", True)
+    store.set(identity.ENFORCED_KEY, True)
+    alerts = []
+    monkeypatch.setattr(ops_alerts, "alert", lambda key, *a, **kw: alerts.append(key) or True)
+    try:
+        person = people.create_person("sara", "a-long-enough-password", by=OWNER_ACCOUNT_ID)
+        principal = {"source": "session", "actor": "login", "user_id": person["id"],
+                     "username": "sara", "role": "operator", "tenant_id": None}
+
+        def bound():
+            return space_for_request(principal, None, legacy_tenant=OWNER_SPACE_ID, needs_space=True)
+
+        scope.set_enforced(False)  # fresh process, also the old failure as a control
+        assert bound().space_id == OWNER_SPACE_ID
+        reads = []
+
+        def flaky(read):
+            def first(key, *args, **kwargs):
+                reads.append(key)
+                if len(reads) == 1:
+                    raise sqlite3.OperationalError("database is locked")
+                return read(key, *args, **kwargs)
+            return first
+
+        monkeypatch.setattr(store, "get", flaky(store.get))
+        monkeypatch.setattr(store, "snapshot", flaky(store.snapshot))
+        identity.watch_enforcement()
+        assert bound().space_id == identity.spaces_of(person["id"])[0]["id"] != OWNER_SPACE_ID
+        assert alerts == ["spaces.switch_unread"]
+        store.set(identity.ENFORCED_KEY, False)
+        assert not scope.spaces_enforced()
+    finally:
+        store.delete(identity.ENFORCED_KEY)
+        store.delete(identity.REGISTRY_KEY)
+
+
+def test_a_failed_user_migration_cannot_skip_the_switch_at_start(monkeypatch):
+    from kazma_core.db import second_lock
+    from kazma_core.spaces import identity
+    from tests._secured_app import secured_app
+
+    seen = []
+
+    def migration():
+        seen.append(("migration", scope.spaces_enforced()))
+        raise sqlite3.OperationalError("locked")
+
+    monkeypatch.setattr(scope, "_enforced", False)
+    monkeypatch.setattr(identity, "enforcement_enabled", lambda: True)
+    monkeypatch.setattr(identity, "move_platform_users", migration)
+    monkeypatch.setattr(second_lock, "arm_at_start", lambda: seen.append(("arm", scope.spaces_enforced())))
+    secured_app(monkeypatch)
+    assert seen == [("migration", True), ("arm", True)]
+
+
+def test_two_switch_failures_after_store_ready_alert_and_stop_startup(monkeypatch):
+    from kazma_core import config_availability, config_store
+    from kazma_core.observability import ops_alerts
+    from kazma_core.spaces import identity
+    from tests._secured_app import secured_app
+
+    seen = []
+    wait = config_availability.wait_for_settings_store
+    snapshot = config_store.ConfigStore.snapshot
+
+    def ready(*args, **kwargs):
+        result = wait(*args, **kwargs)
+        seen.append("ready")
+        return result
+
+    def unavailable(store, prefix):
+        if prefix == identity.ENFORCED_KEY:
+            seen.append("read")
+            raise sqlite3.OperationalError("locked")
+        return snapshot(store, prefix)
+
+    monkeypatch.setattr(config_availability, "wait_for_settings_store", ready)
+    monkeypatch.setattr(config_store.ConfigStore, "snapshot", unavailable)
+    monkeypatch.setattr(ops_alerts, "alert", lambda key, *a, **kw: seen.append(key) or True)
+    with pytest.raises(identity.IdentityUnavailable):
+        secured_app(monkeypatch)
+    assert seen == ["ready", "read", "spaces.switch_unread", "read"]
+
+
+def test_start_stops_even_with_a_cached_off_when_postgres_cannot_answer(monkeypatch):
+    from kazma_core.config_store import get_config_store
+    from kazma_core.observability import ops_alerts
+    from kazma_core.spaces import identity
+
+    store = get_config_store()
+    monkeypatch.setattr(store, "_change_listeners", [], raising=False)
+    monkeypatch.setattr(identity, "_watched", [])
+    monkeypatch.setattr(ops_alerts, "alert", lambda *a, **kw: True)
+    assert not store.get(identity.ENFORCED_KEY, False)
+    monkeypatch.setattr(store, "_use_postgres", lambda: True)
+    monkeypatch.setattr(store, "_pg_pool", lambda: None)
+    for _ in range(2):  # even when the listener was already registered
+        with pytest.raises(identity.IdentityUnavailable):
+            identity.watch_enforcement()
+
+
 def test_an_unreadable_switch_keeps_the_last_answer(monkeypatch) -> None:
     from kazma_core.spaces import identity
 
     class _Down:
         def get(self, *_a, **_k):
             raise OSError("database is away")
+
+        snapshot = get
 
     monkeypatch.setattr(scope, "_enforced", True)
     monkeypatch.setattr(identity, "_store", lambda: _Down())

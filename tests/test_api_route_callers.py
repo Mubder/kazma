@@ -17,8 +17,8 @@ and log lines ("POST /api/workspace/select first") -- one of those once made
 a dead route look called.
 
 Since 2026-10-01 each METHOD of a route needs a caller with that method too
-(read from the call around the literal: ``fetch``'s ``method:``, htmx's
-``hx-post``, a Python client's ``.delete(``...). Path matching alone let
+(read from the call around the literal: ``fetch``'s ``method:``, a Python
+client's ``.delete(``...). Path matching alone let
 ``DELETE /api/settings/{key:path}`` -- it deleted any setting by name --
 pass as "called" because the pages called other ``/api/settings/...`` paths,
 and six more uncalled methods hid the same way.
@@ -152,6 +152,11 @@ NOT_CALLED_BY_A_PAGE: dict[str, str] = {
         "Eval API); the Research page shows each run's score from its session"
     ),
     "/api/agents": "the agent list as JSON; the Agents page reads /api/agents/status",
+    "GET /api/mcp/servers/{name}/tools": (
+        "a connected server's tools as JSON for API clients; the MCP page lists them "
+        "from its own render (mcp.html, server.tools). Its one match was a selector in "
+        "mcp.js's htmx workaround, not a call (gone 2026-12-14)"
+    ),
     "GET /api/kb/libraries/{library_id}": (
         "one library's record for API clients; the Knowledge page reads every "
         "library from GET /api/kb/libraries and changes one with PATCH/DELETE here"
@@ -405,7 +410,6 @@ def is_called(path: str, calls: set[str]) -> bool:
 _JS_CALL = re.compile(r"\b(fetch|kazmaSave|kazmaGetJson|EventSource|sendBeacon)\s*\(\s*$")
 _JS_DEFAULT = {"fetch": "GET", "kazmaSave": "GET", "kazmaGetJson": "GET", "EventSource": "GET", "sendBeacon": "POST"}
 _JS_METHOD = re.compile(r"""\bmethod\s*:\s*['"]([A-Za-z]+)['"]""")
-_HTMX = re.compile(r"""\bhx-(get|post|put|patch|delete)\s*=\s*$""", re.I)
 _LINK = re.compile(r"""\b(?:href|src)\s*=\s*$""", re.I)
 _PY_VERB = re.compile(r"""\.(get|post|put|patch|delete)\(\s*[rRbBfFuU]{0,2}$""")
 _PY_REQUEST = re.compile(
@@ -439,9 +443,6 @@ def literal_method(text: str, start: int, end: int, python: bool) -> str:
                 return m.group(1).upper()
         m = _PY_METHOD.search(_rest_of_call(text, end))
         return m.group(1).upper() if m else "ANY"
-    m = _HTMX.search(before)
-    if m:
-        return m.group(1).upper()
     if _LINK.search(before):
         return "GET"
     m = _JS_CALL.search(before)
@@ -593,7 +594,6 @@ def test_a_method_nothing_calls_is_flagged() -> None:
     ("window.kazmaGetJson('/api/x')", "GET"),
     ("new EventSource('/api/x/stream')", "GET"),
     ("navigator.sendBeacon('/api/x', blob)", "POST"),
-    ('<button hx-post="/api/x">', "POST"),
     ('<a href="/api/x/download">', "GET"),
     ("const u = '/api/x';\nfetch(u, { method: 'PUT' })", "ANY"),
 ])

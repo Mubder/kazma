@@ -557,3 +557,42 @@ def test_each_surfaces_live_copy_is_tied_to_its_stored_message(lang):
     assert not _file_form(web, ASK[lang])
     assert not _file_form(f"{ASK[lang]} and more\n{fenced}", ASK[lang])
     assert not _file_form(web, web)
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("linked", [True, False])
+def test_private_turn_copy_never_takes_another_turns_unstamped_fact(mem, lang, linked):
+    from tests.test_old_turn_damage import OTHER, _live, _old_fact, _value, _when
+
+    question, answer, _ = OTHER[lang]
+    at = _when(41)
+    turn = _old_file_turn(mem, lang, live_turn=3, stored_turn=2, before=[
+        {"role": "user", "content": question, "ts": _iso(at)}, {"role": "assistant", "content": answer}])
+    _live("s1", 2, question, answer, at + 5)
+    _old_fact(mem, "b_prior", "s1", 2, "passport_number", "P-778812", at + 5)
+    backup = sqlite3.connect(":memory:")
+    try:
+        mem.db.backup(backup)
+        if linked:
+            assert _pass()["linked"] == 2
+        _forget_shared_copy(mem, turn, linked)
+        backup.backup(mem.db)
+    finally:
+        backup.close()
+    # The restored copy predates the link. The replay must protect the
+    # unrelated statement as well as the live forget did.
+    forget.converge()
+    assert _value(mem, "b_prior") == "P-778812"
+
+
+def _forget_shared_copy(mem, turn, linked):
+    from tests.test_old_turn_damage import _value
+
+    assert forget.forget_episode(turn["live"], tenant_id="default")["ok"]
+    result = _pass()
+    forget.converge()
+    assert _value(mem, "b_prior") == "P-778812"
+    if linked:
+        assert turn["copy"] not in _alive(mem)
+    else:
+        assert result["left"]["number_shared"] == 1

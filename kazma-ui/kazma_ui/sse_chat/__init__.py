@@ -1,4 +1,4 @@
-"""SSE Chat Router — Bridges LangGraph astream_events to HTMX/Alpine frontend.
+"""SSE Chat Router — Bridges LangGraph astream_events to the Alpine frontend.
 
 Provides POST /api/chat/stream which:
   1. Receives a user message + optional session_id.
@@ -278,11 +278,13 @@ async def _steer_chat_task(thread_id: str, text: str, action: str) -> bool | dic
     the chat's task, running or waiting, is another person's -- whether or
     not a turn runs in this process (2026-12). *action* (``message`` or
     ``steer``) chooses the line."""
-    from kazma_core.agent.task_ledger import TaskOfAnotherPerson, steer_running_task
+    from kazma_core.agent.task_ledger import SteerNotTaken, TaskOfAnotherPerson, steer_running_task
     from kazma_ui.hitl_answerers import task_refusal
 
     try:
-        return await asyncio.to_thread(steer_running_task, thread_id, text)
+        return await asyncio.to_thread(steer_running_task, thread_id, text, explicit=action == "steer")
+    except SteerNotTaken:
+        return {"ok": False, "reason": "no_active_task"}
     except TaskOfAnotherPerson as other:
         code, name = await asyncio.to_thread(task_refusal, other.asker, action)
         logger.info("[SSE] %s on thread=%s refused: the task is another person's", action, thread_id[:12])
@@ -2645,9 +2647,19 @@ def create_sse_chat_router(
             return {"cancelled": False, "refused": True, **_stop_refused}
         task = cancel_turn(thread_id) if thread_id else None
         if thread_id:
+            from kazma_core.agent.steer import clear_all_steers
             from kazma_core.agent.task_stop import stop_task_and_children
+            from kazma_core.bounded_cancel import cancel_and_wait
+            from kazma_ui.turn_abort import mark_turn_abandoned
 
+            clear_all_steers(thread_id)
+            if isinstance(task, asyncio.Future) and task.get_loop() is asyncio.get_running_loop():
+                await cancel_and_wait(task, what="stopped chat turn")
             await stop_task_and_children(thread_id, reason="cancelled")
+            # A router serving chat without a graph has no checkpoint to mark.
+            graph_inst = _get_graph()
+            if graph_inst is not None and not await mark_turn_abandoned(thread_id, graph_inst, stop=True):
+                return {"cancelled": task is not None, "warning": "stop_not_recorded"}
         logger.info(
             "[SSE] Stop requested for thread=%s -> %s",
             thread_id[:12] if thread_id else "?", "cancelled" if task else "no active turn",
@@ -2761,8 +2773,9 @@ def create_sse_chat_router(
                 return {"ok": False, "reason": "no_active_task"}
 
         from kazma_core.agent.steer import (
-            clear_all_steers,
+            has_hard_steer,
             is_hard_steer_interrupt,
+            withdraw_hard_steer,
             push_hard_steer,
             push_soft_steer,
         )
@@ -2775,32 +2788,36 @@ def create_sse_chat_router(
         if isinstance(_steer_whose, dict):
             return _steer_whose
 
-        # Durable transcript so the user can see / edit the steer after refresh.
-        # Marked a steer: it never opens a turn (whose turn it is reads the
-        # row that did, ``hitl_answerers._turn_author``).
-        try:
-            if session_id:
-                _label = "/steer! " if mode == "hard" else "/steer "
-                # With its time, as every row: what was said here is told by it
-                # in a chat moved from another space (S2-12).
-                _steer_row = _reply_sink.authored({"role": "user", "content": _label + text, "steer": True,
-                                                   "ts": datetime.now(UTC).isoformat()})
-                # AUD-052: read, append and write under the session's
-                # transaction (and off the loop: the read was on it).
-                await asyncio.to_thread(
-                    _mutate_session,
-                    session_id,
-                    lambda sess: sess.messages.append(_steer_row),
-                )
-        except Exception:
-            logger.debug("[SSE] persist steer transcript failed", exc_info=True)
+        async def record_steer() -> None:
+            # Durable transcript so the user can see / edit the steer after refresh.
+            # Marked a steer: it never opens a turn (whose turn it is reads the
+            # row that did, ``hitl_answerers._turn_author``).
+            try:
+                if session_id:
+                    _label = "/steer! " if mode == "hard" else "/steer "
+                    # With its time, as every row: what was said here is told by it
+                    # in a chat moved from another space (S2-12).
+                    _steer_row = _reply_sink.authored({"role": "user", "content": _label + text, "steer": True,
+                                                       "ts": datetime.now(UTC).isoformat()})
+                    # AUD-052: read, append and write under the session's
+                    # transaction (and off the loop: the read was on it).
+                    await asyncio.to_thread(
+                        _mutate_session,
+                        session_id,
+                        lambda sess: sess.messages.append(_steer_row),
+                    )
+            except Exception:
+                logger.debug("[SSE] persist steer transcript failed", exc_info=True)
 
-        if mode == "soft" or (_paused and not is_turn_running(thread_id)):
+        async def queue_for_next_step() -> dict[str, Any]:
             _taken = await _steer_chat_task(thread_id, text, "steer")
             if isinstance(_taken, dict):
                 return _taken
             if not _taken:
+                if not _paused and not is_turn_running(thread_id):
+                    return {"ok": False, "reason": "no_active_task"}
                 push_soft_steer(thread_id, text)
+            await record_steer()
             logger.info(
                 "[SSE] soft steer queued thread=%s paused=%s demoted=%s",
                 thread_id[:12], _paused, mode == "hard",
@@ -2811,9 +2828,16 @@ def create_sse_chat_router(
                 "demoted": mode == "hard",
             }
 
+        if mode == "soft" or (_paused and not is_turn_running(thread_id)):
+            return await queue_for_next_step()
+        if has_hard_steer(thread_id):
+            return {"ok": False, "reason": "steer_pending"}
+
         # ── hard steer: queue, wait for the interrupt, then resume ──
         # The turn goes on as its asker (checked above, before the save).
-        push_hard_steer(thread_id, text)
+        item = push_hard_steer(thread_id, text)
+        if item is None:
+            return {"ok": False, "reason": "missing_session_or_text"}
         graph_inst = _get_graph()
         try:
             from kazma_core.agent.long_task import resolve_turn_budgets
@@ -2848,10 +2872,12 @@ def create_sse_chat_router(
         if paused_text is None:
             # Never reached the pause (finalizing / long tool) — demote to
             # soft so the note isn't lost, and tell the client honestly.
-            clear_all_steers(thread_id)
-            push_soft_steer(thread_id, text)
-            logger.info("[SSE] hard steer demoted to soft thread=%s", thread_id[:12])
-            return {"ok": True, "mode": "soft", "demoted": True, "reason": "finalizing"}
+            if not withdraw_hard_steer(thread_id, item):
+                return {"ok": False, "reason": "no_active_task"}
+            return await queue_for_next_step()
+        if paused_text != item.text or item.settled.is_set():
+            withdraw_hard_steer(thread_id, item)
+            return {"ok": False, "reason": "steer_pending"}
 
         # Resume into the journal — same JSON command as /api/approve.
         # A second graph SSE here is the dual-tail class (client never
@@ -2882,6 +2908,18 @@ def create_sse_chat_router(
             )
         register_turn(thread_id, _steer_task)
         mark_thread_unpaused(thread_id)
+        # Starting a journal reader does not prove delivery. The resumed
+        # supervisor signals the pop. A failed drive wakes us too.
+        _steer_task.add_done_callback(lambda _: item.settled.set())
+        try:
+            async with asyncio.timeout(max(0.0, deadline - time.monotonic())):
+                await item.settled.wait()
+        except TimeoutError:
+            logger.warning("[SSE] hard steer delivery could not be confirmed")
+        if not item.taken:
+            withdraw_hard_steer(thread_id, item)
+            return {"ok": False, "reason": "steer_not_delivered"}
+        await record_steer()
         return {
             "ok": True,
             "mode": "hard",
@@ -2895,12 +2933,8 @@ def create_sse_chat_router(
     async def abort_chat_turn(request: Request) -> dict[str, Any]:
         """Cancel the in-flight turn AND mark it abandoned.
 
-        Unlike ``/api/chat/stop`` (which only cancels the pump and leaves
-        ``task_status="in_progress"`` so the model resumes on the next
-        "continue"), abort writes a terminal abandonment marker into the
-        checkpoint (``task_status="abandoned"``, ``auto_continue=False``) so
-        the model will NOT auto-continue — it only re-engages if the user
-        explicitly re-asks.
+        Both controls prevent automatic restart. Abort also rewinds memory
+        and scrubs the task record, while Stop keeps the plan and its progress.
 
         Body: ``{"session_id": ...}`` (or ``{"thread_id": ...}``).
         """

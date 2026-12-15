@@ -901,3 +901,74 @@ def test_every_stop_gen_read_sits_inside_a_try():
     assert stop_gen_reads_outside_a_try(ast.parse(_PLANTED_STOP_GEN)) == [2]
     tree = ast.parse(_SUPERVISOR.read_text(encoding="utf-8"), filename=str(_SUPERVISOR))
     assert stop_gen_reads_outside_a_try(tree) == []
+
+
+def test_approval_clock_counts_only_the_unrecorded_tail(tmp_path, monkeypatch):
+    from kazma_core.agent import task_check, task_parking
+
+    cs, tl = _enable_runtime(tmp_path, monkeypatch)
+    now = [1000.0]
+    monkeypatch.setattr(task_parking.time, "time", lambda: now[0])
+    try:
+        store = tl.get_ledger_store()
+        led = store.get_or_create("clock")
+        led.task_id, led.task_state = "job", "running"
+        led.task_created_at = now[0]
+        led.spend = {"active_s": 0.0, "running_since": now[0]}
+        led.budget = {"max_active_s": 120}
+        now[0] += 100
+        task_check._accrue_active_time(led)
+        assert store.save(led)
+        task_parking.record_active_seconds("clock", 100)
+        assert task_parking.park_task_for_approval("clock", "gate")[0]
+        parked = store.active_for("clock")
+        now[0] += 3600
+        assert task_parking.resume_parked_task("clock")
+        now[0] += 10
+        resumed = store.active_for("clock")
+        task_check._accrue_active_time(resumed)
+        assert resumed.spend["active_s"] == 110
+        assert parked.spend["active_s"] == 100 and parked.spend["running_since"] == 0
+        assert not task_check._budget_exceeded_reason(resumed)
+        assert store.save(resumed)
+        now[0] += 11
+        task_parking.record_active_seconds("clock", 21)
+        ended = store.active_for("clock")
+        assert ended.spend["active_s"] == 121
+        assert task_check._budget_exceeded_reason(ended).startswith("budget:max_active_s")
+    finally:
+        tl.reset_ledger_store()
+        cs.reset_config_store()
+
+
+async def test_checkpoint_resume_discards_the_pre_crash_clock(tmp_path, monkeypatch):
+    from kazma_core.agent import task_check
+    from kazma_core.agent.task_driver import SurfaceProfile, drive_turn
+
+    cs, tl = _enable_runtime(tmp_path, monkeypatch)
+    now = [5000.0]
+    monkeypatch.setattr(task_check.time, "time", lambda: now[0])
+    store = tl.get_ledger_store()
+
+    class Graph:
+        async def ainvoke(self, inp, config):
+            assert inp is None
+            now[0] += 10
+            led = store.active_for("boot")
+            task_check._accrue_active_time(led)
+            assert store.save(led)
+            now[0] += 5
+            return {}
+
+    try:
+        led = store.get_or_create("boot")
+        led.task_id, led.task_state = "job", "running"
+        led.spend = {"active_s": 100, "running_since": 1100}
+        assert store.save(led)
+        await drive_turn(graph=Graph(), graph_input=None, thread_id="boot", config={},
+                         surface=SurfaceProfile(name="web"), wrap_workspace=False, enforce_budget=False)
+        spent = store.active_for("boot").spend
+        assert spent["active_s"] == 115 and spent["running_since"] == 0
+    finally:
+        tl.reset_ledger_store()
+        cs.reset_config_store()

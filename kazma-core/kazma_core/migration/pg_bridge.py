@@ -32,12 +32,14 @@ from typing import Any, Sequence
 from urllib.parse import urlparse
 
 from kazma_core.docker_cli import carry_env
+from kazma_core.language_lock import operator_message
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "PgToolNotFound",
     "PgBridgeError",
+    "PG_TOOL_ERRORS",
     "resolve_pg_dump",
     "resolve_pg_restore",
     "dump_database",
@@ -59,6 +61,10 @@ class PgBridgeError(RuntimeError):
     def __init__(self, message: str = "", *, interrupted: bool = False) -> None:
         super().__init__(message)
         self.interrupted = interrupted
+
+
+# Discovery, connection parsing, file I/O and the PostgreSQL utility itself.
+PG_TOOL_ERRORS = (PgToolNotFound, PgBridgeError, OSError, ValueError, subprocess.SubprocessError)
 
 
 @dataclass
@@ -250,6 +256,10 @@ def dump_database(
         progress(f"pg_dump {conn_parts.dbname}@{conn_parts.host}:{conn_parts.port} -> {out_path.name}")
     logger.info("[pg_bridge] dump: %s", " ".join(_redact_cmd(cmd)))
     try:
+        from kazma_core.security.file_access import create_private
+
+        if not create_private(out_path):
+            raise PgBridgeError(operator_message("settings.restore.not_private"))
         with open(out_path, "wb") as f:
             proc = _run_bounded(
                 cmd, what="pg_dump", env=env, stdout=f, stderr=subprocess.PIPE, timeout=1800
@@ -298,32 +308,13 @@ def restore_database(
     dsn: str,
     *,
     progress=None,
-    strict: bool = False,
+    strict: bool = True,
 ) -> int:
     """Restore a custom-format dump into the database at ``dsn``.
 
-    ``strict`` (a restore drill into an empty database): one transaction,
-    stop at the first error, and ANY non-zero exit is a failure -- the
-    default counts exit 1 (warnings) as success, which can hide a partial
-    restore.
-
-    Uses ``--clean --if-exists`` so the restore is idempotent (safe to
-    re-run). ``pg_restore`` recreates the schema itself, so the target DB
-    can be empty (no manual table creation needed).
-
-    Args:
-        dump_path: the ``-Fc`` dump file.
-        dsn: the target ``postgresql://...`` URL.
-        progress: optional callback ``(phase: str)``.
-
-    Returns:
-        The number of warnings pg_restore emitted (0 = clean restore).
-
-    Raises:
-        PgToolNotFound: if pg_restore can't be found.
-        PgBridgeError: if pg_restore exits non-zero (warnings are NOT fatal;
-            pg_restore returns 1 for non-fatal warnings like "relation does
-            not exist" during --clean on a fresh DB).
+    Clean and reload in one transaction. Every nonzero exit raises
+    PgBridgeError. The strict keyword remains for older callers and
+    cannot disable this guarantee. Return the stderr line count on success.
     """
     dump_path = Path(dump_path)
     if not dump_path.exists():
@@ -337,7 +328,8 @@ def restore_database(
         "--no-privileges",
         "--clean",
         "--if-exists",
-        *(["--single-transaction", "--exit-on-error"] if strict else []),
+        "--single-transaction",
+        "--exit-on-error",
         "-U", conn_parts.user,
         "-h", conn_parts.host,
         "-p", conn_parts.port,
@@ -354,13 +346,12 @@ def restore_database(
             stderr=subprocess.PIPE, timeout=3600,
         )
     stderr = proc.stderr.decode(errors="replace")
-    # pg_restore returns 0 (clean), 1 (non-fatal warnings, e.g. "relation
-    # does not exist" during --clean), or 2+ (fatal). Treat 0 and 1 as
-    # success; only 2+ is a real failure.
-    if proc.returncode >= 2 or (strict and proc.returncode != 0):
-        raise PgBridgeError(
-            f"pg_restore failed (exit {proc.returncode}): {stderr.strip()[:500]}"
-        )
+    if proc.returncode != 0:
+        from kazma_core.security.url_credentials import mask_urls_in_text
+
+        detail = mask_urls_in_text(stderr.strip()).replace("\r", " ").replace("\n", " ")
+        failure = operator_message("settings.restore.exit", code=proc.returncode)
+        raise PgBridgeError(f"{failure}: {detail[:500]}")
     warning_count = sum(1 for line in stderr.splitlines() if line.strip())
     logger.info(
         "[pg_bridge] restore complete (exit %d, %d stderr lines)",

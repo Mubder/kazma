@@ -233,12 +233,15 @@ def create_read_only_app(start: ReadOnlyStart, *, probe: Any = None, on_back: An
     @app.on_event("startup")
     async def _startup() -> None:
         from kazma_core.config_store import set_config_store
+        from kazma_core.spaces import identity
 
         snapshot = await asyncio.to_thread(load_snapshot)
         if snapshot is not None:
             set_config_store(snapshot)  # every settings read in this process reads the copy
-            if snapshot.get("agent.language") in ("ar", "en"):
-                state["lang"] = snapshot.get("agent.language")
+            await asyncio.to_thread(identity.watch_enforcement)
+            language = await asyncio.to_thread(snapshot.get, "agent.language")
+            if language in ("ar", "en"):
+                state["lang"] = language
             try:
                 state["gateway"] = await _start_gateway(snapshot, state)
             except (OSError, RuntimeError, ValueError, ImportError):

@@ -95,6 +95,25 @@
   --neutral: var(--text-secondary);
   --neutral-subtle: color-mix(in srgb, var(--text-muted) 14%, transparent);
   --neutral-border: color-mix(in srgb, var(--text-muted) 35%, transparent);
+  /* A person's role as a badge (.role-badge): each on a status tone, so it
+     follows the theme, and none a person's own colour (--person-*). Admin
+     is amber (elevated, not an error), Operator blue, Viewer neutral; in a
+     shared space, its Owner amber and a Member green. */
+  --role-admin: var(--warning);
+  --role-admin-subtle: var(--warning-subtle);
+  --role-admin-border: var(--warning-border);
+  --role-operator: var(--info);
+  --role-operator-subtle: var(--info-subtle);
+  --role-operator-border: var(--info-border);
+  --role-viewer: var(--text-muted);
+  --role-viewer-subtle: var(--neutral-subtle);
+  --role-viewer-border: var(--neutral-border);
+  --role-owner: var(--warning);
+  --role-owner-subtle: var(--warning-subtle);
+  --role-owner-border: var(--warning-border);
+  --role-member: var(--success);
+  --role-member-subtle: var(--success-subtle);
+  --role-member-border: var(--success-border);
 
   /* Older surface names follow the scale (components and templates use
      them). --bg-elevated / --bg-surface were raised in dark and BELOW the
@@ -510,8 +529,7 @@ button { cursor: pointer; font-family: inherit; }
 }
 /* The side menu's handle: on its inner edge, over its hairline. The folded
    menu is icons only and keeps its fixed width: no handle. */
-.sidebar > .col-resizer,
-.sidebar > .session-slot > .col-resizer {
+.sidebar > .col-resizer {
   position: absolute;
   inset-block: 0;
   inset-inline-end: 0;
@@ -551,7 +569,18 @@ html.col-resizing .main-content { transition: none; }
   color: var(--text-primary);
   white-space: nowrap;
 }
+/* The release beside the name: quiet, one line, never pushes the name. */
+.logo-version {
+  margin-inline-start: -4px;
+  padding-top: 4px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .sidebar.collapsed .logo-text,
+.sidebar.collapsed .logo-version,
 .sidebar.collapsed .nav-label,
 .sidebar.collapsed .nav-kbd,
 .sidebar.collapsed .nav-section-title,
@@ -2678,7 +2707,7 @@ tbody tr:last-child td {
   /* The session list is chrome, like the main menu: the page's colour, and
      a hairline on the edge facing the chat (the menu side already has the
      menu's own). It was the card colour, a lighter column in the page. */
-  width: var(--col-chat-sessions, 240px);
+  width: 240px;
   flex: 0 0 auto;
   background: var(--surface-chrome);
   border-inline-end: 1px solid var(--card-hairline);
@@ -4379,6 +4408,15 @@ details.kazma-working > summary {
 .badge-sse,
 .badge-basic,
 .badge-standard { --badge-tint: var(--neutral-subtle); color: var(--neutral); }
+/* A person's role (the account button, the People page, a space's members):
+   one badge, its word always shown, the role's colour on its own tint with a
+   thin edge. An unknown role stays neutral. */
+.role-badge { border: 1px solid var(--neutral-border); }
+.role-badge[data-role="admin"] { --badge-tint: var(--role-admin-subtle); color: var(--role-admin); border-color: var(--role-admin-border); }
+.role-badge[data-role="operator"] { --badge-tint: var(--role-operator-subtle); color: var(--role-operator); border-color: var(--role-operator-border); }
+.role-badge[data-role="viewer"] { --badge-tint: var(--role-viewer-subtle); color: var(--role-viewer); border-color: var(--role-viewer-border); }
+.role-badge[data-role="owner"] { --badge-tint: var(--role-owner-subtle); color: var(--role-owner); border-color: var(--role-owner-border); }
+.role-badge[data-role="member"] { --badge-tint: var(--role-member-subtle); color: var(--role-member); border-color: var(--role-member-border); }
 
 /* ── 16. Toggle switch ──────────────────────────────────────────── */
 /* The reference's switch: a 40x22 pill, the track off / the accent on, a
@@ -8594,21 +8632,15 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 @media (min-width: 821px) {
   /* Switching which column owns the edge must not leave a moving handle. */
   .app-layout.is-chat > :is(.sidebar, .main-content) { transition: none; }
-  :root.sessions-view { --sidebar-width: var(--col-chat-sessions, 248px); }
-  /* Keep the registered width equal to the visible panel including its edge. */
-  .sessions-view .sidebar { border-inline-end: 0; }
-  .sessions-view .sidebar::after {
-    content: ""; position: absolute; inset-block: 0; inset-inline-end: 0;
-    width: 1px; background: var(--card-hairline); z-index: 36; pointer-events: none;
-  }
-  .sidebar .chat-sidebar, .sidebar [data-col="chat-sessions"],
-  .sessions-view .sidebar > .nav-links, .sessions-view .sidebar > [data-col="shell-sidebar"] { display: none; }
+  /* Pages and Chats are one column: the sidebar keeps its own width and
+     its one handle in both (a second width for Chats changed the column on
+     every switch). */
+  .sidebar .chat-sidebar, .sessions-view .sidebar > .nav-links { display: none; }
   .sessions-view .sidebar:not(.collapsed) .chat-sidebar {
     display: flex; flex: 1 1 auto; min-height: 0; width: 100%; border: 0;
   }
-  .sessions-view .sidebar:not(.collapsed) [data-col="chat-sessions"] {
-    display: block; z-index: 36; margin: 0;
-  }
+  /* The menu's handle stays above the chat list it now also sizes. */
+  .sessions-view .sidebar:not(.collapsed) > [data-col="shell-sidebar"] { z-index: 36; }
   .sidebar > .sidebar-footer { max-height: 34%; overflow: auto; flex-shrink: 0; }
 }
 @media (max-width: 820px) {
@@ -8914,10 +8946,8 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 }
 #capacity-bar > .session-metrics {
   display: grid;
-  /* Reserve room for the normal Plan + Long count in both scripts.
-     Values beyond that still shrink and wrap within their own track. */
-  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
-  flex: 0 0 332px;
+  grid-template-columns: max-content max-content 1px max-content max-content;
+  flex: 0 0 auto;
   gap: 3px 8px;
   align-items: center;
   margin-inline-start: auto;
@@ -8935,7 +8965,19 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
   color: var(--text-secondary);
   line-height: 1.4;
 }
-#capacity-bar .usage-cell { justify-content: space-between; }
+/* One track per label/value column. The rule occupies its own track so
+   both adjacent gutters come from the same grid gap, including in RTL. */
+#capacity-bar .usage-divider {
+  grid-area: 1 / 3 / 3 / 4;
+  align-self: stretch;
+  background: var(--input-border);
+}
+#capacity-bar .usage-cell {
+  display: grid;
+  grid-column: span 2;
+  grid-template-columns: subgrid;
+  column-gap: inherit;
+}
 #capacity-bar .usage-key { flex: none; max-inline-size: 100%; overflow-wrap: anywhere; }
 #capacity-bar .usage-key .ki { font-size: 14px; }
 /* The live button is the voice module's state, even while Add is closed. */
@@ -8962,8 +9004,9 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 #capacity-bar .usage-cell :is(.capacity-stat, #capacity-status) {
   flex: 0 1 auto;
   min-inline-size: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  justify-self: end;
   padding: 0;
   margin: 0;
   border: 0;
@@ -9013,17 +9056,24 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 @container (max-width: 979px) {
   #capacity-bar > .session-metrics {
     flex-basis: 100%;
-    grid-template-columns: repeat(4, auto);
-    justify-content: space-between;
+    justify-content: center;
     gap: 4px 10px;
     padding: 2px 0;
     border: 0;
   }
-  #capacity-bar .usage-cell { gap: 7px; }
 }
-@container (max-width: 610px) {
-  #capacity-bar > .session-metrics { grid-template-columns: minmax(0,1.17fr) minmax(0,1fr); }
-  #capacity-bar .usage-cell { gap: 3px; }
+@media (max-width: 820px) {
+  #capacity-bar > .session-metrics { grid-template-columns: repeat(4, auto); justify-content: space-between; }
+  #capacity-bar .usage-divider { display: none; }
+  #capacity-bar .usage-cell { display: flex; grid-column: auto; justify-content: space-between; gap: 7px; }
+  #capacity-bar .usage-cell :is(.capacity-stat, #capacity-status) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  @container (max-width: 610px) {
+    #capacity-bar > .session-metrics { grid-template-columns: minmax(0,1.17fr) minmax(0,1fr); }
+    #capacity-bar .usage-cell { gap: 3px; }
+  }
 }
 @container (max-width: 345px) {
   #capacity-bar .usage-cell, #capacity-bar .usage-key,
@@ -9510,6 +9560,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 }
 .identity-label bdi { font-weight:600; }
 .identity-label small { font-size:.8rem; color:var(--text-secondary); }
+.identity-label .role-badge { display:inline-flex; max-width:100%; font-size:.72rem; padding:0 7px; margin-top:2px; }
 .shell-identity .ki { color:var(--text-secondary); font-size:16px; }
 .shell-identity .person-dot { margin-inline:8px; flex:none; background:var(--person,var(--accent)); }
 .sidebar.collapsed .shell-identity :is(.identity-label,.ki) { display:none; }

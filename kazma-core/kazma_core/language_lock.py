@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["detect_user_language", "in_their_language", "language_lock_message"]
+__all__ = ["detect_user_language", "in_their_language", "language_lock_message", "operator_message"]
 
 _ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]")
 _LATIN_RE = re.compile(r"[A-Za-z]")
@@ -23,10 +23,7 @@ _HISTORY_OVERRIDE = (
     "not optional."
 )
 
-_name_ar = (
-    "NAME: In Arabic refer to yourself as كاظمه (or كاظمة). "
-    "Never write كازما."
-)
+_name_ar = "NAME: In Arabic refer to yourself only as كاظمه."
 
 # The lock governs the language of the reply's OWN words. It must never make
 # the model withhold, translate or paraphrase stored content: on 2026-09-25 an
@@ -81,6 +78,18 @@ def in_their_language(user_text: str | None, english: str, arabic: str) -> str:
     if lang == "en":
         return english
     return f"{arabic}\n{english}"
+
+
+def operator_message(key: str, *, count: int | None = None, **values: object) -> str:
+    """CLI and recovery reports have no incoming message to choose a language from."""
+    from kazma_ui.i18n import t, t_plural
+
+    def render(lang: str) -> str:
+        if count is None:
+            return t(key, lang, **values)
+        return t_plural(key, count, lang, **values)
+
+    return in_their_language(None, render("en"), render("ar"))
 
 
 def language_lock_message(user_text: str) -> str:

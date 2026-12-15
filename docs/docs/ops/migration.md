@@ -129,7 +129,7 @@ export KAZMA_DB_CONTAINER=kazma-db-win
 kazma migrate import my-kazma.zip --workspace /path/to/kazma --reset-vault-key
 ```
 
-`pg_restore --clean --if-exists` recreates the schema (target DB can be empty), then loads data. The SQLite files (vault, memory, snapshots) are restored alongside.
+`pg_restore --clean --if-exists --single-transaction --exit-on-error` recreates the schema (target DB can be empty), then loads data. The SQLite files (vault, memory, snapshots) are restored alongside.
 
 :::note
 A Postgres-backed bundle imported into a **SQLite** target **aborts with a clear error** rather than silently producing a half-migrated install (the Postgres tables — chat history, settings, checkpoints — cannot live in SQLite). Set `KAZMA_DB_BACKEND=postgres` on the target to use the migrated Postgres data.
@@ -204,4 +204,17 @@ cp -r kazma-data/.migrate-backup-<ts>/files/. kazma-data/
 
 An export that cannot read a file names it in the manifest, and `verify` (and so `import`) refuses that bundle. An import that cannot restore a file reports it, does not report success, and leaves the bundle's copy in its staging folder.
 
-For Postgres, `pg_restore --clean --if-exists` is idempotent — re-running the import restores from the bundle cleanly.
+For Postgres bundles, import first saves the target database as
+`postgres.dump` in that same backup folder. Allow disk space for both dumps.
+Import stops before loading the bundle if the backup cannot be written or
+fails its header and size checks. A later failure triggers a restore of the
+saved database alongside the SQLite rollback. If that restore fails, keep
+the recovery file and check the reported error before proceeding.
+
+For a manual rollback, stop Kazma and restore the database from the same
+folder as the files. Check the target database before using the absolute
+path of the saved dump. Migration dumps cover the whole database.
+
+```bash
+python scripts/pg_backup.py restore --file "/absolute/path/to/postgres.dump"
+```

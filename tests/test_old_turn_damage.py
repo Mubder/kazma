@@ -450,8 +450,8 @@ TWO = {"en": (("I live in Porto now", "lives_in", "Porto"), ("my favourite colou
 def _shared_number(mem, lang: str, *, stamp_kept: bool = False) -> dict:
     """A trimmed chat: two turns the live writer both numbered 9, each with
     its fact, filed before the question stamp. Forgetting the first emptied
-    the second's fact by its number (the old forget, and today's for a fact
-    with no stamp)."""
+    the second's fact by its number. Reproduce that historical damage
+    explicitly after proving today's forget spares the other statement."""
     (q1, p1, v1), (q2, p2, v2) = TWO[lang]
     key = "gw-telegram-77"
     t1, t2 = _when(40), _when(39)
@@ -462,6 +462,11 @@ def _shared_number(mem, lang: str, *, stamp_kept: bool = False) -> dict:
     _old_fact(mem, "b_second", key, 9, p2, v2, t2, meta)
     _old_fact(mem, "b_unrelated", "gw-telegram-other", 9, "pet", "Miso", t2)
     assert forget.forget_episode(first, tenant_id="default")["ok"]
+    assert _value(mem, "b_first") == "" and _value(mem, "b_second") == v2
+    if not stamp_kept:
+        rows = mem.db.execute("SELECT * FROM beliefs WHERE id = 'b_second'").fetchall()
+        assert forget._forget_fact_rows(mem.db, rows, now=time.time()) == ["b_second"]
+        mem.db.commit()
     return {"first": first, "second": second}
 
 
@@ -641,3 +646,29 @@ def test_memory_health_carries_the_totals(mem, monkeypatch):
     assert found is not None
     assert found["old_turn_damage"] == _counts(mem)
     assert found["old_turn_damage"]["written_back"] == 1
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_private_turn_without_statement_time_is_rechecked_and_reported(mem, lang):
+    from kazma_core.memory import turn_reconcile
+    from kazma_ui.session_manager import ChatSession, SessionManager
+
+    key = "gw-telegram-777"
+    question, answer, word = SECRET[lang]
+    store = SessionManager(db_path=str(mem.dir / "chat_sessions.db"))
+    try:
+        store.put(ChatSession(session_id=key, tenant_id="default", thread_id=key, title="t", messages=[
+            {"role": "user", "content": question}, {"role": "assistant", "content": answer}]))
+    finally:
+        store.close()
+    _journaled(mem, "keep_out", _when(50), session_key=key)
+    _journaled(mem, "remember", _when(30), session_key=key)
+    assert turn_reconcile._reconcile(mem.db, ("", ""), time.monotonic() + 60, time.time() + 3600)["turns_written"] == 1
+    [eid] = _alive(mem, word)
+    mem.db.execute("UPDATE episodes SET metadata_json = json_set(metadata_json, '$.old_damage', json(?)) WHERE id = ?",
+                   (json.dumps({"version": 1, "state": "kept"}), eid))
+    mem.db.commit()
+    assert _pass()["left"] == {"time_unknown": 1}
+    assert _meta(mem, eid)["old_damage"]["state"] == "left"
+    assert _counts(mem)["left:time_unknown"] == 1
+    assert _pass()["left"] == {}

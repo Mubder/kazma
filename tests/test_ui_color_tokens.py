@@ -300,7 +300,6 @@ RUNTIME_PROPERTIES = {
     "--col-ide-chat": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
     "--col-shell-sidebar": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
     "--col-chat-details": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
-    "--col-chat-sessions": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
     "--col-settings-nav": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
     "--col-settings-providers": "kazma-ui/kazma_ui/static/js/modules/resizable_columns.js",
     "--accent-chosen-dark": "kazma-ui/kazma_ui/accent_colors.py",
@@ -506,13 +505,17 @@ def test_negative_control_a_family_painting_itself_is_caught():
 
 # ── 5. Contrast: text, status, accent and ink ───────────────────────
 
+#: A person's role as a badge (``.role-badge``): its ink on its own tint.
+ROLES = ("admin", "operator", "viewer", "owner", "member")
 TEXT_ON_CARD = ("--text-primary", "--text-secondary", "--text-tertiary", "--text-muted",
                 "--success", "--warning", "--danger", "--info", "--accent-light",
-                "--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5", "--cat-6")
+                "--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5", "--cat-6") + tuple(
+    f"--role-{role}" for role in ROLES)
 TEXT_ON_WELL = ("--text-primary", "--text-secondary", "--text-tertiary", "--text-muted")
 ON_OWN_TINT = (("--success", "--success-subtle"), ("--warning", "--warning-subtle"),
                ("--danger", "--danger-subtle"), ("--info", "--info-subtle"),
                ("--accent-light", "--accent-subtle"), ("--neutral", "--neutral-subtle")) + tuple(
+    (f"--role-{role}", f"--role-{role}-subtle") for role in ROLES) + tuple(
     # the text of a notice, the alerts banner, the page banner, the sidebar's
     # agent row and an approval card: ink on every tint
     (ink, tint) for ink in ("--text-primary", "--text-secondary")
@@ -562,6 +565,59 @@ def test_negative_control_the_old_light_status_colours_are_caught(tables):
     assert any("light: --success on the card" in p for p in problems)
     old_ink = dict(dark, **{"--on-accent": "#ffffff"})  # white on the dark-theme blue: 3.68:1
     assert any("dark: --on-accent on --accent" in p for p in contrast_problems(_themes(old_ink, light)))
+
+
+# ── 5b. A role's colour: a status tone, never a literal or a person's ─
+
+#: What each role's three tokens map onto (``.role-badge``): Admin amber,
+#: Operator blue, Viewer neutral; a shared space's Owner amber, a Member green.
+ROLE_TONES = {
+    "admin": ("--warning", "--warning-subtle", "--warning-border"),
+    "operator": ("--info", "--info-subtle", "--info-border"),
+    "viewer": ("--text-muted", "--neutral-subtle", "--neutral-border"),
+    "owner": ("--warning", "--warning-subtle", "--warning-border"),
+    "member": ("--success", "--success-subtle", "--success-border"),
+}
+
+
+def role_token_problems(dark: dict[str, str], light: dict[str, str]) -> list[str]:
+    """Each role token is defined once (the dark root; the light theme follows
+    through the status token it names) as ``var()`` of its tone."""
+    problems = []
+    for role, tones in ROLE_TONES.items():
+        for suffix, tone in zip(("", "-subtle", "-border"), tones):
+            token = f"--role-{role}{suffix}"
+            if token in light:
+                problems.append(f"{token}: defined again for the light theme (it follows {tone})")
+            if dark.get(token) != f"var({tone})":
+                problems.append(f"{token}: is {dark.get(token)!r}, not var({tone})")
+    return problems
+
+
+def test_each_role_colour_is_its_status_tone_in_both_themes(tables):
+    dark, light, _ = tables
+    assert not role_token_problems(dark, light)
+    # The three install roles read apart in each theme. (A role is told from
+    # a person's colour by its form, a tinted badge with its word, not by its
+    # hue: the light theme's green is also a person's, --person-mint.)
+    for name, table in _themes(dark, light).items():
+        inks = {role: colour(table, f"--role-{role}")[:3] for role in ("admin", "operator", "viewer")}
+        assert len(set(inks.values())) == 3, (name, inks)
+
+
+def test_negative_control_a_literal_or_a_person_colour_for_a_role_is_caught(tables):
+    dark, light, _ = tables
+    assert role_token_problems(dict(dark, **{"--role-admin": "#facc15"}), light) == [
+        "--role-admin: is '#facc15', not var(--warning)"]
+    assert role_token_problems(dict(dark, **{"--role-member": "var(--person-mint)"}), light) == [
+        "--role-member: is 'var(--person-mint)', not var(--success)"]
+    assert role_token_problems(dark, dict(light, **{"--role-viewer-subtle": "#eeeeee"})) == [
+        "--role-viewer-subtle: defined again for the light theme (it follows --neutral-subtle)"]
+    missing = {k: v for k, v in dark.items() if k != "--role-operator-border"}
+    assert role_token_problems(missing, light) == ["--role-operator-border: is None, not var(--info-border)"]
+    # Unreadable: the viewer's ink at the old muted grey of the dark theme.
+    faint = dict(dark, **{"--text-muted": "#4a5b78"})
+    assert any("dark: --role-viewer on --role-viewer-subtle" in p for p in contrast_problems(_themes(faint, light)))
 
 
 # ── 6. The owner's accent ───────────────────────────────────────────

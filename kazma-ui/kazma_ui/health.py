@@ -406,12 +406,9 @@ def signed_in_build() -> dict[str, Any]:
 
 
 def _is_local_client(host: str) -> bool:
-    import ipaddress
+    from kazma_core.security.peer_integrity import loopback_peer
 
-    try:
-        return ipaddress.ip_address((host or "").strip("[]")).is_loopback
-    except ValueError:
-        return False
+    return loopback_peer(host)
 
 
 @router.get("/health/activity")

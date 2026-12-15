@@ -31,7 +31,7 @@ from tests.test_memory_rewind import (  # noqa: F401 - the fixture and its helpe
     _remember_both_turns,
     _seed,
     _turn_one_kept,
-    mem,
+    mem as mem,
 )
 
 
@@ -98,6 +98,29 @@ def test_a_late_pass_keeps_the_turns_written_after_the_rewind(mem, monkeypatch):
     kept = {r[0]: r[1] for r in rows}
     assert kept.get("what's the weather in Muscat") not in (None, forget.FORGOTTEN_TIER), kept
     assert not _recall_holds_turn_two(mem)
+    assert not mem.db.execute("SELECT 1 FROM episodes WHERE session_id = 'memory_store' AND tier != ?",
+                              (forget.FORGOTTEN_TIER,)).fetchone()
+    assert not mem.db.execute("SELECT 1 FROM beliefs WHERE source_turn = 2 AND object != ''").fetchone()
+
+
+@pytest.mark.parametrize("question", ["Which city?", "أي مدينة؟"])
+@pytest.mark.parametrize("uid", ["", "replacement"])
+def test_a_late_legacy_rewind_keeps_the_same_question_asked_again(mem, monkeypatch, question, uid):
+    """An unsaved original leaves only its question in the rewind journal."""
+    from kazma_core.memory.dual_write import mirror_episode
+
+    real_open, _ = _locked(monkeypatch)
+    messages = [{"role": "user", "content": question}, {"role": "assistant", "content": "A"}]
+    result = forget._forget_rewound_turns(THREAD, messages, from_turn=1, tenant_id="default")
+    assert result["pending"]
+    monkeypatch.setattr(forget, "_open", real_open)
+    after = next(e.at for e in forget_journal._entries() if e.kind == "rewind") + 1
+    eid = mirror_episode(session_id=THREAD, turn_number=1, user_text=question, assistant_text="B",
+                         metadata={"turn_uid": uid}, created_at=after)
+    assert eid
+    assert forget_journal.apply_pending(mem.db)["pending"] == 0
+    row = mem.db.execute("SELECT tier, assistant_text FROM episodes WHERE id = ?", (eid,)).fetchone()
+    assert row[0] != forget.FORGOTTEN_TIER and row[1] == "B"
 
 
 def test_the_old_order_journaled_nothing(mem, monkeypatch):

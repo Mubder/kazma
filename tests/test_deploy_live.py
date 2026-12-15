@@ -327,18 +327,23 @@ def test_a_hook_in_the_live_checkouts_nul_folder_is_never_found(repos, tmp_path)
                 os.rmdir(folder)
 
 
-@pytest.mark.parametrize("stray", ["uvicorn.py", "kazma_core/__init__.py", "x.pth"])
+@pytest.mark.parametrize("stray", ["uvicorn.py", "kazma_core/__init__.py", "x.pth",
+                                   "neo4j/GraphDatabase.py"])
 def test_a_module_git_does_not_track_at_the_live_top_stops_the_deploy(repos, recorded, stray):
     """A module a tool wrote at the install's top is imported by the
     server, which starts there, and a pull leaves an untracked file where it
-    is. The deploy names it and does nothing; notes and folders that are not
-    packages are fine."""
+    is: beside serve.py, in a package, or in a new folder an import names
+    with no ``__init__.py`` (a namespace package, 2026-12). The deploy names
+    it and does nothing; notes, and a module in a folder no import names,
+    are fine."""
     dev, live = repos
     (live / stray).parent.mkdir(parents=True, exist_ok=True)
     (live / stray).write_text("x = 1\n", encoding="utf-8")
     (live / "notes.txt").write_text("the owner's\n", encoding="utf-8")
     (live / "research").mkdir()
-    (live / "research" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (live / "research" / "a.md").write_text("# notes\n", encoding="utf-8")
+    (live / "my notes").mkdir()
+    (live / "my notes" / "a.py").write_text("x = 1\n", encoding="utf-8")
     before = _git(live, "rev-parse", "HEAD")
     _push(dev, "v2\n")
     assert deploy_live.deploy(live, dev=dev) == 2
@@ -346,10 +351,13 @@ def test_a_module_git_does_not_track_at_the_live_top_stops_the_deploy(repos, rec
     assert deploy_live.untracked_importables(live) == [stray.split("/")[0]]
 
 
-def test_the_deploys_importable_endings_are_the_install_checks():
-    from kazma_core.store_registry import IMPORTABLE_SUFFIXES
+def test_the_deploy_asks_the_install_checks_own_rule():
+    """No copy of the rule in the deploy: it asks store_registry's
+    (tests/test_install_edits_refused.py holds the gate)."""
+    from kazma_core import store_registry
 
-    assert deploy_live.IMPORTABLE_SUFFIXES == IMPORTABLE_SUFFIXES
+    assert not hasattr(deploy_live, "IMPORTABLE_SUFFIXES")
+    assert Path(deploy_live._store_registry().__file__).resolve() == Path(store_registry.__file__).resolve()
 
 
 def test_errors_in_the_log_since_the_boot_fail_the_deploy(tmp_path):

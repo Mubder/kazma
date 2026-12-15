@@ -50,6 +50,8 @@ __all__ = [
     "entry_keys",
     "health",
     "keys_detail",
+    "keep_out_before",
+    "keep_out_detail",
     "journaled_seqs",
     "keep_later_forgets",
     "mark_applied",
@@ -174,6 +176,27 @@ def chat_detail(keys: list[str], turns: list[tuple[int, str, str]]) -> str:
     data = data if isinstance(data, dict) else {}
     data["turns"] = [[int(t), str(sha), str(uid)] for t, sha, uid in turns]
     return json.dumps(data)
+
+
+def keep_out_detail(keys: list[str], before: set[str], since: float) -> str:
+    """Only stable ids, never words. A fork inherits the same boundary."""
+    return json.dumps({"keys": keys, "before": sorted(before), "since": since})
+
+
+def keep_out_before(tenant_id: str, keys: list[str]) -> set[str] | None:
+    """Ids already in the chat when it was excluded. None for older entries."""
+    conn = _connect()
+    try:
+        marks = ",".join("?" for _ in keys)
+        row = conn.execute(
+            "SELECT detail FROM forget_journal WHERE kind = 'keep_out' AND tenant_id = ? "
+            f"AND session_key IN ({marks}) ORDER BY seq DESC LIMIT 1", (tenant_id, *keys)).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    data = json.loads(row[0] or "{}")
+    return set(data["before"]) if isinstance(data, dict) and "before" in data else None
 
 
 def _entry_turns(e: Entry) -> list[tuple[int, str, str]]:
@@ -471,9 +494,17 @@ def keep_later_forgets(installed: str | Path, current: str | Path) -> int:
 
 def mark_applied(conn: sqlite3.Connection, seq: int | None) -> None:
     """Record in the memory database that it holds *seq*'s effect (the
-    caller commits)."""
+    caller commits).
+
+    Every journaled forget passes here, on its own path and replayed over a
+    restored older copy: the forgetting space's open tidy-up proposals go in
+    the same transaction (``tidy_store.drop_after_forget``) -- the model
+    wrote their reasons from the memory as it was before the forget."""
     if seq is None:
         return
+    from kazma_core.memory.tidy_store import drop_after_forget
+
+    drop_after_forget(conn, seq)
     conn.execute("INSERT OR IGNORE INTO memory_forget_applied (seq, applied_at) VALUES (?, ?)",
                  (int(seq), time.time()))
 
@@ -498,8 +529,11 @@ def _apply(conn: sqlite3.Connection, e: Entry) -> None:
         if not out.get("ok") and out.get("error") != "chat required":
             raise RuntimeError(f"forget of chat {e.session_key} failed: {out}")
     elif e.kind in ("keep_out", "remember"):
+        detail = json.loads(e.detail or "{}")
+        detail = detail if isinstance(detail, dict) else {}
         forget.set_chat_remembered(e.session_key, e.kind == "remember", tenant_id=e.tenant_id,
-                                   conn=conn, journal=False, keys=entry_keys(e), at=e.at)
+                                   conn=conn, journal=False, keys=entry_keys(e), at=detail.get("since", e.at),
+                                   turns=_entry_turns(e) if "turns" in detail else None)
     elif e.kind == "mentions":
         forget.replay_mentions(conn, e)
     elif e.kind == "entry":

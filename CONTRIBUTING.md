@@ -117,7 +117,7 @@ kazma/
 │       └── ...
 ├── kazma-skills/          YAML manifests wrapping MCP tools
 ├── kazma-gateway/         Telegram, Discord, Slack adapters + agent handler
-├── kazma-ui/              FastAPI + HTMX dashboard (Arabic RTL)
+├── kazma-ui/              FastAPI + Alpine.js dashboard (Arabic RTL)
 ├── kazma-cli/             CLI entry points
 ├── kazma-tui/             Textual TUI dashboard
 ├── examples/              Example custom skills (ALMuhalAB)
@@ -135,7 +135,7 @@ kazma/
 - **Pluggable embeddings** (v0.5.0): `kazma-core/kazma_core/swarm/memory/embedder.py` lets memory/RAG use local `sentence-transformers` or any OpenAI-compatible `/embeddings` endpoint (NVIDIA NIM/NeMo Retriever, etc.), configured under `memory.embedding` in `kazma.yaml`.
 - **Config**: YAML-based (`kazma.yaml`) at project root
 - **Observability**: OpenTelemetry + Langfuse tracing
-- **Interface**: Arabic RTL dashboard via FastAPI + HTMX
+- **Interface**: Arabic RTL dashboard via FastAPI + Alpine.js
 - **Package manager**: uv (not pip/poetry)
 
 ## Code Style
@@ -228,7 +228,6 @@ tests/
 ├── unit/                       Unit tests
 ├── integration/                Integration tests
 └── e2e/                        End-to-end graph/turn tests (run in CI)
-loadtests/                      Load tests (repo root, separate from tests/)
 ```
 
 ### Testing Requirements

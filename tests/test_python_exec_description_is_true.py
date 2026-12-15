@@ -26,12 +26,17 @@ OLD = ("Execute Python code in a sandboxed subprocess. Returns stdout + stderr. 
 
 
 def _claims(text: str) -> dict[str, bool]:
+    from kazma_core.safety.install_guard import SITE_EXTENSIONS
+
     return {
         "max_timeout": f"at most {code_exec.MAX_TIMEOUT} s" in text,
         "default_timeout": f"default {code_exec.DEFAULT_TIMEOUT} s" in text,
         "memory": f"{code_exec.MEMORY_LIMIT_MB} MB" in text,
         "output_cap": f"{code_exec.MAX_OUTPUT_CHARS:,} characters" in text,
         "no_false_isolation": "no site-packages" not in text,
+        # On this machine the strict guard loads only these packages' native code (2026-12).
+        "native_code_on_the_host": "native code loads only for" in text
+                                   and all(name in text for name in SITE_EXTENSIONS),
     }
 
 
@@ -46,6 +51,7 @@ def test_the_registered_description_states_the_runners_limits():
 def test_negative_control_the_old_text_states_none_of_them():
     claims = _claims(OLD)
     assert not claims["max_timeout"] and not claims["output_cap"] and not claims["no_false_isolation"]
+    assert not claims["native_code_on_the_host"]
 
 
 @pytest.mark.parametrize("asked, used", [(999, 120), (0, 30), ("x", 30), (45, 45)])

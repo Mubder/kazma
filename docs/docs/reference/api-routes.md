@@ -96,6 +96,7 @@ on error (never a bare 500); non-numeric params yield a FastAPI 422.
 | DELETE | `/api/memory/v2/entities/{id}` | Session | Delete entity shell (blocked for protected ids: `user`, `assistant`, …). Copies matching `entity_merges` rows to `entity_merges_archive` before dropping live ledger rows (FK). |
 | GET | `/api/memory/v2/admin/summary` | Session | Counts for ops chips (live/invalidated beliefs, empty/isolated entities). |
 | GET/POST | `/api/memory/v2/hygiene/*` | Session | Preview + run empty purge / near-dup invalidate / archive. |
+| GET/POST | `/api/memory/v2/tidy*` | Session | The tidy-up review: `GET /tidy` (the run, proposals by kind, numbers now and after), `POST /tidy/runs` (start; `max_cost_usd`), `POST /tidy/runs/{id}/cancel`, `POST /tidy/decide` (`ids`, `accept`), `POST /tidy/apply` (`ids`, `irreversible_ok` for joins and forgets). The bound space only; a shared space's owner only. |
 | GET/POST | `/api/memory/v2/entity-merges*` | Session | Quarantine merge list + approve/reject. |
 | GET/POST/DELETE | `/api/memory/v2/graph/groups*` | Session | View-only groupings (list/create/delete/move/tier). Never mutates beliefs. Create refuses a node that already has a parent (the answer names the move route); **Group under** on a grouped node moves it, and **Tier…** sets a grouped node's tier. Canvas poll uses `groups` on `GET /graph`; Ungroup is `DELETE …/groups/{id}`. |
 | GET | `/api/memory/v2/graph/export` | Session | On-demand JSON or GraphML (`?format=json\|graphml`). |

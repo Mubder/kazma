@@ -210,3 +210,70 @@ def test_a_rollback_after_the_swap_puts_the_key_back(tmp_path: Path, target) -> 
     assert report.ok is False
     assert env.read_text(encoding="utf-8") == "OTHER=1\n"
     assert _marker(vault) == "TARGET-VAULT"
+
+
+def _postgres_import(tmp_path, data, monkeypatch, *, backup_ok=True, undo_ok=True, late_exception=False):
+    from kazma_core.migration import pg_bridge
+
+    live = data / "cron.db"
+    _write_sqlite(live, "before")
+    bundle = _bundle(tmp_path / "pg.zip", {
+        "meta.env": "", "config.yaml": "{}", "pathmap.json": "{}",
+        "data/cron.db": _sqlite_bytes(tmp_path, "cron", "after"),
+        "data/postgres.dump": b"incoming",
+    })
+    old = b"PGDMP" + bytes(2048)
+    events = []
+
+    def dump(dsn, dest, **kwargs):
+        events.append("backup")
+        Path(dest).write_bytes(old if backup_ok else b"broken")
+        return Path(dest)
+
+    def restore(path, dsn, **kwargs):
+        restoring = Path(path).read_bytes() == old
+        events.append("undo" if restoring else "install")
+        if restoring and not undo_ok:
+            raise pg_bridge.PgBridgeError("failed rollback")
+        return 0
+
+    def refuse(swapped, report):
+        assert _marker(live) == "after"
+        if late_exception:
+            raise OSError("unexpected I/O error")
+        report.error("guard refused")
+        return False
+
+    monkeypatch.setattr("kazma_core.db.backend.is_postgres", lambda: True)
+    monkeypatch.setattr("kazma_core.db.backend.get_database_url", lambda: "postgresql://test")
+    monkeypatch.setattr(pg_bridge, "dump_database", dump)
+    monkeypatch.setattr(pg_bridge, "restore_database", restore)
+    monkeypatch.setattr(importer, "_guard_restored_x", refuse)
+    report = import_bundle(bundle, server_stopped=True)
+    assert not report.ok and _marker(live) == "before"
+    return events, report
+
+
+def test_late_failure_restores_the_target_postgres_and_sqlite(tmp_path, target, monkeypatch):
+    events, report = _postgres_import(tmp_path, target[0], monkeypatch)
+    assert events == ["backup", "install", "undo"]
+    assert (Path(report.backup_path) / "postgres.dump").is_file()
+
+
+def test_unusable_safety_dump_refuses_before_restore(tmp_path, target, monkeypatch):
+    events, report = _postgres_import(tmp_path, target[0], monkeypatch, backup_ok=False)
+    assert events == ["backup"]
+    assert any("Postgres" in e for e in report.errors)
+
+
+def test_failed_postgres_undo_names_saved_copy(tmp_path, target, monkeypatch):
+    events, report = _postgres_import(tmp_path, target[0], monkeypatch, undo_ok=False)
+    assert events == ["backup", "install", "undo"]
+    assert any(str(Path(report.backup_path) / "postgres.dump") in e and "فشل" in e for e in report.errors)
+
+
+def test_exception_after_swap_still_runs_both_undos(tmp_path, target, monkeypatch):
+    events, report = _postgres_import(tmp_path, target[0], monkeypatch, late_exception=True)
+    assert events == ["backup", "install", "undo"]
+    assert any("Import failed" in error for error in report.errors)
+    assert not report.files_restored

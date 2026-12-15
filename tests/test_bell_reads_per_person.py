@@ -64,6 +64,7 @@ OWN_STATE: dict[tuple[str, str], str] = {
     "own sessions only (sign_in_api._caller_sessions)",
     ("PUT", "/api/account/colour"): "spaces.colours: the caller's own colour",
     ("PUT", "/api/account/language"): "spaces.account_language: the caller's own language",
+    ("PUT", "/api/account/name"): "identity.set_display_name: the caller's own account's display name",
     ("POST", "/api/problems/{problem_id}/ack"): "the install's open problems: the handler refuses anyone "
     "but the admin (auth.admin_decision)",
     ("POST", "/api/problems/{problem_id}/snooze"): "the install's open problems: the handler refuses anyone "

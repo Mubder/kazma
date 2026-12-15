@@ -130,6 +130,6 @@
     {"source": "docs/docs/ops/website-sync.md", "site": null, "why": "maintainer-only: how kazma.ai is kept in step with this repository"},
     {"source": "docs/README.md", "site": null, "why": "the docs folder's own readme, for people browsing this repository"},
     {"source": "docs/FEATURES.md", "site": null, "watch": "claims", "why": "not a page: every claim on the site's own pages (both languages) must match it"},
-    {"source": "CHANGELOG.md", "site": null, "watch": "news", "why": "not a page: its new entries are what the site may announce"}
+    {"source": "CHANGELOG.md", "site": "changelog", "adapted": true, "why": "published as the site's Changelog page (/docs/changelog/): built by the site's scripts/build_changelog.py from every entry since release 0.21.0, grouped by month with the details folded, and its Arabic from the site's own translations, so its structure is not compared with this file; older entries are linked on GitHub"}
   ]
 }

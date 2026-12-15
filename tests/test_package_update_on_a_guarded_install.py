@@ -230,6 +230,7 @@ def git_update(cli, monkeypatch):
     monkeypatch.setattr(update, "_commits_ahead_of_origin", lambda cwd: 0)
     monkeypatch.setattr(update, "_run_cmd", run_cmd)
     monkeypatch.setattr(update, "get_git_commit", lambda ref="HEAD": "abc1234")
+    monkeypatch.setattr(update, "_checkout_head", lambda cwd: "abc1234")
     for name in ("_write_update_state", "_clear_update_state"):
         monkeypatch.setattr(update, name, lambda *a, **k: None)
     monkeypatch.setattr(update, "_read_update_state", lambda cwd: {})

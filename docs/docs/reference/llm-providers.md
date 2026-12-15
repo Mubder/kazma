@@ -330,9 +330,10 @@ two choices. A name alone still works: it goes to the provider in use when
 that one lists it.
 
 - **The default model** is the one new chats and chat apps with no model of
-  their own use: Settings → Providers & Connectors → Models, the
-  sidebar's picker, or `/model default` in a chat app (admin).
-- **The chat's picker** sets the model of the chat it is in, and no other.
+  their own use: Settings → Providers & Connectors → Models, or
+  `/model default` in a chat app (admin). The side menu has no model list.
+- **The chat's picker**, in the message box, sets the model of the chat it
+  is in, and no other.
   A chat opened again shows the model it runs with.
 - **In a chat app**, `/model` sets that chat's model; `/model reset` makes it
   follow the default again ([slash commands](./slash-commands#model)).

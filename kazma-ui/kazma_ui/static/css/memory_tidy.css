@@ -1,0 +1,181 @@
+/* The memory tidy-up section on the Memory page (components/memory_tidy.html).
+   Its own classes only (mem-tidy-*); every colour is a kazma.css token. */
+
+.mem-tidy {
+  padding: 1rem 1.25rem;
+  margin-block: 0.75rem;
+  min-width: 0;
+}
+.mem-tidy-title {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+.mem-tidy-intro,
+.mem-tidy-cap-hint {
+  margin: 0 0 0.75rem;
+}
+.mem-tidy-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+  margin-block-end: 0.35rem;
+}
+.mem-tidy-cap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+.mem-tidy-cap input {
+  width: 8rem;
+}
+.mem-tidy-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-block: 0.5rem 0.75rem;
+  font-size: 0.85rem;
+}
+.mem-tidy-spend,
+.mem-tidy-model {
+  color: var(--text-muted);
+}
+.mem-tidy-error {
+  margin-block: 0.5rem;
+  color: var(--danger);
+  font-size: 0.85rem;
+}
+.mem-tidy-empty {
+  margin: 0.5rem 0;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+}
+.mem-tidy-numbers {
+  overflow-x: auto;
+  margin-block-end: 0.75rem;
+}
+.mem-tidy-table {
+  width: 100%;
+  font-size: 0.82rem;
+  border-collapse: collapse;
+}
+.mem-tidy-table caption {
+  text-align: start;
+  font-weight: 600;
+  padding-block-end: 0.35rem;
+}
+.mem-tidy-table th,
+.mem-tidy-table td {
+  padding: 4px 8px;
+  text-align: start;
+}
+.mem-tidy-table td {
+  font-variant-numeric: tabular-nums;
+}
+.mem-tidy-apply {
+  margin-block: 0.5rem 0.75rem;
+}
+.mem-tidy-group {
+  border-block-start: 1px solid var(--border-subtle);
+  padding-block: 0.75rem 0.25rem;
+}
+.mem-tidy-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.mem-tidy-group-title {
+  margin: 0;
+  font-size: 0.92rem;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.mem-tidy-group-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mem-tidy-group-hint {
+  margin: 0.35rem 0 0.5rem;
+}
+.mem-tidy-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mem-tidy-item {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 0.6rem 0.75rem;
+  min-width: 0;
+}
+.mem-tidy-item.is-accepted {
+  background: var(--accent-subtle);
+  border-color: var(--accent);
+}
+.mem-tidy-item.is-gone {
+  opacity: 0.65;
+}
+.mem-tidy-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.mem-tidy-name,
+.mem-tidy-target {
+  font-weight: 600;
+}
+.mem-tidy-connector {
+  color: var(--text-secondary);
+}
+.mem-tidy-why {
+  margin: 0.35rem 0 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.mem-tidy-why-label,
+.mem-tidy-facts-label {
+  color: var(--text-muted);
+  margin-inline-end: 4px;
+}
+.mem-tidy-facts {
+  margin-block-start: 0.35rem;
+  font-size: 0.8rem;
+}
+.mem-tidy-facts ul {
+  margin: 0.2rem 0 0;
+  padding-inline-start: 1.1rem;
+}
+.mem-tidy-facts li {
+  overflow-wrap: anywhere;
+}
+.mem-tidy-more {
+  color: var(--text-muted);
+}
+.mem-tidy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block-start: 0.5rem;
+}
+@media (max-width: 480px) {
+  .mem-tidy {
+    padding: 0.75rem;
+  }
+  .mem-tidy-table th,
+  .mem-tidy-table td {
+    padding: 3px 4px;
+  }
+}

@@ -330,3 +330,16 @@ def test_a_turn_whose_approved_forget_by_text_ran_is_kept_out_in_both_languages(
         "SELECT id FROM episodes WHERE tier != ? AND (user_text LIKE ? OR assistant_text LIKE ?)",
         (forget.FORGOTTEN_TIER, f"%{needle}%", f"%{needle}%"))]
     assert held == []
+
+
+@pytest.mark.parametrize(("said", "home", "ask"), [
+    ("I live in Lisbon.", "Lisbon", "Don't remember my address, 14 Palm Street."),
+    ("ساكن في الكويت.", "الكويت", "تخلص من كل ما تعرفه عن عنواني ١٤ شارع النخيل"),
+])
+@pytest.mark.parametrize("source", [False, True])
+def test_private_turn_by_id_outside_the_phrase_list(mem, said, home, ask, source):
+    episode, fact = _held(said, home)
+    args = {"belief_id": fact, "forget_source_turn": True} if source else {"belief_id": episode}
+    answer = _turn(ask, ("memory_invalidate", args), "private")
+    assert answer["ok"] and answer["this_turn_kept_out"]
+    assert not _turn_kept(mem.db, "private")

@@ -191,32 +191,48 @@ Feed it to whatever your organisation already uses. For a quick look:
 # Component count and licences
 python - <<'PY'
 import json
-d = json.load(open("kazma-0.22.0.cdx.json", encoding="utf-8"))
+d = json.load(open("kazma-0.22.1.cdx.json", encoding="utf-8"))
 comps = d.get("components") or []
 print(f"{len(comps)} components, CycloneDX {d['specVersion']}")
 PY
 
 # Known vulnerabilities, via any CycloneDX-aware scanner
-grype sbom:kazma-0.22.0.cdx.json
-trivy sbom kazma-0.22.0.cdx.json
+grype sbom:kazma-0.22.1.cdx.json
+trivy sbom kazma-0.22.1.cdx.json
 ```
 
 ---
 
 ## Rebuilding what is vendored
 
-Four third-party assets are committed rather than fetched, because the UI must
+Seven third-party assets are committed rather than fetched, because the UI must
 render on a box with no route to the internet:
 
 - **CodeMirror 5** (MIT) — `kazma-ui/kazma_ui/static/vendor/codemirror/`.
   Rebuild with `python scripts/vendor_codemirror.py`; the pinned version lives
-  in that script and in the `VERSION` file beside the bundle.
+  in that script and in the `VERSION` file beside the bundle, and the script
+  writes `vendored.json` (npm's integrity for the tarball, the SHA-256 of each
+  file).
 - **LiveKit browser client** (`livekit-client` 2.23.0, Apache-2.0) —
   `kazma-ui/kazma_ui/static/vendor/livekit/`, for Live duplex voice. Rebuild
   with `python scripts/vendor_livekit.py`, which checks the tarball against
   the integrity npm published; the version, source, integrity and SHA-256 of
   each file are in `vendored.json` beside it. It was loaded from a CDN,
   unpinned, until 2026-11-11.
+- **Cytoscape.js** (`cytoscape` 3.35.1, MIT) —
+  `kazma-ui/kazma_ui/static/vendor/cytoscape/cytoscape.min.js`, the Memory
+  page's map. Rebuild with `python scripts/vendor_cytoscape.py`, which checks
+  the tarball against the integrity npm published; `vendored.json` beside it
+  records the version, source, integrity and the SHA-256 of each file
+  (`cytoscape.min.js`: `01f8eb13651e2ab576d59b3757006707a916e460828707de37a34b40b7a0ff06`),
+  and `tests/test_vendor_cytoscape.py` holds the files to it.
+- **Alpine.js** (`alpinejs` 3.14.8, MIT) and **Mermaid** (`mermaid` 10.9.8,
+  MIT) — `kazma-ui/kazma_ui/static/js/alpine.min.js` (npm's `dist/cdn.min.js`)
+  and `static/js/mermaid.min.js` (npm's `dist/mermaid.min.js`), byte for byte.
+  They stay where the pages load them; their records are
+  `static/vendor/alpine/vendored.json` and `static/vendor/mermaid/vendored.json`.
+  Neither npm package ships a LICENSE file: the records cite their
+  `package.json`, which declares MIT.
 - **IBM Plex Sans Arabic** (OFL) — `kazma-ui/kazma_ui/static/fonts/`.
 - **IBM Plex Mono** (OFL, the same licence text as `OFL-IBM-Plex.txt`) —
   `kazma-ui/kazma_ui/static/fonts/IBMPlexMono-{Regular,Bold}.woff2`, the web UI's
@@ -224,6 +240,13 @@ render on a box with no route to the internet:
   `packages/plex-mono/fonts/complete/woff2`, taken 2026-12-11; git blob
   `8bdb4c4b3f8f` Regular, `6200c4928ec2` Bold). `tests/test_ui_font_stacks.py`
   fails the build if a face the stylesheets name is not shipped.
+
+Settings -> Packages lists the browser libraries from these records
+(`kazma_ui/browser_libraries.py`): name, version, licence and what each is
+for. `tests/test_browser_libraries_recorded.py` fails the build if a page
+loads a library with no record, or a record names a file that is missing or
+not the bytes recorded (SHA-256 with LF line ends, so a Windows checkout reads
+the same).
 
 `tests/test_editor_assets_offline.py` fails the build if any template starts
 loading remote script or stylesheets again, `tests/test_vendor_livekit.py` if

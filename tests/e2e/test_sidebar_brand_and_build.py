@@ -2,11 +2,17 @@
 
 Check both theme marks, the release, build and uptime, each navigation
 link, keyboard order and pointer feedback, in English and Arabic.
+
+The account button names the person (their display name, set in My
+account, right to left when Arabic) and shows their role as a badge in the
+role's own colour (Admin amber, Operator blue, Viewer neutral), in both
+themes, at 1280 and 390 px.
 """
 
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -84,6 +90,7 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
                 title.wait_for()
                 toggle.click()
                 title.wait_for(state="hidden")
+                pg.locator(".sidebar-header .logo-version").wait_for(state="hidden")
                 folded = ".sidebar.collapsed .sidebar-header img.logo-img"
                 pg.locator(f"{folded}:visible").wait_for()
                 assert _visible_marks(pg, folded) == logo
@@ -102,6 +109,23 @@ def test_logo_build_card_and_hover(harness: Harness, lang: str) -> None:
                 toggle.press("Enter")
                 title.wait_for()
                 assert _visible_marks(pg, ".sidebar-header img.logo-img") == logo
+
+            # The release is always in view: beside the name, on its row, at its
+            # end (left of it in Arabic), inside the sidebar.
+            version = pg.locator(".sidebar-header .logo-version")
+            assert version.is_visible()
+            assert re.fullmatch(r"\d+\.\d+\.\d+\S*", version.inner_text().strip()), version.inner_text()
+            assert re.search(r"[0-9a-f]{7,}", version.get_attribute("title") or ""), version.get_attribute("title")
+            name_box = pg.locator(".sidebar-header .logo-text").bounding_box()
+            tag_box = version.bounding_box()
+            side_box = pg.locator("aside.sidebar").bounding_box()
+            middle = lambda b: b["y"] + b["height"] / 2  # noqa: E731
+            assert abs(middle(name_box) - middle(tag_box)) < name_box["height"] / 2, (name_box, tag_box)
+            if lang == "ar":
+                assert tag_box["x"] + tag_box["width"] <= name_box["x"] + 1, (name_box, tag_box)
+            else:
+                assert tag_box["x"] >= name_box["x"] + name_box["width"] - 1, (name_box, tag_box)
+            assert side_box["x"] <= tag_box["x"] and tag_box["x"] + tag_box["width"] <= side_box["x"] + side_box["width"]
 
             # The card names the release and the build, and when it started.
             pg.locator(".user-menu-btn").click()
@@ -271,3 +295,136 @@ def test_sidebar_keyboard_and_navigation(harness, lang, check):
                     expect(settings).to_be_focused()
         finally:
             browser.close()
+
+
+PASSWORD = "a-long-enough-password-1"
+ROLE_TONE = {"admin": "--warning", "operator": "--info", "viewer": "--text-muted"}
+
+#: The role badge's ink, tint and edge, and what its role's tokens resolve to
+#: on this page now (a probe styled with them).
+_BADGE_COLOURS = """({role, toneToken}) => {
+    const badge = document.querySelector('.sidebar #account-role');
+    const probe = document.createElement('span');
+    probe.style.color = `var(--role-${role})`;
+    probe.style.backgroundColor = `var(--role-${role}-subtle)`;
+    probe.style.border = `1px solid var(--role-${role}-border)`;
+    const tone = document.createElement('span');
+    tone.style.color = `var(${toneToken})`;
+    document.body.append(probe, tone);
+    const got = getComputedStyle(badge), want = getComputedStyle(probe);
+    const out = {
+        got: [got.color, got.backgroundColor, got.borderTopColor],
+        want: [want.color, want.backgroundColor, want.borderTopColor],
+        tone: getComputedStyle(tone).color,
+    };
+    probe.remove(); tone.remove();
+    return out;
+}"""
+
+
+def _sign_in(pg, base: str, name: str) -> None:
+    pg.goto(f"{base}/login", wait_until="domcontentloaded")
+    pg.fill("#username", name)
+    pg.fill("#password", PASSWORD)
+    with pg.expect_navigation():
+        pg.click("#btnUser")
+    pg.wait_for_function("() => location.pathname !== '/login' && !!window.Alpine", timeout=20000)
+
+
+def _role_badge_colours(pg, role: str) -> dict:
+    arg = {"role": role, "toneToken": ROLE_TONE[role]}
+    # The theme's colours ease in: wait until the badge wears its role's.
+    pg.wait_for_function(f"(a) => {{ const c = ({_BADGE_COLOURS})(a); "
+                         "return JSON.stringify(c.got) === JSON.stringify(c.want); }", arg=arg)
+    return pg.evaluate(_BADGE_COLOURS, arg)
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_account_button_names_the_person_and_badges_the_role(lang: str) -> None:
+    from kazma_core.security import platform_rbac
+    from kazma_core.spaces import identity
+    from kazma_ui.i18n import t
+    from playwright.sync_api import sync_playwright
+
+    with unified_turn_server(Script(steps=[], final="ok")) as h, sync_playwright() as p:
+        os.environ["KAZMA_SECRET"] = "account-button-test-secret-" + "x" * 24
+        for role in ROLE_TONE:
+            platform_rbac.create_local_user(f"{role}-e2e", PASSWORD, role=role)
+        admin = next(a["id"] for a in identity.list_accounts() if a.get("name") == "admin-e2e")
+        identity.set_display_name(admin, "Bader Admin")
+        browser = p.chromium.launch()
+        seen: dict[tuple[str, str], tuple] = {}
+        try:
+            for role in ROLE_TONE:
+                context = browser.new_context(viewport={"width": 1280, "height": 900})
+                context.add_cookies([{"name": "kazma-lang", "value": lang, "url": h.base}])
+                pg = context.new_page()
+                errors: list[str] = []
+                pg.on("pageerror", lambda e: errors.append(str(e)))
+                _sign_in(pg, h.base, f"{role}-e2e")
+                badge = pg.locator(".sidebar #account-role")
+                name = pg.locator(".sidebar #account-name")
+                word = t(f"common.role_{role}", lang)
+                for width in (1280, 390):
+                    pg.set_viewport_size({"width": width, "height": 900 if width > 390 else 844})
+                    open_pages(pg)
+                    badge.wait_for()
+                    pg.wait_for_function("(w) => document.querySelector('.sidebar #account-role')"
+                                         ".textContent.trim() === w", arg=word)
+                    if lang == "en":
+                        assert badge.inner_text().strip() == role.capitalize()  # Admin, not admin
+                    assert badge.get_attribute("data-role") == role and "role-badge" in badge.get_attribute("class")
+                    expected_name = "Bader Admin" if role == "admin" else f"{role}-e2e"
+                    pg.wait_for_function("(n) => document.querySelector('.sidebar #account-name')"
+                                         ".textContent === n", arg=expected_name)
+                    assert name.get_attribute("translate") == "no"
+                    for theme in ("dark", "light"):
+                        pg.evaluate("(t) => window.syncDocumentColorScheme(t)", theme)
+                        pg.wait_for_function("(t) => document.documentElement.dataset.theme === t", arg=theme)
+                        colours = _role_badge_colours(pg, role)
+                        assert colours["got"] == colours["want"], (role, theme, colours)
+                        assert colours["got"][0] == colours["tone"], (role, theme, colours)
+                        seen[(role, theme)] = tuple(colours["got"])
+                        _shot(pg, f"account-{role}-{lang}-{width}-{theme}")
+                assert not errors, errors
+                if role == "admin":
+                    _rename_in_my_account(pg, lang)
+                context.close()
+        finally:
+            browser.close()
+    for theme in ("dark", "light"):
+        inks = {seen[(role, theme)][0] for role in ROLE_TONE}
+        assert len(inks) == 3, f"each role its own colour ({theme}): {seen}"
+
+
+def _rename_in_my_account(pg, lang: str) -> None:
+    """My account sets a new name; the button follows with no reload; an
+    Arabic name reads right to left, at both widths."""
+    pg.set_viewport_size({"width": 1280, "height": 900})
+    open_pages(pg)
+    pg.locator(".sidebar .user-menu-btn").click()
+    pg.locator('#account-menu a[href="/settings?tab=account"]').click()
+    pg.wait_for_function("() => location.pathname === '/settings'")
+    field = pg.locator("#account-display-name-input")
+    field.wait_for()
+    pg.wait_for_function("() => document.querySelector('#account-display-name-input').value === 'Bader Admin'")
+    assert pg.locator("#account-username").input_value() == "admin-e2e"
+    assert pg.locator("#account-username").get_attribute("readonly") is not None
+    name = pg.locator(".sidebar #account-name")
+    assert name.evaluate("el => getComputedStyle(el).direction") == "ltr"
+    pg.evaluate("() => { window.__notReloaded = true; }")
+    arabic = "بدر الكاظمي"
+    field.fill(f"  {arabic}  ")
+    with pg.expect_response(lambda r: r.url.endswith("/api/account/name")) as saved:
+        pg.locator("#account-display-name-save").click()
+    assert saved.value.status == 200
+    for width in (1280, 390):
+        pg.set_viewport_size({"width": width, "height": 900 if width > 390 else 844})
+        open_pages(pg)
+        pg.wait_for_function("(n) => document.querySelector('.sidebar #account-name').textContent === n", arg=arabic)
+        assert name.is_visible()
+        assert name.evaluate("el => getComputedStyle(el).direction") == "rtl"
+        assert pg.locator(".sidebar .user-avatar span").inner_text().strip() == arabic[0]
+        assert pg.evaluate("() => window.__notReloaded === true"), "the button changed without a reload"
+        _shot(pg, f"account-renamed-{lang}-{width}")
+    assert pg.evaluate("() => document.documentElement.lang") == lang

@@ -551,7 +551,7 @@ def _letterhead_a(document, logo: Path) -> None:
         table.cell(0, 2),
         [
             ("كاظمه", 16, WHITE, True),
-            ("منظومة كاظمة للذكاء الاصطناعي", 9, SKY, False),
+            ("منظومة كاظمه للذكاء الاصطناعي", 9, SKY, False),
         ],
         align="start",
     )
@@ -572,7 +572,7 @@ def _letterhead_a(document, logo: Path) -> None:
 def _letterhead_b(document, logo: Path, *, rtl: bool, chrome: dict, stamp: str) -> None:
     """White paper, transparent K, navy wordmark, royal + sky rules."""
     short = str(chrome.get("brand_short") or ("كاظمه" if rtl else "Kazma"))
-    long = str(chrome.get("brand") or ("منظومة كاظمة للذكاء الاصطناعي" if rtl else "Kazma AI Platform"))
+    long = str(chrome.get("brand") or ("منظومة كاظمه للذكاء الاصطناعي" if rtl else "Kazma AI Platform"))
     logo_w = Cm(1.7)
     col_logo = Cm(2.1)
     col_brand = Emu(int(CONTENT_W) - int(col_logo))
@@ -618,7 +618,7 @@ def _letterhead_c(document, logo: Path) -> None:
         table.cell(0, 2),
         [
             ("كاظمه", 22, WHITE, True),
-            ("منظومة كاظمة للذكاء الاصطناعي", 11, SKY, False),
+            ("منظومة كاظمه للذكاء الاصطناعي", 11, SKY, False),
             ("Kazma AI Platform", 9, MUTED, False),
         ],
         align="end",

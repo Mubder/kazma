@@ -62,8 +62,11 @@ who wrote what in a shared space, and whether you are in your own space:
 - **A thin line at the very top of the page.** In your own space it is your
   colour. In a shared space it is every member's colour, in equal parts, in
   the order they joined (right to left in Arabic).
-- **The header's space chip** has a dot of each member's colour beside the
-  space's name and kind: *Personal*, or *Shared · 2 people*.
+- **The space menu**, under the logo at the top of the side menu, shows the
+  space's name and kind with a dot in your colour. In a shared space the
+  chat's title carries the space's name, and **Chat details** (click the
+  title) has a dot of each member's colour beside the space's name and kind:
+  *Personal*, or *Shared · 2 people*.
 - **In the chat**, each person's message has an outline in their colour and
   a name tag filled with it, and their avatar has a ring in it with their
   initial. Your own messages stand on the right (on the left in Arabic),
@@ -84,6 +87,18 @@ who wrote what in a shared space, and whether you are in your own space:
 Kazma's own blue and the accent colour are never offered: they stay
 Kazma's. With Spaces off, none of this is shown, and the chat looks as it
 always has.
+
+**Your name** is set in **Settings → My account → Your name**, with Spaces
+on or off. It is what the account button at the foot of the menu shows, and
+what the people who share a space with you read beside your messages and in
+its list of members. Your username stays as it is: you still sign in with
+it, and an empty name shows it again. A name another person signs in with
+or goes by is refused. Up to 64 characters, in any language.
+
+**Roles** show as small badges, each with its word and its own colour:
+Admin amber, Operator blue and Viewer grey on the account button and the
+API tokens, and a shared space's Owner amber and Member green in its list of
+members.
 
 ## What a space keeps apart
 
@@ -287,7 +302,7 @@ make them.
 
 Each person also keeps their own side menu: what they move, rename or
 hide with **Arrange menu** changes their menu only
-([Recent features](recent-features.md#your-own-side-menu)).
+([Web UI](../products/web-ui.md#navigation)).
 
 ## Limits per space
 

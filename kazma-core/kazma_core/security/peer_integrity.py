@@ -15,6 +15,10 @@ ours), opens it and reads its token's integrity level. A process this
 account cannot open is another account's or a higher one's (a service), not
 one of Kazma's Low tools.
 
+:func:`loopback_peer` is the one answer to "is this peer a loopback
+address": every peer check asks it (``tests/test_low_integrity.py`` holds a
+gate on a second copy).
+
 Standard library only: the broker loads this file by its path.
 """
 
@@ -23,7 +27,7 @@ from __future__ import annotations
 import ipaddress
 import sys
 
-__all__ = ["MEDIUM_RID", "peer_below_medium"]
+__all__ = ["MEDIUM_RID", "loopback_peer", "peer_below_medium"]
 
 MEDIUM_RID = 0x2000
 
@@ -92,6 +96,26 @@ def _address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         return address.ipv4_mapped
     return address
+
+
+def loopback_peer(host: str) -> bool:
+    """Whether the peer address *host* (as a server sees it) is this
+    machine's loopback: any address of 127.0.0.0/8, ``::1``, either as an
+    IPv4-mapped IPv6 address (``::ffff:127.0.0.2``), or the name
+    ``localhost``. Every loopback address gets the same rules: until 2026-12
+    the lower-integrity layer knew three literals, so a Low process that
+    connected from 127.0.0.2 was never looked up, and the LAN rule took it
+    for a device on the network. Not ``0.0.0.0`` or ``::``: a bind address,
+    never a peer."""
+    text = str(host or "").strip().lower()
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1]
+    if text == "localhost":
+        return True
+    try:
+        return _address(text).is_loopback
+    except ValueError:
+        return False
 
 
 def _peer_pid(peer: tuple[str, int], ours: tuple[str, int]) -> int | None:

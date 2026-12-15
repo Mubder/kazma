@@ -21,6 +21,14 @@ otherwise name any visitor and pass as one.
 It acts only while tools run at Low (the switch on, or this machine's marker
 armed: ``low_integrity.tool_integrity_active``, read at most every few
 seconds) and only on Windows; otherwise every request passes untouched.
+
+A peer is looked up when it is a loopback address by the one rule every
+peer check asks (``peer_integrity.loopback_peer``: all of 127.0.0.0/8,
+``::1``, their IPv4-mapped forms), or when it is the connection's own
+server address (a process here that reached a server bound to every
+address through this machine's own network address). Until 2026-12 only
+three literal addresses were: a Low process that connected from 127.0.0.2
+passed unlooked, and with ``KAZMA_TRUST_LAN`` it was signed in as the owner.
 """
 
 from __future__ import annotations
@@ -32,15 +40,24 @@ import sys
 import time
 from typing import Any
 
+from kazma_core.security.peer_integrity import loopback_peer
 from kazma_ui.auth import TCP_PEER_ADDR_SCOPE_KEY
 
 logger = logging.getLogger(__name__)
 
 __all__ = ["LowerIntegrityPeersMiddleware"]
 
-_LOOPBACK = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1"})
+#: Integrity levels are Windows'.
+_WINDOWS = sys.platform == "win32"
 #: How long the "tools run at Low" answer is reused.
 _ACTIVE_TTL_S = 5.0
+
+
+def _on_this_machine(client: Any, server: Any) -> bool:
+    """Whether the peer *client* is a process on this machine: a loopback
+    address, or the server's own address."""
+    peer = str(client[0] or "").strip().lower()
+    return loopback_peer(peer) or peer == str(server[0] or "").strip().lower()
 
 
 class LowerIntegrityPeersMiddleware:
@@ -64,8 +81,8 @@ class LowerIntegrityPeersMiddleware:
         # The TCP peer as the forwarded-headers layer recorded it; the client
         # itself only where nothing rewrote it (this layer on its own).
         client = scope.get(TCP_PEER_ADDR_SCOPE_KEY) if TCP_PEER_ADDR_SCOPE_KEY in scope else scope.get("client")
-        if (sys.platform != "win32" or scope.get("type") not in ("http", "websocket")
-                or not client or not scope.get("server") or client[0] not in _LOOPBACK):
+        if (not _WINDOWS or scope.get("type") not in ("http", "websocket")
+                or not client or not scope.get("server") or not _on_this_machine(client, scope["server"])):
             await self.app(scope, receive, send)
             return
         if not await self._tools_at_low():

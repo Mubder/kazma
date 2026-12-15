@@ -328,7 +328,7 @@ def test_docx_ar_footer_uses_arabic_page_fmt(tmp_path: Path) -> None:
     fxml = z.read(footer).decode()
     assert "PAGE" in fxml
     assert "صفحة" in fxml, "Arabic footer must use page_fmt 'صفحة {n}'"
-    assert "منظومة كاظمة" in fxml
+    assert "منظومة كاظمه" in fxml  # the brand line, spelled as the theme spells it
     assert "Page " not in fxml
 
 

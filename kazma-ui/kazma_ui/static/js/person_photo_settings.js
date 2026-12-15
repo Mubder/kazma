@@ -5,6 +5,7 @@
  * Kazma keeps it re-encoded as a small square, which leaves the location
  * and camera details behind. Remove takes it away and the initial shows
  * again. Either way the page's avatars are told (`kazma:photo-changed`).
+ * The same tab's Your name is `displayNamePanel` below.
  */
 (function () {
     'use strict';
@@ -101,6 +102,61 @@
         };
     }
 
+    /**
+     * My account → Your name: the name Kazma shows for this person (PUT
+     * /api/account/name); empty shows the username, which never changes.
+     * The account button is told (`kazma:name-changed`), with no reload.
+     */
+    // identity.MAX_DISPLAY_NAME_CHARS (tests/test_account_display_name.py).
+    var MAX_NAME_CHARS = 64;
+
+    function displayNamePanel() {
+        return {
+            draft: '',
+            saved: '',
+            username: '',
+            maxChars: MAX_NAME_CHARS,
+            loaded: false,
+            failed: false,
+            busy: false,
+
+            async init() {
+                var me = typeof window.kazmaGetJson === 'function' ? await window.kazmaGetJson('/api/auth/me') : null;
+                if (!me) {
+                    this.failed = true;
+                    return;
+                }
+                this.username = String(me.username || '');
+                var shown = String(me.display_name || '');
+                this.saved = shown === this.username ? '' : shown;
+                this.draft = this.saved;
+                this.loaded = true;
+            },
+
+            async save() {
+                if (this.busy) return;
+                this.busy = true;
+                var body = null;
+                try {
+                    body = await window.kazmaSave('/api/account/name', {
+                        method: 'PUT', body: { display_name: this.draft },
+                    });
+                } catch (e) {
+                    var code = e && e.body && e.body.error ? String(e.body.error) : '';
+                    toast(say('account_name.err_' + code, say('account_name.err_save', 'Your name could not be saved. Try again.')), 'error');
+                    this.busy = false;
+                    return;
+                }
+                this.saved = String(body.kept || '');
+                this.draft = this.saved;
+                window.dispatchEvent(new CustomEvent('kazma:name-changed', { detail: { display_name: String(body.display_name || '') } }));
+                toast(say('account_name.saved', 'Your name is saved.'), 'success');
+                this.busy = false;
+            },
+        };
+    }
+
     window.personPhotoPanel = personPhotoPanel;
+    window.displayNamePanel = displayNamePanel;
     window.kazmaPhotoUrl = photoUrl;
 })();

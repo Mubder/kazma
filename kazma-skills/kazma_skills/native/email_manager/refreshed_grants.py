@@ -25,6 +25,7 @@ not the length of a network request.
 from __future__ import annotations
 
 import logging
+from kazma_core.spaces.connected_accounts import keeping_refresh
 from kazma_skills.native.email_manager.credentials import set_account_env
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,7 @@ def _not_kept(what: str) -> None:
     )
 
 
+@keeping_refresh()
 def keep_refreshed_google_grant(
     used_refresh: str, access: str, new_refresh: str, scopes: str = ""
 ) -> list[str]:
@@ -87,6 +89,7 @@ def _keep_microsoft_mail(access: str, new_refresh: str, address: str = "") -> No
         logger.info("[oauth] the Microsoft mailbox's address came with its refresh: %s", address)
 
 
+@keeping_refresh()
 def keep_refreshed_microsoft_mail(
     used_refresh: str, access: str, new_refresh: str, *, address: str = ""
 ) -> bool:
@@ -103,6 +106,7 @@ def keep_refreshed_microsoft_mail(
     return True
 
 
+@keeping_refresh()
 def keep_refreshed_microsoft_grant(
     used_refresh: str, access: str, new_refresh: str, scopes: str = ""
 ) -> list[str]:

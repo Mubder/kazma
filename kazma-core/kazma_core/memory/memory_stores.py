@@ -226,6 +226,27 @@ MEMORY_TABLES: tuple[MemoryStore, ...] = (
         bound="one row per replaced user fact or refused correction, pruned on write",
     ),
     MemoryStore(
+        "memory_tidy_proposals", "state", "forget", "derived_text",
+        forget="tidy_store.drop_after_forget, inside every journaled forget's transaction "
+               "(forget_journal.mark_applied, on its own path and replayed over a restored copy): the "
+               "forgetting space's open and accepted proposals go, the model's reasons with them; a run that "
+               "read before a forget stores nothing (tidy_store.write_proposals). A proposal holds ids and a "
+               "one-line reason, never a fact's text (the page reads facts by id); erased with its space "
+               "(space_data walks every table by tenant)",
+        export="", excluded="suggestions the model made from the memory, not memory: the person decides each "
+                            "and what they accept is applied to the memory itself",
+        retention="open until decided or replaced by the next review; decided ones 30 days, pruned "
+                  "when a review starts (tidy_store.DECIDED_KEEP_S, tidy_store.prune)",
+        bound="2,000 open per space (tidy_store.OPEN_MAX); one review's proposals",
+    ),
+    MemoryStore(
+        "memory_tidy_rejections", "state", "no_turn_text", "ids_only",
+        forget="nothing to forget: a salted hash of each proposal the person rejected "
+               "(tidy_store.fingerprint), never its text, so no later review proposes it again",
+        export="", excluded="hashes of rejected suggestions: nothing to read",
+        bound="one row per rejected proposal",
+    ),
+    MemoryStore(
         "memory_vector_codes", "state", "forget", "ids_only",
         forget="triggers: a code goes with its vector (a forget drops the vector, and the code with it), "
                "its row and its move to another space (vector_codes.py, part H)",
@@ -294,6 +315,14 @@ MEMORY_TABLES: tuple[MemoryStore, ...] = (
                "(quality_watch.py, part H)",
         export="", excluded="the install's own open incidents, not memory",
         retention="deleted when the incident ends", bound="at most one row per incident kind (three)",
+    ),
+    MemoryStore(
+        "memory_tidy_runs", "ops", "no_turn_text", "ids_only",
+        forget="nothing a turn said: a review's state, progress, spend, caps and a stop code",
+        export="", excluded="the tidy-up's work records, not memory",
+        retention="the newest 20 ended reviews per space, pruned when a review starts "
+                  "(tidy_store.RUNS_KEPT, tidy_store.prune)",
+        bound="one row per review",
     ),
     MemoryStore(
         "memory_task_queue", "ops", "forget", "turn_text",

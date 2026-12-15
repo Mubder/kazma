@@ -2308,6 +2308,33 @@
          TAB 9: ACCOUNT
          ═══════════════════════════════════════════════════════════════ -->
     <div x-show="tab === 'account'" x-transition x-cloak>
+        <!-- Your name: the name Kazma shows for you; the username you sign in
+             with stays. person_photo_settings.js, PUT /api/account/name. -->
+        <div class="settings-group mb-6" id="account-display-name" x-data="displayNamePanel()">
+            <h3>{{ t('account_name.title') }}</h3>
+            <p class="form-hint">{{ t('account_name.intro') }}</p>
+            <div x-show="failed" x-cloak class="notice tone-danger">{{ t('account_name.load_failed') }}</div>
+            <div x-show="loaded" x-cloak>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="account-display-name-input">{{ t('account_name.label') }}</label>
+                        <input id="account-display-name-input" type="text" class="form-input" dir="auto" translate="no"
+                               autocomplete="nickname" x-model="draft" :maxlength="maxChars" :placeholder="username"
+                               aria-describedby="account-display-name-hint" @keydown.enter.prevent="save()">
+                        <p class="form-hint" id="account-display-name-hint">{{ t('account_name.empty_note') }}</p>
+                    </div>
+                    <div class="form-group">
+                        <label for="account-username">{{ t('account_name.username') }}</label>
+                        <input id="account-username" type="text" class="form-input" dir="auto" translate="no" readonly
+                               :value="username" aria-describedby="account-username-hint">
+                        <p class="form-hint" id="account-username-hint">{{ t('account_name.username_note') }}</p>
+                    </div>
+                </div>
+                <button type="button" class="btn btn-primary" id="account-display-name-save"
+                        :disabled="busy || draft.trim() === saved" @click="save()">{{ t('account_name.save') }}</button>
+            </div>
+        </div>
+
         <!-- Password -->
         <div class="settings-group mb-6">
             <h3>{{ t('settings.change_password') }}</h3>
@@ -2492,9 +2519,9 @@
             <div style="display:flex;gap:8px;margin-bottom:12px">
                 <input type="text" class="form-input" x-model="tokenName" aria-label="{{ t('settings.token_name') }}" placeholder="{{ t('settings.token_name') }}" style="flex:1">
                 <select class="form-input" x-model="tokenRole" style="width:auto" aria-label="{{ t('settings.role') }}" title="{{ t('settings.role') }}">
-                    <option value="viewer">{{ t('settings.role_viewer') }}</option>
-                    <option value="operator">{{ t('settings.role_operator') }}</option>
-                    <option value="admin">{{ t('settings.role_admin') }}</option>
+                    <option value="viewer">{{ t('common.role_viewer') }}</option>
+                    <option value="operator">{{ t('common.role_operator') }}</option>
+                    <option value="admin">{{ t('common.role_admin') }}</option>
                 </select>
                 <button class="btn btn-primary" @click="createToken()">{{ t('settings.create_token') }}</button>
             </div>
@@ -2522,7 +2549,7 @@
               </div>
               <template x-for="tok in apiTokens" :key="tok.id">
                 <div class="account-list-row">
-                  <span class="account-list-name" :title="tok.name"><span translate="no" x-text="tok.name"></span> <span class="badge badge-neutral" x-text="tokenRoleLabel(tok.role)"></span></span>
+                  <span class="account-list-name" :title="tok.name"><span translate="no" x-text="tok.name"></span> <span class="badge role-badge" :data-role="tok.role" x-text="tokenRoleLabel(tok.role)"></span></span>
                   <span class="account-list-mono" x-text="(tok.token_prefix || '***') + '…'"></span>
                   <span class="account-list-meta" x-text="tok.created_at ? String(tok.created_at).slice(0, 19).replace('T',' ') : ''"></span>
                   <span class="account-list-actions">
@@ -2609,9 +2636,9 @@
                 <input type="text" class="form-input" x-model="newUser.username" aria-label="{{ t('settings.username') }}" placeholder="{{ t('settings.username') }}" style="flex:1;min-width:120px">
                 <input type="password" class="form-input" x-model="newUser.password" aria-label="{{ t('settings.password') }}" placeholder="{{ t('settings.password_min8') }}" style="flex:1;min-width:120px">
                 <select class="form-select" x-model="newUser.role" style="width:auto" aria-label="{{ t('settings.role') }}">
-                  <option value="viewer">{{ t('settings.role_viewer') }}</option>
-                  <option value="operator" selected>{{ t('settings.role_operator') }}</option>
-                  <option value="admin">{{ t('settings.role_admin') }}</option>
+                  <option value="viewer">{{ t('common.role_viewer') }}</option>
+                  <option value="operator" selected>{{ t('common.role_operator') }}</option>
+                  <option value="admin">{{ t('common.role_admin') }}</option>
                 </select>
                 <button class="btn btn-primary" type="button" @click="createPlatformUser()">{{ t('settings.add_user') }}</button>
             </div>
@@ -2631,9 +2658,9 @@
                             :aria-label="window.t('settings.role_of', {name: u.username})"
                             :value="u.role"
                             @change="patchPlatformUser(u.username, { role: $event.target.value })">
-                      <option value="viewer">{{ t('settings.role_viewer') }}</option>
-                      <option value="operator">{{ t('settings.role_operator') }}</option>
-                      <option value="admin">{{ t('settings.role_admin') }}</option>
+                      <option value="viewer">{{ t('common.role_viewer') }}</option>
+                      <option value="operator">{{ t('common.role_operator') }}</option>
+                      <option value="admin">{{ t('common.role_admin') }}</option>
                     </select>
                   </span>
                   <span class="account-list-meta" x-text="u.enabled === false ? '{{ t('settings.status_disabled') }}' : '{{ t('settings.status_active') }}'"></span>
@@ -2705,7 +2732,8 @@
               <template x-for="p in people" :key="p.id">
                 <div :data-person-block="p.id">
                 <div class="account-list-row" :data-person="p.id">
-                  <span class="account-list-name"><bdi translate="no" x-text="p.name || window.t('settings.people_owner')"></bdi>
+                  <span class="account-list-name"><bdi translate="no" dir="auto" x-text="p.display_name || window.t('settings.people_owner')"></bdi>
+                    <bdi class="account-list-meta" translate="no" dir="auto" data-person-username x-show="!!p.name && p.name !== p.display_name" x-cloak x-text="p.name"></bdi>
                     <span class="badge badge-warning" x-show="p.enabled === false" x-cloak data-person-disabled>{{ t('settings.people_disabled') }}</span></span>
                   <span class="account-list-meta" x-text="p.created_at ? KazmaFormat.date(p.created_at) : ''"></span>
                   <span class="account-list-actions">
@@ -2834,7 +2862,7 @@
                   <template x-for="m in s.members" :key="s.id + ':' + m.id">
                     <div class="account-list-row" :data-space-member="m.id">
                       <span class="account-list-name"><bdi translate="no" x-text="m.name || window.t('settings.space_member_admin')"></bdi></span>
-                      <span class="account-list-meta" x-text="m.role === 'owner' ? window.t('settings.space_role_owner') : window.t('settings.space_role_member')"></span>
+                      <span class="badge role-badge" :data-role="m.role === 'owner' ? 'owner' : 'member'" x-text="m.role === 'owner' ? window.t('settings.space_role_owner') : window.t('settings.space_role_member')"></span>
                       <button class="btn btn-secondary btn-sm" type="button" x-show="m.role !== 'owner'" x-cloak @click="removeFromSpace(s.id, s.name, m)">{{ t('settings.space_remove') }}</button>
                     </div>
                   </template>
@@ -3214,7 +3242,7 @@
               <template x-for="m in spaceMembers" :key="m.id">
                 <div class="account-list-row" :data-space-member="m.id">
                   <span class="account-list-name"><bdi translate="no" x-text="m.name || window.t('settings.space_member_admin')"></bdi></span>
-                  <span class="account-list-meta" x-text="m.role === 'owner' ? window.t('settings.space_role_owner') : window.t('settings.space_role_member')"></span>
+                  <span class="badge role-badge" :data-role="m.role === 'owner' ? 'owner' : 'member'" x-text="m.role === 'owner' ? window.t('settings.space_role_owner') : window.t('settings.space_role_member')"></span>
                   <button class="btn btn-secondary btn-sm" type="button" x-show="spaceData.role === 'owner' && m.role !== 'owner'" x-cloak @click="removeFromSpace(_thisSpace(), spaceData.name, m)">{{ t('settings.space_remove') }}</button>
                 </div>
               </template>
@@ -4000,6 +4028,28 @@
                         <div class="pkg-advisory-state" x-text="adv.state"></div>
                         <div class="pkg-muted pkg-advisory-meanwhile" x-show="adv.meanwhile" x-cloak x-text="adv.meanwhile"></div>
                         <div class="pkg-muted pkg-advisory-resolved" x-text="adv.resolved"></div>
+                    </li>
+                </template>
+            </ul>
+        </div>
+
+        {# The browser libraries the pages load (kazma_ui.browser_libraries):
+           each from its record, static/vendor/*/vendored.json. #}
+        <div class="settings-group mb-6" id="pkg-browser" x-show="pkgBrowser.length" x-cloak>
+            <div class="pkg-section-head">
+                <div class="pkg-section-head-text">
+                    <h4 class="pkg-h4">{{ t('packages.browser') }}</h4>
+                    <p class="pkg-muted">{{ t('packages.browser_hint') }}</p>
+                </div>
+            </div>
+            <ul class="pkg-issues pkg-browser-list">
+                <template x-for="lib in pkgBrowser" :key="lib.package">
+                    <li class="pkg-browser-lib">
+                        <div><strong><bdi translate="no" dir="ltr" x-text="lib.package + ' ' + lib.version"></bdi></strong>
+                            · <bdi translate="no" dir="ltr" x-text="lib.license"></bdi></div>
+                        <div class="pkg-muted" x-text="lib.purpose"></div>
+                        <div class="pkg-muted" translate="no" dir="ltr" x-text="lib.files.join(' · ')"></div>
+                        <div class="badge badge-danger" x-show="!lib.intact" x-cloak>{{ t('packages.browser.changed') }}</div>
                     </li>
                 </template>
             </ul>

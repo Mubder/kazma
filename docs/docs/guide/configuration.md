@@ -96,7 +96,7 @@ My account and This space only, as before.
 first, then the rest by when each was last used. Each row names the browser
 and system (from the browser's own description, kept as a short name when
 you sign in), how it signed in, when it was last active and when it began.
-The first five are shown; **Show N more** opens the rest. **End** signs one
+The first five are shown; **Show N more sessions** opens the rest. **End** signs one
 out. When each session was last used is kept in `web_session_seen` (one
 settings key, written with the session sweep), never in the session itself.
 

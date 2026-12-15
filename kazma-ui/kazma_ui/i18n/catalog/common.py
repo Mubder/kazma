@@ -118,7 +118,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "oauth.failed.identity_unavailable": {
         "en": "Kazma could not check your space just now, so nothing was kept. Start the sign-in again in a moment.",
-        "ar": "لم يتمكن كازما من التحقق من مساحتك الآن، فلم يُحفظ شيء. ابدأ تسجيل الدخول من جديد بعد قليل.",
+        "ar": "لم يتمكن كاظمه من التحقق من مساحتك الآن، فلم يُحفظ شيء. ابدأ تسجيل الدخول من جديد بعد قليل.",
     },
     "oauth.failed.denied": {
         "en": "The sign-in was cancelled at the provider.",
@@ -1131,7 +1131,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "WAV (uncompressed)",
     },
     "voice.master_help": {
-        "ar": "المفتاح الرئيسي لـ STT/TTS. المفاتيح من الإعدادات ← المزودون (نفس بطاقة OpenAI/Groq). هنا تختار كيف يسمع كازما ويتكلم — لا تضع Whisper كنموذج محادثة.",
+        "ar": "المفتاح الرئيسي لـ STT/TTS. المفاتيح من الإعدادات ← المزودون (نفس بطاقة OpenAI/Groq). هنا تختار كيف يسمع كاظمه ويتكلم — لا تضع Whisper كنموذج محادثة.",
         "en": "Master switch for STT/TTS. API keys come from Settings → Providers (the same OpenAI/Groq card). This tab only picks how Kazma hears and speaks — never set Whisper as the chat model.",
     },
     "voice.keys_help": {
@@ -1366,17 +1366,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "التفاصيل",
         "en": "Detail",
     },
+    # A person's role, shown as a label (a badge, a choice in a list): it
+    # starts with a capital. A sentence that names a role words it itself.
     "common.role_admin": {
         "ar": "مسؤول",
-        "en": "admin",
+        "en": "Admin",
     },
     "common.role_operator": {
         "ar": "مشغّل",
-        "en": "operator",
+        "en": "Operator",
     },
     "common.role_viewer": {
         "ar": "مشاهد",
-        "en": "viewer",
+        "en": "Viewer",
     },
     "common.error_title": {
         "ar": "خطأ {code}",

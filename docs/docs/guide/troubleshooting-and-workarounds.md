@@ -17,8 +17,9 @@ description: Kazma Troubleshooting — code-audited reference (unified docs, v0.
 When something is wrong and this page does not cover it, send a problem report.
 It is the same report from every place you can ask for it:
 
-- the **?** beside the bell in the web app (and **Report this** on an open
-  problem in the Dashboard, or at the foot of the notifications);
+- **Report a problem** in the web app's account menu (the account button at
+  the bottom of the side menu), and **Report this** on an open problem in the
+  Dashboard, or at the foot of the notifications;
 - `kazma report "what happened"` in a terminal;
 - `/report what happened` in a chat app, then `/report send` (an admin's).
 
