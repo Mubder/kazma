@@ -8,13 +8,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # diagnostics, so only the admin sends one.
     "support.report_admin_only": {
         "en": "Problem reports are sent by the admin of this Kazma. Tell them what happened.",
-        "ar": "يرسل مسؤول Kazma هذا تقارير المشكلات. أخبره بما حدث.",
+        "ar": "يرسل مسؤول كاظمه هذا تقارير المشكلات. أخبره بما حدث.",
     },
     "support.report_intro": {
         "en": "Tell us what happened. Kazma adds what helps us understand it and nothing private: no "
               "memories, documents, settings or keys, no chat unless you tick it, and home folders, emails and "
               "IP addresses are taken out. You see all of it before it is sent.",
-        "ar": "أخبرنا بما حدث. يضيف Kazma ما يساعدنا على فهمه ولا شيء خاصًّا: لا ذكريات ولا مستندات "
+        "ar": "أخبرنا بما حدث. يضيف كاظمه ما يساعدنا على فهمه ولا شيء خاصًّا: لا ذكريات ولا مستندات "
               "ولا إعدادات ولا مفاتيح، ولا محادثة إلا إن اخترتها، وتُحذف مجلدات المستخدم والبريد الإلكتروني وعناوين IP. "
               "ترى كل ذلك قبل الإرسال.",
     },
@@ -31,7 +31,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # Where it went, said every time (2026-12-04: "Sent" said not to whom).
     "support.sent": {
         "en": "Sent to Kazma's developers ({host}). Your report's number is {id}: mention it if you write to us.",
-        "ar": "أُرسل إلى مطوّري Kazma ({host}). رقم تقريرك {id}: اذكره إن راسلتنا.",
+        "ar": "أُرسل إلى مطوّري كاظمه ({host}). رقم تقريرك {id}: اذكره إن راسلتنا.",
     },
     "support.sent_to": {
         "en": "Sent to {host}. Your report's number is {id}: mention it if you write to them.",
@@ -67,18 +67,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.report_url_hint": {
         "en": "Kazma's own private inbox by default. Empty: reports are only saved on this computer "
               "(in the data folder's problem_reports), for you to attach to a GitHub issue.",
-        "ar": "صندوق Kazma الخاص افتراضيًا. إذا تُرك فارغًا: تُحفظ البلاغات على هذا الجهاز فقط "
+        "ar": "صندوق كاظمه الخاص افتراضيًا. إذا تُرك فارغًا: تُحفظ البلاغات على هذا الجهاز فقط "
               "(في المجلد problem_reports داخل مجلد البيانات)، لترفقها في بلاغ على GitHub.",
     },
     "settings.report_url_saved": {"en": "Saved: where problem reports go", "ar": "حُفظت وجهة بلاغات المشكلات"},
     # Where reports go now (problem_report.destination), under the field.
     "settings.report_url_goes_developers": {
         "en": "Problem reports now go to Kazma's developers ({host}).",
-        "ar": "تذهب بلاغات المشكلات الآن إلى مطوّري Kazma ({host}).",
+        "ar": "تذهب بلاغات المشكلات الآن إلى مطوّري كاظمه ({host}).",
     },
     "settings.report_url_goes_elsewhere": {
         "en": "Problem reports now go to {host}, not to Kazma's developers.",
-        "ar": "تذهب بلاغات المشكلات الآن إلى {host}، لا إلى مطوّري Kazma.",
+        "ar": "تذهب بلاغات المشكلات الآن إلى {host}، لا إلى مطوّري كاظمه.",
     },
     "settings.report_url_goes_none": {
         "en": "Problem reports are now only saved on this computer: none is sent.",

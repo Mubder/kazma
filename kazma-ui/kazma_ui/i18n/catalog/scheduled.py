@@ -402,7 +402,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "The task prompt is longer than 8000 characters.",
     },
     "scheduled.err_no_own_address": {
-        "ar": "ليس لدى Kazma عنوان تطبيق محادثة خاص بك لإرسال رسائل هذه المهمة إليه. اربط تطبيق محادثة خاصًا بك (الإعدادات ← حسابي ← تطبيقات الدردشة)، ثم احجزها مرة أخرى.",
+        "ar": "ليس لدى كاظمه عنوان تطبيق محادثة خاص بك لإرسال رسائل هذه المهمة إليه. اربط تطبيق محادثة خاصًا بك (الإعدادات ← حسابي ← تطبيقات الدردشة)، ثم احجزها مرة أخرى.",
         "en": "Kazma has no chat-app address of yours to send this job's messages to. Link a chat app of your own (Settings → My account → Chat apps), then book it again.",
     },
     "scheduled.err_not_yours": {

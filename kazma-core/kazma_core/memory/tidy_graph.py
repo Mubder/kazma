@@ -156,10 +156,17 @@ def read_graph(conn: sqlite3.Connection, tenant: str) -> Graph:
 
 #: Words that name a credential, in English and Arabic: a fact naming one
 #: beside an id-shaped value is treated as one (the page shows it masked).
+#: An app id or a bot id is public (a bundle id, a bot's number), so neither
+#: is one.
 _CREDENTIAL_WORDS = re.compile(
     r"(?i)(?:\b(?:token|api[\s_\-]?key|secret|password|passwd|passphrase|credential|client[\s_\-]?secret|"
-    r"access[\s_\-]?key|private[\s_\-]?key|app[\s_\-]?id|bot[\s_\-]?id)s?\b|"
+    r"access[\s_\-]?key|private[\s_\-]?key)s?\b|"
     r"رمز|(?:كلمة|كلمه)\s?(?:ال)?سر|(?:كلمة|كلمه)\s?(?:ال)?مرور|مفتاح|توكن)")
+#: How near its word an id-shaped value must stand to be that word's value:
+#: "password: Hunter2024x", "كلمة السر هي 4815162342", "kept under app
+#: 1234567"; a long note that names a token once and a date further on is not
+#: a secret.
+_AFTER_WORD, _BEFORE_WORD = 48, 24
 _RUN = re.compile(r"[\w\-]+")
 _DIGITS = re.compile(r"\d+")
 
@@ -181,14 +188,15 @@ def _id_spans(text: str) -> list[tuple[int, int]]:
 
 def is_sensitive(fact: Fact) -> bool:
     """Whether *fact* holds a credential-shaped value
-    (``security.token_shapes``), or names a credential beside an id-shaped
-    value (an app's token "kept under app 1234567")."""
+    (``security.token_shapes``), or names a credential with an id-shaped
+    value close beside the word (an app's token "kept under app 1234567")."""
     from kazma_core.security.token_shapes import has_token
 
     text = f"{fact.subject} {fact.predicate} {fact.object}"
     if has_token(text):
         return True
-    return bool(_CREDENTIAL_WORDS.search(text)) and bool(_id_spans(str(fact.object or "")))
+    return any(_id_spans(text[max(0, word.start() - _BEFORE_WORD):word.end() + _AFTER_WORD])
+               for word in _CREDENTIAL_WORDS.finditer(text))
 
 
 def masked(text: str) -> str:

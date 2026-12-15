@@ -597,6 +597,9 @@ async def _propose(run_id: str, tenant: str, asker: str, client: Any, caps: Caps
     work = [(b, False) for b in batches(g, h, sensitive)] + [(b, True) for b in _name_batches(g, h)]
     await asyncio.to_thread(tidy_store.update_run, run_id, batches_total=len(work), proposed=proposed)
     lang = _LANGUAGES.get(language, "English")
+    from kazma_core.agent.chat_reasoning import reasoning_off_kwargs
+
+    unanswered = 0  # parts whose model call returned no answer to read
     for done, (batch, names) in enumerate(work):
         if time.monotonic() - started > RUN_DEADLINE_S:
             return "capped", "time"
@@ -611,7 +614,8 @@ async def _propose(run_id: str, tenant: str, asker: str, client: Any, caps: Caps
         if await asyncio.to_thread(call_refusal, asker or None):
             return "capped", "daily_limit"
         try:
-            response = await ledgered_chat(client, messages, work="memory_tidy", max_tokens=ANSWER_MAX_TOKENS)
+            response = await ledgered_chat(client, messages, work="memory_tidy", max_tokens=ANSWER_MAX_TOKENS,
+                                           **reasoning_off_kwargs(client))
         except _CALL_FAILURES as exc:  # one call failing is said; the run goes on
             from kazma_core.errors import safe_error
 
@@ -623,9 +627,15 @@ async def _propose(run_id: str, tenant: str, asker: str, client: Any, caps: Caps
         answer = _parse_answer(response)
         if answer is not None:
             await store([p for p in validate(answer, batch, g, h) if p.kind in KINDS])
+        else:  # paid for and empty: said in the log and as the run's reason
+            unanswered += 1
+            logger.warning("[memory_tidy] run %s: part %d of %d got no answer from the model",
+                           run_id, done + 1, len(work))
         await asyncio.to_thread(tidy_store.update_run, run_id, batches_done=done + 1, proposed=proposed,
                                 **spend.row())
         if spend.cost_usd >= caps.max_cost_usd or spend.tokens >= caps.max_tokens:
             return "capped", "cost_cap" if spend.cost_usd >= caps.max_cost_usd else "token_cap"
+    if unanswered:
+        return "done", "unanswered"
     return "done", "truncated" if g.truncated else ""
 

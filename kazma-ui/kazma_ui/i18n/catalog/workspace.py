@@ -485,7 +485,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Terminal",
     },
     "workspace.title": {
-        "ar": "Kazma — مساحة العمل",
+        "ar": "كاظمه — مساحة العمل",
         "en": "Kazma — Workspace",
     },
     "workspace.toast_bookmark_failed": {
@@ -673,7 +673,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Authenticate GitHub Connection",
     },
     "workspace.ws.connect_prefix": {
-        "ar": "اربط Kazma بـ",
+        "ar": "اربط كاظمه بـ",
         "en": "Connect Kazma to",
     },
     "workspace.ws.connect_suffix": {
@@ -823,7 +823,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Folders outside the workspace",
     },
     "workspace.extra_roots_hint": {
-        "ar": "لا تستخدم أدوات الملفات في Kazma إلا مساحة العمل النشطة. والمجلد المدرج هنا يمكنها استخدامه أيضًا دون استئذان في كل مرة: قراءة فقط، أو قراءة وكتابة. وفي المحادثة يستأذن الوكيل لأي مجلد آخر.",
+        "ar": "لا تستخدم أدوات الملفات في كاظمه إلا مساحة العمل النشطة. والمجلد المدرج هنا يمكنها استخدامه أيضًا دون استئذان في كل مرة: قراءة فقط، أو قراءة وكتابة. وفي المحادثة يستأذن الوكيل لأي مجلد آخر.",
         "en": "Kazma's file tools use only the active workspace. A folder listed here they may use too, without asking each time: read only, or read and write. In chat, the agent asks for any other folder.",
     },
     "workspace.extra_roots_not_here": {
@@ -875,11 +875,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Name (optional)",
     },
     "workspace.extra_roots_added": {
-        "ar": "يمكن لـ Kazma الآن استخدام {path}.",
+        "ar": "يمكن لـ كاظمه الآن استخدام {path}.",
         "en": "Kazma may now use {path}.",
     },
     "workspace.extra_roots_removed": {
-        "ar": "لم يعد Kazma يستخدم {path} دون استئذان.",
+        "ar": "لم يعد كاظمه يستخدم {path} دون استئذان.",
         "en": "Kazma no longer uses {path} without asking.",
     },
     "workspace.extra_roots_save_failed": {
@@ -895,7 +895,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Allow writing there?",
     },
     "workspace.extra_roots_write_confirm": {
-        "ar": "ستتمكن أدوات Kazma من إنشاء الملفات وتعديلها وحذفها في {path} دون استئذان. هل تريد المتابعة؟",
+        "ar": "ستتمكن أدوات كاظمه من إنشاء الملفات وتعديلها وحذفها في {path} دون استئذان. هل تريد المتابعة؟",
         "en": "Kazma's tools will be able to create, change and delete files in {path} without asking. Continue?",
     },
     "workspace.home.title": {

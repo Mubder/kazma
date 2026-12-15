@@ -9,7 +9,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Link your own Telegram, Discord, Slack or WhatsApp account to your Kazma account. "
               "What you send the bot from a linked account runs as you, in your space; nobody "
               "else's account can.",
-        "ar": "اربط حسابك أنت في Telegram أو Discord أو Slack أو WhatsApp بحسابك في Kazma. "
+        "ar": "اربط حسابك أنت في Telegram أو Discord أو Slack أو WhatsApp بحسابك في كاظمه. "
               "ما ترسله إلى البوت من حساب مربوط يُنفَّذ باسمك، في مساحتك؛ ولا يقدر على ذلك حساب غيرك.",
     },
     "chat_links.load_failed": {
@@ -25,7 +25,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "chat_links.no_platforms": {
         "en": "This Kazma runs no chat-app bot yet. The admin sets one up in Settings → Adapters & Routes.",
-        "ar": "لا يشغّل Kazma هذا أي بوت دردشة بعد. يُعدّه المشرف من الإعدادات ← المحوّلات والمسارات.",
+        "ar": "لا يشغّل كاظمه هذا أي بوت دردشة بعد. يُعدّه المشرف من الإعدادات ← المحوّلات والمسارات.",
     },
     "chat_links.link": {"en": "Link {platform}", "ar": "اربط {platform}"},
     "chat_links.send_hint": {
@@ -34,7 +34,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "chat_links.code_hint": {
         "en": "It works once. Kazma keeps only a fingerprint of it.",
-        "ar": "يعمل مرة واحدة. لا يحفظ Kazma منه إلا بصمته.",
+        "ar": "يعمل مرة واحدة. لا يحفظ كاظمه منه إلا بصمته.",
     },
     "chat_links.expires_in": {"en": "Works for {time} more", "ar": "يعمل لمدة {time} أخرى"},
     "chat_links.waiting": {
@@ -87,11 +87,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "chat_links.unlink_confirm": {
         "en": ("Kazma will no longer answer this {platform} account, and replies waiting for it are "
                "dropped. You can link it again later."),
-        "ar": "لن يرد Kazma على حساب {platform} هذا بعد الآن، وتُلغى الردود التي تنتظر إرسالها إليه. يمكنك ربطه مرة أخرى لاحقًا.",
+        "ar": "لن يرد كاظمه على حساب {platform} هذا بعد الآن، وتُلغى الردود التي تنتظر إرسالها إليه. يمكنك ربطه مرة أخرى لاحقًا.",
     },
     "chat_links.unlinked": {
         "en": "Unlinked: Kazma no longer answers that {platform} account.",
-        "ar": "فُكّ الربط: لم يعد Kazma يرد على حساب {platform} ذلك.",
+        "ar": "فُكّ الربط: لم يعد كاظمه يرد على حساب {platform} ذلك.",
     },
     "chat_links.unlink_failed": {
         "en": "Could not unlink. Try again.",
@@ -104,7 +104,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "chat_links.notice_linked_body": {
         "en": ("On {when}, {platform} account {user} was linked to your Kazma account with a code you "
                "asked for. What it sends runs as you. If that was not you, unlink it now."),
-        "ar": ("في {when} رُبط حساب {platform} رقم {user} بحسابك في Kazma برمز طلبته. ما يرسله يُنفَّذ "
+        "ar": ("في {when} رُبط حساب {platform} رقم {user} بحسابك في كاظمه برمز طلبته. ما يرسله يُنفَّذ "
                "باسمك. إن لم يكن ذلك أنت ففكّ ربطه الآن."),
     },
     "chat_links.notice_linked_keep": {

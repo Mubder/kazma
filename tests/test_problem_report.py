@@ -412,7 +412,7 @@ def test_a_sent_report_says_to_whom_in_english_and_arabic(inbox) -> None:
     assert ours.sent and ours.developers and ours.host == "status.kazma.ai"
     assert pr.describe(ours).startswith(DEVELOPERS + ". Your report's number is k7m2p9q4rt")
     arabic = pr.describe(ours, "ar")
-    assert "مطوّري Kazma" in arabic and "status.kazma.ai" in arabic and "k7m2p9q4rt" in arabic
+    assert "مطوّري كاظمه" in arabic and "status.kazma.ai" in arabic and "k7m2p9q4rt" in arabic
     assert "\u2068status.kazma.ai\u2069" in arabic, "the host is isolated in Arabic"
     assert "\u2068" not in pr.describe(ours), "and plain in English"
     theirs = pr.send(_report(), url="https://reports.example.org/in", now=9001.0)
@@ -505,7 +505,7 @@ def test_kazma_report_and_chat_say_to_whom(monkeypatch) -> None:
     assert cli.main(["-y", "it", "broke"], say=said.append) == 0
     assert said[-1].startswith(DEVELOPERS)
     assert cli.main(["-y", "الملف", "خرج", "فارغًا"], say=said.append) == 0
-    assert "مطوّري Kazma" in said[-1] and "status.kazma.ai" in said[-1]
+    assert "مطوّري كاظمه" in said[-1] and "status.kazma.ai" in said[-1]
 
     _pending.clear()
     replies: list[str] = []
@@ -525,4 +525,4 @@ def test_kazma_report_and_chat_say_to_whom(monkeypatch) -> None:
     asyncio.run(run())
     sent_lines = [r for r in replies if r.startswith("✅ ")]
     assert sent_lines[0] == "✅ " + pr.describe(ours, "en") and DEVELOPERS in sent_lines[0]
-    assert "مطوّري Kazma" in sent_lines[1]
+    assert "مطوّري كاظمه" in sent_lines[1]

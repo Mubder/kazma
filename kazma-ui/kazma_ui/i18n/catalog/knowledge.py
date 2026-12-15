@@ -496,7 +496,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "knowledge.err.identity_unavailable": {
         "en": "Kazma could not read the accounts just now. Try again in a moment.",
-        "ar": "تعذّر على Kazma قراءة الحسابات الآن. حاول بعد قليل.",
+        "ar": "تعذّر على كاظمه قراءة الحسابات الآن. حاول بعد قليل.",
     },
     "knowledge.err.library_busy": {
         "en": "A crawl of this library is already running; wait for it to finish.",
@@ -804,7 +804,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "knowledge.reason.too_large": {
         "en": 'larger than Kazma reads',
-        "ar": 'أكبر مما يقرؤه Kazma',
+        "ar": 'أكبر مما يقرؤه كاظمه',
     },
     "knowledge.reason.removed": {
         "en": 'the site no longer has it; its text left the library',
@@ -848,7 +848,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "knowledge.reason.unreadable": {
         "en": 'a format Kazma cannot read',
-        "ar": 'صيغة لا يقرؤها Kazma',
+        "ar": 'صيغة لا يقرؤها كاظمه',
     },
     "knowledge.reason.incomplete": {
         "en": 'the page could not be read completely',
@@ -876,7 +876,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "knowledge.hint.login": {
         "en": 'Kazma does not sign in to sites.',
-        "ar": 'لا يسجل Kazma الدخول إلى المواقع.',
+        "ar": 'لا يسجل كاظمه الدخول إلى المواقع.',
     },
     "knowledge.hint.gone": {
         "en": 'The link is stale; nothing to fix.',
@@ -900,7 +900,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "knowledge.hint.site_refusing": {
         "en": 'Kazma stops rather than hammer a site that refuses it. Resume later, or open the site in a browser to check it is up.',
-        "ar": 'يتوقف Kazma بدلاً من إلحاح الطلبات على موقع يرفضه. استأنف لاحقاً، أو افتح الموقع في المتصفح للتحقق من عمله.',
+        "ar": 'يتوقف كاظمه بدلاً من إلحاح الطلبات على موقع يرفضه. استأنف لاحقاً، أو افتح الموقع في المتصفح للتحقق من عمله.',
     },
     "knowledge.hint.server_error": {
         "en": 'Try again later with Refresh.',
@@ -912,15 +912,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "knowledge.hint.network": {
         "en": 'Kazma tried again and the connection still failed; check the internet connection, then Refresh.',
-        "ar": 'أعاد Kazma المحاولة وما زال الاتصال يفشل؛ تحقق من الاتصال بالإنترنت ثم حدّث.',
+        "ar": 'أعاد كاظمه المحاولة وما زال الاتصال يفشل؛ تحقق من الاتصال بالإنترنت ثم حدّث.',
     },
     "knowledge.hint.blocked_address": {
         "en": 'Kazma never crawls private addresses; if the site is public, Refresh once the network is back.',
-        "ar": 'لا يزحف Kazma إلى العناوين الخاصة أبداً؛ إن كان الموقع عاماً فحدّث عند عودة الشبكة.',
+        "ar": 'لا يزحف كاظمه إلى العناوين الخاصة أبداً؛ إن كان الموقع عاماً فحدّث عند عودة الشبكة.',
     },
     "knowledge.hint.bot_wall": {
         "en": 'Kazma does not solve bot checks.',
-        "ar": 'لا يحل Kazma فحوص الروبوتات.',
+        "ar": 'لا يحل كاظمه فحوص الروبوتات.',
     },
     "knowledge.hint.no_text": {
         "en": 'The page may be empty or built entirely by scripts.',
@@ -932,7 +932,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "knowledge.hint.incomplete": {
         "en": "Check that Kazma's local browser (Chromium) works, then Refresh.",
-        "ar": 'تحقق من عمل متصفح Kazma المحلي (Chromium) ثم حدّث.',
+        "ar": 'تحقق من عمل متصفح كاظمه المحلي (Chromium) ثم حدّث.',
     },
     "knowledge.hint.library_gone": {
         "en": 'The crawl stopped with its library.',

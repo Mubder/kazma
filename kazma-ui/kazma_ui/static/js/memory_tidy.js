@@ -152,7 +152,11 @@ function memoryTidy() {
     },
 
     async stop() {
-      if (!this.run || this.busy) return;
+      if (this.busy) return;
+      // Pressed before the section has read its run (it reads once it is on
+      // screen): read it now, so Stop never does nothing in silence.
+      if (!this.run) await this.reload();
+      if (!this.run) return;
       this.busy = true;
       try {
         const d = await post("/api/memory/v2/tidy/runs/" + encodeURIComponent(this.run.id) + "/cancel", {});

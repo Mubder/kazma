@@ -56,7 +56,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "spaces.refused.no_account_title": {"en": "No account here", "ar": "لا حساب هنا"},
     "spaces.refused.no_account_body": {
         "en": "This sign-in is not an account of this Kazma. Ask its admin for one, then sign in with it.",
-        "ar": "تسجيل الدخول هذا ليس حسابًا في Kazma هذا. اطلب حسابًا من مسؤوله، ثم سجّل الدخول به.",
+        "ar": "تسجيل الدخول هذا ليس حسابًا في كاظمه هذا. اطلب حسابًا من مسؤوله، ثم سجّل الدخول به.",
     },
     "spaces.refused.no_space_title": {"en": "No space yet", "ar": "لا مساحة بعد"},
     "spaces.refused.no_space_body": {
@@ -81,20 +81,20 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "refused.role_title": {"en": "Not available to you", "ar": "غير متاح لك"},
     "refused.role_body": {
         "en": "This page is for the admin of this Kazma. Ask them if you need something here.",
-        "ar": "هذه الصفحة لمسؤول Kazma هذا. اسأله إن احتجت شيئًا منها.",
+        "ar": "هذه الصفحة لمسؤول كاظمه هذا. اسأله إن احتجت شيئًا منها.",
     },
     # A page an operator may open, refused to a viewer (L4): it is not "the
     # admin's".
     "refused.role_body_operator": {
         "en": "Your sign-in can only view on this Kazma, and this page is for people who work in it. "
               "Ask the admin if you need it.",
-        "ar": "تسجيل دخولك على Kazma هذا للاطلاع فقط، وهذه الصفحة لمن يعمل فيه. اسأل المسؤول إن احتجتها.",
+        "ar": "تسجيل دخولك على كاظمه هذا للاطلاع فقط، وهذه الصفحة لمن يعمل فيه. اسأل المسؤول إن احتجتها.",
     },
     # OAuth sign-ins (GitHub, Google, Microsoft): auth-guard.js kazmaSignInProblem
     # and kazmaSignInFailed word what the start and the callback answer.
     "oauth.sign_in_from": {
         "en": "Open Kazma at {origin} to sign in: the provider sends you back there.",
-        "ar": "افتح Kazma على {origin} لتسجيل الدخول: المزوّد يعيدك إلى هناك.",
+        "ar": "افتح كاظمه على {origin} لتسجيل الدخول: المزوّد يعيدك إلى هناك.",
     },
     "oauth.failed.other_browser": {
         "en": "The sign-in was started in another browser. Start it again here.",
@@ -325,29 +325,29 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # The checkpoint review leaves out a held path that names one of Kazma's
     # own files now (FileCheckpointStore.review).
     "ide.review_not_shown": {
-        "ar": "بعض الملفات التي تحفظها نقطة الاستعادة هذه صارت من ملفات Kazma الخاصة، فلا تُعرض هنا.",
+        "ar": "بعض الملفات التي تحفظها نقطة الاستعادة هذه صارت من ملفات كاظمه الخاصة، فلا تُعرض هنا.",
         "en": "Some files this checkpoint holds are Kazma's own files now, so they are not shown here.",
     },
     # Git with no approval card (the IDE's git, /ide git, the agent's git
     # read tools): ide.git_policy's card-less forms, run by
     # safety.git_kazma_files. A read outside them goes to the card.
     "ide.git_needs_approval": {
-        "ar": "أمر Git هذا ليس من القراءات التي يشغّلها Kazma دون موافقة، فهو يذهب إلى بطاقة الموافقة التي تعرض الأمر كما هو.",
+        "ar": "أمر Git هذا ليس من القراءات التي يشغّلها كاظمه دون موافقة، فهو يذهب إلى بطاقة الموافقة التي تعرض الأمر كما هو.",
         "en": "This git command is not a read Kazma runs without an approval, so it goes to the approval card, which shows the exact command.",
     },
     # A card-less read that fails: git's own error text stays in Kazma's
     # log (it can quote what a file holds), the reader gets these.
     # A save, patch or delete in Kazma's own install (safety/install_edits).
     "ide.install_change_refused": {
-        "ar": "{path} جزء من تثبيت Kazma نفسه، فلا يغيّره المحرر. أجرِ التغيير في نسخة المطوّر الخاصة من المستودع ثم انشره. لم يتغيّر شيء.",
+        "ar": "{path} جزء من تثبيت كاظمه نفسه، فلا يغيّره المحرر. أجرِ التغيير في نسخة المطوّر الخاصة من المستودع ثم انشره. لم يتغيّر شيء.",
         "en": "{path} is part of Kazma's own install, so the editor does not change it. Make the change in the developer's own checkout, then deploy it. Nothing was changed.",
     },
     "ide.install_change_chat_only": {
-        "ar": "{path} جزء من تثبيت Kazma نفسه. لا تُقبل تغييراته إلا ببطاقة خاصة في المحادثة، فلا يغيّره المحرر. اطلب التغيير في محادثة. لم يتغيّر شيء.",
+        "ar": "{path} جزء من تثبيت كاظمه نفسه. لا تُقبل تغييراته إلا ببطاقة خاصة في المحادثة، فلا يغيّره المحرر. اطلب التغيير في محادثة. لم يتغيّر شيء.",
         "en": "{path} is part of Kazma's own install. Changes to it are approved only on their own card in a chat, so the editor does not change it. Ask for the change in a chat. Nothing was changed.",
     },
     "ide.git_read_failed": {
-        "ar": "لم يُكمل Git هذه القراءة (رمز الخروج {code}). التفاصيل في سجل Kazma.",
+        "ar": "لم يُكمل Git هذه القراءة (رمز الخروج {code}). التفاصيل في سجل كاظمه.",
         "en": "Git could not complete this read (exit code {code}). The details are in Kazma's log.",
     },
     # A diff asked with --exit-code or --quiet that exits 1: an answer.
@@ -369,27 +369,27 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     # The sections of Kazma's own files a card-less git read left out.
     "ide.git_items_not_shown.zero": {
-        "ar": "(لم يُترك شيء من ملفات Kazma الخاصة.)",
+        "ar": "(لم يُترك شيء من ملفات كاظمه الخاصة.)",
         "en": "(No items of Kazma's own files left out.)",
     },
     "ide.git_items_not_shown.one": {
-        "ar": "(عنصر واحد لم يُعرض: من ملفات Kazma الخاصة.)",
+        "ar": "(عنصر واحد لم يُعرض: من ملفات كاظمه الخاصة.)",
         "en": "({n} item not shown: one of Kazma's own files.)",
     },
     "ide.git_items_not_shown.two": {
-        "ar": "(عنصران لم يُعرضا: من ملفات Kazma الخاصة.)",
+        "ar": "(عنصران لم يُعرضا: من ملفات كاظمه الخاصة.)",
         "en": "({n} items not shown: Kazma's own files.)",
     },
     "ide.git_items_not_shown.few": {
-        "ar": "({n} عناصر لم تُعرض: من ملفات Kazma الخاصة.)",
+        "ar": "({n} عناصر لم تُعرض: من ملفات كاظمه الخاصة.)",
         "en": "({n} items not shown: Kazma's own files.)",
     },
     "ide.git_items_not_shown.many": {
-        "ar": "({n} عنصرًا لم يُعرض: من ملفات Kazma الخاصة.)",
+        "ar": "({n} عنصرًا لم يُعرض: من ملفات كاظمه الخاصة.)",
         "en": "({n} items not shown: Kazma's own files.)",
     },
     "ide.git_items_not_shown.other": {
-        "ar": "({n} عنصر لم يُعرض: من ملفات Kazma الخاصة.)",
+        "ar": "({n} عنصر لم يُعرض: من ملفات كاظمه الخاصة.)",
         "en": "({n} items not shown: Kazma's own files.)",
     },
     "ide.undo_patch": {
@@ -795,7 +795,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "<strong>Compare</strong> two steps to see how messages, cost, model, and routing diverged.",
     },
     "replay.about_desc": {
-        "ar": "يلتقط Kazma لقطة من حالة الوكيل بعد كل تكرار للإشراف. يمكنك من:",
+        "ar": "يلتقط كاظمه لقطة من حالة الوكيل بعد كل تكرار للإشراف. يمكنك من:",
         "en": "Kazma captures a snapshot of the agent's state after every supervisor iteration. This lets you:",
     },
     "replay.about_fork": {
@@ -1047,7 +1047,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Uninstall",
     },
     "skills.builtin": {
-        "ar": "مدمج في Kazma — أوقفه بالمفتاح",
+        "ar": "مدمج في كاظمه — أوقفه بالمفتاح",
         "en": "Built in — switch it off instead",
     },
     "skills.validate_refused.no_skill": {
@@ -1059,7 +1059,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "No skill by that name, and no skill folder at that path in the skill folders.",
     },
     "skills.validate_refused.outside_skill_folders": {
-        "ar": "هذا المجلد خارج مجلدات المهارات التي يقرأها Kazma.",
+        "ar": "هذا المجلد خارج مجلدات المهارات التي يقرأها كاظمه.",
         "en": "That folder is outside the skill folders Kazma reads.",
     },
     "skills.validate_refused.failed": {
@@ -1067,15 +1067,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "The check could not run.",
     },
     "skills.validate_state.verified": {
-        "ar": "موثّقة: يفعّلها Kazma",
+        "ar": "موثّقة: يفعّلها كاظمه",
         "en": "Verified: Kazma activates it",
     },
     "skills.validate_state.unsigned": {
-        "ar": "غير موقّعة: يفعّلها Kazma مع تحذير",
+        "ar": "غير موقّعة: يفعّلها كاظمه مع تحذير",
         "en": "Unsigned: Kazma activates it with a warning",
     },
     "skills.validate_state.refused": {
-        "ar": "مرفوضة: لن يفعّلها Kazma",
+        "ar": "مرفوضة: لن يفعّلها كاظمه",
         "en": "Refused: Kazma will not activate it",
     },
     "skills.validate_state.built_in": {
@@ -1083,7 +1083,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "A built-in skill",
     },
     "skills.validate_state.unusable": {
-        "ar": "غير صالحة: لا يقرؤها Kazma",
+        "ar": "غير صالحة: لا يقرؤها كاظمه",
         "en": "Unusable: Kazma cannot read it",
     },
     "skills.validate_btn": {
@@ -1323,7 +1323,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Collapse sidebar (Ctrl+B)",
     },
     "common.agent_name": {
-        "ar": "وكيل Kazma",
+        "ar": "وكيل كاظمه",
         "en": "Kazma Agent",
     },
     "common.no_model_selected": {
@@ -2057,7 +2057,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Voice config updated",
     },
     "voice.ui.duplex_livekit_webrtc_brain_is": {
-        "ar": "ثنائي الاتجاه: LiveKit WebRTC (العقل ما زال Kazma)",
+        "ar": "ثنائي الاتجاه: LiveKit WebRTC (العقل ما زال كاظمه)",
         "en": "Duplex: LiveKit WebRTC (brain is still Kazma)",
     },
     "voice.ui.live_voice_mode_stopped": {
@@ -2219,7 +2219,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Remove {name}?",
     },
     "mcp.ui.remove_confirm_body": {
-        "ar": "يوقف Kazma هذا الخادم وينسى إعداداته وأي مفاتيح محفوظة له.",
+        "ar": "يوقف كاظمه هذا الخادم وينسى إعداداته وأي مفاتيح محفوظة له.",
         "en": "Kazma stops this server and forgets its settings and any keys saved for it.",
     },
     "mcp.ui.remove_error": {
@@ -2415,7 +2415,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "{n} tokens",
     },
     "login.page_title": {
-        "ar": "Kazma — تسجيل الدخول",
+        "ar": "كاظمه — تسجيل الدخول",
         "en": "Kazma — Login",
     },
     "login.secret_placeholder": {
@@ -2431,7 +2431,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Network error — try again",
     },
     "mcp.command_hint": {
-        "ar": "الصق أمر <strong>التشغيل</strong> (عادةً <code>npx -y &lt;pkg&gt;</code>)، لا <code>npm install</code>. كثير من الوثائق تذكر <code>npm install</code> — ويحوّله Kazma تلقائيًا إلى <code>npx -y</code>.",
+        "ar": "الصق أمر <strong>التشغيل</strong> (عادةً <code>npx -y &lt;pkg&gt;</code>)، لا <code>npm install</code>. كثير من الوثائق تذكر <code>npm install</code> — ويحوّله كاظمه تلقائيًا إلى <code>npx -y</code>.",
         "en": "Paste the <strong>run</strong> command (usually <code>npx -y &lt;pkg&gt;</code>), not <code>npm install</code>. Common docs say <code>npm install</code> — Kazma auto-rewrites that to <code>npx -y</code>.",
     },
     "mcp.bearer_placeholder": {

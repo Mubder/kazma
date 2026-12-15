@@ -139,7 +139,7 @@ def test_the_dialog_and_settings_say_a_report_went_to_kazmas_developers(kazma, m
     errors: list[str] = []
     expected = {
         "en": ("Sent to Kazma's developers", "Problem reports now go to Kazma's developers"),
-        "ar": ("أُرسل إلى مطوّري Kazma", "تذهب بلاغات المشكلات الآن إلى مطوّري Kazma"),
+        "ar": ("أُرسل إلى مطوّري كاظمه", "تذهب بلاغات المشكلات الآن إلى مطوّري كاظمه"),
     }
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)

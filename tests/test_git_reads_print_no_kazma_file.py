@@ -46,7 +46,7 @@ import pytest
 SECRET = "demo_vault_key_Rk42"
 OTHER = "text_of_another_repository_Qm7"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-NOT_SHOWN_AR = "من ملفات Kazma الخاصة"
+NOT_SHOWN_AR = "من ملفات كاظمه الخاصة"
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="these reads need git")
 

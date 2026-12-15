@@ -196,7 +196,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "More approval details are not shown. Do NOT approve this from chat; "
               "review the full request in Kazma web.",
         "ar": "لا تظهر بقية تفاصيل طلب الموافقة. لا توافق على هذا من المحادثة؛ "
-              "راجع الطلب كاملًا في Kazma على الويب.",
+              "راجع الطلب كاملًا في كاظمه على الويب.",
     },
     # ── An adapter's own answer to a press (the install's language) ─────
     "gateway.press.processing": {"en": "Processing...", "ar": "جارٍ المعالجة..."},
@@ -222,7 +222,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "gateway.admin_hint.spaces": {
         "en": "Only the admin may, from a chat app linked to the admin's Kazma account "
               "(Settings → My account → Chat apps).",
-        "ar": "لا يقدر على ذلك إلا المسؤول، من تطبيق دردشة مربوط بحسابه في Kazma "
+        "ar": "لا يقدر على ذلك إلا المسؤول، من تطبيق دردشة مربوط بحسابه في كاظمه "
               "(الإعدادات ← حسابي ← تطبيقات الدردشة).",
     },
     "gateway.admin_hint.lists": {
@@ -249,7 +249,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": ("This approval cannot be answered: the person it is for ({name}) can no longer act in this "
                "space. Kazma closes it as denied, and nothing it asked for runs."),
         "ar": ("لا يمكن الإجابة عن طلب الموافقة هذا: صاحبه ({name}) لم يعد قادرًا على العمل في هذه المساحة. "
-               "يغلقه Kazma مرفوضًا، ولا يُنفَّذ شيء مما طلبه."),
+               "يغلقه كاظمه مرفوضًا، ولا يُنفَّذ شيء مما طلبه."),
     },
     "gateway.hitl.identity_unavailable": {
         "en": "Approval remains paused: who answers it cannot be read right now. Try again in a moment.",
@@ -326,7 +326,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "gateway.hitl.restart_continues": {
         "en": "↻ Kazma restarted while it worked on your request; it continues now.",
-        "ar": "↻ أُعيد تشغيل Kazma أثناء عمله على طلبك؛ يتابع الآن.",
+        "ar": "↻ أُعيد تشغيل كاظمه أثناء عمله على طلبك؛ يتابع الآن.",
     },
     "gateway.hitl.continue_failed": {
         "en": "Continuing it failed; send your request again.",

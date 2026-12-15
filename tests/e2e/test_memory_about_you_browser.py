@@ -152,7 +152,7 @@ def test_the_user_sees_corrects_and_ends_what_kazma_knows(harness: Harness, lang
         assert out["said"].startswith("Corrected.")
     else:
         assert out["london_source"] == out["gulf_source"] == "قلتها أنت"
-        assert out["reading_source"] == "قراءة Kazma لمحادثة"
+        assert out["reading_source"] == "قراءة كاظمه لمحادثة"
         assert out["history_summary"] == "قبل ذلك: قيمة واحدة"
         assert (out["correct_label"], out["end_label"]) == ("صحّح", "لم تعد صحيحة")
         assert out["said"].startswith("صُحّحت.")
@@ -210,7 +210,7 @@ def _days_on_the_page(harness: Harness, lang: str) -> dict[str, str]:
     ("en", {"a road bike": "On May 30, 2026", "Rome": "In April 2026", "the jazz concert": "Planned for Jun 7, 2999",
             "London": "Since 2019", "reading": "The date is Kazma's reading."}),
     ("ar", {"a road bike": "في 30", "Rome": "خلال ", "the jazz concert": "مخطط له في ", "London": "منذ 2019",
-            "reading": "التاريخ قراءة Kazma."}),
+            "reading": "التاريخ قراءة كاظمه."}),
 ])
 def test_the_page_says_when_an_event_happened(harness: Harness, lang: str, words: dict[str, str]) -> None:
     _seed_days()
