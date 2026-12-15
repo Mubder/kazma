@@ -138,6 +138,7 @@ class _CronRestoreBody(BaseModel):
 
 class XScheduleBody(BaseModel):
     expected_account_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
+    media_ids: list[str] = Field(default_factory=list, max_length=4)
     text: str = Field(..., min_length=1, max_length=2000)
     when: str = Field(..., min_length=1, max_length=_TIMING_MAX)
     reply_to_id: str = Field(default="", max_length=40)
@@ -546,6 +547,10 @@ def create_scheduled_router(agent: Any, templates: Jinja2Templates) -> APIRouter
         denied = own_click_denied()
         if denied is not None:
             return denied
+        if body.media_ids and (not body.expected_account_id or any(
+                not item.isascii() or not item.isdigit() or len(item) > 20 for item in body.media_ids)):
+            return JSONResponse({"ok": False, "error": "Review the account and uploaded media.",
+                                 "code": "media_review"}, status_code=400)
         tenant = _tenant_id()
         text = body.text
         proposal_ref = (body.proposal_id or "").strip()
@@ -577,6 +582,7 @@ def create_scheduled_router(agent: Any, templates: Jinja2Templates) -> APIRouter
             delivery_target="",
             idempotency_key="proposal:" + proposal_ref if proposal_ref else body.idempotency_key,
             proposal_id=proposal_ref,
+            media_ids=body.media_ids,
             studio_review=(body.expected_account_id, body.text.strip()) if body.expected_account_id is not None else None,
         )
         if ok and proposal_ref:

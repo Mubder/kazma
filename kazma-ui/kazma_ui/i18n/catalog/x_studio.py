@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "x_studio.repost_target": {"en": "Repost of", "ar": "إعادة نشر للمنشور"},
     "x_studio.upload_image": {"en": "Upload image to X", "ar": "رفع صورة إلى إكس"},
     "x_studio.image_preview": {"en": "Image preview", "ar": "معاينة الصورة"},
     "x_studio.alt_description": {"en": "Describe the image for screen readers", "ar": "صِف الصورة لمستخدمي قارئ الشاشة"},

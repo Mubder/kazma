@@ -201,6 +201,24 @@ const deferred = () => {
   await page.schedule();
   assert.strictEqual(page.text, "standalone");
 
+  page = composer();
+  page.health = {capabilities: {media: "allowed"}};
+  page.mediaIds = "1234";
+  const bookings = [];
+  page._mutating = async (_, url, payload) => { bookings.push({url, payload}); return response({ok:true, scheduled:true}); };
+  global.kazmaConfirm = async options => options.message.includes("1234");
+  await page.schedule();
+  assert.deepStrictEqual(bookings[0].payload.media_ids, ["1234"]);
+  const item = {id: "book", version: 2, media_ids: ["1234"], account_id: "123",
+    can_reschedule: true, text: "new date", editWhen: "2031-06-04T15:00"};
+  page.queue = [item];
+  global.kazmaConfirm = async () => { item.editWhen = "2031-06-04T15:30"; return true; };
+  await page.reschedule(item);
+  assert.equal(bookings.length, 1);
+  global.kazmaConfirm = async options => options.message.includes("1234") && options.message.includes("new date");
+  await page.reschedule(item);
+  assert.equal(bookings[1].payload.expected_version, 2);
+
   page = xStudioPage();
   const approveConfirm = deferred();
   global.kazmaConfirm = () => approveConfirm.promise;

@@ -192,6 +192,26 @@ def test_emergency_pause_is_revision_bound_and_blocks_actual_sends(client, monke
         assert client.get("/api/x/status").json()["can_post"]
 
 
+def test_schedule_and_reschedule_require_a_live_media_receipt(client, studio_env):
+    from kazma_core.x_api.media_receipts import _finish, _start
+    from kazma_core.x_api.publication_service import queue_inventory
+
+    cfg = studio_env["cfg"]
+    body = {"text": "Harbor photo", "expected_account_id": "123", "when": "10m", "media_ids": ["111"]}
+    assert client.post("/api/scheduled/x", json=body, headers=_CSRF).status_code == 400
+    claim = _start(cfg, b"fixture", "tweet_image", "Harbor")
+    _finish(cfg, claim, {"media_id": "111", "expires_after_secs": 1200})
+    assert client.post("/api/scheduled/x", json={**body, "when": "2h"}, headers=_CSRF).status_code == 400
+    response = client.post("/api/scheduled/x", json=body, headers=_CSRF)
+    assert response.status_code == 200, response.text
+    row = queue_inventory()["items"][0]
+    assert row["media_ids"] == ["111"]
+    refused = client.post(f"/api/x/queue/{row['id']}/reschedule", headers=_CSRF,
+                          json={"expected_version": row["version"], "when": "2h"})
+    assert refused.status_code == 400
+    assert queue_inventory()["items"][0]["version"] == row["version"]
+
+
 def test_post_now_csrf_required(client) -> None:
     resp = client.post("/api/x/post", json={"text": "hello"})
     assert resp.status_code == 403

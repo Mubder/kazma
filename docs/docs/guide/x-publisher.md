@@ -114,7 +114,13 @@ separately. With no known prices the dollar amount is unavailable.
 - **Audit** from `GET /api/x/audit` (`x_audit.db`).
 - **All clocks** → `/scheduled` (cron + X together). The Studio queue stays X-only so a reminder job does not sit next to a tweet.
 
-The composer supports immediate quotes. It offers media IDs only when access has been verified. Scheduling from this composer is limited to text posts and replies. The composer has no engagement controls.
+The composer supports immediate quotes. You can schedule text posts and
+replies with verified attachments that will still be valid at the scheduled
+time. Moving a post in Calendar asks you to review the account, attachments,
+target, text and new time together.
+
+يمكن جدولة المنشورات والردود بمرفقات تبقى صالحة حتى موعد النشر. راجع الحساب
+والمرفقات والهدف والنص والموعد الجديد عند تغيير الوقت في التقويم.
 
 Choose **Upload image to X** to preview a JPEG or PNG up to 4 MiB.
 Confirming this step transfers the original file, including any metadata.

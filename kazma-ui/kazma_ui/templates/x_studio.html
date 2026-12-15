@@ -440,7 +440,10 @@
                  x-text="item.kicker || displayKicker(item.summary)"></div>
             <div class="txt" x-text="displayBody(item.summary)"></div>
             <div class="when" x-text="fmtWhen(item.when)"></div>
-            <span class="badge badge-neutral xs-pill" x-text="item.state"></span>
+            <span class="badge badge-neutral xs-pill" x-text="t('x_studio.status_' + item.state)"></span>
+            <div class="xs-meta" x-show="item.media_ids?.length" x-cloak>
+              {{ t('x_studio.media_ids') }} <bdi x-text="(item.media_ids || []).join(', ')"></bdi>
+            </div>
             <div class="xs-reason" x-show="item.reason" x-text="item.reason" x-cloak></div>
             <div class="xs-reason" x-show="item.needs_reconciliation" x-cloak>{{ t('x_studio.verify_unknown') }}</div>
           </div>

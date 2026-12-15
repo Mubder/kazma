@@ -808,7 +808,7 @@ function xStudioPage() {
     },
 
     _reviewMessage(payload) {
-      const label = payload.quote_tweet_id ? 'x_studio.compose_quote'
+      const label = payload.kind === 'repost' ? 'x_studio.repost_target' : payload.quote_tweet_id ? 'x_studio.compose_quote'
         : payload.reply_to_id ? 'x_studio.compose_reply' : 'x_studio.new_post';
       const target = payload.quote_tweet_id || payload.reply_to_id;
       const lines = [this.t(label) + (target ? ' · ' + target : ''),
@@ -1246,10 +1246,6 @@ function xStudioPage() {
         window.showToast(this.t('x_studio.quote_posts_now'), 'error');
         return;
       }
-      if (this.mediaAllowed() && this._mediaList().length) {
-        window.showToast(this.t('x_studio.media_posts_now'), 'error');
-        return;
-      }
       const body = (this.text || '').trim();
       if (!body) {
         window.showToast(this.t('x_studio.text_required'), 'error');
@@ -1264,7 +1260,6 @@ function xStudioPage() {
         const whenIso = this._scheduleInstant(this.when);
         const payload = this._payload();
         delete payload.quote_tweet_id;
-        delete payload.media_ids;
         payload.when = whenIso;
         if (!await this._confirmPublication(payload)) return;
         const resp = await this._mutating('POST', '/api/scheduled/x', payload);
@@ -1292,7 +1287,20 @@ function xStudioPage() {
       this.queueBusy = item.id;
       try {
         const whenIso = this._scheduleInstant(item.editWhen);
-        const resp = await this._mutating('POST', '/api/x/queue/' + item.id + '/reschedule', { when: whenIso, expected_version: item.version });
+        const revision = item.version;
+        const payload = {text: item.text, kind: item.kind, expected_account_id: item.account_id, when: whenIso,
+          reply_to_id: item.reply_to_id, quote_tweet_id: item.quote_tweet_id,
+          media_ids: item.media_ids?.length ? item.media_ids : undefined};
+        const confirmed = await window.kazmaConfirm({title: this.t('x_studio.reschedule'),
+          message: this._reviewMessage(payload),
+          confirmText: this.t('x_studio.reschedule')});
+        if (!confirmed) return;
+        if (this._destroyed || revision !== item.version || !this.queue.includes(item) ||
+            item.account_id !== this.status.verified_account_id || this._scheduleInstant(item.editWhen) !== whenIso) {
+          window.showToast(this.t('x_studio.review_changed'), 'error');
+          return;
+        }
+        const resp = await this._mutating('POST', '/api/x/queue/' + item.id + '/reschedule', { when: whenIso, expected_version: revision });
         const data = await resp.json().catch(() => ({}));
         if (resp.ok && data.ok) {
           window.showToast(this.t('x_studio.rescheduled'), 'success');
