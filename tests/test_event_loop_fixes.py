@@ -179,7 +179,9 @@ def test_ready_database_ping_runs_offloop(monkeypatch):
     from starlette.requests import Request
     from fastapi import FastAPI
 
-    resp = asyncio.run(health_mod.readiness(Request({"type": "http", "app": FastAPI()})))
+    # The local guard gets the per-component status.
+    request = Request({"type": "http", "app": FastAPI(), "headers": [], "client": ("127.0.0.1", 4000)})
+    resp = asyncio.run(health_mod.readiness(request))
     assert seen["database"] != main_ident
     body = resp.body if hasattr(resp, "body") else None
     if body:

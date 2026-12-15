@@ -88,6 +88,22 @@ def test_photo_decode_bounds():
     assert upload.dependencies
 
 
+async def test_readiness_public_answer(monkeypatch):
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+
+    from kazma_ui import health
+
+    async def report(**kwargs):
+        return JSONResponse({"status": "unhealthy", "checks": {"provider": "details"}}, status_code=503)
+
+    monkeypatch.setattr(health, "_readiness", report)
+    request = Request({"type": "http", "app": SimpleNamespace(state=SimpleNamespace()),
+                       "headers": [], "client": ("192.0.2.1", 4312)})
+    answer = await health.readiness(request)
+    assert answer.status_code == 503 and json.loads(answer.body) == {"status": "unhealthy"}
+
+
 async def test_ending_one_session_wakes_streams():
     import asyncio
 
