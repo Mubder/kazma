@@ -430,6 +430,16 @@ and create a new thread. The review history retains actors and revisions.
 
 ## Operations and recovery
 
+When restoring a universal backup or importing a migration bundle over
+an existing installation, Kazma carries later local X opt-outs into the
+restored data. Suppression keys stay in their original Space. A backup on
+a different machine cannot know about later opt-outs from an unavailable
+installation. Reconcile those records before resuming replies.
+
+عند استعادة نسخة احتياطية شاملة أو استيراد حزمة ترحيل فوق تثبيت قائم،
+يحتفظ كاظمة بطلبات إيقاف الردود الأحدث في مساحاتها الأصلية. إذا لم يتوفر
+التثبيت الأصلي، فراجع طلبات الإيقاف اللاحقة قبل استئناف الردود.
+
 In **Activity**, a publishing control can record a hold before there is
 an operation ID. Look for a bilingual reason such as `[x.pause_schedule]`
 or `[x.source_changed]`. The hold audit records the decision stage, a fixed

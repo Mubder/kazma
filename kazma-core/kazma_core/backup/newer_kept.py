@@ -38,11 +38,18 @@ def _forget_journal(installed: Path, current: Path) -> int:
     return keep_later_forgets(installed, current)
 
 
+def _x_protections(installed: Path, current: Path) -> int:
+    from kazma_core.x_api.reply_store import keep_reply_protections
+
+    return keep_reply_protections(installed, current)
+
+
 #: How each store of ``store_registry.newer_kept_stores()`` keeps what the
 #: copy in place holds beyond an older one: ``(older copy being put in place,
 #: the copy in place now) -> how many entries were kept``.
 KEEPERS: dict[str, Callable[[Path, Path], int]] = {
     "memory_forget_journal.db": _forget_journal,
+    "x_replies.db": _x_protections,
 }
 
 

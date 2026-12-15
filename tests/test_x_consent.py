@@ -147,6 +147,36 @@ def test_job_limits_require_separate_activation_current_account_and_revision(mon
         assert stance.get_reply_config().job_limit == "draft"
 
 
+def test_restore_preserves_newer_opt_outs_without_importing_later_conversations(tmp_path, monkeypatch):
+    from kazma_core import paths
+    from kazma_core.backup.newer_kept import keep_newer
+    from kazma_core.backup.restore import _keep_newer_copies
+    from kazma_core.tenant_context import tenant_scope
+    from kazma_core.x_api.reply_store import XReplyStore
+
+    here, incoming = tmp_path / "current", tmp_path / "staged"
+    monkeypatch.setattr(paths, "data_dir", lambda: here)
+    name = "x_replies.db"
+    current = XReplyStore(here / name)
+    with tenant_scope("one"):
+        current.suppress("a" * 64)
+        assert current.claim(summon_id="123", parent_id="456", summoner="human", target_handle="target")
+    # A backup that predates X has no incoming file.
+    assert _keep_newer_copies(incoming)[1]
+    restored = XReplyStore(incoming / name)
+    with tenant_scope("one"):
+        assert restored.is_suppressed("a" * 64)
+        assert not restored.get("123", include_archived=True)
+    with tenant_scope("two"):
+        assert not restored.is_suppressed("a" * 64)
+        restored.suppress("b" * 64)
+        current.suppress("c" * 64)
+        assert keep_newer(name, incoming / name, here / name) == 1
+        assert keep_newer(name, incoming / name, here / name) == 0
+        assert restored.is_suppressed("b" * 64) and restored.is_suppressed("c" * 64)
+        assert not current.is_suppressed("b" * 64)
+
+
 def test_account_attestation_does_not_override_recipient_intent_or_withdrawal(monkeypatch, tmp_path):
     from types import SimpleNamespace
 

@@ -932,6 +932,37 @@ _store: XReplyStore | None = None
 _store_lock = threading.Lock()
 
 
+def keep_reply_protections(installed: Path, current: Path) -> int:
+    """Merge opt-outs into a staged restore, without copying conversation text."""
+    from contextlib import closing
+
+    from kazma_core.db.sqlite_session import NotReadableError, connect_read_only
+
+    try:
+        source = connect_read_only(current)
+    except NotReadableError as exc:
+        raise ValueError("Cannot verify later X opt-outs.") from exc
+    with closing(source):
+        if not source.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='x_reply_opt_outs'").fetchone():
+            return 0
+        if not source.execute("SELECT 1 FROM x_reply_opt_outs LIMIT 1").fetchone():
+            return 0
+        target = XReplyStore(installed)
+        with closing(target._connect()) as conn:
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                for tenant, key, created in source.execute("SELECT tenant_id, recipient, created_at FROM x_reply_opt_outs"):
+                    if (not tenant or not isinstance(key, str) or len(key) != 64
+                            or any(c not in "0123456789abcdef" for c in key)):
+                        raise ValueError("An X suppression record cannot be verified.")
+                    conn.execute("INSERT INTO x_reply_opt_outs(tenant_id,recipient,created_at) VALUES(?,?,?) "
+                                 "ON CONFLICT(tenant_id,recipient) DO NOTHING", (tenant, key, created))
+                count = conn.total_changes
+            if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                raise ValueError("Cannot checkpoint the restored X protections.")
+            return count
+
+
 def get_reply_store() -> XReplyStore:
     global _store
     if _store is None:

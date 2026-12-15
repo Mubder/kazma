@@ -191,7 +191,7 @@ STORES: dict[str, Store] = {
     "x_posts.db": Store(
         "the X post ledger: what was posted (duplicate and cap checks)", "bundle"),
     "x_scheduled.db": Store("scheduled X posts", "bundle"),
-    "x_replies.db": Store("the X auto-reply queue", "bundle"),
+    "x_replies.db": Store("the X auto-reply queue and later recipient protections", "bundle", newer_kept=True),
     "x_datasets.db": Store("X human annotation collections, recorded outcomes and split provenance", "bundle"),
     "x_audit.db": Store("the X API audit log", "bundle"),
     "x_publications.db": Store("X publication operations, quota reservations, decisions, hold receipts and projection repairs", "bundle"),
