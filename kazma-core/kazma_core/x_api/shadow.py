@@ -131,7 +131,7 @@ async def evaluate_case(case: dict[str, Any], *, isolated_root: Path) -> dict[st
 
     Qualification itself is excluded because this is the measurement used to
     qualify. No production permission is changed: execution uses draft mode,
-    exact manual approval locally, and a transport that records then refuses.
+    an isolated claim subject to automatic reply gates, and a transport that records then refuses.
     """
     from kazma_core.x_api.reply import approve_summon, handle_summon
     from kazma_core.x_api.reply_store import get_reply_store
@@ -157,13 +157,16 @@ async def evaluate_case(case: dict[str, Any], *, isolated_root: Path) -> dict[st
         xcfg = await asyncio.to_thread(get_x_config)
         own_source = (context.verified_source and context.author_resolved
                       and bool(xcfg.handle) and context.author_handle.lstrip("@").lower() == xcfg.handle.lstrip("@").lower())
+        facts = summon.get("recipient_facts") or {}
+        if not isinstance(facts, dict):
+            raise ValueError("Invalid recipient facts.")
         result = await handle_summon(
             summon_id=summon["id"], parent_id=context.source_id, parent_text=context.text,
             parent_handle=context.author_handle, summoner=str(summon.get("author", "")),
             target_followers=summon.get("target_followers"),
             cfg=replace(cfg, enabled=True), force_mode="draft", summon_text=str(summon.get("text", "")),
             trusted=False, conversation_id=str(summon.get("conversation_id", "")),
-            parent_authorized=own_source, context=context,
+            parent_authorized=own_source, context=context, recipient_facts=facts,
         )
         checks = {name: "unknown" for name in CHECK_NAMES}
         checks.update({check["check"]: check["verdict"] for check in result.checks})

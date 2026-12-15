@@ -89,6 +89,16 @@ The publication ledger reserves one reply per mention and account. A new
 draft or key cannot bypass an existing reservation or uncertain outcome.
 يحجز سجل النشر ردًا واحدًا لكل إشارة وحساب، حتى إذا تغيّر النص أو تعذّر تأكيد الإرسال.
 
+Shadow evaluation uses the captured recipient digest and checks the original
+request again. Older examples without that evidence can still produce a
+draft, but cannot count as eligible for automatic posting. A simulated
+approval cannot override the current pause, subject rules or a withdrawal.
+Production checks activation and qualification again before sending.
+
+تعيد المحاكاة فحص الطلب الأصلي وإذن الرد. يمكن استخدام الأمثلة القديمة
+التي تفتقر إلى هذه الأدلة لصياغة مسودة فقط. وتبقى قيود الإيقاف وإلغاء
+الاشتراك وصلاحيات المواضيع سارية أثناء المحاكاة.
+
 The first pass looks for specific phrases indicating a safety concern, data
 loss, privacy incident, legal matter, official inquiry or complaint. It can
 miss paraphrases. These cases have no generated public reply. In Conversations,

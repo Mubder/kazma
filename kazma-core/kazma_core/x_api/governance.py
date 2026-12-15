@@ -198,15 +198,14 @@ def transport_hold() -> str:
             return held
         import json
 
-        from kazma_core.x_api.consent import reply_hold
+        from kazma_core.x_api.consent import dispatch_hold
         from kazma_core.x_api.reply_store import get_reply_store
 
         summon_id = json.loads(row["metadata"])["summon_id"]
         record = get_reply_store().get(summon_id)
-        if not record:
+        if not record or record.status != "sending" or record.draft_text != row["text"]:
             return REASONS["unavailable"]
-        return reply_hold(record.decision.get("summon_context", {}).get("recipient_facts", {}),
-                          automatic=action.automatic_reply)
+        return dispatch_hold(record, automatic=action.automatic_reply)
     except Exception:
         logger.warning("Could not verify X write permission", exc_info=True)
         return REASONS["unavailable"]

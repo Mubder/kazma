@@ -43,6 +43,42 @@ def test_permission_follows_ids_and_is_scoped_to_the_posting_account():
     assert not mention_facts({"text": tweet["text"]}, account_id="111", handle="kazma")["requested"]
 
 
+def test_dispatch_rechecks_activation_all_subjects_and_expiring_qualification(monkeypatch):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from kazma_core.x_api import consent, governance, qualification, stance
+    from kazma_core.x_api.verification import CHECK_NAMES
+
+    account = SimpleNamespace(account_id="101", handle="ouraccount")
+    monkeypatch.setattr("kazma_core.x_api.config.get_x_config", lambda: account)
+    monkeypatch.setattr(governance, "load_policy", lambda: governance.Policy(
+        permission_account=account.account_id, disclosure_confirmed=True, permission_at=1))
+    monkeypatch.setattr(stance, "_killed", lambda: False)
+    card = stance.Subject(id="a", match=("coffee",), allow_auto=True)
+    cfg = replace(stance.get_reply_config(), enabled=True, mode="auto", stance_check=True,
+                  subjects=(card, replace(card, id="b", allow_auto=False)))
+    monkeypatch.setattr(stance, "get_reply_config", lambda: cfg)
+    monkeypatch.setattr(qualification, "qualification_hold", lambda cfg: "")
+    mention = {"author_id": "201", "text": "@ouraccount ساعدني"}
+    facts = mention_facts(mention, account_id=account.account_id, handle=account.handle)
+    decision = {"summon_context": {"recipient_facts": facts}, "subject_ids": ["a"],
+                "checks": [{"check": name, "verdict": "pass"} for name in CHECK_NAMES]}
+    record = SimpleNamespace(decision=decision, summon_text=mention["text"])
+    assert not consent.dispatch_hold(record, automatic=True)
+    decision["subject_ids"].append("b")
+    assert consent.dispatch_hold(record, automatic=True)
+    decision["subject_ids"].pop()
+    decision["checks"][0]["verdict"] = "unknown"
+    assert consent.dispatch_hold(record, automatic=True)
+    decision["checks"][0]["verdict"] = "pass"
+    monkeypatch.setattr(qualification, "qualification_hold", lambda cfg: "evaluation expired")
+    assert consent.dispatch_hold(record, automatic=True) == "evaluation expired"
+    cfg = replace(cfg, mode="draft")
+    assert "disabled" in consent.dispatch_hold(record, automatic=True)
+    assert not consent.dispatch_hold(record, automatic=False)
+
+
 def test_account_attestation_does_not_override_recipient_intent_or_withdrawal(monkeypatch, tmp_path):
     from types import SimpleNamespace
 

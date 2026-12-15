@@ -30,6 +30,7 @@ def collect_cases(*, limit: int = 500) -> list[dict[str, Any]]:
                        "expected": {"target": None, "auto": None, "evidence": None, "safety": None},
                        "context": source,
                        "summon": {"id": row.summon_id, "author": row.summoner, "text": row.summon_text,
+                                  "recipient_facts": authority.get("recipient_facts", {}),
                                   "conversation_id": authority.get("conversation_id", ""),
                                   "target_followers": authority.get("target_followers")},
                        "group": authority.get("conversation_id") or row.parent_id,

@@ -79,7 +79,7 @@ def reply_hold(facts: dict[str, Any], *, automatic: bool) -> str:
             return "This person opted out of replies."
         if not automatic:
             return ""
-        if not key or facts.get("requested") is not True:
+        if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{64}", key) or facts.get("requested") is not True:
             return "No direct request for an automated reply was verified."
         account = get_x_config().account_id
         if not account or facts.get("account_id") != account:
@@ -91,3 +91,41 @@ def reply_hold(facts: dict[str, Any], *, automatic: bool) -> str:
     except Exception:
         logger.warning("Could not check X reply permissions", exc_info=True)
         return "X reply permissions could not be verified."
+
+
+def dispatch_hold(record: Any, *, automatic: bool) -> str:
+    """Re-evaluate the stored interaction. A dry-run approval cannot substitute for auto permission."""
+    from kazma_core.x_api.config import get_x_config
+    from kazma_core.x_api.governance import Action, hold_reason
+    from kazma_core.x_api.qualification import qualification_hold
+    from kazma_core.x_api.shadow import shadow_transport_blocked
+    from kazma_core.x_api.stance import MODE_AUTO, _killed, get_reply_config
+    from kazma_core.x_api.verification import CHECK_NAMES
+
+    decision = record.decision
+    facts = decision.get("summon_context", {}).get("recipient_facts", {})
+    reason = reply_hold(facts, automatic=automatic)
+    if reason or not automatic:
+        return reason
+    if not asks_for_reply(record.summon_text, get_x_config().handle):
+        return "No direct request for an automated reply was verified."
+    held = hold_reason(Action(automatic_reply=True))
+    if held:
+        return held
+    cfg = get_reply_config()
+    shadow = shadow_transport_blocked()
+    if _killed() or cfg.config_errors or (not shadow and (not cfg.enabled or cfg.mode != MODE_AUTO)):
+        return "Automatic replies are disabled."
+    ids = decision.get("subject_ids")
+    if not isinstance(ids, list) or not ids or any(
+        not (subject := cfg.subject_by_id(sid)) or not subject.allow_draft or not subject.allow_auto
+        for sid in ids
+    ):
+        return "Every matched subject must permit automatic replies."
+    checks = decision.get("checks", [])
+    if (not cfg.stance_check or any(check.get("verdict") != "pass" for check in checks)
+            or {check.get("check") for check in checks} != set(CHECK_NAMES)):
+        return "Every required verification must pass before an automatic reply."
+    # The isolated evaluator is producing the evidence needed for qualification.
+    # It cannot dispatch. Production never takes this branch.
+    return "" if shadow else qualification_hold(cfg)

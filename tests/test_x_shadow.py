@@ -62,7 +62,14 @@ def shadow_env(tmp_path, monkeypatch):
     case = {"id": "real-case-shape", "language": "en", "categories": ["negation"],
             "context": {"source_id": "78900", "text": "I like coffee", "author_handle": "target",
                         "verified_source": True, "author_resolved": True},
-            "summon": {"id": "45600", "author": "owner", "text": "@kazma comment", "conversation_id": "78900"}}
+            "summon": {"id": "45600", "author": "owner", "text": "@kazma please explain", "conversation_id": "78900"}}
+    from kazma_core.x_api.consent import mention_facts
+    from kazma_core.x_api.governance import Policy
+
+    case["summon"]["recipient_facts"] = mention_facts({"author_id": "812", "text": case["summon"]["text"]},
+                                                      account_id="123", handle="kazma")
+    monkeypatch.setattr("kazma_core.x_api.governance.load_policy",
+                        lambda: Policy(permission_account="123", permission_at=1, disclosure_confirmed=True))
     return tmp_path, case, cfg, xcfg, calls
 
 
@@ -112,6 +119,33 @@ async def test_authority_context_outage_permission_and_caps_still_hold(shadow_en
         assert not calls
 
 
+@pytest.mark.parametrize("hold", ["tag_only", "negated", "no_identity", "opt_out", "no_permission", "paused"])
+async def test_simulated_approval_never_substitutes_for_auto_authority(shadow_env, monkeypatch, hold):
+    from kazma_core.x_api.governance import Policy
+    from kazma_core.x_api.reply_store import get_reply_store
+    from kazma_core.x_api.shadow import evaluate_case
+
+    root, case, _, _, _ = shadow_env
+    summon = case["summon"]
+    if hold == "tag_only":
+        summon["text"] = "@kazma comment"
+    elif hold == "negated":
+        summon["text"] = "@kazma ساعدني، لا ترد"
+    elif hold == "no_identity":
+        del summon["recipient_facts"]
+    elif hold == "opt_out":
+        get_reply_store().suppress(summon["recipient_facts"]["recipient"])
+    elif hold == "no_permission":
+        monkeypatch.setattr("kazma_core.x_api.governance.load_policy", Policy)
+    else:
+        monkeypatch.setattr("kazma_core.x_api.governance.load_policy",
+                            lambda: Policy(pause_auto=True, permission_account="123", permission_at=1,
+                                           disclosure_confirmed=True))
+    report = await evaluate_case(case, isolated_root=root)
+    assert not report["actual"]["auto"] and report["reason"]
+
+
+@pytest.mark.asyncio
 async def test_missing_isolation_marker_refuses_evaluation(shadow_env):
     from kazma_core.x_api.shadow import evaluate_case
 

@@ -187,19 +187,19 @@ def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
         hold = binding_hold(rec.decision.get("approval_basis"))
         if hold:
             raise PublicationPolicyError(hold)
-        from kazma_core.x_api.consent import reply_hold
+        from kazma_core.x_api.consent import dispatch_hold
+        from kazma_core.x_api.shadow import shadow_transport_blocked
 
         # Authority comes from the atomic claim's snapshot, never caller metadata.
         metadata.pop("approval_actor", None)
         metadata.pop("approval_revision", None)
         history = replies.history(rec.summon_id, limit=1)
-        if history and history[0]["event"] == "approved":
+        if history and history[0]["event"] == "approved" and not shadow_transport_blocked():
             before = history[0]["record"]
             if (before["revision"] + 1 == rec.revision and before["attempt_no"] == rec.attempt_no
                     and before["draft_text"] == text and before.get("decision_actor")):
                 metadata.update(approval_actor=before["decision_actor"], approval_revision=before["revision"])
-        hold = reply_hold(rec.decision.get("summon_context", {}).get("recipient_facts", {}),
-                          automatic=not metadata.get("approval_actor"))
+        hold = dispatch_hold(rec, automatic=not metadata.get("approval_actor"))
         if hold:
             raise PublicationPolicyError(hold)
         metadata.update(reply_target=rec.target_handle, reply_conversation=rec.parent_id,
@@ -616,15 +616,15 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
                 from kazma_core.x_api.approval import binding_hold, evidence_binding_hold
                 from kazma_core.x_api.reply_store import get_reply_store
 
-                rec = await asyncio.to_thread(get_reply_store().get, json.loads(row["metadata"])["summon_id"])
+                replies = await asyncio.to_thread(get_reply_store)
+                rec = await asyncio.to_thread(replies.get, json.loads(row["metadata"])["summon_id"])
                 hold = "Reply claim is no longer available." if rec is None else await asyncio.to_thread(binding_hold, rec.decision.get("approval_basis"))
                 if not hold:
                     hold = await asyncio.to_thread(evidence_binding_hold, rec.decision)
                 if not hold:
-                    from kazma_core.x_api.consent import reply_hold
+                    from kazma_core.x_api.consent import dispatch_hold
 
-                    hold = await asyncio.to_thread(reply_hold, rec.decision.get("summon_context", {}).get("recipient_facts", {}),
-                                                   automatic=action.automatic_reply)
+                    hold = await asyncio.to_thread(dispatch_hold, rec, automatic=action.automatic_reply)
                 if hold:
                     await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason=hold)
                     await asyncio.to_thread(_project_pending)
