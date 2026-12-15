@@ -304,6 +304,7 @@ _SPEAKER_LINE_RE = re.compile(
     r"[ \t]{0,8}+(\[[^\]\n]{1,40}+\][ \t]{0,4}+|\d{1,2}:\d{2}(?:[ \t]?+[AaPp]\.?+[Mm]\.?+)?+[ \t]{1,4}+)?+"
     r"([^:\n]{1,40}+):"
 )
+_LABEL_TIME_RE = re.compile(r"[ \t]?[(\[]\d{1,2}:\d{2}[)\]](?=[:：])")
 _CLOCK_RE = re.compile(r"\d{1,2}:\d{2}")
 #: An IRC-style line: "<Dana> I live in Oslo".
 _ANGLE_LINE_RE = re.compile(r"[ \t]{0,8}+<([^<>\n]{1,40}+)>[ \t]")
@@ -845,11 +846,15 @@ def _receives_en(head: str) -> bool:
     words = lowered.split()
     while words and words[0] in _LEAD_INS_EN:
         words = words[1:]
+    if words[-2:] == ["texted", "me"] or (words[-1:] == ["below"] and "remember" not in words):
+        return True
     return _RECEIVED_EN_RE.fullmatch(" ".join(words)) is not None
 
 
 def _receives_ar(head: str) -> bool:
     words = [w for w in _ar_words(head) if w not in _LEAD_INS_AR]
+    if words[-1:] in (["تحت"], ["التالي"], ["التاليه"]):
+        return True
     if not 1 <= len(words) <= 8 or any(w in _I_AR for w in words):
         return False
     for k, word in enumerate(words[:4]):
@@ -859,7 +864,7 @@ def _receives_ar(head: str) -> bool:
             after = words[k + 2:]
         else:
             continue
-        return bool(after) and after[0] in _RECEIVED_THINGS_AR
+        return bool(after) and after[0] in _RECEIVED_THINGS_AR | {"رساله", "ايميل"}
     return False
 
 
@@ -875,14 +880,14 @@ def _received_at(body: str, start: int) -> int:
             cut = i
             break
     head = line[:cut]
-    if not head.strip() or not (_receives_en(head) or _receives_ar(head)):
+    label = " ".join(_fold(head).lower().split())
+    caption = label.startswith(("from the ", "bio from ", "من المقال", "النبذه من ", "write a bio for my character",
+                                "اكتب نبذه لشخصيه", "write a sentence like", "اكتب جمله مثل",
+                                "comment on the post", "check this out"))
+    if not head.strip() or not ((caption and cut < len(line) and line[cut] in ":：")
+                                or _receives_en(head) or _receives_ar(head)):
         return 0
     return start + min(cut + 1, len(line))
-
-
-def _paragraph_end(body: str, at: int) -> int:
-    end = body.find("\n\n", at)
-    return end if end >= 0 else len(body)
 
 
 def _without_addresses(window: str) -> str:
@@ -920,10 +925,13 @@ def _cut_open(body: str) -> tuple[str, bool]:
             continue  # inside text already dropped
         received = _received_at(body, start)
         if received:
-            # "I got this message:", "Someone sent me this.": the rest of
-            # the paragraph is the text that came.
+            # Like an instruction, received text can span paragraphs.
+            while i < len(starts) and (starts[i] < received or not _is_aside(body, starts[i])):
+                i += 1
             kept.append(body[pos:start] + " ")
-            pos = _paragraph_end(body, received)
+            if i == len(starts):
+                return "".join(kept), True
+            pos = starts[i]
             continue
         window = _without_addresses(body[start:start + _HEAD_MAX + 1])
         stops = [p for p in (window.find(":"), window.find("："), window.find("\n"), window.find("?"),
@@ -1134,31 +1142,44 @@ def _copied_label(match: re.Match[str]) -> bool:
     return bool(match.group(1)) and _CLOCK_RE.search(match.group(1)) is not None and bool(match.group(2).strip())
 
 
-def _without_speaker_lines(body: str) -> str:
+def _without_speaker_lines(body: str) -> tuple[str, bool]:
     """*body* without the lines of a pasted chat or transcript: who spoke,
     then a colon, at a line's start ("Dana: My name is Dana", "[12:01,
     18/11/2026] Dana: ...", "نورة: اسمي نورة"). A label that ends its line
     ("Dana:", "دانة:", "My sister:", "Message from Dana:") heads the lines
-    under it, to the next blank line: they are what was said (2026-12: only
+    under it, up to an explicit aside: they are what was said (2026-12: only
     the label's own line was taken out, and "Dana:\nMy name is Dana" was the
     user's name)."""
     out = []
     under_a_label = False
+    speaker = ""
+    paragraph = False
     for line in body.split("\n"):
         if under_a_label:
-            if line.strip():
+            # A new paragraph is still the sender's unless it explicitly
+            # introduces a different speaker or returns to a personal aside.
+            words = _words(_fold(line.lower())) if paragraph else []
+            named = (words[3:] if words[:3] == ["my", "name", "is"] else
+                     words[1:] if words[:1] == ["اسمي"] else [])
+            introduces_self = len(named) == 1 and speaker and named[0] != speaker
+            if not introduces_self and not _is_aside(line.strip(), 0):
+                paragraph = not line.strip()
                 out.append("")
                 continue
             under_a_label = False
         lead = _LABEL_LEAD_RE.match(line.lstrip(" \t"))
         bare = line.lstrip(" \t")[lead.end():] if lead else line
+        bare = _LABEL_TIME_RE.sub("", bare, count=1)
         match = _SPEAKER_LINE_RE.match(bare)
         angle = _ANGLE_LINE_RE.match(line)
         spoken = (match is not None and (_copied_label(match) or _names_a_speaker(match.group(2)))) or (
             angle is not None and _names_a_speaker(angle.group(1)))
         out.append("" if spoken else line)
         under_a_label = spoken and match is not None and not bare[match.end():].strip()
-    return "\n".join(out)
+        if under_a_label and match:
+            speaker = _fold(match.group(2).strip().lower().split()[0])
+            paragraph = False
+    return "\n".join(out), under_a_label
 
 
 def _is_copy_header(line: str) -> bool:
@@ -1512,7 +1533,7 @@ def _from_someone(line: str) -> bool:
 #: "الموضوع: مرحبا", "إلى: ..."). "من:" is everyday Arabic too, so a header
 #: counts only with a second header line under it (2026-12: a pasted Arabic
 #: mail was the user's statement where its English twin was not).
-_MAIL_HEADER_AR_RE = re.compile(r"(?:من|الي|الموضوع|التاريخ|نسخه|المرسل|المستلم|المرسل اليه)[ \t]{0,2}+[:：]")
+_MAIL_HEADER_AR_RE = re.compile(r"(?:من|الي|الموضوع|العنوان|التاريخ|نسخه|المرسل|المستلم|المرسل اليه)[ \t]{0,2}+[:：]")
 #: How many lines under an Arabic header line the second one may stand.
 _MAIL_HEADER_GAP = 3
 
@@ -1712,13 +1733,15 @@ def _read(body: str, *, questions: bool = False) -> tuple[str, bool]:
     questions stay (:func:`own_words`)."""
     body = _strip_code_fences(body)
     body = _STUB_RE.sub(" ", body)
-    body = _without_forwarded(body)
+    forwarded = _without_forwarded(body)
+    from_elsewhere = len(forwarded) < len(body)
+    body = forwarded
     body = _without_pasted_chats(body)
-    body = _without_speaker_lines(body)
+    body, speaker = _without_speaker_lines(body)
     body = _without_quote_lines(body)
     body = _without_quotes(body)
     cut, runs_to_the_end = _cut_open(body)
-    return _without_reported_or_asked(cut, questions=questions).strip(), runs_to_the_end
+    return _without_reported_or_asked(cut, questions=questions).strip(), runs_to_the_end or speaker or from_elsewhere
 
 
 def _strip_code_fences(body: str) -> str:

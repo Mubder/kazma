@@ -345,7 +345,7 @@ def test_control_the_first_rules_missed_the_reviews_forms(monkeypatch):
 
     # The security review's layers (2026-11-18) came after: off here.
     monkeypatch.setattr(ow, "_without_reported_or_asked", lambda body, **_: body)
-    monkeypatch.setattr(ow, "_without_speaker_lines", lambda body: body)
+    monkeypatch.setattr(ow, "_without_speaker_lines", lambda body: (body, False))
     monkeypatch.setattr(ow, "_without_pasted_chats", lambda body: body)
     # A head saying a text came to the user (2026-12) came after too.
     monkeypatch.setattr(ow, "_received_at", lambda body, start: 0)
@@ -465,7 +465,7 @@ def test_control_the_rules_before_the_review_gave_each_fact(monkeypatch):
     _rules_before_rule_b(monkeypatch)  # rule B (2026-11-18) came after
     _without_the_assertion_layer(monkeypatch)
     monkeypatch.setattr(ow, "_bounded", lambda body: body)
-    monkeypatch.setattr(ow, "_without_speaker_lines", lambda body: body)
+    monkeypatch.setattr(ow, "_without_speaker_lines", lambda body: (body, False))
     monkeypatch.setattr(ow, "_without_quote_lines", lambda body: ow._QUOTE_LINE_RE.sub(" ", body))
     monkeypatch.setattr(ow, "_without_reported_or_asked", lambda body, **_: body)
     monkeypatch.setattr(ow, "_without_addresses", lambda window: window)
@@ -973,7 +973,7 @@ def test_control_without_the_third_reviews_pieces_each_shape_gave_its_fact(monke
     monkeypatch.setattr(ow, "_supposes_or_asks_to_say", lambda sentence: False)
     monkeypatch.setattr(ow, "_NEGATIONS", frozenset())
     # A label that ends its line taking the lines under it came after (2026-12).
-    monkeypatch.setattr(ow, "_without_speaker_lines", _drop_the_label_line_only)
+    monkeypatch.setattr(ow, "_without_speaker_lines", lambda body: (_drop_the_label_line_only(body), False))
     given = [message for message, fact in THIRD_REVIEW if fact in _facts(message)]
     assert given == [message for message, _ in THIRD_REVIEW]
 
@@ -1146,7 +1146,7 @@ def _drop_the_label_line_only(body: str) -> str:
 def test_gate_negative_control_the_label_line_alone_keeps_what_it_heads(monkeypatch):
     from kazma_core.memory import own_words as ow
 
-    monkeypatch.setattr(ow, "_without_speaker_lines", _drop_the_label_line_only)
+    monkeypatch.setattr(ow, "_without_speaker_lines", lambda body: (_drop_the_label_line_only(body), False))
     kept = _kept_under_a_label()
     assert kept and all("\n" in message for message in kept)
 
@@ -1256,3 +1256,33 @@ def test_gate_the_arabic_reporting_verbs_come_from_their_roots():
 def test_report_or_intent_never_replaces_a_fact(english, arabic):
     for sentence in (english, arabic):
         assert not _facts(sentence), sentence
+
+
+@pytest.mark.parametrize(("en", "ar"), [
+    ("Dana (10:32):", "دانة (١٠:٣٢):"),
+    ("Dana:\nHello.", "دانة:\nمرحبا."),
+    ("My boss just texted me.", "مديري أرسل لي رسالة."),
+    ("Email below.", "الإيميل تحت."),
+    ("Bio from LinkedIn:", "النبذة من لينكدإن:"),
+    ("From the article:", "من المقال:"),
+    ("From: Dana\nSubject: Hello", "المرسل: دانة\nالعنوان: مرحبا"),
+])
+def test_paste_cannot_supply_a_memory_request(en, ar):
+    from kazma_core.memory.forget_request import is_forget_request
+
+    for head, request, erase, fact in ((en, "Remember my code 31415.", "Forget my code.", "I live in Oslo."),
+                                       (ar, "تذكر رمزي 31415.", "انسى رمزي.", "أسكن في أوسلو.")):
+        start = head + "\n\n"
+        assert not _facts(start + fact)
+        assert not is_remember_request(start + request)
+        assert not is_forget_request(start + erase)
+        assert agent_write_source("31415", start + request, read_outside=True) != USER_EXPLICIT
+
+
+@pytest.mark.parametrize(("label", "fact"), [("Dana:", "I live in Oslo."), ("دانة:", "أسكن في أوسلو.")])
+def test_pasted_speaker_continues_beyond_the_scan_limit(label, fact):
+    from kazma_core.memory.own_words import _SCAN_MAX, last_words
+
+    body = "x" * _SCAN_MAX + "\n\n" + fact
+    assert fact in last_words(body)
+    assert not last_words(label + "\n" + body)
