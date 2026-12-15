@@ -15,9 +15,13 @@ An unchecked item here needs implementation or verification.
   and account changes. Remove misleading engagement actions.
 - [x] Keep inconclusive remote outcomes uncertain. Test a lost response,
   conflicting targets, media, reposts, partial threads, restarts and restores.
-- [ ] Apply one ordered policy and durable bilingual decision reasons to
-  Studio, chat, scheduled work, threads, automatic replies and generic writes.
-  Recheck immediately before dispatch. Keep hard stops and one-time approvals.
+- [x] Apply the same ordered controls across Studio, chat, scheduled work,
+  threads, automatic replies and generic writes. Recheck before dispatch,
+  including after authentication. Keep hard stops and one-time approvals.
+- [x] Store bilingual publishing holds with stable codes in Activity. Unavailable
+  audit storage logs a warning. The refusal still stands.
+- [ ] Guarantee durable recording during an audit-store outage and cover
+  remaining free-text reasons from legacy checks.
 - [x] Add scoped pauses, normal/watch/crisis policies, quiet hours, blackouts,
   reviewed holding statements and a resume flow that never drains stale work.
 - [x] Gate automated AI replies on account-specific X permission, disclosure,
@@ -29,51 +33,60 @@ An unchecked item here needs implementation or verification.
 - [x] Today, Inbox, Studio, Calendar, Agent, Insights, Activity and Settings
   share one account context. Preserve existing deep links. Keep evaluation in
   Agent testing. Show errors and remediation separately from empty results.
-- [ ] Guided setup offers personal, brand, support, community, research,
-  official and custom jobs. Verify identity and capabilities individually,
-  choose knowledge, language, voice, model and limits, set authority per job
-  and run examples without sending. Keep advanced settings and one subject editor.
-- [ ] Measure time to first draft against a five-minute target after connection.
-  Verify keyboard, mobile, both themes, English and Arabic including mixed text.
+- [x] Guided setup offers personal, brand, support, community, research,
+  official and custom jobs. Choose knowledge, language, voice, model and
+  limits, and run examples without sending. Keep advanced settings and
+  one subject editor.
+- [ ] Persist independent per-job authority. Verify each production capability
+  for the actual account. The presets currently change the form only.
+- [x] Track time to first draft after connection. Exercise keyboard navigation,
+  mobile, both themes, English and Arabic including mixed text offline.
+- [ ] Measure the five-minute target with human operators and a connected model.
 
 ### 3. Agent behavior
 
-- [ ] Route by intent and context. Escalate sensitive cases before drafting
+- [x] Route by intent and context. Escalate recognized sensitive cases before drafting
   with priority, owner, deadline, notification, notes and resolution history.
-  Group unanswered questions and suggest knowledge improvements.
-- [ ] Turn natural-language instructions into reviewable policy changes.
+- [x] Group unanswered questions by subject. Let operators mark language,
+  tone and factual issues when declining a draft. Link to the relevant editor.
+- [x] Turn supported bilingual voice instructions into reviewable changes.
   Preview source language, English, bilingual, formal Arabic, Kuwaiti, Saudi,
-  Emirati, Gulf and Egyptian voices. Evaluate sarcasm, negation and mixed script.
-- [ ] Select approved documents, libraries, workspace references, websites,
-  facts and releases. Track permissions, priority, version and freshness.
-  Recheck claims before execution and hold affected scheduled work on change.
-  Propose corrections and editorial preferences for human adoption only.
+  Emirati, Gulf and Egyptian voices.
+- [ ] Extend beyond the supported phrases and measure sarcasm, negation and
+  mixed-script behavior with real human-reviewed cases.
+- [x] Check library evidence on replies and the ordered workspace reference
+  list on linked proposals. Hold affected bookings when source versions,
+  access, subject policy or freshness no longer match.
+- [ ] Add direct document, website, fact and release selection, plus editable
+  evidence corrections and editorial preferences for explicit human adoption.
 
 ### 4. Publishing
 
 - [x] Verify media capabilities per account, preview uploads and alt text,
   bind immutable attachments, handle expiry and recover interrupted uploads.
-- [ ] Split threads using weighted limits and optional Arabic numbering.
+- [x] Split threads using weighted limits and optional Arabic numbering.
   Review ordered content and resume safely. Support a timezone-aware calendar,
   confirmed occasions and campaign plans with objectives, budget estimates,
   revisions, partial recovery, cancellation and reports.
 
 ### 5. Operations
 
-- [ ] Provide a daily briefing in Today and optional approved delivery to chat.
-  Measure editorial quality, response times, language corrections, source gaps,
-  usage, cost, reliability, holds and permitted X metrics with provenance.
+- [x] Provide a daily briefing in Today and optional approved delivery to chat.
+  Measure review decisions, response times, language issues, source gaps,
+  usage, known cost, reliability and holds from local records.
+- [ ] Add verified X performance metrics and independent editorial quality
+  measurement. Avoid inferring accuracy from engagement or approval counts.
 - [ ] Enforce bounded retention, deletion and Space isolation for permitted
   audience history, feedback, derived records and backups. Exercise fault
   injection with isolated X and model transports.
 
 ### 6. Controlled autonomy
 
-- [ ] Compare configurations and replay cases in shadow. Separate tuning
+- [x] Compare recorded configurations and replay cases in shadow. Separate tuning
   and held-out conversations. Keep human attestation, 200 cases, 40 per
   language, five per required category, 50 eligible predictions, 98% precision,
   zero critical errors and 14-day expiry. Keep activation separate.
-- [ ] Record focused tests, affected browser tests, handoff and outstanding
+- [x] Record focused tests, affected browser tests, handoff and outstanding
   operator evidence and rollback instructions. No live
   deployment, publishing, generated human labels or automatic activation.
 
@@ -92,21 +105,62 @@ from these local results.
   audience is labelled as such. Changes on X without re-verification remain
   outside local detection.
 - The offline browser test loads local templates and Alpine with no server.
-  It exercises English desktop and Arabic mobile from a simulated verified
-  account through a simulated first preview. The five-minute threshold in that
-  fixture is a regression check. Human setup time remains unmeasured.
+  It checks the tabs and guided flow in English and Arabic at 375 and 1280
+  pixels, both themes, from a simulated verified account through a simulated
+  first preview. The five-minute threshold in that fixture is a regression
+  check. Human setup time remains unmeasured.
+- Campaigns support one working plan per operator and space, up to 12 text
+  posts and an optional planning rate. Booking and cancellation apply to
+  individual posts. Closing a plan keeps its existing reservations active.
+- Daily delivery is off by default. It uses only counts in the owner's space
+  and a 15-minute local delivery window. An ambiguous result ends that day's
+  attempt. No message was sent to a real channel during verification.
+- Archive keeps the deduplication record and local history. It hides records
+  from Inbox, history queries and visible editorial metrics. It cannot erase
+  backups. Before introducing irreversible pruning, define separate lifetimes
+  for content, evidence, review records, opt-outs and reconciliation receipts.
 - The media receipt tests exercise isolated fake transfers, known expiry,
   missing lifetime, credentials, Space changes, cancellation and response loss.
   A successful upload proves only that transfer. The browser accepts JPEG and
   PNG. Interrupted uploads stay held. No production capability is attested.
 - Today and Insights use local records. Model costs exclude unpriced calls,
-  earlier attempts and separate previews. The review counts measure decisions,
-  not the correctness of an answer.
+  earlier attempts and separate previews. Review counts describe operator
+  decisions. They cannot establish the correctness of an answer.
 - Scope and role checks cover the element that authorizes each action. Review
   the shared pause, consent, reply ledger, shadow and delegated-approval changes
-  together. Existing release reports require a new fingerprint.
+  together. Existing release reports require a new fingerprint. Original
+  conversation IDs are checked against this space's tuning history again at
+  qualification. Independent review is still needed for any external corpus.
 - The additional random-ID regression and its negative control took 0.09 s
   under Node in the Tier 2 JS suite. No hook was added.
+
+### Local checks for Claude
+
+The application and test revision was `714d52b26` on top of local
+`main` at `c4a516806`. The review record and release note follow that
+revision. All commits used the repository hooks.
+
+| Local check | What passed |
+|---|---|
+| Focused offline pytest | 1,205 tests in 283.70 s across 67 top-level X test files, the offline browser tests, Scheduled API, tool approvals, translations, settings restore, store rules, X feature grants and ten Space route cases |
+| Static checks | 87 tests in 130.07 s in `tests/test_static_gates.py` |
+| JavaScript | All seven `tests/js/test_x*.js` scripts and `tests/js/test_random_ids.js` under Node |
+
+The single pytest warning concerns Starlette's deprecated AnyIO alias.
+The offline suite uses in-process requests, simulated X and model responses
+and local templates. It does not establish production performance, platform
+permissions, account access or real-world accuracy. The full prepush suite,
+the server-backed browser tests, Linux checks and CI remain outstanding.
+
+Review the following failure paths together before landing.
+
+| Review area | Evidence to inspect |
+|---|---|
+| Publication | In `tests/test_x_publication_service.py`, the signer changes after authentication. No simulated request leaves. An uncertain outcome keeps its reservation. |
+| Campaign | `tests/test_x_studio.py` checks slot ownership and revisions. `tests/e2e/test_x_offline_pages.py` simulates a lost booking response and resumes from the report. |
+| Audience | `tests/test_x_auto_reply.py` covers cached verification and a withdrawal in the same batch. `tests/test_x_consent.py` covers the verified username and subject permissions. |
+| Evaluation | `tests/test_x_qualification.py` checks tuning after export, duplicate identities, accuracy thresholds and expiry. `tests/test_x_datasets.py` rejects comparisons with mismatched inputs. |
+| Human review | `tests/test_x_briefing.py` separates explicit feedback from generated content. `tests/test_x_reply_history.py` keeps unresolved work visible. |
 
 For rollback, keep writes and the mentions poller off. Preserve publication
 receipts, unknown outcomes and opt-out records. Reverting application code to

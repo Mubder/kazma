@@ -20,3 +20,11 @@ links to the shared subject editor. Calendar checks the lifetime of uploaded
 images before booking or moving posts. Insights separates recorded model
 costs from calls without a price. Delegated approvals apply across the web
 publishing actions.
+
+Calendar supports a working campaign with individually reviewed posts,
+planning estimates and a booking report. The owner can opt in to daily
+counts on configured operations channels. Activity explains publishing holds
+in English and Arabic. Inbox distinguishes archiving from deletion on X.
+Reviewers can flag language, tone and factual issues without changing policy.
+Agent compares recorded tuning runs on identical inputs. Reusing a release
+conversation for tuning invalidates its eligibility.
