@@ -1,5 +1,83 @@
 # X Studio — accuracy, safety, reliability, and operator workflow
 
+## X Agent delivery plan (2026-12-15)
+
+Build on the existing X Studio, approval registry, Spaces, official X client,
+shadow evaluator and publication ledger. Keep the work in one draft PR for
+independent review. The sections below this plan record the previous rollout.
+An unchecked item here needs implementation or verification.
+
+### 1. Safe publication
+
+- [ ] Confirm the exact account, audience, action, target, attachments, text
+  and schedule. Continue a thread only by explicit choice. Reject stale edits
+  and account changes. Remove misleading engagement actions.
+- [ ] Keep inconclusive remote outcomes uncertain. Test a lost response,
+  conflicting targets, media, reposts, partial threads, restarts and restores.
+- [ ] Apply one ordered policy and durable bilingual decision reasons to
+  Studio, chat, scheduled work, threads, automatic replies and generic writes.
+  Recheck immediately before dispatch. Keep hard stops and one-time approvals.
+- [ ] Add scoped pauses, normal/watch/crisis policies, quiet hours, blackouts,
+  reviewed holding statements and a resume flow that never drains stale work.
+- [ ] Gate automated AI replies on account-specific X permission, disclosure,
+  recipient intent, immediate bilingual opt-outs by X user ID, one reply per
+  interaction, allowed subject and current qualification. Keep automated likes off.
+
+### 2. Operator experience
+
+- [ ] Today, Inbox, Studio, Calendar, Agent, Insights, Activity and Settings
+  share one account context. Preserve existing deep links. Keep evaluation in
+  Agent testing. Show errors and remediation separately from empty results.
+- [ ] Guided setup offers personal, brand, support, community, research,
+  official and custom jobs. Verify identity and capabilities individually,
+  choose knowledge, language, voice, model and limits, set authority per job
+  and run examples without sending. Keep advanced settings and one subject editor.
+- [ ] Measure time to first draft against a five-minute target after connection.
+  Verify keyboard, mobile, both themes, English and Arabic including mixed text.
+
+### 3. Agent behavior
+
+- [ ] Route by intent and context. Escalate sensitive cases before drafting
+  with priority, owner, deadline, notification, notes and resolution history.
+  Group unanswered questions and suggest knowledge improvements.
+- [ ] Turn natural-language instructions into reviewable policy changes.
+  Preview source language, English, bilingual, formal Arabic, Kuwaiti, Saudi,
+  Emirati, Gulf and Egyptian voices. Evaluate sarcasm, negation and mixed script.
+- [ ] Select approved documents, libraries, workspace references, websites,
+  facts and releases. Track permissions, priority, version and freshness.
+  Recheck claims before execution and hold affected scheduled work on change.
+  Propose corrections and editorial preferences for human adoption only.
+
+### 4. Publishing
+
+- [ ] Verify media capabilities per account, preview uploads and alt text,
+  bind immutable attachments, handle expiry and recover interrupted uploads.
+- [ ] Split threads using weighted limits and optional Arabic numbering.
+  Review ordered content and resume safely. Support a timezone-aware calendar,
+  confirmed occasions and campaign plans with objectives, budget estimates,
+  revisions, partial recovery, cancellation and reports.
+
+### 5. Operations
+
+- [ ] Provide a daily briefing in Today and optional approved delivery to chat.
+  Measure editorial quality, response times, language corrections, source gaps,
+  usage, cost, reliability, holds and permitted X metrics with provenance.
+- [ ] Enforce bounded retention, deletion and Space isolation for permitted
+  audience history, feedback, derived records and backups. Exercise fault
+  injection with isolated X and model transports.
+
+### 6. Controlled autonomy
+
+- [ ] Compare configurations and replay cases in shadow. Separate tuning
+  and held-out conversations. Keep human attestation, 200 cases, 40 per
+  language, five per required category, 50 eligible predictions, 98% precision,
+  zero critical errors and 14-day expiry. Keep activation separate.
+- [ ] Record focused tests, affected browser tests, handoff and Linux checks,
+  PR checks, outstanding operator evidence and rollback instructions. No live
+  deployment, publishing, generated human labels or automatic activation.
+
+## Previous X Studio rollout
+
 **Status:** Core text Studio engineering delivered; see the
 [execution record](X_STUDIO_EXECUTION.md) for verified behavior and remaining
 engineering/rollout gates. Automatic replies remain unqualified without real
