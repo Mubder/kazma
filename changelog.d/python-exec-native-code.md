@@ -1,5 +1,0 @@
-## Python code run on this computer loads no unchecked native code (2026-12-15)
-
-**Security** · Code that `python_exec` runs on this computer can no longer use a package's native code to write into Kazma's own install.
-
-When `python_exec` runs code on this computer (no container), a guard inside the process refuses any change to Kazma's install as it happens. It sees what Python itself does, but not what a package's compiled code does: PyMuPDF, tokenizers and OpenCV could each write text of the code's choosing into Kazma's own files from that compiled code, past the guard, once a person approved the run or an approval window was open. The guard now loads compiled modules only from Python's own library and from the packages known to write files only through Python, each declared with why: numpy, pandas, Pillow, and matplotlib with its two helpers. Any other compiled module is refused with a message in English and Arabic, unless the process runs at Windows' Low integrity level, where Windows itself holds every write. Test runs keep every package, and code in a container is unchanged. The tool's description names the packages.

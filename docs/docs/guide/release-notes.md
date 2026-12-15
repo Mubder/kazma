@@ -6,6 +6,23 @@ description: Dated changes and links to the Kazma upgrade guides.
 
 > This page is published at [kazma.ai/docs/release-notes/](https://kazma.ai/docs/release-notes/) ([Arabic](https://kazma.ai/ar/docs/release-notes/)).
 
+## What's new (2026-12-15): 0.22.2
+
+| Area | Change |
+|---|---|
+| **Long tasks** | A request with several parts plans its steps and checks each one before it is closed. A task survives a restart, asks again about a send whose outcome is unknown, and waits for its approvals and child runs. `/long` and `/unrestricted` choose a task preset, and Stop ends the task's crawls, swarm runs and child runs. The task runtime is on by default. |
+| **New navigation** | A compact side menu with one width, compact chat and work pages, and phone controls that stay in place. Kazma's version shows beside its name, and every text uses Kazma's own fonts. |
+| **Memory map and tidy-up** | The Memory page draws your memory as a map. Kazma proposes a tidy-up of your memory, and nothing changes until you decide. |
+| **Memory** | Forgetting keys on each chat turn's own id and reaches every copy: turns with files, steered turns, turns still waiting to be saved, restores and the shared copy. Recall answers order, "which came first" and "how many days between"; reads Arabic plurals, prefixes and "and" as it reads English; and learns a fact said at the end of a long message. |
+| **Your name and role** | The account button shows the name you choose in My account and your role as a coloured badge (Admin, Operator, Viewer). |
+| **Spaces** | Each person has their own colour, interface language and "My Space". Members see only their own pages, chats, research and sign-in sessions. Kazma reads the Spaces setting before it serves a request, read-only starts included. A member who leaves a shared space is disconnected from every account they connected there, and an erased space leaves nothing behind. |
+| **Chat apps** | A send whose outcome is unknown is never sent twice. Replies waiting to go out survive a restart, and scheduled answers arrive whole. X mentions keep up with a burst, and an unmatched mention drafts a reply. |
+| **Chat** | A plain turn costs about 10,000 tokens, less than half of before. A reloaded chat no longer redraws replies that already ended, and a finished reply alerts each device once. |
+| **Documents** | Uploads are scanned through ClamAV's daemon in milliseconds, and a scanner that cannot run is said instead of every upload being refused. |
+| **Updates and restores** | An update keeps your local edits through a rollback. A PostgreSQL restore stops on its first error and checks it restores into the configured database. Unused dependencies, htmx among them, are gone. |
+| **Security** | A flood of failed sign-ins no longer locks everyone out. Python run on this computer loads no unchecked native code, and code a tool runs cannot change Kazma's own install. A tool that sends something out asks first, and MCP servers ask in a shared space. Package advisories are fixed. |
+| **Arabic** | Kazma has one Arabic name: كاظمه. |
+
 ## What's new (2026-12-13): 0.22.1
 
 | Area | Change |
