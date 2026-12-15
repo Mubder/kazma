@@ -130,20 +130,8 @@ class SnapshotSettings:
         return SettingsSnapshot(prefix, values, {})
 
     def get(self, key: str, default: Any = None) -> Any:
-        if key in self._flat:
-            return _resolve(self._flat[key], key)
-        prefix = key + "."
-        children = {k[len(prefix):]: v for k, v in self._flat.items() if k.startswith(prefix)}
-        if not children:
-            return default
-        nested: dict[str, Any] = {}
-        for sub, value in children.items():
-            node = nested
-            parts = sub.split(".")
-            for part in parts[:-1]:
-                node = node.setdefault(part, {}) if isinstance(node.get(part, {}), dict) else node
-            node[parts[-1]] = value
-        return _resolve(nested, key)
+        # Resolve each stored child's own pointers before assembling a parent.
+        return self.snapshot(key).get(key, default)
 
     def get_category(self, category: str) -> dict[str, Any]:
         value = self.get(category, {})

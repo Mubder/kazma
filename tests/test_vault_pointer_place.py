@@ -605,3 +605,27 @@ def test_deleted_password_leaves_the_vault(store, vault_env, monkeypatch):
         assert bool(vault_env.retrieve(name))
         people.delete_person(account, by=scope.OWNER_ACCOUNT_ID)
         assert not vault_env.retrieve(name)
+
+
+def test_merged_child_settings_keep_their_own_vault_names(store):
+    assert store.get("llm")["api_key"] == SECRET
+    with pytest.raises(ForeignVaultPointer):
+        store.set("llm", {"api_key": FOREIGN})
+    _plant(store, "llm", {"api_key": FOREIGN})
+    assert not _holds(store.get("llm"), SECRET)
+    assert store.get("llm.api_key") == SECRET
+
+
+def test_unlisted_install_name_is_refused_on_write_and_read(store):
+    from kazma_core.spaces import scope
+
+    with scope.as_if_enforced(), scope.bind_scope("space-b", "member"):
+        store.set("voice.livekit.api_secret", SECRET)
+        pointer = _raw(store, "voice.livekit.api_secret")
+        assert cs.is_vault_ref(pointer)
+        for key, value in (("tenant.space-b.voice.livekit.api_secret", pointer),
+                           ("tenant.space-b.voice", {"livekit": {"api_secret": pointer}})):
+            with pytest.raises(ForeignVaultPointer):
+                store.set(key, value)
+            _plant(store, key, value)
+            assert not _holds(store.get(key), SECRET)

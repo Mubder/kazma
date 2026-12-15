@@ -28,6 +28,18 @@ def test_chat_forget_refreshes_snapshot():
     assert "distinct chat value" not in settings_snapshot._snapshot_path().read_text(encoding="utf-8")
 
 
+def test_install_names_in_space_settings():
+    from kazma_core.config_store import _pointer_belongs_to, _pointer_made_here
+
+    name = "cfg:voice.livekit.api_secret"
+    path = "tenant.somewhere.voice.livekit.api_secret"
+    assert not _pointer_made_here(name, path)
+    assert not _pointer_belongs_to(name, path)
+    assert not _pointer_belongs_to(name, "tenant.somewhere.voice")
+    assert not _pointer_belongs_to("cfg:llm.api_key", "llm")
+    assert _pointer_belongs_to(name, "voice.livekit.api_secret")
+
+
 def test_removed_crawler_cannot_fetch(monkeypatch):
     from kazma_core.spaces import identity
     from kazma_core.stores.knowledge_ingest import _knowledge_off_now
