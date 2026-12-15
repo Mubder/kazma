@@ -43,11 +43,11 @@ __all__ = ["NOTE_TEXT", "card_fields", "card_language", "forget_card_fits", "for
 NOTE_TEXT: dict[str, dict[str, str]] = {
     "outside_fetch": {
         "en": "This address came from text Kazma read, not from you or a search result: {host}",
-        "ar": "هذا العنوان جاء من نص قرأه Kazma، لا منك ولا من نتيجة بحث: {host}",
+        "ar": "هذا العنوان جاء من نص قرأه كاظمه، لا منك ولا من نتيجة بحث: {host}",
     },
     "outside_memory": {
         "en": "Kazma's memory in this turn quotes a page, a file or a forwarded message you shared before, so every action asks you first.",
-        "ar": "ذاكرة Kazma في هذا الدور فيها اقتباس من صفحة أو ملف أو رسالة محوّلة شاركتها قبل، لذلك كل إجراء يستأذنك أولًا.",
+        "ar": "ذاكرة كاظمه في هذا الدور فيها اقتباس من صفحة أو ملف أو رسالة محوّلة شاركتها قبل، لذلك كل إجراء يستأذنك أولًا.",
     },
     "git_programs": {
         "en": "This repository sets programs git runs for this command: {items}",
@@ -90,7 +90,7 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
     "forget_kind_prefixed": {"en": "with a prefix", "ar": "مع سابقة"},
     "forget_kind_article": {"en": "with or without the article", "ar": "مع أل التعريف أو دونها"},
     "forget_kind_attached": {"en": "inside a handle or beside digits", "ar": "داخل معرّف أو بجانب أرقام"},
-    "forget_kind_id": {"en": "in a name or id Kazma keeps", "ar": "في اسم أو معرّف يحفظه Kazma"},
+    "forget_kind_id": {"en": "in a name or id Kazma keeps", "ar": "في اسم أو معرّف يحفظه كاظمه"},
     "forget_kind_other_alphabet": {"en": "the name in the other alphabet", "ar": "الاسم بالحروف الأخرى"},
     "forget_forms_more": {"en": "Forms not listed here: {more}.", "ar": "صيغ لم تُذكر هنا: {more}."},
     "forget_own_only": {
@@ -101,20 +101,20 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
     "forget_too_many": {
         "en": "Too many forms to show here: narrow the request, or answer this card in Kazma's web chat, "
               "which lists every form it forgets.",
-        "ar": "الصيغ أكثر مما تتسع له هذه البطاقة: ضيّق الطلب، أو أجب على البطاقة في محادثة Kazma على الويب، "
+        "ar": "الصيغ أكثر مما تتسع له هذه البطاقة: ضيّق الطلب، أو أجب على البطاقة في محادثة كاظمه على الويب، "
               "فهي تعرض كل صيغة تُنسى.",
     },
     "forget_turn_facts": {
         "en": "Each memory forgotten takes with it the facts its message taught.",
-        "ar": "كل ذكرى تُنسى تُنسى معها الحقائق التي تعلّمها Kazma من رسالتها.",
+        "ar": "كل ذكرى تُنسى تُنسى معها الحقائق التي تعلّمها كاظمه من رسالتها.",
     },
     "forget_examples_web": {
         "en": "Examples of each form are on this card in Kazma's web chat.",
-        "ar": "أمثلة كل صيغة في هذه البطاقة في محادثة Kazma على الويب.",
+        "ar": "أمثلة كل صيغة في هذه البطاقة في محادثة كاظمه على الويب.",
     },
     "forget_forms_choose": {
         "en": "To forget other forms, deny, and tell Kazma which forms to forget.",
-        "ar": "لنسيان صيغ أخرى، ارفض، وقل لـ Kazma أي الصيغ يُنسى.",
+        "ar": "لنسيان صيغ أخرى، ارفض، وقل لـ كاظمه أي الصيغ يُنسى.",
     },
 }
 
