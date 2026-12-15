@@ -43,7 +43,7 @@ _MAX_NO_PROGRESS = 3
 
 _YES_RE = re.compile(
     r"^(?:yes|y|yeah|yep|keep(?: it)?(?: read[ -]?only)?|read[ -]?only|stay read[ -]?only|"
-    r"نعم|أجل|اي|إي|ايه|خله|خليه|للقراءة فقط)[.!؟?]*$",
+    r"نعم|أجل|اجل|اي|إي|ايه|خله|خليه|للقراءة فقط|للقراءه فقط)[.!؟?]*$",
     re.IGNORECASE,
 )
 _NO_RE = re.compile(

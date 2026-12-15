@@ -289,6 +289,9 @@ async def test_no_plan_bounce_and_three_no_progress_stop(tmp_path, monkeypatch):
     ("no", "clear_read_only"),
     ("نعم", "keep_read_only"),
     ("لا", "clear_read_only"),
+    # Typed without the hamza, or with ه for ة: still a yes.
+    ("اجل", "keep_read_only"),
+    ("للقراءه فقط", "keep_read_only"),
     ("also include Q4", "steer"),
 ])
 async def test_read_only_conflict_question_and_answers(tmp_path, monkeypatch, lang_reply, expected_outcome):
