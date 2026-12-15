@@ -65,6 +65,10 @@ _WORD = {
     "en": {"blocked": "Blocked", "unfinished": "Not done"},
     "ar": {"blocked": "موقوف", "unfinished": "لم تُنجز"},
 }
+_EXTEND = {
+    "en": "Reply “continue” to resume at the open step and renew any exhausted task allowance.",
+    "ar": "أرسل «كمل» للمتابعة من الخطوة المفتوحة وتجديد أي حد استُنفد من ميزانية المهمة.",
+}
 _CONTINUE = {
     "en": "Reply with how you want to continue.",
     "ar": "للمتابعة، أرسل رسالة توضّح ما تريد استكماله.",
@@ -243,7 +247,7 @@ def test_the_plan_card_shows_each_step(harness: Harness, lang: str) -> None:
             done = page.locator(".message-assistant").last.inner_text()
             assert _TITLE[lang] in done
             assert _SECOND[lang] in done
-            assert _CONTINUE[lang] in done
+            assert _EXTEND[lang] in done
             assert page.locator(".task-plan-card").count() == 1
             # The model's answers, kept as narration beside the stop summary,
             # read as Markdown: they showed their asterisks (live 2026-12-15).

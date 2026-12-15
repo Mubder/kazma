@@ -184,6 +184,7 @@ class SupervisorState(TypedDict, total=False):
     """Completed tool results from the current (or last) iteration."""
 
     tool_results: dict[str, Any]
+    task_proofs: dict[str, Any]
     """Historical tool results keyed by tool_call_id (cumulative)."""
 
     # ── Compaction ──────────────────────────────────────────────────
@@ -267,6 +268,7 @@ class SupervisorState(TypedDict, total=False):
     """Iteration number at which the last Time Travel snapshot was captured."""
 
     created_at: str
+    scheduled_occurrence: str
     """ISO-8601 UTC timestamp of state creation."""
 
     # ── Circuit Breaker ─────────────────────────────────────────────
@@ -501,6 +503,7 @@ def initial_supervisor_state(
         tool_calls_pending=[],
         tool_calls_done=[],
         tool_results={},
+        task_proofs={},
         needs_compaction=False,
         last_model="",
         last_tokens=0,
@@ -518,6 +521,7 @@ def initial_supervisor_state(
         snapshot_id="",
         snapshot_iteration=-1,
         created_at=now,
+        scheduled_occurrence="",
         consecutive_tool_failures=0,
         test_fail_retries=0,
         circuit_breaker_tripped=False,

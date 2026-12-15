@@ -952,6 +952,12 @@ async def supervisor_node(
 
                         _led_store = _get_ledger_store()
                         _ledger = _led_store.active_for(_thread_id)
+                        if (_task_runtime_on and _ledger and _ledger.task_state == "stopped"
+                                and _ledger.task_id and _is_continue):
+                            from kazma_core.agent.task_check import resume_stopped_plan
+
+                            if not resume_stopped_plan(_led_store, _ledger, last_user_content):
+                                return _format_ledger_block(_ledger), True, False, 0
                         if _is_shift and _ledger is not None:
                             _ledger.supersede(by=(last_user_content or "")[:120])
                             _led_store.save(_ledger)
@@ -1848,8 +1854,10 @@ async def supervisor_node(
                     # wait and is steering. It was never read (the 3a-3f review).
                     from kazma_core.agent.task_parking import _apply_effect_uncertain_answer
 
-                    if _apply_effect_uncertain_answer(led, last_user_content) is not None:
-                        _get_ledger_store().save(led)
+                    if iteration == 0 and _apply_effect_uncertain_answer(led, last_user_content) is not None:
+                        if not _get_ledger_store().save(led):
+                            logger.warning("[tasks] receipt decision could not be saved")
+                            return _get_ledger_store().active_for(_steer_tid), []
                 not_an_answer = ""
                 if led.waiting_on and led.waiting_on.get("kind") == "answer" and led.waiting_on.get("ref") == "read_only":
                     from kazma_core.agent.task_check import apply_read_only_answer
@@ -1877,6 +1885,15 @@ async def supervisor_node(
                 from kazma_core.agent.turn_tasks import KEY as _TURN_TASKS, with_live
 
                 breaker_reset = {**breaker_reset, _TURN_TASKS: with_live(state, _active_task_ledger.task_id)}
+                wait = _active_task_ledger.waiting_on
+                if wait and wait.get("kind") == "effect_uncertain":
+                    from kazma_core.agent.task_parking import _format_effect_uncertain_question
+
+                    question = _format_effect_uncertain_question(
+                        _active_task_ledger, tool_name=wait.get("tool", ""), effect_id=wait.get("ref", ""),
+                    )
+                    return {**breaker_reset, "next_node": NodeName.RESPOND,
+                            "messages": messages + [{"role": "assistant", "content": question}]}
 
         # Soft steer: for non-task threads, drain the in-memory queue. Task
         # threads use the durable steer_inbox column drained above.

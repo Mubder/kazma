@@ -1375,6 +1375,7 @@ async def tool_worker_node(
                 from kazma_core.agent.tool_registry import _graph_hitl_gate_ctx, call_authority
                 from kazma_core.bounded_cancel import wait_for_bounded
 
+                proof: dict[str, str] = {}
                 # A task this call starts (a sub-agent, a swarm task, a
                 # scheduled task) carries what the turn had read
                 # (safety.outside_text_fetch.delegation_state).
@@ -1387,12 +1388,12 @@ async def tool_worker_node(
                     ):
                         if _tool_timeout and _tool_timeout > 0:
                             result = await wait_for_bounded(
-                                execute_effect(tool_executor, state, tc, _args),
+                                execute_effect(tool_executor, state, tc, _args, proof=proof),
                                 timeout=_tool_timeout,
                                 what=f"tool {tc['name']}",
                             )
                         else:
-                            result = await execute_effect(tool_executor, state, tc, _args)
+                            result = await execute_effect(tool_executor, state, tc, _args, proof=proof)
             except (EffectUncertain, asyncio.TimeoutError) as exc:
                 duration_ms = (time.monotonic() - start) * 1000
                 uncertain_effect = isinstance(exc, EffectUncertain)
@@ -1508,6 +1509,7 @@ async def tool_worker_node(
                 is_error=result.get("is_error", False),
                 duration_ms=duration_ms,
             )
+            final.update(proof)
             # Refused before anything ran (the registry says so): the loop
             # breaker counts it apart from tool failures (plan D1). Never
             # for a call whose effects are unknown.
@@ -1950,7 +1952,12 @@ async def tool_worker_node(
         # next step's fetches are judged by it (safety.outside_text_fetch). A
         # call that fetched an address read outside text whatever it returned.
         _args_by_call = {str(tc.get("id") or ""): tc.get("arguments") or {} for tc in pending}
+        from kazma_core.agent.task_check import call_target
+
         for _tr in results:
+            digest = call_target(_args_by_call.get(str(_tr.get("tool_call_id") or "")))
+            if digest:
+                _tr["target_digest"] = digest
             _seen.record(str(_tr.get("name") or ""), _tr.get("content"),
                          is_error=bool(_tr.get("is_error")),
                          args=_args_by_call.get(str(_tr.get("tool_call_id") or "")))
@@ -2156,8 +2163,18 @@ async def tool_worker_node(
             tr["iteration"] = _iter_now
             tr["completed_at"] = _ts_now
             cumulative[tr["tool_call_id"]] = tr
+        proofs = dict(state.get("task_proofs") or {})
         if len(cumulative) > 200:
-            cumulative = dict(list(cumulative.items())[-200:])
+            from kazma_core.agent.task_check import _is_successful_tool_result
+
+            # Keep only the facts the checker needs, never the output or arguments.
+            for cid in list(cumulative)[:-200]:
+                old = cumulative.pop(cid)
+                proofs.pop(cid, None)
+                if isinstance(old, dict) and _is_successful_tool_result(old) and old.get("iteration") is not None:
+                    proofs[cid] = {k: old[k] for k in (
+                        "name", "iteration", "completed_at", "target_digest", "effect_id"
+                    ) if k in old}
 
         def _is_task_plan_claim(tr_obj: Any) -> bool:
             if not isinstance(tr_obj, dict) or tr_obj.get("name") != "task_plan" or tr_obj.get("is_error"):
@@ -2174,6 +2191,7 @@ async def tool_worker_node(
             "tool_calls_pending": [],  # all consumed
             "tool_calls_done": list(results),
             "tool_results": cumulative,
+            "task_proofs": proofs,
             "consecutive_tool_failures": consecutive_failures,
             "circuit_breaker_tripped": breaker_tripped_now,
             "consecutive_refusals": breaker_state.consecutive_refusal_rounds,

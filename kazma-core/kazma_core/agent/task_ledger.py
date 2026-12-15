@@ -163,6 +163,8 @@ class LedgerStep:
     evidence: dict[str, Any] = field(default_factory=dict)
     blocked_reason: str = ""
     pending_claim: dict[str, Any] = field(default_factory=dict)
+    expected_tool: str = ""
+    target_digest: str = ""
 
     @property
     def title(self) -> str:
@@ -180,6 +182,10 @@ class LedgerStep:
             "blocked_reason": str(self.blocked_reason or ""),
             "result": self.result,
         }
+        if self.expected_tool:
+            out["expected_tool"] = self.expected_tool
+        if self.target_digest:
+            out["target_digest"] = self.target_digest
         if self.pending_claim:
             out["pending_claim"] = dict(self.pending_claim)
         return out
@@ -203,6 +209,8 @@ class LedgerStep:
             opened_at_iter=int(raw.get("opened_at_iter") or 0),
             evidence=dict(ev) if isinstance(ev, dict) else {},
             blocked_reason=str(raw.get("blocked_reason") or ""),
+            expected_tool=str(raw.get("expected_tool") or ""),
+            target_digest=str(raw.get("target_digest") or ""),
             pending_claim=dict(claim) if isinstance(claim, dict) else {},
         )
 
@@ -247,6 +255,7 @@ class TaskLedger:
     #: still has this ``stop_gen`` and was not stopped since.
     _read_stop_gen: int | None = field(default=None, repr=False, compare=False)
     _read_task_state: str = field(default="", repr=False, compare=False)
+    _read_task_id: str = field(default="", repr=False, compare=False)
 
     # ── mutation helpers (the ONLY sanctioned writers) ────────────────
 
@@ -362,12 +371,14 @@ class TaskLedger:
             return
         for entry in self.child_runs:
             if isinstance(entry, dict) and entry.get("kind") == k and entry.get("id") == cid:
+                if entry.get("state") != st or not entry.get("progress_at"):
+                    entry["progress_at"] = time.time()
                 entry["state"] = st
                 if stop_gen is not None:
                     entry["stop_gen"] = int(stop_gen)
                 self.touch()
                 return
-        item: dict[str, Any] = {"kind": k, "id": cid, "state": st}
+        item: dict[str, Any] = {"kind": k, "id": cid, "state": st, "progress_at": time.time()}
         if stop_gen is not None:
             item["stop_gen"] = int(stop_gen)
         self.child_runs.append(item)
@@ -484,6 +495,7 @@ class TaskLedger:
             outside=[str(x) for x in _loads_list(row.get("outside", "[]")) if str(x)],
             _read_stop_gen=int(row.get("stop_gen", 0) or 0),
             _read_task_state=str(row.get("task_state", "") or ""),
+            _read_task_id=str(row.get("task_id", "") or ""),
         )
 
 
@@ -627,6 +639,8 @@ def _moved_since_read(ledger: TaskLedger, stored: Any) -> bool:
     if str(stored[1] or "") == "forgotten":
         return True
     stored_state = str(stored[2] or "")
+    if ledger._read_task_state == "stopped" and ledger.task_id == ledger._read_task_id:
+        return stored_state != "stopped" or stored[1] != "active" or ledger.task_id != stored[3]
     return stored_state in ENDED_STATES and ledger._read_task_state != stored_state
 
 
@@ -758,6 +772,7 @@ class TaskLedgerStore:
         ledger.stop_gen = int(row["stop_gen"])
         ledger._read_stop_gen = ledger.stop_gen
         ledger._read_task_state = str(ledger.task_state or "")
+        ledger._read_task_id = ledger.task_id
         return True
 
     def scrub_thread(
@@ -841,7 +856,10 @@ class TaskLedgerStore:
                     entry = next((x for x in runs if x.get("kind") == k and x.get("id") == cid), None)
                     if entry is None:
                         return False
-                    entry["state"] = str(state or "").strip().lower()
+                    st = str(state or "").strip().lower()
+                    if entry.get("state") != st or not entry.get("progress_at"):
+                        entry["progress_at"] = time.time()
+                    entry["state"] = st
                     conn.execute(
                         "UPDATE task_ledgers SET child_runs = ?, updated_at = ? "
                         "WHERE thread_id = ? AND status = 'active' AND stop_gen = ?",
@@ -1135,7 +1153,7 @@ class TaskLedgerStore:
         *,
         states: tuple[str, ...] = ("running", "waiting"),
         tenant_id: str | None = None,
-        limit: int = 200,
+        limit: int | None = None,
     ) -> list[TaskLedger]:
         """List runtime task rows (``task_id != ''``) in the given *states*."""
         if not states:
@@ -1146,15 +1164,20 @@ class TaskLedgerStore:
         if tenant_id is not None:
             sql += " AND tenant_id = ?"
             params.append(tenant_id)
-        sql += " ORDER BY updated_at DESC LIMIT ?"
-        params.append(int(limit))
+        sql += " ORDER BY updated_at DESC, thread_id"
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(int(limit))
         with self._lock:
             conn = self._connect()
             try:
-                rows = conn.execute(sql, params).fetchall()
+                cursor = conn.execute(sql, params)
+                tasks = []
+                while page := cursor.fetchmany(200):
+                    tasks.extend(TaskLedger.from_row(row) for row in page)
+                return tasks
             finally:
                 conn.close()
-        return [TaskLedger.from_row(r) for r in rows]
 
     def find_by_child_run(self, kind: str, child_id: str, *, child_space: str = "") -> list[TaskLedger]:
         """Runtime ledgers whose ``child_runs`` has this exact *(kind, child_id)*.

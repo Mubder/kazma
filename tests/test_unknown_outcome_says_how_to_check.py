@@ -81,7 +81,9 @@ async def test_the_restart_question_says_how_to_check_the_cut_step(team, monkeyp
     monkeypatch.setattr(tr, "continue_turn", team["stub_continue"])
     tid = f"t-check-{tool}-{lang}"
     _restart._reems_task(team, tid, goal=GOALS[lang])
-    ej._EffectJournal(team["tmp"] / "tool_effects.db").begin(f"eff-{tid}", "h", tid, tool)
+    ej._EffectJournal(team["tmp"] / "tool_effects.db").begin(
+        f"eff-{tid}", "h", tid, tool, space=team["space"],
+    )
 
     assert await _restart._start([tid]) == 0
     [(target, question)] = team["sent"]

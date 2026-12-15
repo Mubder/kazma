@@ -109,6 +109,7 @@ KINDS: dict[str, KindSpec] = {spec.kind: spec for spec in (
         label="Chat task", label_ar="مهمة محادثة",
         source="task_ledgers.db (durable runtime task plans, step states, waits, and budget spend)",
         tables=("task_ledgers",),
+        stall_after_s=600.0,
         read_only=True,
         # The owner is the turn that drives the task (agent/task_liveness.py),
         # known at once in this process: no heartbeat to wait out. A task

@@ -84,7 +84,7 @@ def journal(monkeypatch):
         def __init__(self, path):
             pass
 
-        def inspect(self, thread_id, limit=200):
+        def inspect(self, thread_id, limit=200, *, unresolved=False):
             return rows.get(thread_id, [])
 
     monkeypatch.setattr("kazma_core.agent.effect_journal._EffectJournal", _Journal)
