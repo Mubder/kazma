@@ -28,6 +28,16 @@ def test_chat_forget_refreshes_snapshot():
     assert "distinct chat value" not in settings_snapshot._snapshot_path().read_text(encoding="utf-8")
 
 
+def test_removed_crawler_cannot_fetch(monkeypatch):
+    from kazma_core.spaces import identity
+    from kazma_core.stores.knowledge_ingest import _knowledge_off_now
+
+    monkeypatch.setattr(identity, "read_registry", lambda: {"accounts": {"person": {}}})
+    monkeypatch.setattr(identity, "left_here", lambda reg, space, person: space == "former")
+    with scope.as_if_enforced(), scope.bind_scope("former", "person"):
+        assert _knowledge_off_now("person")
+
+
 def test_member_dashboard_hides_global_breaker(monkeypatch):
     from kazma_ui import dashboard
 
@@ -40,3 +50,22 @@ def test_member_dashboard_hides_global_breaker(monkeypatch):
         body = json.loads(dashboard.dashboard_status(SimpleNamespace()).body)
     assert body["cost"]["current"] == 3
     assert "seconds_since_user" not in body["circuit_breaker"]
+
+
+async def test_departure_only_stops_the_members_own_crawls(monkeypatch):
+    from kazma_core.spaces import departure_ends
+    from kazma_core.web_acquire import crawl_jobs
+
+    own = {"space": "team", "asker": "a", "status": "running"}
+    rows = {"mine": own, "other": dict(own, asker="b"), "away": dict(own, space="away"),
+            "research": dict(own, kind="research_pipeline")}
+    stopped = []
+
+    async def stop(key):
+        stopped.append(key)
+        return True
+
+    monkeypatch.setattr(crawl_jobs, "_read", lambda: (None, rows))
+    monkeypatch.setattr(crawl_jobs, "stop", stop)
+    assert await departure_ends._crawls("a", "team") == 1
+    assert stopped == ["mine"]

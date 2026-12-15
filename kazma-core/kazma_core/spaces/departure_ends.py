@@ -83,7 +83,7 @@ async def _end_their_work(account: str, space: str) -> dict[str, int]:
     # Bound to the space the work is in: the stores keep each thread to it.
     with bind_scope(space, account):
         for part, end in (("cards", _cards), ("chats", _chats), ("tasks", _tasks), ("swarm", _swarm),
-                          ("research", _research)):
+                          ("research", _research), ("crawls", _crawls)):
             ended[part] = await _part(part, account, space, end)
     if any(ended.values()):
         logger.info("[spaces] %s may no longer act in %s: ended %s", account, space,
@@ -171,6 +171,18 @@ async def _swarm(account: str, space: str) -> int:
 def _asker_of(task: Any) -> str:
     meta = getattr(task, "metadata", None) or {}
     return str(meta.get("asker") or "") if isinstance(meta, dict) else ""
+
+
+async def _crawls(account: str, space: str) -> int:
+    from kazma_core.web_acquire import crawl_jobs
+
+    stopped = 0
+    for job in await asyncio.to_thread(crawl_jobs.running_for, space, account):
+        if await crawl_jobs.stop(job):
+            stopped += 1
+        else:
+            logger.warning("[spaces] a departing member's crawl did not stop")
+    return stopped
 
 
 async def _research(account: str, space: str) -> int:
