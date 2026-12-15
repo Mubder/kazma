@@ -19,13 +19,22 @@ logger = logging.getLogger(__name__)
 def _editorial(conn: sqlite3.Connection, tenant: str, since: float, at: float) -> dict[str, Any]:
     """Count human decisions separately from the most recent draft of each visible interaction."""
     reviews = conn.execute(
-        """SELECT COUNT(*) FILTER (WHERE h.event = 'approved') AS approved,
+        """WITH h AS (
+              SELECT tenant_id, summon_id, event, created_at,
+                     CASE WHEN event='denied' AND json_valid(record_json)
+                          THEN json_extract(record_json, '$.review_issue') END AS issue
+                FROM x_reply_history WHERE tenant_id = ? AND created_at BETWEEN ? AND ?
+           )
+           SELECT COUNT(*) FILTER (WHERE h.event = 'approved') AS approved,
                   COUNT(*) FILTER (WHERE h.event = 'denied') AS denied,
+                  COUNT(*) FILTER (WHERE h.issue = 'language') AS language,
+                  COUNT(*) FILTER (WHERE h.issue = 'tone') AS tone,
+                  COUNT(*) FILTER (WHERE h.issue = 'facts') AS facts,
                   COUNT(*) FILTER (WHERE h.event = 'retry_requested') AS retried,
                   COUNT(*) FILTER (WHERE h.event = 'resolved') AS resolved
-             FROM x_reply_history AS h JOIN x_replies AS r
+             FROM h JOIN x_replies AS r
                ON r.tenant_id = h.tenant_id AND r.summon_id = h.summon_id
-            WHERE h.tenant_id = ? AND h.created_at BETWEEN ? AND ? AND r.archived_at IS NULL""",
+            WHERE r.archived_at IS NULL""",
         (tenant, since, at),
     ).fetchone()
     drafts = conn.execute(

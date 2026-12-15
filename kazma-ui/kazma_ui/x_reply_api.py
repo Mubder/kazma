@@ -29,6 +29,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from kazma_core.errors import validation_error
 from kazma_core.x_api.ownership import x_config_key, x_tenant_id
+from kazma_core.x_api.reply_store import ReviewIssue
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 logger = logging.getLogger(__name__)
@@ -138,6 +139,10 @@ class _SubjectsBody(BaseModel):
 class SummonIdBody(BaseModel):
     summon_id: str = Field(default="")
     approval_token: str = Field(default="", max_length=64)
+
+
+class DenyBody(SummonIdBody):
+    issue: ReviewIssue = ""
 
 
 class PreviewBody(BaseModel):
@@ -464,6 +469,7 @@ def x_reply_history(summon_id: str) -> JSONResponse:
 
         history = get_reply_store().history(summon_id, limit=200)
         return JSONResponse({"ok": True, "rows": [{**entry, "actor": entry["record"].get("decision_actor", ""),
+                                                   "issue": entry["record"].get("review_issue", ""),
                                                    "record": ReplyRecord(entry["record"]).to_dict()} for entry in history]})
     except Exception as exc:  # noqa: BLE001
         return _safe_error(exc)
@@ -936,7 +942,7 @@ async def x_reply_delete(body: SummonIdBody) -> JSONResponse:
 
 
 @protected_router.post("/deny", dependencies=[Depends(_csrf)])
-async def x_reply_deny(body: SummonIdBody, request: Request) -> JSONResponse:
+async def x_reply_deny(body: DenyBody, request: Request) -> JSONResponse:
     sid = (body.summon_id or "").strip()
     if not sid:
         return JSONResponse({"ok": False, "error": "summon_id required"}, status_code=400)
@@ -945,7 +951,8 @@ async def x_reply_deny(body: SummonIdBody, request: Request) -> JSONResponse:
         from kazma_core.x_api.reply import deny_summon
 
         with tenant_scope(await asyncio.to_thread(x_tenant_id)):
-            result = await deny_summon(sid, approval_token=body.approval_token, actor=await asyncio.to_thread(_actor, request))
+            result = await deny_summon(sid, approval_token=body.approval_token,
+                                       actor=await asyncio.to_thread(_actor, request), issue=body.issue)
         status = 200 if result.ok or result.action == "skipped" else 400
         return JSONResponse(_summon_payload(result), status_code=status)
     except Exception as exc:  # noqa: BLE001

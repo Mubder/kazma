@@ -36,6 +36,7 @@ from kazma_core.x_api import model_selection as _models
 from kazma_core.x_api import stance as _stance
 from kazma_core.x_api.context import ContextSnapshot
 from kazma_core.x_api.model_selection import x_chat, x_model_call, x_model_turn
+from kazma_core.x_api.reply_store import ReviewIssue
 from kazma_core.x_api.stance import (
     MODE_AUTO,
     MODE_DRAFT,
@@ -1666,11 +1667,12 @@ async def forget_summon(summon_id: str, *, approval_token: str = "", allow_remot
     )
 
 
-async def deny_summon(summon_id: str, *, approval_token: str = "", actor: str = "operator") -> SummonResult:
+async def deny_summon(summon_id: str, *, approval_token: str = "", actor: str = "operator",
+                      issue: ReviewIssue = "") -> SummonResult:
     """Park a held draft. Nothing posts."""
     from kazma_core.x_api.reply_store import STATUS_AWAITING, get_reply_store
 
-    store = get_reply_store()
+    store = await asyncio.to_thread(get_reply_store)
     rec = await asyncio.to_thread(store.get, summon_id)
     if rec is None:
         return SummonResult(False, "failed", reason="unknown summon id",
@@ -1683,7 +1685,8 @@ async def deny_summon(summon_id: str, *, approval_token: str = "", actor: str = 
         )
     if not approval_token or approval_token != rec.approval_token:
         return SummonResult(False, "failed", reason="Draft revision changed. Open the current draft before denying it.", summon_id=summon_id)
-    if not await asyncio.to_thread(store.deny_awaiting, summon_id, expected_updated_at=rec.updated_at, expected_revision=rec.revision, actor=actor):
+    if not await asyncio.to_thread(store.deny_awaiting, summon_id, expected_updated_at=rec.updated_at,
+                                   expected_revision=rec.revision, actor=actor, issue=issue):
         return SummonResult(False, "skipped", reason="approval already claimed or changed", summon_id=summon_id)
     return SummonResult(
         True, "skipped", reason="operator denied",

@@ -26,12 +26,14 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, get_args
 
 from kazma_core.config_store import apply_sqlite_pragmas
 from kazma_core.x_api.ownership import x_tenant_id
 
 logger = logging.getLogger(__name__)
+
+ReviewIssue = Literal["", "language", "tone", "facts"]
 
 __all__ = [
     "ReplyRecord",
@@ -463,11 +465,15 @@ class XReplyStore:
                      decision_json=json.dumps(decision or {}, ensure_ascii=False), reason=reason)
 
     @staticmethod
-    def _snapshot(conn: sqlite3.Connection, row: sqlite3.Row, event: str, actor: str) -> None:
+    def _snapshot(conn: sqlite3.Connection, row: sqlite3.Row, event: str, actor: str,
+                  *, issue: ReviewIssue = "") -> None:
+        record = {**dict(row), "decision_actor": str(actor)[:200]}
+        if issue:
+            record["review_issue"] = issue
         conn.execute(
             "INSERT INTO x_reply_history (tenant_id, summon_id, attempt_no, event, record_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
             (row["tenant_id"], row["summon_id"], row["attempt_no"], event,
-             json.dumps({**dict(row), "decision_actor": str(actor)[:200]}, ensure_ascii=False), time.time()),
+             json.dumps(record, ensure_ascii=False), time.time()),
         )
 
     def claim_approval(self, summon_id: str, *, expected_updated_at: float, expected_revision: int, actor: str = "operator") -> bool:
@@ -538,8 +544,11 @@ class XReplyStore:
                           "Resolved by operator" if resolve else "Assigned for human review", tenant, summon_id))
             return True
 
-    def deny_awaiting(self, summon_id: str, *, expected_updated_at: float, expected_revision: int, actor: str = "operator") -> bool:
+    def deny_awaiting(self, summon_id: str, *, expected_updated_at: float, expected_revision: int,
+                      actor: str = "operator", issue: ReviewIssue = "") -> bool:
         """Deny only an approval that no sender has claimed."""
+        if issue not in get_args(ReviewIssue):
+            raise ValueError("Unknown draft review category.")
         with self._lock:
             conn = self._connect()
             try:
@@ -554,7 +563,7 @@ class XReplyStore:
                     (STATUS_SKIPPED, "operator denied", time.time(), str(summon_id), x_tenant_id(), STATUS_AWAITING, expected_updated_at, expected_revision),
                 )
                 if cur.rowcount == 1:
-                    self._snapshot(conn, before, "denied", actor)
+                    self._snapshot(conn, before, "denied", actor, issue=issue)
                 conn.commit()
                 return cur.rowcount == 1
             finally:

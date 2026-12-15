@@ -267,6 +267,11 @@ const deferred = () => {
   assert.strictEqual(removals[1].confirmText, "x_studio.delete_archive");
   assert.ok(removals[1].message.includes("99333"));
   assert.strictEqual(results[1], "success");
+  let denial;
+  page._mutating = async (_, url, body) => { denial = body; return response({ok:true}); };
+  await page.convAction("deny", {...row, issue:"tone"});
+  assert.ok(removals[2].message.includes("x_studio.issue_tone"));
+  assert.strictEqual(denial.issue, "tone");
 
   page = xStudioPage();
   const cancelConfirm = deferred();

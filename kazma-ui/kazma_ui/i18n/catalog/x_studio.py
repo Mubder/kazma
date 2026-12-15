@@ -3,6 +3,15 @@
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "x_studio.issues": {"en": "Why reviewers declined drafts", "ar": "أسباب رفض المسودات"},
+    "x_studio.issue_optional": {"en": "Decline reason (optional)", "ar": "سبب الرفض (اختياري)"},
+    "x_studio.issue_hint": {"en": "Only reasons selected when declining count here. Review settings yourself before adopting a change.", "ar": "تشمل الأعداد الأسباب التي اختارها المراجع عند الرفض فقط. راجع الإعدادات بنفسك قبل اعتماد أي تغيير."},
+    "x_studio.issue_language": {"en": "Language or dialect", "ar": "اللغة أو اللهجة"},
+    "x_studio.issue_tone": {"en": "Tone", "ar": "النبرة"},
+    "x_studio.issue_facts": {"en": "Factual issue", "ar": "مشكلة في المعلومات"},
+    "x_studio.issue_review_language": {"en": "Check language settings", "ar": "راجع إعدادات اللغة"},
+    "x_studio.issue_review_tone": {"en": "Review voice", "ar": "راجع الأسلوب"},
+    "x_studio.issue_review_facts": {"en": "Check sources", "ar": "راجع المصادر"},
     "x_studio.archive": {"en": "Archive", "ar": "أرشفة"},
     "x_studio.archived": {"en": "Archived locally.", "ar": "أُرشفت المحادثة محليًا."},
     "x_studio.delete_archive": {"en": "Delete on X and archive", "ar": "حذف في إكس وأرشفة"},

@@ -575,6 +575,17 @@
             <bdi dir="ltr" x-text="briefing.editorial.known_cost_usd == null ? t('x_studio.health_absent') : '$' + briefing.editorial.known_cost_usd.toFixed(6)"></bdi>
           </p>
           <p class="xs-meta">{{ t('x_studio.insight_cost_note') }}</p>
+          <h3>{{ t('x_studio.issues') }}</h3>
+          <p class="xs-meta">{{ t('x_studio.issue_hint') }}</p>
+          <div class="xs-totals">
+            {% for issue in ['language', 'tone', 'facts'] %}
+            <div class="card-nested">
+              <span class="xs-meta">{{ t('x_studio.issue_' + issue) }}</span>
+              <strong x-text="briefing.editorial.{{ issue }} ?? t('x_studio.health_absent')"></strong>
+              <a class="btn btn-secondary btn-sm" x-show="briefing.editorial.{{ issue }} > 0" href="/settings?tab=x&amp;setup={{ 'sources' if issue == 'facts' else 'voice' }}">{{ t('x_studio.issue_review_' + issue) }}</a>
+            </div>
+            {% endfor %}
+          </div>
         </div>
       </template>
     </div>
@@ -824,8 +835,15 @@
             <button class="btn btn-secondary btn-sm" @click="loadHistory(c)" :aria-expanded="!!c.historyOpen">{{ t('x_studio.history') }}</button>
             <button class="btn btn-primary btn-sm"
                     x-show="c.can_approve" x-cloak
-                    :disabled="convBusy === c.summon_id"
+                    :disabled="convBusy === c.summon_id || !!c.issue"
                     @click="convAction('approve', c)">{{ t('common.approve') }}</button>
+            <select class="form-select" style="width:auto;max-width:100%" x-show="!c.escalation && c.status === 'awaiting_approval'" x-cloak
+                    x-model="c.issue" :disabled="convBusy === c.summon_id" aria-label="{{ t('x_studio.issue_optional') }}">
+              <option value="">{{ t('x_studio.issue_optional') }}</option>
+              {% for issue in ['language', 'tone', 'facts'] %}
+              <option value="{{ issue }}">{{ t('x_studio.issue_' + issue) }}</option>
+              {% endfor %}
+            </select>
             <button class="btn btn-danger btn-sm"
                     x-show="!c.escalation && c.status === 'awaiting_approval'" x-cloak
                     :disabled="convBusy === c.summon_id"
@@ -848,6 +866,7 @@
               <span class="who" x-text="t('x_studio.attempt').replace('{number}', entry.attempt_no)"></span>
               <div class="what" :dir="textDir(entry.record.draft)">
                 <p translate="no" x-text="entry.record.draft || entry.record.reason"></p>
+                <span class="badge badge-neutral" x-show="entry.issue" x-text="entry.issue ? t('x_studio.issue_' + entry.issue) : ''"></span>
                 <span class="xs-meta" x-text="entry.event + ' · ' + (entry.actor || '') + ' · ' + entry.record.status + ' · ' + convWhen(entry.created_at)"></span>
                 <template x-for="check in (entry.record.decision.checks || [])" :key="check.check">
                   <span class="badge badge-neutral xs-pill" :title="check.reason" x-text="check.check + ': ' + check.verdict"></span>

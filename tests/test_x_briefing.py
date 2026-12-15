@@ -69,6 +69,39 @@ def test_editorial_numbers_use_visible_decisions_and_preserve_unknown_costs(tmp_
         assert not briefing()["editorial"]["approved"] and not briefing()["editorial"]["calls"]
 
 
+def test_only_an_explicit_draft_decline_counts_as_editorial_feedback(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_core.x_api import publication_store, reply_store
+    from kazma_ui.x_reply_api import protected_router, router
+
+    store = reply_store.XReplyStore(tmp_path / "replies.db")
+    pubs = publication_store._PublicationStore(tmp_path / "publications.db")
+    monkeypatch.setattr(reply_store, "get_reply_store", lambda: store)
+    monkeypatch.setattr(publication_store, "get_publication_store", lambda: pubs)
+    app = FastAPI()
+    app.include_router(router)
+    app.include_router(protected_router)
+    headers = {"X-Requested-With": "XMLHttpRequest"}
+    with tenant_scope("default"), TestClient(app) as client:
+        assert store.claim(summon_id="456", parent_id="123", target_handle="author", summoner="tester")
+        store.mark_awaiting("456", draft="صباح الخير", subject_id="topic", decision={"review_issue": "facts"})
+        body = {"summon_id": "456", "approval_token": store.get("456").approval_token}
+        url = "/api/x/reply/deny"
+        assert client.post(url, json={**body, "issue": "free text"}, headers=headers).status_code == 422
+        assert not briefing()["editorial"]["facts"]
+        assert client.post(url, json={**body, "issue": "language"}, headers=headers).json()["ok"]
+        assert not client.post(url, json={**body, "issue": "tone"}, headers=headers).json()["ok"]
+        assert client.get("/api/x/reply/history/456").json()["rows"][0]["issue"] == "language"
+        report = briefing()["editorial"]
+        assert report["language"] == report["denied"] == 1
+        assert report["facts"] == report["tone"] == 0
+        with tenant_scope("other"):
+            assert not briefing()["editorial"]["language"]
+        assert store.forget("456")
+        assert not briefing()["editorial"]["language"]
+
+
 @pytest.mark.parametrize("changed", ["none", "account", "revoked", "late", "unconfirmed"])
 async def test_chat_briefing_needs_owner_opt_in_and_cannot_repeat_after_loss(tmp_path, monkeypatch, changed):
     from datetime import datetime, timezone

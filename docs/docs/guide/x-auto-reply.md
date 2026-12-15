@@ -114,6 +114,15 @@ local record, including the protection against a second reply. **Delete on X
 and archive** requires confirmed deletion of the posted reply first. Neither
 action erases backups. Unresolved cases and uncertain sends stay visible.
 
+When declining a draft you can mark a language or dialect, tone or factual
+issue. **Insights** counts these explicit decisions over the last 24 hours and
+links to the appropriate editor. Feedback never updates a subject or trains a
+model. Archived conversations drop out of the visible totals.
+
+عند رفض المسودة يمكنك اختيار مشكلة في اللغة أو اللهجة أو النبرة أو المعلومات.
+تعرض **المؤشرات** قرارات المراجعين خلال آخر ٢٤ ساعة وتربطها بالإعدادات المناسبة.
+لا تُعدّل الملاحظات المواضيع ولا تُدرّب نموذجًا. تُستبعد المحادثات المؤرشفة.
+
 تُخفي **الأرشفة** المحادثة وسجلها من الوارد مع حفظ السجل المحلي لمنع تكرار
 الرد. يتطلب **حذف في إكس وأرشفة** تأكيد حذف الرد المنشور أولًا. لا يمسح أي
 من الإجراءين النسخ الاحتياطية. تبقى الحالات المفتوحة ونتائج الإرسال المجهولة ظاهرة.
