@@ -34,7 +34,7 @@ def pipeline_fingerprint(cfg: ReplyConfig) -> str:
         provider["credential_revision"] = hashlib.sha256(key.encode()).hexdigest()
     xcfg = get_x_config()
     modules = ("reply", "stance", "routing", "subject_policy", "verification", "context", "model_selection",
-               "qualification", "ai_budget", "approval", "account_binding", "evidence", "text_length",
+               "qualification", "jobs", "ai_budget", "approval", "account_binding", "evidence", "text_length",
                "policy", "thread_policy", "ownership", "publication_service", "shadow", "reply_style",
                "acceptance", "governance", "consent", "mentions_fire", "escalation", "datasets")
     code = {name: hashlib.sha256(Path(__file__).with_name(name + ".py").read_bytes().replace(b"\r\n", b"\n")).hexdigest() for name in modules}
@@ -165,6 +165,7 @@ def evaluate_report(report: Any, fingerprint: str, *, now: float | None = None) 
 HOLD_TEXT: dict[str, str] = {
     "permission_missing": "Confirm written X approval and the opt-out disclosure in Publishing controls.",
     "publishing_paused": "Publishing controls are holding automatic replies.",
+    "job_draft": "This job allows drafts only. Review the active job for this account.",
     "stance_check_off": "Unattended posting requires mandatory verification. Enable stance checking and complete release evaluation.",
     "evaluation_missing": "Unattended posting needs a current human-reviewed bilingual evaluation. Draft held for approval.",
     "evaluation_stale": "The X release evaluation is invalid or stale. Draft held for revalidation and approval.",
@@ -198,6 +199,8 @@ def qualification_hold_code(cfg: ReplyConfig) -> str:
     from kazma_core.config_store import get_config_store
     from kazma_core.x_api.ownership import x_config_key
 
+    if cfg.job_limit != "qualified":
+        return "job_draft"
     if not cfg.stance_check:
         return "stance_check_off"
     report = get_config_store().get(x_config_key("connectors.x.reply.qualification"))
@@ -231,7 +234,11 @@ def qualification_status() -> dict[str, Any]:
     from kazma_core.x_api.ownership import x_config_key
     from kazma_core.x_api.stance import get_reply_config
 
-    fingerprint = pipeline_fingerprint(get_reply_config())
+    cfg = get_reply_config()
+    fingerprint = pipeline_fingerprint(cfg)
+    if cfg.job_limit != "qualified":
+        return {"qualified": False, "reason": HOLD_TEXT["job_draft"], "fingerprint": fingerprint,
+                "categories": list(REQUIRED_CATEGORIES), "minimum_cases": 200}
     report = get_config_store().get(x_config_key("connectors.x.reply.qualification"))
     try:
         metrics = evaluate_report(report, fingerprint)

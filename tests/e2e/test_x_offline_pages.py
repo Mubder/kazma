@@ -91,6 +91,59 @@ def _open(browser, language, width, settings, errors):
     return page
 
 
+def test_job_switch_preserves_limits_and_cannot_activate_auto_on_save():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, True, errors)
+            page.evaluate("""async () => {
+                const original = window.fetch;
+                window.vm = Alpine.$data(document.querySelector('#settings-root'));
+                window.review = [];
+                window.kazmaConfirm = async opts => { review.push(opts.message); return review.length > 1; };
+                const limits = Object.fromEntries(['personal','brand','support','community','research','official','custom']
+                    .map(job => [job,'draft']));
+                let jobs = {account:'123',active:'',limits};
+                window.fetch = async (url, opts) => {
+                    if (url !== '/api/x/reply') return original(url,opts);
+                    if (opts?.body) {
+                        const body = JSON.parse(opts.body);
+                        writes.push(body);
+                        jobs = body.job_review;
+                    }
+                    return {ok:true,json:async () => ({ok:true,subjects:[],settings_revision:3+writes.length,
+                        mode:'draft',jobs,editorial:{account:'123',notes:[]}})};
+                };
+                vm.xSetupStep = '';
+                await vm.loadXReply();
+            }""")
+            active, limit = page.locator("#xr-active-job"), page.locator("#xr-job-limit")
+            active.select_option("support")
+            limit.select_option("qualified")
+            active.select_option("brand")
+            assert limit.input_value() == "draft"
+            active.select_option("support")
+            assert limit.input_value() == "qualified"
+            assert page.locator('#xr-mode option[value="auto"]').is_disabled()
+            save = page.locator('button[\\@click="saveXReply()"]')
+            save.click()
+            page.wait_for_function("review.length === 1 && !vm.xReplySaving")
+            assert not page.evaluate("writes")
+            save.click()
+            page.wait_for_function("writes.length === 1 && !vm.xReplySaving")
+            body = page.evaluate("writes[0]")
+            assert body["mode"] == "draft" and body["job_review"]["active"] == "support"
+            assert body["job_review"]["limits"]["support"] == "qualified"
+            assert body["job_review"]["limits"]["brand"] == "draft"
+            page.evaluate("vm.loadXReply()")
+            assert active.input_value() == "support" and limit.input_value() == "qualified"
+            assert not page.evaluate("vm.xReplyHasChanges()")
+            assert not errors
+            page.context.close()
+
+
 def test_notes_require_an_unchanged_review_before_save():
     with sync_playwright() as playwright, playwright.chromium.launch(
         headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]

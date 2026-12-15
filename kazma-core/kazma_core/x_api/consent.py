@@ -115,6 +115,8 @@ def dispatch_hold(record: Any, *, automatic: bool) -> str:
         return held
     cfg = get_reply_config()
     shadow = shadow_transport_blocked()
+    if cfg.job_limit != "qualified":
+        return REASONS["job_draft"]
     if _killed() or cfg.config_errors or (not shadow and (not cfg.enabled or cfg.mode != MODE_AUTO)):
         return REASONS["disabled"]
     if not isinstance(ids, list) or not ids or any(

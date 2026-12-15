@@ -217,6 +217,8 @@ _WORDS = {
                   "تعذّر التحقق من أذونات الرد في إكس."),
     "disabled": ("Automatic replies are disabled.",
                   "الردود التلقائية معطلة."),
+    "job_draft": ("This job allows drafts only. Review the active job for this account.",
+                  "تسمح هذه المهمة بالمسودات فقط. راجع المهمة النشطة لهذا الحساب."),
     "subject": ("Every matched subject must permit automatic replies.",
                   "يجب أن يسمح كل موضوع مطابق بالردود التلقائية."),
     "verification": ("Every required verification must pass before an automatic reply.",

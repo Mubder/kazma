@@ -36,6 +36,15 @@ def base_key(key: str) -> str:
     return key
 
 
+def _x_jobs(value: Any) -> dict[str, Any]:
+    from kazma_core.x_api.jobs import Jobs
+
+    try:
+        return Jobs.model_validate(value).model_dump()
+    except ValueError:
+        raise SettingRejected("Invalid X job authority.") from None
+
+
 def _x_editorial(value: Any) -> dict[str, Any]:
     from kazma_core.x_api.editorial import Register
 
@@ -651,6 +660,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     from kazma_core.docker_cli import ENGINE_KEY
     from kazma_core.x_api.capabilities import CAPABILITIES_KEY
     from kazma_core.x_api.editorial import EDITORIAL_KEY
+    from kazma_core.x_api.jobs import JOBS_KEY
     from kazma_core.x_api.filtered_stream import FILTERED_STREAM_KEY
     from kazma_core.x_api.governance import CONTROL_KEY
     from kazma_core.documents.config import OCR_ENGINE_KEY
@@ -679,6 +689,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         CAPABILITIES_KEY: (_x_capabilities, "connectors"),
         CONTROL_KEY: (_x_governance, "connectors"),
         EDITORIAL_KEY: (_x_editorial, "connectors"),
+        JOBS_KEY: (_x_jobs, "connectors"),
         FILTERED_STREAM_KEY: (_filtered_stream_off, "connectors"),
         API_KEY_ENV_KEY: (_embedding_key_env, "embedding"),
         OCR_ENGINE_KEY: (_ocr_engine, "documents"),

@@ -8,6 +8,16 @@ One slice of the translation catalog, extracted from the former
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "settings.xt.job_active": {"en": "Active reply job", "ar": "مهمة الردّ النشطة"},
+    "settings.xt.job_legacy": {"en": "Use existing subject settings", "ar": "استخدام إعدادات المواضيع الحالية"},
+    "settings.xt.job_limit": {"en": "Maximum reply permission", "ar": "الحد الأقصى لصلاحية الردّ"},
+    "settings.xt.job_limit_draft": {"en": "Drafts only", "ar": "مسودات فقط"},
+    "settings.xt.job_limit_qualified": {"en": "Allow qualified automatic replies", "ar": "السماح بالردود التلقائية المؤهّلة"},
+    "settings.xt.job_review": {"en": "Review job permissions", "ar": "مراجعة صلاحيات المهام"},
+    "settings.xt.job_help": {"en": "Each job remembers its own limit. Only the active job applies. Automatic replies still require a separate activation, approved subjects, X permission and a current evaluation.", "ar": "لكل مهمة حدّ محفوظ، ولا يسري إلا حدّ المهمة النشطة. تظل الردود التلقائية بحاجة إلى تفعيل مستقل ومواضيع معتمدة وإذن إكس وتقييم سارٍ."},
+    "settings.xt.job_reload": {"en": "Verify the connected account and reload settings to review job permissions.", "ar": "تحقّق من الحساب المتصل وأعد تحميل الإعدادات لمراجعة صلاحيات المهام."},
+    "settings.xt.job_separate": {"en": "Save job changes in draft or off mode first. Review the new evaluation before enabling automatic replies.", "ar": "احفظ تغييرات المهمة أولًا في وضع المسودات أو الإيقاف. راجع التقييم الجديد قبل تفعيل الردود التلقائية."},
+    "settings.xt.hold.job_draft": {"en": "This job allows drafts only. Review the active job for this account.", "ar": "تسمح هذه المهمة بالمسودات فقط. راجع المهمة النشطة لهذا الحساب."},
     "settings.xt.subjects_saved": {"en": "Subjects saved. Other changes remain in the editor.", "ar": "حُفظت المواضيع. بقيت التغييرات الأخرى في المحرّر."},
     "settings.xt.voice_request": {"en": "Describe the change", "ar": "صِف التغيير"},
     "settings.xt.voice_examples": {"en": "Try “Reply in Kuwaiti Arabic, keep it short” or “Reply in Arabic and English, keep it formal”. Separate requests with commas.", "ar": "جرّب «رد بالكويتي، اختصر» أو «رد بالعربية والإنجليزية، خلك رسمي». افصل الطلبات بفواصل."},

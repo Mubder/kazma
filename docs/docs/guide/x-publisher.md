@@ -70,6 +70,22 @@ Test proves the authenticated account's identity. It does not prove write,
 mentions-read, media-upload or analytics access; confirm those capabilities in
 the developer console. Endpoint denials remain typed rejected outcomes.
 
+Under **Settings → X → Limits**, select the active reply job. Each job
+remembers its own maximum permission for this verified account. Start with
+**Drafts only**. To consider automatic replies, review and save the job in
+draft or off mode, evaluate the saved configuration, then activate separately.
+All subject, consent, account permission and release checks still apply.
+Switching a job invalidates the previous evaluation. Existing installations
+use their previous controls until a job is saved. If the account changes
+after setup, automation stays held until the job is reviewed again.
+
+من **الإعدادات ← إكس ← الحدود** حدّد مهمة الردّ النشطة. يحفظ كل خيار
+الحدّ الأقصى لصلاحيته للحساب الموثّق. ابدأ بالمسودات فقط. للرد التلقائي
+راجع المهمة واحفظها في وضع المسودات أو الإيقاف، ثم قيّم الإعدادات المحفوظة
+وفعّل الردّ بشكل مستقل. تبقى شروط الموضوع وموافقة المتلقّي وإذن الحساب
+والتقييم سارية. تغيير المهمة يُبطل التقييم السابق. عند تغيير الحساب بعد
+الإعداد تتوقّف الأتمتة حتى تراجع المهمة مجددًا.
+
 Optional env (overrides ConfigStore when set): `X_API_KEY`, `X_API_KEY_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET`. Kill-switches: **`KAZMA_X_POST=0`** (all posting), **`KAZMA_X_SCHEDULE=0`** (scheduling only).
 
 ## X Studio (`/x`)

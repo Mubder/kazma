@@ -5067,6 +5067,29 @@
 
                 </div>
                 <div x-show="!xSetupStep || xSetupStep === 'limits'">
+                <div id="xr-job-permissions" class="form-group">
+                    <label for="xr-active-job">{{ t('settings.xt.job_active') }}</label>
+                    <select id="xr-active-job" class="form-input" x-model="xJobActive" :disabled="!xEditorialReady()"
+                            @change="xSetupJob = $event.target.value">
+                        <option value="" disabled>{{ t('settings.xt.job_legacy') }}</option>
+                        <template x-for="job in Object.keys(xJobLimits)" :key="job">
+                            <option :value="job" x-text="t('settings.xt.job_' + job)"></option>
+                        </template>
+                    </select>
+                    <template x-if="xJobActive && xJobLimits[xJobActive]">
+                        <div>
+                            <label for="xr-job-limit">{{ t('settings.xt.job_limit') }}</label>
+                            <select id="xr-job-limit" class="form-input" x-model="xJobLimits[xJobActive]" :disabled="!xEditorialReady()">
+                                <option value="draft">{{ t('settings.xt.job_limit_draft') }}</option>
+                                <option value="qualified">{{ t('settings.xt.job_limit_qualified') }}</option>
+                            </select>
+                        </div>
+                    </template>
+                    <p x-show="!xEditorialReady()">{{ t('settings.xt.job_reload') }}</p>
+                    <p x-show="xEditorialReady()">{{ t('settings.xt.job_help') }}</p>
+                    <p class="notice tone-warning" x-show="xJobChanged()">{{ t('settings.xt.job_separate') }}</p>
+                    <p class="notice tone-warning" x-show="xReply.jobs?.rebind && !xJobActive">{{ t('settings.xt.hold.job_draft') }}</p>
+                </div>
                 <div class="two-col-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:12px;">
                     <div class="form-group">
                     <h4 class="x-policy-heading" id="xr-publishing-section">{{ t('settings.xt.runtime_section') }}</h4>
@@ -5074,7 +5097,7 @@
                         <select id="xr-mode" class="form-input" x-model="xReply.mode">
                             <option value="off">{{ t('settings.xt.mode_off') }}</option>
                             <option value="draft">{{ t('settings.xt.mode_draft') }}</option>
-                            <option value="auto" :disabled="!!xSetupStep">{{ t('settings.xt.mode_auto') }}</option>
+                            <option value="auto" :disabled="!!xSetupStep || xJobChanged() || xJobLimits[xJobActive] === 'draft' || (!xJobActive && xReply.jobs?.rebind)">{{ t('settings.xt.mode_auto') }}</option>
                         </select>
                         <p style="font-size:0.78rem;color:var(--text-tertiary);margin-top:4px;"
                            x-show="xReply.mode === 'auto'" x-cloak>

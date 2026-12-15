@@ -69,6 +69,7 @@ PROTECTED_CONFIG_PREFIXES: tuple[str, ...] = (
     "safety.",
     "connectors.x.governance",
     "connectors.x.drafting.editorial",
+    "connectors.x.jobs",
     "agent.commitment.",
     "agent.hooks.",
     "mcp.",

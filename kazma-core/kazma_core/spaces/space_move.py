@@ -612,6 +612,7 @@ _MOVED_SETTINGS: dict[str, str] = {
 _STAYING_SETTINGS: dict[str, str] = {
     "connectors.x.drafting.reference_files": "paths of files of the old machine, read whole by X drafting",
     "connectors.x.drafting.editorial": "an administrator approves public sources for the verified account here",
+    "connectors.x.jobs": "job limits need review for the verified X account in this space",
     "connectors.x.reply.": "the reply bot answers the owner's account only",
     "connectors.x.ai": "the X model: a provider of the old install",
     "connectors.x.ai_limits": "what the X model may spend, decided on each install",

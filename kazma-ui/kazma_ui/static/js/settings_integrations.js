@@ -1123,10 +1123,30 @@
             return { length, slang, needsLibrary };
         },
 
+        xJobSignature() {
+            return JSON.stringify({active:this.xJobActive, limits:this.xJobLimits});
+        },
+
+        xReadJobs(saved, preserve) {
+            const active = saved?.active || '';
+            const limits = saved?.limits || {};
+            this.xJobBaseline = JSON.stringify({active, limits});
+            if (!preserve) {
+                this.xJobActive = active;
+                this.xSetupJob = active || 'custom';
+                this.xJobLimits = {...limits};
+            }
+        },
+
+        xJobChanged() {
+            return !!this.xJobBaseline && this.xJobBaseline !== this.xJobSignature();
+        },
+
         async xSetupUseJob(job) {
             if (!this.xReplyLoaded || this.xReplySaving || this.xReplyLoading) return;
             if (job === 'custom') {
                 this.xSetupJob = job;
+                if (this.xJobLimits?.[job]) this.xJobActive = job;
                 this.xSetupVisit('connection');
                 return;
             }
@@ -1143,6 +1163,7 @@
                 return;
             }
             this.xSetupJob = job;
+            if (this.xJobLimits?.[job]) this.xJobActive = job;
             Object.assign(this.xReply, { enabled: false, mode: 'draft', stance_check: true,
                 reply_style: { language: 'source', dialect: '', length: preset.length, slang: preset.slang,
                     allow_uncensored_language: false, profanity: 'none' } });
@@ -1391,6 +1412,9 @@
                 this.xSetupIdentity(data.verified_account_id);
                 var who = data.verified_username ? (' @' + data.verified_username) : '';
                 showToast(_k('settings.int.x_api_ok', 'X account verified{who}. Confirm Write permission in the X developer console.', { who: who }), 'success');
+                if (this.xReplyLoaded && !this.xEditorialAccount && data.verified_account_id) {
+                    await this.xLoadAccountReviews(data.verified_account_id);
+                }
             } catch (e) {
                 showToast(_k('settings.int.x_test_failed_2', 'X test failed: ') + e.message, 'error');
             } finally {
@@ -1430,6 +1454,27 @@
 
         // ── X auto-reply ─────────────────────────────────────────────
 
+        async xLoadAccountReviews(account) {
+            try {
+                const data = await this._fetch('/api/x/reply');
+                if (this.xReplySaving || this.xReplyLoading || this.xEditorialAccount ||
+                    account !== this.xStatus.verified_account_id || account !== data.jobs?.account ||
+                    account !== data.editorial?.account || data.settings_revision !== this.xReply.settings_revision) {
+                    throw Error();
+                }
+                const chosen = this.xJobActive;
+                this.xReadJobs(data.jobs);
+                if (chosen) this.xSetupJob = this.xJobActive = chosen;
+                this.xReadEditorial(data.editorial);
+                const baseline = JSON.parse(this.xReplySavedSignature);
+                baseline.editorial = this.xEditorial;
+                baseline.jobs = this.xJobBaseline;
+                this.xReplySavedSignature = JSON.stringify(baseline);
+            } catch {
+                showToast(root.t('x_studio.editorial_reload'), 'warning');
+            }
+        },
+
         xReadEditorial(register, preserve) {
             const notes = (register?.notes || []).map(({id,kind,title,text,day,through}) =>
                 ({id,kind,title,text,day,through}));
@@ -1465,6 +1510,7 @@
                     this.xReplySummonersText = (data.summoners || []).join(', ');
                     this.xReplyReferencesText = (data.drafting_references || []).join('\n');
                     this.xReadEditorial(data.editorial);
+                    this.xReadJobs(data.jobs);
                     this.xReplyProblems = [];
                     this.xReplyPolicyBaseline = JSON.parse(JSON.stringify(data.subjects || []));
                     this.xReplyPolicyStaged = false;
@@ -1484,6 +1530,8 @@
         // sentence is what drafts and logs record.
         xReplyHoldText() {
             switch (this.xReply.auto_qualification_hold_code) {
+                case 'job_draft':
+                    return _k('settings.xt.hold.job_draft', 'This job allows drafts only. Review the active job for this account.');
                 case 'stance_check_off':
                     return _k('settings.xt.hold.stance_check_off', 'Unattended posting requires mandatory verification. Enable stance checking and complete release evaluation.');
                 case 'evaluation_missing':
@@ -1584,6 +1632,7 @@
             return JSON.stringify({ values: Object.fromEntries(keys.map(key => [key, this.xReply[key]])),
                 summoners: this.xReplySummonersText, references: this.xReplyReferencesText,
                 editorial: this.xEditorial || [],
+                jobs: this.xJobSignature(),
                 subjects: this.xReplySubjectPayload(), ai: this.xReplyAIConfigPayload() });
         },
 
@@ -1789,6 +1838,17 @@
             try {
                 const before = this.xReplySettingsSnapshot();
                 const version = this.xReply.settings_revision;
+                let jobReview;
+                if (this.xJobChanged()) {
+                    if (!this.xEditorialReady()) throw Error(root.t('settings.xt.job_reload'));
+                    if (this.xReply.mode === 'auto') throw Error(root.t('settings.xt.job_separate'));
+                    jobReview = {account:this.xEditorialAccount,approved:true,...JSON.parse(this.xJobSignature())};
+                    const list = Object.entries(jobReview.limits).map(([job,level]) =>
+                        root.t('settings.xt.job_' + job) + ' · ' + root.t('settings.xt.job_limit_' + level));
+                    const message = [jobReview.account,root.t('settings.xt.job_' + jobReview.active),
+                        root.t('settings.xt.job_help'),...list].join('\n');
+                    if (!await root.kazmaConfirm({title:root.t('settings.xt.job_review'), message, danger:true})) return;
+                }
                 let review;
                 if (JSON.stringify(this.xEditorial || []) !== (this.xEditorialBaseline || '[]')) {
                     if (!this.xEditorialReady()) throw Error(root.t('x_studio.editorial_reload'));
@@ -1804,6 +1864,7 @@
                     message: this.xReplyPolicyChanges().map(change => change.id + ': ' + change.fields + '\n' + change.after).join('\n\n'),
                 })) return;
                 if (before !== this.xReplySettingsSnapshot() || version !== this.xReply.settings_revision ||
+                    (jobReview && (!this.xEditorialReady() || jobReview.account !== this.xEditorialAccount)) ||
                     (review && (!this.xEditorialReady() || review.account !== this.xEditorialAccount))) {
                     throw Error(root.t('x_studio.review_changed'));
                 }
@@ -1836,6 +1897,7 @@
                         close_thread_marker: this.xReply.close_thread_marker || '',
                         drafting_references: this._xSplit(this.xReplyReferencesText, true),
                         editorial_review: review,
+                        job_review: jobReview,
                         post_length: this.xReply.post_length || 'full',
                         subjects: subjects,
                     }),
@@ -1848,6 +1910,7 @@
                 }
                 const editedDuringSave = requested !== this.xReplySettingsSnapshot();
                 this.xReadEditorial(data.editorial, editedDuringSave);
+                this.xReadJobs(data.jobs, editedDuringSave);
                 if (editedDuringSave) {
                     this.xReply.settings_revision = data.settings_revision;
                 } else {

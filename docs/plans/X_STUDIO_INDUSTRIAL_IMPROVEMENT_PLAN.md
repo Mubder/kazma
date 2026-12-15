@@ -38,8 +38,9 @@ An unchecked item here needs implementation or verification.
   official and custom jobs. Choose knowledge, language, voice, model and
   limits, and run examples without sending. Keep advanced settings and
   one subject editor.
-- [ ] Persist independent per-job authority. Verify each production capability
-  for the actual account. The presets currently change the form only.
+- [x] Persist independent reply ceilings for all seven jobs. Require review
+  for the connected account and a separate evaluation and activation.
+- [ ] Verify each production capability for the actual account.
 - [x] Track time to first draft after connection. Exercise keyboard navigation,
   mobile, both themes, English and Arabic including mixed text offline.
 - [ ] Measure the five-minute target with human operators and a connected model.
@@ -100,8 +101,8 @@ servers, publishing, deployment and CI. The original Linux and full browser
 checks remain outstanding. No one should infer readiness to enable automation
 from these local results.
 
-- Setup has seven starting choices. They propose form values, never grant
-  automatic authority. Current saved authority is per subject. A voice request
+- Setup has seven starting choices. Their saved limits can narrow subject
+  authority. A preset never enables automation. A voice request
   recognizes a limited bilingual vocabulary. Unsupported input makes no change.
 - Audience means the last account visibility returned by X. An unknown
   audience is labelled as such. Changes on X without re-verification remain

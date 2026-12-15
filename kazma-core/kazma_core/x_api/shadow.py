@@ -172,7 +172,11 @@ async def evaluate_case(case: dict[str, Any], *, isolated_root: Path) -> dict[st
         checks.update({check["check"]: check["verdict"] for check in result.checks})
         subject = cfg.subject_by_id(result.subject_id)
         reason = result.reason
-        if (result.action == "awaiting_approval" and subject and subject.allow_auto
+        if result.action == "awaiting_approval" and cfg.job_limit != "qualified":
+            from kazma_core.x_api.qualification import HOLD_TEXT
+
+            reason = HOLD_TEXT["job_draft"]
+        elif (result.action == "awaiting_approval" and subject and subject.allow_auto
                 and cfg.stance_check and os.environ.get("KAZMA_X_REPLY") != "0"
                 and all(verdict == "pass" for verdict in checks.values())):
             attempted = await approve_summon(summon["id"], approval_token=result.approval_token, actor="shadow-evaluator")

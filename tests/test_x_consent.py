@@ -66,6 +66,10 @@ def test_dispatch_rechecks_activation_all_subjects_and_expiring_qualification(mo
                 "checks": [{"check": name, "verdict": "pass"} for name in CHECK_NAMES]}
     record = SimpleNamespace(decision=decision, summon_text=mention["text"])
     assert not consent.dispatch_hold(record, automatic=True)
+    cfg = replace(cfg, job="research", job_limit="draft", job_revision=1)
+    assert consent.dispatch_hold(record, automatic=True) == governance.REASONS["job_draft"]
+    assert not consent.dispatch_hold(record, automatic=False)
+    cfg = replace(cfg, job_limit="qualified")
     for verified in ("", "renamed"):
         account.verified_username = verified
         assert consent.dispatch_hold(record, automatic=True)
@@ -81,6 +85,66 @@ def test_dispatch_rechecks_activation_all_subjects_and_expiring_qualification(mo
     cfg = replace(cfg, mode="draft")
     assert "disabled" in consent.dispatch_hold(record, automatic=True)
     assert not consent.dispatch_hold(record, automatic=False)
+
+
+def test_job_limits_require_separate_activation_current_account_and_revision(monkeypatch):
+    from dataclasses import replace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_core.safety.protected_config import is_protected_config_key
+    from kazma_core.settings_restore import RUNTIME, classify
+    from kazma_core.settings_scope import SPACE, _scope_of_key
+    from kazma_core.tenant_context import tenant_scope
+    from kazma_core.x_api import config, jobs, qualification, stance
+    from kazma_ui.x_reply_api import protected_router, router
+
+    async def no_loop():
+        pass
+
+    monkeypatch.setattr("kazma_core.x_api.mentions_fire.ensure_mentions_loop", no_loop)
+    account = replace(config.get_x_config(), account_id="123")
+    monkeypatch.setattr(config, "get_x_config", lambda: account)
+    app = FastAPI()
+    app.include_router(router)
+    app.include_router(protected_router)
+    assert is_protected_config_key(jobs.JOBS_KEY)
+    assert classify(jobs.JOBS_KEY) == RUNTIME
+    assert _scope_of_key(jobs.JOBS_KEY) == SPACE
+    headers = {"X-Requested-With": "XMLHttpRequest"}
+    limits = jobs.presentation("123")["limits"]
+    assert len(limits) == 7 and set(limits.values()) == {"draft"}
+    review = {"active": "brand", "limits": {**limits, "support": "qualified"}, "account": "123", "approved": True}
+    with TestClient(app) as client:
+        def save(revision, change, mode="draft"):
+            return client.put("/api/x/reply", headers=headers,
+                              json={"expected_revision": revision, "mode": mode, "job_review": change})
+
+        assert save(0, {**review, "approved": False}).status_code == 422
+        assert save(0, {**review, "account": "999"}).status_code == 409
+        assert save(None, review).status_code == 409
+        assert save(0, {**review, "limits": {"official": "draft"}}).status_code == 422
+        assert save(0, review, "auto").status_code == 409
+        assert save(0, review).status_code == 200
+        assert save(0, review).status_code == 409
+        original = stance.get_reply_config()
+        assert qualification.qualification_hold_code(original) == "job_draft"
+        assert qualification.qualification_status()["reason"] == qualification.HOLD_TEXT["job_draft"]
+        assert jobs.current() == ("brand", "draft", 1)
+        assert save(1, {**review, "active": "support"}).status_code == 200
+        assert jobs.current() == ("support", "qualified", 2)
+        assert jobs.presentation("123")["limits"]["brand"] == "draft"
+        updated = stance.get_reply_config()
+        assert qualification.pipeline_fingerprint(updated) != qualification.pipeline_fingerprint(original)
+        assert qualification.qualification_hold_code(updated) == "evaluation_missing"
+        assert updated.mode != "auto"
+        with tenant_scope("other"):
+            assert not jobs.presentation("123")["active"]
+        account = replace(account, account_id="999")
+        assert jobs.current() == ("", "draft", 2)
+        assert jobs.presentation("999")["limits"] == limits
+        monkeypatch.setattr(jobs, "_saved", lambda: (_ for _ in ()).throw(OSError("unavailable")))
+        assert stance.get_reply_config().job_limit == "draft"
 
 
 def test_account_attestation_does_not_override_recipient_intent_or_withdrawal(monkeypatch, tmp_path):
