@@ -68,6 +68,16 @@ _SETTLED_AFTER_S = 15.0
 _SLACK_CONNECTION_LIMIT = 10
 
 
+def _history_time(ts: str) -> tuple[int, int]:
+    """Order Slack's seconds.microseconds without float rounding."""
+    if not ts:
+        return 0, 0
+    seconds, _, fraction = ts.partition(".")
+    if not seconds.isdecimal() or len(fraction) > 6 or (fraction and not fraction.isdecimal()):
+        raise ValueError("Malformed history timestamp")
+    return int(seconds), int(fraction.ljust(6, "0"))
+
+
 class SlackAdapter(SenderGate, BaseAdapter):
     """Slack adapter supporting Socket Mode and polling.
 
@@ -275,6 +285,12 @@ class SlackAdapter(SenderGate, BaseAdapter):
         )
         self._receive.log_drop(logger, "slack", record, warn=self._DROP_WARNINGS)
 
+    def _remember_event(self, channel: str, ts: str) -> None:
+        self._seen_events[channel, ts] = None
+        if len(self._seen_events) > 500:
+            for _ in range(len(self._seen_events) - 250):
+                del self._seen_events[next(iter(self._seen_events))]
+
     def _accept_event(self, event: dict[str, Any]) -> IncomingMessage | None:
         """The Socket Mode event to answer, or None -- a message left for a
         reason is recorded and logged (until 2026-09-29 an unreadable event
@@ -297,13 +313,7 @@ class SlackAdapter(SenderGate, BaseAdapter):
             seen = (cid, msg_ts)
             if seen in self._seen_events:
                 return None
-            self._seen_events[seen] = None
-            # Prune oldest entries when over capacity. A dict IS insertion-
-            # ordered, so pop the oldest (a set kept an ARBITRARY subset and
-            # could re-process a Slack-retried event -- audit finding).
-            if len(self._seen_events) > 500:
-                for _ in range(len(self._seen_events) - 250):
-                    del self._seen_events[next(iter(self._seen_events))]
+            self._remember_event(cid, msg_ts)
         uid = incoming.context_metadata.get("user_id", "")
         self._receive.message(event_key(event), author_id=uid, where=where_of(cid))
         # Enforce channel whitelist if configured
@@ -1249,50 +1259,79 @@ class SlackAdapter(SenderGate, BaseAdapter):
         except Exception as exc:
             logger.warning("[Slack] Failed to list channels: %s", exc)
 
+    def _poll_key(self, channel: str) -> str:
+        import hashlib
+
+        # Opaque key per connection and channel. No token or chat ID in settings.
+        scope = hashlib.sha256(f"{self._bot_token}\0{channel}".encode()).hexdigest()
+        return f"system.slack.poll.{scope}"
+
+    def _poll_cursor(self, channel: str, accepted: str = "") -> str:
+        from kazma_core.config_store import get_config_store
+
+        store = get_config_store()
+        key = self._poll_key(channel)
+        if not accepted:
+            return str(store.get(key, "") or "")
+        return str(store.atomic_update(key, lambda old: max(str(old or ""), accepted, key=_history_time), category="internal"))
+
     async def _poll_channels(self) -> None:
-        """Check each channel for new messages."""
+        """Read a fixed history window newest first, then accept oldest first."""
         for channel in self._known_channels:
             try:
                 cid = channel["id"]
-                latest = self._last_ts.get(cid, "")
-                params: dict[str, Any] = {
-                    "channel": cid,
-                    "limit": 5,
-                    "inclusive": False,
-                }
+                latest = self._last_ts.get(cid) or await asyncio.to_thread(self._poll_cursor, cid)
+                params: dict[str, Any] = {"channel": cid, "limit": 100, "inclusive": False}
                 if latest:
                     params["oldest"] = latest
 
-                resp = await self._http.post(
-                    f"{_SLACK_API}/conversations.history",
-                    json=params,
-                    headers=self._headers(),
-                )
-                data = resp.json()
-                if not data.get("ok"):
-                    continue
+                pending: dict[str, dict[str, Any]] = {}
+                cursors: set[str] = set()
+                floor = _history_time(latest)
+                ceiling = None
+                while True:
+                    resp = await self._http.post(f"{_SLACK_API}/conversations.history",
+                                                 json=dict(params), headers=self._headers())
+                    data = resp.json()
+                    if not data.get("ok"):
+                        raise RuntimeError("Slack history unavailable")
+                    page = data.get("messages") or []
+                    stamps = [str(msg["ts"]) for msg in page]
+                    if ceiling is None and stamps:
+                        ceiling = max(map(_history_time, stamps))
+                    for ts, msg in zip(stamps, page):
+                        if not ts:
+                            raise ValueError("Missing history timestamp")
+                        if ceiling and floor < _history_time(ts) <= ceiling:
+                            pending[ts] = msg
+                    cursor = (data.get("response_metadata") or {}).get("next_cursor")
+                    if cursor:
+                        if cursor in cursors:
+                            raise RuntimeError("Slack repeated a history cursor")
+                        cursors.add(cursor)
+                        params["cursor"] = cursor
+                    elif data.get("has_more"):
+                        oldest = min(stamps, key=_history_time, default="")
+                        if not oldest or ("latest" in params and _history_time(oldest) >= _history_time(params["latest"])):
+                            raise RuntimeError("Slack history did not advance")
+                        params.pop("cursor", None)
+                        params["latest"] = oldest
+                    else:
+                        break
 
-                messages = data.get("messages", [])
-                # Process in reverse to maintain chronological order
-                for msg in reversed(messages):
-                    # Skip bot messages, edits and notices; a shared file
-                    # (subtype file_share) is a new message.
-                    if msg.get("bot_id") or not is_new_message(msg):
-                        continue
-                    if msg.get("user") == "USLACKBOT":
-                        continue
-
-                    ts = msg.get("ts", "")
-                    if ts and ts <= latest:
-                        continue
-
-                    await self._handle_message(cid, msg)
-                    self._last_ts[cid] = ts
-
+                for ts in sorted(pending, key=_history_time):
+                    msg = pending[ts]
+                    if (cid, ts) not in self._seen_events and not (
+                            msg.get("bot_id") or not is_new_message(msg) or msg.get("user") == "USLACKBOT"):
+                        if await self._handle_message(cid, msg) is False:
+                            break
+                        self._remember_event(cid, ts)
+                    # A Slack timestamp identifies a message within its channel.
+                    self._last_ts[cid] = await asyncio.to_thread(self._poll_cursor, cid, ts)
             except Exception as exc:
-                logger.debug("[Slack] Channel %s poll error: %s", channel.get("id", "?"), exc)
+                logger.warning("[Slack] History poll stopped (%s)", type(exc).__name__)
 
-    async def _handle_message(self, channel_id: str, msg: dict[str, Any]) -> None:
+    async def _handle_message(self, channel_id: str, msg: dict[str, Any]) -> bool | None:
         """Normalize a Slack message into an IncomingMessage and enqueue it."""
         event = {**msg, "channel": channel_id}
         user_id = msg.get("user", "")
@@ -1368,9 +1407,9 @@ class SlackAdapter(SenderGate, BaseAdapter):
         try:
             self._queue.put_nowait(incoming)
         except asyncio.QueueFull:
-            logger.warning("[Slack] Queue full — dropping message from %s", user_id)
+            logger.warning("[Slack] Queue full, leaving the cursor before this message")
             self._receive.drop("queue_full", message_id=event_key(event), author_id=user_id)
-            return
+            return False
         self._receive.note_passed_on(event_key(event))
         logger.info("[Slack] Enqueued from %s (ch=%s): %.80s", user_id, channel_id, incoming.text)
 
