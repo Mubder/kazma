@@ -24,7 +24,7 @@ Usage:
     python scripts/fast_test.py --files-per-process 60   # 0: one process per chunk
     python scripts/fast_test.py --foreground    # normal priority (default: lowered)
     python scripts/fast_test.py --cores 8       # use at most 8 CPU cores (0: all)
-    python scripts/fast_test.py --shard 2/6     # CI: one of six shards (scripts/ci_shards.py)
+    python scripts/fast_test.py --shard 2/12    # CI: one of twelve shards (scripts/ci_shards.py)
     python scripts/fast_test.py --files-from F  # only the test files F names, one a line
 
 A schedule of quiet hours can be kept in the MAIN checkout's

@@ -21,12 +21,12 @@ gate is ``tests/test_ci_shards.py``.
 The table is refreshed from a CI run, whose shards upload what they measured::
 
     python scripts/ci_shards.py update <run id>      # needs gh
-    python scripts/ci_shards.py show 6               # the balance it gives
-    python scripts/ci_shards.py show 4 --kind e2e
+    python scripts/ci_shards.py show 12              # the balance it gives
+    python scripts/ci_shards.py show 8 --kind e2e
 
 and the browser shards are run through this file (one pytest process)::
 
-    python scripts/ci_shards.py e2e --shard 2/4 tests/e2e/test_a.py ...
+    python scripts/ci_shards.py e2e --shard 2/8 tests/e2e/test_a.py ...
 """
 from __future__ import annotations
 
@@ -47,6 +47,13 @@ TABLE = Path(__file__).resolve().parent / "ci_test_durations.json"
 #: steps had 180 to 900 s each; the longest browser test takes about 50 s.
 KINDS = ("unit", "e2e")
 E2E_TEST_TIMEOUT = 600
+
+#: Most shards of each kind, for a full run and a pull request's. Where the
+#: table stops giving: a unit shard runs four processes, and at 12 shards the
+#: longest takes 358 s while the longest file alone takes 354 (717 s at six);
+#: a browser shard takes 586 s at eight, its longest file 528 (1,169 at four).
+#: CI may run 500 jobs at once (GitHub Enterprise, 2026-12-16).
+MOST_SHARDS = {"unit": 12, "e2e": 8}
 
 
 def load_table(kind: str, path: Path = TABLE) -> dict[str, float]:
@@ -133,9 +140,9 @@ def write_durations(path: Path, kind: str, seconds: dict[str, float]) -> None:
 def plan_shards(plan: dict, kind: str) -> list[int]:
     """Never schedule a sparse selected matrix with an empty partition."""
     files = plan[kind]
-    count = 6 if kind == "unit" else 4
+    count = MOST_SHARDS[kind]
     if files is not None:
-        count = min(3 if kind == "unit" else 4, max(1, len(files)))
+        count = min(count, max(1, len(files)))
         while count > 1 and not all(assign(files, count, kind)):
             count -= 1
     return list(range(1, count + 1))

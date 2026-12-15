@@ -974,7 +974,9 @@ def test_pr_keeps_the_matches_outside_the_local_budget_and_mandatory_gates(monke
             "tests/test_debt_ratchet.py", "tests/test_ci_shards.py"} <= set(plan["unit"])
     assert not any(plan["jobs"].values())
     assert plan["e2e"] == []
-    assert len(ci_shards.plan_shards(plan, "unit")) == 3
+    shards = len(ci_shards.plan_shards(plan, "unit"))
+    assert 3 < shards <= ci_shards.MOST_SHARDS["unit"]
+    assert all(ci_shards.assign(plan["unit"], shards, "unit")), "a shard with no file"
     assert "tests/test_unrelated.py" not in plan["unit"]
 
 
