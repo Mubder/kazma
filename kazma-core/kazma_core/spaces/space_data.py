@@ -1463,7 +1463,13 @@ def erase_space(space: str, *, by: str, chats_gone: Callable[[], None] = lambda:
             logger.warning("[spaces] the photo of space %s could not be removed", space, exc_info=True)
             raise SpaceDataRefused("files_remain", 503, _FILES_REMAIN) from exc
         erased["files"] += 1
+    from kazma_core.spaces import chat_apps
+
     chats_gone()
+    chat_apps.forget_bindings(space)
+    from kazma_core.config_store import get_config_store
+
+    _refresh_copy(get_config_store())
     people.forget_space(space, by=by)
     logger.warning("[spaces] space erased space=%s by=%s rows=%d files=%d", space, by,
                    erased["rows"], erased["files"])

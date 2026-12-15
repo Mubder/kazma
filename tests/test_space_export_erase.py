@@ -437,3 +437,15 @@ def test_bookmarks_follow_space_erasure(world, tmp_path):
             assert not bookmarks.list_bookmarks()
         with scope.bind_scope(B, OWNER_ACCOUNT_ID):
             assert len(bookmarks.list_bookmarks()) == 1
+
+
+def test_erasing_a_space_removes_only_its_own_bindings(world):
+    from kazma_core.spaces import chat_apps
+
+    for space in (A, B):
+        for part in ("direct", "group"):
+            chat_apps._bind(part, "telegram:" + space, {"space": space})
+    space_data.erase_space(A, by=OWNER_ACCOUNT_ID)
+    for part in chat_apps._bindings().values():
+        assert "telegram:" + A not in part
+        assert "telegram:" + B in part
