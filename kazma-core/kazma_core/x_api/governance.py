@@ -218,6 +218,12 @@ def transport_hold() -> str:
         import json
 
         metadata = json.loads(row["metadata"])
+        if metadata.get("source_review"):
+            from kazma_core.x_api.references import source_review_hold
+
+            stale = source_review_hold(metadata["source_review"])
+            if stale:
+                return stale
         if metadata.get("expected_audience"):
             from kazma_core.x_api.config import get_x_config
 

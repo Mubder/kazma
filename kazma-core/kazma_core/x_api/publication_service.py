@@ -93,7 +93,13 @@ def update_schedule(ident: str, *, expected_version: int, action: str, due_at: f
             raise PublicationPolicyError("Verify the original connected account before rescheduling this booking.")
         if due_at is None:
             raise ValueError("A future publication time is required.")
-        expected = json.loads(row["metadata"]).get("expected_audience")
+        from kazma_core.x_api.references import source_review_hold
+
+        metadata = json.loads(row["metadata"])
+        stale = source_review_hold(metadata.get("source_review"), due_at=due_at)
+        if stale:
+            raise PublicationPolicyError(stale)
+        expected = metadata.get("expected_audience")
         if expected and expected != cfg.audience:
             raise PublicationPolicyError("The verified audience changed. Cancel this booking and review a new one.")
         if _media_ids(row):
@@ -180,6 +186,19 @@ def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
     from kazma_core.x_api.governance import Action, hold_reason
 
     metadata = dict(metadata or {})
+    metadata.pop("source_review", None)
+    if metadata.get("proposal_id"):
+        from kazma_core.x_api.references import ReferenceUnreadable, proposal_sources, source_review_hold
+
+        try:
+            basis = proposal_sources(metadata["proposal_id"], text)
+        except ReferenceUnreadable as exc:
+            raise PublicationPolicyError(str(exc)) from exc
+        if basis:
+            stale = source_review_hold(basis, due_at=due_at)
+            if stale:
+                raise PublicationPolicyError(stale)
+            metadata["source_review"] = basis
     if origin == "reply" and not metadata.get("summon_id"):
         raise PublicationPolicyError("A reply requires a stored summon.")
     if metadata.get("summon_id"):
@@ -615,7 +634,13 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
     try:
         # Re-read live posting policy after claim, immediately before dispatch.
         live = await asyncio.to_thread(_config)
-        expected_audience = json.loads(row["metadata"]).get("expected_audience")
+        from kazma_core.x_api.references import source_review_hold
+
+        metadata = json.loads(row["metadata"])
+        stale = await asyncio.to_thread(source_review_hold, metadata.get("source_review"))
+        if stale:
+            raise XWriteHeld(stale)
+        expected_audience = metadata.get("expected_audience")
         if expected_audience and expected_audience != live.audience:
             raise XWriteHeld("The last verified X audience changed. Review the account again.")
         if not live.can_post() or (live.account_id and live.account_id != cfg.account_id) or credential_revision(live.credentials) != credential_revision(cfg.credentials):

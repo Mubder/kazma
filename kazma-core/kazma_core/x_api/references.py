@@ -59,7 +59,8 @@ class ReferenceDocument:
                 "published_at": self.modified_at, "retrieved_at": time.time()}
 
     def summary(self) -> dict[str, Any]:
-        return {"name": self.name, "path": self.path, "chars": len(self.text)}
+        return {"name": self.name, "path": self.path, "chars": len(self.text),
+                "content_hash": self.content_hash, "modified_at": self.modified_at}
 
 
 def normalize_paths(raw: Any) -> tuple[str, ...]:
@@ -136,3 +137,62 @@ def load_references(paths: tuple[str, ...]) -> tuple[ReferenceDocument, ...]:
                 "reads. Name fewer or shorter files.")
         documents.append(ReferenceDocument(str(path), text, stat.st_mtime))
     return tuple(documents)
+
+
+def _manifest(entries: list[dict[str, Any]]) -> str:
+    """Order is meaningful. Persist one digest in the ledger, never file contents or paths."""
+    import json
+
+    ordered = [(item["path"], item["content_hash"], item["modified_at"]) for item in entries]
+    return hashlib.sha256(json.dumps(ordered, ensure_ascii=False).encode()).hexdigest()
+
+
+def proposal_sources(ref: str, text: str) -> dict[str, Any] | None:
+    """Bind only the saved review belonging to this exact artifact in this space."""
+    from kazma_core.agent.artifacts import get_artifact_store
+    from kazma_core.x_api.ownership import x_tenant_id
+
+    if not ref.startswith("prop_"):
+        return None
+    proposal = get_artifact_store().resolve_proposal(ref, tenant_id=x_tenant_id())
+    if not proposal or len(proposal["items"]) != 1:
+        raise ReferenceUnreadable("The reviewed X draft is no longer available.")
+    item = proposal["items"][0]
+    if item.get("used_via") == "discarded" or item["text"].strip() != text:
+        raise ReferenceUnreadable("The reviewed X draft changed or was discarded.")
+    review = item.get("review") or {}
+    refs = review.get("references")
+    if not refs:
+        return None
+    try:
+        return {"manifest": _manifest(refs), "subject": review.get("subject_id", ""),
+                "revision": review.get("subject_revision", 0)}
+    except (KeyError, TypeError) as exc:
+        raise ReferenceUnreadable("The draft lacks a source version. Generate a fresh draft.") from exc
+
+
+def source_review_hold(basis: dict[str, Any] | None, *, due_at: float = 0) -> str:
+    """Read only currently approved paths, through the same workspace checks as drafting."""
+    from kazma_core.x_api.evidence import source_hold
+    from kazma_core.x_api.stance import get_reply_config
+
+    if basis is None:
+        return ""
+    cfg = get_reply_config()
+    subject = cfg.subject_by_id(basis["subject"]) if basis["subject"] else None
+    if basis["subject"] and (not subject or not subject.allow_draft or subject.revision != basis["revision"]):
+        return "The source policy changed. Generate and review a fresh draft."
+    try:
+        docs = load_references(cfg.drafting_references)
+    except (OSError, ValueError, PermissionError):
+        return "A reviewed source is no longer accessible. Check the approved references."
+    if not docs or _manifest([doc.summary() for doc in docs]) != basis["manifest"]:
+        return "The references changed. Generate and review a fresh draft."
+    age = subject.evidence_max_age_days if subject else 30
+    now = time.time()
+    for doc in docs:
+        evidence = doc.evidence()
+        if (source_hold(evidence, max_age_days=age, now=now)
+                or due_at > now and source_hold(evidence, max_age_days=age, now=due_at)):
+            return "A source would be stale at publication. Refresh the references and review a fresh draft."
+    return ""

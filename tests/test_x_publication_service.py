@@ -140,6 +140,33 @@ async def test_a_reviewed_private_booking_does_not_dispatch_after_public_verific
     assert store.get(row["id"], tenant_id="default")["state"] == "awaiting_approval"
 
 
+async def test_a_file_change_after_review_holds_the_booking_without_sending(env, tmp_path, monkeypatch):
+    from kazma_core.agent.artifacts import ArtifactStore
+    from kazma_core.x_api import references, stance
+
+    service, store, _, _, state = env
+    path = tmp_path / "harbor.txt"
+    path.write_text("يغلق الميناء عند الثامنة", encoding="utf-8")
+    cfg = replace(stance.get_reply_config(), drafting_references=(str(path),))
+    monkeypatch.setattr(stance, "get_reply_config", lambda: cfg)
+    artifacts = ArtifactStore(tmp_path / "drafts.db")
+    monkeypatch.setattr("kazma_core.agent.artifacts.get_artifact_store", lambda: artifacts)
+    source = references.load_references(cfg.drafting_references)[0]
+    draft = artifacts.save_proposal("default", "", "x_posts", ["Harbor closes at eight."],
+                                    reviews=[{"references": [source.summary()]}])["items"][0]
+    row = service._reserve(state["cfg"], text=draft["text"], reply_to_id="", due_at=time.time(),
+                           idempotency_key="harbor", origin="schedule", metadata={"proposal_id": draft["id"]})
+    assert str(path.name) not in row["metadata"]
+    path.write_text("يغلق الميناء عند التاسعة", encoding="utf-8")
+    ok, result = await service._dispatch_operation(row["id"])
+    assert not ok and result["state"] == "awaiting_approval" and not state["calls"]
+    assert "references changed" in result["error"]
+    with pytest.raises(ValueError, match="references changed"):
+        service.update_schedule(row["id"], expected_version=result["version"], action="reschedule",
+                                due_at=time.time() + 1200)
+    assert store.get(row["id"], tenant_id="default")["state"] == "awaiting_approval"
+
+
 async def test_unknown_response_is_not_resubmitted(env):
     from kazma_core.x_api.client import XApiError
 

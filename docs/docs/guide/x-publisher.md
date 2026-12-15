@@ -144,6 +144,16 @@ The local window ends at the earlier of X expiry or 24 hours, with a minute
 reserved before sending. Attachments are checked again when a booking fires.
 The transfer audit excludes the file bytes and description.
 
+For a generated post with configured reference files, booking binds the
+ordered sources and their versions. If a source changes, loses permission
+or ages out before publication, Kazma holds the post. Check the references
+and generate a new draft. The first version of a draft without file hashes
+needs a fresh review. Manually rewritten posts have no saved source binding.
+
+تُحجز المسودة المستندة إلى ملفات إذا تغيّر مصدر أو انتهت صلاحيته أو تعذّر
+الوصول إليه. راجع المراجع وأنشئ مسودة جديدة. لا ترث المنشورات المعاد تحريرها
+يدويًا إثبات مصادر المسودة الأصلية.
+
 يتطلب الرفع حسابًا موثّقًا ووصفًا من حرف إلى ألف حرف ومدة صلاحية مؤكدة من
 إكس. الإيصال خاص بالملف والوصف والحساب ومفاتيحه والمساحة. إذا انقطع التأكيد
 فتحّقق من الحساب ولا تكرر الرفع. تُفحص الصلاحية مرة أخرى عند موعد النشر.
