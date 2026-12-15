@@ -1,4 +1,4 @@
-"""Kazma UI — FastAPI + HTMX dashboard (Arabic RTL)."""
+"""Kazma UI — FastAPI + Alpine.js dashboard (Arabic RTL)."""
 
 # Import i18n first so the Jinja2Templates patch is applied before any
 # Jinja2Templates instance is created (including in tests).

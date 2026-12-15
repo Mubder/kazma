@@ -47,9 +47,10 @@
                 <button class="btn btn-sm btn-secondary" @click="expanded = !expanded">
                     <span x-text="expanded ? t('mcp.hide_tools') : t('mcp.show_tools')"></span>
                 </button>
+                {# Asks first, and says what the server answered (mcp.js removeMcpServer). #}
                 <button class="btn btn-sm btn-danger"
-                        hx-delete="/api/mcp/servers/{{ server.name|urlencode }}"
-                        hx-on::after-request="showToast({{ t('mcp.server_removed')|tojson|forceescape }}, 'success')">{{ t('common.remove') }}</button>
+                        data-mcp-remove="/api/mcp/servers/{{ server.name|urlencode }}"
+                        @click="removeMcpServer($el)">{{ t('common.remove') }}</button>
             </div>
             <div x-show="expanded" x-cloak class="mcp-tools-list">
                 {% for tool in server.tools %}

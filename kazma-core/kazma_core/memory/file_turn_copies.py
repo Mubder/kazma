@@ -572,7 +572,12 @@ def _sweep_chat(conn: sqlite3.Connection, first: _Memory, report: dict[str, Any]
             continue
         unproven: list[_Forget] = []
         if chat.forgotten(turn, copies, unproven=unproven):
-            report["purged"] += _purge(copies, owner)
+            from kazma_core.memory.old_turn_damage import shares_its_number
+
+            shared = [m for m in copies if shares_its_number(conn, m, keys)]
+            if shared:
+                _left(conn, shared, "number_shared", report)
+            report["purged"] += _purge([m for m in copies if m not in shared], owner)
         elif len(copies) > 1:
             if _link(conn, copies, _copy_key(owner, keys, turn.index, turn.question), keys):
                 report["linked"] += len(copies)

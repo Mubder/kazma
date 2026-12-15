@@ -618,6 +618,126 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "The folder cannot be used ({code}).",
     },
     # The encrypted cloud copy in the S3 card's bucket (backup.encrypted_cloud).
+    "settings.migrate.failed": {
+        "ar": "فشل الاستيراد",
+        "en": "Import failed",
+    },
+    "settings.migrate.stop": {
+        "ar": "أوقف كاظمه قبل التراجع",
+        "en": "Roll back with Kazma stopped",
+    },
+    "settings.migrate.files": {
+        "ar": "أعد ملفات .db من النسخة نفسها",
+        "en": "Restore the .db files from the same backup",
+    },
+    "settings.migrate.backup_path": {
+        "ar": "النسخة السابقة للاستيراد في {path}",
+        "en": "Pre-import backup at {path}",
+    },
+    "settings.migrate.failed_with_backup": {
+        "ar": "فشل الاستيراد. النسخة السابقة في {path}",
+        "en": "Import failed. Pre-import backup at {path}",
+    },
+    "settings.migrate.invalid_dump": {
+        "ar": "نسخة قاعدة البيانات السابقة للاستيراد غير صالحة",
+        "en": "Invalid pre-import dump",
+    },
+    "settings.migrate.backup_failed": {
+        "ar": "فشل نسخ قاعدة بيانات Postgres وتوقف الاستيراد",
+        "en": "Postgres backup failed. Import stopped",
+    },
+    "settings.migrate.backup": {
+        "ar": "حُفظت نسخة قاعدة بيانات Postgres في {path}",
+        "en": "Postgres backup saved to {path}",
+    },
+    "settings.migrate.rollback_failed": {
+        "ar": "فشل التراجع عن استيراد Postgres. استرجع النسخة المحفوظة في {path}",
+        "en": "Postgres rollback failed. Restore the saved dump at {path}",
+    },
+    "settings.migrate.rolled_back": {
+        "ar": "أُعيدت قاعدة بيانات Postgres إلى ما قبل الاستيراد",
+        "en": "Postgres rolled back",
+    },
+    "settings.migrate.sqlite_failed": {
+        "ar": "فشل التراجع عن استيراد SQLite. النسخة المحفوظة في {path}",
+        "en": "SQLite rollback failed. Saved copy at {path}",
+    },
+    "settings.migrate.missing_copy": {
+        "ar": "نسخة الاسترجاع مفقودة في {path}",
+        "en": "Missing recovery copy at {path}",
+    },
+    "settings.migrate.remove_failed": {
+        "ar": "تعذّر حذف {path}",
+        "en": "Could not remove {path}",
+    },
+    "settings.restore.expected": {
+        "ar": "ملف قاعدة البيانات المطلوب هو {name}",
+        "en": "Expected dump file {name}",
+    },
+    "settings.restore.copy_failed": {
+        "ar": "فشل نسخ ملف قاعدة بيانات Postgres",
+        "en": "Copy failed for the Postgres dump",
+    },
+    "settings.restore.no_match": {
+        "ar": "لا توجد نسخة مطابقة لقاعدة بيانات Postgres للنسخة {generation}",
+        "en": "No matching Postgres dump for {generation}",
+    },
+    "settings.restore.manifest": {
+        "ar": "يُحدّد سجل النسخة ملف قاعدة البيانات عند الاسترجاع.",
+        "en": "The manifest confirms the dump during restore.",
+    },
+    "settings.restore.not_private": {
+        "ar": "تعذّر تأمين ملف النسخة الاحتياطية الذي أنشأه pg_dump",
+        "en": "Cannot secure pg_dump output",
+    },
+    "settings.restore.exit": {
+        "ar": "فشل استرجاع قاعدة البيانات عبر pg_restore (رمز الخروج {code})",
+        "en": "pg_restore failed (exit {code})",
+    },
+    "settings.restore.failed": {
+        "ar": "فشل استرجاع قاعدة البيانات عبر pg_restore",
+        "en": "pg_restore failed",
+    },
+    "settings.restore.target": {
+        "ar": "تعذّر التحقق من قاعدة بيانات كاظمه المحددة في الإعدادات. توقفت الاستعادة.",
+        "en": "Cannot verify the configured Kazma database. Restore stopped.",
+    },
+    "settings.restore.preview": {
+        "ar": "معاينة استرجاع {dump} إلى قاعدة بيانات كاظمه المحددة في الإعدادات.",
+        "en": "Would restore {dump} into the configured Kazma database.",
+    },
+    "settings.restore.loading": {
+        "ar": "جارٍ استرجاع {dump} إلى قاعدة بيانات كاظمه المحددة في الإعدادات.",
+        "en": "Restoring {dump} into the configured Kazma database.",
+    },
+    "settings.restore.done": {
+        "ar": "تم استرجاع قاعدة بيانات Postgres.",
+        "en": "Done. Postgres restored.",
+    },
+    "settings.restore.diagnostics.zero": {
+        "ar": "لم يكتب pg_restore أي سطر تشخيصي.",
+        "en": "pg_restore wrote 0 diagnostic lines.",
+    },
+    "settings.restore.diagnostics.one": {
+        "ar": "كتب pg_restore سطرًا تشخيصيًا واحدًا.",
+        "en": "pg_restore wrote one diagnostic line.",
+    },
+    "settings.restore.diagnostics.two": {
+        "ar": "كتب pg_restore سطرين تشخيصيين.",
+        "en": "pg_restore wrote two diagnostic lines.",
+    },
+    "settings.restore.diagnostics.few": {
+        "ar": "كتب pg_restore {n} أسطر تشخيصية.",
+        "en": "pg_restore wrote {n} diagnostic lines.",
+    },
+    "settings.restore.diagnostics.many": {
+        "ar": "كتب pg_restore {n} سطرًا تشخيصيًا.",
+        "en": "pg_restore wrote {n} diagnostic lines.",
+    },
+    "settings.restore.diagnostics.other": {
+        "ar": "كتب pg_restore {n} سطر تشخيصي.",
+        "en": "pg_restore wrote {n} diagnostic lines.",
+    },
     "settings.bkc.heading": {
         "ar": "نسخة سحابية مشفرة",
         "en": "Encrypted cloud copy",
@@ -3278,8 +3398,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_created": {"en": "{name} can sign in now.", "ar": "يمكن لـ {name} الدخول الآن."},
     "settings.people_delete_title": {"en": "Delete {name}?", "ar": "حذف {name}؟"},
     "settings.people_delete_confirm": {
-        "en": "They can no longer sign in and leave every space. Their own space stays, closed, until it is erased.",
-        "ar": "لن يتمكن من الدخول بعد الآن ويخرج من كل مساحة. تبقى مساحته الخاصة مغلقة حتى تُمحى.",
+        "en": "They can no longer sign in and leave every space. Kazma disconnects the accounts they linked "
+              "in each shared space. Their own space stays closed until it is erased.",
+        "ar": "لن يتمكن من الدخول بعد الآن ويخرج من كل مساحة. يفصل Kazma الحسابات التي ربطها في كل مساحة "
+              "مشتركة. تبقى مساحته الخاصة مغلقة حتى تُمحى.",
     },
     "settings.people_deleted": {"en": "{name} was deleted.", "ar": "حُذف {name}."},
     "settings.people_closed_title": {"en": "Closed spaces of deleted people", "ar": "مساحات مغلقة لأشخاص محذوفين"},
@@ -3933,6 +4055,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تبقى المساحة المشتركة مع مالكها: المالك لا يغادرها.",
     },
     "settings.people_err.not_yours": {"en": "That is not yours to do in this space.", "ar": "ليس لك أن تفعل ذلك في هذه المساحة."},
+    "settings.people_err.disconnect_failed": {
+        "en": "Kazma could not finish disconnecting the accounts. Check membership and connections before trying again.",
+        "ar": "تعذّر على Kazma إكمال فصل الحسابات. تحقّق من العضوية والحسابات المرتبطة قبل المحاولة مجددًا.",
+    },
+    "settings.people_err.memory_unavailable": {
+        "en": "Kazma could not record the memory cleanup. Membership is unchanged. Some accounts may already be disconnected.",
+        "ar": "تعذّر على Kazma تسجيل طلب محو المعلومات من الذاكرة. لم تتغيّر العضوية. ربما فُصلت بعض الحسابات بالفعل.",
+    },
+    "settings.people_err.membership_changed": {
+        "en": "This person’s memberships changed. Review their spaces and try again.",
+        "ar": "تغيّرت عضويات هذا الشخص. راجع مساحاته وحاول مجددًا.",
+    },
     "settings.people_err.forget_failed": {
         "en": "The person is out of the space, but the facts Kazma filed under them there could not be "
               "forgotten yet. Tell the admin.",
@@ -3984,20 +4118,23 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.space_remove_title": {"en": "Take {name} out of {space}?", "ar": "إخراج {name} من {space}؟"},
     "settings.space_remove_confirm": {
         "en": "Kazma forgets every fact it filed under them in this space: what they said about themself and "
-              "what others said about them. Their messages stay in its chats. They are told at their next "
+              "what others said about them. Kazma disconnects the accounts they linked here. "
+              "Their messages stay in its chats. They are told at their next "
               "page load.",
         "ar": "ينسى Kazma كل حقيقة سجّلها عنه في هذه المساحة: ما قاله عن نفسه وما قاله الآخرون عنه. تبقى "
-              "رسائله في محادثاتها. سيُبلَّغ عند تحميل صفحته التالية.",
+              "رسائله في محادثاتها. يفصل Kazma الحسابات التي ربطها هنا. سيُبلَّغ عند تحميل صفحته التالية.",
     },
     "settings.space_removed": {"en": "{name} was taken out.", "ar": "أُخرج {name}."},
     "settings.space_leave": {"en": "Leave this space", "ar": "مغادرة هذه المساحة"},
     "settings.space_leave_title": {"en": "Leave {name}?", "ar": "مغادرة {name}؟"},
     "settings.space_leave_confirm": {
         "en": "When you leave, Kazma forgets every fact it filed under you in this space: what you said about "
-              "yourself and what others said about you. Your messages stay in its chats, as the "
+              "yourself and what others said about you. Kazma disconnects the accounts you linked here. "
+              "Your messages stay in its chats, as the "
               "conversation's history. To come back, the admin adds you again.",
         "ar": "عند مغادرتك ينسى Kazma كل حقيقة سجّلها عنك في هذه المساحة: ما قلته عن نفسك وما قاله الآخرون "
-              "عنك. تبقى رسائلك في محادثاتها، جزءًا من تاريخ المحادثة. وللعودة يضيفك المسؤول من جديد.",
+              "عنك. يفصل Kazma الحسابات التي ربطتها هنا. تبقى رسائلك في محادثاتها، جزءًا من تاريخ المحادثة. "
+              "وللعودة يضيفك المسؤول من جديد.",
     },
     "settings.space_left": {"en": "You left {name}.", "ar": "غادرت {name}."},
     "settings.space_owner_stays": {
@@ -7762,18 +7899,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.livekit_vault_hint": {
         "ar": "يُحفظ كلاهما مشفّرًا في الخزنة ويظهران هكذا <code>********</code> بعد التعيين.",
         "en": "Both are stored encrypted in the vault and shown as <code>********</code> once set.",
-    },
-    "settings.role_viewer": {
-        "ar": "مشاهد",
-        "en": "viewer",
-    },
-    "settings.role_operator": {
-        "ar": "مشغّل",
-        "en": "operator",
-    },
-    "settings.role_admin": {
-        "ar": "مشرف",
-        "en": "admin",
     },
     "settings.tts_voice_auto": {
         "ar": "تلقائي — بلغة الرسالة",

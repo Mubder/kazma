@@ -27,9 +27,11 @@
 
 # Vendored as their publisher ships them, byte for byte, on every checkout:
 # their SHA-256 is recorded beside them (vendored.json) and checked by
-# tests/test_vendor_livekit.py.
+# tests/test_vendor_livekit.py and tests/test_vendor_cytoscape.py.
 kazma-ui/kazma_ui/static/vendor/livekit/livekit-client.umd.js -text
 kazma-ui/kazma_ui/static/vendor/livekit/LICENSE -text
+kazma-ui/kazma_ui/static/vendor/cytoscape/cytoscape.min.js -text
+kazma-ui/kazma_ui/static/vendor/cytoscape/LICENSE -text
 
 # Binary — never convert. No churn: these were never being converted.
 *.png binary

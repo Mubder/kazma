@@ -95,6 +95,25 @@
   --neutral: var(--text-secondary);
   --neutral-subtle: color-mix(in srgb, var(--text-muted) 14%, transparent);
   --neutral-border: color-mix(in srgb, var(--text-muted) 35%, transparent);
+  /* A person's role as a badge (.role-badge): each on a status tone, so it
+     follows the theme, and none a person's own colour (--person-*). Admin
+     is amber (elevated, not an error), Operator blue, Viewer neutral; in a
+     shared space, its Owner amber and a Member green. */
+  --role-admin: var(--warning);
+  --role-admin-subtle: var(--warning-subtle);
+  --role-admin-border: var(--warning-border);
+  --role-operator: var(--info);
+  --role-operator-subtle: var(--info-subtle);
+  --role-operator-border: var(--info-border);
+  --role-viewer: var(--text-muted);
+  --role-viewer-subtle: var(--neutral-subtle);
+  --role-viewer-border: var(--neutral-border);
+  --role-owner: var(--warning);
+  --role-owner-subtle: var(--warning-subtle);
+  --role-owner-border: var(--warning-border);
+  --role-member: var(--success);
+  --role-member-subtle: var(--success-subtle);
+  --role-member-border: var(--success-border);
 
   /* Older surface names follow the scale (components and templates use
      them). --bg-elevated / --bg-surface were raised in dark and BELOW the
@@ -4389,6 +4408,15 @@ details.kazma-working > summary {
 .badge-sse,
 .badge-basic,
 .badge-standard { --badge-tint: var(--neutral-subtle); color: var(--neutral); }
+/* A person's role (the account button, the People page, a space's members):
+   one badge, its word always shown, the role's colour on its own tint with a
+   thin edge. An unknown role stays neutral. */
+.role-badge { border: 1px solid var(--neutral-border); }
+.role-badge[data-role="admin"] { --badge-tint: var(--role-admin-subtle); color: var(--role-admin); border-color: var(--role-admin-border); }
+.role-badge[data-role="operator"] { --badge-tint: var(--role-operator-subtle); color: var(--role-operator); border-color: var(--role-operator-border); }
+.role-badge[data-role="viewer"] { --badge-tint: var(--role-viewer-subtle); color: var(--role-viewer); border-color: var(--role-viewer-border); }
+.role-badge[data-role="owner"] { --badge-tint: var(--role-owner-subtle); color: var(--role-owner); border-color: var(--role-owner-border); }
+.role-badge[data-role="member"] { --badge-tint: var(--role-member-subtle); color: var(--role-member); border-color: var(--role-member-border); }
 
 /* ── 16. Toggle switch ──────────────────────────────────────────── */
 /* The reference's switch: a 40x22 pill, the track off / the accent on, a
@@ -9532,6 +9560,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 }
 .identity-label bdi { font-weight:600; }
 .identity-label small { font-size:.8rem; color:var(--text-secondary); }
+.identity-label .role-badge { display:inline-flex; max-width:100%; font-size:.72rem; padding:0 7px; margin-top:2px; }
 .shell-identity .ki { color:var(--text-secondary); font-size:16px; }
 .shell-identity .person-dot { margin-inline:8px; flex:none; background:var(--person,var(--accent)); }
 .sidebar.collapsed .shell-identity :is(.identity-label,.ki) { display:none; }

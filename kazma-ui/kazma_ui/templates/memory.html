@@ -9,6 +9,11 @@
   {{ t('memory.title') }}
 {% endblock %}
 
+{% block head %}
+<link rel="stylesheet" href="/static/css/memory_map.css?v={{ css_version() }}">
+<link rel="stylesheet" href="/static/css/memory_tidy.css?v={{ css_version() }}">
+{% endblock %}
+
 {% block content %}
 <script>
   window.__MEM_STRINGS = {
@@ -495,6 +500,8 @@
           </template>
         </ul>
       </div>
+      {# Kazma's model proposes clean-ups; the person decides each one. #}
+      {% include "components/memory_tidy.html" %}
     </div>
 
     <div x-show="loading" role="status" aria-live="polite" style="padding:0.5rem;color:var(--text-muted);font-size:0.85rem;">{{ t('common.loading') }}</div>
@@ -510,7 +517,9 @@
 {% block scripts %}
 <script src="/static/js/search_fold.js?v={{ js_version() }}"></script>
 <script src="/static/js/memory.js?v={{ js_version() }}"></script>
+<script src="/static/js/memory_map.js?v={{ js_version() }}"></script>
 <script src="/static/js/memory_console.js?v={{ js_version() }}"></script>
+<script src="/static/js/memory_tidy.js?v={{ js_version() }}"></script>
 <script src="/static/js/shared_memory_notice.js?v={{ js_version() }}"></script>
 <script src="/static/js/history_import.js?v={{ js_version() }}"></script>
 <script>

@@ -1,0 +1,13 @@
+{
+  "package": "mermaid",
+  "version": "10.9.8",
+  "license": "MIT",
+  "license_note": "The npm package ships no LICENSE file; its package.json declares MIT (author Knut Sveidqvist).",
+  "source": "https://registry.npmjs.org/mermaid/-/mermaid-10.9.8.tgz",
+  "integrity": "sha512-gmIhmkmD/3DL5lErDV71E/cFUkEbBW4VTFpsJH1HSYjeBICRKOoc4AZem+RNz/FhhCXKBMZiD75bIfBlb2A4yA==",
+  "from": "dist/mermaid.min.js",
+  "sha256": {
+    "/static/js/mermaid.min.js": "8d607d7ef1d077a8aa202e18e62212bfa992c68bfeabc5cf45d51a128fe6675d"
+  },
+  "rebuild": "npm pack mermaid@<version>; copy dist/mermaid.min.js to static/js/mermaid.min.js; update this record"
+}

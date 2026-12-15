@@ -1751,9 +1751,9 @@
         tokenRoleLabel(role) {
             // A token made before tokens chose a role acts as an operator.
             const words = {
-                viewer: _t('settings.role_viewer', 'viewer'),
-                operator: _t('settings.role_operator', 'operator'),
-                admin: _t('settings.role_admin', 'admin'),
+                viewer: _t('common.role_viewer', 'Viewer'),
+                operator: _t('common.role_operator', 'Operator'),
+                admin: _t('common.role_admin', 'Admin'),
             };
             return words[role || 'operator'] || words.viewer;
         },
@@ -2056,6 +2056,7 @@
                     this.pkgDbUrlSet = !!data.db_url_set;
                     this.pkgMemory = data.memory || { status: '', summary: '', headline: '', layers: {}, issues: [] };
                     this.pkgAdvisories = Array.isArray(data.advisories) ? data.advisories : [];
+                    this.pkgBrowser = Array.isArray(data.browser) ? data.browser : [];
                     this.pkgInstall = data.install || { mode: null, at: null, chosen: 0, total: 0 };
                 }
             } finally {

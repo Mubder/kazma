@@ -184,9 +184,11 @@ _OWN_SETTINGS = (
 
 #: A person's own arrangement of the interface, which every signed-in role
 #: keeps for itself in every mode: it changes nothing but their own page
-#: (``kazma_ui.nav_menu``, the side menu each person arranges).
+#: (``kazma_ui.nav_menu``, the side menu each person arranges) and the name
+#: they are shown by (``kazma_ui.account_name_api``).
 _OWN_ARRANGEMENT = (
     ("/api/nav-menu", "PUT"),
+    ("/api/account/name", "PUT"),
 )
 
 
@@ -260,6 +262,8 @@ _VIEWER_OK_PREFIXES = (
     "/dashboard",
     "/chat",
     "/health",
+    # Who is signed in, for the account button: a viewer's own name and role.
+    "/api/auth/me",
     "/",
 )
 

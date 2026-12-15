@@ -3,7 +3,7 @@
 
 **A. Peer trust and request handling**
 
-- Restrict credential-free admin cookies to trusted loopback peers. Apply `auth._peer_trust_allowed` equally to `_should_auto_issue_cookie()` and `websocket_is_authenticated()` (`tests/test_audit_2026_08_29_regressions.py`).
+- Restrict credential-free admin cookies to trusted loopback peers, decided only by `peer_integrity.loopback_peer`. Apply `auth._peer_trust_allowed` equally to `_should_auto_issue_cookie()` and `websocket_is_authenticated()` (`tests/test_audit_2026_08_29_regressions.py`).
 - Honor forwarded client and protocol only from `KAZMA_TRUSTED_PROXIES`. Match CIDRs through `auth._is_trusted_proxy`, discarding wildcards.
 - Deny proxy peer trust unless `KAZMA_LOOPBACK_AUTOLOGIN=1` explicitly opts in. Preserve direct-client handling (`auth._peer_trust_allowed`).
 - Key rate limits, login throttling and audit logs through `auth.client_address(request)`. Require `KAZMA_AUTOLOGIN_HOSTS` listing for local .local, .lan and .test names.
@@ -19,7 +19,7 @@
 - Authenticate first. Defer unsupported methods to router 405 across role, demo and space checks using `request_path.method_not_served` (`tests/test_wrong_method_answer.py`).
 - Evaluate `request_path.judged_path` throughout. Refuse decoded question marks and hashes (`tests/test_gates_judge_the_routed_path.py`).
 - Group IPv6 by /64 with `rate_limit.address_key`. Charge full PBKDF2 per refused local login and cap each throttle table at 4,096 (`tests/test_login_tables_bounded.py`).
-- Never allocate on reads. Evict stale then below-half-limit keys only. Refuse new entries when full and justify all login maximum checks (`tests/test_login_tables_bounded.py`).
+- Never allocate on reads. Evict stale keys, then the oldest key of the network holding most (IPv6 /48, IPv4 /24); never refuse for room (`tests/test_login_tables_bounded.py`).
 - Ignore attempts lacking password and secret. Count names only with passwords. Separate real `platform_rbac.get_user` accounts and equivalent decoy windows (`tests/test_login_tables_bounded.py`).
 
 **B. Approval**

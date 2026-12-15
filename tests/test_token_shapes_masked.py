@@ -286,6 +286,12 @@ def _p_pg_argv(text):
     return _redact_cmd(["pg_dump", text, *words])
 
 
+def _p_tidy_masked(text):
+    from kazma_core.memory.tidy_graph import masked
+
+    return masked(text)
+
+
 def _p_self_check_mask(text):
     from kazma_cli.self_check import _mask
 
@@ -293,6 +299,7 @@ def _p_self_check_mask(text):
 
 
 PROBES = {
+    "kazma-core/kazma_core/memory/tidy_graph.py::masked": _p_tidy_masked,
     "kazma-core/kazma_core/errors.py::redact_secrets": _p_redact_secrets,
     "kazma-core/kazma_core/errors.py::_redact_secret_text": _p_redact_secret_text,
     "kazma-core/kazma_core/support/problem_report.py::redacted": _p_problem_report,

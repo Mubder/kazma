@@ -375,15 +375,23 @@ def _client_host(request: Request) -> str:
 
 
 def _is_loopback_client(request: Request) -> bool:
-    """True when the resolved client address is loopback (local operator)."""
-    host = _client_host(request)
-    return host in ("127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1")
+    """True when the resolved client address is loopback (local operator):
+    any loopback address, by the one rule every peer check asks
+    (``peer_integrity.loopback_peer``)."""
+    from kazma_core.security.peer_integrity import loopback_peer
+
+    return loopback_peer(_client_host(request))
 
 
 def _is_private_lan_client(request: Request) -> bool:
-    """True for RFC1918 / link-local peers (home lab, WSL, Docker bridge)."""
+    """True for RFC1918 / link-local peers (home lab, WSL, Docker bridge).
+    Never a loopback address: ``ipaddress`` calls all of 127.0.0.0/8
+    private, and a process on this machine that connected from 127.0.0.2
+    was taken for a device on the network (2026-12)."""
+    from kazma_core.security.peer_integrity import loopback_peer
+
     host = _client_host(request)
-    if not host:
+    if not host or loopback_peer(host):
         return False
     try:
         import ipaddress
@@ -703,18 +711,10 @@ def _open_mode_host_refused(request: Any) -> bool:
     is not a declared proxy is judged: a request through a proxy (the public
     demo) carries the proxy's public name by design.
     """
-    peer = _peer_host(request)
-    if not peer:
-        return False
-    import ipaddress
+    from kazma_core.security.peer_integrity import loopback_peer
 
-    try:
-        ip = ipaddress.ip_address(peer.split("%")[0])
-    except ValueError:
-        return peer == "localhost" and not _host_cannot_be_rebound(request)
-    if ip.version == 6 and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    if not ip.is_loopback or _is_trusted_proxy(peer):
+    peer = _peer_host(request)
+    if not peer or not loopback_peer(peer) or _is_trusted_proxy(peer):
         return False
     return not _host_cannot_be_rebound(request)
 
@@ -1548,7 +1548,6 @@ MEMBER_INSTALL_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/models/options"): "the chat's and the swarm's model picker: the models this person may use",
     ("GET", "/api/voice/livekit/status"): "the chat's voice button asks whether live voice is on (no secret) "
     "before it asks its own room's token",
-    ("GET", "/api/dashboard/status"): "the Dashboard page: its counts and traces are the bound space's own (S1-22)",
     ("GET", "/api/telemetry/stream"): "the Dashboard page's machine load: two numbers, CPU and memory",
     ("GET", "/api/documents/health"): "the Documents page: which engines read and render a document",
     ("GET", "/api/documents/ops/readiness"): "the Documents page's storage status",

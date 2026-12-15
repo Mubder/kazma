@@ -56,6 +56,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from kazma_core.errors import refused_sentence
 from kazma_core.spaces import identity
 from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, OWNER_SPACE_ID, new_space_id, spaces_enforced
 
@@ -237,6 +238,9 @@ def list_people() -> list[dict[str, Any]]:
         {
             "id": account_id,
             "name": str(account.get("name") or ""),
+            # The name they are shown by (``identity.display_name``); the
+            # sign-in name stays ``name``.
+            "display_name": identity.display_name(account),
             "role": str(account.get("role") or "member"),
             "enabled": bool(account.get("enabled", True)),
             "created_at": str(account.get("created_at") or ""),
@@ -448,7 +452,7 @@ def list_shared_spaces() -> list[dict[str, Any]]:
     the folder it works in. Never a word of what it holds."""
     reg = identity.read_registry()
     roots = _project_roots()
-    names = {account_id: str(account.get("name") or "") for account_id, account in reg["accounts"].items()}
+    names = {account_id: identity.display_name(account) for account_id, account in reg["accounts"].items()}
     spaces = []
     for space_id, space in reg["spaces"].items():
         if space.get("personal_of") or space_id == OWNER_SPACE_ID or space.get("erasing_at"):
@@ -692,9 +696,9 @@ def leave_space(space_id: str, *, by: str) -> dict[str, Any]:
         _take_out(reg, space_id, by)
         _record(reg, "member_left", by, by, space=space_id)
 
-    seq = _journal_then(_change, space_id, by)
+    seq, disconnected = _journal_then(_change, space_id, by)
     logger.info("[people] member left space=%s id=%s", space_id, by)
-    return _after_leaving(space_id, by, seq)
+    return {**_after_leaving(space_id, by, seq), "disconnected": disconnected}
 
 
 def remove_member(space_id: str, account_id: str, *, by: str) -> dict[str, Any]:
@@ -716,29 +720,43 @@ def remove_member(space_id: str, account_id: str, *, by: str) -> dict[str, Any]:
         _record(reg, "member_removed", account_id, by, space=space_id)
 
     try:
-        seq = _journal_then(_change, space_id, account_id)
+        seq, disconnected = _journal_then(_change, space_id, account_id)
     except PeopleRefused as exc:
         if exc.code == "not_yours":
             raise PeopleRefused(exc.code, 403, str(exc)) from exc
         raise
     logger.info("[people] member removed space=%s id=%s by=%s", space_id, account_id, by)
-    return _after_leaving(space_id, account_id, seq)
+    return {**_after_leaving(space_id, account_id, seq), "disconnected": disconnected}
 
 
-def _journal_then(change: Any, space_id: str, account_id: str) -> int:
-    """Journal the forget of *account_id*'s entry in *space_id*, then make
-    the membership *change* (the S2-12 review, finding 4): a stop between
-    the two leaves an entry the forget convergence applies, so the facts go
-    whatever happens next. The change is tried on a copy first, so a
-    refused one journals nothing; a replay of an entry whose person is
-    still a member forgets nothing (``forget_journal._still_a_member``).
-    Returns the entry's sequence number."""
+def _journal_then(change: Any, space_id: str, account_id: str) -> tuple[int, int]:
+    """Validate a single departure on a copy before disconnecting anything."""
     import copy
 
     _changed_on(change, copy.deepcopy(identity.read_registry()))
-    seq = _journal_entry_forget(space_id, account_id)
-    _changed(change)
-    return seq
+    seqs, count = _depart(change, [space_id], account_id)
+    return seqs[space_id], count
+
+
+def _depart(change: Any, spaces: list[str], account: str) -> tuple[dict[str, int], int]:
+    """Disconnect everywhere before journaling, then publish the departure.
+    The journal can only forget facts. A replay before publication finds
+    a current member and spares their facts (forget_journal._still_a_member).
+    At either side of publication their connections are already gone."""
+    from kazma_core.db.pg_helpers import store_errors
+    from kazma_core.spaces.connected_accounts import disconnecting
+
+    try:
+        with disconnecting(spaces, account) as count:
+            seqs = {space: _journal_entry_forget(space, account) for space in spaces}
+            _changed(change)
+            return seqs, count
+    except (PeopleRefused, identity.IdentityUnavailable):
+        raise
+    except store_errors() as exc:
+        logger.warning("[people] departure could not finish (%s)", type(exc).__name__)
+        raise PeopleRefused("disconnect_failed", 503,
+                            refused_sentence("settings.people_err.disconnect_failed")) from exc
 
 
 def _changed_on(change: Any, reg: dict[str, Any]) -> None:
@@ -761,7 +779,7 @@ def _journal_entry_forget(space_id: str, account_id: str) -> int:
                        account_id, space_id, type(exc).__name__)
         raise PeopleRefused(
             "memory_unavailable", 503,
-            "Memory cannot record this change right now, so nothing changed. Try again.",
+            refused_sentence("settings.people_err.memory_unavailable"),
         ) from exc
 
 
@@ -991,6 +1009,7 @@ def delete_person(account_id: str, *, by: str) -> None:
     _require_enforced()
     legacy: list[str] = []
     shared: list[str] = []
+    prepared: set[str] | None = None
 
     def _change(reg: dict[str, Any]) -> None:
         account = _person(reg, account_id)
@@ -1000,6 +1019,8 @@ def delete_person(account_id: str, *, by: str) -> None:
             if m.get("account") == account_id
             and not (reg["spaces"].get(str(m.get("space"))) or {}).get("personal_of")
         ]
+        if prepared is not None and set(shared) != prepared:
+            raise identity.IdentityError("membership_changed", "membership_changed")
         del reg["accounts"][account_id]
         reg["policies"].pop(account_id, None)
         reg["memberships"] = [m for m in reg["memberships"] if m.get("account") != account_id]
@@ -1016,10 +1037,8 @@ def delete_person(account_id: str, *, by: str) -> None:
     import copy
 
     _changed_on(_change, copy.deepcopy(identity.read_registry()))
-    # Journaled before the account goes (the S2-12 review, finding 4); the
-    # forget convergence also forgets any entry of an account that is gone.
-    seqs = {space_id: _journal_entry_forget(space_id, account_id) for space_id in shared}
-    _changed(_change)
+    prepared = set(shared)
+    seqs, _ = _depart(_change, shared.copy(), account_id)
     _end_sessions_of(legacy[0] if legacy else account_id)
     # Their second factor goes with them (S4-02).
     from kazma_core.security.second_factor import SecondFactorUnavailable, forget
@@ -1161,7 +1180,7 @@ def spaces_usage() -> dict[str, Any]:
     from kazma_core.spaces.space_limits import SHIPPED, limits_for_spaces, usage_of
 
     reg = identity.read_registry()
-    names = {account_id: str(account.get("name") or "") for account_id, account in reg["accounts"].items()}
+    names = {account_id: identity.display_name(account) for account_id, account in reg["accounts"].items()}
     out = []
     for space_id, space in reg["spaces"].items():
         if space.get("erasing_at") or (space.get("personal_of") and space.get("account_deleted_at")):

@@ -664,7 +664,12 @@ def register_memory_tools(registry: Any) -> None:
         chat, turn = _chat_of_call()
         question = latest_user_message(get_current_session_messages() or [])
         if not approved and not is_forget_request(question):
-            return False
+            # A by-id retirement may accompany an update. Require evidence
+            # from the speaker's own words before retaining that turn.
+            from kazma_core.memory.belief_extractor import extract_beliefs_heuristic
+
+            if extract_beliefs_heuristic(question):
+                return False
         try:
             return keep_turn_out(chat, turn, question, tenant_id=get_current_tenant_id(), turn_uid=_turn_uid())
         except (sqlite3.Error, OSError):

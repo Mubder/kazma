@@ -194,10 +194,11 @@ def set_colour(account_id: str, colour: str) -> str:
 
 
 def _display_name(reg: dict[str, Any], account_id: str) -> str:
-    """The name a page shows for an account (``space_binding.other_authors``'
-    rule: its display name, its name, or its id)."""
-    account_ = reg["accounts"].get(account_id) or {}
-    return str(account_.get("display_name") or account_.get("name") or account_id)
+    """The name a page shows for an account (``identity.display_name``: its
+    display name, its name, or its id)."""
+    from kazma_core.spaces import identity
+
+    return identity.display_name(reg["accounts"].get(account_id), account_id)
 
 
 def _live_spaces(reg: dict[str, Any]) -> set[str]:

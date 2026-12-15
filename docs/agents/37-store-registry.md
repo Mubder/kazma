@@ -34,7 +34,7 @@
 **Install boundaries**
 
 - Identify code via `is_kazma_install_path` and `paths.installed_project_root` regardless of data-root placement. Cover tracked top-level entries, git metadata, environments and caches in `INSTALL_CODE_ENTRIES`.
-- Protect package roots, base interpreter tree and top-level importables via `_package_roots` and `store_registry.IMPORTABLE_SUFFIXES`. Preserve ordinary owner files, checkout folder itself and noncode work (`tests/test_install_edits_refused.py`).
+- Protect package roots, base interpreter tree and top-level importables via `_package_roots`, `store_registry.untracked_code_at_top` (namespace folders included) and `IMPORTABLE_SUFFIXES`. Preserve ordinary owner files, checkout folder itself and noncode work (`tests/test_install_edits_refused.py`).
 - Use `is_in_install_tree` only for workspace placement and move notices, excluding data. Keep separate data, home and skill access rules (`store_registry.py`).
 - Declare filesystem, execution, workspace and host writers in `INSTALL_DOORS` or justify `NOT_INSTALL_DOORS`. Test installed and sandbox layouts (`tests/test_install_edits_refused.py`).
 - Require `safety/install_edits.install_refusal` before approval and effect across writes, deletion, moves, execution, git, tests, installers, downloads, research and IDE/MCP (`call_preflight.INSTALL_PREFLIGHT_TOOLS`).
@@ -70,7 +70,7 @@
 - Parse child options using platform Python semantics. Reject startup isolation bypasses and file-reading extended options. Preserve guard-only PYTHONPATH and PYTHONNOUSERSITE (`safety/install_guard`).
 - Validate inherited or plain-text dictionary environments immediately before launch. Protect loader values, startup variables and drive working directories. Refuse nested virtual environments (`install_guard._HARMLESS_START`).
 - Permit Windows process creation only through checked Popen arguments. Limit native calls to `install_guard.NATIVE_READS`, allowing library loading while refusing SQLite extensions (`safety/install_guard`).
-- Classify interpreter extensions via `install_guard.EXTENSION_MODULES`. Block `NATIVE_BRIDGES` at import and loader. In strict mode include `STRICT_BRIDGES`, otherwise judge SQLite file targets (`tests/test_install_edits_refused.py`).
+- Classify interpreter extensions via `install_guard.EXTENSION_MODULES`; strict runs load site extensions only from `SITE_EXTENSIONS` packages. Block `NATIVE_BRIDGES` at import and loader. In strict mode include `STRICT_BRIDGES`, otherwise judge SQLite file targets (`tests/test_install_edits_refused.py`).
 - Protect builtin/dynamic loaders and original code constants. Restrict `ConnectPipe` to named pipes. Prevent duplicate loads through `LOAD_ONCE` (`safety/install_guard`).
 - Refuse registry writes, additional audit hooks and garbage-collector walks. Block tracing and other threads' frames in strict mode (`safety/install_guard`).
 - Delegate native and registry controls to Windows only on token-confirmed Low integrity. Preserve file and process checks. Treat interpreter defenses as supplemental (`safety/install_guard`).

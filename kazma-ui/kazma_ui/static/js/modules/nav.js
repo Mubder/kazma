@@ -41,7 +41,6 @@ function kazmaNewChat() {
 // soft-nav never runs them again.
 const GLOBAL_LIB_PATHS = [
     '/static/js/app.js',
-    '/static/js/htmx.min.js',
     '/static/js/alpine.min.js',
     '/static/js/icons.js',
     '/static/js/space_scope.js',
@@ -325,7 +324,7 @@ export function initSoftNav() {
     /**
      * Run the incoming page's scripts in the order the page has them, as a
      * page load does: its bundles (settings.js, agents.js, …; importmap, ES
-     * modules, Alpine, HTMX and icons are the shell's) and its inline
+     * modules, Alpine and icons are the shell's) and its inline
      * scripts, each where it stands.
      *
      * Pages put their words inline before the script that reads them

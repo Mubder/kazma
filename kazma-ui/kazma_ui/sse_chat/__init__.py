@@ -1,4 +1,4 @@
-"""SSE Chat Router — Bridges LangGraph astream_events to HTMX/Alpine frontend.
+"""SSE Chat Router — Bridges LangGraph astream_events to the Alpine frontend.
 
 Provides POST /api/chat/stream which:
   1. Receives a user message + optional session_id.

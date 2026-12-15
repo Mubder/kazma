@@ -437,6 +437,10 @@ class _Flow:
 #: Leaves of a user message that are Kazma's own values, not outside text:
 #: (file, function) -> (the leaves' source text, why).
 _OWN_LEAVES: dict[tuple[str, str], tuple[frozenset[str], str]] = {
+    ("kazma-core/kazma_core/memory/tidy_propose.py", "_messages_for"): (
+        frozenset({"_rules(language)", "_names_rules(language)"}),
+        "the tidy-up's own instructions: constant text with the fixed type and link-predicate lists and "
+        "the page's language name (English or Arabic); the memory itself is the fenced part"),
     ("kazma-skills/kazma_skills/native/email_manager/analyze.py", "_llm_analyze"): (
         frozenset({"instruction"}),
         "one of three constant instructions analyze_email_text picks by focus"),

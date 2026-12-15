@@ -107,6 +107,7 @@ __all__ = [
     "space_rule",
     "store_name_for",
     "store_refusal",
+    "untracked_code_at_top",
 ]
 
 logger = logging.getLogger(__name__)
@@ -686,6 +687,8 @@ _MEMORY_STATE_CONTENT: dict[str, tuple[str, ...]] = {
     "memory_profile": ("about",),
     "memory_member_profile": ("about",),
     "memory_changes": ("subject", "predicate", "old_value", "new_value"),
+    # The tidy-up's proposals: the things they name and the model's reason.
+    "memory_tidy_proposals": ("entity_id", "target", "reason"),
     "memory_summaries": ("title", "summary_text", "metadata_json"),
     "graph_associations": ("group_root", "member", "label", "metadata_json"),
     "procedural_dags": (
@@ -2155,13 +2158,14 @@ KAZMA_PACKAGES: tuple[str, ...] = (
 #: work, its stores under their own rule), Kazma's home (``.kazma``: its
 #: state; an installed agent skill is changed by the skill tools), and
 #: anything else the owner keeps in the folder (notes, research, downloads),
-#: which the workspace rules govern.
+#: which the workspace rules govern -- but a module in any folder there that
+#: an import can name is code all the same (:func:`_importable_at_top`).
 INSTALL_CODE_ENTRIES: frozenset[str] = frozenset({
     # Kazma's packages and its own programs.
     "kazma-core", "kazma-gateway", "kazma-ui", "kazma-tui", "kazma-cli", "kazma-skills",
     "scripts", "deploy", "serve.py", "run.sh", "setup.ps1", "setup.sh", "setup.cmd",
     # Its tests and what they load.
-    "tests", "fuzz", "loadtests", "conftest.py", "examples",
+    "tests", "fuzz", "conftest.py", "examples",
     # How it is built, locked, packaged and checked.
     "pyproject.toml", "uv.lock", "Dockerfile", "Dockerfile.demo", "docker-compose.yml",
     "docker-compose.ha.yml", "docker-compose.postgres.yml", "fly.toml", ".dockerignore",
@@ -2174,9 +2178,10 @@ INSTALL_CODE_ENTRIES: frozenset[str] = frozenset({
     "docs", "README.md", "README.ar.md", "SECURITY.md", "SECURITY.ar.md", "CHANGELOG.md", "changelog.d",
     "CONTRIBUTING.md", "LICENSE", "METRICS.md", "AGENTS.md", "architecture.md",
     "GEMINI.md", ".claude", ".cursor", ".grok",
-    # Git, the environment, and what a test or lint run leaves behind.
+    # Git, the environment, and what a test or lint run leaves behind (an
+    # interpreter's cache of the top's own modules among it).
     ".git", ".venv", ".pytest_cache", ".pytest_tmp_run_skills_tests", ".ruff_cache",
-    ".mypy_cache",
+    ".mypy_cache", "__pycache__",
     # What npm makes in the folder it starts in when it finds no package
     # above it (a workspace that is the install's folder, live's).
     "node_modules", "package.json", "package-lock.json",
@@ -2226,13 +2231,54 @@ INSTALL_DEPLOY_RECORD = ".kazma/install_deploy.json"
 
 
 def _importable_at_top(checkout: Path, parts: tuple[str, ...]) -> bool:
-    """Whether the checkout entry *parts* lead into is a module or package an
-    interpreter started in the checkout would import (``uvicorn.py``,
-    ``kazma_core/__init__.py`` and what such a package holds)."""
+    """Whether *parts* (relative to the checkout) is code an interpreter
+    started in the checkout would import: a module at its top
+    (``uvicorn.py``), anything a package there holds
+    (``kazma_core/__init__.py`` and what is beside it), or a module at any
+    depth of any top-level folder an import can name, ``__init__.py`` or not.
+    Python imports such a folder as a namespace package (PEP 420), so
+    ``from neo4j import GraphDatabase`` runs ``neo4j/GraphDatabase.py``:
+    until 2026-12 only a folder that held ``__init__.py`` counted, and a
+    module planted in a new folder named as an optional package the server
+    imports was the owner's file to every write door. A folder no import
+    statement can name (``kazma-data``, ``.kazma``) holds no such module."""
     first = parts[0]
     if len(parts) == 1:
         return first.lower().endswith(IMPORTABLE_SUFFIXES)
+    if first.isidentifier() and parts[-1].lower().endswith(IMPORTABLE_SUFFIXES):
+        return True
     return parts[1].lower() == "__init__.py" or (checkout / first / "__init__.py").is_file()
+
+
+def untracked_code_at_top(checkout: Path, tracked: Iterable[str]) -> list[str]:
+    """The names at *checkout*'s top that git does not track (*tracked*: the
+    top-level names the deployed commit holds) and that are, or hold, code
+    an interpreter started there would import (:func:`_importable_at_top`,
+    the one rule): the install drift alarm and the deploy ask it. The code
+    entries (:data:`INSTALL_CODE_ENTRIES`) are left to their own checks.
+    Sorted. Blocking: it walks a folder an import can name, to its first
+    module."""
+    skipped = {os.path.normcase(n) for n in (*tracked, *INSTALL_CODE_ENTRIES)}
+    found: list[str] = []
+    for entry in sorted(checkout.iterdir(), key=lambda p: p.name):
+        name = entry.name
+        if os.path.normcase(name) in skipped:
+            continue
+        if not entry.is_dir():
+            if _importable_at_top(checkout, (name,)):
+                found.append(name)
+            continue
+        if _importable_at_top(checkout, (name, "_")):
+            found.append(name)  # a package: what it holds is code, __init__.py first
+            continue
+        if not _importable_at_top(checkout, (name, "_.py")):
+            continue  # no module under it can be: nothing to walk
+        for folder, _dirs, files in os.walk(entry):
+            rel = Path(folder).relative_to(checkout).parts
+            if any(_importable_at_top(checkout, (*rel, file)) for file in files):
+                found.append(name)
+                break
+    return found
 
 
 def install_checkout_root() -> Path | None:

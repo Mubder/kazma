@@ -495,7 +495,6 @@ REVIEWED: dict[str, frozenset[str]] = {
         "kazma-core/kazma_core/backup/restic_repo.py::restore",
         "kazma-core/kazma_core/backup/restore.py::_find_backup_root",
         "kazma-core/kazma_core/backup/restore.py::_flatten_into_data_dir",
-        "kazma-core/kazma_core/backup/restore.py::_next_steps",
         "kazma-core/kazma_core/backup/restore.py::restore_files",
         "kazma-core/kazma_core/backup/universal.py::_links_paged_before",
         "kazma-core/kazma_core/backup/universal.py::_offsite_files",
@@ -542,6 +541,8 @@ REVIEWED: dict[str, frozenset[str]] = {
     }),
     "another folder: a database's, the engine's, a package's, Kazma's own code": frozenset({
         "kazma-core/kazma_core/store_registry.py::_secret_folders",
+        # The install checkout's top: code an interpreter started there would import.
+        "kazma-core/kazma_core/store_registry.py::untracked_code_at_top",
         "kazma-cli/kazma_cli/setup.py::_holds_files",
         "kazma-cli/kazma_cli/update.py::_cleanup_broken_distributions",
         "kazma-cli/kazma_cli/update.py::_vector_memory_data_present",

@@ -244,6 +244,10 @@ MOVE_RULES: dict[tuple[str, str], MoveRule] = {
     ("memory_state.db", "episode_passage_state"): _out("derived from the memories: rebuilt here by its sweep"),
     ("memory_state.db", "memory_change_seq"): _out("the install's change counter"),
     ("memory_state.db", "memory_sweep_cursors"): _out("the install's sweep cursors"),
+    ("memory_state.db", "memory_tidy_proposals"): _out("suggestions made from the old install's memory: a "
+                                                       "review here makes its own"),
+    ("memory_state.db", "memory_tidy_rejections"): _out("hashes salted by the old install's space"),
+    ("memory_ops.db", "memory_tidy_runs"): _out(_LEDGER),
     ("memory_ops.db", "memory_task_queue"): _out("the old install's queued memory work: turn reconcile "
                                                   "rebuilds what a missing turn needs here"),
     ("memory_ops.db", "memory_audit_log"): _out(_LEDGER),
@@ -529,28 +533,9 @@ def _rewrite_checkpoint(row: dict[str, Any], swap: Callable[[str, str], str]) ->
 def _secret_group(name: str, space: str) -> str:
     """The connection a secret belongs to: its settings and secrets travel,
     or stay, together."""
-    from kazma_core.security.vault import space_name_prefixes
+    from kazma_core.spaces.connected_accounts import connection_group
 
-    own, *of_settings = space_name_prefixes(space)
-    for connection in ("connectors.x", "connectors.github"):
-        if name.startswith(tuple(f"{prefix}{connection}." for prefix in of_settings)):
-            return connection
-    inner = name.removeprefix(own)
-    parts = inner.split(".")
-    if inner != name:
-        if parts[:2] == ["email", "account"] and len(parts) > 2:
-            return ".".join(parts[:3])
-        if parts[0] in ("email", "calendar") and len(parts) > 1:
-            return ".".join(parts[:2])
-    return name
-
-
-def _stored_by(row: dict[str, Any]) -> str:
-    try:
-        meta = json.loads(row.get("metadata") or "{}")
-    except (ValueError, RecursionError):
-        return ""
-    return str(meta.get("stored_by") or "") if isinstance(meta, dict) else ""
+    return connection_group(name, space) or name
 
 
 def _only_ever(registry: dict[str, Any], space: str, exporter: str) -> bool:
@@ -570,10 +555,12 @@ def _travelling_secrets(space: str, exporter: str, registry: dict[str, Any],
     """``(rows that travel, groups that stay)``: a connection travels when
     the exporter stored every secret of it (one with no record of who stored
     it, only from a space nobody else was ever in)."""
+    from kazma_core.security.vault import stored_by
+
     alone = _only_ever(registry, space, exporter)
     staying: set[str] = set()
     for row in rows:
-        who = _stored_by(row)
+        who = stored_by(row.get("metadata"))
         if not (who == exporter or (not who and alone)):
             staying.add(_secret_group(str(row["name"]), space))
     kept = [row for row in rows if _secret_group(str(row["name"]), space) not in staying]

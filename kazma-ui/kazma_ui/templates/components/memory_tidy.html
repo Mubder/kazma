@@ -1,0 +1,114 @@
+{# The memory tidy-up: Kazma's model proposes clean-ups, the person decides
+   each one (memory_tidy_api.py, static/js/memory_tidy.js, css/memory_tidy.css).
+   Nothing changes the memory before Apply. #}
+<section class="card-nested mem-tidy" id="memory-tidy" x-data="memoryTidy()" aria-labelledby="mem-tidy-title">
+  <h3 class="mem-tidy-title" id="mem-tidy-title">{{ t('memory.tidy.title') }}</h3>
+  <p class="mem-card-hint mem-tidy-intro">{{ t('memory.tidy.intro') }}</p>
+
+  <div class="mem-tidy-controls">
+    <label class="mem-tidy-cap">
+      <span>{{ t('memory.tidy.cap_label') }}</span>
+      <input type="number" class="form-input" min="0.01" max="10" step="0.05" dir="ltr" x-model="maxCost"
+             :disabled="isRunning() === true">
+    </label>
+    <button type="button" class="btn btn-primary btn-sm" id="mem-tidy-start" x-show="!isRunning()" x-cloak
+            @click="start()" :disabled="busy === true"
+            x-text="startLabel()"></button>
+    <button type="button" class="btn btn-secondary btn-sm" id="mem-tidy-stop" x-show="isRunning()" x-cloak
+            @click="stop()" :disabled="busy === true">{{ t('memory.tidy.stop') }}</button>
+    <button type="button" class="btn btn-secondary btn-sm" @click="load()" :disabled="busy === true">{{ t('memory.tidy.refresh') }}</button>
+  </div>
+  <p class="mem-card-hint mem-tidy-cap-hint">{{ t('memory.tidy.cap_hint') }}</p>
+
+  <div class="mem-tidy-status" role="status" aria-live="polite" x-show="loaded && run" x-cloak>
+    <span x-text="statusText()"></span>
+    <span class="mem-tidy-spend" x-show="spendText() !== ''" x-cloak x-text="spendText()"></span>
+    <span class="mem-tidy-model" x-show="modelName() !== ''" x-cloak>{{ t('memory.tidy.model') }}: <bdi dir="ltr" translate="no" x-text="modelName()"></bdi></span>
+  </div>
+  <div class="mem-tidy-error" role="alert" x-show="failed" x-cloak>{{ t('memory.console.load_failed') }}</div>
+
+  <div class="table-container mem-tidy-numbers" x-show="loaded && numbers && hasProposals()" x-cloak>
+    <table class="data-table mem-tidy-table">
+      <caption>{{ t('memory.tidy.numbers') }}</caption>
+      <thead>
+        <tr>
+          <th scope="col"><span class="sr-only">{{ t('memory.tidy.numbers') }}</span></th>
+          <th scope="col">{{ t('memory.tidy.col_now') }}</th>
+          <th scope="col">{{ t('memory.tidy.col_accepted') }}</th>
+          <th scope="col">{{ t('memory.tidy.col_all') }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        <template x-for="row in numberRows()" :key="row.key">
+          <tr>
+            <th scope="row" x-text="row.label"></th>
+            <td x-text="row.now"></td>
+            <td x-text="row.accepted"></td>
+            <td x-text="row.all"></td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+
+  <p class="notice tone-info mem-tidy-cleared" role="status" x-show="loaded && clearedText() !== ''" x-cloak
+     x-text="clearedText()"></p>
+
+  <p class="mem-tidy-empty" x-show="loaded && !failed && !hasProposals() && emptyText() !== ''" x-cloak
+     x-text="emptyText()"></p>
+
+  <div class="mem-tidy-apply" x-show="acceptedCount() > 0" x-cloak>
+    <button type="button" class="btn btn-primary btn-sm" id="mem-tidy-apply" @click="apply()" :disabled="busy === true"
+            x-text="applyLabel()"></button>
+  </div>
+
+  <template x-for="group in orderedGroups()" :key="group.kind">
+    <div class="mem-tidy-group" :data-kind="group.kind">
+      <div class="mem-tidy-group-head">
+        <h4 class="mem-tidy-group-title">
+          <span x-text="kindTitle(group.kind)"></span>
+          <span class="badge badge-neutral" x-text="groupCount(group)"></span>
+        </h4>
+        <div class="mem-tidy-group-actions">
+          <button type="button" class="btn btn-secondary btn-sm" @click="decideGroup(group, true)" :disabled="busy === true">{{ t('memory.tidy.accept_all') }}</button>
+          <button type="button" class="btn btn-secondary btn-sm" @click="decideGroup(group, false)" :disabled="busy === true">{{ t('memory.tidy.reject_all') }}</button>
+        </div>
+      </div>
+      <p class="mem-card-hint mem-tidy-group-hint" x-text="kindHint(group.kind)"></p>
+      <ul class="mem-tidy-items">
+        <template x-for="item in group.items" :key="item.id">
+          <li class="mem-tidy-item" :class="{ 'is-accepted': item.state === 'accepted', 'is-gone': item.gone === true }" :data-id="item.id">
+            <div class="mem-tidy-line">
+              <bdi dir="auto" translate="no" class="mem-tidy-name" x-text="subject(item)"></bdi>
+              <span class="mem-tidy-connector" x-show="connector(item) !== ''" x-cloak x-text="connector(item)"></span>
+              <bdi dir="auto" class="mem-tidy-target" :translate="targetIsData(item) ? 'no' : null"
+                   x-show="targetText(item) !== ''" x-cloak x-text="targetText(item)"></bdi>
+              <span class="badge badge-accent" x-show="item.state === 'accepted'" x-cloak>{{ t('memory.tidy.accepted') }}</span>
+              <span class="badge badge-neutral" x-show="item.gone === true" x-cloak>{{ t('memory.tidy.gone') }}</span>
+              <span class="badge badge-warning" x-show="item.sensitive === true" x-cloak>{{ t('memory.tidy.masked') }}</span>
+            </div>
+            <p class="mem-tidy-why" x-show="reasonText(item) !== ''" x-cloak>
+              <span class="mem-tidy-why-label">{{ t('memory.tidy.why') }}:</span>
+              <bdi dir="auto" :translate="reasonIsData(item) ? 'no' : null" x-text="reasonText(item)"></bdi>
+            </p>
+            <div class="mem-tidy-facts" x-show="(item.facts || []).length > 0" x-cloak>
+              <span class="mem-tidy-facts-label">{{ t('memory.tidy.facts') }}</span>
+              <ul>
+                <template x-for="(f, n) in item.facts" :key="item.id + ':' + n">
+                  <li><bdi dir="auto" translate="no" x-text="factText(f)"></bdi></li>
+                </template>
+              </ul>
+              <span class="mem-tidy-more" x-show="moreFacts(item) !== ''" x-cloak x-text="moreFacts(item)"></span>
+            </div>
+            <div class="mem-tidy-actions">
+              <button type="button" class="btn btn-sm btn-primary" x-show="item.state === 'open' && item.gone !== true" x-cloak
+                      @click="decide([item.id], true)" :disabled="busy === true" :aria-label="acceptLabel(item)">{{ t('memory.tidy.accept') }}</button>
+              <button type="button" class="btn btn-sm btn-secondary" @click="decide([item.id], false)"
+                      :disabled="busy === true" :aria-label="rejectLabel(item)">{{ t('memory.tidy.reject') }}</button>
+            </div>
+          </li>
+        </template>
+      </ul>
+    </div>
+  </template>
+</section>

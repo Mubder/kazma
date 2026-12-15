@@ -320,3 +320,160 @@ def test_a_ledger_from_before_ids_is_rebuilt_with_its_rows(tmp_path):
           if r[5]]
     assert pk == ["tenant_id", "session_key", "turn_number", "question_sha", "turn_uid"]
     db.close()
+
+
+def _settled(mem):
+    from kazma_core.memory import turn_reconcile
+
+    turn_reconcile._reconcile(mem.db, ("", ""), time.monotonic() + 60, time.time() + 3600)
+    forget.converge()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_private_turn_survives_gateway_resync_and_restore(mem, lang, monkeypatch, tmp_path):
+    from kazma_gateway.agent_handler import graph
+    from kazma_ui import session_manager
+
+    key = "gw-telegram-777"
+    backup = _backup(mem, tmp_path)
+    store = session_manager.SessionManager(db_path=str(mem.dir / "chat_sessions.db"))
+    monkeypatch.setattr(session_manager, "get_session_manager", lambda: store)
+    rows = [{"role": "user", "content": QUESTION[lang], UID: "public"},
+            {"role": "assistant", "content": FIRST[lang]}]
+    try:
+        graph._sync_platform_session_to_web(key, "telegram", {}, rows)
+        before = store.get(key).messages[0].get("ts")
+        assert forget.set_chat_remembered(key, False, tenant_id="default")["ok"]
+        rows += [{"role": "user", "content": QUESTION[lang], UID: "private"},
+                 {"role": "assistant", "content": SECOND[lang]}]
+        graph._sync_platform_session_to_web(key, "telegram", {}, rows)
+        saved = store.get(key).messages
+        assert forget.set_chat_remembered(key, True, tenant_id="default")["ok"]
+    finally:
+        store.close()
+    _settled(mem)
+    assert not _held(mem, "SECRET-BRAVO")
+    assert len(_held(mem, "SECRET-ALPHA")) == 1
+    assert before and saved[0]["ts"] == before and saved[2]["ts"]
+    _restore(mem, backup)
+    _store(mem, key, key, [])
+    forget.converge()
+    assert forget.turn_kept_out(key, 77, "", tenant_id="default", turn_uid="private")
+    assert not forget.turn_kept_out(key, 1, "", tenant_id="default", turn_uid="public")
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_private_turn_in_fork_stays_out_even_with_an_older_clock(mem, lang):
+    from kazma_ui.thread_rewind import _projected_transcript
+
+    _store(mem, "source", "source", [])
+    assert forget.set_chat_remembered("source", False, tenant_id="default")["ok"]
+    rows = [_row("user", QUESTION[lang], "private"), _row("assistant", SECOND[lang])]
+    _store(mem, "source", "source", rows)
+    assert forget.inherit_ledger("source", "fork")["chat_kept_out"]
+    projected = _projected_transcript(rows)
+    _store(mem, "fork", "fork", projected)
+    assert forget.set_chat_remembered("fork", True, tenant_id="default")["ok"]
+    _settled(mem)
+    assert not _held(mem, "SECRET-BRAVO")
+    assert projected[0][UID] == "private" and projected[0]["ts"] == rows[0]["ts"]
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_private_turn_forgotten_after_fork_including_pending_copies(mem, lang, monkeypatch):
+    from kazma_ui.thread_rewind import _projected_transcript
+
+    rows = [_row("user", QUESTION[lang], "shared"), _row("assistant", SECOND[lang])]
+    _store(mem, "source", "source", rows)
+    eid = _live("source", 1, QUESTION[lang], SECOND[lang], "shared")
+    forget.inherit_ledger("source", "fork")
+    _store(mem, "fork", "fork", _projected_transcript(rows))
+    _settled(mem)
+    before = len(_held(mem, "SECRET-BRAVO"))
+    _live("other-copy", 7, QUESTION[lang], SECOND[lang], "shared")
+    _live("fork", 1, QUESTION[lang], FIRST[lang], "different")
+    assert forget.forget_episode(eid, tenant_id="default")["ok"]
+    _settled(mem)
+    assert not _held(mem, "SECRET-BRAVO")
+    assert len(_held(mem, "SECRET-ALPHA")) == 1
+    assert before == 1
+    assert forget.turn_kept_out("future-fork", 8, "", tenant_id="default", turn_uid="shared")
+    monkeypatch.setattr("kazma_core.memory.tenant_view.spaces_enforced", lambda: True)
+    assert not forget.turn_kept_out("source", 1, "", tenant_id="other", turn_uid="shared")
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_private_turn_queued_when_mentions_forgotten(mem, lang, tmp_path):
+    from kazma_core.memory.consolidator import _defer_turn_memory
+
+    backup = _backup(mem, tmp_path)
+    rows = [_row("user", LATER[lang][0], "queued"), _row("assistant", SECOND[lang])]
+    _store(mem, "session", "thread", rows)
+    _defer_turn_memory(rows, session_id="session", turn=7, tenant_id="default", why="full", turn_uid="queued")
+    assert forget.forget_mentions("DIAG-5", tenant_id="default")["ok"]
+    _settled(mem)
+    assert not _held(mem, "DIAG-5")
+    assert not mem.ops.execute("SELECT id FROM memory_task_queue WHERE payload_json LIKE '%DIAG-5%'").fetchall()
+    _restore(mem, backup)
+    forget.converge()
+    _settled(mem)
+    assert not _held(mem, "DIAG-5")
+    assert forget.turn_kept_out("thread", 1, "", tenant_id="default", turn_uid="queued")
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_private_turn_without_time_or_id_fails_closed(mem, lang):
+    key = "gw-slack-2"
+    assert forget.set_chat_remembered(key, False, tenant_id="default")["ok"]
+    _store(mem, key, key, [{"role": "user", "content": QUESTION[lang]},
+                           {"role": "assistant", "content": SECOND[lang]}])
+    assert forget.set_chat_remembered(key, True, tenant_id="default")["ok"]
+    _settled(mem)
+    assert not _held(mem, "SECRET-BRAVO")
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_private_turn_by_id_across_queue_transcript_and_mirror(mem, lang):
+    import json
+
+    from kazma_core.memory import recall, transcript_recall
+    from kazma_core.memory.consolidator import _defer_turn_memory
+
+    eid = _live("source", 1, QUESTION[lang], SECOND[lang], "secret")
+    rows = []
+    for uid, answer, number in [("public", FIRST[lang], 1), ("secret", SECOND[lang], 8)]:
+        turn = [_row("user", QUESTION[lang], uid), _row("assistant", answer)]
+        rows.extend(turn)
+        _defer_turn_memory(turn, session_id="source", turn=number, tenant_id="default", why="full", turn_uid=uid)
+    assert forget.forget_episode(eid, tenant_id="default")["ok"]
+    queued = [json.loads(row[0]) for row in mem.ops.execute(
+        "SELECT payload_json FROM memory_task_queue WHERE task_type = 'post_turn_memory'")]
+    assert {q[UID]: q["assistant_text"] for q in queued} == {"secret": "", "public": FIRST[lang]}
+    kept = transcript_recall._Reader(["secret"], "default")._kept("fork", "fork", json.dumps(rows))
+    assert "SECRET-BRAVO" not in kept and "SECRET-ALPHA" in kept
+    mirror = {uid: {"session_id": "fork", "metadata_json": {UID: uid}, "user_text": QUESTION[lang]}
+              for uid in ("secret", "public")}
+    assert recall._locally_forgotten(mirror, tenant_id="default") == {"secret"}
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_private_turn_delayed_fork_fact_is_refused_at_mutation(mem, lang):
+    from kazma_core.memory.belief_mutation import mutate_belief
+
+    question, (predicate, value), _ = FACTS[lang]
+    assert forget.keep_turn_out("source", 1, question, tenant_id="default", turn_uid="removed")
+    result = mutate_belief(mem.db, "user", predicate, value, extraction_method="user_explicit",
+                           tenant_id="default", source_session="fork", source_turn=9,
+                           source_question=question, source_turn_uid="removed")
+    assert result.get("rejected") == "forgotten"
+    assert not _current(mem, predicate)
+
+    from kazma_core.memory.belief_mutation import end_belief
+
+    kept = mutate_belief(mem.db, "user", predicate, value, extraction_method="user_explicit",
+                         tenant_id="default", source_session="fork", source_turn=9,
+                         source_question=question, source_turn_uid="kept")
+    ending = end_belief(mem.db, kept["belief_id"], tenant_id="default", extraction_method="user_explicit",
+                        source_session="fork", source_turn=9, source_turn_uid="removed")
+    assert ending["rejected"] == "forgotten"
+    assert _current(mem, predicate) == [value]

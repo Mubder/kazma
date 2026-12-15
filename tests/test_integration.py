@@ -139,10 +139,6 @@ class TestStaticFiles:
         assert resp.status_code == 200
         assert "text/css" in resp.headers.get("content-type", "")
 
-    def test_htmx_js_served(self, client: TestClient) -> None:
-        resp = client.get("/static/js/htmx.min.js")
-        assert resp.status_code == 200
-
 
 class TestLanguageDirection:
     def test_page_has_rtl_dir(self, client: TestClient) -> None:

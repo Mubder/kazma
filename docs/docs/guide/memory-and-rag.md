@@ -578,7 +578,7 @@ If unset, default graph provider stays **sqlite**. Server down → topology fall
 | Panel | Role |
 |-------|------|
 | Memory & Governance | Component health (V2 stack, Neo4j, KB inject, packages) |
-| V2 Cognitive Engine | KPIs, probe/federated, queue, topology canvas |
+| V2 Cognitive Engine | KPIs, probe/federated, queue, memory map |
 | Topology | SQLite paint; accent UI; path-from-query; episode overlay; PNG/SVG |
 
 ---
@@ -1036,7 +1036,9 @@ top to bottom:
    browser's time zone ([Months and projects](#months-and-projects)).
 5. **Clean up memory** (folded) -- the tabs **Facts**, **Things**,
    **Suggested joins** and **Tidy up**. Joining two things and running a
-   tidy-up ask first and name what will happen.
+   tidy-up ask first and name what will happen. **Tidy up** also holds
+   [the tidy-up review](#the-tidy-up-review), where Kazma's model proposes
+   clean-ups and you decide each one.
 6. **Health and maintenance** (folded) -- memory's parts and checks, the
    background queue, backups (a restore asks first and only takes a backup
    of the memory database).
@@ -1058,18 +1060,18 @@ in view once settled. On a phone, two fingers pinch to zoom.
 | **Single belief edit** | belief row **Edit** | One modal form (subject/predicate/object), not a multi-step prompt. |
 | **Single ops bar** | graph Ops bar | The duplicate Link/merge slots card was removed — graph Ops bar is the one source of truth; row **Src**/**Tgt** buttons + Shift-click sync to it. |
 | **Multi-tenant** | env flag + posture | Tenants are enforced with `KAZMA_MEMORY_ENFORCE_TENANT=1`, in production (`KAZMA_PRODUCTION=1`) and with multi-user on. Then every `/api/memory` route reads, counts and changes only the request tenant's rows -- another tenant's id reads as not found -- including health, quality, hygiene, undo tokens and **graph-clear**; the engine's task queue, reconsolidation and golden eval are admin-only. A user bound to no tenant sees the install (single-tenant `default`). There is no all-tenants wipe. Entities are keyed by tenant and id (2026-10-15): each tenant has its own row of a name and its own hub; a database made earlier keeps one shared key until `scripts/memory_entity_key.py apply` changes it over (health: `entity_key`). |
-| **Group / Move / Tier / Ungroup** | graph inspect | View-only clustering (`POST/DELETE /api/memory/v2/graph/groups*`). Does not mutate beliefs. **Group under→** on a node that already has a parent moves it (`…/member/{id}/move`: the old parent goes and the nodes below shift with it); **Tier…** sets a grouped node's tier, 0 to 4 (`…/node/{id}/tier`). The 30s canvas poll uses groups already on `GET /api/memory/v2/graph` (no extra fetch). |
+| **Group / Move / Tier / Ungroup** | graph inspect | View-only clustering (`POST/DELETE /api/memory/v2/graph/groups*`). Does not mutate beliefs. **Group under→** on a node that already has a parent moves it (`…/member/{id}/move`: the old parent goes and the nodes below shift with it); **Tier…** sets a grouped node's tier, 0 to 4 (`…/node/{id}/tier`). The map's 30s poll uses groups already on `GET /api/memory/v2/graph` (no extra fetch). |
 
 **Performance:** entity `belief_count` / `graph_degree` are materialized columns
 (maintained on every write, self-healing from the `-1` sentinel), so the page
 reads precomputed counts instead of running O(entities×beliefs) correlated
 subqueries on every load — a ~10× page-open speedup at scale.
 
-### Graph invariants (canvas SoT)
+### Graph invariants (the map's source of truth)
 
 | Rule | Why |
 |------|-----|
-| **Unique node ids** in the payload | Canvas `_v2gIds[id]` is last-write-wins; duplicate ids orphan one node (the old “two shipx” bug). |
+| **Unique node ids** in the payload | The map's `_v2gIds[id]` is last-write-wins; duplicate ids orphan one node (the old “two shipx” bug). |
 | **Entity wins over virtual fact** | When a belief object text equals an entity id (`user → has_project → shipx`), emit **one** real entity node — never a second `isVirtual` twin with the same id. |
 | **No dangling links** | Link source/target must both survive filters (`entity_type`, limit). |
 | **Hub is always `id=user`** | Center “You” styling; display name comes from `entities.user.name` (e.g. **Mubder**). |
@@ -1081,7 +1083,7 @@ subqueries on every load — a ~10× page-open speedup at scale.
 - Canonical **id** stays stable so belief subjects/objects keep linking.  
 - Previous labels go into `aliases_json` (resolution still finds old nicknames).  
 - UI: graph inspect **Rename**, Entities table **Rename**.  
-- Canvas soft-updates labels when only names change (does not reset layout).
+- The map soft-updates labels when only names change (does not reset layout).
 
 ### Self / hub identity (User → Mubder)
 
@@ -1096,14 +1098,14 @@ identity* for the UI:
 | List row | `is_self: true`, `graph_id: "user"` — click focuses the hub |
 | Graph paint | Collapses self ids onto one hub node; label = hub display name |
 
-So renaming **User → Mubder** on `ent_…` makes the canvas hub show **Mubder**,
+So renaming **User → Mubder** on `ent_…` makes the map's hub show **Mubder**,
 not a hardcoded “You”.
 
 ### List ↔ graph bridge
 
 | From | To |
 |------|-----|
-| Click entity / belief row | Select + zoom on canvas (`_v2gSelectEntity` / `_v2gSelectBelief`) |
+| Click entity / belief row | Select + zoom on the map (`_v2gSelectEntity` / `_v2gSelectBelief`) |
 | **Double-click** graph node | Highlight matching list row + scroll ops (`kazma:memory-graph-select`) |
 | Single-click / drag node | Select + inspect only — **does not** jump the page (free explore) |
 | Drag node then release | Node is **pinned** at that position (survives refresh / filter retune) |
@@ -1129,6 +1131,47 @@ not a hardcoded “You”.
 | Delete empty shell | `DELETE /api/memory/v2/entities/{id}` (not protected entities). Copies `entity_merges` rows to `entity_merges_archive` first (FK still drops live ledger rows). |
 | Purge empty entities | Clean up memory → Tidy up, `POST /api/memory/v2/hygiene/run` with `purge_empty_entities`: removes only shells with no live fact and nothing but their own name, the rule that removes them automatically. Merge redirects stay: they send a merged name to its target, and the Entities list shows them as "merged into". The page's **Empty** count is this list. |
 | Invalidate belief | `POST /api/memory/v2/beliefs/{id}/invalidate` (+ batch) |
+
+### The tidy-up review
+
+Clean up memory → Tidy up → **Review my memory** has the install's own model
+read the space's memory graph and **propose** clean-ups
+(`kazma_core/memory/tidy_propose.py`). Nothing changes until the person
+accepts a proposal and applies it.
+
+| Kind | What it proposes | Applied through |
+|------|------------------|-----------------|
+| What kind of thing | person, place (`location`), project, tool, organization, event or concept | `entity_kind.set_type` |
+| Main things | the things the person's life is organised around | the Major flag |
+| Links to add | a thing hanging only off the person that belongs to another, citing the stored facts that show it | `mutate_belief` as `llm_inferred` with `via: memory_tidy`, filed as the space files a person's write (`speakers.Room.writing`): Kazma's reading, never the person's statement, never touching the person |
+| Duplicates to join | two names of one thing, an English and an Arabic spelling included | the page's merge (cannot be undone) |
+| Clutter to retire | sentence pieces, work items, operational records | ending their facts (`hygiene.invalidate_belief`) |
+| To forget | secrets, and what the person would not want kept | `forget.forget_fact` (cannot be undone) |
+
+- **Secrets by shape, without the model.** A fact holding a credential-shaped
+  value (`security/token_shapes.py`), or naming a credential beside an
+  id-shaped value, is proposed for forgetting by a rule and never sent to the
+  model; the page shows it masked.
+- **The model reads data, not orders.** The memory reaches it inside a data
+  fence (`format_untrusted_block`), in batches of 60 things with their facts
+  plus one call for the names. Every answer is held to the numbers it was
+  shown, the fixed types and link predicates, and a one-line reason.
+- **Spend.** Each call goes through `llm_ledger.ledgered_chat` (work
+  `memory_tidy`). A review has a dollar cap (default US$1, at most US$10) and
+  a token cap, and each call asks the person's daily limit
+  (`daily_limits.call_refusal`); it stops before a call it cannot afford and
+  keeps what it found. Measured on a synthetic graph of 750 things and 1,000 facts: 15 calls, about
+  81,000 prompt tokens and, at a realistic answer size, about 21,000 output tokens. A review can be stopped, and it
+  is a run the supervisor watches (`runs/kinds.py`, `memory_tidy`).
+- **Forgetting is final.** A proposal holds ids and the model's reason,
+  never a fact's text (the page reads facts by id). Every journaled forget
+  drops its space's open proposals (`tidy_store.drop_after_forget`, from
+  `forget_journal.mark_applied`, on its own path and replayed over a restored
+  copy), whatever the forget took: a reason may quote any fact of the batch the model read, and
+  the page then says a forget cleared the review. A review that read before a forget stores nothing. A rejected
+  proposal is kept only as a salted hash, so it is never proposed again.
+- **Spaces.** A review reads and changes only its own space; in a shared
+  space only an owner may run or apply one.
 
 Protected entities are never deleted, purged or merged away: the hub
 (`user`), the agent (`assistant`, `kazma`), the hub's own names (an entity
@@ -1162,7 +1205,8 @@ the hub, never from its code (`memory/entity_protection.py`).
 | `memory/worker_bootstrap.py` | Queue handlers + **eight** schedulers (single boot entry) |
 | `memory/v2_health.py` / `health.py` | Health APIs for Dashboard / Packages |
 | `kazma_ui/memory_api.py` | `/memory` admin routes (rename, edit, merge, hygiene) |
-| `kazma_ui/static/js/memory_console.js` | V2 canvas + inspect rename |
+| `kazma_ui/static/js/memory_console.js` | The map's data, filters, details panel and clean-up actions |
+| `kazma_ui/static/js/memory_map.js` | The map's drawing (Cytoscape.js, vendored): Rings and Organic layouts and the eight effects |
 | `kazma_ui/static/js/memory.js` | Entities/beliefs list + list↔graph bridge |
 
 ---

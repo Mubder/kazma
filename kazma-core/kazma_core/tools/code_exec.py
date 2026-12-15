@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 import kazma_core.tools.file_write as _fw
+from kazma_core.safety.install_guard import SITE_EXTENSIONS
 
 __all__ = [
     "DEFAULT_DOCKER_IMAGE",
@@ -1020,7 +1021,8 @@ PYTHON_EXEC_DESCRIPTION = (
     f"Output past {MAX_OUTPUT_CHARS:,} characters is cut and marked [truncated]. "
     "The install's own Python packages are importable (no user site-packages); no network "
     "in the container sandbox unless the admin allowed it for the person (then the public internet "
-    "only). Use for calculations, data processing, prototyping."
+    "only). Use for calculations, data processing, prototyping. Run on this machine (no container), "
+    "a package's native code loads only for " + ", ".join(sorted(SITE_EXTENSIONS)) + "."
 )
 
 

@@ -14,6 +14,11 @@ graph export, and looks like a clean success.
 
 from __future__ import annotations
 
+import ast
+import json
+import subprocess
+from pathlib import Path
+
 import pytest
 from kazma_core.backup import restore as restore_mod
 
@@ -79,7 +84,7 @@ def test_re_ingested_generations_do_not_duplicate(monkeypatch):
 # ── pairing the database dump ─────────────────────────────────────────
 
 
-def test_the_dump_paired_is_at_or_before_the_generation(monkeypatch):
+def test_only_the_same_generation_is_paired_without_a_manifest(monkeypatch):
     """A dump taken AFTER the file backup describes a database that has
     moved on from the files beside it -- close enough to look right, wrong
     in a way that is hard to notice later."""
@@ -89,7 +94,7 @@ def test_the_dump_paired_is_at_or_before_the_generation(monkeypatch):
         _snap("pgnew", "2026-08-29T05:00:00", r"/k/backups/pg/pg_shared_1787960000.dump"),
     ])
     point = restore_mod.list_restore_points("repo", "pw")[0]
-    assert point.pg_snapshot_id == "pgold", (
+    assert not point.pg_snapshot_id, (
         "a dump newer than the files is not the state that accompanied them"
     )
 
@@ -137,7 +142,10 @@ def test_the_databases_are_never_loaded_automatically():
     import inspect
 
     src = inspect.getsource(restore_mod)
-    assert "pg_restore --clean" in src, "the command is shown to the operator"
+    result = restore_mod.RestoreResult(ok=True, target="target", pg_dump="pg_shared_1700000000.dump")
+    command = restore_mod._next_steps(result)
+    assert "python scripts/pg_backup.py restore --file" in command and result.pg_dump in command
+    assert "pg_restore --clean" not in command, "the operator gets the checked command"
     assert "subprocess.run([\"pg_restore" not in src, "and never executed here"
     assert "restore_graph(" in src, "graph load is shown"
     assert "from kazma_core.backup.neo4j_backup import restore_graph" not in src.split(
@@ -173,3 +181,84 @@ def test_a_missing_critical_file_is_reported(monkeypatch, tmp_path, missing, why
     assert any(why in s["detail"] for s in res.steps if not s["ok"]), (
         f"expected a failure mentioning {why}, got {failed}"
     )
+
+
+def test_future_dump_is_never_a_fallback(monkeypatch):
+    _repo(monkeypatch, [
+        _snap("files", "2026-01-01", "universal/1700000000"),
+        _snap("db", "2026-01-02", "pg_shared_1700000100.dump"),
+    ])
+    point = restore_mod.list_restore_points("repo", "pw")[0]
+    assert not point.pg_snapshot_id and not point.pg_generation
+
+
+def test_wrong_dump_inside_matching_snapshot_is_refused(monkeypatch, tmp_path):
+    _repo(monkeypatch, [
+        _snap("files", "2026-01-01", "universal/1700000000"),
+        _snap("db", "2026-01-02", "pg_shared_1700000000.dump"),
+    ])
+
+    def extract(repo, password, snapshot, target):
+        if snapshot == "files":
+            (target / "dbs").mkdir(parents=True)
+            (target / "manifest.json").write_text("{}")
+            (target / "kazma.yaml").write_text("test")
+        else:
+            target.mkdir(parents=True)
+            (target / "pg_shared_1700000100.dump").write_bytes(b"wrong")
+        return True, ""
+
+    monkeypatch.setattr(restore_mod, "_restic_restore", extract)
+    monkeypatch.setattr(restore_mod, "_check_layout", lambda *a: ("layout", True, ""))
+    dest = tmp_path / "out"
+    res = restore_mod.restore_files("repo", "pw", dest)
+    assert any(s["step"] == "postgres dump" and not s["ok"] for s in res.steps)
+    assert not (dest / "pg").exists()
+    assert "pg_backup.py restore" not in restore_mod._next_steps(res)
+
+
+def test_manifest_selects_its_recorded_dump_and_refuses_substitutes(tmp_path, monkeypatch):
+    _repo(monkeypatch, [
+        _snap("files", "2026-01-01", "universal/1700000000"),
+        _snap("recorded", "2026-01-01", "pg_shared_1699999990.dump"),
+        _snap("other", "2026-01-01", "pg_shared_1700000000.dump"),
+        _snap("future", "2026-01-01", "pg_shared_1700000001.dump"),
+    ])
+    point = restore_mod.list_restore_points("repo", "pw")[0]
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{}")
+    assert restore_mod._paired_dump(point, tmp_path)[0] == "other"
+    for epoch, expected in [(1699999990, "recorded"), (1699999991, ""), (1700000001, "")]:
+        manifest.write_text(json.dumps({"postgres": {"dump": f"pg_shared_{epoch}.dump"}}))
+        assert restore_mod._paired_dump(point, tmp_path)[0] == expected
+    manifest.write_text(json.dumps({"postgres": {"skipped": "sqlite"}}))
+    assert not restore_mod._paired_dump(point, tmp_path)[0]
+
+
+def _clean_restore_commands(sources):
+    """Every destructive archive loader must use the shared verdict."""
+    owners = []
+    for path, source in sources.items():
+        if "--clean" not in source or "pg_restore" not in source:
+            continue
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, (ast.List, ast.Tuple)):
+                continue
+            flags = {arg.value for arg in node.elts if isinstance(arg, ast.Constant)}
+            if "--clean" in flags:
+                atomic = {"--single-transaction", "--exit-on-error"} <= flags
+                owners.append((path, atomic))
+    return sorted(owners)
+
+
+def test_only_the_bridge_can_replace_tables():
+    root = Path(__file__).resolve().parents[1]
+    files = subprocess.run(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--",
+         "kazma-*/kazma_*/*.py", "scripts/*.py"],
+        cwd=root, check=True, capture_output=True, text=True,
+    ).stdout.splitlines()
+    sources = {name: (root / name).read_text(encoding="utf-8") for name in files}
+    assert _clean_restore_commands(sources) == [("kazma-core/kazma_core/migration/pg_bridge.py", True)]
+    planted = {"unsafe.py": 'result = run(["pg_restore", "--clean", dump]); ok = result.returncode < 2'}
+    assert _clean_restore_commands(planted) == [("unsafe.py", False)]

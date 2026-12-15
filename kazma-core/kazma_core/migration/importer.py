@@ -31,10 +31,13 @@ import os
 import shutil
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from kazma_core.errors import described_error
+from kazma_core.language_lock import operator_message
 from kazma_core.migration.bundle import (
     IN_USE_MARKER,
     STALE_STAGING_S,
@@ -259,11 +262,32 @@ def import_bundle(
     # The staging folder this run marks as its own, taken off whatever way
     # the run ends: a mark left on would keep a failed import's folder from
     # ever expiring while the process that ran it lives on.
+    report = ImportReport(
+        dry_run=dry_run,
+        bundle_path=str(bundle_path),
+        target_workspace_root=target_workspace_root or str(Path.cwd()),
+    )
     held: list[Path] = []
     try:
-        return _import_bundle(bundle_path, target_workspace_root=target_workspace_root,
-                              reset_vault_key=reset_vault_key, dry_run=dry_run, force=force,
-                              progress=progress, held=held, server_stopped=server_stopped)
+        with ExitStack() as rollback:
+            report = _import_bundle(
+                bundle_path, report=report,
+                reset_vault_key=reset_vault_key, dry_run=dry_run, force=force,
+                progress=progress, held=held, server_stopped=server_stopped, rollback=rollback,
+            )
+            if report.ok:
+                rollback.pop_all()
+            return report
+    except Exception as exc:
+        if not report.backup_path:
+            raise
+        # Late exceptions have already unwound the stack. Preserve any
+        # recovery errors instead of replacing them with the original fault.
+        report.ok = False
+        report.error(described_error(
+            operator_message("settings.migrate.failed_with_backup", path=report.backup_path), exc
+        ))
+        return report
     finally:
         for folder in held:
             release_working_folder(folder)
@@ -272,19 +296,15 @@ def import_bundle(
 def _import_bundle(
     bundle_path: str | Path,
     *,
-    target_workspace_root: str | None,
+    report: ImportReport,
     reset_vault_key: bool,
     dry_run: bool,
     force: bool,
     progress: Callable[[str], None] | None,
     held: list[Path],
+    rollback: ExitStack,
     server_stopped: bool = False,
 ) -> ImportReport:
-    report = ImportReport(
-        dry_run=dry_run,
-        bundle_path=str(bundle_path),
-        target_workspace_root=target_workspace_root or str(Path.cwd()),
-    )
     _log = lambda msg: (logger.info("[migrate:import] %s", msg), progress(msg) if progress else None)  # noqa: E731
 
     from kazma_core import paths
@@ -423,6 +443,7 @@ def _import_bundle(
     if not _stage_legacy_knowledge(staged_data, report, _log):
         return report
     staged_pg_dump = staged_data / "postgres.dump"
+    target_dsn = ""
     if staged_pg_dump.exists():
         from kazma_core.db.backend import get_database_url, is_postgres
 
@@ -435,7 +456,8 @@ def _import_bundle(
                 "files were not modified."
             )
             return report
-        if not get_database_url():
+        target_dsn = get_database_url()
+        if not target_dsn:
             report.error(
                 "bundle has a Postgres dump and target is Postgres, but "
                 "KAZMA_DATABASE_URL is not set. Set it and re-run. Live "
@@ -444,7 +466,10 @@ def _import_bundle(
             return report
 
     backup_dir = data_dir / f".migrate-backup-{ts}"
-    backup_dir.mkdir(parents=True, exist_ok=True)
+    # A rapid retry must never overwrite the previous recovery copy.
+    if backup_dir.exists():
+        backup_dir = data_dir / f".migrate-backup-{time.time_ns()}"
+    backup_dir.mkdir(parents=True, exist_ok=False)
     report.backup_path = str(backup_dir)
     _log(f"Backing up live DBs to {backup_dir.name}/…")
 
@@ -457,31 +482,36 @@ def _import_bundle(
         )
         return report
 
-    if staged_pg_dump.exists():
-        from kazma_core.db.backend import get_database_url
-        from kazma_core.migration.pg_bridge import PgToolNotFound, restore_database
+    if target_dsn:
+        from kazma_core.db.pg_backup import _is_valid_dump
+        from kazma_core.migration.pg_bridge import PG_TOOL_ERRORS, dump_database, restore_database
 
-        target_dsn = get_database_url()
-        _log("Restoring Postgres dump into target DB (before SQLite swap)…")
+        # Match the exporter's whole-database dump. A scheduled, table-only
+        # backup cannot undo a migration and can be pruned during the import.
+        saved = backup_dir / "postgres.dump"
         try:
-            warnings = restore_database(
-                staged_pg_dump, target_dsn,
-                progress=lambda p: _log(f"    {p}"),
-            )
-            if warnings:
-                report.warnings.append(
-                    f"pg_restore emitted {warnings} non-fatal warning line(s) "
-                    "(typical for --clean on a fresh DB; safe to ignore)."
-                )
-            _log("  Postgres dump restored.")
-        except PgToolNotFound as exc:
-            report.error(f"pg_restore not available: {exc}")
+            written = dump_database(target_dsn, saved)
+            if written != saved or not _is_valid_dump(saved):
+                raise ValueError(operator_message("settings.migrate.invalid_dump"))
+        except PG_TOOL_ERRORS as exc:
+            report.error(described_error(
+                operator_message("settings.migrate.backup_failed"), exc
+            ))
             return report
-        except Exception as exc:
-            report.error(f"pg_restore failed: {exc}")
+        _log(operator_message("settings.migrate.backup", path=saved))
+        try:
+            lines = restore_database(staged_pg_dump, target_dsn, progress=_log)
+        except PG_TOOL_ERRORS as exc:
+            report.error(described_error(operator_message("settings.restore.failed"), exc))
             return report
+        rollback.callback(_rollback_postgres, saved, target_dsn, report)
+        if lines:
+            report.warn(operator_message("settings.restore.diagnostics", count=lines))
 
+    # The callbacks cover early returns and exceptions, including errors
+    # after the vault and file steps. Each undo runs even if another fails.
     swapped: list[str] = []
+    rollback.callback(_rollback_sqlite_swap, backup_dir, swapped, paths, data_dir, existed_before, report)
     install_failures: list[str] = []
     for arc_name, resolver_name in _dest_map_for(staged_data).items():
         src_staged = staged_data / arc_name
@@ -512,8 +542,6 @@ def _import_bundle(
             f"  {len(install_failures)} DB(s) failed to install — rolling back "
             + ", ".join(install_failures)
         )
-        _rollback_sqlite_swap(backup_dir, swapped, paths, data_dir, existed_before)
-        report.files_restored = []
         return report
     _log(f"  restored {len(swapped)} data files")
 
@@ -529,9 +557,8 @@ def _import_bundle(
             )
         except OSError as exc:
             report.error(f"could not write KAZMA_VAULT_KEY into {env_path}: {exc}")
-            _rollback_sqlite_swap(backup_dir, swapped, paths, data_dir, existed_before)
-            report.files_restored = []
             return report
+        rollback.callback(vault_undo.restore)
         if vault_undo.moved_vault is not None:
             report.warnings.append(
                 f"Existing target vault.db backed up to {vault_undo.moved_vault.name} "
@@ -547,10 +574,6 @@ def _import_bundle(
 
     if not _guard_restored_x(swapped, report):
         _log("  X restore guard failed — rolling back installed SQLite files")
-        _rollback_sqlite_swap(backup_dir, swapped, paths, data_dir, existed_before)
-        if vault_undo is not None:
-            vault_undo.restore()
-        report.files_restored = []
         return report
 
     # 7b. Merge the standalone workspaces table (from the bundle's
@@ -607,19 +630,13 @@ def _import_bundle(
 
     # Clean up staging on success. A file that could not be restored is still
     # there, and the operator needs it.
-    if file_failures:
+    if file_failures or report.errors:
         _log(f"  the files that could not be restored stay in {staging}")
-    else:
-        shutil.rmtree(staging, ignore_errors=True)
-    # Only succeed if every DB swapped cleanly. A partial install (some DBs
-    # swapped, one failed) must not report ok=True — the operator would believe
-    # the migration succeeded while live data is stale/missing (audit finding).
-    report.ok = not install_failures and not file_failures
+        return report
+    shutil.rmtree(staging, ignore_errors=True)
+    report.ok = True
     if vault_undo is not None:
         _say_key_written(report, pairing.status)
-    if install_failures:
-        _log(f"  {len(install_failures)} DB(s) failed to install: "
-             + ", ".join(install_failures))
     _log("Import complete.")
     if report.backup_path:
         _log(f"  pre-import backup: {report.backup_path}")
@@ -918,12 +935,29 @@ def _sync_vault_after_swap(bundle_key: str, env_path: Path, data_dir: Path, *,
     return _VaultUndo(env_path, env_before, environ_before, moved, data_dir / "vault.db")
 
 
+def _rollback_postgres(saved: Path, dsn: str, report: ImportReport) -> None:
+    from kazma_core.migration.pg_bridge import PG_TOOL_ERRORS, restore_database
+
+    try:
+        lines = restore_database(saved, dsn)
+    except PG_TOOL_ERRORS as exc:
+        report.error(described_error(
+            operator_message("settings.migrate.rollback_failed", path=saved),
+            exc,
+        ))
+    else:
+        report.warn(operator_message("settings.migrate.rolled_back"))
+        if lines:
+            report.warn(operator_message("settings.restore.diagnostics", count=lines))
+
+
 def _rollback_sqlite_swap(
     backup_dir: Path,
     swapped: list[str],
     paths: Any,
     data_dir: Path,
     existed_before: set[str],
+    report: ImportReport | None = None,
 ) -> None:
     """Restore live SQLite files from the pre-swap backup (audit C-2).
 
@@ -932,18 +966,24 @@ def _rollback_sqlite_swap(
     """
     from kazma_core.memory.backup import _backup_one
 
+    if report is not None:
+        report.files_restored = []
     for arc_name in swapped:
         resolver_name = _BUNDLE_DB_TO_DEST_RESOLVER.get(arc_name)
         dest = _dest_for_bundle_db(arc_name, resolver_name, paths, data_dir)
         bak = backup_dir / arc_name
         if bak.exists():
             if not _backup_one(bak, dest):
+                if report is not None:
+                    report.error(operator_message("settings.migrate.sqlite_failed", path=bak))
                 logger.error(
                     "[migrate:import] rollback of %s failed; its pre-import copy "
                     "is %s", arc_name, bak,
                 )
             continue
         if arc_name in existed_before:
+            if report is not None:
+                report.error(operator_message("settings.migrate.missing_copy", path=bak))
             logger.error(
                 "[migrate:import] no pre-import copy of %s to roll back to; the "
                 "imported file is left in place", arc_name,
@@ -952,8 +992,10 @@ def _rollback_sqlite_swap(
         # File did not exist live before the swap — drop the new one.
         try:
             dest.unlink(missing_ok=True)
-        except OSError:
-            logger.debug("[migrate:import] could not unlink rolled-back %s", dest)
+        except OSError as exc:
+            problem = described_error(operator_message("settings.migrate.remove_failed", path=dest), exc)
+            if report is not None:
+                report.error(problem)
 
 
 # ── Path-rewrite orchestration ────────────────────────────────────────────

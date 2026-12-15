@@ -108,8 +108,11 @@ def test_the_memory_page_reads_and_acts_as_it_says(harness: Harness, lang: str) 
         browser = p.chromium.launch(headless=True)
         try:
             context, pg, errors = _open(browser, harness, lang, {"width": 1400, "height": 1000})
-            # The map draws its dots, settles and fits them in view.
-            pg.wait_for_function("() => window._v2gGetView && window._v2gGetView().dots >= 6", timeout=20000)
+            # The map draws its dots, settles and fits them in view. A fact whose
+            # value is text (Rotterdam, Acme, دبي, and "ShipX" and "Python" as
+            # written, which name no thing's id) is a note on its subject, not a
+            # dot (2026-12-14): three things are drawn.
+            pg.wait_for_function("() => window._v2gGetView && window._v2gGetView().dots >= 3", timeout=20000)
             pg.wait_for_function("() => window._v2gGetView().settled", timeout=30000)
             view = pg.evaluate("() => window._v2gGetView()")
             assert view["inView"] == view["dots"], view
@@ -191,10 +194,13 @@ def test_the_page_does_not_scroll_sideways_on_a_phone(harness: Harness) -> None:
         try:
             for lang in ("en", "ar"):
                 context, pg, errors = _open(browser, harness, lang, {"width": 390, "height": 844})
-                pg.wait_for_function("() => window._v2gGetView && window._v2gGetView().dots >= 6", timeout=20000)
+                pg.wait_for_function("() => window._v2gGetView && window._v2gGetView().dots >= 3", timeout=20000)
                 pg.wait_for_function("() => window._v2gGetView().settled", timeout=30000)
                 wide = pg.evaluate("() => document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth")
                 assert wide <= 1, (lang, wide)
+                # A phone opens on you and the major things (the owner's design,
+                # 2026-12-14); Show all brings every dot into view.
+                pg.click("#v2g-fit")
                 view = pg.evaluate("() => window._v2gGetView()")
                 assert view["inView"] == view["dots"], (lang, view)
                 assert errors == [], errors

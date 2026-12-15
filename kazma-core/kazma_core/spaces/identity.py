@@ -62,6 +62,8 @@ import hashlib
 import logging
 import secrets
 import threading
+import unicodedata
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, Callable
 
@@ -88,6 +90,7 @@ __all__ = [
     "work_scope",
     "add_member",
     "create_space",
+    "display_name",
     "enforcement_enabled",
     "is_member",
     "left_here",
@@ -101,6 +104,7 @@ __all__ = [
     "read_registry",
     "record_gender",
     "remove_member",
+    "set_display_name",
     "set_gender",
     "spaces_of",
     "update_local_users",
@@ -902,6 +906,68 @@ def set_gender(account_id: str, gender: str) -> str:
     return kept
 
 
+#: The longest name a person may give themselves to be shown by (My account).
+MAX_DISPLAY_NAME_CHARS = 64
+
+#: Bidirectional embedding, override and isolate controls: a name holding one
+#: could reorder the words shown after it.
+_BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
+def display_name(account_: Mapping[str, Any] | None, fallback: str = "") -> str:
+    """The name a page shows for an account: the display name the person gave
+    themselves, else the account's name, else *fallback* (the sign-in id or
+    the account id, as the caller has it). The one rule: the account button
+    (``GET /api/auth/me``), the names beside other members' messages
+    (``space_binding.other_authors``), name tags and the colour picker
+    (``spaces.colours``), the People page and a space's members."""
+    found = account_ or {}
+    return str(found.get("display_name") or found.get("name") or fallback)
+
+
+def _display_name_value(raw: object) -> str:
+    """*raw* as an account keeps it: trimmed, "" for none (the account's name
+    shows). Text, never markup: any letters, Arabic, English or mixed.
+    Refused (``IdentityError``): longer than :data:`MAX_DISPLAY_NAME_CHARS`
+    (``display_name_too_long``), a control character, a line break or a
+    direction control (``bad_display_name``)."""
+    kept = unicodedata.normalize("NFC", str(raw or "")).strip()
+    if len(kept) > MAX_DISPLAY_NAME_CHARS:
+        raise IdentityError("display_name_too_long", f"at most {MAX_DISPLAY_NAME_CHARS} characters")
+    if any(unicodedata.category(ch) in ("Cc", "Zl", "Zp") or ch in _BIDI_CONTROLS for ch in kept):
+        raise IdentityError("bad_display_name", "a name holds no control character")
+    return kept
+
+
+def set_display_name(account_id: str, raw: object) -> str:
+    """Keep the name *account_id* is shown by (:func:`_display_name_value`);
+    "" takes it away, and the account's name shows again. Refused
+    (``IdentityError``): what :func:`_display_name_value` refuses, a name
+    another account signs in with or is shown by (``display_name_taken``),
+    an account that does not exist. Returns what was kept."""
+    kept = _display_name_value(raw)
+
+    def _change(reg: dict[str, Any]) -> None:
+        account_ = reg["accounts"].get(account_id)
+        if account_ is None:
+            raise IdentityError("no_such_account", f"no account {account_id!r}")
+        if not kept:
+            account_.pop("display_name", None)
+            return
+        wanted = kept.casefold()
+        for other_id, other in reg["accounts"].items():
+            if other_id != account_id and wanted in (
+                str(other.get("name") or "").strip().casefold(),
+                str(other.get("display_name") or "").strip().casefold(),
+            ):
+                raise IdentityError("display_name_taken", "another account goes by that name")
+        account_["display_name"] = kept
+
+    update_registry(_change)
+    logger.info("[spaces] display name %s account=%s", "set" if kept else "cleared", account_id)
+    return kept
+
+
 def _set_development(account_id: str, held: bool) -> None:
     """Turn the feature Development on or off for *account_id*. The caller is
     the admin's own surface (the People page, S2-10)."""
@@ -970,6 +1036,11 @@ def _account_from_local_user(user: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+#: The fields of an account an older-mode user's record decides
+#: (:func:`_account_from_local_user`); :func:`update_local_users` keeps the rest.
+_LOCAL_USER_FIELDS = ("name", "role", "legacy_role", "legacy_user_id", "enabled", "sign_in", "meta")
+
+
 def _local_user_from_account(account_: dict[str, Any]) -> dict[str, Any]:
     sign_in = account_.get("sign_in") or {}
     return {
@@ -1032,7 +1103,9 @@ def update_local_users(
                     account_id = f"u{secrets.token_hex(6)}"
                 fresh["created_at"] = _now()
             else:
-                fresh["created_at"] = current[account_id].get("created_at", "")
+                # What the person keeps on their account (a display name, a
+                # language, a colour) is no part of the user's shape: it stays.
+                fresh = {**current[account_id], **{k: fresh[k] for k in _LOCAL_USER_FIELDS}}
             fresh["id"] = account_id
             reg["accounts"][account_id] = fresh
             kept.add(account_id)
@@ -1076,11 +1149,26 @@ def enforcement_enabled() -> bool:
     """The stored switch. Raises :class:`IdentityUnavailable` when the store
     cannot answer: unknown is never read as "off"."""
     try:
-        return bool(_store().get(ENFORCED_KEY, False))
+        # An ordinary get can answer from an old cache or YAML when a
+        # configured Postgres pool is missing. A snapshot requires a read.
+        value = _store().snapshot(ENFORCED_KEY).get(ENFORCED_KEY, False)
+        if not isinstance(value, bool):
+            raise ValueError(ENFORCED_KEY)
+        return value
     except _store_errors() as exc:
         raise IdentityUnavailable(
             f"the Spaces switch could not be read: {type(exc).__name__}"
         ) from exc
+
+
+def _read_enforcement() -> None:
+    from kazma_core.spaces import scope
+
+    if set_enforced(enforcement_enabled()) and not scope.enforced_by_switch():
+        # A running process disarms the second lock when Spaces goes off.
+        from kazma_core.db import second_lock
+
+        second_lock.spaces_switched_off()
 
 
 def prime_enforcement() -> bool:
@@ -1090,12 +1178,7 @@ def prime_enforcement() -> bool:
     from kazma_core.spaces import scope
 
     try:
-        if set_enforced(enforcement_enabled()) and not scope.enforced_by_switch():
-            # Switched off while this process runs: Spaces' second lock, armed
-            # only with Spaces on, is disarmed with it (S4-01 step 6).
-            from kazma_core.db import second_lock
-
-            second_lock.spaces_switched_off()
+        _read_enforcement()
     except IdentityUnavailable:
         logger.warning(
             "[identity] the Spaces switch could not be read; this process keeps "
@@ -1110,13 +1193,13 @@ _watched: list[Any] = []
 
 
 def watch_enforcement() -> None:
-    """Follow the stored switch: prime now, and again whenever it is written
-    in this process. Called once at start, off the loop."""
-    store = _store()
-    with _watch_lock:
-        if any(seen is store for seen in _watched):
-            return
-        _watched.append(store)
+    """Require a known switch before serving, then follow committed changes.
+
+    Only the listener has a previous answer it can keep. Retry a failed
+    startup read once and let a second failure stop this start.
+    """
+    from kazma_core.observability.alert_catalog import entry_for
+    from kazma_core.observability.ops_alerts import alert
 
     def _on_change(keys: Any) -> None:
         # The store calls this after its commit, outside its lock, in the
@@ -1124,8 +1207,20 @@ def watch_enforcement() -> None:
         if keys is None or ENFORCED_KEY in keys:
             prime_enforcement()
 
-    add = getattr(store, "add_change_listener", None)
-    if callable(add):
-        add(_on_change)
-    prime_enforcement()
+    def _start() -> None:
+        store = _store()
+        with _watch_lock:
+            if not any(seen is store for seen in _watched):
+                store.add_change_listener(_on_change)
+                _watched.append(store)
+            _read_enforcement()
+
+    try:
+        _start()
+    except _store_errors() as exc:
+        logger.warning("[identity] retrying Spaces switch at startup (%s)", type(exc).__name__)
+        entry = entry_for("spaces.switch_unread")
+        if entry and not alert("spaces.switch_unread", entry.title, severity="error"):
+            logger.warning("[identity] spaces.switch_unread alert was not dispatched")
+        _start()
 

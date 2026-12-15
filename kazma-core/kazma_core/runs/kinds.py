@@ -93,6 +93,17 @@ KINDS: dict[str, KindSpec] = {spec.kind: spec for spec in (
         announced_by={"failed": "the memory.dead_letter ops alert"},
     ),
     KindSpec(
+        kind="memory_tidy",
+        adapter="kazma_core.runs.adapters.memory_tidy:ADAPTER",
+        label="Memory tidy-up", label_ar="ترتيب الذاكرة",
+        source="the tidy-up's run records (memory_tidy_runs in memory_ops.db)",
+        tables=("memory_tidy_runs",),
+        # A model call is bounded at 300 s (call_bounds, memory_tidy); a run
+        # with no step for 10 minutes is stuck. Its owner is this process's
+        # task: one that is gone is known at once.
+        stall_after_s=600.0, slow_after_s=1800.0, dead_after_s=60.0,
+    ),
+    KindSpec(
         kind="chat_task",
         adapter="kazma_core.runs.adapters.chat_task:ADAPTER",
         label="Chat task", label_ar="مهمة محادثة",
@@ -132,6 +143,8 @@ NOT_RUNS: dict[str, str] = {
     "memory_changes": "changes to facts the user stated, which the user decides on the Memory page "
                       "(memory.changes): a record, not work",
     "memory_summaries": "weekly topic summaries; writing them is a memory_task run",
+    "memory_tidy_proposals": "the tidy-up's proposals, which the person decides on the Memory page "
+                             "(memory.tidy_store); making them is a memory_tidy run: a record, not work",
     "memory_summary_periods": "which weeks were summarized; the work is a memory_task run",
     "procedural_dags": "learned tool procedures (memory content)",
     "reports": "security disclosure reports (documents, not work)",

@@ -47,6 +47,10 @@ _SKIP_FILES = frozenset({
 #: ``path::function`` of a write whose key the scan cannot read -> the key
 #: patterns it writes (each must be named by a rule), or why there are none.
 DYNAMIC_WRITES: dict[str, tuple[str, ...] | str] = {
+    # A member who leaves a shared space: their mail aliases out of the
+    # space's account list, and the space's copies of the connection keys
+    # they connected deleted (space_setting_key of _MOVED_SETTINGS keys).
+    "kazma-core/kazma_core/spaces/connected_accounts.py::_forget_settings": ("email.accounts_by_space",),
     # The one writer of the Spaces switch (S1-33), by its constant.
     "kazma-core/kazma_core/spaces/preconditions.py::switch_on": ("identity.enforced",),
     # `kazma setup policy`: the two execution policies, through

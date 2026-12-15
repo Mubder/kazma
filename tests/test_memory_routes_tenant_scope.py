@@ -64,6 +64,8 @@ _TENANT_TABLES = (
     "memory_profile",
     "memory_summaries",
     "memory_summary_periods",
+    "memory_tidy_proposals",
+    "memory_tidy_rejections",
     "procedural_dags",
 )
 #: Derived caches any write may mark stale (-1) for the read path to recompute.
@@ -252,6 +254,21 @@ REQUESTS: dict[tuple[str, str], list[tuple[str, Any]]] = {
     ("POST", "/api/memory/v2/changes/{change_id}/undo"): [
         ("/api/memory/v2/changes/beta9_update/undo", None),
     ],
+    # The memory tidy-up (memory_tidy_api.py): alpha sees its own review,
+    # never beta's; deciding, applying or stopping beta's is not found. A
+    # start is refused here before it reaches a model (a cap out of bounds):
+    # a run's own space is tests/test_memory_tidy.py's.
+    ("GET", "/api/memory/v2/tidy"): [("/api/memory/v2/tidy", None)],
+    ("POST", "/api/memory/v2/tidy/runs"): [("/api/memory/v2/tidy/runs", {"max_cost_usd": -1})],
+    ("POST", "/api/memory/v2/tidy/runs/{run_id}/cancel"): [("/api/memory/v2/tidy/runs/beta9_run/cancel", None)],
+    ("POST", "/api/memory/v2/tidy/decide"): [
+        ("/api/memory/v2/tidy/decide", {"ids": ["beta9_tp1"], "accept": True}),
+        ("/api/memory/v2/tidy/decide", {"ids": ["beta9_tp1"], "accept": False}),
+    ],
+    ("POST", "/api/memory/v2/tidy/apply"): [
+        ("/api/memory/v2/tidy/apply", {"ids": ["beta9_tp2"], "irreversible_ok": True}),
+        ("/api/memory/v2/tidy/apply", {"irreversible_ok": True}),
+    ],
 }
 
 #: What alpha must see of its own rows. A route that answers a tenant-bound
@@ -281,6 +298,7 @@ SHOWS_OWN: dict[str, str] = {
     "/api/memory/v2/summaries": '"alpha_sum1"',
     "/api/memory/v2/profile": "Alice's own words",
     "/api/memory/v2/changes": "alpha_pending",
+    "/api/memory/v2/tidy": "alpha_tp1",
 }
 
 #: Install-wide: the platform role check lets an admin through and no one else.
@@ -441,10 +459,31 @@ def _seed(root: Path) -> None:
              "beta9_note1", "BETA9 coffee", "beta9_s1", now),
         ],
     )
+    # the tidy-up's proposals (memory/tidy_store.py): one open of each
+    # tenant's, and an accepted merge of beta's that apply must not reach
+    c.executemany(
+        "INSERT INTO memory_tidy_proposals (id, tenant_id, run_id, kind, state, fingerprint, entity_id, target, "
+        "fact_ids, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            ("alpha_tp1", "alpha", "alpha_run", "type", "open", "fa1", "alice", "person", "[]",
+             "Alice is a person.", now),
+            ("beta9_tp1", "beta", "beta9_run", "type", "open", "fb1", "beta9_shell", "project", "[]",
+             "BETA9 a project.", now),
+            ("beta9_tp2", "beta", "beta9_run", "merge", "accepted", "fb2", "beta9_shell", "beta9_bob", "[]",
+             "BETA9 the same.", now),
+        ],
+    )
+    c.execute("INSERT INTO memory_tidy_rejections (tenant_id, fingerprint, rejected_at) VALUES ('beta', 'fb9', ?)",
+              (now,))
     c.commit()
     c.close()
     o = sqlite3.connect(root / "memory_ops.db")
     ensure_ops_schema(o)
+    o.executemany(
+        "INSERT INTO memory_tidy_runs (id, tenant_id, asker, status, model, started_at, progress_at, ended_at) "
+        "VALUES (?, ?, '', ?, 'm', ?, ?, ?)",
+        [("alpha_run", "alpha", "done", now, now, now), ("beta9_run", "beta", "running", now, now, None)],
+    )
     o.execute(
         "INSERT INTO memory_task_queue (id, task_type, payload_json, status, created_at, "
         "updated_at, error_log) VALUES ('beta9_t1', 'micro_consolidation', ?, 'failed', ?, ?, ?)",

@@ -484,6 +484,8 @@ def test_a_names_kind_of_list(name, kind):
 
 #: (file, function): why one exact name is right for it.
 ONE_NAME = {
+    ("tidy_propose.py", "validate"): "a proposed link's predicate held to the tidy-up's fixed structural list "
+                                     "(LINK_PREDICATES); no stored fact is read by its name",
     ("belief_mutation.py", "_established_kind"): "the kind of one name's own entries, after the name is chosen",
     ("belief_mutation.py", "_mutate_functional_locked"): "the value under the name the pass settled",
     ("belief_mutation.py", "_record_earlier_statement"): "the history of that name",
