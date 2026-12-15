@@ -421,7 +421,14 @@ jobs:
   postgres:
     needs: [plan]
     if: fromJSON(needs.plan.outputs.selection).jobs['postgres']
-    name: Tests (Postgres backend)
+    # The suite plain, and again with the second lock armed, each on its own
+    # runner: one after the other they took 16 to 23 minutes. Branch
+    # protection requires `Tests (Postgres backend)`, the job after this one.
+    name: Postgres, ${{ matrix.lock }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lock: [unarmed, armed]
     runs-on: ubuntu-latest
     # Every other job pins KAZMA_DB_BACKEND=sqlite, so until this job existed
     # the entire Postgres tier ran in NO ci job at all: repository_pg.py
@@ -455,6 +462,7 @@ jobs:
           # benchmark skipped here on every run (benchmark audit F7, R11).
           groups: ci-light
       - name: Run the Postgres-marked tests against a real Postgres
+        if: matrix.lock == 'unarmed'
         # Marked tests rather than a broad `-k`: a keyword sweep drags in
         # SQLite-shaped tests that fail for reasons that are not the backend,
         # and a job that is red on day one gets ignored, which is how we got
@@ -520,7 +528,7 @@ jobs:
           # DSN, and this job would silently prove nothing (audit F-7).
           KAZMA_TEST_ALLOW_REAL_DB: "1"
       - name: A fresh database for the armed run
-        if: ${{ !cancelled() }}
+        if: matrix.lock == 'armed'
         run: python -c "import psycopg; psycopg.connect('postgresql://kazma:kazma@localhost:5432/kazma_test', autocommit=True).execute('CREATE DATABASE kazma_armed')"
       - name: The same tests with Spaces' second lock armed
         # Spaces S4-01 step 5 review M2: every Postgres test again with the
@@ -529,15 +537,35 @@ jobs:
         # a product caller that says no space's door fails here, not only in
         # an armed run made by hand. test_pg_armed_is_armed.py checks
         # the run is armed exactly when it says so: an armed run that stopped
-        # arming would report the unarmed run's count. It runs even when the
-        # unarmed step failed, so one failure does not hide the other.
-        if: ${{ !cancelled() }}
+        # arming would report the unarmed run's count. It runs on its own
+        # runner, so one run's failure does not hide the other's.
+        if: matrix.lock == 'armed'
         run: python scripts/postgres_suite.py
         env:
           KAZMA_DB_BACKEND: postgres
           KAZMA_DATABASE_URL: postgresql://kazma:kazma@localhost:5432/kazma_armed
           KAZMA_TEST_ALLOW_REAL_DB: "1"
           KAZMA_TEST_SECOND_LOCK: armed
+
+  postgres-passed:
+    # The check branch protection requires, by the name it always had. It
+    # passes when both runs passed, or when the plan itself left Postgres out.
+    name: Tests (Postgres backend)
+    needs: [plan, postgres]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Both runs passed, or the plan needs neither (GATE)
+        env:
+          WANTED: ${{ fromJSON(needs.plan.outputs.selection || '{}').jobs.postgres }}
+          PLAN: ${{ needs.plan.result }}
+          RESULT: ${{ needs.postgres.result }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "wanted: $WANTED; results: $RESULTS"
+          [ "$PLAN" = "success" ] || exit 1
+          if [ "$WANTED" = "false" ]; then [ "$RESULT" = "skipped" ]; else [ "$RESULT" = "success" ]; fi
 
   second-lock-pgvector:
     needs: [plan]

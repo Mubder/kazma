@@ -23,10 +23,14 @@ from __future__ import annotations
 import ast
 import importlib.util
 import re
+import shutil
+import subprocess
 import sys
 import textwrap
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 CI = REPO / ".github" / "workflows" / "ci.yml"
@@ -75,12 +79,24 @@ def armed_run_problems(job: dict) -> list[str]:
     ``KAZMA_TEST_SECOND_LOCK=armed``, on a database of its own made by an
     earlier step, run even when the unarmed run failed, in the same
     environment but for its database and the lock (delta review N4: without
-    KAZMA_DB_BACKEND the self-check skipped and the armed run went green)."""
+    KAZMA_DB_BACKEND the self-check skipped and the armed run went green).
+
+    Each run has a runner of its own. A step's condition names its matrix
+    entry exactly: one that names no entry skips the suite in a green job."""
     steps = job.get("steps") or []
     runs = [s for s in steps if str(s.get("run") or "").strip() == SUITE]
     plain = [s for s in runs if "KAZMA_TEST_SECOND_LOCK" not in (s.get("env") or {})]
     armed = [s for s in runs if str((s.get("env") or {}).get("KAZMA_TEST_SECOND_LOCK") or "").lower() == "armed"]
     problems = [] if plain else ["the suite does not run unarmed"]
+    strategy = job.get("strategy") or {}
+    if strategy.get("matrix") != {"lock": ["unarmed", "armed"]}:
+        problems.append("the job is not one runner unarmed and one armed")
+    if strategy.get("fail-fast") is not False:
+        problems.append("one run's failure ends the other")
+    if job.get("continue-on-error") or any(s.get("continue-on-error") for s in steps):
+        problems.append("a failure is let through")
+    if any(s.get("if") != "matrix.lock == 'unarmed'" for s in plain):
+        problems.append("the unarmed run is not its runner's")
     if not armed:
         return [*problems, "the suite does not run armed"]
     for step in armed:
@@ -96,11 +112,12 @@ def armed_run_problems(job: dict) -> list[str]:
                 problems.append("the armed run's environment differs from the unarmed run's: " + ", ".join(differ))
         if url in {str((p.get("env") or {}).get("KAZMA_DATABASE_URL") or "") for p in plain}:
             problems.append("the armed run reuses the unarmed run's database")
-        made = steps[:steps.index(step)]
-        if not any(f"CREATE DATABASE {url.rsplit('/', 1)[-1]}" in str(s.get("run") or "") for s in made):
+        made = [s for s in steps[:steps.index(step)]
+                if f"CREATE DATABASE {url.rsplit('/', 1)[-1]}" in str(s.get("run") or "")]
+        if not made:
             problems.append("no earlier step makes the armed run's database")
-        if "!cancelled()" not in str(step.get("if") or ""):
-            problems.append("an unarmed failure skips the armed run")
+        if any(s.get("if") != "matrix.lock == 'armed'" for s in (step, *made)):
+            problems.append("the armed run is not its runner's")
     return problems
 
 
@@ -137,9 +154,115 @@ def test_control_each_armed_run_rule_finds_what_it_is_for():
     no_backend = {k: v for k, v in armed["env"].items() if k != "KAZMA_DB_BACKEND"}
     assert armed_run_problems(_changed(armed, env=no_backend)) == [
         "the armed run's environment differs from the unarmed run's: KAZMA_DB_BACKEND"]
-    without_if = {k: v for k, v in armed.items() if k != "if"}
-    assert armed_run_problems({**job, "steps": [without_if if s is armed else s for s in steps]}) == [
-        "an unarmed failure skips the armed run"]
+    plain = next(s for s in steps if str(s.get("run") or "").strip() == SUITE)
+    # A condition that names no entry of the matrix, or the other run's.
+    for wrong in ("matrix.lock == 'locked'", "matrix.lock == 'unarmed'", None):
+        assert armed_run_problems(_changed(armed, **{"if": wrong})) == ["the armed run is not its runner's"]
+        assert armed_run_problems(_changed(made, **{"if": wrong})) == ["the armed run is not its runner's"]
+    for wrong in ("matrix.lock == 'plain'", "matrix.lock == 'armed'", None):
+        assert armed_run_problems(_changed(plain, **{"if": wrong})) == ["the unarmed run is not its runner's"]
+    matrix = job["strategy"]["matrix"]
+    assert armed_run_problems({**job, "strategy": {"fail-fast": False, "matrix": {"lock": ["unarmed"]}}}) == [
+        "the job is not one runner unarmed and one armed"]
+    assert armed_run_problems({**job, "strategy": {"matrix": matrix}}) == ["one run's failure ends the other"]
+    assert armed_run_problems({**job, "continue-on-error": True}) == ["a failure is let through"]
+    assert armed_run_problems(_changed(plain, **{"continue-on-error": True})) == ["a failure is let through"]
+
+
+# ── the required check over the two runs ─────────────────────────────────
+
+_GATE_READS = {
+    "WANTED": "${{ fromJSON(needs.plan.outputs.selection || '{}').jobs.postgres }}",
+    "PLAN": "${{ needs.plan.result }}",
+    "RESULT": "${{ needs.postgres.result }}",
+}
+
+
+def _ci_jobs() -> dict:
+    import yaml
+
+    return yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]
+
+
+def gate_problems(jobs: dict) -> list[str]:
+    """Why ``Tests (Postgres backend)`` could pass without both runs."""
+    holders = [key for key, job in jobs.items() if job.get("name") == "Tests (Postgres backend)"]
+    if holders != ["postgres-passed"]:
+        return [f"the required name is reported by {holders}"]
+    job = jobs["postgres-passed"]
+    steps = job.get("steps") or []
+    problems = []
+    if job.get("needs") != ["plan", "postgres"]:
+        problems.append("it does not wait for the plan and both runs")
+    if job.get("if") != "always()":
+        problems.append("it is skipped when a run fails: a skipped check can count as passed")
+    if job.get("continue-on-error") or len(steps) != 1 or any(s.get("if") or s.get("continue-on-error") for s in steps):
+        problems.append("its gate can be passed over")
+    env = (steps[0].get("env") if steps else None) or {}
+    if {name: env.get(name) for name in _GATE_READS} != _GATE_READS:
+        problems.append("it does not read the plan and the runs")
+    return problems
+
+
+def test_the_required_postgres_check_reads_the_plan_and_both_runs():
+    assert gate_problems(_ci_jobs()) == []
+
+
+@pytest.mark.parametrize("change", [
+    {"needs": ["plan"]}, {"needs": ["postgres"]}, {"if": "success()"}, {"if": None}, {"continue-on-error": True},
+    {"name": "Postgres"}, {"steps": []},
+    {"env": {"RESULT": "success"}}, {"env": {"WANTED": "false"}}, {"env": {"PLAN": "success"}},
+])
+def test_control_a_check_that_would_pass_anyway_is_found(change):
+    jobs = _ci_jobs()
+    job = jobs["postgres-passed"]
+    if "env" in change:
+        job["steps"][0]["env"].update(change["env"])
+    else:
+        job.update(change)
+    assert gate_problems(jobs) != []
+
+
+#: The plan's result, whether it wants Postgres, the two runs' result, and
+#: whether the check passes.
+_GATE_CASES = [
+    ("success", "true", "success", True),
+    ("success", "false", "skipped", True),  # the one skip allowed: the plan's own
+    ("success", "true", "failure", False),
+    ("success", "true", "cancelled", False),
+    ("success", "true", "skipped", False),
+    ("success", "true", "", False),
+    ("success", "", "skipped", False),  # a plan that says nothing is not a "no"
+    ("success", "false", "failure", False),
+    ("success", "false", "cancelled", False),
+    ("failure", "false", "skipped", False),
+    ("cancelled", "false", "skipped", False),
+    ("skipped", "", "skipped", False),
+    ("failure", "true", "success", False),
+]
+
+
+def _gate_outcomes(script: str) -> list[bool]:
+    bash = next((b for b in (shutil.which("bash"), r"C:\Program Files\Git\bin\bash.exe")
+                 if b and "system32" not in b.lower() and "windowsapps" not in b.lower() and Path(b).is_file()), None)
+    if bash is None:
+        pytest.skip("no bash on this machine (CI has one)")
+    return [subprocess.run([bash, "-e", "-c", script], capture_output=True, timeout=60,
+                           env={"PLAN": plan, "WANTED": wanted, "RESULT": result, "RESULTS": f"{plan} {result}",
+                                "PATH": "/usr/bin:/bin"}).returncode == 0
+            for plan, wanted, result, _ in _GATE_CASES]
+
+
+def test_the_postgres_gate_passes_only_for_both_runs_or_the_plans_own_skip():
+    script = _ci_jobs()["postgres-passed"]["steps"][0]["run"]
+    expected = [passes for *_, passes in _GATE_CASES]
+    assert _gate_outcomes(script) == expected
+    # Controls: a gate that takes any skip, and one that forgets the plan.
+    any_skip = 'case "$RESULT" in success|skipped) ;; *) exit 1 ;; esac'
+    no_plan = script.replace('[ "$PLAN" = "success" ] || exit 1', "")
+    assert no_plan != script
+    assert _gate_outcomes(any_skip) != expected
+    assert _gate_outcomes(no_plan) != expected
 
 
 def test_the_armed_self_check_cannot_skip():
