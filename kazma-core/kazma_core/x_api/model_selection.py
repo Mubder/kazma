@@ -7,6 +7,7 @@ import copy
 import ipaddress
 import json
 import logging
+import math
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -154,6 +155,8 @@ class _Session:
     output_tokens: int = 0
     missing_usage: int = 0
     failed_calls: int = 0
+    known_cost_usd: float = 0.0
+    unpriced_calls: int = 0
     input_bytes: int = 0
     limits: dict[str, int] | None = None
 
@@ -299,6 +302,7 @@ def current_x_usage() -> dict[str, Any]:
     return {"calls": session.calls, "reserved_output_tokens": session.reserved_output_tokens,
             "output_tokens": session.output_tokens, "missing_usage": session.missing_usage,
             "failed_calls": session.failed_calls,
+            "known_cost_usd": session.known_cost_usd, "unpriced_calls": session.unpriced_calls,
             "input_bytes": session.input_bytes, "duration_ms": int((time.monotonic() - session.started) * 1000)} if session else {}
 
 
@@ -393,7 +397,12 @@ async def x_chat(role: str, messages: list[dict[str, Any]], *, max_tokens: int, 
             session.output_tokens += output
         else:
             session.missing_usage += 1
-        await _ledger_row(role, client, response, started=started)
+        cost = _known_cost(response)
+        if cost is None:
+            session.unpriced_calls += 1
+        else:
+            session.known_cost_usd += cost
+        await _ledger_row(role, client, response, started=started, cost=cost)
         return response
     finally:
         if not completed:
@@ -401,7 +410,17 @@ async def x_chat(role: str, messages: list[dict[str, Any]], *, max_tokens: int, 
         CALL_SLOTS.release()
 
 
-async def _ledger_row(role: str, client: Any, response: Any, *, started: float) -> None:
+def _known_cost(response: Any) -> float | None:
+    """Use the provider layer's price decision. A missing price flag is unknown."""
+    value = getattr(response, "cost_usd", None)
+    if getattr(response, "cost_known", None) is not True or type(value) not in (float, int):
+        return None
+    if value < 0 or value > 1e300 or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+async def _ledger_row(role: str, client: Any, response: Any, *, started: float, cost: float | None) -> None:
     """The answered call's row in the per-call ledger, written off the loop
     (``arecord_llm_call``: whose call it is comes from the bound scope). X's
     own daily budget (``ai_budget``) bounds X; the ledger is what a person's
@@ -422,10 +441,10 @@ async def _ledger_row(role: str, client: Any, response: Any, *, started: float) 
         provider=provider_of(client),
         model=str(getattr(response, "model", "") or getattr(getattr(client, "config", None), "model", "") or ""),
         usage=usage if isinstance(usage, dict) else {},
-        cost_usd=float(getattr(response, "cost_usd", 0.0) or 0.0),
+        cost_usd=cost if cost is not None else 0.0,
         duration_ms=(time.monotonic() - started) * 1000,
         status="ok",
-        priced=bool(getattr(response, "cost_known", True)),
+        priced=cost is not None,
         generation_ms=generation_ms_of(response),
         generation_tokens=generation_tokens_of(response),
         own_key=answered_with_own_key(response),
