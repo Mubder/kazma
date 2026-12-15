@@ -375,10 +375,19 @@ def _is_content_refusal(status_code: int, detail: Any, *, _depth: int = 0) -> bo
                 and _is_content_refusal(status_code, raw, _depth=_depth + 1))
 
 
-def content_refusal(endpoint: str, status_code: int, detail: Any) -> LLMError | None:
+def content_refusal(endpoint: str, status_code: int, detail: Any, *, context: bool = False) -> LLMError | None:
     """The error of a message *endpoint*'s content filter refused (0: said in
     the stream), or None when it is another failure. Every client asks it
     before it reads a refused request any other way."""
+    if context:
+        lower = str(detail or "").lower()
+        if status_code == 413 or (status_code in (400, 422) and any(marker in lower for marker in (
+            "context_length_exceeded", "maximum context length", "context window", "prompt is too long",
+            "too many tokens", "input is too long", "exceeds the context", "context length", "request too large",
+            "request_too_large", "request entity too large",
+        ))):
+            return LLMError(f"Prompt exceeds the model context window (HTTP {status_code})",
+                            transient=False, kind="context_overflow")
     if not _is_content_refusal(status_code, detail):
         return None
     where = f" (HTTP {status_code})" if status_code else ""
@@ -1550,23 +1559,7 @@ class LLMProvider:
                         # Still 429, continue retrying
                     except httpx.HTTPStatusError as retry_err:
                         if retry_err.response is not None and retry_err.response.status_code != 429:
-                            # Non-429 during 429 backoff (e.g. a 5xx). A bare
-                            # `raise` escapes chat() as a raw
-                            # httpx.HTTPStatusError — unclassified, so the
-                            # supervisor treats it as permanent and model
-                            # failover refuses to fire. Classify here: 5xx is
-                            # transient per the §3 taxonomy; 4xx is permanent.
-                            _retry_sc = retry_err.response.status_code
-                            _retry_detail = ""
-                            try:
-                                _retry_detail = retry_err.response.text
-                            except Exception:
-                                _retry_detail = ""
-                            raise LLMError(
-                                f"LLM call failed during 429 backoff (HTTP {_retry_sc}): "
-                                f"{_retry_detail[:300]}",
-                                transient=(_retry_sc >= 500),
-                            ) from retry_err
+                            self._raise_refused(retry_err.response.status_code, _body_text(retry_err.response))
                         # Still rate-limited, continue retrying
                         continue
                 else:
@@ -1585,62 +1578,10 @@ class LLMProvider:
                         waited_s=_waited,
                     ) from e
 
-            # ── Context-window overflow ─────────────────────────────────
-            # Providers reject over-long prompts with 400 (OpenAI
-            # "context_length_exceeded", Anthropic "invalid_request_error:
-            # prompt is too long", DeepSeek "context length", etc.). This is
-            # NOT a tool-schema problem and NOT transient — the only correct
-            # recovery is compact-and-retry. Tag it with kind so the
-            # supervisor/watchdog can route it to compaction instead of
-            # failing the turn or stripping tools.
             detail_lower = detail.lower()
-            # A bare 413 needs no marker. "Payload Too Large" is what the status
-            # code *means*, and on a chat-completions endpoint the payload is
-            # the prompt. Groq says `{"code":"request_too_large","message":
-            # "Request Entity Too Large"}`, which matches none of the markers
-            # below, so it fell through to a generic failure and the operator
-            # got "the model rejected the request" instead of a compaction
-            # (2026-09-12). Matching provider wording is a losing game; the
-            # status code is the contract.
-            if status_code == 413 or (
-                status_code in (400, 422)
-                and any(
-                    marker in detail_lower
-                    for marker in (
-                        "context_length_exceeded",
-                        "maximum context length",
-                        "context window",
-                        "prompt is too long",
-                        "too many tokens",
-                        "input is too long",
-                        "exceeds the context",
-                        "context length",
-                        "request too large",
-                        "request_too_large",
-                        "request entity too large",
-                    )
-                )
-            ):
-                logger.warning(
-                    "Provider rejected request for context overflow (HTTP %s): %s",
-                    status_code,
-                    detail[:200],
-                )
-                raise LLMError(
-                    f"Prompt exceeds the model context window (HTTP {status_code}): "
-                    f"{detail[:300]}",
-                    transient=False,
-                    kind="context_overflow",
-                ) from e
-
-            # ── The provider's content filter ───────────────────────────
-            # Permanent here -- it would refuse it again -- and answered by
-            # another vendor's backup where there is one (agent/content_refusal.py).
-            # Before the tool branches: a refusal that mentions a "function"
-            # was retried with no tools.
-            refused = content_refusal(self._describe_endpoint(), status_code, detail)
-            if refused is not None:
-                raise refused from e
+            problem = content_refusal(self._describe_endpoint(), status_code, detail, context=True)
+            if problem is not None:
+                raise problem from e
 
             # ── A refused request field (providers stage 1) ─────────────
             # o-series / GPT-5 models (and an endpoint serving them) refuse
@@ -1716,16 +1657,7 @@ class LLMProvider:
                     resp.raise_for_status()
                     data = self._json_answer(resp)
                 except httpx.HTTPStatusError as retry_err:
-                    retry_detail = ""
-                    try:
-                        retry_detail = retry_err.response.text
-                    except Exception as _e:
-                        logger.debug("Failed to read retry error body: %s", _e)
-                        retry_detail = ""
-                    raise LLMError(
-                        f"LLM call failed (HTTP {retry_err.response.status_code}): {retry_detail[:300]}",
-                        transient=_http_status_is_transient(retry_err.response.status_code),
-                    ) from retry_err
+                    self._raise_refused(retry_err.response.status_code, _body_text(retry_err.response))
                 duration_ms = (time.monotonic() - start) * 1000
                 response = self._parse_response(data, duration_ms)
                 return response
@@ -1753,16 +1685,7 @@ class LLMProvider:
                     resp.raise_for_status()
                     data = self._json_answer(resp)
                 except httpx.HTTPStatusError as retry_err:
-                    retry_detail = ""
-                    try:
-                        retry_detail = retry_err.response.text
-                    except Exception as _e:
-                        logger.debug("Failed to read retry error body: %s", _e)
-                        retry_detail = ""
-                    raise LLMError(
-                        f"LLM call failed (HTTP {retry_err.response.status_code}): {retry_detail[:300]}",
-                        transient=_http_status_is_transient(retry_err.response.status_code),
-                    ) from retry_err
+                    self._raise_refused(retry_err.response.status_code, _body_text(retry_err.response))
                 duration_ms = (time.monotonic() - start) * 1000
                 response = self._parse_response(data, duration_ms)
                 return response
@@ -1786,10 +1709,7 @@ class LLMProvider:
                     resp.raise_for_status()
                     data = self._json_answer(resp)
                 except httpx.HTTPStatusError as retry_err:
-                    raise LLMError(
-                        f"LLM call failed (HTTP {retry_err.response.status_code})",
-                        transient=_http_status_is_transient(retry_err.response.status_code),
-                    ) from retry_err
+                    self._raise_refused(retry_err.response.status_code, _body_text(retry_err.response))
                 return self._parse_response(data, (time.monotonic() - start) * 1000)
 
             # Try fallback model if configured
@@ -1947,6 +1867,8 @@ class LLMProvider:
                     self._json_answer(retry_resp), (time.monotonic() - start) * 1000
                 )
             except Exception as retry_exc:
+                if isinstance(retry_exc, LLMError) and retry_exc.kind in ("content_refused", "context_overflow"):
+                    raise
                 logger.warning(
                     "[LLMProvider] Truncation retry failed (%s) — keeping truncated response",
                     retry_exc,
@@ -2475,7 +2397,7 @@ class LLMProvider:
                             retry_exc,
                         )
 
-                refused = content_refusal(self._describe_endpoint(), status_code, detail)
+                refused = content_refusal(self._describe_endpoint(), status_code, detail, context=True)
                 if refused is not None:
                     raise refused from e
 
@@ -2699,7 +2621,7 @@ class LLMProvider:
         # A request asked again without a refused field may be refused by the
         # content filter this time (found by the widened gate, the review of
         # d3ae5b2c8, N5).
-        raise content_refusal(self._describe_endpoint(), status_code, detail) or LLMError(
+        raise content_refusal(self._describe_endpoint(), status_code, detail, context=True) or LLMError(
             f"LLM call failed (HTTP {status_code}): {str(detail or '')[:300]}",
             transient=_http_status_is_transient(status_code),
         )

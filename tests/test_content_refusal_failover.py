@@ -482,3 +482,18 @@ async def test_a_refusal_after_a_refused_field_is_classed():
     with pytest.raises(LLMError) as raised:
         await client.chat([{"role": "user", "content": "x"}], temperature=0.3)
     assert is_content_refused(raised.value)
+
+
+@pytest.mark.parametrize(("body", "kind"), [
+    (REFUSALS[0], "content_refused"),
+    ({"error": {"message": "maximum context length"}}, "context_overflow"),
+])
+async def test_backoff_preserves_permanent_error(body, kind, monkeypatch):
+    from kazma_core import llm_provider
+
+    replies = iter([httpx.Response(429, json={}), httpx.Response(400, json=body)])
+    monkeypatch.setattr(llm_provider, "retry_after_seconds", lambda headers: 0)
+    client = _client(lambda req: next(replies))
+    with pytest.raises(LLMError) as raised:
+        await client._chat_inner([{"role": "user", "content": "test"}])
+    assert raised.value.kind == kind
