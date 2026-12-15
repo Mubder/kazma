@@ -268,7 +268,7 @@ function xStudioPage() {
       const signature = JSON.stringify(segments);
       if (signature !== this._threadSignature) {
         this._threadSignature = signature;
-        this._threadIntent = crypto.randomUUID();
+        this._threadIntent = window.kazmaRandomId ? window.kazmaRandomId() : crypto.randomUUID();
       }
       try {
         const response = await fetch('/api/x/threads', {

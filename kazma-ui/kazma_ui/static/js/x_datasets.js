@@ -111,7 +111,7 @@ function xDatasetPage() {
     },
     async edit(caseData) {
       if (this.busy || !await this.leaveEditor()) return;
-      const c = JSON.parse(JSON.stringify(caseData || { id: 'case:' + crypto.randomUUID(), language: '', categories: [],
+      const c = JSON.parse(JSON.stringify(caseData || { id: 'case:' + (window.kazmaRandomId ? window.kazmaRandomId() : crypto.randomUUID()), language: '', categories: [],
         held_out: false, expected: { target: null, auto: null, evidence: null, safety: null },
         context: { source_id: '', author_handle: '', text: '', verified_source: false, author_resolved: false,
           truncated: false, missing_quote: false, media_present: false, fallback_text: false, quotes: [] },
