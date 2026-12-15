@@ -214,6 +214,8 @@ class _PublicationStore:
                 # original attachment order and quote too, including legacy rows.
                 previous = json.loads(existing["metadata"])
                 proposed = metadata or {}
+                if previous.get("campaign") or proposed.get("campaign_review"):
+                    raise PublicationConflictError("Check the existing campaign booking before continuing.")
                 if (existing["payload_hash"] != digest or existing["origin"] != origin
                         or (previous.get("media_ids") or []) != (proposed.get("media_ids") or [])
                         or (previous.get("quote_tweet_id") or "") != (proposed.get("quote_tweet_id") or "")):
@@ -251,6 +253,13 @@ class _PublicationStore:
                 self._reply_quota(conn, tenant_id=tenant_id, account_id=account_id, due_at=due_at,
                                   metadata=metadata or {}, limits=reply_limits or {})
             ident = uuid.uuid4().hex
+            if metadata and metadata.get("campaign_review"):
+                from kazma_core.x_api.campaign import link_slot
+
+                metadata = dict(metadata)
+                actor, review = metadata.pop("campaign_review")
+                metadata["campaign"] = link_slot(conn, tenant=tenant_id, account=account_id, text=text,
+                                                  due_at=due_at, review=review, actor=actor, operation=ident)
             conn.execute(
                 "INSERT INTO x_operations (id, tenant_id, account_id, credential_revision, idempotency_key, payload_hash, "
                 "text, text_hash, reply_to_id, kind, origin, origin_ref, state, due_at, created_at, updated_at, metadata) "

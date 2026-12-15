@@ -84,6 +84,10 @@ function xStudioPage() {
     tab: 'today',
     tabs: ['today', 'conversations', 'studio', 'calendar', 'datasets', 'insights', 'activity'],
     calendarZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    campaign: null,
+    campaignReport: {},
+    campaignBusy: false,
+    campaignError: '',
     briefing: null,
     conversations: [],
     conversationsNext: '',
@@ -525,6 +529,7 @@ function xStudioPage() {
         this.$watch('quoteOf', () => this.queueComposerSave());
         this.$watch('mediaIds', () => this.queueComposerSave());
         this.$watch('threadSegments', () => this.queueComposerSave());
+        this.$watch('campaign', () => this.queueComposerSave());
       }
       this.onInput();
       if (this.tab === 'threads') await this.loadThreads();
@@ -552,7 +557,7 @@ function xStudioPage() {
         return { text: this.text || '', reply_to_id: this.replyToId || '', when: this.when || '',
           proposal_id: this.proposalId || '', draft_text: this._draftText || '', thread_segments: this.threadSegments.slice(),
           compose_mode: this.composeMode === 'quote' ? 'quote' : 'reply', quote_of: this.quoteOf || '',
-          media_ids: this._mediaList() };
+          media_ids: this._mediaList(), campaign: this.campaign };
     },
     _composerSignature() { return JSON.stringify(this._composerPayload()); },
 
@@ -573,6 +578,8 @@ function xStudioPage() {
         this.proposalId = saved.proposal_id || '';
         this._draftText = saved.draft_text || '';
         this.threadSegments = saved.thread_segments || ['', ''];
+        this.campaign = saved.campaign || null;
+        this.campaignReport = data.campaign_report || {};
         this._composerRevision = data.revision;
         this._composerSaved = this._composerSignature();
         this._composerLoaded = true;
@@ -589,6 +596,11 @@ function xStudioPage() {
 
     async saveComposer() {
       if (!this._composerLoaded || this._composerSaving || this.composerError) return;
+      if (this.campaign && this.campaign.unit_cents !== null && !this.validCampaignRate()) {
+        this.campaignError = this.t('x_studio.campaign_rate_error');
+        return;
+      }
+      if (this.campaignError === this.t('x_studio.campaign_rate_error')) this.campaignError = '';
       const signature = this._composerSignature();
       if (signature === this._composerSaved) return;
       this._composerSaving = true;
@@ -1026,6 +1038,94 @@ function xStudioPage() {
       });
     },
 
+    campaignSlot() {
+      return {id: window.kazmaRandomId(), text: '', when: ''};
+    },
+
+    startCampaign() {
+      if (this.campaign || !this.status.verified_account_id || !this._composerLoaded || this.composerError) return;
+      this.campaignError = '';
+      this.campaignReport = {};
+      this.campaign = {id: window.kazmaRandomId(), account: this.status.verified_account_id,
+        zone: this.calendarZone, objective: '', occasion: '', day: '', unit_cents: null, slots: [this.campaignSlot()]};
+    },
+
+    async closeCampaign() {
+      const signature = this._composerSignature();
+      if (!this.campaign || this.campaignBusy || !await window.kazmaConfirm({
+        title: this.t('x_studio.campaign_close'), message: this.t('x_studio.campaign_close_hint'),
+        confirmText: this.t('x_studio.campaign_close')})) return;
+      if (signature !== this._composerSignature() || this.campaignBusy || this._destroyed) return;
+      this.campaign = null;
+      this.campaignReport = {};
+      this.campaignError = '';
+      await this.saveComposer();
+    },
+
+    validCampaignRate() {
+      const cents = this.campaign?.unit_cents;
+      return Number.isSafeInteger(cents) && cents >= 0 && cents <= 100000000;
+    },
+
+    campaignCost() {
+      if (!this.validCampaignRate()) return this.t('x_studio.campaign_unpriced');
+      const cents = this.campaign.unit_cents;
+      return 'USD ' + (cents * this.campaign.slots.length / 100).toFixed(2);
+    },
+
+    async refreshCampaign() {
+      if (!this.campaign || !this._composerLoaded) return;
+      const revision = this._composerRevision;
+      const id = this.campaign.id;
+      try {
+        const response = await fetch('/api/x/composer', {credentials:'same-origin', cache:'no-store'});
+        const data = await response.json();
+        if (!this.campaign || id !== this.campaign.id || revision !== this._composerRevision) return;
+        if (!response.ok || !data.ok || data.revision !== revision || data.content?.campaign?.id !== id) {
+          throw new Error(this.t('x_studio.campaign_reload'));
+        }
+        this.campaignReport = data.campaign_report || {};
+        this.campaignError = '';
+      } catch (error) { this.campaignError = this.t('x_studio.campaign_reload'); }
+    },
+
+    async bookCampaignSlot(slot) {
+      const plan = this.campaign;
+      if (!plan || this.campaignBusy || this.campaignReport[slot.id] || this._composerSaving || this.composerError) return;
+      this.campaignBusy = true;
+      this.campaignError = '';
+      try {
+        const ready = () => this.status.can_post && this.status.verified_account_id === plan.account &&
+          this.calendarZone === plan.zone && !this._destroyed && !this.composerError && !this._composerSaving;
+        if (!ready() || !plan.day || !plan.objective.trim() || !plan.occasion.trim() || !slot.text.trim() || !slot.when) {
+          throw new Error(this.t('x_studio.campaign_required'));
+        }
+        await this.saveComposer();
+        const signature = this._composerSignature();
+        if (!ready() || signature !== this._composerSaved || this.campaign !== plan) throw new Error(this.t('x_studio.review_changed'));
+        const review = {id:plan.id, slot:slot.id, revision:this._composerRevision, confirmed:true};
+        const payload = {campaign:review, text:slot.text.trim(), expected_account_id:plan.account,
+          expected_audience:this.status.audience || 'unknown', when:this._scheduleInstant(slot.when),
+          idempotency_key:'campaign:' + plan.id + ':' + slot.id};
+        const detail = [this.t('x_studio.campaign_confirm'), plan.occasion, plan.day, plan.zone,
+          plan.objective, this.campaignCost(), this._reviewMessage(payload)].join('\n');
+        if (!await window.kazmaConfirm({title:this.t('x_studio.schedule'), message:detail,
+              confirmText:this.t('x_studio.campaign_book')})) return;
+        if (!ready() || this._composerSignature() !== signature || this._composerRevision !== review.revision ||
+            this.campaignReport[slot.id] || payload.expected_audience !== (this.status.audience || 'unknown')) {
+          throw new Error(this.t('x_studio.review_changed'));
+        }
+        const response = await this._mutating('POST', '/api/scheduled/x', payload);
+        const data = await response.json();
+        if (!response.ok || !data.ok || !data.scheduled) throw new Error(data.error || this.t('x_studio.campaign_reload'));
+        await this.loadQueue();
+        if (!this.campaignReport[slot.id]) this.campaignError = this.t('x_studio.campaign_reload');
+      } catch (error) {
+        await this.refreshCampaign();
+        this.campaignError = error.message || this.t('x_studio.campaign_reload');
+      } finally { this.campaignBusy = false; }
+    },
+
     async loadQueue(more) {
       const url = '/api/x/queue?include_finished=' + this.includeFinished + (more && this.queueNext ? '&cursor=' + encodeURIComponent(this.queueNext) : '');
       const data = await this._readSection('queue', url, 'items', (data) => data.items.map((item) => {
@@ -1036,6 +1136,9 @@ function xStudioPage() {
         this.queueCount = data.count;
         this.queueNext = data.next_cursor || '';
         this._buildWeek();
+        if (!more && this.campaign && !this._composerSaving && this._composerSaved === this._composerSignature()) {
+          await this.refreshCampaign();
+        }
       }
     },
 

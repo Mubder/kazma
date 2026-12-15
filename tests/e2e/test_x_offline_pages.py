@@ -82,6 +82,62 @@ def _open(browser, language, width, settings, errors):
     return page
 
 
+def test_campaign_confirmation_and_partial_recovery_offline():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors)
+            page.locator("#xs-tab-calendar").click()
+            page.evaluate("""() => {
+                const studio = Alpine.$data(document.querySelector('.xs-wrap'));
+                studio.status.can_post = true;
+                studio._composerRevision = 0;
+                const original = window.fetch;
+                window.requests = [];
+                let saved = {}, revision = 0, report = {};
+                window.fetch = async (url, opts) => {
+                    if (url === '/api/x/composer') {
+                        if (opts?.method === 'PUT') {
+                            saved = JSON.parse(opts.body);
+                            revision++;
+                        }
+                        return {ok:true, json:async () => ({ok:true, content:saved, revision, campaign_report:report})};
+                    }
+                    if (url === '/api/scheduled/x') {
+                        const payload = JSON.parse(opts.body);
+                        requests.push(payload);
+                        report[payload.campaign.slot] = {state:'scheduled',booked:saved.campaign};
+                        throw new Error('response lost');
+                    }
+                    return original(url, opts);
+                };
+                window.kazmaConfirm = async options => {window.reviewed = options.message; return false;};
+            }""")
+            page.locator("#xs-new-campaign").click()
+            page.locator("#xs-campaign-objective").fill("Hours ساعات العمل")
+            page.locator("#xs-campaign-occasion").fill("Harbor الميناء")
+            page.locator("#xs-campaign-day").fill("2040-01-01")
+            page.locator("#xs-campaign-unit").fill("35")
+            page.locator(".xs-campaign-slot textarea").fill("Opening الافتتاح")
+            page.locator('.xs-campaign-slot input[type="datetime-local"]').fill("2040-01-01T12:00")
+            page.get_by_role("button", name=t("x_studio.campaign_add", language), exact=True).click()
+            assert not errors
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            page.locator(".xs-book-slot").first.click()
+            page.wait_for_function("!!window.reviewed")
+            assert all(text in page.evaluate("reviewed") for text in ("123", "2040-01-01", "Opening", "الميناء", "USD 0.70"))
+            assert not page.evaluate("requests")
+            page.evaluate("window.kazmaConfirm = async () => true")
+            page.locator(".xs-book-slot").first.click()
+            page.locator(".xs-campaign-slot .badge").wait_for()
+            assert page.locator(".xs-book-slot").count() == 1
+            assert len(page.evaluate("requests")) == 1
+            assert not errors and not page.evaluate("writes")
+            page.context.close()
+
+
 def test_operator_navigation_and_guided_setup_offline():
     with sync_playwright() as driver, driver.chromium.launch(
         headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]

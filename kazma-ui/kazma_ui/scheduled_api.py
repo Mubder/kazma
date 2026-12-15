@@ -46,6 +46,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.routing import APIRoute
 from fastapi.templating import Jinja2Templates
 from kazma_core.errors import safe_error, validation_error
+from kazma_core.x_api.campaign import CampaignReview
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 
@@ -137,6 +138,7 @@ class _CronRestoreBody(BaseModel):
 
 
 class XScheduleBody(BaseModel):
+    campaign: CampaignReview | None = None
     expected_audience: str = Field(default="", pattern="^(public|protected|unknown)?$")
     expected_account_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
     media_ids: list[str] = Field(default_factory=list, max_length=4)
@@ -541,13 +543,17 @@ def create_scheduled_router(agent: Any, templates: Jinja2Templates) -> APIRouter
     # revision-bound queue actions (SCH-S04).
 
     @protected.post("/api/scheduled/x", dependencies=mutating)
-    def create_x(body: XScheduleBody) -> JSONResponse:
+    def create_x(body: XScheduleBody, request: Request) -> JSONResponse:
         from kazma_core.x_api.booking import book_x_post
-        from kazma_ui.x_api import own_click_denied
+        from kazma_ui.x_api import _composer_actor, own_click_denied
 
         denied = own_click_denied()
         if denied is not None:
             return denied
+        if body.campaign and (not body.expected_account_id or not body.expected_audience or body.reply_to_id
+                              or body.media_ids or body.proposal_id or not body.campaign.confirmed):
+            return JSONResponse({"ok": False, "error": "Review the campaign account and standalone post.",
+                                 "code": "campaign_review"}, status_code=400)
         if body.media_ids and (not body.expected_account_id or any(
                 not item.isascii() or not item.isdigit() or len(item) > 20 for item in body.media_ids)):
             return JSONResponse({"ok": False, "error": "Review the account and uploaded media.",
@@ -585,6 +591,7 @@ def create_scheduled_router(agent: Any, templates: Jinja2Templates) -> APIRouter
             proposal_id=proposal_ref,
             media_ids=body.media_ids,
             expected_audience=body.expected_audience,
+            campaign_review=(_composer_actor(request), body.campaign) if body.campaign else None,
             studio_review=(body.expected_account_id, body.text.strip()) if body.expected_account_id is not None else None,
         )
         if ok and proposal_ref:

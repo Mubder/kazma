@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from kazma_core.errors import described_error, validation_error
 from kazma_core.settings_validation import SettingRejected
+from kazma_core.x_api.campaign import Campaign
 from kazma_core.x_api.governance import Controls, PolicyConflict, load_policy, save_policy
 from pydantic import BaseModel, Field
 
@@ -85,6 +86,7 @@ class _XQueueActionBody(BaseModel):
 
 
 class _XComposerBody(BaseModel):
+    campaign: Campaign | None = None
     expected_revision: int = Field(..., ge=0, strict=True)
     text: str = Field(default="", max_length=32000)
     reply_to_id: str = Field(default="", max_length=200)
@@ -293,6 +295,8 @@ def x_composer_save(request: Request, body: _XComposerBody) -> JSONResponse:
 
     try:
         content = body.model_dump(exclude={"expected_revision"})
+        if "campaign" not in body.model_fields_set:
+            content.pop("campaign", None)
         result = save(actor=_composer_actor(request), expected_revision=body.expected_revision, content=content)
     except PublicationConflictError as exc:
         return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=409)

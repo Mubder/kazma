@@ -287,6 +287,28 @@ gaps are refused; ambiguous local times need an explicit UTC offset.
 
 Manage the X content calendar in **X Studio** (`/x`). Open **All clocks** (or `/scheduled`) when you also need cron jobs. Chat tools stay in sync with both stores.
 
+### Plan a campaign
+
+Open **Calendar → Plan a campaign** after verifying the account. Each operator
+can keep one active plan per space. Enter an objective, an occasion and its
+confirmed date, then draft up to 12 standalone text posts. The planning
+estimate multiplies the optional unit cost you enter in US cents by all slots.
+It excludes fees and does not represent actual spend.
+
+Review each post separately in the original browser time zone. Saving a plan
+never books it. The report links each reviewed slot to its reservation and
+keeps the original revision even after edits to the plan. If a response is
+lost, refresh the report and inspect the queue before continuing. Use the
+queue to reschedule or cancel individual bookings. A cancelled slot remains
+locked. Closing the plan removes the working drafts and leaves bookings active.
+
+من **التقويم ← خطّط لحملة** اختر الهدف والمناسبة وأكّد تاريخها. تتسع الخطة
+لـ١٢ منشورًا نصيًا مستقلًا. التكلفة تقديرية حسب السعر الذي تدخله بالسنت
+الأمريكي لكل منشور. حفظ الخطة لا يجدول شيئًا. راجع كل منشور وموعده على حدة
+في المنطقة الزمنية الأصلية. عند انقطاع الاتصال حدّث التقرير وافحص قائمة
+الانتظار قبل المتابعة. غيّر الموعد أو ألغِ الحجز من القائمة. إغلاق الخطة لا
+يلغي الحجوزات ويبقى موضع المنشور الملغى مقفلًا.
+
 ## Ordered text threads
 
 Choose **Split into thread** under a long draft. Choose numbering such as
@@ -341,11 +363,8 @@ scheduler. This does not measure production recovery time or qualify an account.
 Before production rollback, back up the installation and keep writes disabled
 until its account and operation inventory have been reviewed.
 
-Media, alt text, quote-post approval, recurring campaign drafts and engagement
-analytics are a capability-gated roadmap. No enabled control claims these
-features are available. Verify the account's official endpoints first; future
-uploads must become durable dependencies and analytics must not be presented
-as proof of factual accuracy. The text Studio does not require those features.
+Campaign slots run once. The report describes local booking and publication
+outcomes. It cannot measure reach, engagement or factual accuracy.
 
 ## Audit log (2026-08)
 

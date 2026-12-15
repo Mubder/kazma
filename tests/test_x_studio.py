@@ -212,6 +212,66 @@ def test_schedule_and_reschedule_require_a_live_media_receipt(client, studio_env
     assert queue_inventory()["items"][0]["version"] == row["version"]
 
 
+def test_campaign_resumes_only_unbooked_slots_and_preserves_reviewed_terms(client):
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid4
+    from zoneinfo import ZoneInfo
+
+    from kazma_core.tenant_context import tenant_scope
+    from kazma_core.x_api.composer import load
+
+    start = (datetime.now(timezone.utc) + timedelta(days=3)).replace(second=0, microsecond=0)
+    local = start.astimezone(ZoneInfo("Asia/Kuwait"))
+    slots = [{"id": str(uuid4()), "text": f"Harbor الميناء {i}",
+              "when": (local + timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M")} for i in range(2)]
+    plan = {"id": str(uuid4()), "objective": "Show opening hours", "occasion": "Opening",
+            "day": local.date().isoformat(), "zone": "Asia/Kuwait", "account": "123",
+            "unit_cents": 25, "slots": slots}
+
+    def save(revision, campaign):
+        return client.put("/api/x/composer", headers=_CSRF,
+                          json={"expected_revision": revision, "campaign": campaign, "text": "Unrelated draft"})
+
+    def get():
+        return client.get("/api/x/composer").json()
+
+    def book(index, revision=1, **changes):
+        review = {"id": plan["id"], "slot": slots[index]["id"], "revision": revision, "confirmed": True}
+        return client.post("/api/scheduled/x", headers=_CSRF, json={
+            "campaign": review, "when": (start + timedelta(hours=index)).isoformat(),
+            "text": slots[index]["text"], "expected_account_id": "123", "expected_audience": "unknown", **changes})
+
+    assert save(0, {**plan, "slots": [slots[0], slots[0]]}).status_code == 422
+    assert save(0, plan).status_code == 200
+    assert book(0, 2).status_code == 400
+    assert book(0, when="2h").status_code == 400
+    assert book(0, reply_to_id="321").status_code == 400
+    assert book(0, text="Different post").status_code == 400
+    assert book(0, expected_account_id="777").status_code == 400
+    assert not get()["campaign_report"]
+    response = book(0)
+    assert response.status_code == 200, response.text
+    assert get()["content"]["text"] == "Unrelated draft"
+    assert not load(actor="another")["content"]
+    with tenant_scope("another"):
+        assert not load(actor="local-operator")["content"]
+    key = slots[0]["id"]
+    receipt = get()["campaign_report"][key]
+    assert receipt["id"] == response.json()["operation_id"]
+    assert receipt["booked"]["objective"] == plan["objective"]
+    assert save(1, {**plan, "slots": slots[1:]}).status_code == 409
+    assert save(1, {**plan, "unit_cents": 90}).status_code == 200
+    assert book(1).status_code == 400
+    assert book(1, 2).status_code == 200
+    assert client.post(f"/api/x/queue/{receipt['id']}/cancel", headers=_CSRF,
+                       json={"expected_version": receipt["version"]}).status_code == 200
+    assert book(0, 2).status_code == 400
+    report = get()["campaign_report"]
+    assert report[key]["state"] == "cancelled" and report[key]["booked"]["unit_cents"] == 25
+    assert report[slots[1]["id"]]["booked"]["unit_cents"] == 90
+    assert client.get("/api/x/queue?include_finished=true").json()["count"] == 2
+
+
 def test_post_now_csrf_required(client) -> None:
     resp = client.post("/api/x/post", json={"text": "hello"})
     assert resp.status_code == 403

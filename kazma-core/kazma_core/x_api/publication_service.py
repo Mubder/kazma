@@ -70,6 +70,7 @@ def queue_inventory(*, limit: int = 50, cursor: str = "", include_finished: bool
     for row in page.pop("rows"):
         bound = row["account_id"] == cfg.account_id and row["credential_revision"] == credential_revision(cfg.credentials)
         items.append({**{key: row[key] for key in keys},
+                      "campaign": json.loads(row["metadata"]).get("campaign"),
                       "kind": row["kind"], "quote_tweet_id": _quote_from_row(row), "media_ids": _media_ids(row),
                       "can_reschedule": bound and cfg.can_post() and row["state"] in ("scheduled", "deferred", "awaiting_approval"),
                       "can_cancel": row["state"] in ("scheduled", "deferred", "awaiting_approval"),
