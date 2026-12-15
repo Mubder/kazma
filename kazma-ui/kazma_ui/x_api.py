@@ -283,6 +283,7 @@ def x_operation(operation_id: str) -> JSONResponse:
 
 
 class _XCheckBody(BaseModel):
+    candidate_id: str = Field(default="", pattern=r"^[0-9]{1,20}$")
     expected_version: int = Field(..., ge=1, strict=True)
 
 
@@ -292,7 +293,7 @@ async def x_operation_check(operation_id: str, body: _XCheckBody) -> JSONRespons
     An unexpected error is the app's catch-all's (logged, a safe 500)."""
     from kazma_core.x_api.publication_service import check_on_x
 
-    result = await check_on_x(operation_id, expected_version=body.expected_version)
+    result = await check_on_x(operation_id, expected_version=body.expected_version, candidate_id=body.candidate_id)
     status = 200 if result.get("ok") else {"not_found": 404, "conflict": 409, "not_unknown": 409,
                                            "x_error": 502}.get(str(result.get("code")), 422)
     return JSONResponse(result, status_code=status)

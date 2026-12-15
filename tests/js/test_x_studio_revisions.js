@@ -189,6 +189,22 @@ const deferred = () => {
   assert.strictEqual(page.queueCount, 2);
   assert.strictEqual(page.queueNext, "next");
 
+  const operation = { id: 'uncertain', version: 2, account_id: '123', text: 'Check me' };
+  const checks = [];
+  page._mutating = async (_, path, body) => {
+    checks.push(body);
+    return response(body.candidate_id ? { ok: true } : { ok: true, code: 'review_match', candidate_id: '789' });
+  };
+  page.loadOperations = async () => {};
+  await page.checkOnX(operation);
+  assert.strictEqual(operation.candidateId, '789');
+  global.kazmaConfirm = async () => false;
+  await page.checkOnX(operation, '789');
+  assert.deepStrictEqual(checks, [{ expected_version: 2 }]);
+  global.kazmaConfirm = async () => true;
+  await page.checkOnX(operation, '789');
+  assert.deepStrictEqual(checks[1], { expected_version: 2, candidate_id: '789' });
+
   page = xStudioPage();
   const threadConfirm = deferred();
   global.kazmaConfirm = () => threadConfirm.promise;

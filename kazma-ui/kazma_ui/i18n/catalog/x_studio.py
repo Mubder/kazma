@@ -496,6 +496,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "x_studio.load_more": {"en": "Load more", "ar": "تحميل المزيد"},
     "x_studio.history": {"en": "Decision history", "ar": "سجل القرارات"},
     "x_studio.check_on_x": {"en": "Check on X", "ar": "تحقّق في إكس"},
+    "x_studio.link_match": {"en": "Confirm match", "ar": "تأكيد التطابق"},
+    "x_studio.inspect_match": {"en": "Inspect possible match on X", "ar": "مراجعة المنشور المحتمل على إكس"},
+    "x_studio.link_explain": {
+        "en": "Delivery is uncertain. Confirm only if this is the exact post. This records it as published without sending it again.",
+        "ar": "النشر غير مؤكّد. أكّد فقط إذا كان هذا هو المنشور نفسه. سيُسجّل كمنشور دون إعادة إرساله.",
+    },
+    "x_studio.no_match": {
+        "en": "No reliable match. Delivery remains unknown. Do not resend.",
+        "ar": "لا يوجد تطابق موثوق. ما زالت نتيجة النشر مجهولة. لا تُعِد الإرسال.",
+    },
     "x_studio.check_done": {"en": "Checked on X. The record is updated; its line says what X showed.", "ar": "تم التحقق في إكس. حُدّث السجل، ويذكر سطره ما أظهرته إكس."},
     "x_studio.no_history": {"en": "No earlier decisions.", "ar": "لا توجد قرارات سابقة."},
     "x_studio.attempt": {"en": "Attempt {number}", "ar": "المحاولة {number}"},

@@ -254,7 +254,7 @@ is historical measurement; it is not an attestation that a model is available no
 | Model/checker unavailable | Leave draft mode in place, fix the exact selected endpoint and rerun the candidate. Unknown checks cannot authorize auto publishing. |
 | Database refusal or repair backlog | Restore database availability and replay result projections. Never retry the remote send merely because a projection failed. |
 | Rate limiting | Review the stored defer-until time and account quota. Typed 429 refusals may defer schedules; uncertain requests cannot retry. |
-| Unknown send | Check exact correlated operation receipts. A missing search result or timeout cannot prove that nothing was posted. |
+| Unknown send | Check on X looks for a possible match. Open it and confirm only the exact publication. Kazma rechecks the match before linking it. Missing or ambiguous results leave the reservation intact. An exact operation receipt can repair the record automatically. |
 | Stopped or stale loops | Check the process and health timestamps; restore the service through its managed guard. Late schedules remain held. |
 | Restore or rollback | Pause writes first. Restore the registered stores together; account Test and explicit resume are required. Restored thread approvals are invalidated and old work remains held. |
 

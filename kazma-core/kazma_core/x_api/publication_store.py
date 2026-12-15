@@ -386,11 +386,7 @@ class _PublicationStore:
 
     def settle_checked(self, ident: str, *, tenant_id: str, expected_version: int, found: bool,
                        tweet_id: str = "", at: float | None = None, reason: str = "") -> bool:
-        """Settle an unknown operation from what X showed when asked
-        (``publication_service.check_on_x``): ``found`` -- the post is on X,
-        or the deleted post is gone -- is published under ``tweet_id``; not
-        found is ``failed_permanent`` (``not_on_x`` for a post, ``not_sent``
-        for a delete X still shows, which may be sent again)."""
+        """Settle a verified delete or an operator-reviewed timeline match."""
         if found and (not tweet_id.isascii() or not tweet_id.isdigit()):
             raise ValueError("A settled operation needs a valid X identifier.")
         now = time.time()
@@ -400,12 +396,14 @@ class _PublicationStore:
                                (ident, tenant_id, expected_version)).fetchone()
             if row is None:
                 return False
+            if not found and row["kind"] != "delete":
+                return False  # Absence from a timeline cannot release a reservation.
             if found:
                 conn.execute("UPDATE x_operations SET state = 'published', outcome = 'confirmed', tweet_id = ?, published_at = ?, "
                              "updated_at = ?, version = version + 1, lease_until = NULL, reason = ? WHERE id = ?",
                              (tweet_id, when, now, reason[:500], ident))
             else:
-                outcome = "not_sent" if row["kind"] == "delete" else "not_on_x"
+                outcome = "not_sent"
                 conn.execute("UPDATE x_operations SET state = 'failed_permanent', outcome = ?, updated_at = ?, "
                              "version = version + 1, lease_until = NULL, reason = ? WHERE id = ?",
                              (outcome, now, reason[:500], ident))

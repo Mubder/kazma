@@ -430,6 +430,14 @@
             <div class="txt" :dir="textDir(operation.text)" x-text="operation.text"></div>
             <span x-text="operation.outcome === 'not_on_x' ? t('x_studio.status_not_on_x') : t('x_studio.status_' + operation.state)"></span>
             <span translate="no" :dir="textDir(operation.reason)" x-text="operation.reason"></span>
+            <template x-if="operation.candidateId">
+              <div class="notice tone-warning">
+                <span>{{ t('x_studio.link_explain') }}</span>
+                <a :href="'https://x.com/i/web/status/' + operation.candidateId" target="_blank" rel="noopener noreferrer">{{ t('x_studio.inspect_match') }}</a>
+                <button type="button" class="btn btn-secondary btn-sm" :disabled="!!checkBusy"
+                        @click="checkOnX(operation, operation.candidateId)">{{ t('x_studio.link_match') }}</button>
+              </div>
+            </template>
             <a x-show="operation.tweet_id" :href="'https://x.com/i/web/status/' + operation.tweet_id" target="_blank" rel="noopener noreferrer" x-cloak>X</a>
           </div>
           <div class="acts">

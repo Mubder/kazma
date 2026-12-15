@@ -633,19 +633,32 @@ function xStudioPage() {
       if (data) this.operationsNext = data.next_cursor || '';
     },
 
-    // Ask X what became of an operation whose answer was lost; the server
-    // settles it from what X shows (publication_service.check_on_x).
-    async checkOnX(operation) {
+    // Checking a timeline only offers a candidate. Linking it rechecks X.
+    async checkOnX(operation, candidate = '') {
       if (this.checkBusy) return;
       this.checkBusy = operation.id;
       this.operationError = '';
+      const body = { expected_version: operation.version };
       try {
+        if (candidate) {
+          if (candidate !== operation.candidateId) return;
+          const title = this.t('x_studio.link_match');
+          const message = [operation.text, operation.account_id, 'https://x.com/i/web/status/' + candidate,
+            this.t('x_studio.link_explain')].join('\n\n');
+          if (!await window.kazmaConfirm({ title, message, confirmText: title }) || this._destroyed) return;
+          body.candidate_id = candidate;
+        }
+        operation.candidateId = '';
         const resp = await this._mutating('POST', '/api/x/operations/' + encodeURIComponent(operation.id) + '/check',
-                                          { expected_version: operation.version });
+                                          body);
         const data = await resp.json().catch(() => ({}));
-        if (resp.ok && data.ok) {
+        if (resp.ok && data.ok && data.code === 'review_match') {
+          operation.candidateId = data.candidate_id;
+        } else if (resp.ok && data.ok) {
           window.showToast(this.t('x_studio.check_done'), 'success');
           await this.loadOperations();
+        } else if (data.code === 'inconclusive') {
+          this.operationError = this.t('x_studio.no_match');
         } else {
           this.operationError = data.error || this.t('common.request_failed');
         }

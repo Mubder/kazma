@@ -782,13 +782,17 @@ class XClient:
         end = min(end, time.time() - 15)
         base = (f"/2/users/{str(user_id).strip()}/tweets?max_results=100"
                 f"&start_time={quote(_rfc3339(start), safe='')}&end_time={quote(_rfc3339(end), safe='')}"
-                "&tweet.fields=created_at,text,note_tweet,entities,referenced_tweets")
+                "&tweet.fields=created_at,text,note_tweet,entities,referenced_tweets,attachments")
         posts: list[dict[str, Any]] = []
         token = ""
         for _ in range(3):
             path = base + (f"&pagination_token={quote(token, safe='')}" if token else "")
             data = await self._read_context(path, action="check_own_posts")
             page = data.get("data")
+            if data.get("errors") or not isinstance(data.get("meta"), dict) or (
+                page is not None and (not isinstance(page, list) or any(not isinstance(p, dict) for p in page))
+            ):
+                raise XApiError("X returned an incomplete timeline.", outcome="unknown")
             posts.extend(self._canonical_post(p) for p in (page if isinstance(page, list) else []))
             token = str((data.get("meta") or {}).get("next_token") or "")
             if not token:

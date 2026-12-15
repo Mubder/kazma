@@ -67,6 +67,10 @@ app the turn came from. A tool with no tier is treated as dangerous.
   text, action, target, media IDs and schedule. Its reviewed posts and bookings
   fail before reservation if the verified account or saved draft text changed.
   Clients without a Studio review retain their existing approval contract.
+- **Uncertain publication.** A timeline match requires a separate operator
+  decision and a fresh check of the same post and operation version. Only
+  correlated successful receipts can repair a post automatically. A missing
+  result keeps the reservation and never triggers a resend.
 - **Reading the web after reading untrusted text asks.** Once a turn has
   read outside text, a fetch of an address the person did not name and no
   search found asks first, so a page cannot quietly send your data to

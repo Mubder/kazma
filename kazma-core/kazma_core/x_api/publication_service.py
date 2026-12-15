@@ -241,10 +241,23 @@ def _reconcile_receipts() -> int:
                         valid = (receipt["method"] == "DELETE" and receipt["endpoint"] == "/2/tweets/" + row["reply_to_id"]
                                  and isinstance(data, dict) and data.get("deleted") is True)
                         tweet_id = row["reply_to_id"]
+                    elif row["kind"] == "repost":
+                        request = json.loads(receipt["request_body"] or "{}")
+                        tweet_id = row["reply_to_id"]
+                        valid = (receipt["method"] == "POST"
+                                 and receipt["endpoint"] == f"/2/users/{row['account_id']}/retweets"
+                                 and request == {"tweet_id": tweet_id} and isinstance(data, dict)
+                                 and data.get("retweeted") is True)
                     else:
                         request = json.loads(receipt["request_body"] or "{}")
-                        target = (request.get("reply") or {}).get("in_reply_to_tweet_id", "")
-                        valid = receipt["method"] == "POST" and receipt["endpoint"] == "/2/tweets" and request.get("text") == row["text"] and target == row["reply_to_id"]
+                        expected: dict[str, Any] = {"text": row["text"]}
+                        if row["reply_to_id"]:
+                            expected["reply"] = {"in_reply_to_tweet_id": row["reply_to_id"]}
+                        if quote := _quote_from_row(row):
+                            expected["quote_tweet_id"] = quote
+                        if media := _media_ids(row):
+                            expected["media"] = {"media_ids": media}
+                        valid = receipt["method"] == "POST" and receipt["endpoint"] == "/2/tweets" and request == expected
                         tweet_id = str(data.get("id") or "") if isinstance(data, dict) else ""
                     if valid and tweet_id.isascii() and tweet_id.isdigit() and receipt["http_status"] in (200, 201):
                         repaired += int(store.confirm_receipt(row["id"], tenant_id=tenant, expected_version=row["version"],
@@ -281,16 +294,29 @@ def _post_text(post: dict[str, Any]) -> str:
 
 
 def _same_post(post: dict[str, Any], row: dict[str, Any]) -> bool:
-    """The post X shows is the operation's: the same words and, for a
-    reply, the same parent. X starts a reply with the parent's handles."""
+    """Filter candidates for human review. Similarity never proves delivery."""
     import re
 
-    want = " ".join(str(row["text"]).split())
+    refs = post.get("referenced_tweets", [])
+    if not isinstance(refs, list) or any(not isinstance(ref, dict) for ref in refs):
+        return False
+    observed = [(str(ref.get("type")), str(ref.get("id"))) for ref in refs]
+    if row["kind"] == "repost":
+        return observed == [("retweeted", row["reply_to_id"])]
+    expected = []
     if row["reply_to_id"]:
-        parents = {str(ref.get("id")) for ref in post.get("referenced_tweets") or []
-                   if isinstance(ref, dict) and ref.get("type") == "replied_to"}
-        if row["reply_to_id"] not in parents:
-            return False
+        expected.append(("replied_to", row["reply_to_id"]))
+    if quote := _quote_from_row(row):
+        expected.append(("quoted", quote))
+    if sorted(observed) != sorted(expected):
+        return False
+    attachments = post.get("attachments", {})
+    if not isinstance(attachments, dict) or attachments.get("poll_ids"):
+        return False
+    keys = attachments.get("media_keys", [])
+    if not isinstance(keys, list) or [str(key).split("_")[-1] for key in keys] != _media_ids(row):
+        return False
+    want = " ".join(str(row["text"]).split())
     got = _post_text(post)
     return got == want or (bool(row["reply_to_id"]) and re.sub(r"^(?:@\w+\s+)+", "", got) == want)
 
@@ -322,19 +348,8 @@ def _deleted_nearby(store: Any, tenant: str, row: dict[str, Any], start: float, 
     return ""
 
 
-async def check_on_x(ident: str, *, expected_version: int | None = None) -> dict[str, Any]:
-    """Ask X what became of an operation whose answer was lost, and settle it.
-
-    A post or delete whose answer never came back stays ``outcome_unknown``
-    (it is never sent again, §29C), and only a recorded X answer could settle
-    it -- a timeout leaves none, so it stayed unknown for good and its text
-    could never be posted again (live 2026-10-28: a metrics post X published
-    3 s after the request, then its delete, both unknown). Two reads settle
-    it: a delete by looking the post up (gone: done; still there: it may be
-    sent again), a post by reading the account's posts around the request
-    (there: published, with its id; not there: ``not_on_x``). Anything X does
-    not answer plainly leaves the operation as it is.
-    """
+async def check_on_x(ident: str, *, expected_version: int | None = None, candidate_id: str = "") -> dict[str, Any]:
+    """Check a delete by ID. Link a timeline candidate only after fresh review."""
     tenant = await asyncio.to_thread(x_tenant_id)
     store = await asyncio.to_thread(get_publication_store)
     row = await asyncio.to_thread(store.get, ident, tenant_id=tenant)
@@ -368,13 +383,20 @@ async def check_on_x(ident: str, *, expected_version: int | None = None) -> dict
             if len(matches) > 1:
                 return {"ok": False, "code": "ambiguous",
                         "error": f"X shows {len(matches)} posts with this text then. Check on X which one is this."}
-            found = bool(matches)
-            tweet_id = str(matches[0].get("id") or "") if found else ""
-            at = _post_time(tweet_id) if found and tweet_id.isdigit() else None
-            reason = (f"Checked on X {checked}: published." if found else
-                      f"Checked on X {checked}: not among this account's posts from {_utc(start)} to {_utc(end)}. "
-                      "It never went out, or it was deleted since."
-                      + await asyncio.to_thread(_deleted_nearby, store, tenant, row, start, end))
+            match_id = str(matches[0].get("id") or "") if matches else ""
+            if not (match_id.isascii() and match_id.isdigit() and len(match_id) <= 20
+                    and start <= _post_time(match_id) <= end):
+                hint = await asyncio.to_thread(_deleted_nearby, store, tenant, row, start, end)
+                return {"ok": False, "code": "inconclusive", "retry_allowed": False,
+                        "error": "No reliable match. Delivery remains unknown. Do not resend." + hint}
+            if not candidate_id:
+                return {"ok": True, "code": "review_match", "candidate_id": match_id,
+                        "version": row["version"], "outcome": "unknown", "retry_allowed": False}
+            if candidate_id != match_id or expected_version is None:
+                return {"ok": False, "code": "conflict", "error": "The candidate changed. Review it again."}
+            found, at = True, _post_time(match_id)
+            tweet_id = row["reply_to_id"] if row["kind"] == "repost" else match_id
+            reason = f"Operator linked X post {match_id} after review at {checked}."
     except XApiError as exc:
         return {"ok": False, "code": "x_error", "error": f"X did not answer the check: {exc}"}
     settled = await asyncio.to_thread(store.settle_checked, ident, tenant_id=tenant, expected_version=int(row["version"]),
