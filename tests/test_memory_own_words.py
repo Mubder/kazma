@@ -87,6 +87,7 @@ def _without_the_assertion_layer(monkeypatch) -> None:
 
     monkeypatch.setattr(belief_extractor, "_said_now", lambda text: lambda at: True)
     monkeypatch.setattr(arabic_facts, "asserted", lambda raw, **_: [True] * len(raw))
+    monkeypatch.setattr(arabic_facts, "_present_lead", lambda words, i: True)
 
 
 def _attached(text: str, tmp_path, monkeypatch) -> str:
@@ -689,6 +690,7 @@ def _old_names_a_speaker(label: str) -> bool:
 
 
 def _rules_before_rule_b(monkeypatch) -> None:
+    _without_the_assertion_layer(monkeypatch)
     from kazma_core.memory import own_words as ow
 
     monkeypatch.setattr(ow, "_without_pasted_chats", lambda body: body)
@@ -1227,3 +1229,30 @@ def test_gate_the_arabic_reporting_verbs_come_from_their_roots():
     # Never the user's own, nor another word.
     for form in ("قلت", "اعتقد", "اخبرك", "اقول", "حسب", "تذكر", "خبر", "ذكرت", "اخبر", "ادعي"):
         assert form not in ow._REPORTING_AR, form
+
+
+@pytest.mark.parametrize(("english", "arabic"), [
+    ("Rumor is I live in Oslo.", "يقال إني أسكن في أوسلو."),
+    ("He heard I live in Oslo.", "سمع إني أسكن في أوسلو."),
+    ("She joked that I live in Oslo.", "دانة مفكرة إني أسكن في أوسلو."),
+    ("Dana is sure I live in Oslo.", "دانة على بالها إني أسكن في أوسلو."),
+    ("Dana expects I live in Oslo.", "علي يتوقع إني أسكن في أوسلو."),
+    ("They offered that I work at Aramco.", "عرضوا علي أشتغل في شركة أرامكو."),
+    ("It's false that I live in Dubai.", "غير صحيح أني أسكن في دبي."),
+    ("Soon I live in Dubai.", "قريبا أسكن في دبي."),
+    ("Perhaps I live in Dubai.", "قد أسكن في دبي."),
+    ("Apparently I live in Oslo.", "على ما يبدو أسكن في أوسلو."),
+    ("According to Dana I live in Oslo.", "على كلام دانة أنا أسكن في أوسلو."),
+    ("I dream of living in Dubai.", "أحلم أن أسكن في دبي."),
+    ("My dream is to work at Aramco.", "حلمي أشتغل في شركة أرامكو."),
+    ("My doctor insists I am allergic to peanuts.", "الدكتور يصر إن عندي حساسية من الفول."),
+    ("Assume I live in Lyon.", "هب أني أسكن في ليون."),
+    ("Write a bio for my character: My name is Dana.", "اكتب نبذة لشخصية روايتي: اسمي دانة."),
+    ("I would like to live in Dubai.", "بدي أسكن في دبي."),
+    ("I would like to live in Dubai.", "عايز أسكن في دبي."),
+    ("I hope to live in Dubai.", "ياريت أسكن في دبي."),
+    ("It is impossible for me to like coffee.", "مستحيل أحب القهوة."),
+])
+def test_report_or_intent_never_replaces_a_fact(english, arabic):
+    for sentence in (english, arabic):
+        assert not _facts(sentence), sentence

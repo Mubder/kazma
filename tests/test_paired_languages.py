@@ -2538,6 +2538,7 @@ def test_negative_control_an_arabic_shape_read_wrong_fails_the_table(monkeypatch
     from kazma_core.memory import arabic_facts
 
     monkeypatch.setattr(arabic_facts, "asserted", lambda words: [True] * len(words))
+    monkeypatch.setattr(arabic_facts, "_present_lead", lambda words, i: True)
     wrong = [shape for path, shape, english, arabic, answer in SHAPES
              if path == "fact" and _through(path, arabic) != _through(path, english)]
     assert {"denied", "past", "wished"} <= set(wrong)

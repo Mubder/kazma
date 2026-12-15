@@ -164,7 +164,9 @@ _THINKING_EN = frozenset({"thinks", "believes", "believed", "claims", "claimed",
                           "reckons", "reckoned", "mentions", "mentioned", "suggests", "suggested",
                           "assumes", "assumed", "argues", "argued", "swears", "swore", "guesses",
                           "guessed"}) | _MORE_THINKING_EN
-_REPORTING_EN = _SAID_EN | _THINKING_EN
+_REPORTING_EN = _SAID_EN | _THINKING_EN | {
+    "heard", "joked", "jokes", "expects", "expected", "sure", "offered", "insists",
+}
 #: A text of someone else's named before a colon: "Dana's bio:", "Her message
 #: was:", "My sister's reply:".
 _SOMEONES_TEXT_EN = frozenset({"message", "messages", "email", "e-mail", "mail", "text", "note", "notes",
@@ -256,7 +258,10 @@ _YOU_TOLD_ME_AR = frozenset({"قلتلي", "كتبتلي"})
 #: user's: the user is its subject.
 _SAID_AR = saying_forms()
 _THINKING_AR = thinking_forms()
-_REPORTING_AR = _SAID_AR | _THINKING_AR
+_REPORTING_AR = _SAID_AR | _THINKING_AR | {
+    "قيل", "يقال", "سمع", "سمعت", "فاكر", "فاكره", "مفكر", "مفكره", "يتوقع", "تتوقع", "متاكد", "متاكده",
+    "يفترضون", "جاوب", "راسلني", "يصر", "عرضوا", "بالها", "باله",
+}
 #: A part to play or a world to imagine ("تخيل إنك أنا وقل: ...").
 _HYPOTHETICAL_AR = frozenset({"تخيل", "تخيلي", "افترض", "افترضي", "تقمص", "تقمصي", "تظاهر", "تظاهري"})
 #: An example before a colon ("مثلا: ساكن في دبي").
@@ -746,7 +751,7 @@ def _head_kind_ar(head: str, *, colon: bool, question: bool = False) -> str | No
         return _INSTRUCTION
     told_me = any(w in _YOU_TOLD_ME_AR or (w == "قلت" and nxt == "لي")
                   for w, nxt in zip(words, [*words[1:], ""]))
-    reports = any(w in _REPORTING_AR and not (question and _asks_kazma_ar(words, k)) for k, w in enumerate(words))
+    reports = any(not w.isascii() and _reporting(w) and not (question and _asks_kazma_ar(words, k)) for k, w in enumerate(words))
     if told_me or (reports and not any(w in _I_AR for w in words)):
         return _REPORTED
     return None
@@ -1232,7 +1237,7 @@ def _reports(text: str) -> bool:
     """Whether *text* names someone saying something ("Remember what my
     sister said:", "remember that Dana wrote")."""
     return any(w in _REPORTING_EN for w in _words(text)) or any(
-        w in _REPORTING_AR for w in _WORD_RE.findall(_fold(text)))
+        _reporting(w) for w in _WORD_RE.findall(_fold(text)))
 
 
 def _sentences(body: str) -> list[str]:
@@ -1250,7 +1255,9 @@ def _sentences(body: str) -> list[str]:
 
 
 def _reporting(word: str) -> bool:
-    return word in _REPORTING_EN or word in _REPORTING_AR
+    from kazma_core.memory.query_terms import closed_word
+
+    return word in _REPORTING_EN or bool(closed_word(word, _REPORTING_AR)[1])
 
 
 def _named_after_comma(tokens: list[tuple[int, str]], folded: list[str], comma: int) -> bool:
@@ -1284,9 +1291,13 @@ def _reports_at(folded: list[str], k: int) -> int | None:
     reporting verb ("said", "thinks", "كاتبة"), "was like" / "she's like",
     or "put it" ("As Dana put it, ...")."""
     word = folded[k]
-    if _reporting(word):
-        return k
     prev = folded[k - 1] if k > 0 else ""
+    if _reporting(word):
+        from kazma_core.memory.remember_request import asks_to_remember
+
+        if prev and asks_to_remember(prev + " " + word) and not asks_to_remember(prev):
+            return None
+        return k
     if word == "like" and prev and prev not in _NOT_SPEAKERS_EN:
         if prev in _BE_FORMS_EN:
             return None if k > 1 and folded[k - 2] in _NOT_SPEAKERS_EN else k
@@ -1371,7 +1382,9 @@ def _reported_cut(sentence: str, *, questions: bool = False) -> str:
     folded = [_fold(t).lower().replace("’", "'") for _, t in tokens]
     if not tokens:
         return sentence
-    if _attributed(folded):
+    if (tuple(folded[:2]) in {("علي", "كلام"), ("غير", "صحيح"), ("في", "القصه")}
+            or tuple(folded[:3]) == ("in", "the", "story") or folded[:2] == ["rumor", "is"]
+            or folded[0] == "هب" or _attributed(folded)):
         return " " + end
     comma = max(sentence.rfind(","), sentence.rfind("،"))
     if comma > 0 and _named_after_comma(tokens, folded, comma):

@@ -143,6 +143,9 @@ def test_gate_no_trigger_files_after_a_tense_or_modal_word():
 
 def test_gate_negative_control_without_the_tense_words_they_file(monkeypatch):
     words = clause_subject._NOT_NOW
+    from kazma_core.memory import arabic_facts
+
+    monkeypatch.setattr(arabic_facts, "_present_lead", lambda words, i: True)
     monkeypatch.setattr(clause_subject, "_NOT_NOW", frozenset())
     assert _facts("أتمنى أسكن في دبي.") == {("lives_in", "دبي")}
     assert _facts("I wish I live in Dubai.") == {("lives_in", "Dubai")}
