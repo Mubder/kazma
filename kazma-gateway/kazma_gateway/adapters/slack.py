@@ -1281,6 +1281,19 @@ class SlackAdapter(SenderGate, BaseAdapter):
             try:
                 cid = channel["id"]
                 latest = self._last_ts.get(cid) or await asyncio.to_thread(self._poll_cursor, cid)
+                if not latest:
+                    # No cursor yet (a first poll, a new channel, a new bot
+                    # token): start from the newest message and answer
+                    # nothing older -- never the channel's history.
+                    resp = await self._http.post(f"{_SLACK_API}/conversations.history",
+                                                 json={"channel": cid, "limit": 1}, headers=self._headers())
+                    data = resp.json()
+                    if not data.get("ok"):
+                        raise RuntimeError("Slack history unavailable")
+                    newest = next((str(m["ts"]) for m in data.get("messages") or [] if m.get("ts")), "")
+                    if newest:
+                        self._last_ts[cid] = await asyncio.to_thread(self._poll_cursor, cid, newest)
+                    continue
                 params: dict[str, Any] = {"channel": cid, "limit": 100, "inclusive": False}
                 if latest:
                     params["oldest"] = latest
