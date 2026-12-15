@@ -500,13 +500,16 @@ async def test_preview_comparison_keeps_saved_and_unsaved_policy_separate(monkey
 
     async def preview(**kwargs):
         seen.append(kwargs)
-        return SummonResult(True, "preview", draft="Opinion only.")
+        return SummonResult(True, "preview", draft="🚢 https://example.com/longer-than-the-short-link")
 
+    monkeypatch.setattr("kazma_core.x_api.capabilities.draft_char_cap", lambda: 400)
     monkeypatch.setattr(reply_mod, "preview_reply", preview)
     response = await x_reply_preview(PreviewBody(parent_text="Opinion", compare_saved=True,
                                                 reply_style={"slang": "natural"}))
     assert response.status_code == 200
     assert "saved_comparison" in json.loads(response.body)
+    assert json.loads(response.body)["weighted_chars"] == 26
+    assert json.loads(response.body)["max_chars"] == 400
     assert seen[0]["cfg"].reply_style["slang"] == "natural"
     assert seen[1]["cfg"] is saved and saved.reply_style["slang"] == "none"
 

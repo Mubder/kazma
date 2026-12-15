@@ -1025,6 +1025,13 @@ async def x_reply_preview(body: PreviewBody) -> JSONResponse:
         payload = result.to_dict()
         payload["preview_scope"] = "card_only" if override is not None or body.subject_id else "full_policy"
         payload["publishing_eligible"] = False
+        if result.draft:
+            from kazma_core.x_api.capabilities import draft_char_cap
+            from kazma_core.x_api.text_length import validate_text
+
+            cap = await asyncio.to_thread(draft_char_cap)
+            length = await asyncio.to_thread(validate_text, result.draft, maximum=cap)
+            payload.update(weighted_chars=length.weighted, max_chars=cap)
         if original is not None:
             payload["saved_comparison"] = original.to_dict()
         payload["ok"] = result.ok
