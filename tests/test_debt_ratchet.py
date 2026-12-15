@@ -79,6 +79,7 @@ riskier than the debt — but which nothing stopped from growing:
 from __future__ import annotations
 
 import ast
+import functools
 import re
 import subprocess
 from pathlib import Path
@@ -340,6 +341,16 @@ def patched_value_imports(product: dict[str, str], tests: dict[str, str]) -> lis
     return sorted(found)
 
 
+@functools.lru_cache(maxsize=1)
+def _tree(text: str) -> ast.Module | None:
+    """*text* parsed, or None. The last file is kept, not all 4,000: the scans
+    of one file share its tree (``_file_by_file``) and it is freed after."""
+    try:
+        return ast.parse(text)
+    except SyntaxError:
+        return None
+
+
 def _short_sleep(node: ast.AST) -> bool:
     call = node.value if isinstance(node, ast.Expr) else None
     if isinstance(call, ast.Await):
@@ -359,9 +370,10 @@ def _short_sleep(node: ast.AST) -> bool:
 def sleep_then_assert(tests: dict[str, str]) -> list[str]:
     found: list[str] = []
     for rel, text in tests.items():
-        try:
-            tree = ast.parse(text)
-        except SyntaxError:
+        if "sleep" not in text:
+            continue
+        tree = _tree(text)
+        if tree is None:
             continue
         for node in ast.walk(tree):
             body = getattr(node, "body", None)
@@ -390,6 +402,17 @@ def _kazma_aliases(nodes) -> set[str]:
     return out
 
 
+def _outermost_functions(tree: ast.Module):
+    """Every function, methods included, that is not inside another."""
+    stack: list[ast.AST] = [tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield node
+        elif not isinstance(node, ast.expr):
+            stack.extend(ast.iter_child_nodes(node))
+
+
 def bare_module_attr_assignments(tests: dict[str, str]) -> list[str]:
     """``alias.attr = value`` on something imported from Kazma, inside a test.
 
@@ -401,16 +424,16 @@ def bare_module_attr_assignments(tests: dict[str, str]) -> list[str]:
     """
     found: set[str] = set()
     for rel, text in tests.items():
-        try:
-            tree = ast.parse(text)
-        except SyntaxError:
+        if "kazma_" not in text:
+            continue
+        tree = _tree(text)
+        if tree is None:
             continue
         module_level = _kazma_aliases(tree.body)
-        for fn in ast.walk(tree):
-            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            aliases = module_level | _kazma_aliases(ast.walk(fn))
-            for node in ast.walk(fn):
+        for fn in _outermost_functions(tree):  # a nested one is in its outer one's walk
+            nodes = list(ast.walk(fn))
+            aliases = module_level | _kazma_aliases(nodes)
+            for node in nodes:
                 if not isinstance(node, ast.Assign):
                     continue
                 for tgt in node.targets:
@@ -453,9 +476,10 @@ def shared_temp_names(tests: dict[str, str]) -> list[str]:
     """A fixed name under, or a listing of, the machine's temp directory."""
     found: set[str] = set()
     for rel, text in tests.items():
-        try:
-            tree = ast.parse(text)
-        except SyntaxError:
+        if "gettempdir" not in text:  # every finding starts at that call
+            continue
+        tree = _tree(text)
+        if tree is None:
             continue
         scopes = [tree, *(n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)))]
         for scope in scopes:
@@ -535,9 +559,10 @@ def _runs_db_call_inline(fn: ast.AsyncFunctionDef) -> bool:
 def async_inline_db_calls(product: dict[str, str]) -> list[str]:
     found: list[str] = []
     for rel, text in product.items():
-        try:
-            tree = ast.parse(text)
-        except SyntaxError:
+        if "async" not in text or not any(call in text for call in _DB_API_CALLS):
+            continue
+        tree = _tree(text)
+        if tree is None:
             continue
         found += [
             f"{rel} {fn.name}"
@@ -556,9 +581,10 @@ def _is_tool_registration(decorator: ast.expr) -> bool:
 def async_tools_never_await(product: dict[str, str]) -> list[str]:
     found: list[str] = []
     for rel, text in product.items():
-        try:
-            tree = ast.parse(text)
-        except SyntaxError:
+        if "async" not in text or "register" not in text:
+            continue
+        tree = _tree(text)
+        if tree is None:
             continue
         for fn in ast.walk(tree):
             if (
@@ -594,9 +620,8 @@ def complex_functions(product: dict[str, str], limit: int = 50) -> list[str]:
     """Product functions (any depth) whose own complexity exceeds *limit*."""
     found: list[str] = []
     for rel, text in product.items():
-        try:
-            tree = ast.parse(text)
-        except SyntaxError:
+        tree = _tree(text)
+        if tree is None:
             continue
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -622,6 +647,19 @@ def _is_test_path(f: str) -> bool:
     return "_tests" in f or "/tests/" in f or f.startswith("tests/")
 
 
+def _file_by_file(sources: dict[str, str], scans: dict) -> dict[str, list[str]]:
+    """What each of *scans* finds in *sources*, every scan of a file before the
+    next file: one parse each. A scan at a time parsed each file up to five
+    times, and on CI's runner that passed the 120 s a test may take: pytest
+    ended, and the ~50 other files of its process were run again, one after
+    another (10 of 12 runs on 2026-12-15, 5 to 11 minutes each)."""
+    found: dict[str, list[str]] = {name: [] for name in scans}
+    for rel, text in sources.items():
+        for name, scan in scans.items():
+            found[name] += scan({rel: text})
+    return {name: sorted(entries) for name, entries in found.items()}
+
+
 def structural_debt() -> dict[str, list[str]]:
     # Shell scripts are callers too: setup.ps1 and setup.sh call
     # kazma_cli.update.extras_in_this_environment by name.
@@ -638,12 +676,16 @@ def structural_debt() -> dict[str, list[str]]:
     return {
         "module_local_public_symbols": module_local_public_symbols(product, elsewhere),
         "patched_value_imports": patched_value_imports(product, tests),
-        "sleep_then_assert": sleep_then_assert(tests),
-        "bare_module_attr_assignments": bare_module_attr_assignments(tests),
-        "shared_temp_names": shared_temp_names(tests),
-        "async_inline_db_calls": async_inline_db_calls(product),
-        "async_tools_never_await": async_tools_never_await(product),
-        "functions_over_complexity_50": complex_functions(product),
+        **_file_by_file(tests, {
+            "sleep_then_assert": sleep_then_assert,
+            "bare_module_attr_assignments": bare_module_attr_assignments,
+            "shared_temp_names": shared_temp_names,
+        }),
+        **_file_by_file(product, {
+            "async_inline_db_calls": async_inline_db_calls,
+            "async_tools_never_await": async_tools_never_await,
+            "functions_over_complexity_50": complex_functions,
+        }),
     }
 
 
@@ -734,10 +776,11 @@ def test_structural_scanners_count_what_they_say():
             "def test_b(monkeypatch):\n    monkeypatch.setattr(rs, '_db_path', lambda: 1)\n"
             "def test_c():\n    import kazma_core.paths as paths\n    paths.data_dir = None\n"
             "def test_d():\n    local = object()\n    local.x = 1\n"
+            "class TestE:\n    if True:\n        def test_e(self):\n            def fake():\n                rs.slow = 1\n"
         )
     }
     assert bare_module_attr_assignments(leaky) == [
-        "tests/test_l.py:3 rs._db_path", "tests/test_l.py:8 paths.data_dir",
+        "tests/test_l.py:16 rs.slow", "tests/test_l.py:3 rs._db_path", "tests/test_l.py:8 paths.data_dir",
     ]
 
     shared = {
@@ -755,6 +798,20 @@ def test_structural_scanners_count_what_they_say():
     assert shared_temp_names(shared) == [
         "tests/test_tmp.py:4", "tests/test_tmp.py:7", "tests/test_tmp.py:9", "tests/test_tmp.py:11",
     ]
+
+
+def test_every_scan_of_a_file_shares_one_parse(monkeypatch):
+    """What keeps the real scan far under the time one test may take."""
+    parsed: list[str] = []
+    parse = ast.parse
+    monkeypatch.setattr(ast, "parse", lambda text, *args, **kw: parsed.append(text) or parse(text, *args, **kw))
+    files = {f"{n}.py": f"async def f{n}():\n    conn.execute('register')\n" for n in "ab"}
+    _tree.cache_clear()
+    found = _file_by_file(files, {"db": async_inline_db_calls, "tools": async_tools_never_await,
+                                  "complex": complex_functions})
+    monkeypatch.undo()
+    assert found == {"db": ["a.py fa", "b.py fb"], "tools": [], "complex": []}
+    assert parsed == list(files.values())
 
 
 def test_the_complexity_count_counts_what_it_says():

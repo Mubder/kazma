@@ -41,7 +41,7 @@ ci_shards = _load("ci_shards")
 
 def _full_count(kind: str) -> int:
     numbers = ci_shards.plan_shards(prepush.full_plan("push"), kind)
-    assert numbers == list(range(1, 7 if kind == "unit" else 5))
+    assert numbers == list(range(1, 13 if kind == "unit" else 9))
     return len(numbers)
 
 
@@ -508,11 +508,11 @@ def test_actions_output_round_trip_and_commit_binding(monkeypatch, tmp_path):
     payload = line.removeprefix("selection=")
     value = json.loads(payload)
     assert value["jobs"] == plan["jobs"] and value["sha"] == "tested"
-    assert "6 shards" in summary.read_text(encoding="utf-8")
+    assert "12 shards" in summary.read_text(encoding="utf-8")
     monkeypatch.setenv("CI_SELECTION", payload)
-    assert ci_shards.selected_files("unit", (1, 6), []) is None
+    assert ci_shards.selected_files("unit", (1, 12), []) is None
     with pytest.raises(ValueError, match="count"):
         ci_shards.selected_files("unit", (1, 3), [])
     monkeypatch.setenv("CI_SELECTION", "")
     with pytest.raises(ValueError):
-        ci_shards.selected_files("unit", (1, 6), [])
+        ci_shards.selected_files("unit", (1, 12), [])
