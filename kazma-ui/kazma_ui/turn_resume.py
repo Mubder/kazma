@@ -467,6 +467,17 @@ async def _reattach_and_continue(
         _current_thread_id.reset(tok)
 
 
+def _awaiting_adapter(turn: CutTurn, deferred: set[str] | None) -> bool:
+    """Keep the checkpoint and its original target until the gateway registers."""
+    if turn.platform not in _CHAT_APPS or _continuer is not None:
+        return False
+    if not turn.target.startswith(f"{turn.platform}:"):
+        return False
+    if deferred is not None:
+        deferred.add(turn.thread_id)
+    return True
+
+
 async def _continue_running_task(
     graph: Any,
     store: Any,
@@ -478,6 +489,7 @@ async def _continue_running_task(
     values: dict[str, Any],
     snapshot: Any,
     drive: Any,
+    deferred: set[str] | None,
 ) -> int:
     """Park an uncertain effect, or continue the task.
 
@@ -542,7 +554,7 @@ async def _continue_running_task(
 
     # An asker who cannot be read is left untouched (one who may no longer
     # act was stopped before this).
-    if refusal:
+    if refusal or _awaiting_adapter(turn, deferred):
         return 0
 
     from kazma_core.agent.task_ledger import live_child_runs
@@ -638,7 +650,7 @@ async def _resume_runtime_tasks(
             continue
 
         continued += await _continue_running_task(
-            graph, store, led, tid, whose, refusal, identity_unread, values, snapshot, drive,
+            graph, store, led, tid, whose, refusal, identity_unread, values, snapshot, drive, deferred,
         )
     return continued
 
@@ -681,6 +693,8 @@ async def _resume_pass(graph: Any, checkpointer: Any, only: set[str] | None, def
         if turn.thread_id in runtime_handled:
             continue
         if turn.safe:
+            if _awaiting_adapter(turn, deferred):
+                continue
             started, words = await continue_turn(graph, turn)
             continued += started
             if not started:

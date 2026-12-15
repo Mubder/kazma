@@ -108,3 +108,30 @@ def test_wait_heartbeat_cannot_refresh_progress(monkeypatch):
     assert judge(run, KINDS["chat_task"], 800) == Verdict.STALLED
     led.upsert_child_run("swarm", "child", "paused")
     assert judge(ADAPTER._to_run(led, owner_alive=True), KINDS["chat_task"], 1500) == Verdict.OK
+
+
+@pytest.mark.parametrize("origin", ["checkpoint", "ledger"])
+async def test_whatsapp_waits_for_late_chat_adapter(monkeypatch, origin):
+    from kazma_core import shutdown
+    from kazma_core.agent import effect_journal
+
+    rows = runtime(monkeypatch, "phone")
+    monkeypatch.setattr(effect_journal, "pending_receipts", lambda led, since: [])
+    monkeypatch.setattr(resume, "_continuer", None)
+    monkeypatch.setattr(resume, "_find_cut_turns", AsyncMock(return_value=[]))
+    gateway = {"platform": "whatsapp", "delivery_target": "whatsapp:42"}
+    if origin == "ledger":
+        rows[0].origin = {"platform": "whatsapp", "chat": "42"}
+        gateway = {}
+    graph = SimpleNamespace(aget_state=AsyncMock(return_value=snapshot(_gateway=gateway)))
+
+    async def readiness(delay):
+        if graph.aget_state.await_count:
+            monkeypatch.setattr(resume, "_continuer", AsyncMock())
+        return graph.aget_state.await_count > 1
+
+    monkeypatch.setattr(shutdown, "sleep_or_shutdown", readiness)
+    assert await resume.resume_cut_turns(lambda: graph, lambda: object()) == 1
+    assert graph.aget_state.await_count == 2
+    resume.continue_turn.assert_awaited_once()
+    assert resume.continue_turn.await_args.args[1].target == "whatsapp:42"

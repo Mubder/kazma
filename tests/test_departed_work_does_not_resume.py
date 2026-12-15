@@ -92,6 +92,7 @@ def team(tmp_path, monkeypatch):
         continued.append(turn.thread_id)
         return True, "The turn continues."
 
+    monkeypatch.setattr(tr, "_continuer", _continue)  # the gateway is ready
     tr._left.clear()
     try:
         yield {"space": space, "reem": reem, "store": store, "sent": sent, "continued": continued,
