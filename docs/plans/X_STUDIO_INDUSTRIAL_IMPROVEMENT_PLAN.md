@@ -149,14 +149,18 @@ from these local results.
 
 ### Local checks for Claude
 
-The application and test revision was `714d52b26` on top of local
-`main` at `c4a516806`. The review record and release note follow that
-revision. All commits used the repository hooks.
+Review local `codex/x-agent` against `main` at `c4a516806`. The combined
+checks started at `812e0ad38`. Two additional checks found a missing Space
+transfer rule for governance and a request limit below the shared middleware
+minimum. Commits `c40633999` and `84cf3e5ec` corrected those declarations.
+The integration checks below were rerun after both fixes. Later changes are
+documentation only. All commits used the repository hooks.
 
 | Local check | What passed |
 |---|---|
-| Focused offline pytest | 1,205 tests in 283.70 s across 67 top-level X test files, the offline browser tests, Scheduled API, tool approvals, translations, settings restore, store rules, X feature grants and ten Space route cases |
-| Static checks | 87 tests in 130.07 s in `tests/test_static_gates.py` |
+| Focused offline pytest | 1,232 tests in 333.92 s across 67 top-level X test files, nine offline browser scenarios, Scheduled API, approvals, translations, settings restore, store rules, restore protection, X feature grants and twelve Space route cases |
+| Static checks | 87 tests in 159.14 s in `tests/test_static_gates.py` |
+| Integration checks after the fixes | 34 tests in 29.66 s covering route roles, request limits, settings scopes, Space transfers, store registration and retention |
 | JavaScript | All seven `tests/js/test_x*.js` scripts and `tests/js/test_random_ids.js` under Node |
 
 The single pytest warning concerns Starlette's deprecated AnyIO alias.
@@ -174,6 +178,23 @@ Review the following failure paths together before landing.
 | Audience | `tests/test_x_auto_reply.py` covers cached verification and a withdrawal in the same batch. `tests/test_x_consent.py` covers the verified username and subject permissions. |
 | Evaluation | `tests/test_x_qualification.py` checks tuning after export, duplicate identities, accuracy thresholds and expiry. `tests/test_x_datasets.py` rejects comparisons with mismatched inputs. |
 | Human review | `tests/test_x_briefing.py` separates explicit feedback from generated content. `tests/test_x_reply_history.py` keeps unresolved work visible. |
+| Sources and job authority | `tests/test_x_drafting_references.py` checks changed passages, expired notes and revoked approvals. `tests/test_x_consent.py` checks account switches, job ceilings and stale revisions. |
+| Audit outage | `tests/test_x_governance.py` simulates failure before and after commit, then reopens both stores. A double outage preserves the refusal and records an error in the log. |
+| Retention | `tests/test_x_reply_history.py` restores a pre-expiry copy. `tests/test_x_datasets.py` simulates interrupted cleanup, prevents reimport and preserves the other Space's case. |
+| Insights | `tests/test_x_publication_service.py` exercises wrong authors, duplicate IDs, access denial and changed credentials. `tests/e2e/test_x_offline_pages.py` distinguishes missing values from zeroes. |
+
+### Evidence still needed before production use
+
+Keep the production hold in place. Record the following separately from the
+local code review. No production measurements are supplied by these tests.
+
+| Decision | Evidence to collect under separate authorization |
+|---|---|
+| Account capabilities | Verified account, Space, verification date, visibility, allowed reads and denials, posting and media evidence. Record each capability separately. |
+| Operator setup | English and Arabic runs from verified connection to the first usable draft. Capture elapsed seconds, assistance, keyboard and screen reader issues, and failures against the five-minute target. |
+| Automatic replies | Administrator confirmation of written permission and disclosure. Independent human labels and actual shadow outcomes for the current fingerprint. Inspect sarcasm, negation, mixed scripts, unsupported facts and opt-outs before deciding on a limited rollout. |
+| Recovery | Isolated restore against a known backup, evidence of later suppressions and expiry, reconciliation of unknown sends, and the agreed retention of independent logs and exported copies. |
+| Landing | Complete the full project checks, server-backed UI coverage, Linux and CI in an authorized environment. Review and landing belong to Claude. |
 
 For rollback, keep writes and the mentions poller off. Preserve publication
 receipts, unknown outcomes and opt-out records. Reverting application code to
