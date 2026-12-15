@@ -3421,9 +3421,9 @@ def _chat_notes(
 ) -> list[str]:
     """The agent's notes the memory tools wrote during the chat *keys* (in its
     *turn*, when given): each names the chat (``metadata.chat`` /
-    ``chat_turn``, 2026-09-27). With no *turn*, also the results of the swarm
-    tasks the chat started (``swarm_bridge``, the memory framework audit's
-    F10): they name the chat and no turn. *tenant_id* None: any tenant."""
+    ``chat_turn``, 2026-09-27). Includes results of swarm tasks started by this turn
+    (``swarm_bridge``, the memory framework audit's
+    F10): older results name only the chat. *tenant_id* None: any tenant."""
     if not keys:
         return []
     marks = ",".join("?" for _ in keys)

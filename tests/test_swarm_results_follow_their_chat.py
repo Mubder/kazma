@@ -143,3 +143,36 @@ def test_a_task_from_no_chat_has_no_chat():
     assert _source_chat(SimpleNamespace(metadata=None)) == ""
     assert _source_chat(SimpleNamespace(metadata={"source_thread_id": 7})) == ""
     assert _source_chat(SimpleNamespace(metadata={"source_thread_id": "t-9"})) == "t-9"
+
+
+def test_forgotten_turn_rejects_late_results():
+    from kazma_core.memory.dual_write import mirror_episode
+    from kazma_core.memory.forget import forget_episode
+    from kazma_core.memory.swarm_bridge import store_swarm_result
+
+    meta = {"turn_uid": "original"}
+    eid = mirror_episode(session_id=CHAT, turn_number=1, user_text="Research the branch hours",
+                         assistant_text="Working.", metadata=meta)
+    assert eid
+    assert store_swarm_result("worker", "first", "The branch opens at eight.", meta, chat=CHAT)
+    assert forget_episode(eid, tenant_id="default")["ok"]
+    assert not store_swarm_result("worker", "late", "The branch closes at noon.", meta, chat=CHAT)
+    assert not [r for r in _results() if r[1] != "forgotten"]
+    assert store_swarm_result("worker", "new", "The branch closes at noon.", {"turn_uid": "new"}, chat=CHAT)
+
+
+async def test_the_turn_id_reaches_the_worker_result(monkeypatch):
+    from kazma_core.agent.tool_builtins.system import _swarm_origin
+    from kazma_core.safety import hitl
+    from kazma_core.swarm import worker_dispatch
+    from kazma_core.tools import export_session
+
+    monkeypatch.setattr(hitl, "get_current_thread_id", lambda: CHAT)
+    monkeypatch.setattr(export_session, "get_current_session_messages",
+                        lambda: [{"role": "user", "turn_uid": "source"}])
+    context = SimpleNamespace(metadata=_swarm_origin())
+    await worker_dispatch._index_worker_l4_memory(
+        worker_name="researcher", prompt="Find branch hours", output="Open all day.",
+        task_id="task", chat=worker_dispatch._source_chat(context),
+        turn_uid=worker_dispatch._source_field(context, "source_turn_uid"), tenant_id="default")
+    assert _results()[0][2]["turn_uid"] == "source"

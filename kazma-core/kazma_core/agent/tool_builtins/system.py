@@ -31,7 +31,11 @@ def _swarm_origin() -> dict[str, str]:
     )
 
     target = get_current_delivery_target() or ""
+    from kazma_core.agent.tool_builtins.memory import _turn_uid
+
     origin = {"source_thread_id": get_current_thread_id() or ""}
+    if origin["source_thread_id"] and (uid := _turn_uid()):
+        origin["source_turn_uid"] = uid
     if is_valid_delivery_target(target):
         origin["source_delivery_target"] = target
     # The conversation's own platform: a web turn's delivery target is the
