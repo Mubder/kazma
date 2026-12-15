@@ -592,3 +592,16 @@ def test_control_the_old_pointer_resolvers_are_caught() -> None:
         "kazma-core/kazma_core/mcp/secrets.py::_read_ref: reads the vault before asking _servers_pointer",
         "kazma-core/kazma_core/settings_snapshot.py::_resolve: reads the vault before asking is_own_vault_pointer",
     ]
+
+
+def test_deleted_password_leaves_the_vault(store, vault_env, monkeypatch):
+    from kazma_core.spaces import people, scope
+
+    monkeypatch.setattr(cs, "get_config_store", lambda: store)
+    with scope.as_if_enforced():
+        person = people.create_person("temporary-user", "a-long-enough-password", by=scope.OWNER_ACCOUNT_ID)
+        account = person["id"]
+        name = f"cfg:identity.registry.accounts.{account}.sign_in.password_hash"
+        assert bool(vault_env.retrieve(name))
+        people.delete_person(account, by=scope.OWNER_ACCOUNT_ID)
+        assert not vault_env.retrieve(name)
