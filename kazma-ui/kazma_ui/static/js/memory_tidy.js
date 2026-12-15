@@ -76,13 +76,13 @@ function memoryTidy() {
         const seen = new IntersectionObserver((entries) => {
           if (entries.some((e) => e.isIntersecting)) {
             seen.disconnect();
-            self.reload();
+            void self.reload();
           }
         });
         seen.observe(this.$el);
         this._seen = seen;
       } else {
-        this.reload();
+        void this.reload();
       }
       if (typeof window.kazmaAddLeaveHook === "function") {
         window.kazmaAddLeaveHook(() => {
@@ -128,7 +128,7 @@ function memoryTidy() {
     startPolling() {
       if (this._timer) return;
       const self = this;
-      this._timer = setInterval(() => { self.reload(); }, POLL_MS);
+      this._timer = setInterval(() => { void self.reload(); }, POLL_MS);
     },
     stopPolling() {
       if (this._timer) clearInterval(this._timer);
