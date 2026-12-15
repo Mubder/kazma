@@ -115,6 +115,14 @@ separately. With no known prices the dollar amount is unavailable.
 
 The composer supports immediate quotes. It offers media IDs only when access has been verified. Scheduling from this composer is limited to text posts and replies. The composer has no engagement controls.
 
+Choose **Upload image to X** to preview a JPEG or PNG up to 4 MiB.
+Confirming this step transfers the original file, including any metadata.
+It does not publish. Confirm the post separately. The latest receipts are
+listed here after reload, including interrupted transfers.
+
+اختر **رفع صورة إلى إكس** لمعاينة صورة JPEG أو PNG. ينقل التأكيد الملف الأصلي
+ببياناته المضمّنة إلى إكس. يتطلب نشر المنشور تأكيدًا مستقلاً.
+
 An upload needs a verified account, publishing permission, a description of
 1–1,000 characters and a confirmed lifetime from X. Kazma keeps a receipt
 bound to this space, the file, description, account and credentials. An

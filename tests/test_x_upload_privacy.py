@@ -117,3 +117,34 @@ async def test_partial_transfer_never_authorizes_a_post_or_an_automatic_retry(ac
         await upload(account[0], b"boat", **options)
     assert calls == [1] and attachment_hold(["45"])
     assert media_inventory(account[0])[0]["state"] == "unconfirmed"
+
+
+async def test_attended_image_upload_checks_approvers_account_and_type_before_effect(account, monkeypatch):
+    import base64
+    import json
+
+    from fastapi.responses import JSONResponse
+    from kazma_ui import x_api
+
+    calls = []
+    refused = [JSONResponse({"ok": False}, status_code=403)]
+
+    async def own_click():
+        return refused[0]
+
+    async def transfer(cfg, data, **kwargs):
+        calls.append((cfg.account_id, data, kwargs))
+        return {"media_id": "45", "expires_at": 1900000000}
+
+    monkeypatch.setattr(x_api, "_own_click_refused", own_click)
+    monkeypatch.setattr("kazma_core.x_api.media_receipts.upload", transfer)
+    photo = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    body = x_api._XMediaBody(expected_account_id="121", encoded=base64.b64encode(photo).decode(), alt_text="صورة")
+    assert (await x_api.x_upload_image(body)).status_code == 403
+    refused[0] = None
+    for key, value in [("expected_account_id", "122"), ("encoded", "****"), ("encoded", "YWFh")]:
+        assert (await x_api.x_upload_image(body.model_copy(update={key: value}))).status_code in (400, 409)
+    assert calls == []
+    result = await x_api.x_upload_image(body)
+    assert json.loads(result.body)["media_id"] == "45"
+    assert calls == [("121", photo, {"category": "tweet_image", "alt_text": "صورة", "media_type": "image/png"})]

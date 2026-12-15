@@ -12,6 +12,11 @@ function xStudioPage() {
     composeMode: 'reply',
     quoteOf: '',
     mediaIds: '',
+    uploadImage: '',
+    uploadAlt: '',
+    uploadBusy: false,
+    uploadMessage: '',
+    _uploadVersion: 0,
     lastPostId: '',
     proposalId: '',
     _draftText: '',
@@ -736,6 +741,68 @@ function xStudioPage() {
       return !!(this.health && this.health.capabilities && this.health.capabilities.media === 'allowed');
     },
 
+    chooseImage(file) {
+      const version = ++this._uploadVersion;
+      this.uploadImage = this.uploadAlt = this.uploadMessage = '';
+      if (!file) return;
+      if (!['image/png', 'image/jpeg'].includes(file.type) || !file.size || file.size > 4194304) {
+        this.uploadMessage = this.t('x_studio.image_format');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (version === this._uploadVersion && !this._destroyed) this.uploadImage = reader.result;
+      };
+      reader.onerror = () => {
+        if (version === this._uploadVersion) this.uploadMessage = this.t('x_studio.image_format');
+      };
+      reader.readAsDataURL(file);
+    },
+
+    attachReceipt(row) {
+      const ids = this._mediaList();
+      if (row.state !== 'ready' || !/^\d{1,20}$/.test(row.media_id) ||
+          row.expires_at * 1000 <= Date.now() + 60000 || ids.length >= 4 || ids.includes(row.media_id)) return;
+      this.mediaIds = [...ids, row.media_id].join(', ');
+    },
+
+    async sendImage() {
+      const account = this.status.verified_account_id;
+      const image = this.uploadImage;
+      const alt = this.uploadAlt.trim();
+      if (this.busy || this.uploadBusy || !this.status.can_post || !account || !image || !alt ||
+          alt.length > 1000 || this._mediaList().length >= 4) return;
+      this.uploadBusy = true;
+      this.uploadMessage = '';
+      const before = this._composerSignature();
+      const unchanged = () => !this._destroyed && this.status.verified_account_id === account &&
+        this.uploadImage === image && this.uploadAlt.trim() === alt && before === this._composerSignature();
+      try {
+        const title = this.t('x_studio.upload_image');
+        const confirmed = await window.kazmaConfirm({ title, confirmText: title,
+          message: [this.t('x_studio.transfer_note'), (this.status.handle || '') + ' (' + account + ')', alt].join('\n') });
+        if (!confirmed) return;
+        if (!unchanged()) { this.uploadMessage = this.t('x_studio.review_changed'); return; }
+        const response = await this._mutating('POST', '/api/x/media', {
+          expected_account_id: account, encoded: image.split(',')[1], alt_text: alt
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok) {
+          const messages = {account_changed: 'review_changed', invalid_image: 'image_format', not_sent: 'upload_refused'};
+          this.uploadMessage = this.t('x_studio.' + (messages[data.code] || 'upload_unknown'));
+          return;
+        }
+        await this.loadHealth();
+        if (!unchanged()) { this.uploadMessage = this.t('x_studio.upload_unattached'); return; }
+        this.attachReceipt({...data, state:'ready'});
+        this.uploadImage = this.uploadAlt = '';
+        this.$refs.imageFile.value = '';
+        this.uploadMessage = this.t('x_studio.upload_done');
+      } catch (error) {
+        this.uploadMessage = this.t('x_studio.upload_unknown');
+      } finally { this.uploadBusy = false; }
+    },
+
     _mediaList() {
       return String(this.mediaIds || '').split(/[\s,]+/).filter(Boolean);
     },
@@ -1144,7 +1211,7 @@ function xStudioPage() {
     },
 
     async postNow() {
-      if (this.busy) return;
+      if (this.busy || this.uploadBusy) return;
       const payload = this._payload();
       const body = (this.text || '').trim();
       if (!body) {
@@ -1174,7 +1241,7 @@ function xStudioPage() {
     },
 
     async schedule() {
-      if (this.busy) return;
+      if (this.busy || this.uploadBusy) return;
       if (this.composeMode === 'quote') {
         window.showToast(this.t('x_studio.quote_posts_now'), 'error');
         return;

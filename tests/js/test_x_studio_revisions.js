@@ -42,6 +42,31 @@ const deferred = () => {
     assert.equal(focus, 'xs-tab-today');
   }
   global.location.href = 'http://localhost/x';
+  const uploader = xStudioPage();
+  uploader.status = {can_post:true, verified_account_id:"123", handle:"harbor"};
+  uploader.uploadImage = "data:image/png;base64,AAAA";
+  uploader.uploadAlt = "وصف";
+  uploader.$refs = {imageFile:{value:"image.png"}};
+  uploader.loadHealth = async () => {};
+  const transfers = [];
+  uploader._mutating = async (verb, path, body) => {
+    transfers.push({verb,path,body});
+    return response({ok:true, media_id:"55", expires_at:Date.now()/1000 + 1200});
+  };
+  global.kazmaConfirm = async () => false;
+  await uploader.sendImage();
+  global.kazmaConfirm = async () => { uploader.uploadAlt = "new"; return true; };
+  await uploader.sendImage();
+  assert.deepStrictEqual(transfers, []);
+  global.kazmaConfirm = async () => true;
+  await uploader.sendImage();
+  assert.deepStrictEqual(transfers, [{verb:"POST",path:"/api/x/media",body:{
+    expected_account_id:"123",encoded:"AAAA",alt_text:"new"}}]);
+  assert.equal(uploader.mediaIds, "55");
+  assert.equal(uploader.uploadImage, "");
+  uploader.attachReceipt({state:"unconfirmed", media_id:"99", expires_at:Date.now()/1000 + 1200});
+  uploader.attachReceipt({state:"ready", media_id:"98", expires_at:0});
+  assert.equal(uploader.mediaIds, "55");
   // A menu jump can destroy the Alpine scope before the first reads settle.
   for (const leave of [true, false]) {
     const studio = xStudioPage(), pendingRead = deferred();

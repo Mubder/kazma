@@ -374,6 +374,7 @@ NO_ADMISSION: dict[str, str] = {
 #: and the tools whose work it does; the tenant middleware refuses it (403
 #: ``tool_off``) when any of them is off for the person.
 TOOL_ROUTE_DOORS: dict[tuple[str, str], tuple[str, ...]] = {
+    ("POST", "/api/x/media$"): ("x_upload_media",),
     ("POST", "/api/documents$"): ("document_import",),
     ("POST", "/api/documents/import$"): ("document_import",),
     ("POST", "/api/documents/jobs/{job_id}/retry$"): ("document_import",),

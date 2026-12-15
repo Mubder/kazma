@@ -3,6 +3,17 @@
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "x_studio.upload_image": {"en": "Upload image to X", "ar": "رفع صورة إلى إكس"},
+    "x_studio.image_preview": {"en": "Image preview", "ar": "معاينة الصورة"},
+    "x_studio.alt_description": {"en": "Describe the image for screen readers", "ar": "صِف الصورة لمستخدمي قارئ الشاشة"},
+    "x_studio.transfer_note": {"en": "This sends the original image, including any embedded metadata, and its description to X. Posting requires a separate confirmation.", "ar": "ستُرسل الصورة الأصلية بما فيها من بيانات مضمّنة ووصفها إلى إكس. يتطلب النشر تأكيدًا مستقلاً."},
+    "x_studio.image_format": {"en": "Choose a JPEG or PNG up to 4 MiB", "ar": "اختر صورة JPEG أو PNG بحجم أقصاه ٤ ميبيبايت"},
+    "x_studio.upload_expiry": {"en": "Expires", "ar": "تنتهي الصلاحية"},
+    "x_studio.upload_unknown": {"en": "Upload unconfirmed. Check X before continuing. Do not repeat the transfer.", "ar": "لم يتأكد الرفع. تحقّق من إكس قبل المتابعة ولا تكرر الرفع."},
+    "x_studio.upload_refused": {"en": "Upload held. Check the account, publishing controls and description.", "ar": "أُوقف الرفع. تحقّق من الحساب وضوابط النشر والوصف."},
+    "x_studio.upload_done": {"en": "Upload confirmed. Check the media IDs before posting.", "ar": "تأكد الرفع. تحقّق من معرّفات الوسائط قبل النشر."},
+    "x_studio.upload_unattached": {"en": "The draft changed. Check the uploaded image before attaching it.", "ar": "تغيّرت المسودة. تحقّق من الصورة المرفوعة قبل إرفاقها."},
+    "x_studio.attach": {"en": "Attach", "ar": "إرفاق"},
     "x_studio.insight_scope": {"en": "Review events over 24 hours and the latest decision for each visible mention received in that period. Updated", "ar": "أحداث المراجعة خلال ٢٤ ساعة وآخر قرار لكل إشارة ظاهرة وردت خلالها. آخر تحديث"},
     "x_studio.insight_approved": {"en": "Approved drafts", "ar": "مسودات معتمدة"},
     "x_studio.insight_denied": {"en": "Declined drafts", "ar": "مسودات مرفوضة"},
@@ -365,8 +376,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "x_studio.quote_of": {"en": "Quote this post (id or URL)", "ar": "اقتبس هذه التغريدة (المعرّف أو الرابط)"},
     "x_studio.media_ids": {"en": "Media ids", "ar": "معرّفات الوسائط"},
     "x_studio.media_pending": {
-        "en": "Media stays off until a capability check allows it.",
-        "ar": "تبقى الوسائط متوقفة حتى يسمح فحص القدرة بها.",
+        "en": "To verify upload access, review an image and its description, then confirm the transfer to X.",
+        "ar": "للتحقق من صلاحية الرفع، راجع الصورة ووصفها ثم أكّد نقلها إلى إكس.",
     },
     "x_studio.alt_text_note": {
         "en": "Upload the file with alt text first. The id from that upload goes here.",

@@ -531,6 +531,50 @@ async def _own_click_refused() -> JSONResponse | None:
     return None
 
 
+class _XMediaBody(BaseModel):
+    expected_account_id: str = Field(pattern=r"^[0-9]{1,20}$")
+    encoded: str = Field(min_length=4, max_length=5_592_408)
+    alt_text: str = Field(min_length=1, max_length=1000)
+
+
+def _decode_image(encoded: str) -> tuple[bytes, str]:
+    import base64
+
+    from kazma_core.documents.image_inputs import image_type
+
+    raw = base64.b64decode(encoded, validate=True)
+    mime = {"jpg": "image/jpeg", "png": "image/png"}.get(image_type(raw[:16]) or "")
+    if not mime or len(raw) > 4 * 1024 * 1024:
+        raise ValueError("Invalid image.")
+    return raw, mime
+
+
+@protected_router.post("/media", dependencies=[Depends(_verify_same_origin)])
+async def x_upload_image(body: _XMediaBody) -> JSONResponse:
+    """An attended, separately confirmed transfer. It cannot publish a post."""
+    from kazma_core.x_api.client import XApiError
+    from kazma_core.x_api.config import get_x_config
+    from kazma_core.x_api.media_receipts import upload
+
+    refused = await _own_click_refused()
+    if refused is not None:
+        return refused
+    cfg = await asyncio.to_thread(get_x_config)
+    if cfg.account_id != body.expected_account_id or not cfg.can_post():
+        return JSONResponse({"ok": False, "code": "account_changed"}, status_code=409)
+    try:
+        data, mime = await asyncio.to_thread(_decode_image, body.encoded)
+    except ValueError:
+        return JSONResponse({"ok": False, "code": "invalid_image"}, status_code=400)
+    try:
+        result = await upload(cfg, data, media_type=mime, category="tweet_image", alt_text=body.alt_text)
+    except XApiError as exc:
+        return JSONResponse({"ok": False, "code": exc.outcome, "retry_allowed": False}, status_code=409)
+    except Exception as exc:
+        return _safe_error(exc)
+    return JSONResponse({"ok": True, "media_id": result["media_id"], "expires_at": result["expires_at"]})
+
+
 @protected_router.post("/post", dependencies=[Depends(_verify_same_origin)])
 async def x_post_now(body: XPostBody) -> JSONResponse:
     """Immediate post from X Studio. Operator click is the approval."""

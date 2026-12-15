@@ -319,6 +319,34 @@
                  @change="quoteOf = parseTweetId(quoteOf)">
         </div>
       </div>
+      <details class="xs-upload" x-show="status.can_post && status.verified_account_id" x-cloak>
+        <summary>{{ t('x_studio.upload_image') }}</summary>
+        <p class="xs-meta">{{ t('x_studio.transfer_note') }}</p>
+        <label for="xs-picture">{{ t('x_studio.image_format') }}</label>
+        <input type="file" id="xs-picture" x-ref="imageFile" accept="image/png,image/jpeg"
+               :disabled="uploadBusy" @change="chooseImage($event.target.files[0])" style="max-width:100%">
+        <template x-if="uploadImage">
+          <div>
+            <img :src="uploadImage" :alt="uploadAlt || t('x_studio.image_preview')" style="max-width:100%;max-height:15rem;display:block;">
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="uploadBusy"
+                    @click="chooseImage(null); $refs.imageFile.value = ''">{{ t('common.remove') }}</button>
+            <label for="xs-alt">{{ t('x_studio.alt_description') }}</label>
+            <textarea id="xs-alt" class="form-input" dir="auto" x-model="uploadAlt" maxlength="1000" :disabled="uploadBusy"></textarea>
+            <button type="button" class="btn btn-secondary" @click="sendImage()"
+                    :disabled="busy || uploadBusy || !uploadAlt.trim() || _mediaList().length >= 4">{{ t('x_studio.upload_image') }}</button>
+          </div>
+        </template>
+        <p x-show="uploadMessage" role="status" x-text="uploadMessage"></p>
+        <template x-for="row in (health?.uploads || [])" :key="row.id">
+          <div class="xs-row">
+            <bdi translate="no" x-text="row.fingerprint"></bdi>
+            <span class="xs-meta" x-text="row.state === 'ready' ? t('x_studio.upload_expiry') + ' ' + fmtWhen(row.expires_at * 1000) : t('x_studio.upload_unknown')"></span>
+            <button type="button" class="btn btn-sm btn-secondary" x-show="row.state === 'ready'"
+                    :disabled="uploadBusy || _mediaList().includes(row.media_id) || _mediaList().length >= 4"
+                    @click="attachReceipt(row)">{{ t('x_studio.attach') }}</button>
+          </div>
+        </template>
+      </details>
       <div x-show="mediaAllowed() || mediaIds" x-cloak>
         <label for="xs-media">{{ t('x_studio.media_ids') }}</label>
         <input id="xs-media" class="form-input" type="text" x-model="mediaIds">
@@ -336,12 +364,12 @@
         <span x-text="'$' + (preview.cashtags ? preview.cashtags.length : 0)"></span>
       </div>
       <div class="xs-actions">
-        <button class="btn btn-primary" :disabled="busy || !status.can_post || !status.verified_account_id" @click="postNow()">{{ t('x_studio.post_now') }}</button>
+        <button class="btn btn-primary" :disabled="busy || uploadBusy || !status.can_post || !status.verified_account_id" @click="postNow()">{{ t('x_studio.post_now') }}</button>
         <div class="when">
           <label for="xs-when">{{ t('x_studio.when') }}</label>
           <input id="xs-when" class="form-input" type="datetime-local" x-model="when">
         </div>
-        <button class="btn btn-secondary" :disabled="busy || !status.can_post || !status.verified_account_id" @click="schedule()">{{ t('x_studio.schedule') }}</button>
+        <button class="btn btn-secondary" :disabled="busy || uploadBusy || !status.can_post || !status.verified_account_id" @click="schedule()">{{ t('x_studio.schedule') }}</button>
       </div>
       <div class="xs-reason" translate="no" x-show="preview.allow === false && text.trim()" x-cloak x-text="preview.reason"></div>
     </div>
