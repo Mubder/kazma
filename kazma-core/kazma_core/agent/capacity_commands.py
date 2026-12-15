@@ -101,16 +101,17 @@ def _split_command_and_body(text: str) -> tuple[str, str]:
     `/long bananas` → whole string, empty body (help path).
     """
     stripped = (text or "").strip()
-    parts = stripped.split()
+    first, _, body = stripped.replace("\r\n", "\n").replace("\r", "\n").partition("\n")
+    parts = first.split()
     n = _command_arity(parts)
     if n <= 0:
         return stripped, ""
-    rest = stripped
+    rest = first
     for _ in range(n):
         rest = rest.lstrip()
         sp = rest.split(None, 1)
         rest = sp[1] if len(sp) > 1 else ""
-    return " ".join(parts[:n]), rest.strip()
+    return " ".join(parts[:n]), "\n".join((rest, body)).strip()
 
 
 def apply_capacity_command(
