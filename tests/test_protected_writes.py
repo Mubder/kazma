@@ -88,6 +88,19 @@ def test_secret_replacement_labels_the_empty_sibling(tmp_path, monkeypatch):
     assert seen == [(b"", integrity_labels.NO_READ_UP_FILE)]
 
 
+def test_docker_command_uses_safe_imports():
+    import json
+    from pathlib import Path
+
+    def safe(line):
+        argv = json.loads(line.removeprefix("CMD "))
+        return argv[:2] == ["python", "-P"]
+
+    dockerfile = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(encoding="utf-8")
+    assert not safe('CMD ["python", "-m", "uvicorn"]')
+    assert safe(next(line for line in dockerfile.splitlines() if line.startswith("CMD ")))
+
+
 def test_movable_store_register_has_every_database():
     import ast
     import inspect
