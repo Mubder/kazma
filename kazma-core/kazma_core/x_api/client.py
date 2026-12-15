@@ -285,9 +285,11 @@ class XClient:
                 timeout=timeout, follow_redirects=False, verify=await _shared_ssl_context()
             ) as client:
                 if method.upper() not in ("GET", "HEAD", "OPTIONS"):
+                    from kazma_core.x_api.account_binding import credential_revision
                     from kazma_core.x_api.governance import transport_hold
 
-                    hold = await asyncio.to_thread(transport_hold)
+                    signed = credential_revision(self._creds) if auth == "user" else ""
+                    hold = await asyncio.to_thread(transport_hold, signed_revision=signed)
                     if hold:
                         raise XWriteHeld(hold)
                 resp = await client.request(method, url, headers=headers, json=json_body)

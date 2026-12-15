@@ -231,6 +231,8 @@ _WORDS = {
                   "ستكون صلاحية أحد المصادر منتهية عند النشر. حدّث المراجع وراجع مسودة جديدة."),
     "audience": ("The last verified X audience changed. Review the account again.",
                   "تغيّر آخر جمهور مؤكّد في إكس. راجع الحساب مجددًا."),
+    "identity_changed": ("X posting permission, account or credentials changed. Verify the account again.",
+                         "تغيّر إذن النشر أو حساب إكس أو بيانات الدخول. تحقّق من الحساب مجددًا."),
     "attachment": ("An attachment is unavailable, unverified or expires too soon. Review the media.",
                   "أحد المرفقات غير متاح أو غير مؤكّد أو تنتهي صلاحيته قريبًا. راجع الوسائط."),
     "other": ("X held this action. Review the current account, evidence and permissions.",
@@ -264,13 +266,14 @@ def hold_reason(action: Action, *, stage: str = "", operation_id: str = "") -> s
     return record_hold(reason, stage, operation_id) if stage else reason
 
 
-def transport_hold() -> str:
+def transport_hold(*, signed_revision: str = "") -> str:
     """Check again after authentication, including uploads and generic API writes."""
-    return record_hold(_transport_problem(), "transport")
+    return record_hold(_transport_problem(signed_revision), "transport")
 
 
-def _transport_problem() -> str:
-    from kazma_core.x_api.config import _env_flag
+def _transport_problem(signed_revision: str) -> str:
+    from kazma_core.x_api.account_binding import credential_revision
+    from kazma_core.x_api.config import _env_flag, get_x_config
     from kazma_core.x_api.operation_context import current_operation_id
     from kazma_core.x_api.ownership import x_tenant_id
     from kazma_core.x_api.publication_store import get_publication_store
@@ -283,7 +286,7 @@ def _transport_problem() -> str:
         if not ident:
             return hold_reason(Action())
         row = get_publication_store().get(ident, tenant_id=x_tenant_id())
-        if not row or row["state"] != "sending":
+        if not row or row["state"] != "sending" or row["lease_until"] <= time.time():
             return REASONS["unavailable"]
         action = action_for(row)
         held = hold_reason(action)
@@ -298,17 +301,20 @@ def _transport_problem() -> str:
             stale = source_review_hold(metadata["source_review"])
             if stale:
                 return stale
-        if metadata.get("expected_audience"):
-            from kazma_core.x_api.config import get_x_config
-
-            if get_x_config().audience != metadata["expected_audience"]:
-                return REASONS["audience"]
+        cfg = get_x_config()
+        if (not cfg.can_post() or cfg.account_id != row["account_id"]
+                or credential_revision(cfg.credentials) != row["credential_revision"]
+                or signed_revision != row["credential_revision"]):
+            return REASONS["identity_changed"]
+        if metadata.get("expected_audience") and cfg.audience != metadata["expected_audience"]:
+            return REASONS["audience"]
         if metadata.get("media_ids"):
             from kazma_core.x_api.media_receipts import attachment_hold
 
             held = attachment_hold(metadata["media_ids"])
         if held or row["origin"] != "reply":
             return held
+        from kazma_core.x_api.approval import binding_hold, evidence_binding_hold
         from kazma_core.x_api.consent import dispatch_hold
         from kazma_core.x_api.reply_store import get_reply_store
 
@@ -316,7 +322,8 @@ def _transport_problem() -> str:
         record = get_reply_store().get(summon_id)
         if not record or record.status != "sending" or record.draft_text != row["text"]:
             return REASONS["unavailable"]
-        return dispatch_hold(record, automatic=action.automatic_reply)
+        return (binding_hold(record.decision.get("approval_basis")) or evidence_binding_hold(record.decision)
+                or dispatch_hold(record, automatic=action.automatic_reply))
     except Exception:
         logger.warning("Could not verify X write permission", exc_info=True)
         return REASONS["unavailable"]

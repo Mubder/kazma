@@ -50,6 +50,42 @@ async def test_concurrent_same_intent_sends_once(env):
     assert posts.count_since(0) == 1
 
 
+@pytest.mark.parametrize("change", ["none", "account", "credentials", "signer", "revoked"])
+async def test_recheck_the_bound_account_after_authentication(env, monkeypatch, change):
+    import httpx
+    from kazma_core.x_api.client import XClient
+    from kazma_core.x_api.config import XCredentials
+
+    service, store, _, _, state = env
+    replacement = XCredentials("other", "s", "t", "ts")
+    client = XClient(replacement if change == "signer" else state["cfg"].credentials)
+
+    async def authenticate(*args):
+        if change == "account":
+            state["cfg"] = replace(state["cfg"], account_id="999")
+        elif change == "credentials":
+            state["cfg"] = replace(state["cfg"], credentials=replacement)
+        elif change == "revoked":
+            state["cfg"] = replace(state["cfg"], enabled=False)
+        return {}
+
+    async def receive(request):
+        state["calls"].append(request.method)
+        return httpx.Response(201, json={"data": {"id": "901"}})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(receive)))
+    monkeypatch.setattr(client, "_auth_headers", authenticate)
+    monkeypatch.setattr(service, "_client", lambda cfg: client)
+    ok, result = await service.publish(text="Bound to the reviewed account")
+    row = store.get(result["operation_id"], tenant_id="default")
+    if change == "none":
+        assert ok and row["state"] == "published" and state["calls"] == ["POST"]
+    else:
+        assert not ok and result["outcome"] == "not_sent" and not state["calls"]
+        assert "[x.identity_changed]" in row["reason"]
+
+
 async def test_emergency_after_claim_blocks_send(env, monkeypatch):
     from kazma_core.x_api import governance as gov
 
