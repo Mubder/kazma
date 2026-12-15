@@ -67,3 +67,28 @@ async def test_retry_only_failed_reads_after_readiness(monkeypatch):
     monkeypatch.setattr(resume, "_find_cut_turns", AsyncMock(return_value=[]))
     assert await resume.resume_cut_turns(lambda: next(ready), lambda: object()) == 2
     assert [call.args[1].thread_id for call in resume.continue_turn.await_args_list] == ["good", "bad"]
+
+
+def test_every_open_ledger_is_listed(tmp_path):
+    from kazma_core.agent.task_ledger import TaskLedgerStore
+
+    store = TaskLedgerStore(tmp_path / "plans.db")
+    for i in range(201):
+        assert store.save(TaskLedger(thread_id=str(i), task_id=str(i), task_state="running"))
+    assert len(store.list_runtime_tasks()) == 201
+    assert len(store.list_runtime_tasks(limit=21)) == 21
+
+
+async def test_repeated_checkpoints_do_not_hide_later_threads(monkeypatch):
+    from kazma_core import checkpoint_retention
+
+    async def listing(config, *, limit):
+        for key in (["a"] * 401 + ["b"])[:limit]:
+            yield SimpleNamespace(config={"configurable": {"thread_id": key, "checkpoint_id": "now"}})
+
+    monkeypatch.setattr(checkpoint_retention, "checkpoint_time", lambda key: 100)
+    monkeypatch.setattr(resume, "_chat_archived", lambda key: False)
+    monkeypatch.setattr(resume, "_open_effects", lambda *args, **kw: [])
+    graph = SimpleNamespace(aget_state=AsyncMock(return_value=snapshot()))
+    found = await resume._find_cut_turns(SimpleNamespace(alist=listing), graph, now=100)
+    assert [turn.thread_id for turn in found] == ["a", "b"]

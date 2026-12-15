@@ -103,7 +103,7 @@ class _ChatTaskAdapter:
                 tenant_id=tenant_filter,
             )
             recent_done = store.list_runtime_tasks(
-                states=("done", "stopped", "failed"),
+                states=("done", "stopped", "failed"), limit=200,
                 tenant_id=tenant_filter,
             )
             cutoff = now - max(0.0, float(window_s))

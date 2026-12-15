@@ -1143,7 +1143,7 @@ class TaskLedgerStore:
         *,
         states: tuple[str, ...] = ("running", "waiting"),
         tenant_id: str | None = None,
-        limit: int = 200,
+        limit: int | None = None,
     ) -> list[TaskLedger]:
         """List runtime task rows (``task_id != ''``) in the given *states*."""
         if not states:
@@ -1154,15 +1154,20 @@ class TaskLedgerStore:
         if tenant_id is not None:
             sql += " AND tenant_id = ?"
             params.append(tenant_id)
-        sql += " ORDER BY updated_at DESC LIMIT ?"
-        params.append(int(limit))
+        sql += " ORDER BY updated_at DESC, thread_id"
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(int(limit))
         with self._lock:
             conn = self._connect()
             try:
-                rows = conn.execute(sql, params).fetchall()
+                cursor = conn.execute(sql, params)
+                tasks = []
+                while page := cursor.fetchmany(200):
+                    tasks.extend(TaskLedger.from_row(row) for row in page)
+                return tasks
             finally:
                 conn.close()
-        return [TaskLedger.from_row(r) for r in rows]
 
     def find_by_child_run(self, kind: str, child_id: str, *, child_space: str = "") -> list[TaskLedger]:
         """Runtime ledgers whose ``child_runs`` has this exact *(kind, child_id)*.

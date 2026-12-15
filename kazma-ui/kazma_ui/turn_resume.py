@@ -54,8 +54,6 @@ __all__ = ["continue_turn", "cut_turns", "forget_cut_turn", "register_chat_app_c
 RESUME_WINDOW_S = 30 * 60.0
 #: Wait this long after start before continuing: the chat apps connect first.
 START_DELAY_S = 30.0
-#: At most this many checkpoints are read looking for cut turns.
-_SCAN_LIMIT = 400
 _CHAT_APPS = frozenset(PLATFORMS)
 
 #: thread_id -> the cut turn left to the owner (the runs adapter lists them).
@@ -196,7 +194,7 @@ async def _find_cut_turns(checkpointer: Any, graph: Any, now: float | None = Non
     recent: list[tuple[str, float]] = []
     seen: set[str] = set()
     with install_statements("every space's newest checkpoints, listed at a start"):
-        async for tup in checkpointer.alist(None, limit=_SCAN_LIMIT):
+        async for tup in checkpointer.alist(None, limit=None):
             cfg = (getattr(tup, "config", None) or {}).get("configurable") or {}
             thread_id, ns = str(cfg.get("thread_id") or ""), str(cfg.get("checkpoint_ns") or "")
             if not thread_id or ns or thread_id in seen:
