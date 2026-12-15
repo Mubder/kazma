@@ -130,6 +130,9 @@
       <span class="badge badge-warning" x-show="status.governance.pause_schedule" x-cloak>{{ t('x_studio.pause_schedule') }}</span>
       <span class="badge badge-warning" x-show="status.governance.level === 'watch'" x-cloak>{{ t('x_studio.watch') }}</span>
       <span class="badge badge-warning" x-show="status.governance.level === 'crisis'" x-cloak>{{ t('x_studio.crisis') }}</span>
+      <button type="button" class="btn btn-secondary btn-sm" @click="stageStatement()"
+              x-show="status.governance.statement && status.governance.statement_account === status.verified_account_id"
+              :disabled="!_composerLoaded || !!composerError || busy || uploadBusy" x-cloak>{{ t('x_studio.stage_statement') }}</button>
     </div>
   </template>
   {% if (install_settings_here is not defined or install_settings_here()) %}
@@ -166,6 +169,10 @@
           <label><input type="checkbox" x-model="controls.disclosure" :disabled="!controls.account"> {{ t('x_studio.disclosure') }}</label>
         </div>
         <p class="xs-meta">{{ t('x_studio.permission_hint') }}</p>
+        <label for="xs-statement">{{ t('x_studio.statement') }}</label>
+        <textarea class="form-input" rows="3" maxlength="1000" id="xs-statement"
+                  dir="auto" x-model="controls.statement" :disabled="!controls.account"></textarea>
+        <p class="xs-meta">{{ t('x_studio.statement_hint') }}</p>
         <fieldset x-show="subjectCards.length || savedSubjectPauses.length || subjectsError" x-cloak>
           <legend>{{ t('x_studio.subject_pauses') }}</legend>
           <p role="alert" x-show="subjectsError" x-text="subjectsError"></p>

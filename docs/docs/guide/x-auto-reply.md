@@ -71,6 +71,15 @@ Watch requires a person to review replies. Crisis holds all writes. Resuming
 does not override environment switches or a restore hold. Review and reschedule
 bookings made before a scheduled pause ended.
 
+An administrator can review a short, public holding statement for the
+verified account. **Prepare statement** copies it to the editor after
+confirmation. This never lifts a pause. A separate confirmation is required
+to publish when controls permit it. Avoid personal or confidential details.
+
+يمكن للمسؤول مراجعة بيان قصير للنشر العام على الحساب المتحقق منه. ينقله
+زر **تجهيز البيان** إلى المحرّر بعد التأكيد. يبقى الإيقاف ساريًا ولا ينشر
+الوكيل البيان دون تأكيد مستقل عندما تسمح الضوابط.
+
 Quiet hours use the named time zone, including intervals across midnight.
 Blackout dates use the browser's local clock. Both windows include their
 start and exclude their end. They apply to automatic replies and scheduled

@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "x_studio.statement": {"en": "Public holding statement", "ar": "بيان مؤقت للنشر العام"},
+    "x_studio.stage_statement": {"en": "Prepare statement", "ar": "تجهيز البيان"},
+    "x_studio.statement_hint": {"en": "Up to 280 weighted characters for this account. Keep private details out. A pause still prevents publication.", "ar": "حتى ٢٨٠ حرفًا موزونًا لهذا الحساب. تجنّب التفاصيل الخاصة. يظل النشر ممنوعًا أثناء الإيقاف."},
+    "x_studio.statement_replace": {"en": "Replace the current draft, target and attachments with this statement? Nothing will be posted.", "ar": "هل تستبدل المسودة والهدف والمرفقات بهذا البيان؟ لن يُنشر شيء."},
     "x_studio.subject_pauses": {"en": "Require review for these subjects", "ar": "اشترط المراجعة لهذه المواضيع"},
     "x_studio.audience_unknown": {"en": "Audience unverified. Treat this as public.", "ar": "الجمهور غير مؤكّد. تعامل مع المنشور على أنه علني."},
     "x_studio.audience_protected": {"en": "At the last check, posts were protected. Current X settings apply.", "ar": "كانت المنشورات محمية عند آخر تحقق. تُطبّق إعدادات إكس الحالية."},

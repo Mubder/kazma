@@ -26,6 +26,8 @@ class Controls(BaseModel):
     pause_all: bool = False
     pause_auto: bool = False
     paused_subjects: list[str] = Field(default_factory=list, max_length=256)
+    statement: str = Field(default="", max_length=1000)
+    statement_account: str = Field(default="", pattern=r"^[0-9]{0,20}$")
     pause_schedule: bool = False
     level: Literal["normal", "watch", "crisis"] = "normal"
     zone: str = Field(default="UTC", min_length=1, max_length=96)
@@ -36,6 +38,8 @@ class Controls(BaseModel):
 
     @model_validator(mode="after")
     def valid_windows(self) -> Controls:
+        if bool(self.statement) != bool(self.statement_account) or self.statement != self.statement.strip():
+            raise ValueError("A holding statement needs the reviewed account.")
         if (len(set(self.paused_subjects)) != len(self.paused_subjects)
                 or any(not sid.strip() or len(sid) > 200 for sid in self.paused_subjects)):
             raise ValueError("Choose distinct X subject identifiers.")
@@ -84,13 +88,20 @@ def save_policy(controls: Controls, *, expected_revision: int, permission_accoun
     from kazma_core.config_store import get_config_store
     from kazma_core.x_api.config import get_x_config
 
-    if permission_account and (not disclosure_confirmed or permission_account != get_x_config().account_id):
+    verified = get_x_config().account_id if permission_account or controls.statement else ""
+    if permission_account and (not disclosure_confirmed or permission_account != verified):
         raise PolicyConflict("Verify the X account and disclosure before confirming permission.")
 
     def update(raw: Any) -> dict[str, Any]:
         previous = Policy() if raw is None else Policy.model_validate(raw)
         if previous.revision != expected_revision:
             raise PolicyConflict("X controls changed. Refresh before saving.")
+        if (controls.statement and (controls.statement, controls.statement_account)
+                != (previous.statement, previous.statement_account)):
+            from kazma_core.x_api.text_length import validate_text
+
+            if controls.statement_account != verified or not validate_text(controls.statement).valid:
+                raise PolicyConflict("Check the account and length of the holding statement.")
         cutoff = previous.review_before
         if previous.stops_bookings() and not controls.stops_bookings():
             cutoff = max(cutoff, time.time())

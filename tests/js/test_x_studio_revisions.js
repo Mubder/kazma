@@ -43,6 +43,21 @@ const deferred = () => {
   }
   global.location.href = 'http://localhost/x';
   const uploader = xStudioPage();
+  const crisis = xStudioPage();
+  crisis._composerLoaded = true;
+  crisis.$nextTick = () => {};
+  crisis.onInput = () => {};
+  crisis.status = {verified_account_id: '47', can_post:false,
+    governance:{level:'crisis',statement_account:'47',statement:'We are investigating.',revision:3}};
+  crisis.replyToId = '99';
+  global.kazmaConfirm = async () => { crisis.text = 'newer edit'; return true; };
+  await crisis.stageStatement();
+  assert.equal(crisis.text, 'newer edit');
+  global.kazmaConfirm = async () => true;
+  await crisis.stageStatement();
+  assert.equal(crisis.text, crisis.status.governance.statement);
+  assert.equal(crisis.replyToId, '');
+  assert.equal(crisis.status.can_post, false);
   uploader.status = {can_post:true, verified_account_id:"123", handle:"harbor"};
   uploader.uploadImage = "data:image/png;base64,AAAA";
   uploader.uploadAlt = "وصف";

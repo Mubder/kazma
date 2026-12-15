@@ -928,12 +928,36 @@ function xStudioPage() {
     // The status the page renders always has its shape: an error answer (a
     // store behind the route failing) kept the last one -- it used to become
     // the status, and the quota pill threw on every render (2026-09-27).
+    async stageStatement() {
+      const policy = this.status.governance;
+      if (!policy?.statement || policy.statement_account !== this.status.verified_account_id ||
+          !this._composerLoaded || this.composerError || this.busy || this.uploadBusy) return;
+      const revision = policy.revision;
+      const text = policy.statement;
+      const before = this._composerSignature();
+      const accepted = await window.kazmaConfirm({
+        title: this.t('x_studio.stage_statement'),
+        message: this.t('x_studio.statement_replace') + '\n\n' + text,
+        confirmText: this.t('x_studio.stage_statement')
+      });
+      if (!accepted || this._destroyed) return;
+      if (this.status.governance?.revision !== revision || this.status.verified_account_id !== policy.statement_account ||
+          before !== this._composerSignature() || this.busy || this.uploadBusy) {
+        window.showToast(this.t('x_studio.review_changed'), 'error');
+        return;
+      }
+      this.selectTab('studio');
+      this.useDraft({ text });
+      this.$nextTick(() => document.getElementById('xs-text')?.focus());
+    },
+
     editControls() {
       const policy = this.status.governance;
       if (!policy) return;
       this.loadSubjects();
       this.savedSubjectPauses = [...(policy.paused_subjects || [])];
       this.controls = { ...policy,
+        statement: policy.statement_account === this.status.verified_account_id ? policy.statement || '' : '',
         paused_subjects: [...(policy.paused_subjects || [])],
         permission: !!policy.permission_account && policy.permission_account === this.status.verified_account_id,
         disclosure: !!policy.disclosure_confirmed && policy.permission_account === this.status.verified_account_id,
@@ -961,12 +985,14 @@ function xStudioPage() {
           }
           body.permission_account = permission ? account : '';
           body.disclosure_confirmed = !!disclosure;
+          controls.statement = controls.statement.trim();
+          controls.statement_account = controls.statement ? account : '';
           controls.blackout_start = start ? Date.parse(this._scheduleInstant(start)) / 1000 : 0;
           controls.blackout_end = end ? Date.parse(this._scheduleInstant(end)) / 1000 : 0;
           const ok = await window.kazmaConfirm({
             title: this.t('x_studio.controls'), message: [this.t('x_studio.controls_confirm'),
               this.t('x_studio.' + controls.level), this.t('x_studio.subject_pauses') + ' · ' +
-              (controls.paused_subjects.join(', ') || '—')].join('\n'),
+              (controls.paused_subjects.join(', ') || '—'), controls.statement_account, controls.statement].join('\n'),
             confirmText: this.t('x_studio.apply_controls')
           });
           if (!ok || this._destroyed) return;

@@ -18,7 +18,7 @@ An unchecked item here needs implementation or verification.
 - [ ] Apply one ordered policy and durable bilingual decision reasons to
   Studio, chat, scheduled work, threads, automatic replies and generic writes.
   Recheck immediately before dispatch. Keep hard stops and one-time approvals.
-- [ ] Add scoped pauses, normal/watch/crisis policies, quiet hours, blackouts,
+- [x] Add scoped pauses, normal/watch/crisis policies, quiet hours, blackouts,
   reviewed holding statements and a resume flow that never drains stale work.
 - [x] Gate automated AI replies on account-specific X permission, disclosure,
   recipient intent, immediate bilingual opt-outs by X user ID, one reply per

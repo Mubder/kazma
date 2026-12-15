@@ -36,6 +36,24 @@ def test_one_paused_subject_holds_a_combined_answer_and_leaves_unrelated_work_al
         gov.Controls(paused_subjects=["coffee", "coffee"])
 
 
+def test_statement_recalls_only_a_verified_draft_and_never_lifts_crisis(monkeypatch):
+    from types import SimpleNamespace
+
+    from kazma_core.tenant_context import tenant_scope
+
+    monkeypatch.setattr("kazma_core.x_api.config.get_x_config", lambda: SimpleNamespace(account_id="32"))
+    with tenant_scope("crisis"):
+        for text, account in (("A statement", "33"), ("س" * 281, "32")):
+            with pytest.raises(gov.PolicyConflict):
+                gov.save_policy(gov.Controls(statement=text, statement_account=account), expected_revision=0)
+        policy = gov.save_policy(gov.Controls(statement="نراجع الأمر.", statement_account="32", level="crisis"),
+                                 expected_revision=0)
+        assert gov.load_policy().statement == policy.statement
+        assert gov.decide(policy, gov.Action(), now=_at(1)) == "crisis"
+    with tenant_scope("other"):
+        assert not gov.load_policy().statement
+
+
 def test_civil_windows_cross_midnight_and_hold_late_posts():
     policy = gov.Policy(quiet_start="22:00", quiet_end="05:00", zone="Asia/Kuwait",
                         blackout_start=int(_at(9)), blackout_end=int(_at(11)))
