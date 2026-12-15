@@ -195,7 +195,7 @@ async def test_claim_verification_and_negative_controls(tmp_path, monkeypatch):
     acc2, _ = _verify_pending_claims(led, state)
     assert acc2 is True and led.steps[1].status == "done" and led.steps[2].status == "running"
 
-    led.steps[2].pending_claim = {"kind": "synthesis", "output": "S" * 220}
+    led.steps[2].pending_claim = {"kind": "synthesis", "output": "The search returned two sources. Both confirm the file was saved in the selected workspace."}
     acc3, _ = _verify_pending_claims(led, state)
     assert acc3 is True and led.steps[2].status == "done"
 

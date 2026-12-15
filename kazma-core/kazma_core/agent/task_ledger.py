@@ -163,6 +163,8 @@ class LedgerStep:
     evidence: dict[str, Any] = field(default_factory=dict)
     blocked_reason: str = ""
     pending_claim: dict[str, Any] = field(default_factory=dict)
+    expected_tool: str = ""
+    target_digest: str = ""
 
     @property
     def title(self) -> str:
@@ -180,6 +182,10 @@ class LedgerStep:
             "blocked_reason": str(self.blocked_reason or ""),
             "result": self.result,
         }
+        if self.expected_tool:
+            out["expected_tool"] = self.expected_tool
+        if self.target_digest:
+            out["target_digest"] = self.target_digest
         if self.pending_claim:
             out["pending_claim"] = dict(self.pending_claim)
         return out
@@ -203,6 +209,8 @@ class LedgerStep:
             opened_at_iter=int(raw.get("opened_at_iter") or 0),
             evidence=dict(ev) if isinstance(ev, dict) else {},
             blocked_reason=str(raw.get("blocked_reason") or ""),
+            expected_tool=str(raw.get("expected_tool") or ""),
+            target_digest=str(raw.get("target_digest") or ""),
             pending_claim=dict(claim) if isinstance(claim, dict) else {},
         )
 

@@ -145,7 +145,7 @@ def _collect_tool_results(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def _is_successful_tool_result(tr: dict[str, Any]) -> bool:
-    if tr.get("is_error"):
+    if tr.get("is_error") or tr.get("effect_uncertain"):
         return False
     if tr.get("refused"):
         return False
@@ -222,7 +222,7 @@ def _gone_meanwhile(ledger: TaskLedger) -> dict[str, Any]:
     return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
 
-def _call_named(name: str, tool_results: dict[str, dict[str, Any]], used: set[str]) -> str:
+def _call_named(name: str, tool_results: dict[str, dict[str, Any]], used: set[str], step: LedgerStep) -> str:
     """The earliest successful call of tool *name* this turn that no step used.
 
     Models name the tool, not the provider's call id: deepseek-flash closed
@@ -243,9 +243,53 @@ def _call_named(name: str, tool_results: dict[str, dict[str, Any]], used: set[st
         (float(tr.get("completed_at") or 0.0), cid)
         for cid, tr in tool_results.items()
         if isinstance(tr, dict) and str(tr.get("name") or "").lower() == want
-        and cid not in used and _is_successful_tool_result(tr)
+        and cid not in used and _is_successful_tool_result(tr) and _matches_step(step, tr)
     ]
     return min(found)[1] if found else ""
+
+
+def target_digest(value: Any) -> str:
+    """Compare destinations without copying arguments into the ledger."""
+    import hashlib
+
+    target = str(value or "").strip()
+    return hashlib.sha256(target.encode()).hexdigest() if target else ""
+
+
+def call_target(arguments: Any) -> str:
+    from kazma_core.agent.unknown_outcome import _TARGET_FIELDS
+
+    if isinstance(arguments, dict):
+        for key in _TARGET_FIELDS:
+            if arguments.get(key):
+                return target_digest(arguments[key])
+    return ""
+
+
+def _matches_step(step: LedgerStep, result: dict[str, Any]) -> bool:
+    from kazma_core.safety.side_effects import EffectKind, get_effect_profile, is_read_only
+
+    name = str(result.get("name") or "")
+    if not name or name == "task_plan" or (step.expected_tool and name != step.expected_tool):
+        return False
+    effect = get_effect_profile(name).effect
+    if step.kind == "read":
+        if not is_read_only(name):
+            return False
+    elif step.kind in ("write", "external"):
+        if effect in (EffectKind.NONE, EffectKind.READ):
+            return False
+        if (step.kind == "external") != (effect == EffectKind.OUTBOUND):
+            return False
+    expected = step.target_digest
+    if not expected:
+        # Old plans can still name an unambiguous file or address in the title.
+        targets = [w.strip(".,،:;()[]<>\"'\u0060") for w in step.title.split()]
+        named = [w for w in targets if "@" in w or w.startswith(("https://", "http://"))
+                 or w.lower().endswith((".md", ".txt", ".pdf", ".docx", ".xlsx", ".json", ".csv", ".py"))]
+        if len(named) == 1:
+            expected = target_digest(named[0])
+    return not expected or expected == (result.get("target_digest") or call_target(result.get("arguments")))
 
 
 def _verify_pending_claims(
@@ -297,7 +341,9 @@ def _verify_pending_claims(
                     if _ts is None or float(_ts) < float(ledger.task_created_at):
                         continue
                 _tname = str(_tr.get("name") or "").lower()
-                if any(tok in _tname for tok in ("write", "create", "save", "patch", "export", "render", "document")):
+                from kazma_core.safety.side_effects import EffectKind, get_effect_profile
+
+                if get_effect_profile(_tname).effect == EffectKind.WRITE_FS:
                     _blob = str(_tr.get("content") or "")
                     for _m in re.findall(r"\b[\w\-/\\]+\.(?:md|txt|pdf|docx|xlsx|pptx|json|csv|py)\b", _blob):
                         created_artifacts.add(_m.lower())
@@ -307,7 +353,8 @@ def _verify_pending_claims(
                 m.lower() in created_artifacts or m.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower() in created_artifacts
                 for m in mentioned
             )
-            if len(out_text) < _MIN_SYNTHESIS_CHARS and not has_created_artifact:
+            tokens = re.findall(r"\w+", out_text.casefold())
+            if not has_created_artifact and (len(out_text) < _MIN_SYNTHESIS_CHARS or len(set(tokens)) < 4):
                 refusals.append(
                     f"Step {step.id} refused: synthesis output must be at least {_MIN_SYNTHESIS_CHARS} chars or name an artifact created by this task."
                 )
@@ -328,7 +375,7 @@ def _verify_pending_claims(
             refusals.append(f"Step {step.id} refused: missing tool call_id.")
             continue
         if cid not in tool_results:
-            cid = _call_named(cid, tool_results, used_call_ids) or cid
+            cid = _call_named(cid, tool_results, used_call_ids, step) or cid
         if cid in used_call_ids:
             refusals.append(f"Step {step.id} refused: call_id '{cid}' was already used by another step.")
             continue
@@ -338,6 +385,9 @@ def _verify_pending_claims(
             continue
         if not _is_successful_tool_result(tr):
             refusals.append(f"Step {step.id} refused: call_id '{cid}' failed or was refused.")
+            continue
+        if not _matches_step(step, tr):
+            refusals.append(f"Step {step.id} refused: the call does not match the planned operation or target.")
             continue
         tr_iter = tr.get("iteration")
         if tr_iter is None:

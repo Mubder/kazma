@@ -1950,7 +1950,12 @@ async def tool_worker_node(
         # next step's fetches are judged by it (safety.outside_text_fetch). A
         # call that fetched an address read outside text whatever it returned.
         _args_by_call = {str(tc.get("id") or ""): tc.get("arguments") or {} for tc in pending}
+        from kazma_core.agent.task_check import call_target
+
         for _tr in results:
+            digest = call_target(_args_by_call.get(str(_tr.get("tool_call_id") or "")))
+            if digest:
+                _tr["target_digest"] = digest
             _seen.record(str(_tr.get("name") or ""), _tr.get("content"),
                          is_error=bool(_tr.get("is_error")),
                          args=_args_by_call.get(str(_tr.get("tool_call_id") or "")))
