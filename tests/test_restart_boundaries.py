@@ -92,3 +92,19 @@ async def test_repeated_checkpoints_do_not_hide_later_threads(monkeypatch):
     graph = SimpleNamespace(aget_state=AsyncMock(return_value=snapshot()))
     found = await resume._find_cut_turns(SimpleNamespace(alist=listing), graph, now=100)
     assert [turn.thread_id for turn in found] == ["a", "b"]
+
+
+def test_wait_heartbeat_cannot_refresh_progress(monkeypatch):
+    from kazma_core.runs.adapters.chat_task import ADAPTER
+    from kazma_core.runs.contract import Verdict, judge
+    from kazma_core.runs.kinds import KINDS
+
+    led = TaskLedger(thread_id="parent", task_id="plan", task_state="running")
+    monkeypatch.setattr("kazma_core.agent.task_ledger.time.time", lambda: 100)
+    led.upsert_child_run("swarm", "child", "running")
+    monkeypatch.setattr("kazma_core.agent.task_ledger.time.time", lambda: 800)
+    led.upsert_child_run("swarm", "child", "running")
+    run = ADAPTER._to_run(led, owner_alive=True)
+    assert judge(run, KINDS["chat_task"], 800) == Verdict.STALLED
+    led.upsert_child_run("swarm", "child", "paused")
+    assert judge(ADAPTER._to_run(led, owner_alive=True), KINDS["chat_task"], 1500) == Verdict.OK

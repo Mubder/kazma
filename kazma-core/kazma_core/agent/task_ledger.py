@@ -370,12 +370,14 @@ class TaskLedger:
             return
         for entry in self.child_runs:
             if isinstance(entry, dict) and entry.get("kind") == k and entry.get("id") == cid:
+                if entry.get("state") != st or not entry.get("progress_at"):
+                    entry["progress_at"] = time.time()
                 entry["state"] = st
                 if stop_gen is not None:
                     entry["stop_gen"] = int(stop_gen)
                 self.touch()
                 return
-        item: dict[str, Any] = {"kind": k, "id": cid, "state": st}
+        item: dict[str, Any] = {"kind": k, "id": cid, "state": st, "progress_at": time.time()}
         if stop_gen is not None:
             item["stop_gen"] = int(stop_gen)
         self.child_runs.append(item)
@@ -849,7 +851,10 @@ class TaskLedgerStore:
                     entry = next((x for x in runs if x.get("kind") == k and x.get("id") == cid), None)
                     if entry is None:
                         return False
-                    entry["state"] = str(state or "").strip().lower()
+                    st = str(state or "").strip().lower()
+                    if entry.get("state") != st or not entry.get("progress_at"):
+                        entry["progress_at"] = time.time()
+                    entry["state"] = st
                     conn.execute(
                         "UPDATE task_ledgers SET child_runs = ?, updated_at = ? "
                         "WHERE thread_id = ? AND status = 'active' AND stop_gen = ?",

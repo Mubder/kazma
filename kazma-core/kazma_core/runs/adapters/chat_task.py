@@ -121,6 +121,16 @@ class _ChatTaskAdapter:
         state = RunState(self.STATE_MAP.get(native, RunState.UNKNOWN))
         created = float(led.task_created_at or 0.0) or float(led.updated_at or 0.0) or None
         updated = float(led.updated_at or 0.0) or None
+        progress = updated
+        if native == "running":
+            from kazma_core.agent.task_ledger import live_child_runs
+
+            children = [child for child in led.child_runs or [] if live_child_runs([child])]
+            active = [child for child in children if child.get("state") != "paused"]
+            if children and not active:
+                state = RunState.WAITING_HUMAN
+            if active:
+                progress = min(float(child.get("progress_at") or updated or 0) for child in active)
         ended = updated if native in _TERMINAL_STATES else None
         done_cnt = sum(1 for s in (led.steps or []) if getattr(s, "status", "") == "done")
         return Run(
@@ -131,7 +141,7 @@ class _ChatTaskAdapter:
             state=state,
             native_state=native,
             started_at=created,
-            progress_at=updated,
+            progress_at=progress,
             progress_note=_format_progress_note(led),
             owner_alive=owner_alive,
             ended_at=ended,
