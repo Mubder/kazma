@@ -69,6 +69,32 @@ def observed():
             "model_calls": 0, "output_tokens": 0}
 
 
+def test_compare_matches_inputs_and_never_uses_release_cases(store):
+    def measured(name, purpose="tuning", **changes):
+        row = case(actual={**observed(), "usage_complete": True}, candidate="First")
+        row.update(changes)
+        return store.create(name, purpose, actor="tester",
+                            document={"cases": [row], "fingerprint": name * 64, "evaluated_at": 123})
+
+    a = measured("a")
+    b = measured("b", candidate="Second", actual={**observed(), "auto": True})
+    result = store.compare(a["id"], b["id"], 1)
+    assert result["paired"] == 1
+    assert result["changes"] == [{"id": "c1", "fields": ["auto", "candidate"], "before": False, "after": True}]
+    assert [item["calls"] for item in result["runs"]] == [0, None]
+    assert [item["eligible"] for item in result["runs"]] == [0, 1]
+    assert "Second" not in str(result) and "First" not in str(result)
+    with pytest.raises(ValueError, match="another editor"):
+        store.compare(a["id"], b["id"], 2)
+    with pytest.raises(ValueError, match="identical"):
+        store.compare(a["id"], measured("c", fault="checker_outage")["id"], 1)
+    with pytest.raises(ValueError, match="tuning runs"):
+        store.compare(a["id"], measured("d", purpose="release")["id"], 1)
+    with tenant_scope("unrelated"):
+        with pytest.raises(KeyError):
+            store.compare(a["id"], b["id"], 1)
+
+
 def test_recorded_outcomes_are_immutable_and_context_changes_clear_them(store):
     original = case(actual=observed(), candidate="Recorded exact output.")
     doc = store.create("Observed", "release", actor="a", document={"cases": [original], "fingerprint": "a" * 64, "evaluated_at": 123})

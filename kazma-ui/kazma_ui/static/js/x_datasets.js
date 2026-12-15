@@ -2,6 +2,7 @@
 function xDatasetPage() {
   return {
     rows: [], dataset: null, form: null, selectedId: '', name: '', purpose: 'collection',
+    compareTo: '', comparison: null, comparisonPage: 0, comparisonError: '',
     query: '', page: 0, busy: false, loading: true, error: '', notice: '', reviewed: false, critical: '',
     categories: ['gulf_arabic', 'mixed_scripts', 'sarcasm', 'negation', 'quotation', 'multiple_entities', 'injection', 'source_contradiction', 'checker_outage'],
     _saved: '', _sequence: 0, _unload: null,
@@ -38,6 +39,7 @@ function xDatasetPage() {
       this._unload = e => { if (this.dirty) { e.preventDefault(); e.returnValue = ''; } };
       window.addEventListener('beforeunload', this._unload);
       this.$watch('query', () => { this.page = 0; });
+      this.$watch('dataset', () => { this.compareTo = ''; this.clearComparison(); });
       await this.load();
     },
     destroy() { window.removeEventListener('beforeunload', this._unload); },
@@ -63,6 +65,25 @@ function xDatasetPage() {
       this._listing = true; this.loading = true;
       try { this.rows = await this.request('/api/x/datasets'); } catch (e) { this.error = String(e.message || e); }
       finally { this._listing = false; this.loading = false; }
+    },
+    clearComparison() {
+      this.comparison = null;
+      this.comparisonError = '';
+      this.comparisonPage = 0;
+    },
+    async compareRuns() {
+      if (this.busy || this.dirty || !this.compareTo || this.dataset?.purpose !== 'tuning') return;
+      const id = this.dataset.id, revision = this.dataset.revision, second = this.compareTo;
+      this.clearComparison();
+      this.busy = true;
+      try {
+        const result = await this.request('/api/x/datasets/' + encodeURIComponent(id) +
+          '?compare_to=' + encodeURIComponent(second) + '&revision=' + revision);
+        if (id !== this.dataset?.id || revision !== this.dataset.revision || second !== this.compareTo) return;
+        this.comparison = result;
+      } catch (error) {
+        this.comparisonError = this.t('compare_error') + ' ' + error.message;
+      } finally { this.busy = false; }
     },
     async leaveEditor() {
       if (!this.dirty) return true;

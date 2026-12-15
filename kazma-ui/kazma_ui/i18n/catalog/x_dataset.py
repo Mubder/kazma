@@ -2,6 +2,21 @@
 from __future__ import annotations
 
 TRANSLATIONS = {
+    "x_dataset.compare": {"en": "Compare tuning runs", "ar": "مقارنة تجارب الضبط"},
+    "x_dataset.compare_hint": {"en": "Use two recorded runs with the same inputs. Changes describe predictions only. No model runs and no activation changes.", "ar": "اختر تجربتين مسجلتين لهما المدخلات نفسها. تُظهر المقارنة التغيّرات في التوقعات فقط، دون تشغيل نموذج أو تغيير التفعيل."},
+    "x_dataset.compare_second": {"en": "Choose a second run", "ar": "اختر التجربة الثانية"},
+    "x_dataset.compare_error": {"en": "Check that both runs have complete outcomes for identical cases.", "ar": "تحقّق من اكتمال نتائج التجربتين وتطابق الحالات."},
+    "x_dataset.compare_eligible": {"en": "Predicted automatic replies", "ar": "ردود تلقائية متوقعة"},
+    "x_dataset.compare_latency": {"en": "Mean time (ms)", "ar": "متوسط الوقت بالمللي ثانية"},
+    "x_dataset.compare_calls": {"en": "Model calls", "ar": "طلبات النموذج"},
+    "x_dataset.compare_unknown": {"en": "Incomplete", "ar": "غير مكتمل"},
+    "x_dataset.compare_changes": {"en": "Changed cases", "ar": "الحالات المتغيّرة"},
+    "x_dataset.changed_auto": {"en": "Eligibility", "ar": "الأهلية"},
+    "x_dataset.changed_target": {"en": "Target", "ar": "الهدف"},
+    "x_dataset.changed_checks": {"en": "Checks", "ar": "الفحوص"},
+    "x_dataset.changed_candidate": {"en": "Draft", "ar": "المسودة"},
+    "x_dataset.compare_new_auto": {"en": "Now eligible", "ar": "مؤهل الآن"},
+    "x_dataset.compare_new_hold": {"en": "Now held", "ar": "معلّق الآن"},
     "x_dataset.partial_help": {"en": "You can save a partial case: choose only what you know and leave the rest blank. Fields marked ‘Required for review’ are needed only when you mark the case as fully reviewed.", "ar": "يمكنك حفظ حالة غير مكتملة: اختر ما تعرفه فقط واترك الباقي فارغًا. الحقول المميزة بعبارة «مطلوب للمراجعة» تلزم فقط عند اعتماد الحالة كمراجعة مكتملة."},
     "x_dataset.required_review": {"en": "Required for review", "ar": "مطلوب للمراجعة"},
     "x_dataset.save_partial": {"en": "Save Without Review", "ar": "حفظ دون اعتماد المراجعة"},

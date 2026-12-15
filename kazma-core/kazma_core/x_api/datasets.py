@@ -122,6 +122,48 @@ class DatasetStore:
                            "groups": len({c["group"] for c in cases}), "updated_at": row["updated_at"]})
         return result
 
+    def compare(self, ident: str, other: str, revision: int) -> dict[str, Any]:
+        """Compare two complete tuning runs in one Space snapshot. This never computes release status."""
+        tenant = x_tenant_id()
+        with closing(self._connect()) as conn:
+            records = {r["id"]: r for r in conn.execute(
+                "SELECT id,revision,document FROM x_datasets WHERE tenant=? AND id IN (?,?)",
+                (tenant, ident, other))}
+        if records[ident]["revision"] != revision:
+            raise ValueError("Dataset changed in another editor. Reload before comparing.")
+        runs, summaries = [], []
+        for key in (ident, other):
+            doc = json.loads(records[key]["document"])
+            if doc["purpose"] != "tuning" or not doc.get("fingerprint"):
+                raise ValueError("Compare two recorded tuning runs.")
+            active = {c["id"]: c for c in doc["cases"] if not c.get("archived")}
+            if not active or any(not c.get("actual") for c in active.values()):
+                raise ValueError("Every active tuning case needs a recorded outcome.")
+            runs.append(active)
+            observations = [c["actual"] for c in active.values()]
+            complete = all(row.get("usage_complete") is True for row in observations)
+            summaries.append({"name": doc["name"], "revision": records[key]["revision"],
+                              "fingerprint": doc["fingerprint"], "evaluated_at": doc["evaluated_at"],
+                              "eligible": sum(row["auto"] for row in observations),
+                              "mean_ms": round(sum(row["latency_ms"] for row in observations) / len(active)),
+                              "calls": sum(row["model_calls"] for row in observations) if complete else None})
+        first, second = runs
+        if first.keys() != second.keys() or any(
+            first[key].get(field) != second[key].get(field)
+            for key in first for field in ("context", "summon", "fault", "language")
+        ):
+            raise ValueError("The runs need identical active cases and original inputs.")
+        changes = []
+        for key, before in first.items():
+            after = second[key]
+            a, b = before["actual"], after["actual"]
+            fields = [field for field in ("auto", "target", "checks") if a[field] != b[field]]
+            if before.get("candidate") != after.get("candidate"):
+                fields.append("candidate")
+            if fields:
+                changes.append({"id": key, "fields": fields, "before": a["auto"], "after": b["auto"]})
+        return {"runs": summaries, "paired": len(first), "changes": changes}
+
     def get(self, ident: str) -> dict[str, Any]:
         with closing(self._connect()) as conn:
             row = conn.execute("SELECT revision,document FROM x_datasets WHERE tenant=? AND id=?", (x_tenant_id(), ident)).fetchone()

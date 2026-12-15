@@ -82,6 +82,39 @@ def _open(browser, language, width, settings, errors):
     return page
 
 
+def test_compare_tuning_runs_without_a_model_or_installation():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors)
+            page.locator("#xs-tab-datasets").click()
+            page.evaluate("""() => {
+                const ui = Alpine.$data(document.querySelector('.xd-workspace'));
+                const run = {id:'a',revision:3,name:'Harbor',purpose:'tuning',cases:[],fingerprint:'a'.repeat(64)};
+                ui.rows = [run, {...run,id:'b',name:'الميناء'}, {...run,id:'c',purpose:'release'}];
+                ui.dataset = run;
+                const original = window.fetch;
+                window.fetch = async (url, opts) => {
+                    if (url !== '/api/x/datasets/a?compare_to=b&revision=3' || opts.method !== 'GET') return original(url, opts);
+                    return {ok:true,json:async () => ({ok:true,dataset:{paired:1,
+                      runs:[{...run,eligible:1,calls:3,mean_ms:35},{...ui.rows[1],eligible:0,calls:null,mean_ms:22}],
+                      changes:[{id:'case1',fields:['auto','checks'],before:true,after:false}]}})};
+                };
+            }""")
+            page.locator(".xd-workspace summary").click()
+            assert page.locator("#xd-compare option").count() == 2
+            page.locator("#xd-compare").select_option("b")
+            page.locator("#xd-compare-start").click()
+            page.locator("#xd-change-count").wait_for()
+            assert page.locator("#xd-change-count").text_content() == "1"
+            page.get_by_text(t("x_dataset.compare_new_hold", language), exact=True).wait_for()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            assert not errors and not page.evaluate("writes")
+            page.context.close()
+
+
 def test_campaign_confirmation_and_partial_recovery_offline():
     with sync_playwright() as playwright, playwright.chromium.launch(
         headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]

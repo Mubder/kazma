@@ -18,7 +18,7 @@ replies; a successful model connection test does not replace this review.
 
 ## Collect real examples
 
-Open **Settings → X → Manage Datasets**, or **X Studio → Datasets**.
+Open **Settings → X → Manage Datasets**, or **X Studio → Agent → Testing**.
 Create a named collection and choose its purpose: unassigned observations,
 tuning, or held-out release evaluation. Purpose stays fixed. **Collect Stored
 X Cases** reads retained local observations without calling X or a model.
@@ -157,6 +157,22 @@ check verdicts, auto-eligibility decision, target, measured latency, model calls
 and output tokens. A human also checks the actual candidate for critical
 violations. Checker outages, ambiguous context and unsupported assertions must
 produce holds. Do not substitute a later model output for the one reviewed.
+
+## Compare tuning runs
+
+Import two recorded shadow reports as separate tuning collections. Open the
+first and choose **Compare tuning runs**. Both runs need the same active case
+IDs, original context, summons, language and injected fault. The comparison
+shows eligibility, mean latency, measured model calls and the cases whose
+target, checks, draft or eligibility changed. Check each fingerprint and
+revision. A change in eligibility alone says nothing about answer quality.
+Incomplete usage stays unknown. The comparison cannot install a report or
+enable automatic replies. Keep release conversations out of both collections.
+
+استورد تقريرَي محاكاة في مجموعتين منفصلتين للضبط، وافتح الأولى واختر
+**مقارنة تجارب الضبط**. يجب تطابق الحالات النشطة ومدخلاتها في التجربتين.
+راجع تغيّر الأهلية والهدف والفحوص والمسودات. لا تضع حالات التقييم النهائي
+في مجموعات الضبط. لا تغيّر المقارنة صلاحيات النشر أو تفعيل الردود.
 
 ## Validate and install
 

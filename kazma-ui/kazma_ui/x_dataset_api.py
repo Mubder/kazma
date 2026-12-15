@@ -70,7 +70,11 @@ def list_datasets() -> JSONResponse:
 
 
 @router.get("/{ident}")
-def get_dataset(ident: str) -> JSONResponse:
+def get_dataset(ident: str, compare_to: str = "", revision: int = 0) -> JSONResponse:
+    if compare_to:
+        if compare_to == ident or len(compare_to) > 100 or revision < 1:
+            return JSONResponse({"ok": False, "error": "Choose another tuning run."}, status_code=422)
+        return _call(lambda: DatasetStore().compare(ident, compare_to, revision))
     return _call(lambda: DatasetStore().get(ident))
 
 

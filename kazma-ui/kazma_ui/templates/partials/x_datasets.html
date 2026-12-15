@@ -57,6 +57,46 @@
           <div class="xd-actions"><button class="btn btn-secondary" @click="collect()" :disabled="busy">{{ t('x_dataset.collect') }}</button><button class="btn btn-primary" @click="edit()" :disabled="busy">{{ t('x_dataset.add') }}</button>
             <button class="btn btn-secondary" @click="download(false)" :disabled="busy">{{ t('x_dataset.export_cases') }}</button><button class="btn btn-secondary" @click="download(true)" :disabled="busy">{{ t('x_dataset.export_report') }}</button></div>
           <p>{{ t('x_dataset.workflow') }}</p>
+          <template x-if="dataset.purpose === 'tuning' && dataset.fingerprint">
+            <details class="xs-card">
+              <summary>{{ t('x_dataset.compare') }}</summary>
+              <p>{{ t('x_dataset.compare_hint') }}</p>
+              <label for="xd-compare">{{ t('x_dataset.compare_second') }}</label>
+              <select id="xd-compare" class="form-select" x-model="compareTo" @change="clearComparison()" :disabled="busy">
+                <option value="">{{ t('x_dataset.compare_second') }}</option>
+                <template x-for="run in rows.filter(r => r.purpose === 'tuning' && r.id !== dataset.id)" :key="run.id">
+                  <option :value="run.id" x-text="run.name" dir="auto"></option>
+                </template>
+              </select>
+              <button type="button" id="xd-compare-start" class="btn btn-secondary btn-sm" :disabled="busy || dirty || !compareTo" @click="compareRuns()">{{ t('x_dataset.compare') }}</button>
+              <p role="alert" x-show="comparisonError" x-text="comparisonError" dir="auto"></p>
+              <template x-if="comparison">
+                <div aria-live="polite">
+                  <template x-for="(run, index) in comparison.runs" :key="index">
+                    <div class="xd-metrics">
+                      <strong dir="auto" x-text="run.name"></strong>
+                      <span>{{ t('x_studio.campaign_revision') }} <span x-text="run.revision"></span></span>
+                      <code dir="ltr" style="overflow-wrap:anywhere" x-text="run.fingerprint"></code>
+                      <span>{{ t('x_dataset.compare_eligible') }} <bdi x-text="run.eligible + ' / ' + comparison.paired"></bdi></span>
+                      <span>{{ t('x_dataset.compare_latency') }} <span x-text="run.mean_ms"></span></span>
+                      <span>{{ t('x_dataset.compare_calls') }} <span x-text="run.calls ?? t('compare_unknown')"></span></span>
+                    </div>
+                  </template>
+                  <strong>{{ t('x_dataset.compare_changes') }} <span id="xd-change-count" x-text="comparison.changes.length"></span></strong>
+                  <template x-for="row in comparison.changes.slice(comparisonPage * 10, comparisonPage * 10 + 10)" :key="row.id">
+                    <p style="overflow-wrap:anywhere">
+                      <bdi x-text="row.id"></bdi> · <span x-text="row.fields.map(field => t('changed_' + field)).join(' · ')"></span>
+                      <span x-show="row.before !== row.after" x-text="row.after ? t('compare_new_auto') : t('compare_new_hold')"></span>
+                    </p>
+                  </template>
+                  <div class="xd-actions" x-show="comparison.changes.length > 10">
+                    <button type="button" class="btn btn-secondary btn-sm" @click="comparisonPage--" :disabled="!comparisonPage">{{ t('x_dataset.previous') }}</button>
+                    <button type="button" class="btn btn-secondary btn-sm" @click="comparisonPage++" :disabled="(comparisonPage + 1) * 10 >= comparison.changes.length">{{ t('x_dataset.next') }}</button>
+                  </div>
+                </div>
+              </template>
+            </details>
+          </template>
           <label for="xd-search">{{ t('common.search') }}</label><input id="xd-search" class="form-input" type="search" x-model="query" autocomplete="off">
           <p x-show="!filtered.length">{{ t('x_dataset.no_cases') }}</p>
           <template x-for="c in visible" :key="c.id"><button class="xd-case" @click="edit(c)" :disabled="busy">
