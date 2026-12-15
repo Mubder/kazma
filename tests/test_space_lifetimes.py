@@ -4,7 +4,16 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from kazma_core.spaces import scope
+
+
+def test_unbound_workspace():
+    from kazma_core.stores.workspaces import WorkspaceStore
+
+    with scope.as_if_enforced(), pytest.raises(scope.NoSpaceBound):
+        WorkspaceStore._space()
 
 
 def test_member_dashboard_hides_global_breaker(monkeypatch):

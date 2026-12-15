@@ -154,7 +154,8 @@ def test_a_sandboxed_task_that_names_a_workspace_is_told_its_own_folder(install)
     from kazma_core.ide import env_context
     from kazma_core.stores import get_workspace_store
 
-    rows = get_workspace_store().list_workspaces()
+    with _in(OWNER_SPACE_ID, OWNER_ACCOUNT_ID):
+        rows = get_workspace_store().list_workspaces()
     named = rows[0]["id"] if rows else "ws-any"
     person = install["person"]
     with _in(person["personal_space"], person["id"]):
