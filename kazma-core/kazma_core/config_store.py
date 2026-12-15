@@ -1133,7 +1133,7 @@ _ONE_KEY_IF_WRITTEN = _announces(
 _BATCH_KEYS = _announces(
     lambda _result, args, kwargs: tuple(
         str(item[0]) for item in (kwargs["items"] if "items" in kwargs else args[0])
-    )
+    ) + tuple(kwargs.get("remove", ()))
 )
 
 
@@ -1162,6 +1162,16 @@ def _secrets_with_the_row(
 
     return decorate
 _ANY_KEY_IF_WRITTEN = _announces(lambda result, _args, _kwargs: None if result else ())
+
+
+def _check_reviewed_rows(rows: Iterable[Any], reviewed: dict[str, Any]) -> None:
+    """Check the raw snapshot under the same write lock as the restore or undo."""
+    actual = {}
+    for row in rows:
+        value = row["value"]
+        actual[row["key"]] = (json.loads(value) if isinstance(value, str) else value, row["category"])
+    if json.dumps(actual, sort_keys=True) != json.dumps(reviewed, sort_keys=True):
+        raise ConfigRevisionConflict("Settings changed. Review the current plan.")
 
 
 class ConfigRevisionConflict(ValueError):
@@ -3075,7 +3085,8 @@ class ConfigStore(_ChangeNotices):
 
     @_BATCH_KEYS
     @_secrets_with_the_row()
-    def batch_set(self, items: list[tuple[str, Any, str]], *, expected: tuple[str, int] | None = None) -> int:
+    def batch_set(self, items: list[tuple[str, Any, str]], *, expected: tuple[str, int] | None = None,
+                  reviewed: dict[str, Any] | None = None, remove: tuple[str, ...] = ()) -> int:
         """Atomically set multiple keys in a single transaction.
 
         All writes succeed or all roll back — a crash or exception mid-batch
@@ -3083,11 +3094,20 @@ class ConfigStore(_ChangeNotices):
         writing multiple related keys (e.g. config import, settings save).
 
         Args:
-            items: List of ``(key, value, category)`` tuples.
+            items: List of (key, value, category) tuples.
+            reviewed: Stored values and categories seen by a restore preview.
+                Missing keys must still be absent, including the undo record.
+            remove: Non-secret rows to remove in the same reviewed undo.
 
         Returns:
             Number of keys written (after dropping masked placeholders).
         """
+        if remove and (reviewed is None or not items):
+            raise ValueError("Undo deletions require a reviewed batch.")
+        for key in remove:
+            refuse_write("config", key)
+            if is_sensitive_config_key(key) or "vault://" in json.dumps(reviewed.get(key)):
+                raise ValueError("A reviewed batch cannot remove a secret.")
         if not items:
             return 0
         for key, _value, _category in items:
@@ -3100,6 +3120,9 @@ class ConfigStore(_ChangeNotices):
             if isinstance(to_store, _Veto):
                 continue
             prepared.append((key, to_store, category))
+        if reviewed is not None and prepared != items:
+            raise ConfigRevisionConflict("Prepared settings differ from the reviewed values.")
+        keys = sorted({k for k, _, _ in prepared}.union(remove))
         if not prepared:
             return 0
         if expected is not None:
@@ -3117,6 +3140,14 @@ class ConfigStore(_ChangeNotices):
                         raise RuntimeError("Postgres pool unavailable")
                     with pool.connection() as conn:
                         with conn.cursor() as cur:
+                            if reviewed is not None:
+                                # Also serialize inserts of keys absent from the preview.
+                                cur.execute("LOCK TABLE kazma_settings IN SHARE ROW EXCLUSIVE MODE")
+                                cur.execute("SELECT key, value, category FROM kazma_settings WHERE key = ANY(%s)",
+                                            (keys,))
+                                _check_reviewed_rows(cur.fetchall(), reviewed)
+                                for key in remove:
+                                    cur.execute("DELETE FROM kazma_settings WHERE key = %s", (key,))
                             if expected is not None:
                                 # Materialize the initial revision so two first saves
                                 # also contend on the same row. The connection context
@@ -3145,12 +3176,19 @@ class ConfigStore(_ChangeNotices):
                                 )
                         conn.commit()
                 with self._lock:
-                    for key, _value, _category in prepared:
+                    for key in keys:
                         self._invalidate_key(key)
             else:
                 conn = self._get_conn()
                 try:
-                    conn.execute("BEGIN IMMEDIATE" if expected is not None else "BEGIN")
+                    conn.execute("BEGIN IMMEDIATE" if expected is not None or reviewed is not None else "BEGIN")
+                    if reviewed is not None:
+                        placeholders = ",".join("?" for _ in keys)
+                        rows = conn.execute(
+                            f"SELECT key, value, category FROM settings WHERE key IN ({placeholders})", keys,
+                        )
+                        _check_reviewed_rows(rows, reviewed)
+                        conn.executemany("DELETE FROM settings WHERE key = ?", [(key,) for key in remove])
                     if expected is not None:
                         row = conn.execute("SELECT value FROM settings WHERE key = ?", (revision_key,)).fetchone()
                         current = json.loads(row[0]) if row is not None else 0
@@ -3163,13 +3201,13 @@ class ConfigStore(_ChangeNotices):
                             (key, json.dumps(value), category, now),
                         )
                     conn.execute("COMMIT")
-                    for key, _value, _category in prepared:
+                    for key in keys:
                         self._invalidate_key(key)
                 except Exception:
                     conn.execute("ROLLBACK")
                     raise
         logger.debug("Batch set: %d keys updated atomically", len(prepared))  # routine: plan G1
-        return len(prepared)
+        return len(prepared) + len(remove)
 
     @contextmanager
     def transaction(self) -> Generator[sqlite3.Connection, None, None]:
