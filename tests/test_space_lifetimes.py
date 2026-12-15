@@ -52,6 +52,17 @@ def test_member_dashboard_hides_global_breaker(monkeypatch):
     assert "seconds_since_user" not in body["circuit_breaker"]
 
 
+def test_photo_decode_bounds():
+    from kazma_core.spaces import photos
+    from kazma_ui.person_photo_api import create_person_photo_router
+
+    assert photos.MAX_PIXELS <= 12_000_000
+    with photos._DECODER, pytest.raises(photos.PhotoRefused, match="photo_busy"):
+        photos._square(b"image")
+    upload = next(r for r in create_person_photo_router().routes if "POST" in r.methods)
+    assert upload.dependencies
+
+
 async def test_departure_only_stops_the_members_own_crawls(monkeypatch):
     from kazma_core.spaces import departure_ends
     from kazma_core.web_acquire import crawl_jobs

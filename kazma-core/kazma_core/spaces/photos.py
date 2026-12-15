@@ -24,6 +24,7 @@ import hashlib
 import io
 import logging
 import os
+import threading
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -47,8 +48,9 @@ MAX_BYTES = 5 * 1024 * 1024
 #: The side of the stored square, in pixels.
 SIZE = 256
 #: The most pixels a photo may have before it is decoded (a decompression
-#: bomb is refused, not resized): 40 megapixels, a large phone's photo.
-MAX_PIXELS = 40_000_000
+#: bomb is refused, not resized): 12 megapixels.
+MAX_PIXELS = 12_000_000
+_DECODER = threading.BoundedSemaphore(1)
 #: What an upload may be, as Pillow names the format it read.
 FORMATS = frozenset({"JPEG", "PNG", "WEBP"})
 
@@ -88,14 +90,22 @@ def _square(raw: bytes) -> bytes:
         from PIL import Image, ImageOps, UnidentifiedImageError
     except ImportError as exc:  # the install has no image library
         raise PhotoRefused("photo_unavailable") from exc
+    if not _DECODER.acquire(blocking=False):
+        raise PhotoRefused("photo_busy")
     try:
-        with Image.open(io.BytesIO(raw)) as probe:
+        if raw.startswith((b"GIF87a", b"GIF89a")) and raw.endswith(b";"):
+            raise PhotoRefused("photo_format")
+        with Image.open(io.BytesIO(raw), formats=tuple(FORMATS)) as probe:
             if probe.format not in FORMATS:
                 raise PhotoRefused("photo_format")
             width, height = probe.size
             if width <= 0 or height <= 0 or width * height > MAX_PIXELS:
                 raise PhotoRefused("photo_too_large")
-            probe.load()
+            # Keep enough pixels on the short side for the square crop.
+            scale = min(1.0, SIZE * 2 / min(width, height))
+            target = (max(1, round(width * scale)), max(1, round(height * scale)))
+            probe.draft("RGB", target)
+            probe.thumbnail(target, Image.Resampling.LANCZOS)
             # The camera's turn applied, then only the pixels are kept.
             image = ImageOps.exif_transpose(probe)
             image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
@@ -104,6 +114,8 @@ def _square(raw: bytes) -> bytes:
         raise
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError, SyntaxError) as exc:
         raise PhotoRefused("photo_unreadable") from exc
+    finally:
+        _DECODER.release()
     out = io.BytesIO()
     # No exif=, no icc_profile=: the stored file carries the pixels alone.
     square.save(out, format="WEBP", quality=85, method=4)
