@@ -49,11 +49,11 @@ Choose an Arabic variety or a bilingual reply. The bilingual option asks for
 the same claim on two lines within the shared post limit. A script check can
 catch a missing language. A reviewer still needs to compare the meaning.
 The voice editor recognizes a short list of phrases in either language,
-including “Reply in Kuwaiti Arabic, keep it short”. It shows a proposed
+including “Reply in formal Arabic, keep it short”. It shows a proposed
 change and leaves unsupported or contradictory requests untouched.
 
 اختر اللهجة أو جرّب الرد باللغتين ضمن حد واحد للمنشور. راجع تطابق المعنى
-في السطرين. يقبل المحرّر عبارات محددة مثل «رد بالكويتي، اختصر» ويعرض التغييرات
+في السطرين. يقبل المحرّر عبارات محددة مثل «رد بالفصحى، اختصر» ويعرض التغييرات
 قبل تطبيقها. تبقى الإعدادات كما هي إذا تعذّر فهم الطلب كاملًا.
 
 ## Publishing controls
